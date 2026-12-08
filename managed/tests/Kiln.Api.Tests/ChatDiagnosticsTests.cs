@@ -204,10 +204,16 @@ public sealed class ChatDiagnosticsTests : KilnTest
     }
 
     [Fact]
-    public void Reset_for_tests_keeps_single_world_start_summary_subscription_without_mod_commands()
+    public void Reset_for_tests_disposes_prior_subscription_and_re_subscribing_leaves_one()
     {
-        // Calling ResetForTests mid-test (without Events.Reset) and registering zero mod commands must still log once per session.
+        // Calling ResetForTests mid-test (without Events.Reset) must drop any prior subscription so EnsureSummarySubscription
+        // leaves exactly one active ServerStartedEvent handler and logs once per session.
+        Commands.EnsureSummarySubscription();
+        Assert.Single(Events.Subscriptions);
         Commands.ResetForTests();
+        Assert.Empty(Events.Subscriptions);
+        Commands.EnsureSummarySubscription();
+        Assert.Single(Events.Subscriptions);
         Backend.Lines.Clear();
 
         Lifecycle.Phase = ServerPhase.Booting;

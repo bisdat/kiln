@@ -1303,7 +1303,6 @@ public static class Commands
             _summarySubscription?.Dispose();
             _summarySubscription = null;
         }
-        EnsureSummarySubscription();
         lock (PassThroughLock)
         {
             _hasPassThroughLog = false;
