@@ -153,10 +153,8 @@ uint32_t src_prune_locked(SrcBook& s) {
     return static_cast<uint32_t>(s.rows.size());
 }
 
-// The live row for a key; false when none. Takes the lock.
-bool src_find_row(uint32_t page, uint8_t slot, KilnUiGemForgeSource* out) {
-    SrcBook& s = src_book();
-    std::lock_guard lk(s.mu);
+// The live row for a key; false when none. Caller holds s.mu.
+bool src_find_row_locked(SrcBook& s, uint32_t page, uint8_t slot, KilnUiGemForgeSource* out) {
     if (!src_prune_locked(s)) return false;
     for (const SrcRow& r : s.rows)
         if (r.s.page == page && r.s.slot == slot) {
@@ -164,6 +162,13 @@ bool src_find_row(uint32_t page, uint8_t slot, KilnUiGemForgeSource* out) {
             return true;
         }
     return false;
+}
+
+// The live row for a key; false when none. Takes the lock.
+bool src_find_row(uint32_t page, uint8_t slot, KilnUiGemForgeSource* out) {
+    SrcBook& s = src_book();
+    std::lock_guard lk(s.mu);
+    return src_find_row_locked(s, page, slot, out);
 }
 
 // ---- the hooks ----
@@ -242,20 +247,22 @@ bool src_price(uintptr_t state, uint32_t material, uint32_t game, bool counted, 
         uint32_t page = 0;
         uint8_t slot = 0;
         KilnUiGemForgeSource row{};
-        if (src_selected_key(state, &page, &slot) && src_find_row(page, slot, &row) && row.group) {
+        if (src_selected_key(state, &page, &slot)) {
             SrcBook& s = src_book();
             std::lock_guard lk(s.mu);
-            for (const auto& [owner, p] : s.payers)
-                if (p.group == row.group && p.item == material) {
-                    uint64_t n = p.count;
-                    if (p.player_first) n = counted ? std::max<uint64_t>(game, p.count) : uint64_t{game} + p.count;
-                    *have = static_cast<uint32_t>(std::min<uint64_t>(n, 0x7fffffffu));
-                    g_priced.fetch_add(1, std::memory_order_relaxed);
-                    return true;
-                }
-            if (s.wanted.size() < 8 && std::find(s.wanted.begin(), s.wanted.end(), material) == s.wanted.end())
-                s.wanted.push_back(material);
-            return false;
+            if (src_find_row_locked(s, page, slot, &row) && row.group) {
+                for (const auto& [owner, p] : s.payers)
+                    if (p.group == row.group && p.item == material) {
+                        uint64_t n = p.count;
+                        if (p.player_first) n = counted ? std::max<uint64_t>(game, p.count) : uint64_t{game} + p.count;
+                        *have = static_cast<uint32_t>(std::min<uint64_t>(n, 0x7fffffffu));
+                        g_priced.fetch_add(1, std::memory_order_relaxed);
+                        return true;
+                    }
+                if (s.wanted.size() < 8 && std::find(s.wanted.begin(), s.wanted.end(), material) == s.wanted.end())
+                    s.wanted.push_back(material);
+                return false;
+            }
         }
     }
     // Player's own gem or an offered chest gem using the default payer (group == 0): add Gems-opted linked sources.
@@ -613,6 +620,7 @@ KilnResult sources_linked_stock(uint32_t on, const KilnUiGemForgeStock* rows, ui
     s.linked_have.clear();
     for (uint32_t i = 0; i < count; ++i)
         if (rows[i].count) s.linked_have[rows[i].item] = rows[i].count;
+        else s.linked_have.erase(rows[i].item);
     s.linked_on = !s.linked_have.empty();
     g_linked_live.store(s.linked_on, std::memory_order_release);
     return KILN_OK;

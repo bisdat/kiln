@@ -345,6 +345,10 @@ void sources_linked_stock_tests() {
         CHECK(T()->gemforge_linked_stock(1, rows, 2) == KILN_OK && T()->gemforge_linked_stock(0, nullptr, 0) == KILN_OK &&
                   f.counted_price("ui.values/GemForgeAffordSlot", 0x5000, 2, 0x2b0cf1d5, 3) == 3,
               "linked gem stock: on=0 clears back to the game's count");
+        const KilnUiGemForgeStock dup_zero[] = {{0x2b0cf1d5, 25}, {0x2b0cf1d5, 0}};
+        CHECK(T()->gemforge_linked_stock(1, dup_zero, 2) == KILN_OK &&
+                  f.counted_price("ui.values/GemForgeAffordSlot", 0x5000, 2, 0x2b0cf1d5, 3) == 3,
+              "linked gem stock: trailing count 0 clears earlier row for the same item");
     }
     // 2. Install order A: linked stock FIRST, then OfferChestGems (must NOT conflict on src_counted_live or double-hook!).
     {
