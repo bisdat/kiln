@@ -3020,7 +3020,11 @@ Since 0.2.0-dev.32.2 (`KILNX033`): the widget set Kiln's menu is drawn with, for
 `ui.KeyHint`, `ui.HintBar`, `ui.ListRow` in a `UiScrollList`, `ui.Card`, `ui.ItemSlotTile`, `ui.ValueRow`,
 `ui.StateBadge`, `ui.InfoTip`, `ui.InfoLine`, `ui.Meter`, `ui.SectionDivider`, `ui.FocusRing`, `ui.BeginGamePanel` /
 `ui.EndGamePanel`, with `UiWidgetOptions`, `ui.PlaceNextWidget`, `ui.LastWidget` and `UiWidgets.Available`; and
-`UiLetterBoard` for typing with a controller. One section each, with examples:
+`UiLetterBoard` for typing with a controller. A widget clipped or scrolled out of its window or child still records its
+real screen-space bounds, id and flags in `ui.LastWidget` (native `kiln.ui.widgets` `state()`) with `Result = None` so
+layouts that chain from `LastWidget.MaxY` and overlays drawn over `LastWidget` never read a stale earlier widget; when
+the current window skips items (`SkipItems`), `LastWidget` is cleared to `default` and `InfoTip` draws nothing. One
+section each, with examples:
 [modding/game-look-ui.md](modding/game-look-ui.md#the-widget-set). Native plugins: `kiln.ui.widgets`
 (`native/core/abi/services/kiln_ui_widgets.h`). Since 0.2.0-dev.32.9 the table also has `item_slot_look` (the item slot
 drawn only, for a page that handles its slots' drag and drop; managed: `UiKit.ItemSlot`) and `hint_bar_size` (the hint
