@@ -337,6 +337,7 @@ struct Tracker {
     dirty: bool,
     pending_deadline: Option<Instant>,
     worker_spawned: bool,
+    worker_gen: u64,
     save_requested: bool,
     exiting: bool,
 }
@@ -355,6 +356,7 @@ static TRACKER: LazyLock<TrackerHandle> = LazyLock::new(|| TrackerHandle {
         dirty: false,
         pending_deadline: None,
         worker_spawned: false,
+        worker_gen: 0,
         save_requested: false,
         exiting: false,
     }),
@@ -393,6 +395,22 @@ fn target_monitor_work_area<R: tauri::Runtime>(app: &tauri::App<R>) -> Option<Mo
         .flatten()
         .or_else(|| app.available_monitors().ok().and_then(|mut v| v.drain(..).next()))?;
     Some(monitor_work_area_of(&m))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PostBuildClamp {
+    min_size: Option<(u32, u32)>,
+    size: Option<(u32, u32)>,
+    center: bool,
+}
+
+fn plan_post_build_clamp(plan: &StartupPlan, bounds: WindowBounds, post_area: MonitorWorkArea) -> Option<PostBuildClamp> {
+    post_area.logical_size()?;
+    let (cw, ch, mw, mh) = clamp_to_bounds(plan.width, plan.height, bounds, Some(post_area));
+    let min_size = (mw != plan.min_width || mh != plan.min_height).then_some((mw, mh));
+    let size = (!plan.maximized && (cw != plan.width || ch != plan.height)).then_some((cw, ch));
+    let center = !plan.maximized;
+    (min_size.is_some() || size.is_some() || center).then_some(PostBuildClamp { min_size, size, center })
 }
 
 /// Creates the `"main"` window in Tauri's `setup` hook with restored, bounds-clamped geometry before first paint.
@@ -452,36 +470,56 @@ pub fn create_main_window<R: tauri::Runtime>(app: &mut tauri::App<R>) -> tauri::
     let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?.build()?;
     if !plan.deck_mode
         && work_area.is_none()
-        && !plan.maximized
         && let Ok(Some(m)) = w.current_monitor()
     {
         let post_area = monitor_work_area_of(&m);
-        if post_area.logical_size().is_some() {
-            let (cw, ch, _, _) = clamp_to_bounds(plan.width, plan.height, bounds, Some(post_area));
-            if cw != plan.width || ch != plan.height {
+        if let Some(adjust) = plan_post_build_clamp(&plan, bounds, post_area) {
+            if let Some((mw, mh)) = adjust.min_size {
+                let _ = w.set_min_size(Some(tauri::LogicalSize::new(f64::from(mw), f64::from(mh))));
+            }
+            if let Some((cw, ch)) = adjust.size {
                 let _ = w.set_size(tauri::LogicalSize::new(f64::from(cw), f64::from(ch)));
                 let mut t = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
                 t.current.width = cw;
                 t.current.height = ch;
             }
-            let _ = w.center();
+            if adjust.center {
+                let _ = w.center();
+            }
         }
     }
     Ok(())
 }
 
-fn read_sample<R: tauri::Runtime>(window: &tauri::Window<R>) -> Option<WindowSample> {
-    let size = window.inner_size().ok()?;
-    let scale = window.scale_factor().unwrap_or(1.0);
+fn build_sample<E>(
+    size: Result<tauri::PhysicalSize<u32>, E>,
+    scale: Result<f64, E>,
+    maximized: Result<bool, E>,
+    minimized: Result<bool, E>,
+    fullscreen: Result<bool, E>,
+    visible: Result<bool, E>,
+) -> Option<WindowSample> {
+    let size = size.ok()?;
     Some(WindowSample {
         physical_width: size.width,
         physical_height: size.height,
-        scale_factor: scale,
-        maximized: window.is_maximized().unwrap_or(false),
-        minimized: window.is_minimized().unwrap_or(false),
-        fullscreen: window.is_fullscreen().unwrap_or(false),
-        visible: window.is_visible().unwrap_or(true),
+        scale_factor: scale.ok()?,
+        maximized: maximized.ok()?,
+        minimized: minimized.ok()?,
+        fullscreen: fullscreen.ok()?,
+        visible: visible.ok()?,
     })
+}
+
+fn read_sample<R: tauri::Runtime>(window: &tauri::Window<R>) -> Option<WindowSample> {
+    build_sample(
+        window.inner_size(),
+        window.scale_factor(),
+        window.is_maximized(),
+        window.is_minimized(),
+        window.is_fullscreen(),
+        window.is_visible(),
+    )
 }
 
 fn sample_window<R: tauri::Runtime>(window: &tauri::Window<R>) -> bool {
@@ -489,7 +527,7 @@ fn sample_window<R: tauri::Runtime>(window: &tauri::Window<R>) -> bool {
         return false;
     };
     let mut t = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
-    if !t.enabled || t.deck_fullscreen {
+    if !t.enabled || t.deck_fullscreen || t.exiting {
         return false;
     }
     if let Some(next) = apply_sample(t.current, sample) {
@@ -530,28 +568,44 @@ fn schedule_debounce<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
             return;
         }
         t.pending_deadline = Some(Instant::now() + DEBOUNCE_DELAY);
-        let need_spawn = !t.worker_spawned;
-        if need_spawn {
+        if t.worker_spawned {
+            None
+        } else {
             t.worker_spawned = true;
+            t.worker_gen = t.worker_gen.wrapping_add(1);
+            Some(t.worker_gen)
         }
-        need_spawn
     };
-    if spawn {
+    if let Some(gen_id) = spawn {
         let app = app.clone();
         if std::thread::Builder::new()
             .name("kiln-window-save".into())
-            .spawn(move || worker_loop(app))
+            .spawn(move || worker_loop(app, gen_id))
             .is_err()
         {
             let mut t = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
-            t.worker_spawned = false;
+            if t.worker_gen == gen_id {
+                t.worker_spawned = false;
+            }
         }
     }
     TRACKER.cvar.notify_all();
 }
 
-fn worker_loop<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+struct WorkerReset(u64);
+
+impl Drop for WorkerReset {
+    fn drop(&mut self) {
+        let mut t = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
+        if t.worker_gen == self.0 {
+            t.worker_spawned = false;
+        }
+    }
+}
+
+fn worker_loop<R: tauri::Runtime>(app: tauri::AppHandle<R>, gen_id: u64) {
     use tauri::Manager;
+    let _reset = WorkerReset(gen_id);
     loop {
         enum Action {
             Sample,
@@ -562,6 +616,9 @@ fn worker_loop<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
             let mut t = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
             loop {
                 if t.exiting {
+                    if t.worker_gen == gen_id {
+                        t.worker_spawned = false;
+                    }
                     break Action::Exit;
                 }
                 if t.save_requested {
@@ -1030,5 +1087,127 @@ mod tests {
         assert!(res.cleanup.as_ref().is_some_and(|c| c.done), "cleanup should finish: {:?}", res.cleanup);
         assert_eq!(read_window_state(&state_path(&DataDirs::at(&dest))), LoadOutcome::Valid(saved));
         assert!(!state_path(&DataDirs::at(&moved_src)).exists(), "old window.json should be cleaned up");
+    }
+
+    #[test]
+    fn failed_window_getters_produce_no_sample() {
+        let ok_size = Ok(tauri::PhysicalSize::new(1920, 1080));
+        assert_eq!(build_sample::<()>(ok_size, Err(()), Ok(false), Ok(false), Ok(false), Ok(true)), None);
+        assert_eq!(build_sample::<()>(ok_size, Ok(1.5), Err(()), Ok(false), Ok(false), Ok(true)), None);
+        assert_eq!(build_sample::<()>(ok_size, Ok(1.5), Ok(true), Err(()), Ok(false), Ok(true)), None);
+        assert_eq!(build_sample::<()>(ok_size, Ok(1.5), Ok(true), Ok(false), Err(()), Ok(true)), None);
+        assert_eq!(build_sample::<()>(ok_size, Ok(1.5), Ok(true), Ok(false), Ok(false), Err(())), None);
+        assert!(build_sample::<()>(ok_size, Ok(1.5), Ok(false), Ok(false), Ok(false), Ok(true)).is_some());
+    }
+
+    #[test]
+    fn post_build_monitor_fallback_lowers_min_size_before_clamping_size() {
+        let bounds = WindowBounds::default();
+        let small_hidpi = MonitorWorkArea { physical_width: 1920, physical_height: 1040, scale_factor: 2.0 };
+
+        let plan_normal = plan_startup_window(None, bounds, None, &desktop_info(), None);
+        assert_eq!(
+            plan_post_build_clamp(&plan_normal, bounds, small_hidpi),
+            Some(PostBuildClamp {
+                min_size: Some((960, 520)),
+                size: Some((960, 520)),
+                center: true,
+            })
+        );
+
+        let plan_max = plan_startup_window(
+            Some(WindowState { format: FORMAT, width: 1280, height: 800, maximized: true }),
+            bounds,
+            None,
+            &desktop_info(),
+            None,
+        );
+        assert_eq!(
+            plan_post_build_clamp(&plan_max, bounds, small_hidpi),
+            Some(PostBuildClamp {
+                min_size: Some((960, 520)),
+                size: None,
+                center: false,
+            })
+        );
+    }
+
+    #[test]
+    fn shutdown_stops_worker_thread_and_flushes_dynamically_to_active_data_folder() {
+        use crate::folder::{Folder, Hold};
+        use kiln_manage::paths::DataEnv;
+        use std::sync::Arc;
+
+        let _serial = crate::folder::test_serial();
+        let t = Tmp::new("shutdown-dynamic");
+        let dir_a = t.0.join("dir-a");
+        let dir_b = t.0.join("dir-b");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+
+        let make_env = |dir: &Path| DataEnv {
+            windows: cfg!(windows),
+            kiln_data_dir: Some(dir.into()),
+            local_app_data: Some(t.0.join("lad").into()),
+            xdg_data_home: Some(t.0.join("xdg").into()),
+            home: Some(t.0.join("home").into()),
+            user_profile: Some(t.0.join("home").into()),
+            xdg_state_home: Some(t.0.join("state").into()),
+            app_data: Some(t.0.join("roaming").into()),
+            xdg_config_home: Some(t.0.join("config").into()),
+        };
+
+        let f_a = Arc::new(Folder::open(make_env(&dir_a)));
+        crate::folder::replace(f_a);
+
+        let app = tauri::test::mock_app();
+        let desired = WindowState { format: FORMAT, width: 1510, height: 910, maximized: false };
+        {
+            let mut tr = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
+            tr.enabled = true;
+            tr.deck_fullscreen = false;
+            tr.current = desired;
+            tr.persisted = Some(WindowState::default());
+            tr.dirty = true;
+            tr.pending_deadline = None;
+            tr.save_requested = false;
+            tr.exiting = false;
+        }
+        schedule_debounce(app.handle());
+        assert!(TRACKER.state.lock().unwrap_or_else(|e| e.into_inner()).worker_spawned);
+
+        // Simulate active folder resolution switching to dir_b before shutdown flush runs.
+        let f_b = Arc::new(Folder::open(make_env(&dir_b)));
+        crate::folder::replace(f_b.clone());
+
+        on_exit_requested(app.handle());
+        on_exit();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while TRACKER.state.lock().unwrap_or_else(|e| e.into_inner()).worker_spawned {
+            assert!(Instant::now() < deadline, "worker thread did not clear worker_spawned after on_exit()");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        assert_eq!(read_window_state(&state_path(&DataDirs::at(&dir_a))), LoadOutcome::Missing);
+        assert_eq!(read_window_state(&state_path(&DataDirs::at(&dir_b))), LoadOutcome::Valid(desired));
+
+        // Once a data folder move commits (Hold::Moved), dirty writes must never touch the old folder.
+        f_b.set_hold(Hold::Moved);
+        let after_move = WindowState { format: FORMAT, width: 1700, height: 980, maximized: true };
+        {
+            let mut tr = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
+            tr.current = after_move;
+            tr.dirty = true;
+            tr.exiting = false;
+        }
+        on_exit();
+        assert_eq!(read_window_state(&state_path(&DataDirs::at(&dir_b))), LoadOutcome::Valid(desired));
+        {
+            let mut tr = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
+            tr.enabled = false;
+            tr.dirty = false;
+            tr.exiting = false;
+        }
     }
 }

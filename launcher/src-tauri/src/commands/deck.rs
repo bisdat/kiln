@@ -42,7 +42,7 @@ pub async fn deck_fullscreen(app: AppHandle, on: bool) -> Result<bool, Error> {
         crate::window::before_deck_fullscreen(&w.as_ref().window());
     }
     if let Err(e) = w.set_fullscreen(on) {
-        crate::window::set_deck_fullscreen(w.is_fullscreen().unwrap_or(false));
+        crate::window::set_deck_fullscreen(w.is_fullscreen().unwrap_or(!on));
         return Err(Error::new(ErrorCode::Unsupported, format!("fullscreen: {e}")));
     }
     let actual = w.is_fullscreen().unwrap_or(on);
