@@ -152,7 +152,7 @@ public sealed class ChatDiagnosticsTests : KilnTest
         now = 10_000L;
         Commands.UnknownCommands = UnknownCommandPolicy.Reply;
         Assert.True(Typed("/unknowncmd secret-reply"));
-        Assert.Single(Backend.Lines.Where(l => l.Contains("passed through", StringComparison.Ordinal)));
+        Assert.Single(Backend.Lines, l => l.Contains("passed through", StringComparison.Ordinal));
 
         now = 20_000L;
         Assert.False(Typed("//doublepass secret-double"));
