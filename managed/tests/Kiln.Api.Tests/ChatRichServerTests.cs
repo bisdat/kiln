@@ -278,4 +278,17 @@ public sealed class ChatRichServerTests : KilnTest
         Assert.Equal("no way", no.Error);
         Assert.Equal("no way", no.RichError!.Plain);
     }
+
+    [Fact]
+    public void Compose_can_omit_server_prefix_while_keeping_mod_prefix_and_root_color()
+    {
+        var mod = NewMod("loot-mod");
+        As(mod, () => Chat.Styles.Prefix(ChatText.Parse("<aqua>[L]</aqua> ")));
+        var text = ChatText.Of("hello").Color(TextColor.FromRgb(4, 5, 6));
+        var (rich, plain) = ChatRichSend.Compose(text, "loot-mod", serverPrefix: false);
+        Assert.Equal("[L] hello", plain);
+        Assert.NotNull(rich);
+        Assert.Equal("[L] hello", rich!.Plain);
+        Assert.Equal(text.Style.Color, rich.Style.Color);
+    }
 }

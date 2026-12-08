@@ -235,6 +235,8 @@ public static unsafe partial class Chat
     private static Table* _table;
     private static Table* T => _table != null ? _table : (_table = Services.Get<Table>("kiln.chat", 1));
 
+    internal static void ResetTableForTests() => _table = null;
+
     private static readonly object Lock = new();
     private static readonly List<(ChatMessageHandler Handler, ModContext? Owner, int Faults)> Handlers = new();
     private static bool _subscribed;
@@ -302,9 +304,9 @@ public static unsafe partial class Chat
     }
 
     // The older look: a line spoken by the recipient, to them alone ("<their name>: [Server] text").
-    private static bool Spoken(Table* t, EntityId player, string text)
+    private static bool Spoken(Table* t, EntityId player, string text, string? prefix = null)
     {
-        foreach (var line in Lines(ServerPrefix, text))
+        foreach (var line in Lines(prefix ?? ServerPrefix, text))
         {
             var bytes = Utf8(line);
             int rc;
@@ -318,14 +320,17 @@ public static unsafe partial class Chat
     /// <summary>Sends a server line to one player. Returns false when they are not connected. Tick thread only.</summary>
     [TickThreadOnly]
     [RequiresCapability(Caps.Service)]
-    public static bool Tell(EntityId player, string text)
+    public static bool Tell(EntityId player, string text) => Tell(player, text, serverPrefix: true);
+
+    internal static bool Tell(EntityId player, string text, bool serverPrefix)
     {
         var t = Require();
         Services.RequireTickThread("Chat.Tell");
         if (player.IsNone) return false;
-        if (ServerLines == ServerLineStyle.Spoken) return Spoken(t, player, text);
+        var prefix = serverPrefix ? ServerPrefix : "";
+        if (ServerLines == ServerLineStyle.Spoken) return Spoken(t, player, text, prefix);
         var any = false;
-        foreach (var line in Lines(ServerPrefix, text))
+        foreach (var line in Lines(prefix, text))
         {
             uint delivered = 0;
             var rc = SendRaw(t, player.Value, line, &delivered);

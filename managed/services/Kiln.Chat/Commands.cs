@@ -418,14 +418,17 @@ public sealed class CommandContext
 
     /// <summary>Sends a line back to the source (a player gets it in chat).</summary>
     [TickThreadOnly]
-    public void Reply(string text)
+    public void Reply(string text) => Reply(text, serverPrefix: true);
+
+    [TickThreadOnly]
+    internal void Reply(string text, bool serverPrefix)
     {
         foreach (var line in Chat.Lines("", text))
         {
             _output.Add(line);
             if (Source.IsPlayer && !Source.Player.IsNone && Chat.Available)
             {
-                try { Chat.Tell(Source.Player, line); }
+                try { Chat.Tell(Source.Player, line, serverPrefix); }
                 catch (InvalidOperationException) { /* the player left; the output is still recorded */ }
             }
         }
@@ -436,7 +439,10 @@ public sealed class CommandContext
     /// text. Since 0.2.0-dev.32.11.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="text"/> is null.</exception>
     [TickThreadOnly]
-    public void ReplyRich(ChatText text)
+    public void ReplyRich(ChatText text) => ReplyRich(text, serverPrefix: true);
+
+    [TickThreadOnly]
+    internal void ReplyRich(ChatText text, bool serverPrefix)
     {
         ArgumentNullException.ThrowIfNull(text);
         var lines = Chat.Lines("", text.Plain).ToList();
@@ -444,7 +450,7 @@ public sealed class CommandContext
         _output.AddRange(lines);
         if (Source.IsPlayer && !Source.Player.IsNone && Chat.Available)
         {
-            try { Chat.TellReply(Source.Player, text); }
+            try { Chat.TellReply(Source.Player, text, serverPrefix); }
             catch (InvalidOperationException) { /* the player left; the output is still recorded */ }
         }
     }
@@ -965,7 +971,10 @@ public static class Commands
     {
         CommandInfo[] all;
         lock (Lock) all = All.Select(e => e.Info).ToArray();
-        return all.Where(i => visibleTo is null || Allowed(visibleTo, i)).OrderBy(i => i.Name, StringComparer.Ordinal).ToArray();
+        return all.Where(i => visibleTo is null || Allowed(visibleTo, i))
+            .OrderBy(i => i.Name.StartsWith('/') ? 1 : 0)
+            .ThenBy(i => i.Name, StringComparer.Ordinal)
+            .ToArray();
     }
 
     // The command browser needs the owning mod's display name, never its id as a UI fallback.
@@ -1377,6 +1386,7 @@ public static class Commands
             HelpPages.Reply(ctx, list, 1);
             return;
         }
+        var serverPrefix = HelpPages.IncludeServerPrefix(ctx.Source);
         var sb = new StringBuilder("Commands:");
         var lines = new List<string>();
         foreach (var c in list)
@@ -1391,7 +1401,7 @@ public static class Commands
         }
         lines.Add(sb.ToString());
         lines.Add($"{Prefix}help <command> explains one.");
-        foreach (var l in lines) ctx.Reply(l);
+        foreach (var l in lines) ctx.Reply(l, serverPrefix);
     }
 
     private static void HelpOne(CommandContext ctx)
@@ -1404,9 +1414,10 @@ public static class Commands
             return;
         }
         if (info is null || !Allowed(ctx.Source, info)) ctx.Fail($"no command '{Prefix}{name}'");
+        var serverPrefix = HelpPages.IncludeServerPrefix(ctx.Source);
         var head = $"{Prefix}{info!.Name}{(info.Description.Length > 0 ? " - " + info.Description : "")}" +
                    (info.Aliases.Count > 0 ? $" (also {string.Join(", ", info.Aliases.Select(a => Prefix + a))})" : "");
-        ctx.Reply(head);
+        ctx.Reply(head, serverPrefix);
         if (info.Tree is { } tree)
         {
             IReadOnlyList<string> usage = CommandTree.Usage(tree, ctx.Source);
@@ -1416,14 +1427,14 @@ public static class Commands
                 usage = usage.Where(u => u.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray();
                 if (usage.Count == 0) ctx.Fail($"{Prefix}{info.Name} has no '{sub}'");
             }
-            foreach (var u in usage.Take(12)) ctx.Reply("  " + Prefix + u);
-            if (usage.Count > 12) ctx.Reply($"  ... {usage.Count - 12} more");
+            foreach (var u in usage.Take(12)) ctx.Reply("  " + Prefix + u, serverPrefix);
+            if (usage.Count > 12) ctx.Reply($"  ... {usage.Count - 12} more", serverPrefix);
             var args = CommandTree.Arguments(tree, ctx.Source);
-            if (args.Count > 0) ctx.Reply("  " + string.Join("; ", args));
+            if (args.Count > 0) ctx.Reply("  " + string.Join("; ", args), serverPrefix);
         }
-        else ctx.Reply("  " + info.Syntax);
+        else ctx.Reply("  " + info.Syntax, serverPrefix);
         if (ctx.Source.Kind != CommandSourceKind.Player || ctx.Source.IsAdmin)
-            ctx.Reply($"  permission: {info.PermissionNode} (default: {info.Permission.ToString().ToLowerInvariant()})");
+            ctx.Reply($"  permission: {info.PermissionNode} (default: {info.Permission.ToString().ToLowerInvariant()})", serverPrefix);
     }
 }
 
