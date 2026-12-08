@@ -1700,6 +1700,22 @@
       "confidence": "checked",
       "note": "the raw tier: every write and detour target comes from the caller (a mod's own sigdb fragment or scan), so the dependence on game layout is the caller's; the service is the highest class it can be without its own offsets"
     },
+    "kiln.internal.boot": {
+      "kind": "service",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "producer": "kiln.internal.boot",
+      "class": 1,
+      "game": false,
+      "evidence": [
+        "native/core/src/boot_internal.h:1-12",
+        "native/core/src/boot_internal.h:17"
+      ],
+      "confidence": "checked",
+      "note": "this boot's bootId for Kiln.Host to stamp into state/mods.json; Kiln bookkeeping, no game access"
+    },
     "kiln.internal.gate": {
       "kind": "service",
       "sides": [
@@ -1875,7 +1891,7 @@
       "evidence": [
         "native/core/src/tasks_host.h:37-61",
         "native/core/src/services/tasks.cpp:236-264",
-        "native/core/src/api.cpp:363"
+        "native/core/src/api.cpp:365"
       ],
       "confidence": "checked",
       "note": "the managed host's lease/hop table over the same pool (tick hops, menu frame); no game memory of its own"
@@ -1909,8 +1925,8 @@
         "native/core/src/tickstats_internal.h:18-24",
         "native/core/src/tickstats_internal.h:47",
         "native/core/src/tick.cpp:322-327",
-        "native/core/src/api.cpp:278",
-        "native/core/src/api.cpp:379"
+        "native/core/src/api.cpp:280",
+        "native/core/src/api.cpp:381"
       ],
       "confidence": "checked",
       "note": "since 0.2.0-dev.32.17: Kiln.Host names its slowest handler of a step for that world's worst step in tick-stats.jsonl (worst.hostSlow), and since 0.2.0-dev.32.25 kiln.content a slow part of its Pre; the managed host's and the services' views, never the plugins', a copy into the step's thread-local note: Kiln bookkeeping, no game access of its own"

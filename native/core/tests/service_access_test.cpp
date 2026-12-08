@@ -26,6 +26,7 @@
 #include "../src/mod_values_host.h"  // KILN_MOD_VALUES_BACKEND_SERVICE (Kiln-internal)
 #include "../src/owners_internal.h"  // KILN_OWNERS_INTERNAL_SERVICE (Kiln-internal)
 #include "../src/gate_internal.h"    // KILN_GATE_INTERNAL_SERVICE (Kiln-internal, in-core)
+#include "../src/boot_internal.h"     // KILN_BOOT_INTERNAL_SERVICE (Kiln-internal)
 #include "../src/tickstats_internal.h"  // kiln.internal.tickstats and kiln.internal.tickstats.host (Kiln-internal)
 
 namespace {
@@ -101,6 +102,8 @@ const void* table() { return nullptr; }
 int published = 0;
 void service_published(KilnOwner, std::string_view, uint32_t) { ++published; }
 }  // namespace caps
+const KilnBootInternalApi boot_internal_own{{sizeof(KilnBootInternalApi), KILN_BOOT_INTERNAL_VERSION}, nullptr};
+const KilnBootInternalApi* boot_internal_table() { return &boot_internal_own; }
 }  // namespace kiln
 #define KILN_TASKS_HOST_SERVICE "kiln.internal.tasks.host"  // tasks_host.h
 #define KILN_TASKS_HOST_VERSION 1u
@@ -158,6 +161,18 @@ void managed_host_view() {
     check(api_service_managed_host(mv, 1) == &mod_values::backend, "the host view resolves the core's mod-values backend");
     check(api_service_managed_host(mv, 2) == nullptr, "...not for a later version");
     check(api_service(mv, 1) == nullptr && api_service_services(mv, 1) == nullptr, "the plugins' and the services' views never resolve it");
+    // kiln.internal.boot: Kiln.Host reads bootId for mods.json through it, no other view resolves or publishes it
+    const KilnStr boot_svc{KILN_BOOT_INTERNAL_SERVICE, std::strlen(KILN_BOOT_INTERNAL_SERVICE)};
+    check(std::string_view(KILN_BOOT_INTERNAL_SERVICE) == "kiln.internal.boot" && internal_name(sv(boot_svc)),
+          "the boot internal table has a Kiln-internal name");
+    check(api_service_managed_host(boot_svc, KILN_BOOT_INTERNAL_VERSION) == &boot_internal_own,
+          "the host view resolves kiln.internal.boot");
+    check(api_service_managed_host(boot_svc, KILN_BOOT_INTERNAL_VERSION + 1) == nullptr, "...not for a later version");
+    check(api_service(boot_svc, 1) == nullptr && api_service_services(boot_svc, 1) == nullptr,
+          "the plugins' and services' views never resolve kiln.internal.boot");
+    check(api_register_service_services(1, boot_svc, &spoof) == KILN_ERR_INVALID_ARGUMENT &&
+              api_register_service(2, boot_svc, &spoof) == KILN_ERR_INVALID_ARGUMENT,
+          "nobody can publish kiln.internal.boot");
     check(api_register_service_services(1, mv, &spoof) == KILN_ERR_INVALID_ARGUMENT &&
               api_register_service(2, mv, &spoof) == KILN_ERR_INVALID_ARGUMENT,
           "nobody publishes that name, not even a Kiln service owner");
