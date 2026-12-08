@@ -3280,7 +3280,7 @@ uint32_t clones_pack_rollback(KilnOwner owner) {
         }
         it->owner = was.owner, it->source = was.source, it->fields = was.fields, it->body = was.body, it->orphan = was.orphan;
         it->texts = was.texts, it->placeholder = was.placeholder, it->mod = was.mod, it->reg_id = was.reg_id;
-        it->warnings = was.warnings;
+        it->warnings = was.warnings, it->parse_notes = was.parse_notes;
         ++it->version;
         LOGI("gamedata: %s clone %s (%s) is back as it was before the pack that threw (%s)", section_name(it->section), it->name.c_str(),
              gt.c_str(), owner_label(it->owner).c_str());

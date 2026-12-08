@@ -130,9 +130,10 @@ RegistryLive g6_live() {
     in.pin_definition = [](const auto&, const auto&, auto*) { return true; };
     return in;
 }
-registry::ModInput g6_mod(const RegistryLive& in, const std::string& mod, const json& edits, const char* stage = "add") {
+registry::ModInput g6_mod(const RegistryLive& in, const std::string& mod, const json& edits, const char* stage = "add", uint8_t generation = 0) {
     registry::ModInput m;
     m.id = mod;
+    m.generation = generation;
     registry::Batch b;
     std::vector<registry::Refusal> refused;
     std::string why;
@@ -789,11 +790,21 @@ void drop_tables() {
                  {"like", "game:t5_plant_growth_yellow_gentian_seedling_0"}},
             json{{"registry", "drops"}, {"entry", "add"}, {"id", "nightcrops:lily_kept"},
                  {"like", "game:t5_plant_growth_yellow_gentian_seedling_0"}},
+            json{{"registry", "drops"}, {"entry", "add"}, {"id", "nightcrops:lily_gen1_clear"},
+                 {"like", "game:t5_plant_growth_yellow_gentian_seedling_0"}},
+            json{{"registry", "drops"}, {"entry", "add"}, {"id", "nightcrops:lily_addlike_chance"},
+                 {"like", "game:t5_plant_growth_yellow_gentian_seedling_0"},
+                 {"fields", {{"entries", json::array({json{{"item", "game:wood"}, {"count", {{"min", 1}, {"max", 1}}}, {"chance", 0.5}, {"weight", 100.0}}})}}}},
         })),
         g6_mod(in_clr, "nightcrops", json::array({
             json{{"registry", "drops"}, {"select", {{"id", "nightcrops:lily_empty"}}}, {"field", "entries"}, {"list", "clear"}},
             json{{"registry", "drops"}, {"select", {{"id", "nightcrops:lily_kept"}}}, {"field", "entries[0].chance"}, {"op", 0.5}},
         }), "alter"),
+        g6_mod(in_clr, "nightcrops_gen1", json::array({
+            json{{"registry", "drops"}, {"select", {{"id", "nightcrops:lily_gen1_clear"}}}, {"field", "entries"}, {"list", "clear"}},
+            json{{"registry", "drops"}, {"select", {{"id", "nightcrops:lily_gen1_clear"}}}, {"field", "entries"},
+                 {"list", {{"append", json::array({json{{"item", "game:bench_item"}, {"count", {{"min", 2}, {"max", 3}}}, {"chance", 1.0}}})}}}},
+        }), "alter", 1),
     };
     compose_into(in_clr);
     for (const auto& [ref, d] : in_clr.result.definitions) {
@@ -810,9 +821,13 @@ void drop_tables() {
     const json clr_def = lower_clr("nightcrops:lily_cleared");
     const json emp_def = lower_clr("nightcrops:lily_empty");
     const json kept_def = lower_clr("nightcrops:lily_kept");
+    const json gen1_clr_def = lower_clr("nightcrops:lily_gen1_clear");
+    const json addlike_chance_def = lower_clr("nightcrops:lily_addlike_chance");
     g6(clr_def.value("clearStacks", false), "added table replacing copied entries sets clearStacks: " + clr_def.dump());
     g6(emp_def.value("clearStacks", false), "added table cleared at GameStart sets clearStacks: " + emp_def.dump());
     g6(!kept_def.value("clearStacks", false), "added table keeping copied stack leaves clearStacks off: " + kept_def.dump());
+    g6(gen1_clr_def.value("clearStacks", false), "generation-1 mod clearing added table at GameStart sets clearStacks: " + gen1_clr_def.dump());
+    g6(!addlike_chance_def.value("clearStacks", false), "AddLike modifying only chance (whole-list set keeping base prefix) leaves clearStacks off: " + addlike_chance_def.dump());
     auto* saved_ts = g_registry_type_size;
     auto* saved_fo = g_registry_field_offset;
     g_registry_type_size = [](const char* q) -> uint32_t {

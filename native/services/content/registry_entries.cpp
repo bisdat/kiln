@@ -374,9 +374,22 @@ json drop_table_definition(const registry::EntryRef& ref, const registry::EntryD
     if (!added_identity(ref, in, &guid, &num, why)) return nullptr;
     bool clear_stacks = false;
     if (const auto fo = in.result.fields.find(registry::FieldRef{ref.registry, ref.id, "entries"}); fo != in.result.fields.end()) {
+        auto keeps_prefix = [](const Value& res, const Value& base) {
+            if (base.kind != Value::List) return true;
+            if (res.kind != Value::List || res.list.size() < base.list.size()) return false;
+            for (size_t i = 0; i < base.list.size(); ++i) {
+                const Value *a = res.list[i].leaf("item"), *b = base.list[i].leaf("item");
+                if (!a || !b || !(*a == *b)) return false;
+            }
+            return true;
+        };
         for (const registry::ChainRow& r : fo->second.chain) {
-            if (r.generation != 0 || r.element.on) continue;
-            if (r.op.set || r.list == registry::ListOp::Clear || r.list == registry::ListOp::Replace) {
+            if (r.kind != registry::WriterKind::Registry || r.stand_in || r.element.on) continue;
+            if (r.list == registry::ListOp::Clear || r.list == registry::ListOp::Replace) {
+                clear_stacks = true;
+                break;
+            }
+            if (r.op.set && (fo->second.base.kind != Value::List || !keeps_prefix(fo->second.result, fo->second.base))) {
                 clear_stacks = true;
                 break;
             }
