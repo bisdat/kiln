@@ -12,6 +12,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "../backpack_scroll.h"
@@ -295,6 +296,47 @@ void test_layout_resolution() {
         Layout bad{};
         CHECK(!resolve_layout(c.fn(), pl, &bad));
     }
+    CHECK(!resolve_layout(base.fn(), pl, nullptr));
+    for (int64_t bad_tag : {int64_t{0}, int64_t{8}}) {
+        Captures c = base;
+        c.values["ui/bp.alloc_tag"] = bad_tag;
+        Layout bad{};
+        CHECK(!resolve_layout(c.fn(), pl, &bad));
+    }
+    for (int64_t bad_align : {int64_t{4}, int64_t{24}, int64_t{128}}) {
+        Captures c = base;
+        c.values["ui/bp.alloc_align"] = bad_align;
+        Layout bad{};
+        CHECK(!resolve_layout(c.fn(), pl, &bad));
+    }
+    {
+        Captures c = base;
+        c.values["ui/bp.alloc_slot"] = static_cast<int64_t>(kAllocTableSlots * 8);
+        Layout bad{};
+        CHECK(!resolve_layout(c.fn(), pl, &bad));
+    }
+    {
+        Captures c = base;
+        c.values["ui/bp.actionbar_b"] = c.values["ui/bp.actionbar_a"];
+        Layout bad{};
+        CHECK(!resolve_layout(c.fn(), pl, &bad));
+    }
+    {
+        Captures c = base;
+        c.values["ui/bp.layout_consume_input"] = c.values["ui/bp.layout_content_drag"];
+        Layout bad{};
+        CHECK(!resolve_layout(c.fn(), pl, &bad));
+    }
+    {
+        // Overlapping model vector headers must be rejected.
+        Captures c = base;
+        const int64_t shift = 0x10;
+        for (const char* k : {"ui/bp.model_views", "ui/bp.model_views_count", "ui/bp.model_views_cap",
+                              "ui/bp.model_views_grow", "ui/bp.model_views_alloc", "ui/bp.model_views_inline"})
+            c.values[k] = base.values.at(k) - (base.values.at("ui/bp.model_views") - base.values.at("ui/bp.model_indices") - shift);
+        Layout bad{};
+        CHECK(!resolve_layout(c.fn(), pl, &bad));
+    }
 }
 
 void test_bounded_allocator_and_vectors() {
@@ -313,11 +355,81 @@ void test_bounded_allocator_and_vectors() {
     CHECK(bounded_alloc(l.max_alloc_bytes + 1, 16, l.max_alloc_bytes, l.alloc_align, &stats, &fake_raw_alloc) == nullptr);
     CHECK(bounded_alloc(64, 128, l.max_alloc_bytes, l.alloc_align, &stats, &fake_raw_alloc) == nullptr);
     CHECK(bounded_alloc(64, 24, l.max_alloc_bytes, l.alloc_align, &stats, &fake_raw_alloc) == nullptr);
-    CHECK(stats.refused_allocs.load() == 4);
+    CHECK(bounded_alloc(64, size_t{1} << 63, l.max_alloc_bytes, l.alloc_align, &stats, &fake_raw_alloc) == nullptr);
+    CHECK(bounded_alloc(std::numeric_limits<size_t>::max(), 16, l.max_alloc_bytes, l.alloc_align, &stats, &fake_raw_alloc) ==
+          nullptr);
+    CHECK(bounded_alloc(64, std::numeric_limits<size_t>::max(), l.max_alloc_bytes, l.alloc_align, &stats, &fake_raw_alloc) ==
+          nullptr);
+    // Invalid min_align must still fail even if alignment > min_align.
+    CHECK(bounded_alloc(64, 32, l.max_alloc_bytes, 24, &stats, &fake_raw_alloc) == nullptr);
+    CHECK(bounded_alloc(64, 32, l.max_alloc_bytes, 0, &stats, &fake_raw_alloc) == nullptr);
+    CHECK(stats.refused_allocs.load() == 9);
     CHECK(stats.live_blocks.load() == 0);
     // Free of nullptr is a safe no-op.
     bounded_free(nullptr, &stats, &fake_raw_free);
     CHECK(stats.total_frees.load() == 0 && stats.live_blocks.load() == 0);
+
+    // 1b. Foreign-pointer free and double-free protection (must never invoke raw_free or underflow live_blocks).
+    {
+        int raw_free_calls = 0;
+        auto counted_free = [&](void* p) {
+            ++raw_free_calls;
+            fake_raw_free(p);
+        };
+        alignas(16) uint8_t foreign_buf[64]{};
+        bounded_free(foreign_buf, &stats, counted_free);
+        CHECK(raw_free_calls == 0);
+        CHECK(stats.live_blocks.load() == 0);
+        CHECK(stats.total_frees.load() == 0);
+        CHECK(stats.refused_frees.load() == 1);
+
+        void* p = bounded_alloc(128, 32, l.max_alloc_bytes, l.alloc_align, &stats, &fake_raw_alloc);
+        CHECK(p != nullptr && (reinterpret_cast<uintptr_t>(p) % 32) == 0);
+        CHECK(stats.live_blocks.load() == 1);
+        bounded_free(p, &stats, counted_free);
+        CHECK(raw_free_calls == 1 && stats.live_blocks.load() == 0 && stats.total_frees.load() == 1);
+        // Second free of the same pointer must be refused safely.
+        bounded_free(p, &stats, counted_free);
+        CHECK(raw_free_calls == 1 && stats.live_blocks.load() == 0 && stats.total_frees.load() == 1);
+        CHECK(stats.refused_frees.load() == 2);
+
+        // Live-block table cap (kMaxLiveBlocks) refuses excess allocs without calling or leaking raw_alloc.
+        std::vector<void*> held;
+        for (size_t i = 0; i < kMaxLiveBlocks; ++i) {
+            void* blk = bounded_alloc(64, 16, l.max_alloc_bytes, l.alloc_align, &stats, &fake_raw_alloc);
+            CHECK(blk != nullptr);
+            held.push_back(blk);
+        }
+        int excess_raw_calls = 0;
+        CHECK(bounded_alloc(64, 16, l.max_alloc_bytes, l.alloc_align, &stats,
+                            [&](size_t n, size_t a) {
+                                ++excess_raw_calls;
+                                return fake_raw_alloc(n, a);
+                            }) == nullptr);
+        CHECK(excess_raw_calls == 0);
+        CHECK(stats.live_blocks.load() == kMaxLiveBlocks);
+        for (void* blk : held) bounded_free(blk, &stats, counted_free);
+        CHECK(stats.live_blocks.load() == 0);
+
+        // Multithreaded concurrent alloc/free stress test.
+        std::vector<std::thread> workers;
+        for (int t = 0; t < 4; ++t) {
+            workers.emplace_back([&] {
+                for (int i = 0; i < 64; ++i) {
+                    void* blk = bounded_alloc(128, 16, l.max_alloc_bytes, l.alloc_align, &stats, &fake_raw_alloc);
+                    if (blk) {
+                        std::memset(blk, 0xaa, 128);
+                        bounded_free(blk, &stats, &fake_raw_free);
+                    }
+                }
+            });
+        }
+        for (auto& w : workers) w.join();
+        CHECK(stats.live_blocks.load() == 0);
+
+        // Reset alloc/free counters for downstream checks.
+        stats.reset();
+    }
 
     // 2. Normal vanilla inventory (<= 128 items: 72 generic indices, 96 views): ZERO heap allocations!
     {
@@ -423,11 +535,13 @@ void test_screens_viewport_and_params() {
     CHECK(!is_backpack_screen(screens, 22));  // StorageChest
     CHECK(!is_backpack_screen(screens, 0));
 
-    // Missing enum fails closed.
+    // Missing / out-of-byte-range enum fails closed.
     const BackpackScreens missing = resolve_screens([](std::string_view, std::string_view) -> int64_t { return -1; });
     CHECK(!screens_ready(missing));
     CHECK(!is_backpack_screen(missing, 9));
     CHECK(!is_backpack_screen(missing, 4));
+    const BackpackScreens out_of_byte = resolve_screens([](std::string_view, std::string_view) -> int64_t { return 256; });
+    CHECK(!screens_ready(out_of_byte));
 
     Layout l{};
     CHECK(resolve_layout(valid_captures().fn(), valid_params_layout(), &l));
@@ -440,6 +554,24 @@ void test_screens_viewport_and_params() {
         CHECK(!v24.wrap);
         const Viewport v56 = compute_viewport(l, 0, 56, 8, root_1440, grid_vanilla);
         CHECK(!v56.wrap);
+    }
+    // 128 slots overflowing a shorter viewport still wraps (no vector growth needed, scroll still applies),
+    // and max bound 512 slots wraps cleanly.
+    {
+        const float root_720[4] = {0.0f, 0.0f, 1280.0f, 1000.0f};
+        const float grid_128[4] = {50.0f, 100.0f, 640.0f, 1280.0f};
+        const Viewport v128 = compute_viewport(l, 0, 128, 8, root_720, grid_128);
+        CHECK(v128.wrap && v128.rows == 16.0f);
+        const Viewport v512 = compute_viewport(l, 0, kMaxUiItems, 8, root_1440, grid_vanilla);
+        CHECK(v512.wrap && v512.rows == 64.0f);
+    }
+    // Negative top offset (grid above root_rect) clamps cleanly; insufficient remaining height fails closed.
+    {
+        const float grid_above[4] = {120.0f, 10.0f, 770.0f, 1710.0f};
+        const Viewport v_above = compute_viewport(l, 0, 152, 8, root_1440, grid_above);
+        CHECK(v_above.wrap && std::fabs(v_above.height - root_1440[3] * kMaxViewportFraction) < 0.01f);
+        const float grid_low[4] = {120.0f, 1800.0f, 770.0f, 1710.0f};  // leaves < 2 rows above action bars
+        CHECK(!compute_viewport(l, 0, 152, 8, root_1440, grid_low).wrap);
     }
 
     // 3. Expanded +128 backpack (152 slots = 19 rows) exceeds available height -> wraps and preserves action bars!
@@ -499,6 +631,13 @@ void test_screens_viewport_and_params() {
     CHECK(params[pl.hot_key_mask] == (0x01 | pl.hot_keys));
     CHECK(params[pl.scroll_bar + pl.bar_flag_a] == 1);
     CHECK(params[pl.scroll_bar + pl.bar_flag_b] == 1);
+    CHECK(std::memcmp(params + pl.scroll_bar + pl.bar_cfg_a, cfg + pl.cfg_a, 32) == 0);
+    CHECK(std::memcmp(params + pl.scroll_bar + pl.bar_cfg_b, cfg + pl.cfg_b, 32) == 0);
+    CHECK(std::memcmp(params + pl.scroll_bar + pl.bar_cfg_c, cfg + pl.cfg_c, 8) == 0);
+    float s24 = 0.0f, s20 = 0.0f;
+    std::memcpy(&s24, params + pl.scroll_bar + pl.bar_size24[0], 4);
+    std::memcpy(&s20, params + pl.scroll_bar + pl.bar_size20, 4);
+    CHECK(s24 == 24.0f && s20 == 20.0f);
 
     // 9. kiln.json + env switch precedence.
     CHECK(kui::setting_with_env(-1, kui::chat_setting("{}", "backpackScroll", true)) == true);

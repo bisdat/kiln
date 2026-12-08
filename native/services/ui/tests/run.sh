@@ -140,9 +140,12 @@ else
     echo "SKIP menu_scroll signatures: supply KILN_CLIENT_EXE (a static client copy)"
 fi
 # native Backpack grid scrolling and >128 slot vector growth (kiln#206; backpack_scroll.h, backpack_scroll.cpp)
-g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../../core/abi" -I"$here/../../../third_party" \
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -I"$here/../../../core/abi" -I"$here/../../../third_party" \
     "$here/backpack_scroll_test.cpp" -o "$out/backpack_scroll_test"
 "$out/backpack_scroll_test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread -I"$here/../../../core/abi" -I"$here/../../../third_party" \
+    "$here/backpack_scroll_test.cpp" -o "$out/backpack_scroll_tsan_test"
+"$out/backpack_scroll_tsan_test"
 bash "$here/run-backpack-scroll-host.sh"
 if [[ -n ${KILN_CLIENT_EXE:-} ]]; then
     python3 -I "$here/backpack_scroll_sigdb_test.py" --exe "$KILN_CLIENT_EXE" ${KILN_CLIENT_NEW_EXE:+--exe "$KILN_CLIENT_NEW_EXE"}

@@ -55,6 +55,10 @@ FakeNode g_root_node, g_grid_node, g_view_node, g_inner_node;
 bool g_fail_fixed_height = false;
 bool g_fail_align = false;
 bool g_stop_in_fixed_height = false;
+bool g_null_outer_node = false;
+bool g_null_inner_node = false;
+bool g_null_state = false;
+bool g_fail_state_path = false;
 float g_scroll_offset = 0.0f;
 bool g_state_is_new = true;
 int g_begin_calls = 0, g_end_calls = 0;
@@ -104,7 +108,7 @@ void __fastcall fake_begin(void* layout, uint8_t, void*, void*, void* params) {
     ++g_begin_calls;
     std::memcpy(g_last_params, params, sizeof g_last_params);
     g_frames.push_back(layout);
-    FakeNode* n = &g_view_node;
+    FakeNode* n = g_null_outer_node ? nullptr : &g_view_node;
     std::memcpy(static_cast<uint8_t*>(layout) + g_bp.frame.node, &n, sizeof n);
 }
 void __fastcall fake_end(void* layout) {
@@ -121,11 +125,11 @@ void* __fastcall fake_params_init(void* p) {
     return p;
 }
 void* __fastcall fake_bar_init(void* p) { return p; }
-void* __fastcall fake_state(void*, uint64_t, uint32_t, void*, uint32_t) { return &g_scroll_offset; }
+void* __fastcall fake_state(void*, uint64_t, uint32_t, void*, uint32_t) { return g_null_state ? nullptr : &g_scroll_offset; }
 bool __fastcall fake_state_new(void*) { return g_state_is_new; }
 void* __fastcall fake_vstack(void* builder, float) {
     g_frames.push_back(builder);
-    FakeNode* n = &g_inner_node;
+    FakeNode* n = g_null_inner_node ? nullptr : &g_inner_node;
     std::memcpy(static_cast<uint8_t*>(builder) + g_bp.frame.node, &n, sizeof n);
     return n;
 }
@@ -173,7 +177,7 @@ KilnResult KILN_CALL fake_constant(KilnStr name, int64_t* out) {
     return KILN_OK;
 }
 KilnResult KILN_CALL fake_path(int32_t kind, char* out, size_t cap, size_t* len) {
-    if (kind != KILN_PATH_STATE) return KILN_ERR_NOT_FOUND;
+    if (kind != KILN_PATH_STATE || g_fail_state_path) return KILN_ERR_NOT_FOUND;
     const char s[] = "state";
     if (sizeof(s) - 1 >= cap) return KILN_ERR_BUFFER_TOO_SMALL;
     std::memcpy(out, s, sizeof s);
@@ -314,6 +318,7 @@ void reset_all() {
     g_frames.clear();
     g_begin_calls = g_end_calls = 0;
     g_fail_fixed_height = g_fail_align = g_stop_in_fixed_height = false;
+    g_null_outer_node = g_null_inner_node = g_null_state = g_fail_state_path = false;
     g_scroll_offset = 0.0f;
     g_state_is_new = true;
     g_last_cap_state = g_last_cap_reason = 999;
@@ -401,12 +406,44 @@ int main() {
     g_test_env_switch = 0;
     CHECK(!backpack_scroll_install());
     CHECK(kiln::test::installs == 0);
+    CHECK(g_last_cap_state == KILN_CAP_UNAVAILABLE && g_last_cap_reason == KILN_CAP_REASON_POLICY);
+    CHECK(g_last_cap_text == "KILN_BACKPACK_SCROLL=0");
 
-    // 2. Partial hook failure revokes already-installed hooks cleanly.
+    // Env KILN_BACKPACK_SCROLL=1 overrides kiln.json ui.backpackScroll=false.
+    reset_all();
+    g_test_json_opt = false;
+    g_test_env_switch = 1;
+    CHECK(backpack_scroll_install());
+    CHECK(kiln::test::installs == 4);
+    CHECK(g_last_cap_state == KILN_CAP_AVAILABLE);
+
+    // Feature missing / layout check / overlapping hook distance / missing state dir refuse cleanly.
+    reset_all();
+    g_feature_on = false;
+    CHECK(!backpack_scroll_install());
+    CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+
+    reset_all();
+    g_syms["ui/BackpackGridAfterDraw"] = g_syms["ui/BackpackGridDrawCall"] + 13;  // < 14 bytes
+    CHECK(!backpack_scroll_install());
+    CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+
+    reset_all();
+    g_consts.erase("ui/bp.inline_cap");
+    CHECK(!backpack_scroll_install());
+    CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+
+    reset_all();
+    g_fail_state_path = true;
+    CHECK(!backpack_scroll_install());
+    CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_FAULTED);
+
+    // 2. Partial hook failure revokes already-installed hooks cleanly and leaves trying empty.
     reset_all();
     kiln::test::fail_target = 0x1000;  // 4th hook fails
     CHECK(!backpack_scroll_install());
     CHECK(kiln::test::installs == 3 && kiln::test::revokes == 3);
+    CHECK(g_bp.trying.empty());
     CHECK(g_last_cap_state == KILN_CAP_UNAVAILABLE && g_last_cap_reason == KILN_CAP_REASON_FAULTED);
 
     // 3. Normal install installs close_hook BEFORE open_hook, all 4 hooks in, capability available.
@@ -451,21 +488,75 @@ int main() {
         void** vtbl = *reinterpret_cast<void***>(filt_alloc & ~uintptr_t{1});
         auto alloc_call = reinterpret_cast<void*(__fastcall*)(void*, size_t, size_t, uintptr_t, uint8_t)>(vtbl[1]);
         auto free_call = reinterpret_cast<void(__fastcall*)(void*, void*, uintptr_t)>(vtbl[2]);
-        void* p = alloc_call(reinterpret_cast<void*>(filt_alloc & ~uintptr_t{1}), 256 * 0x48, 16, 0, 0);
+        void* obj = reinterpret_cast<void*>(filt_alloc & ~uintptr_t{1});
+        void* p = alloc_call(obj, 256 * 0x48, 16, 0, 0);
         CHECK(p != nullptr && (reinterpret_cast<uintptr_t>(p) % 16) == 0);
-        CHECK(g_bp.alloc_stats.live_blocks.load() == 1);
+        CHECK(g_alloc.stats.live_blocks.load() == 1);
         // Oversized request refused cleanly.
-        CHECK(alloc_call(reinterpret_cast<void*>(filt_alloc & ~uintptr_t{1}), 1024 * 0x48, 16, 0, 0) == nullptr);
-        free_call(reinterpret_cast<void*>(filt_alloc & ~uintptr_t{1}), p, 0);
-        CHECK(g_bp.alloc_stats.live_blocks.load() == 0);
+        CHECK(alloc_call(obj, 1024 * 0x48, 16, 0, 0) == nullptr);
+        // Foreign pointer & double-free through real vtable slot are safely refused!
+        alignas(16) uint8_t stack_foreign[64]{};
+        free_call(obj, stack_foreign, 0);
+        CHECK(g_alloc.stats.live_blocks.load() == 1 && g_alloc.stats.refused_frees.load() == 1);
+        free_call(obj, p, 0);
+        CHECK(g_alloc.stats.live_blocks.load() == 0);
+        free_call(obj, p, 0);
+        CHECK(g_alloc.stats.live_blocks.load() == 0 && g_alloc.stats.refused_frees.load() == 2);
+
+        // Concurrent threads exercising real vtable alloc & free slots.
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 4; ++t) {
+            threads.emplace_back([&] {
+                for (int i = 0; i < 40; ++i) {
+                    void* blk = alloc_call(obj, 256 * 0x48, 16, 0, 0);
+                    if (blk) {
+                        std::memset(blk, 0x55, 256 * 0x48);
+                        free_call(obj, blk, 0);
+                    }
+                }
+            });
+        }
+        for (auto& th : threads) th.join();
+        CHECK(g_alloc.stats.live_blocks.load() == 0);
+
+        // Mid-session turn_off() & exit: armed blocks stay freeable, while new models are NOT armed!
+        void* pre_disable = alloc_call(obj, 256 * 0x48, 16, 0, 0);
+        CHECK(pre_disable != nullptr && g_alloc.stats.live_blocks.load() == 1);
+        turn_off("mid-session test disable");
+        backpack_scroll_exit();
+        FakeFrameAndGroup post_fg;
+        post_fg.init(152);
+        KilnRegisters post_r{};
+        post_r.rcx = reinterpret_cast<uintptr_t>(post_fg.model);
+        before_local_inventory_model(post_r);
+        uintptr_t post_alloc = 0;
+        std::memcpy(&post_alloc, post_fg.model + 0x08 + 0x20, 8);
+        CHECK(post_alloc == 0);
+        free_call(obj, pre_disable, 0);
+        CHECK(g_alloc.stats.live_blocks.load() == 0);
     }
 
-    // 5. Vanilla backpack (56 slots) & action-bar groups (kind 5/6): ZERO scroll wrapping, ZERO crash marker written!
+    // Re-install cleanly for remaining UI & crash-guard tests.
+    reset_all();
+    CHECK(backpack_scroll_install());
+
+    // 5. Vanilla backpack (56 slots), non-backpack screens, and action-bar groups (kind 5/6): ZERO wrapping/marker!
     {
         FakeFrameAndGroup fg;
         run_wrapped_frame(fg, 56, 0);
         run_wrapped_frame(fg, 152, 5);
         run_wrapped_frame(fg, 152, 6);
+        g_test_screen.hud_screen = 1;  // InGame
+        run_wrapped_frame(fg, 152, 0);
+        g_test_screen.hud_screen = 22;  // StorageChest
+        run_wrapped_frame(fg, 152, 0);
+        g_test_screen.hud_screen = 9;
+        g_test_screen.ui_state = 0;  // not PLAY
+        run_wrapped_frame(fg, 152, 0);
+        g_test_screen.ui_state = KILN_UI_STATE_PLAY;
+        g_bp.screens_read.store(false);
+        run_wrapped_frame(fg, 152, 0);
+        g_bp.screens_read.store(true);
         CHECK(g_begin_calls == 0 && g_end_calls == 0);
         CHECK(!trying_exists());
     }
@@ -536,7 +627,54 @@ int main() {
         g_fail_align = true;
         run_wrapped_frame(fg, 152, 0);
         CHECK(g_begin_calls == 1 && g_end_calls == 1 && g_frames.empty());
-        CHECK(!g_bp.on.load());
+        CHECK(!g_bp.on.load() && !g_bp.pair.open);
+    }
+
+    // 10b. Partial/null nodes from ScrollLayoutBegin / UiVStack unwind cleanly; null state and double-open disable cleanly!
+    reset_all();
+    CHECK(backpack_scroll_install());
+    {
+        FakeFrameAndGroup fg;
+        g_null_outer_node = true;
+        run_wrapped_frame(fg, 152, 0);
+        CHECK(g_begin_calls == 1 && g_end_calls == 1 && g_frames.empty());
+        CHECK(!g_bp.on.load() && !g_bp.pair.open);
+    }
+    reset_all();
+    CHECK(backpack_scroll_install());
+    {
+        FakeFrameAndGroup fg;
+        g_null_inner_node = true;
+        run_wrapped_frame(fg, 152, 0);
+        CHECK(g_begin_calls == 1 && g_end_calls == 1 && g_frames.empty());
+        CHECK(!g_bp.on.load() && !g_bp.pair.open);
+    }
+    reset_all();
+    CHECK(backpack_scroll_install());
+    {
+        FakeFrameAndGroup fg;
+        g_null_state = true;
+        run_wrapped_frame(fg, 152, 0);
+        CHECK(g_begin_calls == 0 && g_end_calls == 0 && g_frames.empty());
+        CHECK(!g_bp.on.load() && !g_bp.pair.open);
+        for (uint32_t i = 0; i < menu_scroll::kIdleFrames; ++i) backpack_scroll_after_frame();
+        CHECK(!trying_exists());
+    }
+    reset_all();
+    CHECK(backpack_scroll_install());
+    {
+        FakeFrameAndGroup fg;
+        fg.init(152, 0, 8);
+        KilnRegisters r{};
+        r.rbp = reinterpret_cast<uintptr_t>(fg.frame);
+        r.r14 = reinterpret_cast<uintptr_t>(fg.group);
+        r.r15 = reinterpret_cast<uintptr_t>(fg.model);
+        on_backpack_grid(r);
+        CHECK(g_bp.pair.open && g_frames.size() == 2);
+        on_backpack_grid(r);  // unbalanced open while already open
+        CHECK(!g_bp.on.load() && g_bp.broken);
+        after_backpack_grid(r);  // still unwinds the outer open scroll layout
+        CHECK(!g_bp.pair.open && g_frames.empty());
     }
 
     // 11. Crash guard across restarts: leftover .trying -> moved to .off on same version/build; retried on new build!
@@ -544,11 +682,22 @@ int main() {
     fake_disk::files[L"state\\backpack-scroll.trying"] = menu_scroll::marker_text(g_kiln_ver, g_build_sha);
     CHECK(!backpack_scroll_install());
     CHECK(!trying_exists() && off_exists());
+    CHECK(g_bp.trying.empty());
     CHECK(kiln::test::installs == 0);
     // Same build again: stays off.
     CHECK(!backpack_scroll_install());
+    CHECK(g_bp.trying.empty());
     CHECK(kiln::test::installs == 0);
+    // Failed write in arm_guard() must not leave guard.on_disk set.
+    reset_all();
+    CHECK(backpack_scroll_install());
+    fake_disk::fail_writes = true;
+    CHECK(!arm_guard());
+    CHECK(!g_bp.guard.on_disk && !g_bp.guard.busy);
     // New game build: deletes .off and installs cleanly!
+    reset_all();
+    fake_disk::files[L"state\\backpack-scroll.trying"] = menu_scroll::marker_text(g_kiln_ver, g_build_sha);
+    CHECK(!backpack_scroll_install());
     g_build_sha = "build-2";
     CHECK(backpack_scroll_install());
     CHECK(!off_exists() && kiln::test::installs == 4);

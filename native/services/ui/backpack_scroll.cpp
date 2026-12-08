@@ -33,6 +33,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "backpack_scroll.h"
@@ -68,6 +69,20 @@ constexpr size_t kBuilderRoom = 0x80;   // kiln-game-value: sigdb ui/frame.tail 
 
 // Top-left ({Start=1, Start=1}) node alignment for the scroll view's inner vertical stack.
 constexpr uint16_t kInnerAlign = 0x0101;  // kiln-game-value: kept: UI node alignment {Start=1, Start=1} for scroll VStack (kiln#206, verified on client 27093864)
+constexpr uintptr_t kMinUserAddr = 0x10000;  // kiln-game-value: not a game value: Win64 null-guard page floor (same as ui.cpp rd())
+
+// Process-lifetime trivially-destructible allocator runtime: remains valid across mid-session turn-off, world switches,
+// and process-exit static teardown so any armed vector still grows (bounded) and frees cleanly.
+struct AllocatorRuntime {
+    void* table[backpack_scroll::kAllocTableSlots]{};
+    struct alignas(16) Obj {
+        void** table;
+    } obj{table};
+    std::atomic<size_t> max_bytes{0};
+    std::atomic<size_t> min_align{0};
+    backpack_scroll::AllocatorStats stats{};
+} g_alloc;
+static_assert(std::is_trivially_destructible_v<AllocatorRuntime>);
 
 struct BackpackState {
     ScrollBeginFn begin = nullptr;
@@ -100,9 +115,8 @@ struct BackpackState {
     menu_scroll::Pair pair{};
     menu_scroll::Nest nest{};
 
-    // Bounded allocator state (process lifetime so any vector armed before a turn-off still frees cleanly).
+    // Tagged allocator pointer handed to fresh vectors (points into trivially-destructible g_alloc).
     uintptr_t tagged_allocator = 0;
-    backpack_scroll::AllocatorStats alloc_stats{};
 
     // Scroll layout scratch storage (UI thread only).
     alignas(16) uint8_t scroll_layout[kLayoutRoom]{};
@@ -126,18 +140,14 @@ struct BackpackState {
 
 // ---- bounded allocator vtable (process lifetime, same tagged interface as worldtables/preview.cpp) ----
 void* __fastcall alloc_fn(void*, size_t bytes, size_t alignment, uintptr_t, uint8_t) {
-    return backpack_scroll::bounded_alloc(bytes, alignment, g_bp.layout.max_alloc_bytes, g_bp.layout.alloc_align,
-                                          &g_bp.alloc_stats, [](size_t n, size_t a) { return _aligned_malloc(n, a); });
+    return backpack_scroll::bounded_alloc(bytes, alignment, g_alloc.max_bytes.load(std::memory_order_acquire),
+                                          g_alloc.min_align.load(std::memory_order_acquire), &g_alloc.stats,
+                                          [](size_t n, size_t a) { return _aligned_malloc(n, a); });
 }
 void __fastcall free_fn(void*, void* data, uintptr_t) {
-    backpack_scroll::bounded_free(data, &g_bp.alloc_stats, [](void* p) { _aligned_free(p); });
+    backpack_scroll::bounded_free(data, &g_alloc.stats, [](void* p) { _aligned_free(p); });
 }
 void* __fastcall none_fn(void*) { return nullptr; }
-
-void* g_alloc_table[backpack_scroll::kAllocTableSlots]{};
-struct alignas(16) AllocatorObj {
-    void** table;
-} g_alloc_obj{g_alloc_table};
 
 // ---- helpers ----
 std::wstring widen(const std::string& s) {
@@ -238,7 +248,10 @@ bool arm_guard() {
     if (!menu_scroll::guard_begin(g_bp.guard, menu_scroll::Try::wrap)) return true;
     g_bp.clear_marker = false;
     g_bp.clear_retry = 0;
-    return write_marker();
+    if (write_marker()) return true;
+    g_bp.guard.on_disk = false;
+    g_bp.guard.busy = false;
+    return false;
 }
 
 void clear_marker(const char* why) {
@@ -265,6 +278,7 @@ uint64_t pack_f32(float a, float b) {
 
 // ---- guarded game-memory helpers (no C++ objects with destructors inside __try) ----
 __declspec(noinline) bool seh_arm_model_vectors(uintptr_t model_ptr) {
+    if (model_ptr < kMinUserAddr) return false;
     __try {
         auto* base = reinterpret_cast<uint8_t*>(model_ptr);
         backpack_scroll::arm_vector(base + g_bp.layout.model_indices, g_bp.layout, g_bp.tagged_allocator);
@@ -276,6 +290,7 @@ __declspec(noinline) bool seh_arm_model_vectors(uintptr_t model_ptr) {
 }
 
 __declspec(noinline) bool seh_arm_collection_vector(uintptr_t model_ptr, uintptr_t out_vec_ptr) {
+    if (model_ptr < kMinUserAddr || out_vec_ptr < kMinUserAddr) return false;
     __try {
         const auto* model = reinterpret_cast<const uint8_t*>(model_ptr);
         const uint64_t count = backpack_scroll::read_u64(model + g_bp.layout.model_indices + g_bp.layout.vec_count);
@@ -301,6 +316,7 @@ struct GridInputs {
 
 __declspec(noinline) bool seh_read_grid_inputs(uintptr_t frame_ptr, uintptr_t group_ptr, uintptr_t model_ptr,
                                                bool want_model_counts, GridInputs* out) {
+    if (frame_ptr < kMinUserAddr || group_ptr < kMinUserAddr) return false;
     __try {
         const auto* frame = reinterpret_cast<const uint8_t*>(frame_ptr);
         const auto* group = reinterpret_cast<const uint8_t*>(group_ptr);
@@ -310,8 +326,9 @@ __declspec(noinline) bool seh_read_grid_inputs(uintptr_t frame_ptr, uintptr_t gr
         std::memcpy(&out->root_node, frame + g_bp.layout.root_node, sizeof out->root_node);
         std::memcpy(&out->grid_node, frame + g_bp.layout.grid_node, sizeof out->grid_node);
         const auto* app = *reinterpret_cast<const uint8_t* const*>(g_bp.ui_app);
-        if (app) out->config = *reinterpret_cast<const uint8_t* const*>(app + g_bp.ui_config);
-        if (want_model_counts && model_ptr) {
+        if (reinterpret_cast<uintptr_t>(app) >= kMinUserAddr)
+            out->config = *reinterpret_cast<const uint8_t* const*>(app + g_bp.ui_config);
+        if (want_model_counts && model_ptr >= kMinUserAddr) {
             const auto* model = reinterpret_cast<const uint8_t*>(model_ptr);
             out->model_indices = backpack_scroll::read_u64(model + g_bp.layout.model_indices + g_bp.layout.vec_count);
             out->model_views = backpack_scroll::read_u64(model + g_bp.layout.model_views + g_bp.layout.vec_count);
@@ -325,7 +342,7 @@ __declspec(noinline) bool seh_read_grid_inputs(uintptr_t frame_ptr, uintptr_t gr
 
 __declspec(noinline) void rect_of(void* node, float out[4]) {
     out[0] = out[1] = out[2] = out[3] = NAN;
-    if (!node) return;
+    if (reinterpret_cast<uintptr_t>(node) < kMinUserAddr) return;
     __try {
         const float* r = g_bp.rect(node);
         for (int i = 0; i < 4; ++i) out[i] = r[i];
@@ -412,6 +429,7 @@ __declspec(noinline) bool seh_end() {
 }
 
 __declspec(noinline) bool seh_read_float(const float* p, float* out) {
+    if (reinterpret_cast<uintptr_t>(p) < kMinUserAddr) return false;
     __try {
         *out = *p;
         return true;
@@ -573,10 +591,10 @@ void backpack_scroll_test_reset() {
     g_bp.pair = {};
     g_bp.nest = {};
     g_bp.tagged_allocator = 0;
-    g_bp.alloc_stats.live_blocks.store(0);
-    g_bp.alloc_stats.total_allocs.store(0);
-    g_bp.alloc_stats.total_frees.store(0);
-    g_bp.alloc_stats.refused_allocs.store(0);
+    for (void*& slot : g_alloc.table) slot = nullptr;
+    g_alloc.max_bytes.store(0);
+    g_alloc.min_align.store(0);
+    g_alloc.stats.reset();
     g_bp.state = nullptr;
     g_bp.last_offset = 0.0f;
     g_bp.offset_lines = 0;
@@ -676,12 +694,14 @@ bool backpack_scroll_install() {
              moved || written ? g_bp.off_u8.c_str() : g_bp.trying_u8.c_str(),
              moved || written ? "" : "; the off record could not be written, the marker stays");
         report(KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, "the game ended while an earlier start tried it (kiln/state/backpack-scroll.off)");
+        g_bp.trying.clear();
         return false;
     }
     case menu_scroll::Start::off_recorded:
         logf(KILN_LOG_INFO, "ui: native backpack scrolling is off: it ended the game before with this Kiln version and game "
                             "build (delete %s to try again)", g_bp.off_u8.c_str());
         report(KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, "it ended the game before with this Kiln version and game build (kiln/state/backpack-scroll.off)");
+        g_bp.trying.clear();
         return false;
     case menu_scroll::Start::try_it:
         if (off != menu_scroll::File::absent) DeleteFileW(g_bp.off.c_str());
@@ -689,10 +709,12 @@ bool backpack_scroll_install() {
     }
 
     // Build the bounded allocator vtable before installing any hooks.
-    for (void*& slot : g_alloc_table) slot = reinterpret_cast<void*>(&none_fn);
-    g_alloc_table[g_bp.layout.alloc_slot / sizeof(void*)] = reinterpret_cast<void*>(&alloc_fn);
-    g_alloc_table[g_bp.layout.free_slot / sizeof(void*)] = reinterpret_cast<void*>(&free_fn);
-    g_bp.tagged_allocator = reinterpret_cast<uintptr_t>(&g_alloc_obj) | g_bp.layout.alloc_tag;
+    g_alloc.max_bytes.store(g_bp.layout.max_alloc_bytes, std::memory_order_release);
+    g_alloc.min_align.store(g_bp.layout.alloc_align, std::memory_order_release);
+    for (void*& slot : g_alloc.table) slot = reinterpret_cast<void*>(&none_fn);
+    g_alloc.table[g_bp.layout.alloc_slot / sizeof(void*)] = reinterpret_cast<void*>(&alloc_fn);
+    g_alloc.table[g_bp.layout.free_slot / sizeof(void*)] = reinterpret_cast<void*>(&free_fn);
+    g_bp.tagged_allocator = reinterpret_cast<uintptr_t>(&g_alloc.obj) | g_bp.layout.alloc_tag;
 
     // Install close_hook before open_hook so a mid-hook at BackpackGridDrawCall never overlaps BackpackGridAfterDraw.
     if (!g_bp.close_hook.install_checked(g_api, g_owner, end, &after_backpack_grid, "ui/BackpackGridAfterDraw") ||
@@ -703,6 +725,7 @@ bool backpack_scroll_install() {
         g_bp.collect_hook = {};
         g_bp.open_hook = {};
         g_bp.close_hook = {};
+        g_bp.trying.clear();
         logf(KILN_LOG_WARN, "ui: native backpack scrolling could not install its hooks");
         report(KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, "its hooks could not be installed");
         return false;
