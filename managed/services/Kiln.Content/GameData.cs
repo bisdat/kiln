@@ -1021,10 +1021,16 @@ public readonly record struct GameDataArrayGrow(int Count, string? Type = null)
     /// <summary>Shorthand for <c>new GameDataArrayGrow(count)</c>.</summary>
     public static implicit operator GameDataArrayGrow(int count) => new(count);
 
-    internal JsonNode ToJsonNode() =>
-        string.IsNullOrEmpty(Type)
+    internal JsonNode ToJsonNode()
+    {
+        if (Count is < 1 or > 64)
+            throw new ArgumentOutOfRangeException(nameof(Count), Count, "GrowArrays count must be between 1 and 64.");
+        if (Type is not null && string.IsNullOrWhiteSpace(Type))
+            throw new ArgumentException("GrowArrays variant type name cannot be empty or whitespace.", nameof(Type));
+        return Type is null
             ? JsonValue.Create(Count)
             : new JsonObject { ["count"] = Count, ["type"] = Type };
+    }
 }
 
 /// <summary>
@@ -1074,24 +1080,25 @@ public sealed class GameDataClone
     public JsonObject ToJson()
     {
         var o = new JsonObject { ["guid"] = Guid.ToString("D"), ["name"] = Name, ["base"] = Base };
-        if (Fields.Count + Values.Count > 0)
+        if ((Fields?.Count ?? 0) + Values.Count > 0)
         {
             var f = new JsonObject();
-            foreach (var (k, v) in Fields) f[k] = v?.DeepClone();
+            if (Fields is not null)
+                foreach (var (k, v) in Fields) f[k] = v?.DeepClone();
             foreach (var (k, v) in Values.Json) f[k] = v.DeepClone();
             o["fields"] = f;
         }
-        if (RemoveComponents.Count > 0)
-            o["removeComponents"] = new JsonArray(RemoveComponents.Select(c => (JsonNode)JsonValue.Create(c)).ToArray());
-        if (AddComponents.Count > 0)
-            o["addComponents"] = new JsonArray(AddComponents.Select(c => (JsonNode)JsonValue.Create(c)).ToArray());
-        if (CopyComponents.Count > 0)
+        if (RemoveComponents is { Count: > 0 })
+            o["removeComponents"] = new JsonArray(RemoveComponents.Select(c => (JsonNode?)JsonValue.Create(c)).ToArray());
+        if (AddComponents is { Count: > 0 })
+            o["addComponents"] = new JsonArray(AddComponents.Select(c => (JsonNode?)JsonValue.Create(c)).ToArray());
+        if (CopyComponents is { Count: > 0 })
         {
             var cc = new JsonObject();
             foreach (var (comp, from) in CopyComponents) cc[comp] = from;
             o["copyComponents"] = cc;
         }
-        if (GrowArrays.Count > 0)
+        if (GrowArrays is { Count: > 0 })
         {
             var ga = new JsonObject();
             foreach (var (path, spec) in GrowArrays) ga[path] = spec.ToJsonNode();
@@ -1099,7 +1106,7 @@ public sealed class GameDataClone
         }
         if (!string.IsNullOrEmpty(DisplayName)) o["displayName"] = DisplayName;
         if (!string.IsNullOrEmpty(Description)) o["description"] = Description;
-        if (Texts.Count > 0)
+        if (Texts is { Count: > 0 })
         {
             var t = new JsonObject();
             foreach (var (lang, x) in Texts)

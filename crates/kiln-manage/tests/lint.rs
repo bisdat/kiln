@@ -1316,6 +1316,34 @@ fn template_clone_copy_components_and_grow_arrays_schema() {
             "format": 1,
             "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_EmptyType", "base": "Base", "growArrays": { "a.b": { "count": 2, "type": "" } } }] }
         })),
+        ("grow_empty_key", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_EmptyKey", "base": "Base", "growArrays": { "": 2 } }] }
+        })),
+        ("grow_missing_count", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_MissingCount", "base": "Base", "growArrays": { "a.b": { "type": "BoxColliderData" } } }] }
+        })),
+        ("grow_obj_zero", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_ObjZero", "base": "Base", "growArrays": { "a.b": { "count": 0 } } }] }
+        })),
+        ("grow_obj_over_64", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_Obj65", "base": "Base", "growArrays": { "a.b": { "count": 65 } } }] }
+        })),
+        ("grow_obj_float", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_ObjFloat", "base": "Base", "growArrays": { "a.b": { "count": 1.5 } } }] }
+        })),
+        ("grow_string_count", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_Str", "base": "Base", "growArrays": { "a.b": "2" } }] }
+        })),
+        ("grow_array_value", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_Arr", "base": "Base", "growArrays": ["a.b"] }] }
+        })),
     ];
 
     let mut files = Vec::new();
@@ -1350,4 +1378,48 @@ fn template_clone_copy_components_and_grow_arrays_schema() {
             assert_eq!(row["valid"].as_bool(), Some(expected[i]), "AJV mismatch on {}: {row}", files[i].display());
         }
     }
+
+    let cat_opts = || LintOptions { catalog: Some(fixtures().join("catalog/client.json")), no_catalog: false, ..Default::default() };
+    let cat_valid = serde_json::json!({
+        "format": 1,
+        "templates": {
+            "add": [{
+                "guid": guid,
+                "name": "Catalog_Copy_Valid",
+                "base": "Enemy_Fixture_Wolf",
+                "copyComponents": {
+                    "Health": "Enemy_Fixture_Wolf",
+                    "Faction": "0000d001-0000-4000-8000-000000000001",
+                    "Destructible": "0x0d000001",
+                    "Interactable": "item:Weapon_Fixture_Sword"
+                }
+            }]
+        }
+    }).to_string();
+    let cat_ok_path = dir.join("catalog_valid/content/a.json");
+    std::fs::create_dir_all(cat_ok_path.parent().unwrap()).unwrap();
+    std::fs::write(&cat_ok_path, &cat_valid).unwrap();
+    let cat_ok = lint::lint_text(&cat_ok_path, &cat_valid, &cat_opts());
+    assert!(refuses(&cat_ok, &[]).is_empty(), "expected catalog-valid copyComponents to pass: {}", cat_ok.to_text());
+
+    let cat_missing = serde_json::json!({
+        "format": 1,
+        "templates": {
+            "add": [{
+                "guid": guid,
+                "name": "Catalog_Copy_Missing",
+                "base": "Missing_Template",
+                "copyComponents": {
+                    "Interactable": "item:Missing_Item"
+                }
+            }]
+        }
+    }).to_string();
+    let cat_bad_path = dir.join("catalog_missing/content/a.json");
+    std::fs::create_dir_all(cat_bad_path.parent().unwrap()).unwrap();
+    std::fs::write(&cat_bad_path, &cat_missing).unwrap();
+    let cat_bad = lint::lint_text(&cat_bad_path, &cat_missing, &cat_opts());
+    let kl401: Vec<_> = cat_bad.diagnostics.iter().filter(|d| d.code == "KL401" && d.severity == Severity::Error).map(|d| d.message.as_str()).collect();
+    assert!(kl401.iter().any(|m| m.contains("Missing_Template")), "expected missing base KL401 error: {}", cat_bad.to_text());
+    assert!(kl401.iter().any(|m| m.contains("Missing_Item")), "expected missing item: donor KL401 error: {}", cat_bad.to_text());
 }

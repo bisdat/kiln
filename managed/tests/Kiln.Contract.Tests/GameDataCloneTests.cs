@@ -75,4 +75,84 @@ public sealed class GameDataCloneTests
         Assert.Equal(1, (int)grow["ColliderResourceComponent.colliders[0].joltObjects"]!);
         Assert.Equal(2, (int)grow["ColliderResourceComponent.colliders[0].joltObjects[0].shapeIndexList"]!);
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(65)]
+    public void ToJson_rejects_growArrays_count_outside_native_bounds(int count)
+    {
+        var clone = new GameDataClone
+        {
+            Guid = SampleGuid,
+            Name = "Bad_Grow_Count",
+            Base = "Prop_Door_Base",
+            GrowArrays = { ["ColliderResourceComponent.colliders"] = count },
+        };
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => clone.ToJson());
+    }
+
+    [Fact]
+    public void ToJson_rejects_default_growArrays_spec()
+    {
+        var clone = new GameDataClone
+        {
+            Guid = SampleGuid,
+            Name = "Bad_Grow_Default",
+            Base = "Prop_Door_Base",
+            GrowArrays = { ["ColliderResourceComponent.colliders"] = default },
+        };
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => clone.ToJson());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void ToJson_rejects_empty_or_whitespace_growArrays_variant_type(string badType)
+    {
+        var clone = new GameDataClone
+        {
+            Guid = SampleGuid,
+            Name = "Bad_Grow_Type",
+            Base = "Prop_Door_Base",
+            GrowArrays = { ["ColliderResourceComponent.colliders[0].dataArray"] = new GameDataArrayGrow(2, badType) },
+        };
+
+        Assert.Throws<ArgumentException>(() => clone.ToJson());
+    }
+
+    [Fact]
+    public void ToJson_serializes_null_type_grow_spec_as_plain_count_and_preserves_legacy_properties_and_null_collections()
+    {
+        var clone = new GameDataClone
+        {
+            Guid = SampleGuid,
+            Name = "Legacy_Clone",
+            Base = "Enemy_Vukah_Melee",
+            DisplayName = "Legacy Name",
+            Description = "Legacy Desc",
+            Fields = null!,
+            RemoveComponents = null!,
+            AddComponents = null!,
+            CopyComponents = null!,
+            GrowArrays = { ["ColliderResourceComponent.colliders"] = new GameDataArrayGrow(3, null) },
+            Texts =
+            {
+                ["en"] = new GameDataTexts { Name = "En Name", Description = "En Desc" },
+            },
+        };
+        clone.Values.Add(new Field<float>("templates", "scale"), 2.0f);
+
+        var json = clone.ToJson();
+        Assert.Equal("Legacy Name", (string)json["displayName"]!);
+        Assert.Equal("Legacy Desc", (string)json["description"]!);
+        Assert.Equal(2.0f, (float)json["fields"]!["scale"]!);
+        Assert.Equal(3, (int)json["growArrays"]!["ColliderResourceComponent.colliders"]!);
+        Assert.Equal("En Name", (string)json["texts"]!["en"]!["name"]!);
+        Assert.Null(json["removeComponents"]);
+        Assert.Null(json["addComponents"]);
+        Assert.Null(json["copyComponents"]);
+    }
 }
