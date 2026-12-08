@@ -3874,3 +3874,109 @@ try {
     assert!(out.status.success() && said.contains("relay zipcheck: ok"),
         "the relay would refuse a report this launcher builds (players would read \"frostdev.io isn't answering\"): change the relay's zip check, or the report, before releasing: {said}");
 }
+
+#[test]
+fn clr_failure_emits_problem_and_marks_mods_json_stale() {
+    let f = Fx::healthy("clr-fail-stale");
+    f.w("kiln/state/mods.json", br#"{"format":1,"pid":412,"written":"2026-11-10T11:00:01Z","generation":3,"mods":[{"id":"stale-failed-mod","version":"1.0.0","state":"failed","reason":"stale reason"},{"id":"stale-hosted-mod","version":"1.0.0","state":"skipped","reason":"starts when you host a world (single-player or co-op)"}]}"#);
+    f.w("kiln/state/boot.json", serde_json::to_vec(&serde_json::json!({
+        "format": 1, "kiln": "0.2.0-dev.32", "pid": 900, "written": "2026-12-07T18:00:01Z",
+        "bootStarted": "2026-12-07T18:00:00.500Z", "bootId": "cur00000000000000000000000000001",
+        "side": "client", "exe": {"name": "enshrouded.exe", "verified": true}, "policy": "verified-only", "hooks": true,
+        "clr": {"started": false, "error": "the .NET host did not start (kiln.log, [clr] lines)"},
+        "profile": {"mode": "active", "id": "my-mods", "generation": 3},
+        "paths": {"game": r"Z:\var\home\frostling\Enshrouded"}, "chain": [], "plugins": [], "errors": [],
+    })).unwrap());
+    f.w("kiln/logs/kiln.log",
+        "[I 18:00:00.000] [kiln] Kiln 0.2.0-dev starting (pid 900)\n\
+         [I 18:00:00.050] [kiln] side: client\n\
+         [W 18:00:00.100] [kiln] clr: load_assembly(Kiln.Host.dll) failed (0x8007013d); trying the isolated loader\n\
+         [E 18:00:00.200] [kiln] clr: loading Kiln.Host.Entry.Init failed (0x8007013d)\n");
+    let r = build(&f.input());
+    let c = finding(&r, "clr-failed");
+    assert_eq!(c.level, Level::Problem);
+    assert!(c.text.contains("0x8007013d") && c.text.contains(".NET"), "{}", c.text);
+    assert!(r.summary.contains("mods.json") && r.summary.contains("stale"), "{}", r.summary);
+    assert!(!r.summary.contains("stale-failed-mod"), "stale mods must not be printed as loaded: {}", r.summary);
+    assert!(!r.findings.iter().any(|x| x.id == "mod-failed" || x.id == "hosted-mods"), "{:#?}", r.findings);
+}
+
+#[test]
+fn mods_json_mismatched_boot_id_and_legacy_timestamps_detect_staleness() {
+    let f = Fx::healthy("mods-bootid-stale");
+    f.w("kiln/state/boot.json", serde_json::to_vec(&serde_json::json!({
+        "format": 1, "kiln": "0.2.0-dev.32", "pid": 412, "written": "2026-11-10T11:00:01Z",
+        "bootStarted": "2026-11-10T11:00:00.200Z", "bootId": "bootnew0000000000000000000000001",
+        "side": "client", "exe": {"name": "enshrouded.exe", "verified": true}, "policy": "verified-only", "hooks": true,
+        "clr": {"started": true, "error": serde_json::Value::Null},
+        "profile": {"mode": "active", "id": "my-mods", "generation": 3},
+        "paths": {"game": r"Z:\var\home\frostling\Enshrouded"}, "chain": [], "plugins": [], "errors": [],
+    })).unwrap());
+    // Same pid and same second, but older bootId -> stale!
+    f.w("kiln/state/mods.json", br#"{"format":1,"pid":412,"written":"2026-11-10T11:00:01Z","generation":3,"bootId":"bootold0000000000000000000000000","mods":[{"id":"old-mod","version":"1.0.0","state":"failed","reason":"boom"}]}"#);
+    let r = build(&f.input());
+    assert!(r.summary.contains("stale"), "{}", r.summary);
+    assert!(!r.summary.contains("old-mod"), "{}", r.summary);
+    assert!(!r.findings.iter().any(|x| x.id == "mod-failed"), "{:#?}", r.findings);
+
+    // Matching bootId -> current!
+    f.w("kiln/state/mods.json", br#"{"format":1,"pid":412,"written":"2026-11-10T11:00:01Z","generation":3,"bootId":"bootnew0000000000000000000000001","mods":[{"id":"current-mod","version":"1.0.0","state":"loaded"}]}"#);
+    let r = build(&f.input());
+    assert!(!r.summary.contains("stale"), "{}", r.summary);
+    assert!(r.summary.contains("current-mod"), "{}", r.summary);
+
+    // Legacy without bootId, same pid, but written before boot start -> stale!
+    f.w("kiln/state/boot.json", serde_json::to_vec(&serde_json::json!({
+        "format": 1, "kiln": "0.2.0-dev.32", "pid": 412, "written": "2026-11-10T11:00:01Z",
+        "bootStarted": "2026-11-10T11:00:00Z",
+        "side": "client", "exe": {"name": "enshrouded.exe", "verified": true}, "policy": "verified-only", "hooks": true,
+        "profile": {"mode": "active", "id": "my-mods", "generation": 3},
+        "paths": {"game": r"Z:\var\home\frostling\Enshrouded"}, "chain": [], "plugins": [], "errors": [],
+    })).unwrap());
+    f.w("kiln/state/mods.json", br#"{"format":1,"pid":412,"written":"2026-11-10T10:59:50Z","generation":3,"mods":[{"id":"earlier-run-mod","version":"1.0.0","state":"loaded"}]}"#);
+    let r = build(&f.input());
+    assert!(r.summary.contains("stale"), "{}", r.summary);
+    assert!(!r.summary.contains("earlier-run-mod"), "{}", r.summary);
+}
+
+#[test]
+fn optiscaler_dbghelp_wine_and_vk_insert_conflict_emit_findings() {
+    let f = Fx::healthy("optiscaler-diag");
+    f.w("dbghelp.dll", crate::pe::build_test_dll(&["SymInitialize"], b"OptiScaler.ini"));
+    f.w("OptiScaler.ini", "[Menu]\nOverlayMenu=auto\n");
+    f.w("kiln/kiln.json", br#"{"ui":{"overlay":"on"}}"#);
+    let mut input = f.input();
+    input.install.as_mut().unwrap().platform = Platform::Proton;
+    let r = build(&input);
+
+    let dbg = finding(&r, "optiscaler-dbghelp-wine");
+    assert_eq!(dbg.level, Level::Problem);
+    assert!(dbg.text.contains("dbghelp.dll") && dbg.text.contains("dxgi.dll"), "{}", dbg.text);
+
+    let key = finding(&r, "optiscaler-menu-key");
+    assert_eq!(key.level, Level::Warning);
+    assert!(key.text.contains("Insert"), "{}", key.text);
+
+    // Windows platform: dbghelp-wine does not trigger, menu-key conflict still triggers
+    let mut win_input = f.input();
+    win_input.install.as_mut().unwrap().platform = Platform::Windows;
+    let r_win = build(&win_input);
+    assert!(!r_win.findings.iter().any(|x| x.id == "optiscaler-dbghelp-wine"), "{:#?}", r_win.findings);
+    assert_eq!(finding(&r_win, "optiscaler-menu-key").level, Level::Warning);
+
+    // Rebinding OptiScaler's ShortcutKey away from Insert clears optiscaler-menu-key
+    f.w("OptiScaler.ini", "[Menu]\nOverlayMenu=auto\nShortcutKey=0x24\n");
+    assert!(!build(&input).findings.iter().any(|x| x.id == "optiscaler-menu-key"));
+
+    // Reset OptiScaler to Insert, rebind Kiln's menu key in profile config keybinds.json -> clears optiscaler-menu-key
+    f.w("OptiScaler.ini", "[Menu]\nOverlayMenu=auto\n");
+    let kb_dir = f.root.join("data/profiles/my-mods/config");
+    std::fs::create_dir_all(&kb_dir).unwrap();
+    std::fs::write(kb_dir.join("keybinds.json"), br#"{"bindings":{"kiln.menu":"F8"}}"#).unwrap();
+    assert!(!build(&input).findings.iter().any(|x| x.id == "optiscaler-menu-key"));
+
+    // Reset keybinds to Insert, turn OverlayMenu=false -> clears optiscaler-menu-key
+    std::fs::write(kb_dir.join("keybinds.json"), br#"{"bindings":{"kiln.menu":"Insert"}}"#).unwrap();
+    f.w("OptiScaler.ini", "[Menu]\nOverlayMenu=false\n");
+    assert!(!build(&input).findings.iter().any(|x| x.id == "optiscaler-menu-key"));
+}
