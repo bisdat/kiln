@@ -1149,6 +1149,7 @@ internal static partial class KilnApis
         "P:Kiln.Items.GearReadAvailable=items.gear.read", // Can("items.gear.read")
         "P:Kiln.Items.GearWriteAvailable=items.gear.write", // Can("items.gear.write")
         "P:Kiln.Items.GiveEquipAvailable=items.give_equip", // Can("items.give_equip")
+        "P:Kiln.Items.InPlaceEquipsAvailable=items.equip", // Can("items.equip")
         "P:Kiln.Items.MoveMarksAvailable=kiln.items", // Can("kiln.items")
         "P:Kiln.Items.MovesAvailable=items.move", // Can("items.move")
         "P:Kiln.Items.MovesWithinAvailable=items.move", // Can("items.move")

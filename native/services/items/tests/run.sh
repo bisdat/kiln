@@ -22,7 +22,9 @@ for run in "items-client-stations-native-test.exe" "items-storage-native-test.ex
   # shellcheck disable=SC2086
   wine "$bin/"$run || fail=1
 done
-# the transfer hooks' world check and the sort's kept slots (xfer_logic.h, EMBER #1) on the host (no Wine, no game)
+echo "== equip_in_place_test (host)"
+bash "$here/equip_in_place_test.sh" || fail=1
+# the move / ledger / transfer rules, handlers, reports and hooks against a fake inventory world (move_test.cpp)
 echo "== xfer_logic_test (host)"
 bash "$here/xfer_logic_test.sh" || fail=1
 # kiln.items.received's pure part (received_logic.h, 0.2.0-dev.32.11; the replaced item since 0.2.0-dev.32.11): which items

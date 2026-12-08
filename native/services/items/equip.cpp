@@ -277,14 +277,26 @@ struct Selection {
     uint64_t eq[kEquipSlots];
 };
 
-bool read_selection(const Access& a, KilnEntity p, Selection* s) {
-    const auto* sel = static_cast<const uint8_t*>(other(a, A_SLOTSEL, p, kSelectionSize));
-    if (!sel) return false;
+void read_selection_raw(const void* sel_ptr, Selection* s) {
+    const auto* sel = static_cast<const uint8_t*>(sel_ptr);
     for (uint32_t i = 0; i < kEquipSlots; ++i) {
         const uint32_t inv = rd<uint32_t>(sel, i * 8);
         s->eq[i] = inv ? KILN_SLOT_ID(inv, sel[i * 8 + 4]) : 0;
     }
+}
+
+bool read_selection(const Access& a, KilnEntity p, Selection* s) {
+    const auto* sel = other(a, A_SLOTSEL, p, kSelectionSize);
+    if (!sel) return false;
+    read_selection_raw(sel, s);
     return true;
+}
+
+uint8_t page_category(const PageSet& ps, uint64_t slot) {
+    const uint32_t inv = KILN_SLOT_INVENTORY(slot);
+    for (uint32_t i = 0; i < ps.n; ++i)
+        if (ps.p[i].entity == inv) return ps.cat[i];
+    return 0;
 }
 
 const Stack* stack_in(const PageSet& ps, uint64_t slot) {
@@ -347,16 +359,21 @@ bool append_storage_pages(const Access& a, uint32_t root, PageSet* pages) {
 }
 
 void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, uint8_t* tx, KilnItemsEquipResult* res) {
-    if (!storage_mutable(KILN_SLOT_INVENTORY(r.slot)))
+    const bool unequip = (r.flags & KILN_ITEMS_EQUIP_UNEQUIP) != 0;
+    const bool dry = (r.flags & KILN_ITEMS_EQUIP_DRY_RUN) != 0;
+    const bool in_place = (r.flags & KILN_ITEMS_EQUIP_IN_PLACE) != 0;
+    if (in_place && !E.equip_in_place_ok)
+        return fail(res, KILN_ITEMS_UNAVAILABLE, "in-place equip is unavailable on this build");
+    if (!unequip && !storage_mutable(KILN_SLOT_INVENTORY(r.slot)))
         return fail(res, KILN_ITEMS_UNAVAILABLE, "player storage persistence is unavailable");
     std::vector<PageSet> v(2);
     bool init = false;
     if (!read_pages(a, p, &v[0], &init) || !init)
         return fail(res, KILN_ITEMS_NO_INVENTORY, "player %u has no initialized inventory", p);
+    const void* sel_ptr = other(a, A_SLOTSEL, p, kSelectionSize);
+    if (!sel_ptr) return fail(res, KILN_ITEMS_NO_INVENTORY, "entity %u has no equipment (SlotSelection)", p);
     Selection before{};
-    if (!read_selection(a, p, &before)) return fail(res, KILN_ITEMS_NO_INVENTORY, "entity %u has no equipment (SlotSelection)", p);
-    const bool unequip = (r.flags & KILN_ITEMS_EQUIP_UNEQUIP) != 0;
-    const bool dry = (r.flags & KILN_ITEMS_EQUIP_DRY_RUN) != 0;
+    read_selection_raw(sel_ptr, &before);
     const uint8_t gslot = r.equipment_slot;
     const int idx = gslot == KILN_ITEMS_EQUIP_ANY ? -1 : selection_index(gslot);
     Stack src{};
@@ -364,7 +381,17 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
     uint64_t from = 0;
     if (unequip) {
         from = before.eq[idx];
-        const Stack* s = stack_in(v[0], from);
+        const Stack* s = from ? stack_in(v[0], from) : nullptr;
+        if (!s && from) {
+            storage_source = storage_root(KILN_SLOT_INVENTORY(from));
+            if (storage_source) {
+                if (!storage_mutable(KILN_SLOT_INVENTORY(from)))
+                    return fail(res, KILN_ITEMS_UNAVAILABLE, "player storage persistence is unavailable");
+                if (!storage_actor(KILN_SLOT_INVENTORY(from), p))
+                    return fail(res, KILN_ITEMS_REFUSED, "the storage belongs to another player");
+                if (append_storage_pages(a, storage_source, &v[0])) s = stack_in(v[0], from);
+            }
+        }
         if (!s || is_empty(*s)) return fail(res, KILN_ITEMS_SLOT_CHANGED, "nothing is equipped in that slot of player %u", p);
         src = *s;
     } else {
@@ -386,7 +413,72 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
     res->pide = pide_of(src);
     res->from = from;
     const auto* info = static_cast<const uint8_t*>(E.item_find(src.item, a.items));
-    const bool fits = unequip || idx < 0 || !info || info[0x104] == slot_type_of(gslot);  // ItemInfo +0x104 EquipmentSlotType
+    const uint8_t item_slot_type = info ? info[0x104] : 0;  // ItemInfo +0x104 EquipmentSlotType
+    if (in_place) {
+        if (!storage_source && page_category(v[0], from) != kLinkGeneric)
+            return fail(res, KILN_ITEMS_REFUSED, "in-place equip requires a backpack, action-bar, or player storage slot");
+        if (!info) return fail(res, KILN_ITEMS_REFUSED, "unknown item: cannot equip in place");
+        if (E.equip_location_kind(info) != 4)
+            return fail(res, KILN_ITEMS_REFUSED, "the item cannot be equipped in place (worn equipment requires an equip move)");
+        const uint8_t target_slot = in_place_slot_of(gslot, item_slot_type);
+        const int target_idx = selection_index(target_slot);
+        if (target_idx < 0) {
+            res->game_error = 0x11;
+            return fail(res, KILN_ITEMS_REFUSED,
+                        gslot != KILN_ITEMS_EQUIP_ANY ? "the item does not fit that equipment slot: the game refused it"
+                                                      : "the item has no matching in-place equipment slot");
+        }
+        const uint64_t prev_cell = before.eq[target_idx];
+        const Stack* prev_stack = nullptr;
+        if (prev_cell && prev_cell != from) {
+            prev_stack = stack_in(v[0], prev_cell);
+            if (!prev_stack) {
+                if (const uint32_t prev_root = storage_root(KILN_SLOT_INVENTORY(prev_cell)); prev_root && prev_root != storage_source) {
+                    if (append_storage_pages(a, prev_root, &v[0])) prev_stack = stack_in(v[0], prev_cell);
+                }
+            }
+        }
+        const uint32_t prev_pide = (prev_stack && !is_empty(*prev_stack)) ? pide_of(*prev_stack) : 0;
+        const void* prev_info = (prev_pide && prev_pide != res->pide) ? E.item_find(prev_stack->item, a.items) : nullptr;
+        if (prev_pide && prev_pide != res->pide && !prev_info)
+            return fail(res, KILN_ITEMS_REFUSED, "unknown previously equipped item: cannot clear selection safely");
+
+        alignas(16) uint8_t s[kSetupBlock];
+        fill_equip_setup(a, p, dry, s);
+        E.tx_ctor(tx);
+        E.tx_init(tx, s);
+        alignas(8) Result12 out[3] = {};
+        uint8_t err = 0;
+        if (prev_info) {
+            E.select_equipment(&out[0], tx, 1, p, sel_ptr, target_slot, 0, prev_info, prev_pide);
+            err = out[0].error;
+        }
+        if (err == 0) {
+            E.select_equipment(&out[0], tx, 0, p, sel_ptr, target_slot, from, info, res->pide);
+            err = out[0].error;
+        }
+        if (err == 0 && !dry) E.commit(tx);
+        else E.rollback(tx);
+        E.free_arrays(tx);
+        res->equipment_slot = target_slot;
+        res->game_error = err;
+        res->status = equip_status_of(err, false, true);
+        if (err != 0) {
+            res->to = 0;
+            std::snprintf(res->message, sizeof res->message, "%s", equip_error_text(err, false, true, true));
+            return;
+        }
+        res->to = from;
+        if (prev_stack && !is_empty(*prev_stack)) {
+            res->replaced = prev_stack->item;
+            res->replaced_pide = prev_pide;
+            res->replaced_to = prev_cell;
+        }
+        res->stamp = stamp_for(res->pide, res->item);
+        res->replaced_stamp = stamp_for(res->replaced_pide, res->replaced);
+        return;
+    }
+    const bool fits = unequip || idx < 0 || !info || item_slot_type == slot_type_of(gslot);
 
     alignas(16) uint8_t s[kSetupBlock];
     fill_equip_setup(a, p, dry, s);
@@ -1185,7 +1277,8 @@ void equip_pre(uintptr_t world, uint64_t step) {
                   "equip ticket %llu%s: %s player %u slot %u -> status %d (game error 0x%02x), item 0x%08x pide %u, from "
                   "%u:%u to %u:%u, replaced 0x%08x, %u step(s)%s%s",
                   static_cast<unsigned long long>(r.ticket), (r.flags & KILN_ITEMS_EQUIP_DRY_RUN) ? " (dry run)" : "",
-                  (r.flags & KILN_ITEMS_EQUIP_UNEQUIP) ? "unequip" : "equip", r.player, r.equipment_slot, r.status,
+                  (r.flags & KILN_ITEMS_EQUIP_UNEQUIP) ? "unequip" : (r.flags & KILN_ITEMS_EQUIP_IN_PLACE) ? "equip in place" : "equip",
+                  r.player, r.equipment_slot, r.status,
                   r.game_error, r.item, r.pide, KILN_SLOT_INVENTORY(r.from), KILN_SLOT_INDEX(r.from),
                   KILN_SLOT_INVENTORY(r.to), KILN_SLOT_INDEX(r.to), r.replaced, r.steps, r.message[0] ? ": " : "",
                   r.message);
@@ -1227,7 +1320,7 @@ static KilnResult submit(KilnOwner owner, const KilnItemsEquipRequest* r, const 
     if (!r || r->size < sizeof(KilnItemsEquipRequest) || (!give && !equip_request_valid(*r))) return KILN_ERR_INVALID_ARGUMENT;
     const int state = g_state.load();
     if (!E.equip_ok || !g_w || !g_tx || !g_players || state == KILN_ITEMS_PROGRAM_NONE || state == KILN_ITEMS_PROGRAM_BROKEN ||
-        here_now() != EquipHere::Yes)
+        ((r->flags & KILN_ITEMS_EQUIP_IN_PLACE) && !E.equip_in_place_ok) || here_now() != EquipHere::Yes)
         return KILN_ERR_UNAVAILABLE;
     Request q{};
     if (slot_player(r->player)) {

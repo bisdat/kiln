@@ -7,7 +7,8 @@ using System.Runtime.InteropServices;
 
 namespace Kiln;
 
-/// <summary>Options of <see cref="Items.Equip"/> and <see cref="Items.Unequip"/>.</summary>
+/// <summary>Options of <see cref="Items.Equip"/> (and <see cref="EquipOptions.DryRun"/> of
+/// <see cref="Items.Unequip"/>).</summary>
 [Flags]
 public enum EquipOptions
 {
@@ -17,6 +18,14 @@ public enum EquipOptions
     /// <summary>Run the game's equip or unequip and roll it back: the result says what would happen, nothing
     /// changes.</summary>
     DryRun = 1,
+
+    /// <summary>Only for <see cref="Items.Equip"/>: select an item whose <c>EquipLocationKind</c> is Generic
+    /// (<see cref="EquipmentSlot.Arrow"/>, <see cref="EquipmentSlot.Spell"/>, <see cref="EquipmentSlot.FishingBait"/>,
+    /// <see cref="EquipmentSlot.RangedWeapon"/>) directly where <c>from</c> holds it without moving stacks. Valid for
+    /// owned player-storage slots and Generic player slots (backpack or action bar), consuming zero backpack slots.
+    /// Rejected on <see cref="Items.Unequip"/>, equipment sets, and gear layouts.</summary>
+    // kiln-game-value: not a game value: Kiln's own EquipOptions flag bit
+    InPlace = 2,
 }
 
 /// <summary>What <see cref="Items.Equip"/> or <see cref="Items.Unequip"/> did. <see cref="Ok"/> when the game put the item
@@ -142,17 +151,48 @@ public static unsafe partial class Items
         }
     }
 
+    // `Can(row) && ...`: the shape KILN121's guard table recognises
+    /// <summary>True when <see cref="Equip"/> accepts <see cref="EquipOptions.InPlace"/> right now: <c>items.equip</c>
+    /// is running and this runtime resolved the game's selection and location-kind helpers (since 0.2.0-dev.32, GitHub
+    /// #186). An older runtime answers false, and calling <see cref="Equip"/> with <see cref="EquipOptions.InPlace"/>
+    /// then completes with <see cref="ItemsStatus.Unavailable"/> without running anything. Read live.</summary>
+    public static bool InPlaceEquipsAvailable => Can(Caps.Equip) && InPlaceEquipsReported();
+
+    private static bool InPlaceEquipsReported()
+    {
+        var t = V5;
+        var v3 = V3;
+        if (t == null || v3 == null || v3->GetStatus2 == null || EquipStatusOf(t) is not { Available: true }) return false;
+        ItemsNative.Status2 status = default;
+        status.Size = (uint)sizeof(ItemsNative.Status2);
+        return v3->GetStatus2(&status) == ItemsNative.Ok && (status.Reserved & ItemsNative.HasEquipInPlace) != 0;
+    }
+
+    private static string InPlaceEquipsMissing()
+    {
+        if (V5 == null || V3 == null) return "Items.Equip (InPlace): kiln.items is unavailable or too old (update Kiln)";
+        var s = EquipStatusOf(V5);
+        if (!Can(Caps.Equip) || s is not { Available: true })
+            return "Items.Equip (InPlace): items.equip is not available" + (s?.Detail is { Length: > 0 } d ? ": " + d : "");
+        return "Items.Equip (InPlace): this runtime or game build does not support in-place equips (needs a newer Kiln with items.give_equip.instance_ammo)";
+    }
+
     /// <summary>
-    /// Puts an item a player has on: the stack in <paramref name="from"/> (a slot of the player's own inventories) goes
-    /// into the equipment slot <paramref name="slot"/>, or, with null, the slot the item names itself (a ring goes to
-    /// the first ring slot the game picks). Runs the game's own equip, the one a player's equip action runs, with all its
-    /// checks; what the slot held comes off as the game swaps it. The change reaches the player like their own equip,
-    /// and Kiln.Players' <c>PlayerEquipmentChangedEvent</c> follows within four steps.
+    /// Puts an item a player has on: the stack in <paramref name="from"/> (a slot of the player's own inventories, or
+    /// with <see cref="EquipOptions.InPlace"/> an owned player-storage slot or Generic player slot) goes into the
+    /// equipment slot <paramref name="slot"/>, or, with null, the slot the item names itself (a ring goes to the first
+    /// ring slot the game picks). Runs the game's own equip unless <see cref="EquipOptions.InPlace"/> selects a
+    /// Generic-kind item (<see cref="EquipmentSlot.Arrow"/>, <see cref="EquipmentSlot.Spell"/>,
+    /// <see cref="EquipmentSlot.FishingBait"/>, <see cref="EquipmentSlot.RangedWeapon"/>) in place without moving any
+    /// stack. The change reaches the player like their own equip, and Kiln.Players' <c>PlayerEquipmentChangedEvent</c>
+    /// follows within four steps.
     /// </summary>
     /// <param name="player">The player character.</param>
-    /// <param name="from">The slot holding the item (<see cref="InventorySlot.Slot"/> of <see cref="Read"/>).</param>
+    /// <param name="from">The slot holding the item (<see cref="InventorySlot.Slot"/> of <see cref="Read"/> or
+    /// <see cref="PlayerStorage.Slot"/>).</param>
     /// <param name="slot">The equipment slot; null = the item's own.</param>
-    /// <param name="options"><see cref="EquipOptions.DryRun"/> to only see what would happen.</param>
+    /// <param name="options"><see cref="EquipOptions.DryRun"/> to only see what would happen,
+    /// <see cref="EquipOptions.InPlace"/> to select in place without moving stacks.</param>
     /// <param name="itemEntity">The item entity the slot must hold (none = whatever it holds): a check that the slot
     /// did not change since it was read.</param>
     /// <returns>Completes on the tick thread one step after the step it ran in. A refusal is a result
@@ -160,7 +200,7 @@ public static unsafe partial class Items
     /// <remarks>The request runs in the next sim step, after the game handled the player's own equip actions of that step:
     /// both happen, the player's first. A player's own equip is never held back or replayed.</remarks>
     /// <exception cref="ArgumentException"><paramref name="player"/> or <paramref name="from"/> is none, or
-    /// <paramref name="slot"/> is not an <see cref="EquipmentSlot"/>.</exception>
+    /// <paramref name="slot"/> is not an <see cref="EquipmentSlot"/>, or unknown <paramref name="options"/>.</exception>
     /// <exception cref="InvalidOperationException">Not on the tick thread, or the calling mod is unloading.</exception>
     /// <exception cref="KilnUnavailableException">The capability <c>items.equip</c> is off: an older Kiln, a game build
     /// without the game's equip, kiln.world or kiln.players not loaded, no death check on this build, equip switched off
@@ -180,7 +220,7 @@ public static unsafe partial class Items
         if (player.IsNone) throw new ArgumentException("no player", nameof(player));
         if (from.IsNone) throw new ArgumentException("no slot", nameof(from));
         if (slot is { } s && !Enum.IsDefined(s)) throw new ArgumentException("not an equipment slot", nameof(slot));
-        CheckOptions(options);
+        CheckOptions(options, EquipOptions.DryRun | EquipOptions.InPlace);
         var r = new ItemsNative.EquipRequest
         {
             Size = (uint)sizeof(ItemsNative.EquipRequest),
@@ -190,13 +230,15 @@ public static unsafe partial class Items
             Pide = itemEntity.Value,
         };
         if (options.HasFlag(EquipOptions.DryRun)) r.Flags |= ItemsNative.EquipDryRun;
+        if (options.HasFlag(EquipOptions.InPlace)) r.Flags |= ItemsNative.EquipInPlace;
         return SubmitEquip(r, slot, from, "Items.Equip");
     }
 
     /// <summary>
-    /// Takes off what <paramref name="player"/> wears or holds in <paramref name="slot"/>: the game's own unequip moves it
-    /// into a free slot of the backpack. The change reaches the player like their own unequip, and Kiln.Players'
-    /// <c>PlayerEquipmentChangedEvent</c> follows within four steps.
+    /// Takes off what <paramref name="player"/> wears or holds in <paramref name="slot"/>: the game's own unequip moves
+    /// worn gear into a free slot of the backpack, or deselects an in-place item (arrows, spells, bait, ranged weapons,
+    /// including storage-selected slots) without moving it. The change reaches the player like their own unequip, and
+    /// Kiln.Players' <c>PlayerEquipmentChangedEvent</c> follows within four steps.
     /// </summary>
     /// <param name="player">The player character.</param>
     /// <param name="slot">The equipment slot to empty.</param>
@@ -204,8 +246,8 @@ public static unsafe partial class Items
     /// <returns>Completes on the tick thread one step after the step it ran in. <see cref="ItemsStatus.SlotChanged"/>
     /// when nothing is equipped there, <see cref="ItemsStatus.NoRoom"/> when the backpack has no free slot (the game
     /// then shows the player its "inventory full" notice, as for their own unequip).</returns>
-    /// <exception cref="ArgumentException"><paramref name="player"/> is none, or <paramref name="slot"/> is not an
-    /// <see cref="EquipmentSlot"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="player"/> is none, <paramref name="slot"/> is not an
+    /// <see cref="EquipmentSlot"/>, or unsupported <paramref name="options"/>.</exception>
     /// <exception cref="InvalidOperationException">Not on the tick thread, or the calling mod is unloading.</exception>
     /// <exception cref="KilnUnavailableException">The capability <c>items.equip</c> is off.</exception>
     /// <example><code>EquipResult r = await Items.Unequip(player, EquipmentSlot.Glider);</code></example>
@@ -229,11 +271,12 @@ public static unsafe partial class Items
         return SubmitEquip(r, slot, default, "Items.Unequip");
     }
 
-    /// <summary>Options other than <see cref="EquipOptions.DryRun"/> are a bad argument (a bit Kiln does not know would
-    /// otherwise run a real change).</summary>
-    internal static void CheckOptions(EquipOptions options)
+    /// <summary>Checks allowed <see cref="EquipOptions"/> bits so unknown flags fail loudly instead of silently changing
+    /// behaviour (defaults to <see cref="EquipOptions.DryRun"/>; only <see cref="Equip"/> also accepts
+    /// <see cref="EquipOptions.InPlace"/>).</summary>
+    internal static void CheckOptions(EquipOptions options, EquipOptions allowed = EquipOptions.DryRun)
     {
-        if ((options & ~EquipOptions.DryRun) != 0) throw new ArgumentException($"unknown equip options {options}", nameof(options));
+        if ((options & ~allowed) != 0) throw new ArgumentException($"unknown equip options {options}", nameof(options));
     }
 
     /// <summary>The game's keen::EquipmentSlot value of an <see cref="EquipmentSlot"/> (SlotSelection.equipment order:
@@ -298,6 +341,8 @@ public static unsafe partial class Items
         var player = new EntityId(r.Player);
         var unequip = (r.Flags & ItemsNative.EquipUnequip) != 0;
         var dry = (r.Flags & ItemsNative.EquipDryRun) != 0;
+        if ((r.Flags & ItemsNative.EquipInPlace) != 0 && !InPlaceEquipsReported())
+            return Task.FromResult(EquipResult.Fail(ItemsStatus.Unavailable, player, slot, unequip, from, InPlaceEquipsMissing(), dry));
         var mod = ModContext.CurrentMod;
         if (mod is { Alive: false }) throw new InvalidOperationException("the mod is unloading");
         var tcs = new TaskCompletionSource<EquipResult>(TaskCreationOptions.RunContinuationsAsynchronously);

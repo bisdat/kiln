@@ -398,12 +398,12 @@ public sealed class PlayerStorageMirrorTests
 
     private sealed class Equips
     {
-        public readonly List<(EntityId Player, SlotId Slot, EquipmentSlot To)> Calls = [];
+        public readonly List<(EntityId Player, SlotId Slot, EquipmentSlot To, EquipOptions Options)> Calls = [];
         public TaskCompletionSource<EquipResult>? Hold;
 
-        public Task<EquipResult> Equip(EntityId player, SlotId slot, EquipmentSlot to, EntityId entity)
+        public Task<EquipResult> Equip(EntityId player, SlotId slot, EquipmentSlot to, EquipOptions options, EntityId entity)
         {
-            Calls.Add((player, slot, to));
+            Calls.Add((player, slot, to, options));
             return Hold?.Task ?? Task.FromResult(EquipResult.Fail(ItemsStatus.Done, player, to, false, slot, "", false));
         }
     }
@@ -431,7 +431,7 @@ public sealed class PlayerStorageMirrorTests
 
         Pick(r.Ada, "quivers:quiver", AmmoKinds.Arrow, r.Arrow);
         var call = Assert.Single(equips.Calls);
-        Assert.Equal((r.Ada.Entity, r.Kiln.Run(() => q.Slot(r.Ada.Entity, 1)), EquipmentSlot.Arrow), call);  // slot 1 holds the arrows
+        Assert.Equal((r.Ada.Entity, r.Kiln.Run(() => q.Slot(r.Ada.Entity, 1)), EquipmentSlot.Arrow, EquipOptions.None), call);  // slot 1 holds the arrows
         Pick(r.Ada, "quivers:bag", AmmoKinds.Arrow, r.Arrow);        // its mod provides no ammunition of the bag
         Pick(r.Ada, "quivers:quiver", AmmoKinds.Spell, r.Spell);     // not a kind it provides
         Pick(r.Ada, "quivers:quiver", AmmoKinds.Arrow, r.Spell);     // a spell picked as an arrow
@@ -771,7 +771,7 @@ public sealed class PlayerStorageMirrorTests
         r.Give(q, r.Ada, r.Arrow, 30);
         var wait = new TaskCompletionSource<EquipResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
-        PlayerStorageMirror.EquipHook = (_, _, _, _) => ++calls == 1 ? wait.Task : Task.FromResult(Equipped(r.Ada.Entity, default, r.Arrow));
+        PlayerStorageMirror.EquipHook = (_, _, _, _, _) => ++calls == 1 ? wait.Task : Task.FromResult(Equipped(r.Ada.Entity, default, r.Arrow));
         using var ammo = r.Kiln.Run(() => As(r.Quivers, () => PlayerStorage.Client.ProvideAmmo("quivers:quiver", AmmoKinds.Arrow)));
         var pick = new StorageAmmoPick("quivers:quiver", 1, r.Arrow.Value);
         r.Kiln.Run(() => PlayerStorageMirror.HandlePick(r.Ada.Entity, pick));
@@ -876,5 +876,33 @@ public sealed class PlayerStorageMirrorTests
         Assert.Equal(1, PlayerStorageMirror.PickStateCount);
         r.Pass(2500);  // the bucket is full again: nothing is kept for the player
         Assert.Equal(0, PlayerStorageMirror.PickStateCount);
+    }
+
+    [Fact]
+    public void APickWithInPlaceOptionEquipsWithInPlaceFlagAndRefusesActivateTogether()
+    {
+        using var r = new Run();
+        var q = r.Register("quiver", 8, StorageFilter.Ammunition(AmmoKinds.Arrow | AmmoKinds.Spell));
+        r.Kiln.Step();
+        r.Kiln.PlayerStorage.JoinAndRestore(r.Ada);
+        r.Kiln.Step();
+        r.Link.See(r.Ada);
+        r.Give(q, r.Ada, r.Arrow, 30);
+        r.Give(q, r.Ada, r.Spell, 5);
+        Assert.Throws<ArgumentException>(() => r.Kiln.Run(() => As(r.Quivers, () =>
+            PlayerStorage.Client.ProvideAmmo("quivers:quiver", AmmoKinds.Arrow,
+                new PlayerStorageAmmoOptions { Activate = true, InPlace = true }))));
+
+        var equips = new Equips();
+        PlayerStorageMirror.EquipHook = equips.Equip;
+        using var ammo = r.Kiln.Run(() => As(r.Quivers, () =>
+            PlayerStorage.Client.ProvideAmmo("quivers:quiver", AmmoKinds.Arrow | AmmoKinds.Spell,
+                new PlayerStorageAmmoOptions { InPlace = true })));
+        Assert.Contains("in-place", ammo.ToString());
+        r.Kiln.Run(() => PlayerStorageMirror.HandlePick(r.Ada.Entity, new StorageAmmoPick("quivers:quiver", (byte)AmmoKinds.Arrow, r.Arrow.Value)));
+        r.Kiln.Run(() => PlayerStorageMirror.HandlePick(r.Ada.Entity, new StorageAmmoPick("quivers:quiver", (byte)AmmoKinds.Spell, r.Spell.Value)));
+        Assert.Equal(2, equips.Calls.Count);
+        Assert.Equal((r.Ada.Entity, r.Kiln.Run(() => q.Slot(r.Ada.Entity, 0)), EquipmentSlot.Arrow, EquipOptions.InPlace), equips.Calls[0]);
+        Assert.Equal((r.Ada.Entity, r.Kiln.Run(() => q.Slot(r.Ada.Entity, 1)), EquipmentSlot.Spell, EquipOptions.InPlace), equips.Calls[1]);
     }
 }

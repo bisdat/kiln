@@ -19,9 +19,15 @@ public sealed record PlayerStorageAmmoOptions
 
     /// <summary>A pick swaps the chosen stack into the backpack and equips it there, then tries to return the stack this
     /// storage activated before (<see cref="PlayerStorage.Activate"/>), instead of equipping the storage slot with
-    /// <see cref="Items.Equip"/>, where the game moves the stack into the backpack and nothing moves it back; default
-    /// false.</summary>
+    /// <see cref="Items.Equip"/>, where the game moves the stack into the backpack and nothing moves it back; mutually
+    /// exclusive with <see cref="InPlace"/>; default false.</summary>
     public bool Activate { get; init; }
+
+    /// <summary>A pick selects the chosen storage slot directly with <see cref="Items.Equip"/> using
+    /// <see cref="EquipOptions.InPlace"/> without moving any stack into the backpack (zero backpack slots consumed;
+    /// requires <see cref="Items.InPlaceEquipsAvailable"/>); mutually exclusive with <see cref="Activate"/>; default
+    /// false.</summary>
+    public bool InPlace { get; init; }
 }
 
 /// <summary>A storage's ammunition in the HUD's lists and the server half that takes its picks
@@ -75,7 +81,7 @@ public sealed class PlayerStorageAmmoProvider : IDisposable
 
     /// <summary>The provider in one line, for a log.</summary>
     public override string ToString() =>
-        $"ammunition of {FullKey} ({Kinds}{(Options.Replace ? ", replace" : "")}{(Options.Activate ? ", activate" : "")}): " +
+        $"ammunition of {FullKey} ({Kinds}{(Options.Replace ? ", replace" : "")}{(Options.Activate ? ", activate" : "")}{(Options.InPlace ? ", in-place" : "")}): " +
         (Shown ? "shown" : $"not shown here ({WhyNotShown})");
 }
 
@@ -110,6 +116,7 @@ internal static class PlayerStorageAmmo
         if (!PlayerStorage.FullKeyRule.IsMatch(fullKey))
             throw new ArgumentException($"'{fullKey}' is no storage key (\"<mod id>:<name>\", as PlayerStorage.FullKey)", nameof(fullKey));
         if (kinds == 0 || (kinds & ~(AmmoKinds.Arrow | AmmoKinds.Spell)) != 0) throw new ArgumentException("Arrow, Spell or both", nameof(kinds));
+        if (options.Activate && options.InPlace) throw new ArgumentException("Activate and InPlace cannot both be set", nameof(options));
         Items.Rows.Ensure();
         PlayerStorageMirror.Start();
         if (!PlayerStorageMirror.Open) throw ServiceCaps.Unavailable(PlayerStorage.Client.Capability);
@@ -118,7 +125,7 @@ internal static class PlayerStorageAmmo
         if (!mod.Alive) throw new InvalidOperationException($"{mod.Info.Id} is unloading");
         if (!fullKey.StartsWith(mod.Info.Id + ":", StringComparison.Ordinal))
             throw new ArgumentException($"{fullKey} is not one of {mod.Info.Id}'s storages: a mod provides only its own", nameof(fullKey));
-        var acceptor = new StorageAmmoAcceptor(fullKey, kinds, options.Activate, mod);
+        var acceptor = new StorageAmmoAcceptor(fullKey, kinds, options.Activate, options.InPlace, mod);
         PlayerStorageMirror.Accept(acceptor);
         IDisposable? hud = null;
         string? why = "Kiln.Ui is not here";

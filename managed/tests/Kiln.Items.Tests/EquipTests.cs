@@ -148,12 +148,15 @@ public sealed unsafe class EquipTests
     {
         Items.CheckOptions(EquipOptions.None);
         Items.CheckOptions(EquipOptions.DryRun);
-        Assert.Throws<ArgumentException>(() => Items.CheckOptions((EquipOptions)2));
+        Items.CheckOptions(EquipOptions.InPlace, EquipOptions.DryRun | EquipOptions.InPlace);
+        Items.CheckOptions(EquipOptions.DryRun | EquipOptions.InPlace, EquipOptions.DryRun | EquipOptions.InPlace);
+        Assert.Throws<ArgumentException>(() => Items.CheckOptions(EquipOptions.InPlace));
         using var kiln = new KilnHarness();
         kiln.Run(() =>
         {
             Assert.Throws<ArgumentException>(() => Call(() => Items.Equip(new EntityId(1), new SlotId(0x0000000100000800UL), null, (EquipOptions)4)));
             Assert.Throws<ArgumentException>(() => Call(() => Items.Unequip(new EntityId(1), EquipmentSlot.Ring0, (EquipOptions)3)));
+            Assert.Throws<ArgumentException>(() => Call(() => Items.Unequip(new EntityId(1), EquipmentSlot.Arrow, EquipOptions.InPlace)));
         });
     }
 
@@ -234,5 +237,134 @@ public sealed unsafe class EquipTests
     {
         using var kiln = new KilnHarness();
         Assert.Throws<InvalidOperationException>(() => Call(() => Items.Unequip(new EntityId(1), EquipmentSlot.Glider)));
+    }
+}
+
+[Collection("items table")]
+public sealed unsafe class EquipInPlaceTests : IDisposable
+{
+    private sealed class Backend(params string[] features) : IKilnBackend
+    {
+        public string Version => "test";
+        public bool IsTickThread => true;
+        public bool HasFeature(string name) => features.Contains(name);
+        public nint Service(string name, uint minVersion) => 0;
+        public void Log(ulong owner, LogLevel level, string text) { }
+    }
+
+    private static int _equipCalls;
+    private static ItemsNative.EquipRequest _lastEquip;
+    private static uint _status2Reserved;
+    private static byte _equipAvailable;
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static int EquipNative(ulong owner, ItemsNative.EquipRequest* r,
+        delegate* unmanaged[Cdecl]<ItemsNative.EquipResult*, void*, void> cb, void* user, ulong* ticket)
+    {
+        _equipCalls++;
+        _lastEquip = *r;
+        *ticket = 99;
+        var res = new ItemsNative.EquipResult
+        {
+            Size = (uint)sizeof(ItemsNative.EquipResult), Status = 0, Ticket = 99, Player = r->Player, Flags = r->Flags,
+            EquipmentSlot = r->EquipmentSlot, From = r->Slot, To = r->Slot,
+        };
+        cb(&res, user);
+        return ItemsNative.Ok;
+    }
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static int EquipStatus(ItemsNative.EquipStatus* s)
+    {
+        s->Available = _equipAvailable;
+        s->Program = 2;
+        return ItemsNative.Ok;
+    }
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static int MoveStub(ulong owner, ItemsNative.MoveRequest* r,
+        delegate* unmanaged[Cdecl]<ItemsNative.MoveResult*, void*, void> cb, void* user, ulong* ticket) => ItemsNative.InvalidArgument;
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static int GetStatusStub(ItemsNative.Status* s)
+    {
+        s->Transactions = 1;
+        return ItemsNative.Ok;
+    }
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static int Status2(ItemsNative.Status2* s)
+    {
+        s->Moves = 1;
+        s->Reserved = _status2Reserved;
+        return ItemsNative.Ok;
+    }
+
+    private static readonly System.Reflection.BindingFlags Statics = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+    private readonly System.Reflection.FieldInfo[] _fields = new[] { "_table", "_v3", "_v5" }
+        .Select(n => typeof(Items).GetField(n, Statics)!).ToArray();
+    private readonly object?[] _previous;
+    private readonly IKilnBackend _was = Kiln.Backend.Current;
+    private readonly ItemsNative.TableV5* _t;
+
+    public EquipInPlaceTests()
+    {
+        _previous = _fields.Select(f => f.GetValue(null)).ToArray();
+        _t = (ItemsNative.TableV5*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)sizeof(ItemsNative.TableV5));
+        _t->V4.V3.V3.V2.V1.Header = new ServiceHeader { Size = (uint)sizeof(ItemsNative.TableV5), Version = 5 };
+        _t->V4.V3.V3.V2.V1.GetStatus = &GetStatusStub;
+        _t->V4.V3.V3.Move = &MoveStub;
+        _t->V4.V3.V3.GetStatus2 = &Status2;
+        _t->Equip = &EquipNative;
+        _t->GetEquipStatus = &EquipStatus;
+        (_equipCalls, _lastEquip, _status2Reserved, _equipAvailable) = (0, default, ItemsNative.HasEquipInPlace, 1);
+        _fields[0].SetValue(null, System.Reflection.Pointer.Box(_t, typeof(ItemsNative.Table*)));
+        _fields[1].SetValue(null, null);
+        _fields[2].SetValue(null, null);
+        Kiln.Backend.Current = new Backend("items.equip");
+    }
+
+    public void Dispose()
+    {
+        for (var i = 0; i < _fields.Length; i++) _fields[i].SetValue(null, _previous[i]);
+        Kiln.Backend.Current = _was;
+        System.Runtime.InteropServices.NativeMemory.Free(_t);
+    }
+
+    [Fact]
+    public void InPlaceConstantsMatchNativeAbi()
+    {
+        Assert.Equal((0x04u, 0x80u, 2), (ItemsNative.EquipInPlace, ItemsNative.HasEquipInPlace, (int)EquipOptions.InPlace));
+    }
+
+    [Fact]
+    public void InPlaceEquipSendsFlagAndReportsAvailability()
+    {
+        Assert.True(Items.InPlaceEquipsAvailable);
+        var slot = SlotId.Of(new EntityId(201), 0);
+        var r = Items.Equip(new EntityId(1), slot, EquipmentSlot.Arrow, EquipOptions.InPlace | EquipOptions.DryRun).GetAwaiter().GetResult();
+        Assert.True(r.Ok);
+        Assert.Equal(1, _equipCalls);
+        Assert.Equal(ItemsNative.EquipInPlace | ItemsNative.EquipDryRun, _lastEquip.Flags);
+        Assert.Equal(slot.Value, _lastEquip.Slot);
+    }
+
+    [Fact]
+    public void OlderRuntimeWithoutHasEquipInPlaceReturnsUnavailableAndNeverCallsNative()
+    {
+        _status2Reserved = 0;
+        Assert.False(Items.InPlaceEquipsAvailable);
+        var slot = SlotId.Of(new EntityId(201), 0);
+        var r = Items.Equip(new EntityId(1), slot, EquipmentSlot.Arrow, EquipOptions.InPlace).GetAwaiter().GetResult();
+        Assert.Equal(ItemsStatus.Unavailable, r.Status);
+        Assert.Contains("in-place", r.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, _equipCalls);
+
+        _status2Reserved = ItemsNative.HasEquipInPlace;
+        _equipAvailable = 0;
+        Assert.False(Items.InPlaceEquipsAvailable);
+        _equipAvailable = 1;
+        Kiln.Backend.Current = new Backend();
+        Assert.False(Items.InPlaceEquipsAvailable);
     }
 }
