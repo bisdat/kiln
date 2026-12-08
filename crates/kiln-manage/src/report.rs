@@ -1883,6 +1883,19 @@ fn mods_stale_reason(
     None
 }
 
+fn menu_key_name_is_insert(key: &str) -> bool {
+    let low = key.trim().to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "" | "none" | "insert" | "wheelup" | "wheeldown" | "wheelleft" | "wheelright"
+    ) || low.starts_with("pad:")
+    {
+        return true;
+    }
+    low.strip_prefix("key")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<u32>() == Ok(45))
+}
+
 /// True unless `<config>/keybinds.json` explicitly binds `"kiln.menu"` away from `Insert`.
 fn kiln_menu_key_is_insert(
     game: &Path,
@@ -1904,12 +1917,15 @@ fn kiln_menu_key_is_insert(
     }
     paths.push(game.join(crate::paths::game::CONFIG).join("keybinds.json"));
     for p in paths {
-        if std::fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024)
-            && let Ok(text) = std::fs::read_to_string(&p)
-            && let Ok(v) = crate::jsonc::parse(&text)
+        if let Ok(meta) = std::fs::metadata(&p)
+            && meta.is_file()
         {
-            if let Some(key) = v.pointer("/bindings/kiln.menu").and_then(|k| k.as_str()) {
-                return key.trim().eq_ignore_ascii_case("insert");
+            if meta.len() <= 1024 * 1024
+                && let Ok(text) = std::fs::read_to_string(&p)
+                && let Ok(v) = crate::jsonc::parse(&text)
+                && let Some(key) = v.pointer("/bindings/kiln.menu").and_then(|k| k.as_str())
+            {
+                return menu_key_name_is_insert(key);
             }
             return true;
         }
@@ -2521,8 +2537,9 @@ pub fn build(input: &ReportInput) -> Report {
     let log_pid = kiln_log_boot.as_ref().and_then(|s| s.pid).map(u64::from);
     let last_pid = log_pid.or(boot_pid);
     let boot_matches_log = log_pid.is_none() || boot_pid == log_pid;
+    let log_clr_ok = kiln_log_boot.as_ref().is_some_and(|s| s.started && s.clr_started);
     let log_clr_failed = kiln_log_boot.as_ref().is_some_and(|s| s.started && !s.clr_started && !s.clr_errors.is_empty());
-    let boot_clr_failed = boot_matches_log && boot.as_ref().and_then(|b| b.clr.as_ref()).is_some_and(|c| !c.started && c.error.is_some());
+    let boot_clr_failed = !log_clr_ok && boot_matches_log && boot.as_ref().and_then(|b| b.clr.as_ref()).is_some_and(|c| !c.started && c.error.is_some());
     let clr_failed = log_clr_failed || boot_clr_failed;
     if clr_failed {
         let detail = kiln_log_boot.as_ref()

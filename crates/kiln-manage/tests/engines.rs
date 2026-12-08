@@ -535,11 +535,19 @@ fn optiscaler_shortcut_key_detects_insert_default_and_rebinds() {
     assert!(OptiScalerIni::shortcut_is_insert(""));
     assert!(OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=auto\n"));
     assert!(OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=0x2D\n"));
-    assert!(OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=45\n"));
-    assert!(!OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=0x24\n")); // Home
+    assert!(OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=0x002d ; Insert\n"));
+    assert!(OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey = 45 # decimal\n"));
+    assert!(OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=VK_INSERT\n"));
+    assert!(!OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=0x24 ; Home\n"));
     assert!(!OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=0x7A\n")); // F11
+    assert!(!OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=-1 ; disabled\n"));
     assert!(OptiScalerIni::shortcut_is_insert("[Hotfix]\nShortcutKey=0x24\n"));
     assert!(OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=0x24\nShortcutKey=0x2d\n"));
+    assert_eq!(OptiScalerIni::parse("[Menu]\nOverlayMenu=0 ; off\n").overlay_menu, Some(false));
+    assert_eq!(OptiScalerIni::parse("[Menu]\nOverlayMenu=no\n").overlay_menu, Some(false));
+    assert_eq!(OptiScalerIni::parse("[Menu]\nOverlayMenu=1 # on\n").overlay_menu, Some(true));
+    assert_eq!(OptiScalerIni::parse("[Menu]\nOverlayMenu=yes\n").overlay_menu, Some(true));
+    assert_eq!(OptiScalerIni::parse("[Menu]\nOverlayMenu=auto ; default\n").overlay_menu, None);
     let t = tmp("optiscaler-shortcut");
     assert!(OptiScalerIni::read_shortcut_is_insert(&t.0));
     put(&t.0, "OptiScaler.ini", b"[Menu]\nShortcutKey=0x24\n");

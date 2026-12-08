@@ -3979,4 +3979,45 @@ fn optiscaler_dbghelp_wine_and_vk_insert_conflict_emit_findings() {
     std::fs::write(kb_dir.join("keybinds.json"), br#"{"bindings":{"kiln.menu":"Insert"}}"#).unwrap();
     f.w("OptiScaler.ini", "[Menu]\nOverlayMenu=false\n");
     assert!(!build(&input).findings.iter().any(|x| x.id == "optiscaler-menu-key"));
+
+    // OverlayMenu=0 with inline comment also clears optiscaler-menu-key; ShortcutKey=0x2D with inline comment triggers it
+    f.w("OptiScaler.ini", "[Menu]\nOverlayMenu=0 ; off\n");
+    assert!(!build(&input).findings.iter().any(|x| x.id == "optiscaler-menu-key"));
+    f.w("OptiScaler.ini", "[Menu]\nOverlayMenu=auto\nShortcutKey=0x2D ; Insert\n");
+    assert_eq!(finding(&build(&input), "optiscaler-menu-key").level, Level::Warning);
+
+    // "None", empty, Wheel*, Pad:*, Key45, and malformed active keybinds.json all keep Insert active in Kiln.Ui
+    for raw in [
+        r#"{"bindings":{"kiln.menu":"None"}}"#,
+        r#"{"bindings":{"kiln.menu":""}}"#,
+        r#"{"bindings":{"kiln.menu":"WheelUp"}}"#,
+        r#"{"bindings":{"kiln.menu":"Pad:A"}}"#,
+        r#"{"bindings":{"kiln.menu":"Key45"}}"#,
+        "{bad json",
+    ] {
+        std::fs::write(kb_dir.join("keybinds.json"), raw).unwrap();
+        assert_eq!(finding(&build(&input), "optiscaler-menu-key").level, Level::Warning, "expected Insert warning for {raw}");
+    }
+    // Malformed active profile keybinds.json must not fall through to legacy kiln/config/keybinds.json
+    f.w("kiln/config/keybinds.json", br#"{"bindings":{"kiln.menu":"F8"}}"#);
+    std::fs::write(kb_dir.join("keybinds.json"), "{bad json").unwrap();
+    assert_eq!(finding(&build(&input), "optiscaler-menu-key").level, Level::Warning);
+}
+
+#[test]
+fn recovered_clr_boot_with_reused_pid_overrides_stale_boot_json_clr_error() {
+    let f = Fx::healthy("clr-reused-pid");
+    f.w("kiln/state/boot.json", serde_json::to_vec(&serde_json::json!({
+        "format": 1, "kiln": "0.2.0-dev.32", "pid": 412, "written": "2026-12-07T18:00:01Z",
+        "bootStarted": "2026-12-07T18:00:00.500Z", "bootId": "old00000000000000000000000000001",
+        "side": "client", "exe": {"name": "enshrouded.exe", "verified": true}, "policy": "verified-only", "hooks": true,
+        "clr": {"started": false, "error": "the .NET host did not start (kiln.log, [clr] lines)"},
+        "profile": {"mode": "active", "id": "my-mods", "generation": 3},
+        "paths": {"game": r"Z:\var\home\frostling\Enshrouded"}, "chain": [], "plugins": [], "errors": [],
+    })).unwrap());
+    f.w("kiln/logs/kiln.log",
+        "[I 18:00:00.000] [kiln] Kiln 0.2.0-dev starting (pid 412)\n\
+         [I 18:00:01.000] [kiln] clr: .NET up in 42 ms, Kiln.Host initialised in 15 ms\n");
+    let r = build(&f.input());
+    assert!(!r.findings.iter().any(|x| x.id == "clr-failed"), "{:#?}", r.findings);
 }

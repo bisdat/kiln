@@ -77,9 +77,14 @@ impl OptiScalerIni {
                 continue;
             }
             let Some((key, value)) = line.split_once('=') else { continue };
-            let (key, value) = (key.trim().to_ascii_lowercase(), value.trim().to_ascii_lowercase());
+            let key = key.trim().to_ascii_lowercase();
+            let value = value.split([';', '#']).next().unwrap_or("").trim().to_ascii_lowercase();
             match (section.as_str(), key.as_str()) {
-                ("menu", "overlaymenu") => menu = match value.as_str() { "false" => Some(false), "true" => Some(true), _ => None },
+                ("menu", "overlaymenu") => menu = match value.as_str() {
+                    "false" | "0" | "no" => Some(false),
+                    "true" | "1" | "yes" => Some(true),
+                    _ => None,
+                },
                 ("menu", "shortcutkey") => shortcut = value,
                 ("framegen", "fginput") => input = value,
                 ("framegen", "fgoutput") => output = value,
@@ -98,7 +103,15 @@ impl OptiScalerIni {
     pub fn shortcut_is_insert(text: &str) -> bool {
         let (_, shortcut) = Self::parse_fields(text);
         let v = shortcut.trim();
-        v.is_empty() || v == "auto" || v == "0x2d" || v == "2d" || v == "45" || v == "insert"
+        if v.is_empty() || matches!(v, "auto" | "insert" | "vk_insert" | "2d") {
+            return true;
+        }
+        if let Some(hex) = v.strip_prefix("0x") {
+            return !hex.is_empty()
+                && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                && u64::from_str_radix(hex, 16) == Ok(0x2d);
+        }
+        !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) && v.parse::<u64>() == Ok(45)
     }
 
     fn read_text(dir: &Path) -> Option<String> {

@@ -449,6 +449,10 @@ pub fn boot_state(text: &str) -> BootState {
             } else if let Some((_, who)) = m.split_once("it now leads into ") {
                 s.ui_patched_by.get_or_insert_with(|| who.split(':').next().unwrap_or(who).trim().to_string());
             }
+        } else if p.source == "hostfxr" {
+            if p.level == 'E' && s.clr_errors.len() < 10 {
+                s.clr_errors.push(format!("[hostfxr] {}", p.message));
+            }
         }
         if p.source != "kiln" {
             continue;
@@ -1027,7 +1031,7 @@ mod tests {
             "[I 12:00:00.000] [kiln] Kiln 0.2.0-dev starting (pid 100)\n\
              [I 12:00:01.000] [kiln] clr: .NET up in 42 ms, Kiln.Host initialised in 15 ms\n\
              [I 12:05:00.000] [kiln] Kiln 0.2.0-dev starting (pid 202)\n\
-             [E 12:05:00.100] [kiln] [hostfxr] Error: assembly load failure\n\
+             [E 12:05:00.100] [hostfxr] Error: assembly load failure\n\
              [W 12:05:00.150] [kiln] clr: load_assembly(Kiln.Host.dll) failed (0x8007013d); trying the isolated loader\n\
              [E 12:05:00.200] [kiln] clr: loading Kiln.Host.Entry.Init failed (0x8007013d)\n",
         );
@@ -1035,5 +1039,16 @@ mod tests {
         assert!(!fail.clr_started);
         assert!(fail.clr_errors.iter().any(|e| e.contains("0x8007013d")), "{:?}", fail.clr_errors);
         assert!(fail.clr_errors.iter().any(|e| e.contains("hostfxr")), "{:?}", fail.clr_errors);
+
+        let recovered = boot_state(
+            "[I 12:00:00.000] [kiln] Kiln 0.2.0-dev starting (pid 100)\n\
+             [E 12:00:00.100] [hostfxr] Error: earlier boot failure\n\
+             [E 12:00:00.200] [kiln] clr: loading Kiln.Host.Entry.Init failed (0x8007013d)\n\
+             [I 12:05:00.000] [kiln] Kiln 0.2.0-dev starting (pid 202)\n\
+             [I 12:05:01.000] [kiln] clr: .NET up in 30 ms, Kiln.Host initialised in 12 ms\n",
+        );
+        assert_eq!(recovered.pid, Some(202));
+        assert!(recovered.clr_started);
+        assert!(recovered.clr_errors.is_empty(), "{:?}", recovered.clr_errors);
     }
 }
