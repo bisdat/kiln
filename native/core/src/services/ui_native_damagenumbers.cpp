@@ -54,7 +54,7 @@ using HandlerList = std::vector<std::shared_ptr<Handler>>;
 struct CurrentDraw {
     bool active = false;
     uint32_t edit_flags = 0;
-    uint32_t opaque_abgr = 0xFFFFFFFFu;
+    uint32_t abgr = 0xFFFFFFFFu;
     uint32_t text_len = 0;
     uint64_t text_fnv = 0;
     char text[KILN_UI_DAMAGENUMBERS_TEXT_MAX + 1]{};
@@ -76,7 +76,7 @@ struct HookSites {
 };
 
 std::mutex g_mu;
-int g_ready = 0;  // 0 = not prepared, 1 = hooked, -1 = refused
+std::atomic<int> g_ready{0};  // 0 = not prepared, 1 = hooked, -1 = refused
 std::string g_reason;
 damagenumbers::Layout g_l;
 HookSites g_sites;
@@ -89,7 +89,7 @@ using DoAllFn = void (*)(void* ui_state);
 DoAllFn g_orig_do_all = nullptr;
 
 std::atomic<bool> g_global_hidden{false};
-KilnOwner g_hidden_owner = 0;
+std::vector<KilnOwner> g_hidden_owners;
 
 std::mutex g_handlers_mu;
 std::shared_ptr<const HandlerList> g_handlers = std::make_shared<HandlerList>();
@@ -99,6 +99,8 @@ uint64_t g_next_seq = 1;
 std::atomic<uint64_t> g_epoch{1};
 std::atomic<uint64_t> g_frame_counter{0};
 uint64_t g_last_session = 0;
+std::atomic<bool> g_ui_tick_subscribed{false};
+std::atomic<bool> g_do_all_ran_this_tick{false};
 
 damagenumbers::LiveBuffer g_live;
 
@@ -110,7 +112,7 @@ thread_local damagenumbers::DecisionCache t_decisions;
 thread_local CurrentDraw t_cur;
 
 void set_refused(const char* why) {
-    g_ready = -1;
+    g_ready.store(-1, std::memory_order_release);
     g_reason = why ? why : "ui.damage_numbers is unavailable";
     if (env().row_off) env().row_off(kFeature, g_reason.c_str());
     logf(KILN_LOG_WARN, "kiln.ui.damagenumbers: %s", g_reason.c_str());
@@ -126,11 +128,22 @@ void publish_handlers_locked() {
         if (a->order != b->order) return a->order < b->order;
         return a->seq < b->seq;
     });
-    {
-        std::lock_guard<std::mutex> hlk(g_handlers_mu);
-        g_handlers = std::move(list);
+    std::lock_guard<std::mutex> hlk(g_handlers_mu);
+    g_handlers = std::move(list);
+}
+
+void on_ui_tick(uint64_t, void*) {
+    if (g_ready.load(std::memory_order_acquire) != 1) return;
+    if (g_do_all_ran_this_tick.exchange(false, std::memory_order_acq_rel)) return;
+    t_cur.active = false;
+    const bool has_live = g_live.committed_count() > 0;
+    if (!has_live && t_decisions.size() == 0) return;
+    const uint64_t frame = g_frame_counter.fetch_add(1, std::memory_order_relaxed) + 1;
+    t_decisions.prune(frame, g_epoch.load(std::memory_order_acquire));
+    if (has_live) {
+        g_live.begin_frame(frame);
+        g_live.commit_frame(frame);
     }
-    g_epoch.fetch_add(1, std::memory_order_release);
 }
 
 std::shared_ptr<const HandlerList> snapshot_handlers() {
@@ -266,11 +279,19 @@ void read_frame_context() {
 }
 
 void KILN_CALL hk_do_all(void* ui_state) {
-    DoAllFn orig = nullptr;
-    {
-        orig = g_orig_do_all;
-    }
+    DoAllFn orig = g_orig_do_all;
     if (!orig) return;
+    if (g_ready.load(std::memory_order_acquire) != 1) {
+        orig(ui_state);
+        return;
+    }
+
+    if (!g_ui_tick_subscribed.load(std::memory_order_acquire) && env().subscribe_ui_tick) {
+        if (env().subscribe_ui_tick(&on_ui_tick, nullptr)) {
+            g_ui_tick_subscribed.store(true, std::memory_order_release);
+        }
+    }
+    g_do_all_ran_this_tick.store(true, std::memory_order_release);
 
     const uint64_t frame = g_frame_counter.fetch_add(1, std::memory_order_relaxed) + 1;
     t_frame = frame;
@@ -342,7 +363,7 @@ uint32_t format_orig_text(const KilnRegisters* r, bool is_immune, uint32_t abs_a
 void KILN_CALL on_after_anim(KilnRegisters* r, void*) {
     t_cur.active = false;
     if (!t_in_do_all || !r || (r->rax & 0xFFu) == 0) return;
-    if (g_ready <= 0 || !env().read) return;
+    if (g_ready.load(std::memory_order_acquire) <= 0 || !env().read) return;
 
     const uintptr_t entry = r->r14;
     const uintptr_t rbp = r->rbp;
@@ -539,26 +560,11 @@ void KILN_CALL on_after_anim(KilnRegisters* r, void*) {
     if (found->edit_flags & (KILN_UI_DMG_EDIT_TEXT | KILN_UI_DMG_EDIT_COLOR)) {
         t_cur.active = true;
         t_cur.edit_flags = found->edit_flags;
-        t_cur.opaque_abgr = found->opaque_abgr;
+        t_cur.abgr = found->abgr;
         t_cur.text_len = found->text_len;
         t_cur.text_fnv = found->text_fnv;
         if (found->text_len > 0) std::memcpy(t_cur.text, found->text, found->text_len);
         t_cur.text[found->text_len] = '\0';
-
-        if ((found->edit_flags & KILN_UI_DMG_EDIT_COLOR) && found->color_alpha < 255 && env().write) {
-            const float a_scale = static_cast<float>(found->color_alpha) / 255.0f;
-            if (!is_immune) {
-                const float scaled = anim_alpha * a_scale;
-                env().write(anim_base + static_cast<uintptr_t>(g_l.anim_alpha), &scaled, sizeof scaled);
-            } else {
-                float imm_alpha = 1.0f;
-                const uintptr_t imm_addr = static_cast<uintptr_t>(static_cast<intptr_t>(rbp) + g_l.anim_alpha_imm_rbp);
-                if (env().read(&imm_alpha, imm_addr, sizeof imm_alpha)) {
-                    const float scaled = imm_alpha * a_scale;
-                    env().write(imm_addr, &scaled, sizeof scaled);
-                }
-            }
-        }
     }
 }
 
@@ -575,19 +581,27 @@ void write_text_color(uintptr_t obj_addr) {
     if (!env().read(&flags, obj_addr + static_cast<uintptr_t>(g_l.obj_flags), sizeof flags)) return;
     if (!env().read(&bits, obj_addr + static_cast<uintptr_t>(g_l.obj_bits), sizeof bits)) return;
 
-    const size_t span = static_cast<size_t>(std::max({g_l.obj_color + 8, g_l.obj_flags + 2, g_l.obj_flags2 + 2,
-                                                      g_l.obj_bits + 1}));
+    const bool write_c2 = ((t_cur.abgr >> 24) & 0xFFu) < 255u;
+    uint32_t c2 = 0;
+    if (write_c2 && !env().read(&c2, obj_addr + static_cast<uintptr_t>(g_l.obj_color2), sizeof c2)) return;
+
+    const size_t span = static_cast<size_t>(std::max({g_l.obj_color + 4, g_l.obj_color2 + 4, g_l.obj_flags + 2,
+                                                      g_l.obj_flags2 + 2, g_l.obj_bits + 1}));
     if (span > damagenumbers::kMaxObjSpan) return;
     uint8_t buf[damagenumbers::kMaxObjSpan]{};
     buf[g_l.obj_bits] = bits;
     std::memcpy(buf + g_l.obj_flags, &flags, 2);
-    damagenumbers::apply_text_color_to_object(buf, g_l, t_cur.opaque_abgr);
+    if (write_c2) std::memcpy(buf + g_l.obj_color2, &c2, 4);
+    damagenumbers::apply_text_color_to_object(buf, g_l, t_cur.abgr);
 
     const uint16_t zero = 0;
     env().write(obj_addr + static_cast<uintptr_t>(g_l.obj_bits), buf + g_l.obj_bits, 1);
     env().write(obj_addr + static_cast<uintptr_t>(g_l.obj_flags), buf + g_l.obj_flags, 2);
     env().write(obj_addr + static_cast<uintptr_t>(g_l.obj_flags2), &zero, 2);
-    env().write(obj_addr + static_cast<uintptr_t>(g_l.obj_color), buf + g_l.obj_color, 8);
+    env().write(obj_addr + static_cast<uintptr_t>(g_l.obj_color), buf + g_l.obj_color, 4);
+    if (write_c2) {
+        env().write(obj_addr + static_cast<uintptr_t>(g_l.obj_color2), buf + g_l.obj_color2, 4);
+    }
 }
 
 void KILN_CALL on_val_after_format(KilnRegisters* r, void*) {
@@ -626,8 +640,9 @@ void KILN_CALL on_immune_draw_call(KilnRegisters* r, void*) {
 }
 
 bool ensure_prepared_locked() {
-    if (g_ready == 1) return true;
-    if (g_ready < 0) return false;
+    const int ready = g_ready.load(std::memory_order_acquire);
+    if (ready == 1) return true;
+    if (ready < 0) return false;
 
     damagenumbers::Layout l{};
     HookSites sites{};
@@ -658,12 +673,17 @@ bool ensure_prepared_locked() {
             KILN_OK ||
         env().hook_mid(sites.imm_text_call, "ui.damage_numbers/DmgImmuneTextCall", &on_immune_text_call) != KILN_OK ||
         env().hook_mid(sites.imm_draw_call, "ui.damage_numbers/DmgImmuneDrawCall", &on_immune_draw_call) != KILN_OK) {
-        g_orig_do_all = nullptr;
         set_refused("a damage-number mid hook was refused");
         return false;
     }
 
-    g_ready = 1;
+    if (!g_ui_tick_subscribed.load(std::memory_order_acquire) && env().subscribe_ui_tick) {
+        if (env().subscribe_ui_tick(&on_ui_tick, nullptr)) {
+            g_ui_tick_subscribed.store(true, std::memory_order_release);
+        }
+    }
+
+    g_ready.store(1, std::memory_order_release);
     g_reason.clear();
     return true;
 }
@@ -693,11 +713,13 @@ KilnResult KILN_CALL api_set_hidden(KilnOwner owner, uint32_t hidden) {
     if (owner && env().owner_alive && !env().owner_alive(owner)) return KILN_ERR_REVOKED;
     if (!ensure_prepared_locked()) return KILN_ERR_UNAVAILABLE;
     if (hidden) {
+        if (std::find(g_hidden_owners.begin(), g_hidden_owners.end(), owner) == g_hidden_owners.end()) {
+            g_hidden_owners.push_back(owner);
+        }
         g_global_hidden.store(true, std::memory_order_release);
-        g_hidden_owner = owner;
     } else {
+        g_hidden_owners.clear();
         g_global_hidden.store(false, std::memory_order_release);
-        g_hidden_owner = 0;
     }
     return KILN_OK;
 }
@@ -733,12 +755,17 @@ KilnResult KILN_CALL api_subscribe(KilnOwner owner, int32_t order, KilnUiDamageN
 KilnResult KILN_CALL api_unsubscribe(KilnHandle handle) {
     if (!handle) return KILN_ERR_INVALID_ARGUMENT;
     std::lock_guard<std::mutex> lk(g_mu);
-    const size_t before = g_handler_storage.size();
-    g_handler_storage.erase(
-        std::remove_if(g_handler_storage.begin(), g_handler_storage.end(),
-                       [handle](const auto& h) { return h->handle == handle; }),
-        g_handler_storage.end());
-    if (g_handler_storage.size() == before) return KILN_ERR_NOT_FOUND;
+    bool removed = false;
+    for (auto it = g_handler_storage.begin(); it != g_handler_storage.end();) {
+        if ((*it)->handle == handle) {
+            (*it)->live.store(false, std::memory_order_release);
+            it = g_handler_storage.erase(it);
+            removed = true;
+        } else {
+            ++it;
+        }
+    }
+    if (!removed) return KILN_ERR_NOT_FOUND;
     publish_handlers_locked();
     return KILN_OK;
 }
@@ -768,15 +795,24 @@ const KilnUiDamageNumbersApi* damagenumbers_table() { return &dn::g_api; }
 
 void damagenumbers_owner_retired(KilnOwner owner) {
     std::lock_guard<std::mutex> lk(dn::g_mu);
-    const size_t before = dn::g_handler_storage.size();
-    dn::g_handler_storage.erase(
-        std::remove_if(dn::g_handler_storage.begin(), dn::g_handler_storage.end(),
-                       [owner](const auto& h) { return h->owner == owner; }),
-        dn::g_handler_storage.end());
-    if (dn::g_handler_storage.size() != before) dn::publish_handlers_locked();
-    if (dn::g_hidden_owner == owner && owner != 0) {
-        dn::g_global_hidden.store(false, std::memory_order_release);
-        dn::g_hidden_owner = 0;
+    bool removed = false;
+    for (auto it = dn::g_handler_storage.begin(); it != dn::g_handler_storage.end();) {
+        if ((*it)->owner == owner) {
+            (*it)->live.store(false, std::memory_order_release);
+            it = dn::g_handler_storage.erase(it);
+            removed = true;
+        } else {
+            ++it;
+        }
+    }
+    if (removed) dn::publish_handlers_locked();
+    if (owner != 0) {
+        dn::g_hidden_owners.erase(
+            std::remove(dn::g_hidden_owners.begin(), dn::g_hidden_owners.end(), owner),
+            dn::g_hidden_owners.end());
+        if (dn::g_hidden_owners.empty()) {
+            dn::g_global_hidden.store(false, std::memory_order_release);
+        }
     }
 }
 
@@ -789,17 +825,20 @@ void KILN_CALL damagenumbers_world_event(const KilnWorldEvent* event, void*) {
 
 void damagenumbers_reset_for_tests() {
     std::lock_guard<std::mutex> lk(dn::g_mu);
-    dn::g_ready = 0;
+    dn::g_ready.store(0, std::memory_order_release);
     dn::g_reason.clear();
     dn::g_l = damagenumbers::Layout{};
     dn::g_sites = dn::HookSites{};
     dn::g_orig_do_all = nullptr;
     dn::g_global_hidden.store(false, std::memory_order_release);
-    dn::g_hidden_owner = 0;
+    dn::g_hidden_owners.clear();
     dn::g_handler_storage.clear();
     dn::publish_handlers_locked();
+    dn::g_epoch.store(1, std::memory_order_release);
     dn::g_frame_counter.store(0, std::memory_order_release);
     dn::g_last_session = 0;
+    dn::g_ui_tick_subscribed.store(false, std::memory_order_release);
+    dn::g_do_all_ran_this_tick.store(false, std::memory_order_release);
     dn::g_live.reset();
     dn::t_in_do_all = false;
     dn::t_frame = 0;

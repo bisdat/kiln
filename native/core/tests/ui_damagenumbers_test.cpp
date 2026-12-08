@@ -39,7 +39,7 @@ static dn::Layout sample_layout() {
     l.imm_view = 0x70;
     l.imm_text_obj = 0xe0;
     l.obj_color = 0xb0;
-    l.obj_color2 = 0xb4;
+    l.obj_color2 = 0xb8;
     l.obj_flags = 0x90;
     l.obj_flags2 = 0x92;
     l.obj_bits = 0xd4;
@@ -81,6 +81,12 @@ int main() {
         bad = l;
         bad.obj_color = 0x200;
         CHECK(!dn::layout_fits(bad), "layout rejects out-of-range text object offset");
+        bad = l;
+        bad.obj_color2 = l.obj_color;
+        CHECK(!dn::layout_fits(bad), "layout rejects overlapping obj_color2");
+        bad = l;
+        bad.obj_color2 = l.obj_color + 2;
+        CHECK(!dn::layout_fits(bad), "layout rejects partially overlapping obj_color2");
     }
 
     {
@@ -110,24 +116,34 @@ int main() {
     }
 
     {
-        // Color conversion 0xRRGGBBAA -> ABGR (always 0xFF alpha in text_color, alpha byte separate)
-        const uint32_t abgr = dn::rgba_to_opaque_abgr(0x11223380u);
-        CHECK(abgr == 0xFF332211u, "RGBA 0x11223380 converts to opaque ABGR 0xFF332211");
+        // Color conversion 0xRRGGBBAA -> ABGR (preserving straight alpha for fill & outline without clobbering float +4)
+        const uint32_t abgr = dn::rgba_to_abgr(0x11223380u);
+        CHECK(abgr == 0x80332211u, "RGBA 0x11223380 converts to ABGR 0x80332211");
         uint8_t text_obj[0x100]{};
         const auto l = sample_layout();
+        const float one = 1.0f;
+        const uint32_t black = 0xFF000000u;
+        std::memcpy(text_obj + l.obj_color + 4, &one, 4);
+        std::memcpy(text_obj + l.obj_color2, &black, 4);
+        std::memcpy(text_obj + l.obj_color2 + 4, &one, 4);
         text_obj[l.obj_flags2] = 0xAA;
         text_obj[l.obj_flags2 + 1] = 0x55;
         dn::apply_text_color_to_object(text_obj, l, abgr);
-        CHECK((text_obj[l.obj_bits] & l.color_bit) == l.color_bit, "color_bit set");
+        CHECK((text_obj[l.obj_bits] & (l.color_bit | 2u)) == (l.color_bit | 2u),
+              "color_bit and color2 bit set when alpha < 255");
         uint16_t fl = 0, fl2 = 0;
         uint32_t c1 = 0, c2 = 0;
+        float s1 = 0.0f, s2 = 0.0f;
         std::memcpy(&fl, text_obj + l.obj_flags, 2);
         std::memcpy(&fl2, text_obj + l.obj_flags2, 2);
         std::memcpy(&c1, text_obj + l.obj_color, 4);
+        std::memcpy(&s1, text_obj + l.obj_color + 4, 4);
         std::memcpy(&c2, text_obj + l.obj_color2, 4);
+        std::memcpy(&s2, text_obj + l.obj_color2 + 4, 4);
         CHECK((fl & l.color_flag) == l.color_flag, "color_flag set");
         CHECK(fl2 == 0, "flags2 cleared");
-        CHECK(c1 == abgr && c2 == abgr, "both color and color2 updated");
+        CHECK(c1 == 0x80332211u && near(s1, 1.0f), "color updated without clobbering float 1.0f multiplier");
+        CHECK(c2 == 0x80000000u && near(s2, 1.0f), "outline color2 alpha scaled without clobbering float 1.0f");
     }
 
     {
@@ -143,7 +159,7 @@ int main() {
         CHECK((d.edit_flags & KILN_UI_DMG_EDIT_TEXT) != 0 && d.text_len == 4, "valid edit text accepted");
         CHECK(std::strcmp(d.text, "CRIT") == 0, "NUL-terminated text copied");
         CHECK((d.edit_flags & KILN_UI_DMG_EDIT_COLOR) != 0 && d.rgba == 0xFF8040C0u, "color accepted");
-        CHECK(d.opaque_abgr == 0xFF4080FFu && d.color_alpha == 0xC0u, "abgr and alpha extracted");
+        CHECK(d.abgr == 0xC04080FFu && d.color_alpha == 0xC0u, "abgr and alpha extracted");
 
         e.text[0] = static_cast<char>(0xFF);
         dn::Decision bad{};

@@ -64,7 +64,7 @@ void install_sigdb() {
 
     fake::constants["ui/footer.text"] = 0x10;
     fake::constants["ui/footer.text_color"] = 0xc0;
-    fake::constants["ui/footer.text_color2"] = 0xc4;
+    fake::constants["ui/footer.text_color2"] = 0xc8;
     fake::constants["ui/footer.text_flags"] = 0xa0;
     fake::constants["ui/footer.text_flags2"] = 0xa2;
     fake::constants["ui/footer.text_bits"] = 0xe4;
@@ -120,11 +120,28 @@ DoAllHook find_do_all_hook() {
     return nullptr;
 }
 
+void (*g_ui_tick_fn)(uint64_t, void*) = nullptr;
+void* g_ui_tick_user = nullptr;
+void (*g_saved_subscribe_ui_tick)(void) = nullptr;
+
+bool fake_subscribe_ui_tick(void (*fn)(uint64_t, void*), void* user) {
+    g_ui_tick_fn = fn;
+    g_ui_tick_user = user;
+    return true;
+}
+
+void trigger_ui_tick(uint64_t frame = 1) {
+    if (g_ui_tick_fn) g_ui_tick_fn(frame, g_ui_tick_user);
+}
+
 void reset_dn() {
     fake::reset();
+    g_ui_tick_fn = nullptr;
+    g_ui_tick_user = nullptr;
     damagenumbers_reset_for_tests();
     g_open_features.clear();
     env().feature_open = [](const char* n) { return n && g_open_features.count(n) != 0; };
+    env().subscribe_ui_tick = &fake_subscribe_ui_tick;
 }
 
 struct DrawSpec {
@@ -154,6 +171,9 @@ struct FrameRunResult {
     uint64_t text_len = 0;
     uint64_t text_fnv = 0;
     uint32_t obj_color = 0;
+    float obj_color_scale = 0.0f;
+    uint32_t obj_color2 = 0;
+    float obj_color2_scale = 0.0f;
     uint16_t obj_flags = 0;
     uint16_t obj_flags2 = 0;
     uint8_t obj_bits = 0;
@@ -244,9 +264,18 @@ void KILN_CALL fake_game_do_all(void*) {
 
                 uint8_t* tobj = vrbp + 0x80;
                 const uint16_t init_fl2 = 0x7;
+                const uint32_t init_c1 = 0xFFFFFFFFu, init_c2 = 0xFF000000u;
+                const float init_one = 1.0f;
                 std::memcpy(tobj + 0x92, &init_fl2, 2);
+                std::memcpy(tobj + 0xb0, &init_c1, 4);
+                std::memcpy(tobj + 0xb4, &init_one, 4);
+                std::memcpy(tobj + 0xb8, &init_c2, 4);
+                std::memcpy(tobj + 0xbc, &init_one, 4);
                 if (val_line) val_line(&vregs, nullptr);
                 std::memcpy(&res.obj_color, tobj + 0xb0, 4);
+                std::memcpy(&res.obj_color_scale, tobj + 0xb4, 4);
+                std::memcpy(&res.obj_color2, tobj + 0xb8, 4);
+                std::memcpy(&res.obj_color2_scale, tobj + 0xbc, 4);
                 std::memcpy(&res.obj_flags, tobj + 0x90, 2);
                 std::memcpy(&res.obj_flags2, tobj + 0x92, 2);
                 res.obj_bits = tobj[0xd4];
@@ -258,7 +287,13 @@ void KILN_CALL fake_game_do_all(void*) {
                 } gt{reinterpret_cast<uintptr_t>(d.immune_text), d.immune_text ? std::strlen(d.immune_text) : 0, 0};
                 std::memcpy(rsp + 0x70, &gt, sizeof gt);
                 const uint16_t init_fl2 = 0x7;
+                const uint32_t init_c1 = 0xFFFFFFFFu, init_c2 = 0xFF000000u;
+                const float init_one = 1.0f;
                 std::memcpy(rbp + 0xe0 + 0x92, &init_fl2, 2);
+                std::memcpy(rbp + 0xe0 + 0xb0, &init_c1, 4);
+                std::memcpy(rbp + 0xe0 + 0xb4, &init_one, 4);
+                std::memcpy(rbp + 0xe0 + 0xb8, &init_c2, 4);
+                std::memcpy(rbp + 0xe0 + 0xbc, &init_one, 4);
                 if (imm_txt) imm_txt(&regs, nullptr);
                 std::memcpy(&gt, rsp + 0x70, sizeof gt);
                 if (gt.p && gt.n) res.text_drawn.assign(reinterpret_cast<const char*>(gt.p), gt.n);
@@ -266,6 +301,9 @@ void KILN_CALL fake_game_do_all(void*) {
                 res.text_fnv = gt.f;
                 if (imm_draw) imm_draw(&regs, nullptr);
                 std::memcpy(&res.obj_color, rbp + 0xe0 + 0xb0, 4);
+                std::memcpy(&res.obj_color_scale, rbp + 0xe0 + 0xb4, 4);
+                std::memcpy(&res.obj_color2, rbp + 0xe0 + 0xb8, 4);
+                std::memcpy(&res.obj_color2_scale, rbp + 0xe0 + 0xbc, 4);
                 std::memcpy(&res.obj_flags, rbp + 0xe0 + 0x90, 2);
                 std::memcpy(&res.obj_flags2, rbp + 0xe0 + 0x92, 2);
                 res.obj_bits = *(rbp + 0xe0 + 0xd4);
@@ -327,8 +365,8 @@ void native_damagenumbers_tests() {
         KilnUiDamageNumberEvent last{};
     } cap;
 
-    const KilnOwner o1 = fake::owner("mod.one");
-    const KilnOwner o2 = fake::owner("mod.two");
+    KilnOwner o1 = fake::owner("mod.one");
+    KilnOwner o2 = fake::owner("mod.two");
 
     KilnHandle h_late = 0, h_early = 0;
     CHECK(T->subscribe(
@@ -374,11 +412,13 @@ void native_damagenumbers_tests() {
     CHECK(g_frame_results.size() == 1 && g_frame_results[0].drew &&
               g_frame_results[0].text_drawn == "142 CRIT!",
           "normal path swaps GameText to combined custom string\n");
-    CHECK(g_frame_results[0].obj_color == 0xFF302010u && (g_frame_results[0].obj_flags & 0x40) &&
-              g_frame_results[0].obj_flags2 == 0 && (g_frame_results[0].obj_bits & 1),
-          "normal path applies opaque ABGR color, sets color flags/bits, clears flags2\n");
-    CHECK(std::fabs(g_frame_results[0].anim_alpha_after - 0.8f * (128.0f / 255.0f)) < 1e-3f,
-          "color alpha modulates AnimState.alpha before TintColorScope\n");
+    CHECK(g_frame_results[0].obj_color == 0x80302010u && std::fabs(g_frame_results[0].obj_color_scale - 1.0f) < 1e-4f &&
+              g_frame_results[0].obj_color2 == 0x80000000u && std::fabs(g_frame_results[0].obj_color2_scale - 1.0f) < 1e-4f &&
+              (g_frame_results[0].obj_flags & 0x40) && g_frame_results[0].obj_flags2 == 0 &&
+              (g_frame_results[0].obj_bits & 3u) == 3u,
+          "normal path applies ABGR+alpha to color1 & outline color2 without clobbering float 1.0f multipliers\n");
+    CHECK(std::fabs(g_frame_results[0].anim_alpha_after - 0.8f) < 1e-3f,
+          "normal path keeps AnimState.alpha untouched\n");
 
     // Frame 2 for the same hit instance: handler is NOT re-run, custom text/color remain cached, live snapshot tracks movement & age
     hit.anim_y = -40.0f;
@@ -422,9 +462,11 @@ void native_damagenumbers_tests() {
     CHECK(cap.calls == 3, "immune + resource change each triggered handler once\n");
     CHECK(g_frame_results.size() == 2 && g_frame_results[0].drew &&
               g_frame_results[0].text_drawn == "Immune CRIT!" &&
-              g_frame_results[0].obj_color == 0xFF302010u &&
-              std::fabs(g_frame_results[0].imm_alpha_after - (128.0f / 255.0f)) < 1e-3f,
-          "immune path swaps text, colors text_obj, and scales immune opacity\n");
+              g_frame_results[0].obj_color == 0x80302010u &&
+              std::fabs(g_frame_results[0].obj_color_scale - 1.0f) < 1e-4f &&
+              g_frame_results[0].obj_color2 == 0x80000000u &&
+              std::fabs(g_frame_results[0].imm_alpha_after - 1.0f) < 1e-3f,
+          "immune path swaps text, colors text_obj+outline with alpha, and preserves float scales\n");
     CHECK(T->copy_live(snaps, 8, &cnt, &frame_num) == KILN_OK && cnt == 2 && snaps[0].is_immune == 1 &&
               std::fabs(snaps[0].duration_seconds - 0.65f) < 1e-3f && snaps[1].is_resource_change == 1 &&
               snaps[1].target == 99 && (snaps[1].id & 1u) == 1 &&
@@ -490,6 +532,106 @@ void native_damagenumbers_tests() {
     we.event = KILN_WORLD_STOPPING;
     damagenumbers_world_event(&we, nullptr);
     CHECK(T->copy_live(snaps, 8, &cnt, &frame_num) == KILN_OK && cnt == 0, "world change clears Live snapshots\n");
+
+    // 7. UI tick without DoAllDamagePoints clears stale Live snapshots (e.g. pause menu / HUD hidden)
+    g_frame_draws = {imm};
+    run_one_frame();
+    trigger_ui_tick(1);
+    CHECK(T->copy_live(snaps, 8, &cnt, &frame_num) == KILN_OK && cnt == 1,
+          "Live persists when DoAllDamagePoints ran during this UI tick\n");
+    trigger_ui_tick(2);
+    CHECK(T->copy_live(snaps, 8, &cnt, &frame_num) == KILN_OK && cnt == 0,
+          "Live clears immediately when UI tick finishes without DoAllDamagePoints\n");
+
+    // 8. Mid-combat Subscribe/Unsubscribe, re-entrant Unsubscribe, 5-fault retirement do NOT re-fire already drawn hits
+    reset_dn();
+    install_sigdb();
+    o1 = fake::owner("mod.one");
+    o2 = fake::owner("mod.two");
+    CHECK(T->prepare(&st) == KILN_OK && st.ready == 1, "re-prepare ok\n");
+    int keep_calls = 0;
+    KilnHandle h_keep = 0, h_temp = 0;
+    CHECK(T->subscribe(
+              o1, 0,
+              [](const KilnUiDamageNumberEvent* ev, KilnUiDamageNumberEdit* ed, void* u) {
+                  if (ev->game_instance_id == 500) (*static_cast<int*>(u))++;
+                  ed->edit_flags |= KILN_UI_DMG_EDIT_TEXT;
+                  std::memcpy(ed->text, "KEPT", 4);
+                  ed->text_len = 4;
+              },
+              &keep_calls, &h_keep) == KILN_OK,
+          "subscribe keeper\n");
+    DrawSpec d_mid{};
+    d_mid.game_instance_id = 500;
+    d_mid.health_change = -50;
+    g_frame_draws = {d_mid};
+    run_one_frame();
+    CHECK(keep_calls == 1 && g_frame_results[0].text_drawn == "KEPT", "initial hit handled once\n");
+
+    // Subscribing and unsubscribing another handler mid-combat must not cause live hit 500 to re-run
+    CHECK(T->subscribe(o2, 5, [](const KilnUiDamageNumberEvent*, KilnUiDamageNumberEdit*, void*) {}, nullptr, &h_temp) ==
+              KILN_OK,
+          "subscribe mid-combat temp\n");
+    CHECK(T->unsubscribe(h_temp) == KILN_OK, "unsubscribe mid-combat temp\n");
+    run_one_frame();
+    CHECK(keep_calls == 1 && g_frame_results[0].text_drawn == "KEPT",
+          "live hit does not re-fire after unrelated subscribe/unsubscribe\n");
+
+    // Triggering 5 faults on a separate handler during hit 501 must not invalidate cached hit 500
+    struct ReEntrant {
+        const KilnUiDamageNumbersApi* api = nullptr;
+        KilnHandle target = 0;
+        int target_calls = 0;
+    } re{T, 0, 0};
+    KilnHandle h_boom = 0;
+    CHECK(T->subscribe(
+              o2, 10,
+              [](const KilnUiDamageNumberEvent* ev, KilnUiDamageNumberEdit*, void*) {
+                  if (ev->game_instance_id >= 501) throw std::runtime_error("mid-combat fault");
+              },
+              nullptr, &h_boom) == KILN_OK,
+          "subscribe mid-combat faulting handler\n");
+    for (uint64_t k = 501; k <= 505; ++k) {
+        DrawSpec fk{};
+        fk.game_instance_id = k;
+        g_frame_draws = {d_mid, fk};
+        run_one_frame();
+    }
+    g_frame_draws = {d_mid};
+    run_one_frame();
+    CHECK(keep_calls == 1 && g_frame_results[0].text_drawn == "KEPT",
+          "5-fault handler retirement does not wipe DecisionCache for concurrent hits\n");
+
+    // Re-entrant unsubscribe of a later handler inside an earlier handler stops it before invocation
+    KilnHandle h_disposer = 0;
+    CHECK(T->subscribe(
+              o1, -10,
+              [](const KilnUiDamageNumberEvent*, KilnUiDamageNumberEdit*, void* u) {
+                  auto* s = static_cast<ReEntrant*>(u);
+                  if (s->target) s->api->unsubscribe(s->target);
+              },
+              &re, &h_disposer) == KILN_OK,
+          "subscribe disposer\n");
+    CHECK(T->subscribe(
+              o2, 20,
+              [](const KilnUiDamageNumberEvent*, KilnUiDamageNumberEdit*, void* u) {
+                  static_cast<ReEntrant*>(u)->target_calls++;
+              },
+              &re, &re.target) == KILN_OK,
+          "subscribe disposable target\n");
+    DrawSpec d_re{};
+    d_re.game_instance_id = 600;
+    g_frame_draws = {d_re};
+    run_one_frame();
+    CHECK(re.target_calls == 0, "later handler unsubscribed by earlier handler is not invoked\n");
+
+    // 9. Multi-mod global Hidden ownership
+    CHECK(T->set_hidden(o1, 1) == KILN_OK, "o1 hides\n");
+    CHECK(T->set_hidden(o2, 1) == KILN_OK, "o2 also hides\n");
+    damagenumbers_owner_retired(o2);
+    CHECK(T->get_hidden(&hid) == KILN_OK && hid == 1, "retiring o2 keeps global hidden on for live o1\n");
+    damagenumbers_owner_retired(o1);
+    CHECK(T->get_hidden(&hid) == KILN_OK && hid == 0, "retiring last hiding owner o1 clears global hidden\n");
 }
 
 }  // namespace dntest

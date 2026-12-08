@@ -105,7 +105,9 @@ inline bool layout_fits(const Layout& l) {
     if (l.text_obj < 0 || l.text_obj >= kMaxStackSpan) return false;
     if (l.imm_view < 0 || l.imm_view + 24 > kMaxStackSpan) return false;
     if (l.imm_text_obj < 0 || l.imm_text_obj >= kMaxStackSpan) return false;
-    if (l.obj_color < 0 || l.obj_color + 8 > kMaxObjSpan || l.obj_color2 != l.obj_color + 4) return false;
+    if (l.obj_color < 0 || l.obj_color + 4 > kMaxObjSpan) return false;
+    if (l.obj_color2 < 0 || l.obj_color2 + 4 > kMaxObjSpan) return false;
+    if (l.obj_color2 < l.obj_color + 4 && l.obj_color < l.obj_color2 + 4) return false;
     if (l.obj_flags < 0 || l.obj_flags + 2 > kMaxObjSpan) return false;
     if (l.obj_flags2 < 0 || l.obj_flags2 + 2 > kMaxObjSpan) return false;
     if (l.obj_bits < 0 || l.obj_bits >= kMaxObjSpan) return false;
@@ -202,14 +204,15 @@ inline uint64_t synthesize_id(uint64_t game_instance_id, int64_t show_at_ns, uin
     return (h << 1) | 1ull;
 }
 
-inline uint32_t rgba_to_opaque_abgr(uint32_t rgba) {
+inline uint32_t rgba_to_abgr(uint32_t rgba) {
     const uint32_t r = (rgba >> 24) & 0xFFu;
     const uint32_t g = (rgba >> 16) & 0xFFu;
     const uint32_t b = (rgba >> 8) & 0xFFu;
-    return (0xFFu << 24) | (b << 16) | (g << 8) | r;
+    const uint32_t a = rgba & 0xFFu;
+    return (a << 24) | (b << 16) | (g << 8) | r;
 }
 
-inline void apply_text_color_to_object(uint8_t* obj, const Layout& l, uint32_t opaque_abgr) {
+inline void apply_text_color_to_object(uint8_t* obj, const Layout& l, uint32_t abgr) {
     if (!obj) return;
     obj[l.obj_bits] |= l.color_bit;
     uint16_t flags = 0;
@@ -218,8 +221,15 @@ inline void apply_text_color_to_object(uint8_t* obj, const Layout& l, uint32_t o
     std::memcpy(obj + l.obj_flags, &flags, 2);
     const uint16_t zero = 0;
     std::memcpy(obj + l.obj_flags2, &zero, 2);
-    const uint64_t both = static_cast<uint64_t>(opaque_abgr) | (static_cast<uint64_t>(opaque_abgr) << 32);
-    std::memcpy(obj + l.obj_color, &both, 8);
+    std::memcpy(obj + l.obj_color, &abgr, 4);
+    const uint32_t alpha = (abgr >> 24) & 0xFFu;
+    if (alpha < 255u) {
+        uint32_t c2 = 0;
+        std::memcpy(&c2, obj + l.obj_color2, 4);
+        c2 = (c2 & 0x00FFFFFFu) | (abgr & 0xFF000000u);
+        std::memcpy(obj + l.obj_color2, &c2, 4);
+        obj[l.obj_bits] |= 2u;
+    }
 }
 
 inline void compute_screen_pos(float canvas_x, float canvas_y, float vx, float vy, float ppu, bool metrics_valid,
@@ -253,7 +263,7 @@ struct Decision {
     uint64_t epoch = 0;
     uint32_t edit_flags = 0;
     uint32_t rgba = 0;
-    uint32_t opaque_abgr = 0xFFFFFFFFu;
+    uint32_t abgr = 0xFFFFFFFFu;
     uint8_t color_alpha = 255;
     bool hide = false;
     uint32_t text_len = 0;
@@ -276,7 +286,7 @@ inline void sanitize_edit(const KilnUiDamageNumberEdit& src, Decision* dst) {
     }
     if (flags & KILN_UI_DMG_EDIT_COLOR) {
         dst->rgba = src.rgba;
-        dst->opaque_abgr = rgba_to_opaque_abgr(src.rgba);
+        dst->abgr = rgba_to_abgr(src.rgba);
         dst->color_alpha = static_cast<uint8_t>(src.rgba & 0xFFu);
     }
     dst->hide = (flags & KILN_UI_DMG_EDIT_HIDE) != 0;
