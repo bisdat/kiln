@@ -1088,22 +1088,22 @@
         {
           "symbol": "ui/BackpackGridAfterDraw",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:698"
+          "at": "native/services/ui/backpack_scroll.cpp:720"
         },
         {
           "symbol": "ui/BackpackGridDrawCall",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:699"
+          "at": "native/services/ui/backpack_scroll.cpp:721"
         },
         {
           "symbol": "ui/BackpackCollectSlots",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:700"
+          "at": "native/services/ui/backpack_scroll.cpp:722"
         },
         {
           "symbol": "ui/BackpackLocalModelFill",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:701"
+          "at": "native/services/ui/backpack_scroll.cpp:723"
         }
       ],
       "writes": [
@@ -1113,7 +1113,7 @@
             "ui/BackpackLocalModelFill",
             "ui/BackpackCollectSlots"
           ],
-          "at": "native/services/ui/backpack_scroll.cpp:270-283"
+          "at": "native/services/ui/backpack_scroll.cpp:284-297"
         },
         {
           "what": "native scroll view wrapped around BackpackGridDraw with fixed viewport height when the grid exceeds available space above the action bars",
@@ -1124,14 +1124,14 @@
             "ui/ScrollLayoutBegin",
             "ui/ScrollLayoutEnd"
           ],
-          "at": "native/services/ui/backpack_scroll.cpp:492"
+          "at": "native/services/ui/backpack_scroll.cpp:510"
         }
       ],
       "evidence": [
-        "native/services/ui/backpack_scroll.cpp:177-182",
-        "native/services/ui/backpack_scroll.cpp:270-283",
-        "native/services/ui/backpack_scroll.cpp:492",
-        "native/services/ui/backpack_scroll.cpp:698-701",
+        "native/services/ui/backpack_scroll.cpp:187-192",
+        "native/services/ui/backpack_scroll.cpp:284-297",
+        "native/services/ui/backpack_scroll.cpp:510",
+        "native/services/ui/backpack_scroll.cpp:720-723",
         "sigdb/symbols/client.d/backpack-scroll.json:1"
       ],
       "confidence": "checked",
