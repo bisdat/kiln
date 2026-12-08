@@ -182,16 +182,19 @@ internal static class GemStock
                 m = Off;
             }
             var key = Key(m);
+            string? expectedSent;
             lock (Gate)
             {
                 if (!Sessions.TryGetValue(player.Value, out var live) || !ReferenceEquals(live, s)) continue;
                 if (!s.Due && s.Sent == key) continue;
+                s.Due = false;
+                expectedSent = s.Sent;
             }
             var ok = Deliver(player, m);
             lock (Gate)
             {
-                s.Due = false;
-                s.Sent = ok ? key : null;
+                if (!ok) s.Sent = null;
+                else if (!s.Due && s.Sent == expectedSent) s.Sent = key;
             }
         }
     }
@@ -258,37 +261,40 @@ internal static class GemStock
     /// <summary>Caches the server's latest message; applies immediately to native only while ShroudForge is open.</summary>
     internal static bool ClientReceive(GemStockRows m)
     {
-        bool apply, on;
-        StationsNative.Stack[] rows;
         lock (ClientGate)
         {
+            if (!ServerSide())
+            {
+                _latest = Off;
+                if (!_nativeOn) return true;
+                _nativeOn = false;
+                return (ApplyHook?.Invoke(false, []) ?? CraftingCore.SetGemStock(false, [])) == StationsNative.Ok;
+            }
             _latest = m;
-            on = _forgeOpen && m.Supported && m.Rows.Length > 0 && ServerSide();
-            apply = on || _nativeOn;
-            rows = on ? m.Rows.Take(MaxRows).Select(r => new StationsNative.Stack { Item = r.Item, Count = r.Count }).ToArray() : [];
-            if (apply) _nativeOn = on;
+            var on = _forgeOpen && m.Supported && m.Rows.Length > 0;
+            if (!on && !_nativeOn) return true;
+            var rows = on ? m.Rows.Take(MaxRows).Select(r => new StationsNative.Stack { Item = r.Item, Count = r.Count }).ToArray() : [];
+            _nativeOn = on;
+            return (ApplyHook?.Invoke(on, rows) ?? CraftingCore.SetGemStock(on, rows)) == StationsNative.Ok;
         }
-        if (!apply) return true;
-        return (ApplyHook?.Invoke(on, rows) ?? CraftingCore.SetGemStock(on, rows)) == StationsNative.Ok;
     }
 
     /// <summary>Activates cached linked gem stock when ShroudForge opens, and clears it immediately on close.</summary>
     internal static void ClientChanged(GameScreen before, GameScreen now)
     {
-        bool apply, on;
-        StationsNative.Stack[] rows;
         lock (ClientGate)
         {
-            var open = now.Hud == HudScreen.ShroudForge && ServerSide();
-            if (open == _forgeOpen) return;
+            var inKilnWorld = now.State == GameUiState.Play && ServerSide();
+            if (!inKilnWorld) _latest = Off;
+            var open = inKilnWorld && now.Hud == HudScreen.ShroudForge;
+            if (open == _forgeOpen && (open || !_nativeOn)) return;
             _forgeOpen = open;
-            on = _forgeOpen && _latest.Supported && _latest.Rows.Length > 0 && ServerSide();
-            apply = on || _nativeOn;
-            rows = on ? _latest.Rows.Take(MaxRows).Select(r => new StationsNative.Stack { Item = r.Item, Count = r.Count }).ToArray() : [];
-            if (apply) _nativeOn = on;
+            var on = open && _latest.Supported && _latest.Rows.Length > 0;
+            if (!on && !_nativeOn) return;
+            var rows = on ? _latest.Rows.Take(MaxRows).Select(r => new StationsNative.Stack { Item = r.Item, Count = r.Count }).ToArray() : [];
+            _nativeOn = on;
+            _ = ApplyHook?.Invoke(on, rows) ?? CraftingCore.SetGemStock(on, rows);
         }
-        if (!apply) return;
-        _ = ApplyHook?.Invoke(on, rows) ?? CraftingCore.SetGemStock(on, rows);
     }
 
     internal static void ResetForTests()

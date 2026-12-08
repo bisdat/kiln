@@ -110,6 +110,15 @@ public sealed class GemStockTests : IDisposable
         var many = new NetWriter();
         many.Bool(true).UInt16((ushort)(GemStock.MaxRows + 1));
         Assert.Throws<InvalidDataException>(() => { var rr = new NetReader(many.WrittenSpan); GemStockRows.Decode(ref rr); });
+        // item 0 rejected
+        var zeroItem = new NetWriter();
+        zeroItem.Bool(true).UInt16(1).UInt32(0).UInt32(5);
+        Assert.Throws<InvalidDataException>(() => { var rr = new NetReader(zeroItem.WrittenSpan); GemStockRows.Decode(ref rr); });
+        // truncated buffers rejected
+        Assert.ThrowsAny<Exception>(() => { var rr = new NetReader(ReadOnlySpan<byte>.Empty); GemStockRows.Decode(ref rr); });
+        var trunc = new NetWriter();
+        trunc.Bool(true).UInt16(1).UInt32(Essence);
+        Assert.ThrowsAny<Exception>(() => { var rr = new NetReader(trunc.WrittenSpan); GemStockRows.Decode(ref rr); });
         // Off round-trips
         var off = new NetWriter();
         GemStockRows.Encode(GemStock.Off, off);
@@ -140,6 +149,87 @@ public sealed class GemStockTests : IDisposable
         GemStock.ServerSideHook = () => false;
         GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
         Assert.Equal(3, applied.Count);
+    }
+
+    [Fact]
+    public void World_change_to_menu_or_vanilla_clears_cached_gem_stock()
+    {
+        var applied = new List<(bool On, int Rows)>();
+        GemStock.ApplyHook = (on, r) => { applied.Add((on, r.Length)); return StationsNative.Ok; };
+        GemStock.ServerSideHook = () => true;
+        var rows = new GemStockRows(true, [new(Essence, 25)]);
+
+        // Receive cached rows on Server A while forge is closed, leave to PreGame/Load, join Server B (no Gems)
+        Assert.True(GemStock.ClientReceive(rows));
+        GemStock.ClientChanged(Hud(HudScreen.InGame), GameScreen.None with { State = GameUiState.PreGame });
+        GemStock.ClientChanged(GameScreen.None with { State = GameUiState.PreGame }, Hud(HudScreen.InGame));
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        Assert.Empty(applied);
+
+        // Messages arriving while not on a Kiln server are not cached for later worlds either
+        GemStock.ClientChanged(Hud(HudScreen.ShroudForge), Hud(HudScreen.InGame));
+        GemStock.ServerSideHook = () => false;
+        Assert.True(GemStock.ClientReceive(rows));
+        GemStock.ServerSideHook = () => true;
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        Assert.Empty(applied);
+    }
+
+    [Fact]
+    public void Screen_close_and_concurrent_receive_cannot_leave_native_stock_enabled()
+    {
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var applied = new List<(bool On, int Rows)>();
+        var nativeOn = false;
+        GemStock.ServerSideHook = () => true;
+        GemStock.ApplyHook = (on, r) =>
+        {
+            if (on && !entered.IsSet)
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(5));
+            }
+            Volatile.Write(ref nativeOn, on);
+            applied.Add((on, r.Length));
+            return StationsNative.Ok;
+        };
+
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        var rows = new GemStockRows(true, [new(Essence, 25)]);
+        var recv = Task.Run(() => GemStock.ClientReceive(rows));
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+        var close = Task.Run(() => GemStock.ClientChanged(Hud(HudScreen.ShroudForge), Hud(HudScreen.InGame)));
+        Thread.Sleep(50);
+        release.Set();
+        Task.WaitAll(recv, close);
+        Assert.False(Volatile.Read(ref nativeOn));
+        Assert.Equal([(true, 1), (false, 0)], applied);
+    }
+
+    [Fact]
+    public void Pump_does_not_clobber_untrack_due_flag_during_deliver()
+    {
+        var sent = new List<GemStockRows>();
+        var player = new EntityId(5);
+        object? handle = null;
+        GemStock.SupportedHook = () => true;
+        GemStock.RowsHook = _ => (StationsNative.Ok, [new StationsNative.Stack { Item = Essence, Count = 10 }]);
+        GemStock.SendHook = (p, m) =>
+        {
+            sent.Add(m);
+            if (sent.Count == 1) GemStock.Untrack(p, handle);
+            return true;
+        };
+
+        handle = GemStock.Track(player);
+        GemStock.Pump(100);
+        Assert.Single(sent);
+        // Before RefreshSteps elapses, Untrack's Due=true must still drive immediate Off send and session cleanup
+        GemStock.Pump(101);
+        Assert.Equal(2, sent.Count);
+        Assert.False(sent[1].Supported);
+        Assert.Equal((false, 0), GemStock.SessionOf(player));
     }
 
     [Fact]

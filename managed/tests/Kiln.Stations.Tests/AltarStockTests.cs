@@ -148,10 +148,21 @@ public sealed class AltarStockTests : IDisposable
         Assert.True(back.Supported);
         Assert.Equal([new CraftStockRow(ShroudCore, 5), new CraftStockRow(Spark, 4)], back.Rows);
 
-        // Duplicate item rejected
+        // Duplicate item, oversized list, item 0, and truncated buffers rejected
         var bad = new NetWriter();
         bad.Bool(true).UInt16(2).UInt32(ShroudCore).UInt32(1).UInt32(ShroudCore).UInt32(2);
         Assert.Throws<InvalidDataException>(() => { var rr = new NetReader(bad.WrittenSpan); AltarStockRows.Decode(ref rr); });
+        var many = new NetWriter();
+        many.Bool(true).UInt16((ushort)(AltarStock.MaxRows + 1));
+        Assert.Throws<InvalidDataException>(() => { var rr = new NetReader(many.WrittenSpan); AltarStockRows.Decode(ref rr); });
+        var zeroItem = new NetWriter();
+        zeroItem.Bool(true).UInt16(1).UInt32(0).UInt32(3);
+        Assert.Throws<InvalidDataException>(() => { var rr = new NetReader(zeroItem.WrittenSpan); AltarStockRows.Decode(ref rr); });
+        Assert.ThrowsAny<Exception>(() => { var rr = new NetReader(ReadOnlySpan<byte>.Empty); AltarStockRows.Decode(ref rr); });
+        Assert.ThrowsAny<Exception>(() => { var rr = new NetReader(ReadOnlySpan<byte>.Empty); AltarStockHello.Decode(ref rr); });
+        var trunc = new NetWriter();
+        trunc.Bool(true).UInt16(1).UInt32(ShroudCore);
+        Assert.ThrowsAny<Exception>(() => { var rr = new NetReader(trunc.WrittenSpan); AltarStockRows.Decode(ref rr); });
 
         var hellos = new List<bool>();
         var applied = new List<(bool On, int Rows)>();
@@ -183,6 +194,69 @@ public sealed class AltarStockTests : IDisposable
         AltarStock.ServerSideHook = () => false;
         AltarStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.AltarUpgrade));
         Assert.Equal([true, false], hellos);
+    }
+
+    [Fact]
+    public void Client_close_and_concurrent_apply_cannot_leave_native_altar_enabled()
+    {
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var applied = new List<(bool On, int Rows)>();
+        var nativeOn = false;
+        AltarStock.HelloHook = _ => { };
+        AltarStock.ServerSideHook = () => true;
+        AltarStock.ClientSupportedHook = () => true;
+        AltarStock.ApplyHook = (on, rows) =>
+        {
+            if (on && !entered.IsSet)
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(5));
+            }
+            Volatile.Write(ref nativeOn, on);
+            applied.Add((on, rows.Length));
+            return StationsNative.Ok;
+        };
+
+        AltarStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.AltarUpgrade));
+        var back = new AltarStockRows(true, [new(ShroudCore, 5), new(Spark, 4)]);
+        var apply = Task.Run(() => AltarStock.ClientApply(back));
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+        var close = Task.Run(() => AltarStock.ClientChanged(Hud(HudScreen.AltarUpgrade), Hud(HudScreen.InGame)));
+        Thread.Sleep(50);
+        release.Set();
+        Task.WaitAll(apply, close);
+        Assert.False(Volatile.Read(ref nativeOn));
+        Assert.Equal([(true, 2), (false, 0)], applied);
+    }
+
+    [Fact]
+    public void Pump_does_not_clobber_due_flag_when_links_change_during_deliver()
+    {
+        var sent = new List<AltarStockRows>();
+        var current = new AltarStockRows(true, [new(ShroudCore, 5), new(Stone, 10)]);
+        var player = new EntityId(7);
+        object? link = null;
+        AltarStock.BuildHook = _ => current;
+        AltarStock.SendHook = (p, m) =>
+        {
+            sent.Add(m);
+            if (sent.Count == 1)
+            {
+                current = new AltarStockRows(true, [new(ShroudCore, 8), new(Stone, 10)]);
+                AltarStock.Untrack(p, link);
+            }
+            return true;
+        };
+
+        link = AltarStock.Track(player);
+        AltarStock.Enqueue(player, true);
+        AltarStock.Pump(100);
+        Assert.Single(sent);
+        // Before RefreshSteps (30) elapses, Untrack's Due=true must drive immediate resend on step 101
+        AltarStock.Pump(101);
+        Assert.Equal(2, sent.Count);
+        Assert.Equal(8u, sent[1].Rows[0].Count);
     }
 
     [Fact]

@@ -222,17 +222,20 @@ internal static class AltarStock
             }
             var key = Key(m);
             bool send;
+            string? expectedSent;
             lock (Gate)
             {
                 if (!Sessions.TryGetValue(player.Value, out var live) || !ReferenceEquals(live, s)) continue;
                 send = s.Due || s.Sent != key;
+                if (!send) continue;
+                s.Due = false;
+                expectedSent = s.Sent;
             }
-            if (!send) continue;
             var ok = Deliver(player, m);
             lock (Gate)
             {
-                s.Due = false;
-                s.Sent = ok ? key : null;
+                if (!ok) s.Sent = null;
+                else if (!s.Due && s.Sent == expectedSent) s.Sent = key;
             }
         }
     }
@@ -300,6 +303,7 @@ internal static class AltarStock
 
     // ================================================================ client ====
 
+    private static readonly object ClientGate = new();
     private static volatile bool _open, _ticking;
     private static long _lastHello;
 
@@ -335,13 +339,17 @@ internal static class AltarStock
 
     internal static void ClientChanged(GameScreen before, GameScreen now)
     {
-        var open = IsAltarScreen(now) && ServerSide() && ClientSupported();
-        if (open == _open) return;
-        _open = open;
+        bool open;
+        lock (ClientGate)
+        {
+            open = IsAltarScreen(now) && ServerSide() && ClientSupported();
+            if (open == _open) return;
+            _open = open;
+            _lastHello = Clock();
+            if (!open) Push(false, []);
+        }
         SwitchTick(open);
-        _lastHello = Clock();
         SendHello(open);
-        if (!open) Push(false, []);
     }
 
     private static void SwitchTick(bool on)
@@ -367,10 +375,14 @@ internal static class AltarStock
 
     internal static void ClientTick(GameScreen now)
     {
-        if (!_open || !IsAltarScreen(now)) return;
-        var tick = Clock();
-        if (tick - _lastHello < (long)KeepAlive.TotalMilliseconds) return;
-        _lastHello = tick;
+        if (!IsAltarScreen(now)) return;
+        lock (ClientGate)
+        {
+            if (!_open) return;
+            var tick = Clock();
+            if (tick - _lastHello < (long)KeepAlive.TotalMilliseconds) return;
+            _lastHello = tick;
+        }
         SendHello(true);
     }
 
@@ -391,10 +403,13 @@ internal static class AltarStock
 
     internal static bool ClientApply(AltarStockRows m)
     {
-        if (!_open && m.Supported && m.Rows.Length > 0) return false;
-        var on = _open && m.Supported && m.Rows.Length > 0 && ServerSide();
-        var rows = on ? m.Rows.Take(MaxRows).Select(r => new StationsNative.Stack { Item = r.Item, Count = r.Count }).ToArray() : [];
-        return Push(on, rows);
+        lock (ClientGate)
+        {
+            if (!_open && m.Supported && m.Rows.Length > 0) return false;
+            var on = _open && m.Supported && m.Rows.Length > 0 && ServerSide();
+            var rows = on ? m.Rows.Take(MaxRows).Select(r => new StationsNative.Stack { Item = r.Item, Count = r.Count }).ToArray() : [];
+            return Push(on, rows);
+        }
     }
 
     private static bool Push(bool on, StationsNative.Stack[] rows) =>
@@ -411,9 +426,12 @@ internal static class AltarStock
             _tick = null;
             _lastStep = 0;
         }
-        _open = false;
+        lock (ClientGate)
+        {
+            _open = false;
+            _lastHello = 0;
+        }
         _ticking = false;
-        _lastHello = 0;
         Clock = static () => Environment.TickCount64;
         BuildHook = null;
         SendHook = null;
