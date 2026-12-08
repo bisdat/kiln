@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
-import type { ClashMod, ForeignClash, ForeignClashes, ProfileMod } from "../src/api/commands";
-import { clashLines, placeWords } from "../src/shell/foreignClash";
+import type { AcknowledgedClash, ClashMod, ForeignClash, ForeignClashes, Profile, ProfileMod } from "../src/api/commands";
+import { emptyMods } from "../src/api/kinds";
+import { chainMockHandlers } from "../src/api/mockChain";
+import { acknowledgedLabel, clashLines, normalizeClashPair, partitionClashes, placeWords } from "../src/shell/foreignClash";
 
 const entry: ProfileMod = { id: "x", version: "1.0.0", hash: "kdh1:a", enabled: true };
-const sf = (id: string, name = id, on: boolean | null = true): ClashMod => ({ kind: "shroudforge", id, name, modules: [`${id}.dll`], on });
-const row = (id: string, name: string, on = true, inProfile = true) => ({ kind: "shroudforge" as const, id, name, on, entry: inProfile ? { ...entry, id, enabled: on } : null });
+const sf = (id: string, name = id, on: boolean | null = true, version?: string): ClashMod => ({ kind: "shroudforge", id, name, modules: [`${id}.dll`], on, ...(version !== undefined ? { version } : {}) });
+const row = (id: string, name: string, on = true, inProfile = true, version = "1.0.0") => ({ kind: "shroudforge" as const, id, name, version, on, entry: inProfile ? { ...entry, id, version, enabled: on } : null });
 
 // the report that asked for it: Transmogrification Station's jump on ui/NativeTextLine, which Building Tools' menu looks for
 const transmog: ForeignClash = {
@@ -27,11 +29,18 @@ test("a sigdb symbol in words: its area, else its name, else the same game code"
 });
 
 test("both mods named as the Mods list shows them, the feature that stays off, and both switches", () => {
-  const rows = [row("transmog-station", "Transmogrification Station"), row("building-tools", "Building Tools")];
+  const rows = [row("transmog-station", "Transmogrification Station", true, true, "1.2.0"), row("building-tools", "Building Tools", true, true, "0.35.3")];
   expect(clashLines(report(transmog), rows)).toEqual([{
     key: transmog.key,
     text: "Transmogrification Station changes game code that Building Tools looks for when it starts (the game's menu and on-screen text code (ui/NativeTextLine)). This may stop part of Building Tools from working: its menu (required).",
     off: [{ kind: "shroudforge", id: "transmog-station", name: "Transmogrification Station" }, { kind: "shroudforge", id: "building-tools", name: "Building Tools" }],
+    pair: {
+      key: "shroudforge:building-tools|shroudforge:transmog-station",
+      aId: "shroudforge:building-tools",
+      aVersion: "0.35.3",
+      bId: "shroudforge:transmog-station",
+      bVersion: "1.2.0",
+    },
   }]);
 });
 
@@ -62,4 +71,86 @@ test("an unattributed profile side never borrows the current profile's switch", 
   const lines = clashLines(report(other), [row("transmog-station", "Current copy"), row("building-tools", "Building Tools")]);
   expect(lines[0].off.map((m) => m.id)).toEqual(["building-tools"]);
   expect(lines[0].text).toContain("Other copy");
+});
+
+test("acknowledged pair suppresses warning order-independently and re-shows when either version changes or a third clash appears", () => {
+  const rows = [
+    row("transmog-station", "Transmogrification Station", true, true, "1.2.0"),
+    row("building-tools", "Building Tools", true, true, "0.35.3"),
+    row("quiver", "Quiver & Spellbook", true, true, "0.9.0"),
+  ];
+  const ack = normalizeClashPair("shroudforge:transmog-station", "1.2.0", "shroudforge:building-tools", "0.35.3");
+  expect(ack).toEqual(normalizeClashPair("shroudforge:building-tools", "0.35.3", "shroudforge:transmog-station", "1.2.0"));
+
+  // Exact match suppresses the pair
+  const r: ForeignClashes = { ...report(transmog), acknowledged: [ack] };
+  const part = partitionClashes(r, rows);
+  expect(part.lines).toEqual([]);
+  expect(part.suppressed.map((s) => s.key)).toEqual([transmog.key]);
+  expect(clashLines(r, rows)).toEqual([]);
+
+  // Updating either mod's version automatically re-shows the warning
+  const rowsUpdatedA = [
+    row("transmog-station", "Transmogrification Station", true, true, "1.3.0"),
+    row("building-tools", "Building Tools", true, true, "0.35.3"),
+  ];
+  expect(clashLines(r, rowsUpdatedA).map((l) => l.key)).toEqual([transmog.key]);
+
+  const rowsUpdatedB = [
+    row("transmog-station", "Transmogrification Station", true, true, "1.2.0"),
+    row("building-tools", "Building Tools", true, true, "0.36.0"),
+  ];
+  expect(clashLines(r, rowsUpdatedB).map((l) => l.key)).toEqual([transmog.key]);
+
+  // A third mod clashing still shows while the acknowledged pair stays suppressed
+  const secondClash: ForeignClash = {
+    key: "shroudforge:building-tools|shroudforge:quiver",
+    a: sf("quiver", "Quiver & Spellbook", true, "0.9.0"),
+    b: sf("building-tools", "Building Tools", true, "0.35.3"),
+    how: "function",
+    places: [{ how: "function", rva: "0x3000", symbol: null }],
+  };
+  const both = partitionClashes({ ...report(transmog, secondClash), acknowledged: [ack] }, rows);
+  expect(both.lines.map((l) => l.key)).toEqual([secondClash.key]);
+  expect(both.suppressed.map((l) => l.key)).toEqual([transmog.key]);
+});
+
+test("acknowledgedLabel uses display names from rows or clashes and falls back to stripped ids", () => {
+  const rows = [row("building-tools", "Building Tools", true, true, "0.35.3")];
+  const ack: AcknowledgedClash = {
+    key: "dll:foo.dll|shroudforge:building-tools",
+    aId: "dll:foo.dll",
+    aVersion: "",
+    bId: "shroudforge:building-tools",
+    bVersion: "0.35.3",
+  };
+  expect(acknowledgedLabel(ack, rows, [])).toEqual({
+    aName: "foo.dll",
+    aVersion: "",
+    bName: "Building Tools",
+    bVersion: "0.35.3",
+  });
+});
+
+test("mock chain handlers round-trip foreign_clash_ack, unack, and clear", () => {
+  const p: Profile = {
+    format: 1, id: "p1", name: "P1", created: "", updated: "", generation: 1, notes: "",
+    mods: emptyMods(), dropins: [], dataDir: "shared", server: null,
+  };
+  const handlers = chainMockHandlers({
+    profiles: new Map([["p1", p]]),
+    library: [],
+    reject: (code, message) => { throw new Error(`${code}: ${message}`); },
+  });
+  const acked = handlers.foreign_clash_ack({
+    profileId: "p1", aId: "shroudforge:b", aVersion: "2.0", bId: "eml:a", bVersion: "1.0",
+  }) as AcknowledgedClash[];
+  expect(acked).toEqual([{
+    key: "eml:a|shroudforge:b", aId: "eml:a", aVersion: "1.0", bId: "shroudforge:b", bVersion: "2.0",
+  }]);
+  expect((handlers.foreign_clashes({ profileId: "p1" }) as ForeignClashes).acknowledged).toEqual(acked);
+  expect(handlers.foreign_clash_unack({ profileId: "p1", key: "eml:a|shroudforge:b" })).toEqual([]);
+  handlers.foreign_clash_ack({ profileId: "p1", aId: "eml:a", aVersion: "1.0", bId: "shroudforge:b", bVersion: "2.0" });
+  handlers.foreign_clash_ack_clear({ profileId: "p1" });
+  expect((handlers.foreign_clashes({ profileId: "p1" }) as ForeignClashes).acknowledged).toEqual([]);
 });

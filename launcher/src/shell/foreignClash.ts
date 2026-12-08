@@ -1,6 +1,6 @@
 // Two other mods on the same game code (0.2.0-dev.32.12): the Mods page's warning, in words. Backend:
 // kiln_manage::foreign_overlap (foreign_clashes). Pure, so the unit tests read the sentences without a launcher.
-import type { ClashMod, ClashPlace, ForeignClash, ForeignClashes, ModKind } from "../api/commands";
+import type { AcknowledgedClash, ClashMod, ClashPlace, ForeignClash, ForeignClashes, ModKind } from "../api/commands";
 import type { ModRow } from "./mods";
 import { hasKey, t } from "../i18n";
 
@@ -14,18 +14,52 @@ export function placeWords(symbol: string | null | undefined): string {
   return t("shell.foreignClash.placeSymbol", { symbol });
 }
 
-/** One warning: the sentence and the mods the player can switch off from it. */
+/** One warning: the sentence, the mods the player can switch off, and the normalized version-pinned pair. */
 export interface ClashLine {
   key: string;
   text: string;
   /** The sides in the profile and on, in the pair's order: "Switch <name> off". */
   off: { kind: ModKind; id: string; name: string }[];
+  /** Order-independent normalized pair `(aId, aVersion, bId, bVersion)` for "Works for me, don't show again". */
+  pair: AcknowledgedClash;
 }
 
-type Row = Pick<ModRow, "kind" | "id" | "name" | "on" | "entry">;
+type Row = Pick<ModRow, "kind" | "id" | "name" | "on" | "entry"> & { version?: string | null };
 
 // A same-id mod in this profile is not necessarily the copy that made the patch.
 const rowOf = (m: ClashMod, rows: Row[]) => (m.on != null && m.kind && m.id ? rows.find((r) => r.kind === m.kind && r.id === m.id) ?? null : null);
+
+/** Canonical side identifier matching Rust `ClashMod::key`. */
+export function clashSideKey(m: ClashMod): string {
+  if (m.kind && m.id) return `${m.kind}:${m.id.toLowerCase()}`;
+  return `dll:${(m.modulePath ?? m.modules[0] ?? "").toLowerCase()}`;
+}
+
+/** Order-independent normalized pair record matching Rust `AcknowledgedClash::new`. */
+export function normalizeClashPair(
+  aId: string,
+  aVersion: string | null | undefined,
+  bId: string,
+  bVersion: string | null | undefined,
+): AcknowledgedClash {
+  const a = [aId.trim().toLowerCase(), (aVersion ?? "").trim()] as const;
+  const b = [bId.trim().toLowerCase(), (bVersion ?? "").trim()] as const;
+  const [lo, hi] = a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]) ? [a, b] : [b, a];
+  return { key: `${lo[0]}|${hi[0]}`, aId: lo[0], aVersion: lo[1], bId: hi[0], bVersion: hi[1] };
+}
+
+/** True when `pair` is suppressed by a version-matching entry in `acked`. */
+export function isClashAcknowledged(pair: AcknowledgedClash, acked: readonly AcknowledgedClash[] | null | undefined): boolean {
+  if (!acked?.length) return false;
+  return acked.some((a) => {
+    const norm = normalizeClashPair(a.aId, a.aVersion, a.bId, a.bVersion);
+    return norm.key === pair.key
+      && norm.aId === pair.aId
+      && norm.aVersion === pair.aVersion
+      && norm.bId === pair.bId
+      && norm.bVersion === pair.bVersion;
+  });
+}
 
 function sentence(c: ForeignClash, a: string, b: string): string {
   const p: ClashPlace = c.places[0];
@@ -36,11 +70,10 @@ function sentence(c: ForeignClash, a: string, b: string): string {
   return c.how === "bytes" ? t("shell.foreignClash.bytes", { a, b, place }) : t("shell.foreignClash.function", { a, b, place });
 }
 
-/** The warnings of `report` for the Mods page's rows: each mod named as the list shows it; a pair with a side
- *  switched off since that start is gone (that is the fix), and only the sides the profile has on can be switched
- *  off from here. */
-export function clashLines(report: ForeignClashes | null | undefined, rows: Row[]): ClashLine[] {
-  const out: ClashLine[] = [];
+/** Splits active clashes into visible warnings (`lines`) and currently suppressed warnings (`suppressed`). */
+export function partitionClashes(report: ForeignClashes | null | undefined, rows: Row[]): { lines: ClashLine[]; suppressed: ClashLine[] } {
+  const lines: ClashLine[] = [];
+  const suppressed: ClashLine[] = [];
   for (const c of report?.clashes ?? []) {
     const ra = rowOf(c.a, rows), rb = rowOf(c.b, rows);
     if ((ra && !ra.on) || (rb && !rb.on) || c.a.on === false || c.b.on === false) continue;
@@ -49,7 +82,51 @@ export function clashLines(report: ForeignClashes | null | undefined, rows: Row[
     for (const [m, r, name] of [[c.a, ra, a], [c.b, rb, b]] as const) {
       if (r?.on && r.entry && m.kind && m.id) off.push({ kind: m.kind, id: m.id, name });
     }
-    out.push({ key: c.key, text: sentence(c, a, b), off });
+    const pair = normalizeClashPair(
+      clashSideKey(c.a),
+      ra?.version ?? c.a.version ?? "",
+      clashSideKey(c.b),
+      rb?.version ?? c.b.version ?? "",
+    );
+    const line: ClashLine = { key: c.key, text: sentence(c, a, b), off, pair };
+    if (isClashAcknowledged(pair, report?.acknowledged)) suppressed.push(line);
+    else lines.push(line);
   }
-  return out;
+  return { lines, suppressed };
+}
+
+/** The visible warnings of `report` for the Mods page's rows: each mod named as the list shows it; a pair with a side
+ *  switched off since that start or marked OK for these exact versions is gone. */
+export function clashLines(report: ForeignClashes | null | undefined, rows: Row[]): ClashLine[] {
+  return partitionClashes(report, rows).lines;
+}
+
+function sideDisplayName(sideId: string, rows: Row[], clashes: readonly ForeignClash[]): string {
+  const colon = sideId.indexOf(":");
+  const prefix = colon > 0 ? sideId.slice(0, colon).toLowerCase() : "";
+  const rest = colon > 0 ? sideId.slice(colon + 1) : sideId;
+  if (prefix && prefix !== "dll") {
+    const r = rows.find((x) => x.kind === prefix && x.id.toLowerCase() === rest.toLowerCase());
+    if (r?.name) return r.name;
+  }
+  for (const c of clashes) {
+    for (const m of [c.a, c.b]) {
+      if (clashSideKey(m) === sideId.toLowerCase() && m.name) return m.name;
+    }
+  }
+  return rest || sideId;
+}
+
+/** Human-readable display names and versions for a persisted acknowledged pair. */
+export function acknowledgedLabel(
+  ack: AcknowledgedClash,
+  rows: Row[],
+  clashes: readonly ForeignClash[] = [],
+): { aName: string; aVersion: string; bName: string; bVersion: string } {
+  return {
+    aName: sideDisplayName(ack.aId, rows, clashes),
+    aVersion: ack.aVersion,
+    bName: sideDisplayName(ack.bId, rows, clashes),
+    bVersion: ack.bVersion,
+  };
 }

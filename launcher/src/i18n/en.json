@@ -5217,7 +5217,19 @@
     "title.other": "{count} pairs of mods change the same game code",
     "lastStart": "Seen at the last game start ({when}).",
     "fix": "Kiln does not stop either of them. To be sure both work, switch one of them off.",
-    "switchOff": "Switch {name} off"
+    "switchOff": "Switch {name} off",
+    "markOk": "Works for me, don't show again",
+    "showAgain": "Show again",
+    "hiddenCount": {
+      "one": "{count} pair marked OK.",
+      "other": "{count} pairs marked OK."
+    },
+    "manageMenu": "Hidden clash warnings ({count})",
+    "manageTitle": "Hidden clash warnings",
+    "manageHint": "Warnings for these pairs stay hidden until either mod's version changes.",
+    "manageEmpty": "No pairs are currently marked OK.",
+    "clearAll": "Show all again",
+    "pairItem": "{a} + {b}"
   },
   "reportContents": {
     "title": "What's in this report",

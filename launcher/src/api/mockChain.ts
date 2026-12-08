@@ -4,7 +4,7 @@
 // The "last session" saw XHL-Core hook ChatLogAdd before Kiln, ReShade hook over a ShroudForge target, and
 // ShroudForge refuse SpawnNpc because FPS Unlock patched it first. Rules: the shipped "xhl-after-sf" (fires when the
 // profile runs ShroudForge mods) and a warn on the chat overlap.
-import type { ChainOverlap, ChainView, ChainViewEntry, CompatRuleResult, ForeignClashes, KilnError, LibraryEntry, ModAge, ModAgeView, Profile } from "./commands";
+import type { AcknowledgedClash, ChainOverlap, ChainView, ChainViewEntry, CompatRuleResult, ForeignClashes, KilnError, LibraryEntry, ModAge, ModAgeView, Profile } from "./commands";
 
 type Handler = (args: Record<string, unknown>) => unknown;
 interface Deps {
@@ -85,11 +85,21 @@ function view(p: Profile, library: LibraryEntry[]): ChainView {
  *  Chests patch bytes Zoom Out looks for (foreign_clashes; the Mods page's warning). Without it: none. */
 const CLASH_SEED = typeof location !== "undefined" && new URLSearchParams(location.search).has("clash");
 
+const ackedByProfile = new Map<string, AcknowledgedClash[]>();
+
+function normalizeMockPair(aId: string, aVersion: string, bId: string, bVersion: string): AcknowledgedClash {
+  const a = [aId.trim().toLowerCase(), aVersion.trim()] as const;
+  const b = [bId.trim().toLowerCase(), bVersion.trim()] as const;
+  const [lo, hi] = a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]) ? [a, b] : [b, a];
+  return { key: `${lo[0]}|${hi[0]}`, aId: lo[0], aVersion: lo[1], bId: hi[0], bVersion: hi[1] };
+}
+
 function clashes(p: Profile, library: LibraryEntry[]): ForeignClashes {
-  const none: ForeignClashes = { session: "2026-11-09T11:42:00Z", clashes: [], curated: [], off: [] };
+  const acknowledged = [...(ackedByProfile.get(p.id) ?? [])];
+  const none: ForeignClashes = { session: "2026-11-09T11:42:00Z", clashes: [], curated: [], off: [], acknowledged };
   const mod = (kind: "shroudforge" | "greeneye", id: string) => {
     const m = (p.mods[kind] ?? []).find((x) => x.id === id);
-    return m ? { kind, id, name: library.find((l) => l.kind === kind && l.id === id)?.name ?? id, modules: [`${id}.dll`], on: m.enabled } : null;
+    return m ? { kind, id, name: library.find((l) => l.kind === kind && l.id === id)?.name ?? id, modules: [`${id}.dll`], on: m.enabled, version: m.version } : null;
   };
   const a = mod("shroudforge", "better-chests"), b = mod("greeneye", "zoom-out");
   if (!CLASH_SEED || !a || !b || !a.on || !b.on) return none;
@@ -115,6 +125,26 @@ export function chainMockHandlers({ profiles, library, reject }: Deps): Record<s
   return {
     chain_view: (a) => view(get(a.profileId), library),
     foreign_clashes: (a) => clashes(get(a.profileId), library),
+    foreign_clash_ack: (a) => {
+      const p = get(a.profileId);
+      const entry = normalizeMockPair(String(a.aId ?? ""), String(a.aVersion ?? ""), String(a.bId ?? ""), String(a.bVersion ?? ""));
+      const list = (ackedByProfile.get(p.id) ?? []).filter((x) => x.key !== entry.key);
+      list.push(entry);
+      ackedByProfile.set(p.id, list);
+      return [...list];
+    },
+    foreign_clash_unack: (a) => {
+      const p = get(a.profileId);
+      const target = String(a.key ?? "").trim().toLowerCase();
+      const list = (ackedByProfile.get(p.id) ?? []).filter((x) => x.key !== target);
+      if (list.length) ackedByProfile.set(p.id, list); else ackedByProfile.delete(p.id);
+      return [...list];
+    },
+    foreign_clash_ack_clear: (a) => {
+      const p = get(a.profileId);
+      ackedByProfile.delete(p.id);
+      return null;
+    },
     mod_age: () => modAge(library),
     chain_set_late: (a) => {
       const p = get(a.profileId);

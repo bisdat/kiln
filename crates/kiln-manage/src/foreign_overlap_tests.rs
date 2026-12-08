@@ -25,7 +25,7 @@ fn building_tools() -> ForeignFile {
 }
 
 fn sf(id: &str, on: Option<bool>) -> ClashMod {
-    ClashMod { kind: Some(ModKind::ShroudForge), id: Some(id.into()), name: id.into(), modules: Vec::new(), module_path: None, on }
+    ClashMod { kind: Some(ModKind::ShroudForge), id: Some(id.into()), name: id.into(), modules: Vec::new(), module_path: None, on, version: None }
 }
 
 /// The fixture's modules as the player's game had them: ShroudForge copies in mods/<id>/, Greeneye's in greeneye/<id>/.
@@ -37,7 +37,7 @@ fn by_folder(m: &PatchModule) -> Option<ClashMod> {
     let mut o = match p.as_slice() {
         ["mods", id, _] => sf(id, Some(true)),
         ["greeneye", id, _] => ClashMod { kind: Some(ModKind::Greeneye), ..sf(id, Some(true)) },
-        _ => ClashMod { kind: None, id: None, name: m.file.clone(), modules: Vec::new(), module_path: None, on: None },
+        _ => ClashMod { kind: None, id: None, name: m.file.clone(), modules: Vec::new(), module_path: None, on: None, version: None },
     };
     o.modules.push(m.file.clone());
     Some(o)
@@ -573,4 +573,101 @@ fn two_way_scan_conflicts_keep_the_feature_with_its_reader() {
         side: "client", rules: &[], reader: &|_| None });
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].places[0].feature.as_deref(), Some(format!("{} feature", c[0].b.name).as_str()));
+}
+
+#[test]
+fn acknowledged_pair_normalizes_order_persists_per_profile_and_invalidates_on_version_change() {
+    let (_t, dirs, _install, p1) = scratch("ack-persist");
+    let p2 = crate::profile::create(&dirs, "Other", None).unwrap();
+
+    // Order-independent normalization regardless of argument order or casing
+    let a = AcknowledgedClash::new("ShroudForge:Quiver-Spellbook", "1.2.0", "EML:Unified-Tweaks", "3.4.0").unwrap();
+    let b = AcknowledgedClash::new("eml:unified-tweaks", "3.4.0", "shroudforge:quiver-spellbook", "1.2.0").unwrap();
+    assert_eq!(a, b);
+    assert_eq!(a.key, "eml:unified-tweaks|shroudforge:quiver-spellbook");
+    assert_eq!((a.a_id.as_str(), a.a_version.as_str()), ("eml:unified-tweaks", "3.4.0"));
+    assert_eq!((a.b_id.as_str(), a.b_version.as_str()), ("shroudforge:quiver-spellbook", "1.2.0"));
+
+    // Persisted per profile
+    let list = acknowledge_pair(&dirs, &p1.id, "shroudforge:quiver-spellbook", "1.2.0", "eml:unified-tweaks", "3.4.0").unwrap();
+    assert_eq!(list, vec![a.clone()]);
+    assert_eq!(list_acknowledged(&dirs, &p1.id).unwrap(), vec![a.clone()]);
+    assert!(list_acknowledged(&dirs, &p2.id).unwrap().is_empty(), "other profile must stay unaffected");
+
+    // Matches exact versions even when ForeignClash swaps a/b orientation
+    let mk_clash = |v_quiver: &str, v_unified: &str| ForeignClash {
+        key: "eml:unified-tweaks|shroudforge:quiver-spellbook".into(),
+        a: ClashMod { kind: Some(ModKind::ShroudForge), id: Some("quiver-spellbook".into()), name: "Quiver".into(), modules: vec![], module_path: None, on: Some(true), version: Some(v_quiver.into()) },
+        b: ClashMod { kind: Some(ModKind::Eml), id: Some("unified-tweaks".into()), name: "Unified".into(), modules: vec![], module_path: None, on: Some(true), version: Some(v_unified.into()) },
+        how: ClashHow::Needs,
+        places: vec![],
+    };
+    assert!(is_acknowledged(&mk_clash("1.2.0", "3.4.0"), &list));
+    assert!(!is_acknowledged(&mk_clash("1.2.1", "3.4.0"), &list), "re-shows when mod A updates");
+    assert!(!is_acknowledged(&mk_clash("1.2.0", "3.5.0"), &list), "re-shows when mod B updates");
+
+    // A third mod clashing with one of the pair is NOT suppressed
+    let third = ForeignClash {
+        key: "eml:third-mod|shroudforge:quiver-spellbook".into(),
+        a: ClashMod { kind: Some(ModKind::ShroudForge), id: Some("quiver-spellbook".into()), name: "Quiver".into(), modules: vec![], module_path: None, on: Some(true), version: Some("1.2.0".into()) },
+        b: ClashMod { kind: Some(ModKind::Eml), id: Some("third-mod".into()), name: "Third".into(), modules: vec![], module_path: None, on: Some(true), version: Some("1.0.0".into()) },
+        how: ClashHow::Bytes,
+        places: vec![],
+    };
+    assert!(!is_acknowledged(&third, &list));
+
+    // Re-acknowledging after version bump replaces the old entry without duplicates
+    let updated = acknowledge_pair(&dirs, &p1.id, "eml:unified-tweaks", "3.5.0", "shroudforge:quiver-spellbook", "1.2.0").unwrap();
+    assert_eq!(updated.len(), 1);
+    assert!(is_acknowledged(&mk_clash("1.2.0", "3.5.0"), &updated));
+    assert!(!is_acknowledged(&mk_clash("1.2.0", "3.4.0"), &updated));
+
+    // Unacknowledge one pair, then clear all
+    let with_two = acknowledge_pair(&dirs, &p1.id, "shroudforge:quiver-spellbook", "1.2.0", "eml:third-mod", "1.0.0").unwrap();
+    assert_eq!(with_two.len(), 2);
+    let after_one = unacknowledge_pair(&dirs, &p1.id, "eml:unified-tweaks|shroudforge:quiver-spellbook").unwrap();
+    assert_eq!(after_one.len(), 1);
+    assert_eq!(after_one[0].key, "eml:third-mod|shroudforge:quiver-spellbook");
+    clear_acknowledged(&dirs, &p1.id).unwrap();
+    assert!(list_acknowledged(&dirs, &p1.id).unwrap().is_empty());
+}
+
+#[test]
+fn acknowledged_pair_validates_inputs_and_recovers_from_corrupt_file() {
+    let (_t, dirs, _install, p) = scratch("ack-guard");
+    for bad_pid in ["", "../escape", "a/b", "UPPER"] {
+        assert!(list_acknowledged(&dirs, bad_pid).is_err(), "{bad_pid}");
+        assert!(acknowledge_pair(&dirs, bad_pid, "eml:a", "1", "eml:b", "1").is_err(), "{bad_pid}");
+        assert!(unacknowledge_pair(&dirs, bad_pid, "eml:a|eml:b").is_err(), "{bad_pid}");
+        assert!(clear_acknowledged(&dirs, bad_pid).is_err(), "{bad_pid}");
+    }
+    assert!(AcknowledgedClash::new("", "1", "eml:b", "1").is_err());
+    assert!(AcknowledgedClash::new("eml:a", "1", "eml:a", "1").is_err());
+    assert!(AcknowledgedClash::new("eml:a|x", "1", "eml:b", "1").is_err());
+    assert!(AcknowledgedClash::new("eml:a", "1\n2", "eml:b", "1").is_err());
+
+    // Corrupt JSON on disk recovers cleanly as empty
+    std::fs::write(dirs.profile(&p.id).join(ACK_FILE), b"{not valid json").unwrap();
+    assert!(list_acknowledged(&dirs, &p.id).unwrap().is_empty());
+    let saved = acknowledge_pair(&dirs, &p.id, "eml:a", "1.0", "eml:b", "2.0").unwrap();
+    assert_eq!(saved.len(), 1);
+}
+
+#[test]
+fn view_populates_clash_mod_versions_and_acknowledged_pairs() {
+    let (_t, dirs, install, mut p) = scratch("ack-view");
+    p.mods.shroudforge.push(crate::profile::ProfileMod { id: "quiver".into(), version: "1.0.0".into(), hash: format!("kdh1:{}", "a".repeat(64)), enabled: true });
+    p.mods.eml.push(crate::profile::ProfileMod { id: "tweaks".into(), version: "2.0.0".into(), hash: format!("kdh1:{}", "b".repeat(64)), enabled: true });
+    p = crate::profile::save(&dirs, &p).unwrap();
+
+    let who = Attribution { dirs: Some(&dirs), game: &install.path, library: &[], profile: &p };
+    let q = who.known(ModKind::ShroudForge, "quiver", Some("quiver.dll")).unwrap();
+    assert_eq!(q.version.as_deref(), Some("1.0.0"));
+    let u = who.known(ModKind::Eml, "tweaks", Some("tweaks.dll")).unwrap();
+    assert_eq!(u.version.as_deref(), Some("2.0.0"));
+
+    acknowledge_pair(&dirs, &p.id, "shroudforge:quiver", "1.0.0", "eml:tweaks", "2.0.0").unwrap();
+    let v = view(&dirs, &p, &install).unwrap();
+    assert_eq!(v.acknowledged.len(), 1);
+    assert_eq!(v.acknowledged[0].key, "eml:tweaks|shroudforge:quiver");
 }

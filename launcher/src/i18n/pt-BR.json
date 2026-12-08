@@ -4018,6 +4018,27 @@
     "title": "Addon de cliente Shroudlink",
     "switchOn": "Ativar addon"
   },
+  "foreignClashNotice": {
+    "title": {
+      "one": "Dois mods alteram o mesmo código do jogo",
+      "other": "{count} pares de mods alteram o mesmo código do jogo"
+    },
+    "lastStart": "Detectado na última inicialização do jogo ({when}).",
+    "fix": "O Kiln não impede nenhum dos dois. Para ter certeza de que ambos funcionem, desative um deles.",
+    "switchOff": "Desativar {name}",
+    "markOk": "Funciona para mim, não mostrar novamente",
+    "showAgain": "Mostrar novamente",
+    "hiddenCount": {
+      "one": "{count} par marcado como OK.",
+      "other": "{count} pares marcados como OK."
+    },
+    "manageMenu": "Avisos de conflito ocultos ({count})",
+    "manageTitle": "Avisos de conflito ocultos",
+    "manageHint": "Os avisos para estes pares permanecem ocultos até que a versão de um dos mods mude.",
+    "manageEmpty": "Nenhum par está marcado como OK no momento.",
+    "clearAll": "Mostrar todos novamente",
+    "pairItem": "{a} + {b}"
+  },
   "reportContents": {
     "title": "O que tem neste relatório",
     "intro": "Cada arquivo do relatório e o que o Kiln substituiu nele antes de qualquer coisa sair do seu PC. Os logs do próprio Kiln sempre vão junto: o suporte precisa deles para ver o que deu errado. Os logs de outros mods você pode deixar de fora.",

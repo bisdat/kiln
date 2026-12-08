@@ -12,7 +12,7 @@
 import { SfSelfHostedNotice } from "../../components/SfSelfHostedNotice";
 import { EmlRNotice } from "../../components/EmlRNotice";
 import { ShroudlinkNotice } from "../../components/ShroudlinkNotice";
-import { ForeignClashNotice } from "../../components/ForeignClashNotice";
+import { AcknowledgedClashesModal, ForeignClashNotice, useForeignClashes } from "../../components/ForeignClashNotice";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, MoreHorizontal } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
@@ -173,6 +173,9 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   const addMods = useAddMods();
   const [params] = useSearchParams();
   const [text, setText] = useState(params.get("filter") ?? "");
+  const [ackedClashesOpen, setAckedClashesOpen] = useState(false);
+  const foreignClashesQuery = useForeignClashes(game, mods);
+  const ackedClashes = foreignClashesQuery.data?.acknowledged ?? [];
   const [kind, setKind] = useState<ModKind | "">("");
   const [settings, setSettings] = useState<{ kind: ModKind; id: string; name: string } | null>(null);
   const [configs, setConfigs] = useState<string | null>(null);
@@ -449,6 +452,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
       : { label: linkText(l), onSelect: () => navigate(to[l]) })),
     ...bulkItems,
     ...sets.map((s, i) => restoreItem(s, i === 0)),
+    ...(ackedClashes.length > 0 ? [{ label: t("foreignClashNotice.manageMenu", { count: ackedClashes.length }), sep: true, onSelect: () => setAckedClashesOpen(true) }] : []),
   ];
 
   const foundStart = shown.findIndex((r) => r.found);
@@ -568,6 +572,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
         </ul>
       )}
       <UpdateSourceModal target={source} onClose={() => setSource(null)} />
+      <AcknowledgedClashesModal open={ackedClashesOpen} onClose={() => setAckedClashesOpen(false)} game={game} mods={mods} />
       <EngineSettingsModal target={settings} onClose={() => setSettings(null)} profileId={pid ?? ""} gameId={game.id} />
       <Modal open={!!configs} onClose={() => setConfigs(null)} title={t("mods.list.configs")} width={960} footer={<Button onClick={() => setConfigs(null)}>{t("common.done")}</Button>}>
         {configs && pid && <ConfigEditor target={{ profile: pid }} initial={configs} />}

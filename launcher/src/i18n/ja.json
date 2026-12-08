@@ -3947,6 +3947,25 @@
     "title": "Shroudlink クライアントアドオン",
     "switchOn": "アドオンをオン"
   },
+  "foreignClashNotice": {
+    "title": {
+      "other": "{count} 組のモッドが同じゲームコードを変更しています"
+    },
+    "lastStart": "前回のゲーム起動時に検出 ({when})。",
+    "fix": "Kiln はどちらも停止しません。確実に動作させるには、どちらか一方をオフにしてください。",
+    "switchOff": "{name} をオフにする",
+    "markOk": "問題なく動作するので今後表示しない",
+    "showAgain": "再表示",
+    "hiddenCount": {
+      "other": "{count} 組を問題なしとしてマーク済み。"
+    },
+    "manageMenu": "非表示の競合警告 ({count})",
+    "manageTitle": "非表示の競合警告",
+    "manageHint": "これらの組み合わせの警告は、どちらかのモッドのバージョンが変わるまで非表示になります。",
+    "manageEmpty": "現在問題なしとしてマークされている組み合わせはありません。",
+    "clearAll": "すべて再表示",
+    "pairItem": "{a} + {b}"
+  },
   "reportContents": {
     "title": "このレポートの中身",
     "intro": "レポートに入るすべてのファイルと、PC から何かが出る前に Kiln が置き換えた内容です。Kiln 自身のログは常に含まれます。何が起きたかをサポートが確かめるのに必要だからです。ほかのモッドのログは外せます。",

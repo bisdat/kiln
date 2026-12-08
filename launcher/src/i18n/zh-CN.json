@@ -4398,6 +4398,25 @@
     "title": "shroudlink 客户端插件",
     "switchOn": "启用插件"
   },
+  "foreignClashNotice": {
+    "title": {
+      "other": "有 {count} 组模组修改了相同的游戏代码"
+    },
+    "lastStart": "上次启动游戏时检测到（{when}）。",
+    "fix": "Kiln 不会阻止其中任何一个运行。为确保正常，请关闭其中一个。",
+    "switchOff": "关闭 {name}",
+    "markOk": "运行正常，不再显示",
+    "showAgain": "重新显示",
+    "hiddenCount": {
+      "other": "已将 {count} 组标记为正常。"
+    },
+    "manageMenu": "已隐藏的冲突警告（{count}）",
+    "manageTitle": "已隐藏的冲突警告",
+    "manageHint": "这些模组组合的警告将保持隐藏，直到其中任一模组的版本发生变化。",
+    "manageEmpty": "当前没有标记为正常的模组组合。",
+    "clearAll": "全部重新显示",
+    "pairItem": "{a} + {b}"
+  },
   "reportContents": {
     "title": "报告里有什么",
     "intro": "报告中的每个文件，以及在任何内容离开你的电脑之前 Kiln 替换掉的信息。Kiln 自己的日志总会包含在内：支持人员需要它们来判断哪里出了问题。其他模组的日志可以不放进去。",

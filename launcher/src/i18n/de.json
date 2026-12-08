@@ -4018,6 +4018,27 @@
     "title": "Shroudlink-Client-Addon",
     "switchOn": "Addon einschalten"
   },
+  "foreignClashNotice": {
+    "title": {
+      "one": "Zwei Mods ändern denselben Spielcode",
+      "other": "{count} Mod-Paare ändern denselben Spielcode"
+    },
+    "lastStart": "Beim letzten Spielstart erkannt ({when}).",
+    "fix": "Kiln hält keine der beiden an. Um sicherzugehen, dass beide funktionieren, schalte eine davon aus.",
+    "switchOff": "{name} ausschalten",
+    "markOk": "Funktioniert bei mir, nicht mehr anzeigen",
+    "showAgain": "Wieder anzeigen",
+    "hiddenCount": {
+      "one": "{count} Paar als OK markiert.",
+      "other": "{count} Paare als OK markiert."
+    },
+    "manageMenu": "Ausgeblendete Konfliktwarnungen ({count})",
+    "manageTitle": "Ausgeblendete Konfliktwarnungen",
+    "manageHint": "Warnungen für diese Paare bleiben ausgeblendet, bis sich die Version einer der beiden Mods ändert.",
+    "manageEmpty": "Derzeit sind keine Paare als OK markiert.",
+    "clearAll": "Alle wieder anzeigen",
+    "pairItem": "{a} + {b}"
+  },
   "reportContents": {
     "title": "Was in diesem Bericht steckt",
     "intro": "Jede Datei im Bericht und was Kiln darin ersetzt hat, bevor irgendetwas deinen PC verlässt. Kilns eigene Logs bleiben immer drin: Der Support braucht sie, um zu sehen, was schiefgelaufen ist. Die Logs anderer Mods kannst du weglassen.",

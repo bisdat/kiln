@@ -32,11 +32,11 @@ use crate::library::LibraryEntry;
 use crate::manifest::ModKind;
 use crate::paths::DataDirs;
 use crate::profile::Profile;
-use crate::Result;
+use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Where an installed Kiln keeps the foreign-scan registry (tools/package/stage.sh copies `sigdb/foreign/*.json` there).
 pub const FOREIGN_DIR: &str = "kiln/sigdb/foreign";
@@ -81,10 +81,13 @@ pub struct ClashMod {
     /// In the profile: on (true) or switched off (false). None: the profile does not list it (a DLL Kiln does not manage,
     /// or a mod of another profile), so the launcher has no switch for it.
     pub on: Option<bool>,
+    /// The version in the profile (else the Library's newest when known; None for an unmanaged DLL).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 impl ClashMod {
-    fn key(&self) -> String {
+    pub fn key(&self) -> String {
         match (&self.kind, &self.id) {
             (Some(k), Some(id)) => format!("{}:{}", k.as_str(), id.to_ascii_lowercase()),
             _ => format!("dll:{}", self.module_path.as_deref().or_else(|| self.modules.first().map(String::as_str)).unwrap_or_default().to_ascii_lowercase()),
@@ -131,6 +134,18 @@ pub struct CuratedPair {
     pub key: String,
 }
 
+/// A pair the player marked OK for these exact versions (order-independent); re-shows if either version changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcknowledgedClash {
+    /// Order-independent pair key (`"<aId>|<bId>"`, sorted), matching [`ForeignClash::key`].
+    pub key: String,
+    pub a_id: String,
+    pub a_version: String,
+    pub b_id: String,
+    pub b_version: String,
+}
+
 /// The last start's pairs for a profile.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -141,6 +156,9 @@ pub struct ForeignClashes {
     pub curated: Vec<CuratedPair>,
     /// Tests that did not run on this data, and why, in a sentence each (an older Kiln, the game changed since).
     pub off: Vec<String>,
+    /// Pairs the player marked OK for this profile (each tied to both mods' versions).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acknowledged: Vec<AcknowledgedClash>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -254,7 +272,7 @@ fn unknown(m: &PatchModule) -> ClashMod {
     let p = parts(&path);
     let name = if p.len() > 1 { format!("{} ({lead}{})", m.file, p[..p.len() - 1].join("/")) } else { m.file.clone() };
     ClashMod { kind: None, id: None, name, modules: vec![m.file.clone()],
-        module_path: (!path.is_empty()).then(|| format!("{lead}{}", p.join("/"))), on: None }
+        module_path: (!path.is_empty()).then(|| format!("{lead}{}", p.join("/"))), on: None, version: None }
 }
 
 /// What the launcher knows to name patches by: the game folder (markers), the Library and the profile.
@@ -276,9 +294,13 @@ impl Attribution<'_> {
         let lib = self.library.iter().find(|e| e.kind == kind && e.id.eq_ignore_ascii_case(id));
         let id = entry.map(|m| m.id.clone()).or_else(|| lib.map(|e| e.id.clone())).unwrap_or_else(|| id.to_string());
         let mut modules: Vec<String> = module.map(str::to_string).into_iter().collect();
+        let mut version = entry.map(|m| m.version.clone());
         if let Some(l) = lib {
             let v = entry.and_then(|m| l.versions.iter().find(|v| v.version == m.version && v.hash == m.hash)).or(l.versions.first());
             if let Some(v) = v {
+                if version.is_none() {
+                    version = Some(v.version.clone());
+                }
                 let folder = self.dirs.and_then(|d| confined(&d.library(), &v.folder));
                 for d in folder.as_deref().map(dlls_in).unwrap_or_default() {
                     if modules.len() < MAX_DLLS && !modules.iter().any(|m| m.eq_ignore_ascii_case(&d)) {
@@ -288,7 +310,7 @@ impl Attribution<'_> {
             }
         }
         let name = lib.map(|l| l.name.trim()).filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| id.clone());
-        Some(ClashMod { kind: Some(kind), id: Some(id), name, modules, module_path: None, on: entry.map(|m| m.enabled) })
+        Some(ClashMod { kind: Some(kind), id: Some(id), name, modules, module_path: None, on: entry.map(|m| m.enabled), version })
     }
 
     /// The mod a row's module belongs to; None when it is Kiln's own.
@@ -748,6 +770,7 @@ fn functions_of(exe: &Path) -> Option<Arc<Functions>> {
 /// The pairs of the last start for `profile` in `install` (the active profile is the one that start ran).
 pub fn view(dirs: &DataDirs, profile: &Profile, install: &GameInstall) -> Result<ForeignClashes> {
     let mut res = ForeignClashes::default();
+    res.acknowledged = list_acknowledged(dirs, &profile.id).unwrap_or_default();
     let hook_path = install.path.join(compat::HOOKS_JSON);
     if std::fs::symlink_metadata(&hook_path).is_ok() && confined(&install.path, &hook_path).is_none_or(|p| !p.is_file()) {
         res.off.push("hooks.json is not a regular file inside this game folder".into());
@@ -839,6 +862,163 @@ pub fn view(dirs: &DataDirs, profile: &Profile, install: &GameInstall) -> Result
     res.clashes = clashes;
     res.curated = curated;
     Ok(res)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// acknowledged pairs (per profile, version-pinned)
+
+/// Per-profile memory of pairs the player marked OK: `<data>/profiles/<pid>/foreign-clashes-ok.json`.
+pub const ACK_FILE: &str = "foreign-clashes-ok.json";
+/// Maximum acknowledged pairs kept per profile (oldest dropped first).
+pub const MAX_ACKNOWLEDGED: usize = 256;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AcknowledgedFile {
+    format: u32,
+    #[serde(default)]
+    pairs: Vec<AcknowledgedClash>,
+}
+
+static ACK_LOCK: Mutex<()> = Mutex::new(());
+
+fn ack_lock_across_processes(path: &Path) -> Option<crate::util::LockedFile> {
+    let lock = path.with_extension("lock");
+    if let Some(dir) = lock.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&lock).ok()?;
+    file.lock().ok()?;
+    Some(crate::util::LockedFile(file))
+}
+
+fn ack_path(dirs: &DataDirs, profile_id: &str) -> Result<PathBuf> {
+    if !crate::profile::is_profile_id(profile_id) {
+        return Err(Error::invalid("invalid profile id"));
+    }
+    Ok(dirs.profile(profile_id).join(ACK_FILE))
+}
+
+/// Maximum length of a normalized side identifier (`<kind>:<id>` or `dll:<path>`).
+const MAX_SIDE_ID: usize = 512;
+
+fn check_side(id: &str, version: &str) -> Result<(String, String)> {
+    let id = id.trim();
+    if id.is_empty() || id.len() > MAX_SIDE_ID || id.contains('|') || id.chars().any(char::is_control) {
+        return Err(Error::invalid("invalid mod identifier"));
+    }
+    let version = version.trim();
+    if version.len() > MAX_LABEL || version.chars().any(char::is_control) {
+        return Err(Error::invalid("invalid mod version"));
+    }
+    Ok((id.to_ascii_lowercase(), version.to_string()))
+}
+
+impl AcknowledgedClash {
+    /// Normalizes a pair order-independently so `(A, vA, B, vB)` and `(B, vB, A, vA)` produce the exact same record.
+    pub fn new(a_id: &str, a_version: &str, b_id: &str, b_version: &str) -> Result<Self> {
+        let a = check_side(a_id, a_version)?;
+        let b = check_side(b_id, b_version)?;
+        if a.0 == b.0 {
+            return Err(Error::invalid("a clash pair must name two distinct mods"));
+        }
+        let ((a_id, a_version), (b_id, b_version)) = if a <= b { (a, b) } else { (b, a) };
+        let key = format!("{a_id}|{b_id}");
+        Ok(Self { key, a_id, a_version, b_id, b_version })
+    }
+
+    /// True when `clash` names the exact same pair at the exact same versions (order-independent).
+    pub fn matches_clash(&self, clash: &ForeignClash) -> bool {
+        let Ok(cur) = Self::new(
+            &clash.a.key(),
+            clash.a.version.as_deref().unwrap_or(""),
+            &clash.b.key(),
+            clash.b.version.as_deref().unwrap_or(""),
+        ) else {
+            return false;
+        };
+        self.key == cur.key
+            && self.a_id == cur.a_id
+            && self.a_version == cur.a_version
+            && self.b_id == cur.b_id
+            && self.b_version == cur.b_version
+    }
+}
+
+/// True when `clash` matches an entry in `acked` for both mods' exact current versions.
+pub fn is_acknowledged(clash: &ForeignClash, acked: &[AcknowledgedClash]) -> bool {
+    acked.iter().any(|a| a.matches_clash(clash))
+}
+
+fn read_acked(path: &Path) -> Vec<AcknowledgedClash> {
+    let Ok(Some(file)) = crate::util::read_json::<AcknowledgedFile>(path) else {
+        return Vec::new();
+    };
+    file.pairs.into_iter().filter_map(|p| AcknowledgedClash::new(&p.a_id, &p.a_version, &p.b_id, &p.b_version).ok()).collect()
+}
+
+fn write_acked(path: &Path, pairs: &[AcknowledgedClash]) -> Result<()> {
+    if pairs.is_empty() {
+        if path.exists() {
+            let _ = std::fs::remove_file(path);
+        }
+        return Ok(());
+    }
+    let file = AcknowledgedFile { format: 1, pairs: pairs.to_vec() };
+    let mut text = serde_json::to_string_pretty(&file)?;
+    text.push('\n');
+    crate::util::write_atomic_exclusive(path, text.as_bytes())
+}
+
+/// The pairs marked OK for `profile_id` (empty when the file is missing or unreadable).
+pub fn list_acknowledged(dirs: &DataDirs, profile_id: &str) -> Result<Vec<AcknowledgedClash>> {
+    let path = ack_path(dirs, profile_id)?;
+    Ok(read_acked(&path))
+}
+
+/// Persists an order-independent acknowledged pair for `profile_id`, replacing any earlier entry for the same pair.
+pub fn acknowledge_pair(
+    dirs: &DataDirs,
+    profile_id: &str,
+    a_id: &str,
+    a_version: &str,
+    b_id: &str,
+    b_version: &str,
+) -> Result<Vec<AcknowledgedClash>> {
+    let path = ack_path(dirs, profile_id)?;
+    crate::profile::get(dirs, profile_id)?;
+    let entry = AcknowledgedClash::new(a_id, a_version, b_id, b_version)?;
+    let _one = ACK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _across = ack_lock_across_processes(&path);
+    let mut pairs = read_acked(&path);
+    pairs.retain(|p| p.key != entry.key);
+    pairs.push(entry);
+    if pairs.len() > MAX_ACKNOWLEDGED {
+        let extra = pairs.len() - MAX_ACKNOWLEDGED;
+        pairs.drain(..extra);
+    }
+    write_acked(&path, &pairs)?;
+    Ok(pairs)
+}
+
+/// Removes one acknowledged pair (by normalized `key`) for `profile_id`.
+pub fn unacknowledge_pair(dirs: &DataDirs, profile_id: &str, key: &str) -> Result<Vec<AcknowledgedClash>> {
+    let path = ack_path(dirs, profile_id)?;
+    let target = key.trim().to_ascii_lowercase();
+    let _one = ACK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _across = ack_lock_across_processes(&path);
+    let mut pairs = read_acked(&path);
+    pairs.retain(|p| p.key != target);
+    write_acked(&path, &pairs)?;
+    Ok(pairs)
+}
+
+/// Clears every acknowledged pair for `profile_id`.
+pub fn clear_acknowledged(dirs: &DataDirs, profile_id: &str) -> Result<()> {
+    let path = ack_path(dirs, profile_id)?;
+    let _one = ACK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _across = ack_lock_across_processes(&path);
+    write_acked(&path, &[])
 }
 
 #[cfg(test)]

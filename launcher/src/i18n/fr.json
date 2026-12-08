@@ -4018,6 +4018,27 @@
     "title": "Addon client shroudlink",
     "switchOn": "Activer l'addon"
   },
+  "foreignClashNotice": {
+    "title": {
+      "one": "Deux mods modifient le même code du jeu",
+      "other": "{count} paires de mods modifient le même code du jeu"
+    },
+    "lastStart": "Observé au dernier lancement du jeu ({when}).",
+    "fix": "Kiln n'en arrête aucun des deux. Pour être sûr que les deux fonctionnent, désactivez-en un.",
+    "switchOff": "Désactiver {name}",
+    "markOk": "Ça fonctionne pour moi, ne plus afficher",
+    "showAgain": "Afficher à nouveau",
+    "hiddenCount": {
+      "one": "{count} paire marquée comme OK.",
+      "other": "{count} paires marquées comme OK."
+    },
+    "manageMenu": "Avertissements de conflit masqués ({count})",
+    "manageTitle": "Avertissements de conflit masqués",
+    "manageHint": "Les avertissements pour ces paires restent masqués jusqu'à ce que la version de l'un des mods change.",
+    "manageEmpty": "Aucune paire n'est actuellement marquée comme OK.",
+    "clearAll": "Tout réafficher",
+    "pairItem": "{a} + {b}"
+  },
   "reportContents": {
     "title": "Ce que contient ce rapport",
     "intro": "Chaque fichier du rapport, et ce que Kiln y a remplacé avant que quoi que ce soit ne quitte votre PC. Les journaux de Kiln restent toujours dedans : l'assistance en a besoin pour voir ce qui n'a pas marché. Ceux des autres mods, vous pouvez les retirer.",

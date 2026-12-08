@@ -4018,6 +4018,27 @@
     "title": "Complemento de cliente de Shroudlink",
     "switchOn": "Activar complemento"
   },
+  "foreignClashNotice": {
+    "title": {
+      "one": "Dos mods cambian el mismo código del juego",
+      "other": "{count} pares de mods cambian el mismo código del juego"
+    },
+    "lastStart": "Visto en el último inicio del juego ({when}).",
+    "fix": "Kiln no detiene ninguno de los dos. Para asegurarte de que ambos funcionen, desactiva uno.",
+    "switchOff": "Desactivar {name}",
+    "markOk": "Me funciona, no volver a mostrar",
+    "showAgain": "Mostrar de nuevo",
+    "hiddenCount": {
+      "one": "{count} par marcado como correcto.",
+      "other": "{count} pares marcados como correctos."
+    },
+    "manageMenu": "Avisos de conflicto ocultos ({count})",
+    "manageTitle": "Avisos de conflicto ocultos",
+    "manageHint": "Los avisos para estos pares permanecen ocultos hasta que cambie la versión de alguno de los dos mods.",
+    "manageEmpty": "No hay pares marcados como correctos actualmente.",
+    "clearAll": "Mostrar todos de nuevo",
+    "pairItem": "{a} + {b}"
+  },
   "reportContents": {
     "title": "Qué hay en este informe",
     "intro": "Cada archivo del informe y lo que Kiln ha reemplazado en él antes de que nada salga de tu PC. Los registros de Kiln siempre van incluidos: soporte los necesita para ver qué ha fallado. Los registros de otros mods puedes dejarlos fuera.",
