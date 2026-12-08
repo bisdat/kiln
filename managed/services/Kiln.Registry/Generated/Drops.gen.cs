@@ -23,7 +23,7 @@ public sealed partial class DropTableEntry : IRegistryEntry
     /// <summary>Where <see cref="DisplayName"/> comes from. Since 0.2.0-dev.32.</summary>
     public global::Kiln.DisplayNameSource DisplayNameSource => RegistryDisplayNames.Of(Registry, Id).Source;
 
-    /// <summary>The table's stacks in walk order (root group first, then its groups), then the stacks mods append, in the order they were appended. Index i in a field path (entries[3].chance) is that order. The game's stacks stay (their items and order); an append adds stacks at the end.</summary>
+    /// <summary>The table's stacks in walk order (root group first, then its groups), then the stacks mods append, in the order they were appended. Index i in a field path (entries[3].chance) is that order. Game tables keep their stacks (their items and order); a mod's own added table may clear or replace its copied stacks at GameStart before appending its own.</summary>
     [RegistryField("drops.entries", RegistryApplies.Now, JoinedClient = "serverOnly")]
     public RegistryEntryList<DropEntry> Entries => new(_c, DropTableFields.Entries, static (c, i) => new DropEntry(c, i), static (c, i) => RegistryCells.Snapshot(c, i, DropTableFields.EntriesElement));
 }
@@ -45,7 +45,7 @@ public sealed partial class DropEntryCount
     public int Max { get => RegistryCells.Int(_c, DropTableFields.EntriesCountMax, _i); set => RegistryCells.Set(_c, DropTableFields.EntriesCountMax, _i, value); }
 }
 
-/// <summary>The table's stacks in walk order (root group first, then its groups), then the stacks mods append, in the order they were appended. Index i in a field path (entries[3].chance) is that order. The game's stacks stay (their items and order); an append adds stacks at the end.</summary>
+/// <summary>The table's stacks in walk order (root group first, then its groups), then the stacks mods append, in the order they were appended. Index i in a field path (entries[3].chance) is that order. Game tables keep their stacks (their items and order); a mod's own added table may clear or replace its copied stacks at GameStart before appending its own.</summary>
 [global::System.Diagnostics.CodeAnalysis.Experimental("KILNX031", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/registries/drops.md")]
 public sealed partial class DropEntry
 {

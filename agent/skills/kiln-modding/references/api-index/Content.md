@@ -532,13 +532,28 @@ enum: None, Bool, Int, Float, Time, Guid
 - `TryGetValue(string key, out object value) -> bool` — Gets the value of the field with this path; false when there is none.
 - `Values { get; } -> IEnumerable<object>` — The values, as the JSON a data pack writes.
 
+## GameDataArrayGrow `upcoming` — A length request for `GameDataClone.GrowArrays`: at least `GameDataArrayGrow.Count` elements (1..64), and for a variant list (`BlobArray<BlobVariant<T>>`, required...
+- `GameDataArrayGrow()`
+- `GameDataArrayGrow(int Count, string? Type = null)`
+- `Count { get; init; } -> int` — Minimum number of elements (1 to 64).
+- `Deconstruct(out int Count, out string? Type) -> void`
+- `Equals(GameDataArrayGrow other) -> bool`
+- `static implicit operator GameDataArrayGrow(int count) -> GameDataArrayGrow` — Shorthand for `new GameDataArrayGrow(count)`.
+- `static operator !=(GameDataArrayGrow left, GameDataArrayGrow right) -> bool`
+- `static operator ==(GameDataArrayGrow left, GameDataArrayGrow right) -> bool`
+- `Type { get; init; } -> string?` — Concrete variant element type name when seeding or appending to a variant list; null to duplicate the last element.
+
 ## GameDataClone — A clone definition for `GameDataRegistry.Define`: the data-pack `"add"` entry as an object.
+- `AddComponents { get; init; } -> List<string>` `upcoming` — Templates: components of the game's types the clone gets zeroed when its base lacks them.
 - `Base { get; init; } -> string` — The entry to copy: a name, GUID or `0x` id of the same section (a clone too).
+- `CopyComponents { get; init; } -> Dictionary<string, string>` `upcoming` — Templates: component type name to donor template (name, GUID, `0x` id, or `item:<name>`) whose component is...
 - `Description { get; init; } -> string?` — Perks, buffs: the shown description in every language.
 - `DisplayName { get; init; } -> string?` — Perks, buffs: the shown name / description in every language (`GameDataClone.Texts` per language win).
 - `Fields { get; init; } -> Dictionary<string, Json.Nodes.JsonNode?>` — Field values by path, as the JSON values a data pack writes.
+- `GrowArrays { get; init; } -> Dictionary<string, GameDataArrayGrow>` `upcoming` — Templates: BlobArray paths to extend (or seed when empty) before `GameDataClone.Fields`, in insertion order.
 - `Guid { get; init; } -> Guid` — The clone's fixed GUID.
 - `Name { get; init; } -> string` — The clone's name (letters, digits, `_ - .`): templates and perks get it as their debug name; rules, references and...
+- `RemoveComponents { get; init; } -> List<string>` `upcoming` — Templates: components of the base the clone leaves out.
 - `Texts { get; init; } -> Dictionary<string, GameDataTexts>` — Perks, buffs: texts per language key ("en", "de", "pt-BR"; "*" = every language).
 - `ToJson() -> Json.Nodes.JsonObject` — The clone as the data pack's `"add"` object.
 - `Values { get; } -> FieldValues` — `GameDataClone.Fields` by typed path...

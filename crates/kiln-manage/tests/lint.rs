@@ -1422,4 +1422,97 @@ fn template_clone_copy_components_and_grow_arrays_schema() {
     let kl401: Vec<_> = cat_bad.diagnostics.iter().filter(|d| d.code == "KL401" && d.severity == Severity::Error).map(|d| d.message.as_str()).collect();
     assert!(kl401.iter().any(|m| m.contains("Missing_Template")), "expected missing base KL401 error: {}", cat_bad.to_text());
     assert!(kl401.iter().any(|m| m.contains("Missing_Item")), "expected missing item: donor KL401 error: {}", cat_bad.to_text());
+
+    // kiln#198: templates.add[].fields checks field paths via x-kiln-fields ("KL402") and validates DefaultInventory/TransformToLoot
+    // drop-table references ("game:...", "<mod>:<name>", "none", drops GUID).
+    let mut tmpl_cat: Value = serde_json::from_str(&std::fs::read_to_string(fixtures().join("catalog/client.json")).unwrap()).unwrap();
+    tmpl_cat["sections"]["templates"][0]["components"] = serde_json::json!([
+        "Health", "Faction", "Enemy01BehaviorState", "DefaultInventory", "TransformToLoot"
+    ]);
+    tmpl_cat["fields"]["templates"] = serde_json::json!([
+        { "path": "Health.max", "type": "float32" },
+        { "path": "DefaultInventory.defaultInventory", "type": "keen::ecs::DefaultInventoryReference" },
+        { "path": "TransformToLoot.defaultInventory", "type": "keen::ecs::DefaultInventoryReference" }
+    ]);
+    let tmpl_cat_path = dir.join("tmpl_catalog.json");
+    std::fs::write(&tmpl_cat_path, tmpl_cat.to_string()).unwrap();
+    let tmpl_cat_opts = || LintOptions { catalog: Some(tmpl_cat_path.clone()), no_catalog: false, ..Default::default() };
+
+    let fields_bad_mod = dir.join("fields_check_bad");
+    std::fs::create_dir_all(fields_bad_mod.join("content")).unwrap();
+    std::fs::write(fields_bad_mod.join("kiln.mod.json"), r#"{"id":"nightcrops","name":"Nightcrops","version":"1.0.0","apiVersion":"0.2","side":"both","clients":"kiln","license":"MIT"}"#).unwrap();
+    std::fs::write(fields_bad_mod.join("content/a.json"), serde_json::json!({
+        "format": 1,
+        "templates": {
+            "add": [
+                {
+                    "guid": guid,
+                    "name": "Nightcrops_Lily_BadPath",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": { "Health.noSuchLeaf": 1, "DefaultInventory.defaultInventory": "Gentian_BareName" }
+                },
+                {
+                    "guid": "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d41",
+                    "name": "Nightcrops_Lily_MissingTable",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": { "TransformToLoot.defaultInventory": "nightcrops:no_such_table" }
+                },
+                {
+                    "guid": "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d42",
+                    "name": "Nightcrops_Lily_BadGuid",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": { "DefaultInventory.defaultInventory": "0000c001-0000-4000-8000-0000000000ff" }
+                }
+            ]
+        }
+    }).to_string()).unwrap();
+    let fields_bad = run(&[fields_bad_mod], &tmpl_cat_opts());
+    assert!(fields_bad.diagnostics.iter().any(|d| d.code == "KL402" && d.message.contains("Health.noSuchLeaf")),
+        "expected KL402 on templates.add[].fields unknown path: {}", fields_bad.to_text());
+    assert!(fields_bad.diagnostics.iter().any(|d| d.code == "KL401" && d.message.contains("Gentian_BareName")),
+        "expected KL401 on bare drop table name: {}", fields_bad.to_text());
+    assert!(fields_bad.diagnostics.iter().any(|d| d.code == "KL401" && d.message.contains("nightcrops:no_such_table")),
+        "expected KL401 on missing own drops add id: {}", fields_bad.to_text());
+    assert!(fields_bad.diagnostics.iter().any(|d| d.code == "KL401" && d.message.contains("0000c001-0000-4000-8000-0000000000ff")),
+        "expected KL401 on unknown drops GUID: {}", fields_bad.to_text());
+
+    let fields_ok_mod = dir.join("fields_check_ok");
+    std::fs::create_dir_all(fields_ok_mod.join("content")).unwrap();
+    std::fs::write(fields_ok_mod.join("kiln.mod.json"), r#"{"id":"nightcrops","name":"Nightcrops","version":"1.0.0","apiVersion":"0.2","side":"both","clients":"kiln","license":"MIT"}"#).unwrap();
+    std::fs::write(fields_ok_mod.join("content/a.json"), serde_json::json!({
+        "format": 1,
+        "registry": {
+            "add": [
+                { "registry": "drops", "entry": "add", "id": "nightcrops:lily_seedling", "like": "game:t5_plant_growth_yellow_gentian_seedling_0" }
+            ]
+        },
+        "templates": {
+            "add": [
+                {
+                    "guid": guid,
+                    "name": "Nightcrops_Lily_ValidOwn",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": { "DefaultInventory.defaultInventory": "nightcrops:lily_seedling" }
+                },
+                {
+                    "guid": "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d43",
+                    "name": "Nightcrops_Lily_ValidGameAndNone",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": {
+                        "DefaultInventory.defaultInventory": "game:t5_plant_growth_yellow_gentian_seedling_0",
+                        "TransformToLoot.defaultInventory": "none"
+                    }
+                },
+                {
+                    "guid": "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d44",
+                    "name": "Nightcrops_Lily_ValidGuid",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": { "DefaultInventory.defaultInventory": "0000c001-0000-4000-8000-000000000001" }
+                }
+            ]
+        }
+    }).to_string()).unwrap();
+    let fields_ok = run(&[fields_ok_mod], &tmpl_cat_opts());
+    let unexpected: Vec<_> = fields_ok.diagnostics.iter().filter(|d| matches!(d.code.as_str(), "KL401" | "KL402")).collect();
+    assert!(unexpected.is_empty(), "valid drop refs should not fail: {}", fields_ok.to_text());
 }

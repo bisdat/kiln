@@ -430,6 +430,7 @@ weaponCategoryReference`, `+0x118 blendShapeMask`, `+0x11c hideMask`, `+0x128 im
   countMax]` scaled by Loot Amount. Nothing cached between applications. Lab **[rt]**: the scavenger's table
   `a20e8eae…` with a child group of two new stacks rolled "Material_T1_Metal_Scraps x12, Kiln_Kitbash_Token x6,
   Kiln_Kitbash_Coin x4" (Loot Amount 2).
+- **Plant harvests (`immediate_loot_action`, `0x1401a8470` on server `3eda8e4e`) [dis]**: scatter/plant growth harvests bypass `walkGroup` and `0x1a1d70`; `immediate_loot_action` reads **only** `rootGroup.stacks` (nested `rootGroup.groups` are ignored), ignores `spawnProbability` and `countMin` (taking `item` and `countMax` directly), and checks inventory capacity against `entries[0]` before checking `countMax == 0`. Appending onto `rootGroup.stacks` directly and clearing copied vanilla stacks at `GameStart` (`clearStacks`) on added drop tables keeps custom plant harvests clean (`kiln#198`).
 - **Item knowledge** (correction to section 7): in the known check `0xe76f30(itemId, ItemKnowledgeDatabase)`
   (server `0x91e050`), `db+0x98` is the **ItemRegistry** (its `+0x38` id map), not a knowledge map. An item that is
   registered and has no `ItemKnowledge` record in the resource (StaticHashMap, 8192 buckets, `ItemKnowledge` 56 B:

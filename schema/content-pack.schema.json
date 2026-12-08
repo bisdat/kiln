@@ -713,7 +713,8 @@
               },
               "texts": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on templates)" },
               "displayName": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on templates)" },
-              "description": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on templates)" }
+              "description": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on templates)" },
+              "fields": { "x-kiln-fields": "templates" }
             }
           }
         }
@@ -749,7 +750,8 @@
               "guid": { "x-kiln-def": "sequences" },
               "name": { "x-kiln-def-name": "sequences" },
               "base": { "x-kiln-ref": "sequences", "x-kiln-ref-forms": ["name", "guid"], "x-kiln-ref-missing": "error" },
-              "texts": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on sequences)" }
+              "texts": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on sequences)" },
+              "fields": { "x-kiln-fields": "sequences" }
             }
           }
         }
@@ -768,7 +770,8 @@
             "properties": {
               "guid": { "x-kiln-def": "buffs" },
               "name": { "x-kiln-def-name": "buffs" },
-              "base": { "x-kiln-ref": "buffs", "x-kiln-ref-forms": ["id", "buff_", "guid", "name"], "x-kiln-ref-missing": "error" }
+              "base": { "x-kiln-ref": "buffs", "x-kiln-ref-forms": ["id", "buff_", "guid", "name"], "x-kiln-ref-missing": "error" },
+              "fields": { "x-kiln-fields": "buffs" }
             }
           }
         }
@@ -787,7 +790,8 @@
             "properties": {
               "guid": { "x-kiln-def": "perks" },
               "name": { "x-kiln-def-name": "perks" },
-              "base": { "x-kiln-ref": "perks", "x-kiln-ref-forms": ["name", "id", "guid"], "x-kiln-ref-missing": "error" }
+              "base": { "x-kiln-ref": "perks", "x-kiln-ref-forms": ["name", "id", "guid"], "x-kiln-ref-missing": "error" },
+              "fields": { "x-kiln-fields": "perks" }
             }
           }
         }

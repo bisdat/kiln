@@ -128,7 +128,8 @@ which only sizes the search for candidates; see [creatures.md](creatures.md), "S
   has and the ones Kiln serves (tables load when first used, so a table need not be loaded). A game template keeps its own
   table: setting one there is refused (`{"reset": true}` back to the game's value stays allowed); edit the table itself through
   the drops registry instead. This reference is a server-only edit: joined clients receive neither the definition's table
-  reference nor its effective override, so their clone keeps the base template's game table. Other references stay read-only.
+  reference nor its effective override, so their clone keeps the base template's game table (cleared added tables from
+  `Drops.AddLike` with `Entries.Clear()` / `GameStart` `list: clear` / `fields.entries` give cloned plant/harvest stages a clean loot pool with no copied vanilla stacks). Other references stay read-only.
 - **Lists of rows**: `uiValues`, and a buff's `whileApplied` and `onCreate`, take a JSON list in place of the game's: `"whileApplied": [ { "slot": "Chest", "vfx": "<guid>",
   "offset.orientationOffset.w": 1 } ]`. A field a row does not name is zero, so a rotation has to say its `w`.
 
@@ -186,7 +187,10 @@ made here too, under the entry's stable GUID ([registries](../modding/registries
   resource, serves it through kiln.assets as a new resource, and registers it in the running world with the game's
   own template registration (the same call the game makes for every template at world start), then sets the fields.
   kiln.spawn, kiln.creatures and the game spawn it by name like any template (`Spawn.Entity("Kiln_Elite_Vukah", pos)`).
-- The fields are a layer of an internal owner ("gamedata definitions"): the clone's originals are the base's values, so
+- **Forward references**: a clone's `fields` that reference another clone defined later in the same `"add"` batch (for
+  example `Upgrade.levels[2].upgradeEntity` on a plant template before its harvest stage in `templates.add`) or defined in a
+  subsequent `Define` call automatically retry and apply once the target clone registers (`kiln#198`).
+- **The fields are a layer of an internal owner ("gamedata definitions")**: the clone's originals are the base's values, so
   later rules (`"Kiln_Elite_Vukah": {...}`, globs) and mods' code layers work on clones and win over the definition.
 - **Lifecycle**: registered at world load (before the save is read) or at once when defined later; it stays
   registered until the process ends (a template cannot be removed); a pack definition that goes away is listed as

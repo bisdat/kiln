@@ -135,7 +135,7 @@ pub(crate) fn run(l: &mut Linter) {
         for f in &m.files {
             skipped_refs += refs(&mut out, m, mi, f, cat, &defs, &code);
             files(&mut out, Some(m), f);
-            fields(&mut out, f, cat);
+            skipped_refs += fields(&mut out, m, f, cat, &defs);
             match f.kind.as_str() {
                 "assets" => assets(&mut out, m, f, cat),
                 "cook" => cook(&mut out, m, f),
@@ -228,6 +228,8 @@ struct Defs {
     resources: HashMap<String, Vec<usize>>,
     /// The ids of the linted mods: a dotted reference that starts with one names a mod's item (`<mod-id>.<block-key>`).
     mod_ids: HashSet<String>,
+    /// Drop table ids added through `"registry": {"add": [{"registry": "drops", "entry": "add", "id": ...}]}` (lower-case -> mods).
+    drop_adds: HashMap<String, Vec<usize>>,
 }
 
 /// GUID namespaces that share one id space at run time.
@@ -240,7 +242,7 @@ fn guid_group(ns: &str) -> &str {
 
 impl Defs {
     fn collect(mods: &[LMod]) -> Defs {
-        let mut d = Defs { guids: vec![], names: vec![], by_name: HashMap::new(), by_guid: HashMap::new(), by_id: HashMap::new(), resources: HashMap::new(), mod_ids: mods.iter().filter_map(|m| m.id.clone()).collect() };
+        let mut d = Defs { guids: vec![], names: vec![], by_name: HashMap::new(), by_guid: HashMap::new(), by_id: HashMap::new(), resources: HashMap::new(), mod_ids: mods.iter().filter_map(|m| m.id.clone()).collect(), drop_adds: HashMap::new() };
         for (mi, m) in mods.iter().enumerate() {
             for f in &m.files {
                 for a in &f.annots {
@@ -275,6 +277,16 @@ impl Defs {
                             for s in r.get("steps").and_then(Node::as_array).into_iter().flatten() {
                                 if let Some(g) = s.str_of("guid").filter(|g| is_guid(g)) {
                                     d.resources.entry(g.to_ascii_lowercase()).or_default().push(mi);
+                                }
+                            }
+                        }
+                        "content" => {
+                            for e in r.pointer("/registry/add").and_then(Node::as_array).into_iter().flatten() {
+                                if e.str_of("registry") == Some("drops")
+                                    && e.str_of("entry") == Some("add")
+                                    && let Some(id) = e.str_of("id")
+                                {
+                                    d.drop_adds.entry(id.to_ascii_lowercase()).or_default().push(mi);
                                 }
                             }
                         }
@@ -956,10 +968,56 @@ fn refs(out: &mut Out, m: &LMod, mi: usize, f: &LFile, cat: Option<&Catalog>, de
     skipped
 }
 
-fn fields(out: &mut Out, f: &LFile, cat: Option<&Catalog>) {
-    let Some(c) = cat else { return };
+fn check_drop_table_ref(out: &mut Out, m: &LMod, f: &LFile, node: &Node, pointer: &str, cat: Option<&Catalog>, defs: &Defs) -> usize {
+    let val = node.get("set").unwrap_or(node);
+    let Some(raw) = val.as_str() else { return 0 };
+    if raw.eq_ignore_ascii_case("none") {
+        return 0;
+    }
+    if is_guid(raw) {
+        let low = raw.to_ascii_lowercase();
+        let Some(c) = cat else { return 1 };
+        let known = c.section("drops").is_some_and(|s| s.guids.contains(&low)) || defs.resources.contains_key(&low);
+        if !known {
+            out.push(Diagnostic::new(&f.display, codes::UNKNOWN_REF, val.span, &format!("no drop table with GUID {raw} in the game or the mods")).severity(Severity::Warning).pointer(pointer));
+        }
+        return 0;
+    }
+    if let Some((ns, _)) = raw.split_once(':') {
+        if !ns.eq_ignore_ascii_case("game") {
+            let low = raw.to_ascii_lowercase();
+            if !defs.drop_adds.contains_key(&low) && (m.id.as_deref() == Some(ns) || defs.mod_ids.contains(ns)) {
+                let cands: Vec<&str> = defs.drop_adds.keys().map(String::as_str).collect();
+                let mut d = Diagnostic::new(&f.display, codes::UNKNOWN_REF, val.span, &format!("no drop table \"{raw}\" in the mods")).severity(Severity::Warning).pointer(pointer);
+                if let Some(best) = suggest::best(&low, &cands) {
+                    d.message.push_str(&format!("; did you mean \"{best}\"?"));
+                    d.fixes.push(Fix::new(&format!("Replace with \"{best}\""), vec![TextEdit::new(&f.display, val.span, &quote(best))]));
+                }
+                out.push(d);
+            }
+        }
+        return 0;
+    }
+    out.push(Diagnostic::new(&f.display, codes::UNKNOWN_REF, val.span, &format!("drop table reference \"{raw}\" must be \"game:<name>\", \"<mod>:<name>\", a GUID, or \"none\"")).severity(Severity::Warning).pointer(pointer));
+    0
+}
+
+fn fields(out: &mut Out, m: &LMod, f: &LFile, cat: Option<&Catalog>, defs: &Defs) -> usize {
+    let mut skipped = 0usize;
     for a in &f.annots {
         let Annot::FieldKey { section, key, span, pointer, value } = a else { continue };
+        if section == "templates" && let Some(v) = value && !pointer.contains("/@where/") {
+            if matches!(key.as_str(), "DefaultInventory.defaultInventory" | "TransformToLoot.defaultInventory") {
+                skipped += check_drop_table_ref(out, m, f, v, pointer, cat, defs);
+            } else if matches!(key.as_str(), "DefaultInventory" | "TransformToLoot")
+                && let Some(members) = v.as_object()
+                && let Some(sub) = members.iter().find(|mb| mb.key == "defaultInventory")
+            {
+                let sub_ptr = format!("{pointer}/defaultInventory");
+                skipped += check_drop_table_ref(out, m, f, &sub.value, &sub_ptr, cat, defs);
+            }
+        }
+        let Some(c) = cat else { continue };
         if let (Some(fd), Some(v)) = (c.field(section, key), value)
             && !pointer.contains("/@where/")
         {
@@ -997,6 +1055,7 @@ fn fields(out: &mut Out, f: &LFile, cat: Option<&Catalog>) {
             out.push(d);
         }
     }
+    skipped
 }
 
 /// A value against the field's reflected type (when the catalog lists it): numbers for numeric fields, the enum's

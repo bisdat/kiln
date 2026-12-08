@@ -8,13 +8,17 @@ one by its index, or every one with `*`:
 - Append a stack: `"field": "entries", "list": {"append": [{"item": "game:material_t1_wood_logs", "count": {"min": 1, "max": 3}, "chance": 0.25}]}`
   (an element's struct is a nested object, as its C# type is; the older dotted leaves, `"count.min": 1`, still read, and naming
   one leaf both ways is refused; `kiln lint` checks every element). A leaf the append leaves out gives one of the item, always:
-  `count` 1 to 1 (`max` is `min` when only `min` is given), `chance` 1, `weight` 1. The new stack goes into the table's root
-  group (in a table that picks one stack by weight, it is one more to pick from), and its index is the one after the game's
-  stacks: `entries[N]` for a table of N stacks, then `N + 1`, in the order the appends come, so an edit can name it like any
-  other stack. Kiln's new-content back-end makes it (the one that puts new items into drop tables); a table that picks one of at
-  most 64 entries takes no more, and the append is refused with that reason.
-- A table keeps the game's stacks: an edit that takes one away, moves one or changes its item (`{"clear": true}`, a `remove`, a
-  `replace` that is not the same stacks followed by new ones) is refused for that table, and the table keeps its values.
+  `count` 1 to 1 (`max` is `min` when only `min` is given), `chance` 1, `weight` 1. The new stack goes directly into the table's
+  root group stacks list (for both selector tables and plain tables; plant harvests read the root group's direct stacks and
+  ignore nested groups), and its index is the one after the existing stacks: `entries[N]` for a table of N stacks, then `N + 1`,
+  in the order the appends come, so an edit can name it like any other stack. Kiln's new-content back-end makes it (the one
+  that puts new items into drop tables); a selector table that picks one of at most 64 entries takes no more, and the append is
+  refused with that reason.
+- A game table keeps the game's stacks: an edit that takes one away, moves one or changes its item (`{"clear": true}`, a
+  `remove`, a `replace` that is not the same stacks followed by new ones) is refused for that table, and the table keeps its
+  values. On a table of the mod's own added at GameStart, clearing or replacing `entries` at GameStart discards the copied
+  vanilla stacks in memory (keeping the group's selector mode) so only the mod's own stacks remain; WorldLoad removals stay
+  refused.
 - A table's GUID also selects it (the older `drops` data-pack section does the same).
 
 An item removed through the [items](items.md) or [loot](loot.md) registries has its slots here set to chance 0 and weight 0, never
@@ -44,16 +48,16 @@ exists throws `ArgumentException`, since the item is the stack's identity.
 
 Since 0.2.0-dev.32.25 (mod API 0.2.49, kiln#198) a mod adds a drop table of its own at GameStart: a copy of a game table
 under the mod's id. The game's table never changes; the copy starts with the game table's stacks, and the mod edits them like
-any table's (counts, chances, weights, appended stacks), in `configure` or in a later stage.
+any table's (counts, chances, weights, appended stacks) or clears/replaces them at GameStart (`Entries.Clear()`, `"list": {"clear": true}`, or `fields.entries` on the `"add"` entry) so only the mod's own stacks are present in memory.
 
 ```csharp
 if (Capabilities.Is("registry.drops.add"))  // adding a table has its own row (GameStart only)
     registry.Add(stage =>
     {
-        // a copy of the gentian harvest's table (Food_T5_raw_herb_Gentian x2..3)
+        // a copy of the gentian harvest's table (Food_T5_raw_herb_Gentian x2..3), cleared so gentian never drops
         stage.Drops.AddLike(new("nightcrops:lily_harvest"), new("game:scatter_loot_coldheights_yellow_gentian_c_01_harvest"), table =>
         {
-            table.Entries[0].Chance = 0;                     // the copied gentian stack: never (a stack's item cannot change)
+            table.Entries.Clear();                           // drop the copied gentian stack at GameStart
             var lily = table.Entries.AppendNew();            // the mod's harvest
             lily.Item = new RegistryId("nightcrops:midnight_lily");
             lily.Count.Min = 2; lily.Count.Max = 3; lily.Chance = 1;
@@ -103,35 +107,37 @@ This is the edit `mods/tests/registry-stage-test` runs in a lab. It applies at t
 
 The game's gentian is a chain of templates: the seedling item places the plant (`T5_Plant_Growth_Yellow_Gentian`), whose
 `Upgrade.levels` grow it through `..._Seedling_0`, `..._Seedling_1` and `..._2_harvest`; each stage holds its own drop table.
-A mod's crop clones the stage that is harvested, points it at the mod's table, and clones the plant to grow into it. The
-registry edits (`content/registry.json`):
+Plant harvests read only the root group's direct stacks (ignoring nested groups), ignore `chance` and `count.min`, and check
+bag space for `entries[0]` before dropping `count.max` — so a custom crop clears the copied gentian stack at `GameStart`
+rather than zeroing `chance`. A mod's crop clones the stage that is harvested, points it at the mod's table, and clones the
 
 ```json
 {
   "format": 1,
   "registry": {
     "add": [
-      { "registry": "drops", "entry": "add", "id": "nightcrops:lily_harvest", "like": "game:scatter_loot_coldheights_yellow_gentian_c_01_harvest" }
-    ],
-    "alter": [
-      { "registry": "drops", "select": { "id": "nightcrops:lily_harvest" }, "field": "entries[0].chance", "op": 0 },
-      { "registry": "drops", "select": { "id": "nightcrops:lily_harvest" }, "field": "entries",
-        "list": { "append": [ { "item": "nightcrops:midnight_lily", "count": { "min": 2, "max": 3 }, "chance": 1 } ] } }
+      { "registry": "drops", "entry": "add", "id": "nightcrops:lily_harvest",
+        "like": "game:scatter_loot_coldheights_yellow_gentian_c_01_harvest",
+        "fields": { "entries": [ { "item": "nightcrops:midnight_lily", "count": { "min": 2, "max": 3 }, "chance": 1 } ] } }
     ]
   }
 }
 ```
 
-and the template clones (`content/crop.json`, kiln.gamedata's `templates` section):
+(Or add `"nightcrops:lily_harvest"` without `"fields"`, then `"list": {"clear": true}` and `"list": {"append": [...]}` in
+`"alter"` at `GameStart`.)
+
+and the template clones (`content/crop.json`, kiln.gamedata's `templates` section — forward references between clones such as
+`Upgrade.levels[2].upgradeEntity` resolve automatically regardless of entry order):
 
 ```json
 {
   "format": 1,
   "templates": { "add": [
-    { "guid": "<a GUID of your own>", "name": "Nightcrops_Lily_Harvest", "base": "T5_Plant_Growth_Yellow_Gentian_2_harvest",
-      "fields": { "DefaultInventory.defaultInventory": "nightcrops:lily_harvest" } },
-    { "guid": "<another GUID of your own>", "name": "Nightcrops_Lily", "base": "T5_Plant_Growth_Yellow_Gentian",
-      "fields": { "Upgrade.levels[2].upgradeEntity": "Nightcrops_Lily_Harvest" } }
+    { "guid": "<a GUID of your own>", "name": "Nightcrops_Lily", "base": "T5_Plant_Growth_Yellow_Gentian",
+      "fields": { "Upgrade.levels[2].upgradeEntity": "Nightcrops_Lily_Harvest" } },
+    { "guid": "<another GUID of your own>", "name": "Nightcrops_Lily_Harvest", "base": "T5_Plant_Growth_Yellow_Gentian_2_harvest",
+      "fields": { "DefaultInventory.defaultInventory": "nightcrops:lily_harvest" } }
   ] }
 }
 ```
@@ -149,8 +155,9 @@ any mod with clones does ([kiln.gamedata clones](../../services/gamedata.md#clon
 
 ## Known limits
 
-- A table cannot be removed, and a table is added only as a copy of a game table (not of another added one). An element
-  appended keeps the physical slot order after the existing ones.
+- A table cannot be removed, and a table is added only as a copy of a game table (not of another added one). Clearing or
+  replacing copied stacks on an added table works at `GameStart`; WorldLoad edits and game tables always keep existing stacks,
+  and appended elements follow any remaining stacks in slot order.
 - A table of the mod's own is used only where a template the mod clones names it (a crop's growth stage); the 100 mining-node
   stages (rocks, ore, some wild plants) drop through their own list, not a table, and take no table.
 - Not yet seen in a real game: a mod's own table rolled at a harvest (kiln#198).
