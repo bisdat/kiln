@@ -9,6 +9,8 @@
 //   mid ui/DetailAfterStats (H2)      between the stats block and the description: the lines placed AfterStats
 //   mid ui/DetailContentEnd (H1)      the scrolled content list's end, before the game closes it: every line not yet
 //                                     drawn (AfterStats lines too when H2 is missing or was not reached)
+//   mid ui/DetailLinesAppend          the end of ItemDetail's mainContentArea: draws undrawn lines for compact hover
+//                                     popups (compact != 0 && compact != 4 && mode == 0) that skipped H2 and H1
 //   mid ui/DetailStatsBlockCall       opens the window in which ItemDetail's stats block draws its numbers; H2 closes it
 //   raw ui/StatValueDraw (H4)         a number drawn inside that window is multiplied by the occurrence's scale
 //   mid ui/DetailStatsModel (H3), mid ui/DetailHeaderModel (H5): the probe's logs only
@@ -53,10 +55,11 @@ constexpr const char* kValuesRow = "ui.tooltip.values";
 constexpr uint32_t kPositiveFrom = kColorUncommon;
 constexpr uint32_t kNegativeFrom = kColorDefault;
 constexpr float kScaleMax = 1000.0f;
+constexpr uint32_t kCompactSuppressed = 4;  // ItemDetail exits before mainContentArea on 4 (27093864 0xc1d293..0xc1e831)
 
 struct TtLayout {
     NativeTextLayout layout;
-    uintptr_t h1 = 0, h2 = 0, gate = 0, h3 = 0, h4 = 0, h5 = 0;
+    uintptr_t h1 = 0, h2 = 0, append = 0, gate = 0, h3 = 0, h4 = 0, h5 = 0;
     uintptr_t line = 0, draw = 0, align = 0, size = 0, ui_app = 0, rect = 0;
     int64_t config = 0, style = 0, small_size = 0;
     int32_t node = 0, shown = 0, align_field = 0, wrap = 0, flags = 0, flags2 = 0, color = 0, bits = 0, size_field = 0;
@@ -92,9 +95,10 @@ bool load_lines_layout(std::string* why) {
     if (!load_native_text_layout(&l.layout)) return *why = "the native text/frame constructor extent is missing or too large", false;
     const int32_t bytes = l.layout.text_bytes;
     if (!load_view_layout(&l.view)) return *why = "the item view constants did not resolve", false;
-    if (!sig_symbol("ui/DetailContentEnd", &l.h1) || !sig_symbol("ui/NativeTextLine", &l.line) ||
-        !sig_symbol("ui/NativeTextDraw", &l.draw) || !sig_symbol("ui/UiNodeAlign", &l.align) ||
-        !sig_symbol("ui/UiNodeSize", &l.size) || !sig_symbol("ui/UiApp", &l.ui_app))
+    if (!sig_symbol("ui/DetailContentEnd", &l.h1) || !sig_symbol("ui/DetailLinesAppend", &l.append) ||
+        !sig_symbol("ui/NativeTextLine", &l.line) || !sig_symbol("ui/NativeTextDraw", &l.draw) ||
+        !sig_symbol("ui/UiNodeAlign", &l.align) || !sig_symbol("ui/UiNodeSize", &l.size) ||
+        !sig_symbol("ui/UiApp", &l.ui_app))
         return *why = "a symbol of the detail view's text recipe did not resolve", false;
     if (!sig_symbol("ui/DetailAfterStats", &l.h2)) l.h2 = 0;  // optional: AfterStats lines then go last
     if (!sig_symbol("ui/UiNodeRect", &l.rect)) l.rect = 0;    // optional: the probe's rectangles
@@ -134,6 +138,9 @@ bool load_lines_layout(std::string* why) {
     int64_t o = 0;
     l.pal[kColorBuffPositive] = cst("ui/tt.buffPositive", &o) && o >= 0 ? o : -1;
     l.pal[kColorBuffNegative] = cst("ui/tt.buffNegative", &o) && o >= 0 ? o : -1;
+    if (!cst("ui/detail.mode", &l.detail_mode) || l.detail_mode < 0 ||
+        !cst("ui/detail.compact", &l.detail_compact) || l.detail_compact < 0)
+        return *why = "the item detail view's mode or compact field did not resolve", false;
     // the probe's reads (optional)
     if (!cst("ui/detail.contentScope", &l.content_scope)) l.content_scope = -1;
     if (!cst("ui/detail.scrollScope", &l.scroll_scope)) l.scroll_scope = -1;
@@ -194,7 +201,7 @@ void values_off(const char* why) {
 // ---- the probe (declared here, defined below) ----
 void probe_fill(DetailCopy& c);
 void probe_site(const char* site, const KilnRegisters* r);
-void probe_after_draw(const DetailCopy& c, const KilnRegisters* r);
+void probe_after_draw(const DetailCopy& c, const KilnRegisters* r, bool compact_view = false);
 float probe_scale();
 void probe_value(float before, float after);
 
@@ -213,13 +220,38 @@ void prepare(DetailCopy& c) {
     if (g_probe_on.load(std::memory_order_relaxed)) probe_fill(c);
 }
 
-void draw(DetailCopy& c, const KilnRegisters* r, bool at_after_stats) {
+bool detail_has_item(const DetailCopy& c) {
+    KilnUiItemView v{};
+    v.size = sizeof v;
+    fill_view(c.raw, g_l.view, KUI_DETAIL_COPY, &v);
+    return v.item != 0;
+}
+
+bool compact_inline_body(const DetailCopy& c) {
+    if (c.content_end_seen || !c.record || g_l.detail_compact < 0 || g_l.detail_mode < 0) return false;
+    uint32_t compact = 0;
+    if (!game_read(c.record + static_cast<uintptr_t>(g_l.detail_compact), &compact) || compact == 0 ||
+        compact == kCompactSuppressed)
+        return false;
+    uintptr_t mode_ptr = 0;
+    if (!game_read(c.record + static_cast<uintptr_t>(g_l.detail_mode), &mode_ptr)) return false;
+    if (mode_ptr) {
+        uint32_t mode = 1;
+        if (!game_read(mode_ptr, &mode) || mode != 0) return false;
+    }
+    return true;
+}
+
+void draw(DetailCopy& c, const KilnRegisters* r, bool at_after_stats, bool from_append = false) {
     if (!g_lines_on.load(std::memory_order_acquire) || !c.native_count) return;
     const uintptr_t cfg = bundle();
     if (!cfg) {
         lines_off("the UI bundle could not be read");
         return;
     }
+    // ItemDetail zeroes r15 right before DetailLinesAppend; fall back to item presence in c.raw on that path.
+    const bool has_info = from_append ? detail_has_item(c) : (r && r->r15);
+    const uint16_t align = has_info ? 0x101 : 0x102;
     for (uint32_t i = 0; i < c.native_count; ++i) {
         const NativeLine& l = c.native[i];
         if (c.drawn[i] || (at_after_stats && !(l.flags & kLineAfterStats))) continue;
@@ -228,7 +260,7 @@ void draw(DetailCopy& c, const KilnRegisters* r, bool at_after_stats) {
         d.line_fn = g_l.line, d.draw_fn = g_l.draw, d.align_fn = g_l.align, d.size_fn = g_l.size;
         d.style = cfg + static_cast<uintptr_t>(g_l.style);
         d.text = l.text.data(), d.text_len = l.text.size(), d.text_fnv = text::fnv64(l.text.data(), l.text.size());
-        d.align = r->r15 ? 0x101 : 0x102;  // as the description: one way with the item's info, the other without
+        d.align = align;  // as the description: one way with the item's info, the other without
         d.node = g_l.node, d.shown = g_l.shown, d.align_field = g_l.align_field, d.wrap = g_l.wrap;
         d.flags = g_l.flags, d.flags2 = g_l.flags2, d.color = g_l.color, d.bits = g_l.bits, d.size_field = g_l.size_field;
         const uint32_t color = l.flags & kLineColorMask;
@@ -262,10 +294,22 @@ void KILN_CALL on_after_stats(KilnRegisters* r, void*) {
 void KILN_CALL on_content_end(KilnRegisters* r, void*) {
     DetailCopy* c = current_detail();
     if (!c || !c->ok) return;
+    c->content_end_seen = true;
     if (g_probe_on.load(std::memory_order_relaxed)) probe_site("H1", r);
     prepare(*c);
     draw(*c, r, false);
     if (g_probe_on.load(std::memory_order_relaxed)) probe_after_draw(*c, r);
+}
+
+// Compact hover popups (e.g. Character/Chest itemViewerWindow, compact != 0) branch past H2 and H1 cleanly into
+// DetailLinesAppend while mainContentArea is still open with auto-height size mode {1.0, 0.0}.
+void KILN_CALL on_lines_append(KilnRegisters* r, void*) {
+    DetailCopy* c = current_detail();
+    if (!c || !c->ok || !compact_inline_body(*c)) return;
+    if (g_probe_on.load(std::memory_order_relaxed)) probe_site("append", r);
+    prepare(*c);
+    draw(*c, r, false, true);
+    if (g_probe_on.load(std::memory_order_relaxed)) probe_after_draw(*c, r, true);
 }
 
 // ---- values ----
@@ -382,6 +426,7 @@ bool install_lines_natives(Allowed allowed) {
     else {
         KilnResult rc = env().hook_mid(g_l.h1, "ui.tooltip/DetailContentEnd", &on_content_end);
         if (rc == KILN_OK && g_l.h2) rc = env().hook_mid(g_l.h2, "ui.tooltip/DetailAfterStats", &on_after_stats);
+        if (rc == KILN_OK && g_l.append) rc = env().hook_mid(g_l.append, "ui.tooltip/DetailLinesAppend", &on_lines_append);
         if (rc != KILN_OK) why = "hooking the detail view's content end failed";
     }
     if (!why.empty()) {
@@ -457,7 +502,7 @@ struct Probe {
     uint32_t phase = kPhOff;
     uint64_t changes = 0;  // phase changes (a RECT line is written once per phase and item)
     // what was logged last (each line only when its content changes)
-    std::string detail, site[5], drawn, model, header, rect_key;
+    std::string detail, site[6], drawn, model, header, rect_key;
     uint32_t stable = 0;  // H1 occurrences since the item or the phase changed
     uint32_t values_logged = 0;
     std::string values_key;
@@ -570,7 +615,12 @@ void probe_detail(DetailCopy& c) {
 }
 
 int site_index(const char* s) {
-    return !std::strcmp(s, "H1") ? 0 : !std::strcmp(s, "H2") ? 1 : !std::strcmp(s, "H3") ? 2 : !std::strcmp(s, "H5") ? 3 : 4;
+    return !std::strcmp(s, "H1")     ? 0
+         : !std::strcmp(s, "H2")     ? 1
+         : !std::strcmp(s, "H3")     ? 2
+         : !std::strcmp(s, "H5")     ? 3
+         : !std::strcmp(s, "append") ? 4
+                                     : 5;
 }
 
 void probe_site(const char* site, const KilnRegisters* r) {
@@ -630,7 +680,7 @@ uintptr_t scope_node(uintptr_t rbp, int64_t scope) {
     return scope < 0 ? 0 : rd<uintptr_t>(rbp + static_cast<uintptr_t>(scope) + 8);  // the UiNode at scope object +8
 }
 
-void probe_after_draw(const DetailCopy& c, const KilnRegisters* r) {
+void probe_after_draw(const DetailCopy& c, const KilnRegisters* r, bool compact_view) {
     uint32_t n = 0;
     for (uint32_t i = 0; i < c.native_count; ++i) n += c.drawn[i];
     char d[96];
@@ -642,8 +692,8 @@ void probe_after_draw(const DetailCopy& c, const KilnRegisters* r) {
     // the layout settles over a few frames: one RECT line per item and phase, 30 occurrences after it changed
     if (++g_probe.stable != 30) return;
     char a[64], b[64];
-    rect_text(a, sizeof a, scope_node(r->rbp, g_l.content_scope));
-    rect_text(b, sizeof b, scope_node(r->rbp, g_l.scroll_scope));
+    rect_text(a, sizeof a, compact_view ? 0 : scope_node(r->rbp, g_l.content_scope));
+    rect_text(b, sizeof b, compact_view ? 0 : scope_node(r->rbp, g_l.scroll_scope));
     std::string s = std::string("tooltip-probe: RECT list=") + a + " scroll=" + b;
     for (uint32_t i = 0; i < c.native_count; ++i) {
         char l[80];

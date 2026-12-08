@@ -617,7 +617,8 @@ struct DetailCopy {
     uint8_t raw[kViewBytes] = {};
     bool ok = false, collected = false;
     uintptr_t record = 0;      // ItemDetail's record (valid while ItemDetail runs)
-    bool native_ready = false;  // the native lines below were gathered (once per occurrence)
+    bool native_ready = false;      // the native lines below were gathered (once per occurrence)
+    bool content_end_seen = false;  // DetailContentEnd already ran inside scrollScope (compact == 0)
     uint32_t native_count = 0;
     NativeLine native[kNativeLines];
     bool drawn[kNativeLines] = {};
