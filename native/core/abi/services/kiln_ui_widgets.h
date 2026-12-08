@@ -150,7 +150,9 @@ typedef struct KilnUiWidgetsInput {
     uint32_t reserved[8];
 } KilnUiWidgetsInput;       /* 88 bytes */
 
-/* state: the widget drawn last (any widget of this service; after list_end: the list) */
+/* state: the widget drawn last (any widget of this service; after list_end: the list). A clipped / scrolled-away widget
+ * still records its real screen-pixel rectangle, id and flags with result 0; when the current window skips items
+ * (SkipItems), state is cleared to zero. Non-inline info_tip leaves state unchanged. */
 typedef struct KilnUiWidgetState {
     uint32_t size;          /* sizeof(KilnUiWidgetState) */
     uint32_t result;        /* its KILN_UI_W_* result bits (HOVERED, FOCUSED, ACTIVE, ...) */
@@ -281,8 +283,10 @@ typedef struct KilnUiWidgetsApi {
      *   page that lays out by hand); the cursor does not move. Only for the next widget, in the same window and frame (one
      *   not used by then is dropped); outside a frame callback it does nothing. */
     void(KILN_CALL* place)(float x0, float y0, float x1, float y1);
-    /* state: the widget drawn last (KilnUiWidgetState; set out->size first). INVALID_ARGUMENT: NULL or too small;
-     *   UNAVAILABLE: outside a frame callback. */
+    /* state: the widget drawn last (KilnUiWidgetState; set out->size first). A clipped / scrolled-away widget still
+     *   records its real screen-pixel rectangle, id and flags with result 0; when the current window skips items
+     *   (SkipItems), state is cleared to zero. Non-inline info_tip leaves state unchanged. INVALID_ARGUMENT: NULL or
+     *   too small; UNAVAILABLE: outside a frame callback. */
     KilnResult(KILN_CALL* state)(KilnUiWidgetState* out);
     /* input: this frame's input facts (KilnUiWidgetsInput; set out->size first). Any thread. */
     KilnResult(KILN_CALL* input)(KilnUiWidgetsInput* out);

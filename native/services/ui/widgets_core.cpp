@@ -64,6 +64,10 @@ struct Place {
     ImGuiWindow* window = nullptr;
 };
 Place g_place;
+bool place_active() {
+    return g_place.on && ImGui::GetCurrentContext() && g_place.frame == ImGui::GetFrameCount() &&
+           g_place.window == ImGui::GetCurrentWindowRead();
+}
 Specimen g_specimen = Specimen::None;
 bool g_specimen_open = false;
 KilnUiWidgetState g_last{};
@@ -199,7 +203,7 @@ float line_px(const w::Env& e, float units) {
 // The text of a small inline label before a control (slider, drop-down, text field): drawn and laid out, then the
 // control follows on the same line.
 void lead_label(const w::Env& e, KilnStr label, float alpha) {
-    if (!label.len || !label.ptr) return;
+    if (!label.len || !label.ptr || ImGui::GetCurrentWindow()->SkipItems) return;
     float lw = 0, lh = 0;
     w::measure(e, KILN_TEXT_STYLE_UI_CONTROL, label.ptr, label.len, 0, &lw, &lh);
     const float h = e.t.metrics[KILN_UI_METRIC_CONTROL_HEIGHT] * e.s;
@@ -459,7 +463,7 @@ uint32_t slider_impl(KilnStr id, KilnStr label, float* value, float lo, float hi
     zstr(id, idz);
     // while its value is typed the number field has the item (ImGui's button behaviour would end the edit)
     const bool typing = ImGui::TempInputIsActive(ImGui::GetID(idz.c_str()));
-    const bool placed = g_place.on;  // (begin() takes it)
+    const bool placed = place_active();  // (begin() takes it)
     w::Item it;
     if (!w::begin(it, e, id, total, hpx, flags, error, typing ? w::kNoBehaviour : ImGuiButtonFlags_PressedOnClick)) return 0;
     ws::Anim& a = *it.anim;
@@ -896,7 +900,7 @@ uint32_t KILN_CALL t_text_field(KilnStr id, KilnStr label, char* buf, size_t cap
     const float wpx = next_width(geo::kFieldW * s);
     const float hpx = ((flags & KILN_UI_W_COMPACT) ? geo::kCompactControlH : e.t.metrics[KILN_UI_METRIC_CONTROL_HEIGHT]) * s;
     const std::string lab = field_label(id);
-    const bool placed = g_place.on;
+    const bool placed = place_active();
     w::Item it;
     if (!w::begin(it, e, KilnStr{lab.data(), lab.size()}, wpx, hpx, flags, error, w::kCallerLays)) return 0;
     ImDrawList* d = ImGui::GetWindowDrawList();
@@ -928,7 +932,7 @@ uint32_t KILN_CALL t_search(KilnStr id, char* buf, size_t cap, KilnStr placehold
     const float wpx = next_width(geo::kFieldW * s);
     const float hpx = ((flags & KILN_UI_W_COMPACT) ? geo::kCompactControlH : e.t.metrics[KILN_UI_METRIC_CONTROL_HEIGHT]) * s;
     const std::string lab = field_label(id);
-    const bool placed = g_place.on;
+    const bool placed = place_active();
     w::Item it;
     if (!w::begin(it, e, KilnStr{lab.data(), lab.size()}, wpx, hpx, flags, error, w::kCallerLays)) return 0;
     ImDrawList* d = ImGui::GetWindowDrawList();
@@ -1063,14 +1067,21 @@ uint32_t KILN_CALL t_tabs(KilnStr id, const KilnStr* labels, uint32_t count, int
 void KILN_CALL t_divider(KilnStr caption, KilnStr trailing) {
     if (!ready()) return;
     ImGuiWindow* win = ImGui::GetCurrentWindow();
-    if (win->SkipItems) return;
+    if (win->SkipItems) {
+        w::clear_state();
+        return;
+    }
     const w::Env e = w::env();
     const float s = e.s;
     const float line = w::divider_line_height(e, caption, trailing);
     const float x0 = win->DC.CursorPos.x, y0 = win->DC.CursorPos.y, x1 = x0 + std::max(1.0f, ImGui::GetContentRegionAvail().x);
     const float hpx = (geo::kDividerTop + geo::kDividerBottom) * s + line;
-    ImGui::ItemSize(ImVec2(x1 - x0, hpx));
-    if (!ImGui::ItemAdd(ImRect(ImVec2(x0, y0), ImVec2(x1, y0 + hpx)), 0)) return;
+    const ImRect bb(ImVec2(x0, y0), ImVec2(x1, y0 + hpx));
+    ImGui::ItemSize(bb.GetSize());
+    w::Item it;
+    it.x0 = bb.Min.x, it.y0 = bb.Min.y, it.x1 = bb.Max.x, it.y1 = bb.Max.y;
+    record(it);
+    if (!ImGui::ItemAdd(bb, 0)) return;
     w::divider_line(ImGui::GetWindowDrawList(), e, x0, x1, y0 + geo::kDividerTop * s + line * 0.5f, caption, trailing, e.alpha);
 }
 
@@ -1160,7 +1171,8 @@ uint32_t KILN_CALL t_info_tip(KilnStr text, uint32_t flags, KilnStr error) {
         w::end(it, e);
         return it.result;
     }
-    // over the widget drawn last, while it is hovered (after ImGui's tooltip delay) or has the visible focus
+    // over the widget drawn last, while it is visible and hovered (after ImGui's tooltip delay) or has the visible focus
+    if (!g.CurrentWindow || g.CurrentWindow->SkipItems || !(g.LastItemData.StatusFlags & ImGuiItemStatusFlags_Visible)) return 0;
     const bool shown = ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) ||
                        (g.LastItemData.ID && g.NavId == g.LastItemData.ID && g.NavCursorVisible);
     if (!shown || !text.len) return 0;
@@ -1510,7 +1522,10 @@ bool begin(Item& it, const Env& e, KilnStr id, float wpx, float hpx, uint32_t fl
     g_specimen_open = false;
     float px0 = 0, py0 = 0, px1 = 0, py1 = 0;
     const bool placed = take_place(&px0, &py0, &px1, &py1);
-    if (!win || win->SkipItems) return false;
+    if (!win || win->SkipItems) {
+        clear_state();
+        return false;
+    }
     it = Item{};
     it.flags = flags;
     it.error_text = error.ptr;
@@ -1536,7 +1551,10 @@ bool begin(Item& it, const Env& e, KilnStr id, float wpx, float hpx, uint32_t fl
     ImGuiItemFlags extra = 0;
     if (it.disabled) extra |= ImGuiItemFlags_Disabled;
     if (!nav || !with_id || !it.id) extra |= ImGuiItemFlags_NoNav;
-    if (!caller_lays && !ImGui::ItemAdd(bb, with_id ? it.id : 0, nullptr, extra)) return false;
+    if (!caller_lays && !ImGui::ItemAdd(bb, with_id ? it.id : 0, nullptr, extra)) {
+        record(it);
+        return false;
+    }
     it.visible = true;
     if ((flags & KILN_UI_W_DEFAULT_FOCUS) && with_id && !caller_lays) ImGui::SetItemDefaultFocus();
     if (button_flags >= 0 && it.id && !it.disabled)
@@ -1595,6 +1613,13 @@ void end(Item& it, const Env& e) {
     if (!it.visible) return;
     finish(it, e);
     record(it);
+}
+
+void record_state(const Item& it) { record(it); }
+
+void clear_state() {
+    g_last = KilnUiWidgetState{};
+    g_last.size = sizeof g_last;
 }
 
 void finish(const Item& it, const Env& e) {
