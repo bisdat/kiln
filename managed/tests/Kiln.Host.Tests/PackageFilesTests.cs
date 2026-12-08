@@ -249,4 +249,71 @@ public sealed class PackageFilesTests : ModsFixture
         File.WriteAllText(Path.Combine(context.DataDirectory, "state"), "saved");
         Assert.False(context.Files.Exists("state"));
     }
+
+    [Fact]
+    public void File_attributes_prefers_tag_info_and_falls_back_only_where_it_is_unsupported()
+    {
+        var legacyCalls = 0;
+        FileAttributes Legacy() { legacyCalls++; return FileAttributes.Directory | FileAttributes.ReparsePoint; }
+
+        Assert.Equal(FileAttributes.Directory, ModFileDirectory.ChooseAttributes(FileAttributes.Directory, 0, Legacy, "dir"));
+        Assert.Equal(FileAttributes.Normal, ModFileDirectory.ChooseAttributes(FileAttributes.Normal, 0, Legacy, "file"));
+        Assert.Equal((FileAttributes)0, ModFileDirectory.ChooseAttributes((FileAttributes)0, 0, Legacy, "zero"));
+        Assert.Equal(0, legacyCalls);
+
+        // exFAT/FAT32 fail FileAttributeTagInfo with ERROR_INVALID_PARAMETER (87); fallback still checks ReparsePoint.
+        foreach (var unsupported in new[] { 1, 50, 87, 120, 124 })
+            Assert.Equal(FileAttributes.Directory | FileAttributes.ReparsePoint,
+                ModFileDirectory.ChooseAttributes(null, unsupported, Legacy, "exfat"));
+        Assert.Equal(5, legacyCalls);
+
+        // Real failures must throw, never fall back silently.
+        Assert.Throws<IOException>(() => ModFileDirectory.ChooseAttributes(null, 5, Legacy, "denied"));
+        Assert.Throws<IOException>(() => ModFileDirectory.ChooseAttributes(null, 64, Legacy, "gone"));
+        Assert.Equal(5, legacyCalls);
+    }
+
+    [Fact]
+    public void Package_cache_and_directory_views_work_when_handle_ex_returns_invalid_parameter()
+    {
+        var source = WriteManifest("exfat-pkg", """{"id":"exfat-pkg","version":"1.0.0","apiVersion":"0.2"}""");
+        Directory.CreateDirectory(Path.Combine(source, "blocks", "generated"));
+        File.WriteAllText(Path.Combine(source, "blocks", "generated", "exfat-pkg.json"), "{\"ok\":true}");
+        ZipFile.CreateFromDirectory(source, source + ".kiln");
+        Directory.Delete(source, true);
+
+        ModFileDirectory.SimulatedHandleExError = 87; // ERROR_INVALID_PARAMETER on exFAT/FAT32
+        try
+        {
+            using var mods = NewManager(new FakeHost());
+            mods.LoadAll();
+            var loaded = Assert.Single(mods.Mods);
+            var physical = loaded.ModContext.Files.PhysicalDirectory;
+            Assert.StartsWith(Path.Combine(DataDir, "exfat-pkg", ".kiln-content"), physical);
+            Assert.Equal(physical, ModFiles.ContentDirectory(physical, out var followLinks));
+            Assert.False(followLinks);
+            Assert.NotNull(ModFileDirectory.IdentityOf(Path.Combine(DataDir, "exfat-pkg"), followLinks: true));
+            Assert.Null(ModFileDirectory.IdentityOf(Path.Combine(DataDir, "exfat-pkg", "missing"), followLinks: true));
+            Assert.Null(ModFileDirectory.IdentityOf(Path.Combine(physical, "blocks", "generated", "exfat-pkg.json"), followLinks: true));
+            using var pkgDir = ModFileDirectory.OpenPackage(physical, "blocks/generated");
+            Assert.NotNull(pkgDir);
+            Assert.True(pkgDir.Named("exfat-pkg.json", directory: false));
+            using var stream = pkgDir.Read("exfat-pkg.json");
+            Assert.NotNull(stream);
+            using var reader = new StreamReader(stream);
+            Assert.Equal("{\"ok\":true}", reader.ReadToEnd());
+            Assert.Equal("{\"ok\":true}", BakedFiles.Read(physical, "blocks/generated/exfat-pkg.json", followLinks: false));
+            Assert.Equal(["blocks/generated/exfat-pkg.json", "kiln.mod.json"], loaded.ModContext.Files.Enumerate());
+
+            if (OperatingSystem.IsWindows())
+            {
+                ModFileDirectory.SimulatedHandleExError = 5; // ERROR_ACCESS_DENIED must fail closed
+                Assert.Throws<IOException>(() => ModFileDirectory.IdentityOf(Path.Combine(DataDir, "exfat-pkg"), followLinks: true));
+            }
+        }
+        finally
+        {
+            ModFileDirectory.SimulatedHandleExError = 0;
+        }
+    }
 }

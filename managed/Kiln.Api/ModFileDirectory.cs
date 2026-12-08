@@ -44,6 +44,8 @@ internal sealed class ModFileDirectory : IDisposable
         finally { free(p); }
     }
 
+    [ThreadStatic] internal static int SimulatedHandleExError;
+
     // The identity of a directory without pinning it: Windows opens it for its attributes only (IdentityAccess), sharing
     // read, write and delete, so a folder whose ACL allows traversal but not listing still answers, and a rename is not
     // blocked. Elsewhere this is Open(path).Identity(). null: missing, or not a directory.
@@ -57,9 +59,9 @@ internal sealed class ModFileDirectory : IDisposable
         if (!followLinks && new DirectoryInfo(path).LinkTarget is not null) throw new IOException("mod file root is a link: " + path);
         using var h = OpenIdentityHandle(path, followLinks);
         if (h is null) return null;
-        if (!GetFileInformationByHandleEx(h, 9, out TagInfo info, 8)) throw Error(Marshal.GetLastPInvokeError(), path);
-        if (!followLinks && (info.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("mod file root is a link: " + path);
-        return (info.Attributes & FileAttributes.Directory) != 0 ? HandleIdentity(h, path) : null;
+        var attributes = HandleAttributes(h, path);
+        if (!followLinks && (attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("mod file root is a link: " + path);
+        return (attributes & FileAttributes.Directory) != 0 ? HandleIdentity(h, path) : null;
     }
 
     // Windows only: the identity-only handle IdentityOf reads. null when the path is missing.
@@ -84,12 +86,35 @@ internal sealed class ModFileDirectory : IDisposable
     internal const FileShare FileReadShare = FileShare.ReadWrite | FileShare.Delete;
     internal static uint OpenFlags(bool followLinks) => followLinks ? 0x02000000u : 0x02200000u;
 
+    // A handle's file attributes: FileAttributeTagInfo (kind 9) where the file system gives it (NTFS, ReFS);
+    // GetFileInformationByHandle otherwise (exFAT/FAT32 return ERROR_INVALID_PARAMETER for FileAttributeTagInfo).
+    // Any other failure is an error, never a silent fallback; the legacy path still checks ReparsePoint.
+    private static FileAttributes HandleAttributes(SafeFileHandle h, string name)
+    {
+        TagInfo info = default;
+        var ok = SimulatedHandleExError == 0 && GetFileInformationByHandleEx(h, 9, out info, 8);
+        var error = ok ? 0 : (SimulatedHandleExError != 0 ? SimulatedHandleExError : Marshal.GetLastPInvokeError());
+        return ChooseAttributes(ok ? info.Attributes : null, error, () =>
+        {
+            if (!GetFileInformationByHandle(h, out var legacy)) throw Error(Marshal.GetLastPInvokeError(), name);
+            return (FileAttributes)legacy.Attributes;
+        }, name);
+    }
+
+    internal static FileAttributes ChooseAttributes(FileAttributes? tagAttributes, int error, Func<FileAttributes> legacy, string name)
+    {
+        if (tagAttributes is { } attributes) return attributes;
+        if (!FileIdUnsupported(error)) throw Error(error, name);
+        return legacy();
+    }
+
     // A handle's file identity: the 128-bit FILE_ID_INFO (volume serial + FILE_ID_128) where the file system gives it, as
     // ReFS (Dev Drive) does not keep the 64-bit file index unique; the 64-bit GetFileInformationByHandle index otherwise.
     private static string HandleIdentity(SafeFileHandle h, string name)
     {
-        var ok = GetFileInformationByHandleEx(h, 18, out FileIdInfo id, 24); // FileIdInfo
-        var error = ok ? 0 : Marshal.GetLastPInvokeError();
+        FileIdInfo id = default;
+        var ok = SimulatedHandleExError == 0 && GetFileInformationByHandleEx(h, 18, out id, 24); // FileIdInfo
+        var error = ok ? 0 : (SimulatedHandleExError != 0 ? SimulatedHandleExError : Marshal.GetLastPInvokeError());
         return ChooseIdentity(ok ? id : null, error, () =>
         {
             if (!GetFileInformationByHandle(h, out var info)) throw Error(Marshal.GetLastPInvokeError(), name);
@@ -173,9 +198,9 @@ internal sealed class ModFileDirectory : IDisposable
             if (h.IsInvalid) { var e = Marshal.GetLastPInvokeError(); h.Dispose(); return MissingOrThrow(e, name); }
             try
             {
-                if (!GetFileInformationByHandleEx(h, 9, out TagInfo info, 8)) throw Error(Marshal.GetLastPInvokeError(), name);
-                if (!_followLinks && (info.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("mod file path crosses a link: " + name);
-                if (((info.Attributes & FileAttributes.Directory) != 0) == directory) return h;
+                var attributes = HandleAttributes(h, name);
+                if (!_followLinks && (attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("mod file path crosses a link: " + name);
+                if (((attributes & FileAttributes.Directory) != 0) == directory) return h;
                 h.Dispose(); return null;
             }
             catch { h.Dispose(); throw; }
