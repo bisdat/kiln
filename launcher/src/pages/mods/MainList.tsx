@@ -314,7 +314,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   useLayoutEffect(() => {
     setText(params.get("filter") ?? ""); setKind("");
     setSettings(null); setConfigs(null); setRm(null); setRemoving(null);
-    setSource(null); setReplaceConfirm(null);
+    setSource(null); setReplaceConfirm(null); setAckedClashesOpen(false);
   }, [game.id, pid]);
   const skipLine = (p: ReturnType<typeof bulkPlan>) => (p.left.length ? ` ${t("mods.list.skipped", { count: p.left.length, why: [...new Set(p.left.map((l) => l.why))].join("; ") })}` : "");
   const selTitle = (on: boolean) => {
@@ -403,7 +403,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   // the More menu's own items: the bulk switches (with mods listed) and the mod sets to restore
   const bulkShown = mods.rows.length > 0 && !mods.error;
   const sets = mods.error ? [] : modSetsOf(mods.profile).slice(0, RESTORE_SHOWN);
-  const fit = useBarFit(barEl, actsEl, measureEl, links, bulkShown || sets.length > 0);
+  const fit = useBarFit(barEl, actsEl, measureEl, links, bulkShown || sets.length > 0 || ackedClashes.length > 0);
   const inline = links.slice(0, fit);
   const linkText = (l: BarLink): string => l === "updates" ? (checking ? t("mods.list.checking") : t("mods.list.checkUpdates"))
     : l === "order" ? t("mods.tabs.order") : l === "engines" ? t("mods.tabs.engines") : t("mods.list.catalog");

@@ -9,7 +9,7 @@ import { useT } from "../i18n";
 import type { useMods } from "../shell/useMods";
 import { acknowledgedLabel, partitionClashes } from "../shell/foreignClash";
 import { Banner, Button, Modal, fmtAgo, toast } from "../ui";
-import { DeckButton } from "../deck/ui";
+import { DeckButton, Dialog, Row } from "../deck/ui";
 
 export function useForeignClashes(game: api.GameInstall | null, mods: ReturnType<typeof useMods>) {
   const pid = mods.profileId;
@@ -41,18 +41,22 @@ export function ForeignClashNotice({ game, mods, deck = false }: { game: api.Gam
   const pid = mods.profileId;
   const query = useForeignClashes(game, mods);
   const ack = useMutation({
-    mutationFn: (pair: api.AcknowledgedClash) => api.foreignClashAck(pid!, pair.aId, pair.aVersion, pair.bId, pair.bVersion),
-    onSuccess: (acknowledged) => updateAckedCache(qc, game?.id, pid, acknowledged),
+    mutationFn: ({ pid: targetPid, pair }: { pid: string; gameId?: string; pair: api.AcknowledgedClash }) =>
+      api.foreignClashAck(targetPid, pair.aId, pair.aVersion, pair.bId, pair.bVersion),
+    onSuccess: (acknowledged, vars) => updateAckedCache(qc, vars.gameId, vars.pid, acknowledged),
     onError: (e) => toast.error(e),
   });
   const restore = useMutation({
-    mutationFn: async (keys: string[]) => {
+    mutationFn: async ({ pid: targetPid, keys }: { pid: string; gameId?: string; keys: string[] }) => {
       let latest = query.data?.acknowledged ?? [];
-      for (const k of keys) latest = await api.foreignClashUnack(pid!, k);
+      for (const k of keys) latest = await api.foreignClashUnack(targetPid, k);
       return latest;
     },
-    onSuccess: (acknowledged) => updateAckedCache(qc, game?.id, pid, acknowledged),
-    onError: (e) => toast.error(e),
+    onSuccess: (acknowledged, vars) => updateAckedCache(qc, vars.gameId, vars.pid, acknowledged),
+    onError: (e, vars) => {
+      toast.error(e);
+      if (vars.gameId && vars.pid) void qc.invalidateQueries({ queryKey: ["foreign_clashes", vars.gameId, vars.pid] });
+    },
   });
   const { lines, suppressed } = partitionClashes(query.data, mods.rows);
   if (!lines.length) return null;
@@ -75,8 +79,8 @@ export function ForeignClashNotice({ game, mods, deck = false }: { game: api.Gam
                     : <Button key={`${m.kind}/${m.id}`} size="s" onClick={() => off(m.kind, m.id)}>{label}</Button>;
                 })}
                 {pid && (deck
-                  ? <DeckButton id={`foreign-clash-ok-${l.key}`} disabled={ack.isPending} onClick={() => ack.mutate(l.pair)}>{t("foreignClashNotice.markOk")}</DeckButton>
-                  : <Button size="s" variant="ghost" data-testid="foreign-clash-ok" disabled={ack.isPending} onClick={() => ack.mutate(l.pair)}>{t("foreignClashNotice.markOk")}</Button>
+                  ? <DeckButton id={`foreign-clash-ok-${l.key}`} disabled={ack.isPending} onClick={() => ack.mutate({ pid, gameId: game?.id, pair: l.pair })}>{t("foreignClashNotice.markOk")}</DeckButton>
+                  : <Button size="s" variant="ghost" data-testid="foreign-clash-ok" disabled={ack.isPending} onClick={() => ack.mutate({ pid, gameId: game?.id, pair: l.pair })}>{t("foreignClashNotice.markOk")}</Button>
                 )}
               </div>
             </div>
@@ -87,8 +91,8 @@ export function ForeignClashNotice({ game, mods, deck = false }: { game: api.Gam
               <>
                 {" "}{t("foreignClashNotice.hiddenCount", { count: suppressed.length })}{" "}
                 {deck
-                  ? <DeckButton id="foreign-clash-show-hidden" disabled={restore.isPending} onClick={() => restore.mutate(suppressed.map((s) => s.pair.key))}>{t("foreignClashNotice.showAgain")}</DeckButton>
-                  : <button type="button" className="k-link" data-testid="foreign-clash-show-suppressed" disabled={restore.isPending} onClick={() => restore.mutate(suppressed.map((s) => s.pair.key))}>{t("foreignClashNotice.showAgain")}</button>
+                  ? <DeckButton id="foreign-clash-show-hidden" disabled={restore.isPending} onClick={() => restore.mutate({ pid, gameId: game?.id, keys: suppressed.map((s) => s.pair.key) })}>{t("foreignClashNotice.showAgain")}</DeckButton>
+                  : <button type="button" className="k-link" data-testid="foreign-clash-show-suppressed" disabled={restore.isPending} onClick={() => restore.mutate({ pid, gameId: game?.id, keys: suppressed.map((s) => s.pair.key) })}>{t("foreignClashNotice.showAgain")}</button>
                 }
               </>
             )}
@@ -99,17 +103,19 @@ export function ForeignClashNotice({ game, mods, deck = false }: { game: api.Gam
   );
 }
 
-/** Modal to inspect and un-mark clash pairs that the player marked OK for this profile. */
+/** Modal (or Steam Deck dialog) to inspect and un-mark clash pairs that the player marked OK for this profile. */
 export function AcknowledgedClashesModal({
   open,
   onClose,
   game,
   mods,
+  deck = false,
 }: {
   open: boolean;
   onClose: () => void;
   game: api.GameInstall | null;
   mods: ReturnType<typeof useMods>;
+  deck?: boolean;
 }) {
   const t = useT();
   const qc = useQueryClient();
@@ -118,22 +124,67 @@ export function AcknowledgedClashesModal({
   const acknowledged = query.data?.acknowledged ?? [];
   const clashes = query.data?.clashes ?? [];
   const unack = useMutation({
-    mutationFn: (key: string) => api.foreignClashUnack(pid!, key),
-    onSuccess: (next) => {
-      updateAckedCache(qc, game?.id, pid, next);
-      if (!next.length) onClose();
+    mutationFn: ({ pid: targetPid, key }: { pid: string; gameId?: string; key: string }) => api.foreignClashUnack(targetPid, key),
+    onSuccess: (next, vars) => {
+      updateAckedCache(qc, vars.gameId, vars.pid, next);
+      if (!next.length && vars.pid === pid && vars.gameId === game?.id) onClose();
     },
     onError: (e) => toast.error(e),
   });
   const clearAll = useMutation({
-    mutationFn: () => api.foreignClashAckClear(pid!),
-    onSuccess: () => {
-      updateAckedCache(qc, game?.id, pid, []);
-      onClose();
+    mutationFn: ({ pid: targetPid }: { pid: string; gameId?: string }) => api.foreignClashAckClear(targetPid),
+    onSuccess: (_, vars) => {
+      updateAckedCache(qc, vars.gameId, vars.pid, []);
+      if (vars.pid === pid && vars.gameId === game?.id) onClose();
     },
     onError: (e) => toast.error(e),
   });
   const busy = unack.isPending || clearAll.isPending;
+  if (deck) {
+    if (!open) return null;
+    return (
+      <Dialog
+        name="acknowledged-clashes"
+        title={t("foreignClashNotice.manageTitle")}
+        wide
+        onClose={onClose}
+        backLabel={t("common.done")}
+        buttons={
+          <>
+            {acknowledged.length > 0 && pid && (
+              <DeckButton id="foreign-clash-clear-all" disabled={busy} onClick={() => clearAll.mutate({ pid, gameId: game?.id })}>
+                {t("foreignClashNotice.clearAll")}
+              </DeckButton>
+            )}
+            <DeckButton primary onClick={onClose}>{t("common.done")}</DeckButton>
+          </>
+        }
+      >
+        <p className="deck-note">{t("foreignClashNotice.manageHint")}</p>
+        {acknowledged.length === 0 ? (
+          <p className="deck-note">{t("foreignClashNotice.manageEmpty")}</p>
+        ) : (
+          <div className="deck-list deck-scroll" role="list" aria-label={t("foreignClashNotice.manageTitle")}>
+            {acknowledged.map((a) => {
+              const label = acknowledgedLabel(a, mods.rows, clashes);
+              const left = label.aVersion ? `${label.aName} ${label.aVersion}` : label.aName;
+              const right = label.bVersion ? `${label.bName} ${label.bVersion}` : label.bName;
+              return (
+                <Row
+                  key={a.key}
+                  id={`foreign-clash-unack-${a.key}`}
+                  title={t("foreignClashNotice.pairItem", { a: left, b: right })}
+                  a={t("foreignClashNotice.showAgain")}
+                  disabled={!pid || busy}
+                  onClick={() => pid && unack.mutate({ pid, gameId: game?.id, key: a.key })}
+                />
+              );
+            })}
+          </div>
+        )}
+      </Dialog>
+    );
+  }
   return (
     <Modal
       open={open}
@@ -143,7 +194,7 @@ export function AcknowledgedClashesModal({
       footer={
         <>
           {acknowledged.length > 0 && pid && (
-            <Button variant="ghost" data-testid="foreign-clash-clear-all" disabled={busy} onClick={() => clearAll.mutate()}>
+            <Button variant="ghost" data-testid="foreign-clash-clear-all" disabled={busy} onClick={() => clearAll.mutate({ pid, gameId: game?.id })}>
               {t("foreignClashNotice.clearAll")}
             </Button>
           )}
@@ -164,7 +215,7 @@ export function AcknowledgedClashesModal({
               <li key={a.key} className="k-list-item" style={{ justifyContent: "space-between", gap: 10 }}>
                 <span style={{ overflowWrap: "anywhere" }}>{t("foreignClashNotice.pairItem", { a: left, b: right })}</span>
                 {pid && (
-                  <Button size="s" variant="ghost" data-testid={`foreign-clash-unack-${a.key}`} disabled={busy} onClick={() => unack.mutate(a.key)}>
+                  <Button size="s" variant="ghost" data-testid={`foreign-clash-unack-${a.key}`} disabled={busy} onClick={() => unack.mutate({ pid, gameId: game?.id, key: a.key })}>
                     {t("foreignClashNotice.showAgain")}
                   </Button>
                 )}

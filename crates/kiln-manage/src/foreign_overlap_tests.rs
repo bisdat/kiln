@@ -671,3 +671,48 @@ fn view_populates_clash_mod_versions_and_acknowledged_pairs() {
     assert_eq!(v.acknowledged.len(), 1);
     assert_eq!(v.acknowledged[0].key, "eml:tweaks|shroudforge:quiver");
 }
+
+#[test]
+fn acknowledged_pair_handles_none_vs_empty_version_case_self_pair_reversed_key_and_profile_delete() {
+    let (_t, dirs, _install, p) = scratch("ack-edge");
+
+    // Case-differing self-pair is rejected
+    assert!(AcknowledgedClash::new("ShroudForge:Foo", "1.0", "shroudforge:foo", "2.0").is_err());
+    assert!(AcknowledgedClash::new(" eml:bar ", "1.0", "EML:bar", "1.0").is_err());
+
+    // None vs Some("") match equivalently; None -> Some("1.0") and Some("1.0") -> None/Some("") re-show
+    let list = acknowledge_pair(&dirs, &p.id, "dll:a.dll", "", "eml:b", "1.0").unwrap();
+    let mk_opt = |va: Option<&str>, vb: Option<&str>| ForeignClash {
+        key: "dll:a.dll|eml:b".into(),
+        a: ClashMod { kind: None, id: None, name: "a.dll".into(), modules: vec!["a.dll".into()], module_path: Some("a.dll".into()), on: None, version: va.map(Into::into) },
+        b: ClashMod { kind: Some(ModKind::Eml), id: Some("b".into()), name: "B".into(), modules: vec![], module_path: None, on: Some(true), version: vb.map(Into::into) },
+        how: ClashHow::Bytes,
+        places: vec![],
+    };
+    assert!(is_acknowledged(&mk_opt(None, Some("1.0")), &list), "None matches empty acked version");
+    assert!(is_acknowledged(&mk_opt(Some(""), Some("1.0")), &list), "Some(\"\") matches empty acked version");
+    assert!(!is_acknowledged(&mk_opt(Some("0.1"), Some("1.0")), &list), "None -> Some(0.1) invalidates ack");
+    assert!(!is_acknowledged(&mk_opt(None, None), &list), "Some(1.0) -> None invalidates ack");
+    assert!(!is_acknowledged(&mk_opt(None, Some("")), &list), "Some(1.0) -> Some(\"\") invalidates ack");
+
+    // Reversed key unacknowledges the normalized pair
+    let after_rev = unacknowledge_pair(&dirs, &p.id, "eml:b|dll:a.dll").unwrap();
+    assert!(after_rev.is_empty());
+    assert!(!dirs.profile(&p.id).join(ACK_FILE).exists(), "ack file is removed when empty");
+
+    // Missing profile cannot be unacked/cleared and leaves no orphan profile directory or .lock file
+    assert!(unacknowledge_pair(&dirs, "nonexistent", "eml:a|eml:b").is_err());
+    assert!(clear_acknowledged(&dirs, "nonexistent").is_err());
+    assert!(!dirs.profile("nonexistent").exists(), "must not create orphan dir for missing profile");
+
+    // Deleting the profile cleans up foreign-clashes-ok.json and rejects later ack ops without recreating the folder
+    acknowledge_pair(&dirs, &p.id, "dll:a.dll", "", "eml:b", "1.0").unwrap();
+    assert!(dirs.profile(&p.id).join(ACK_FILE).is_file());
+    crate::profile::delete(&dirs, &p.id).unwrap();
+    assert!(!dirs.profile(&p.id).exists(), "profile delete removes foreign-clashes-ok.json with profile folder");
+    assert!(list_acknowledged(&dirs, &p.id).unwrap().is_empty());
+    assert!(acknowledge_pair(&dirs, &p.id, "dll:a.dll", "", "eml:b", "1.0").is_err());
+    assert!(unacknowledge_pair(&dirs, &p.id, "dll:a.dll|eml:b").is_err());
+    assert!(clear_acknowledged(&dirs, &p.id).is_err());
+    assert!(!dirs.profile(&p.id).exists(), "must not recreate deleted profile dir");
+}

@@ -85,16 +85,41 @@ function view(p: Profile, library: LibraryEntry[]): ChainView {
  *  Chests patch bytes Zoom Out looks for (foreign_clashes; the Mods page's warning). Without it: none. */
 const CLASH_SEED = typeof location !== "undefined" && new URLSearchParams(location.search).has("clash");
 
-const ackedByProfile = new Map<string, AcknowledgedClash[]>();
-
-function normalizeMockPair(aId: string, aVersion: string, bId: string, bVersion: string): AcknowledgedClash {
-  const a = [aId.trim().toLowerCase(), aVersion.trim()] as const;
-  const b = [bId.trim().toLowerCase(), bVersion.trim()] as const;
+function normalizeMockPair(
+  aId: string,
+  aVersion: string,
+  bId: string,
+  bVersion: string,
+  reject: Deps["reject"],
+): AcknowledgedClash {
+  const check = (id: string, ver: string) => {
+    const cleanId = id.trim();
+    if (!cleanId || cleanId.length > 512 || cleanId.includes("|") || /[\x00-\x1f\x7f]/.test(cleanId)) {
+      reject("invalid_argument", "invalid mod identifier");
+    }
+    const cleanVer = ver.trim();
+    if (cleanVer.length > 260 || /[\x00-\x1f\x7f]/.test(cleanVer)) {
+      reject("invalid_argument", "invalid mod version");
+    }
+    return [cleanId.toLowerCase(), cleanVer] as const;
+  };
+  const a = check(aId, aVersion);
+  const b = check(bId, bVersion);
+  if (a[0] === b[0]) reject("invalid_argument", "a clash pair must name two distinct mods");
   const [lo, hi] = a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]) ? [a, b] : [b, a];
   return { key: `${lo[0]}|${hi[0]}`, aId: lo[0], aVersion: lo[1], bId: hi[0], bVersion: hi[1] };
 }
 
-function clashes(p: Profile, library: LibraryEntry[]): ForeignClashes {
+function normalizePairKey(key: string): string {
+  const parts = key.trim().toLowerCase().split("|");
+  if (parts.length === 2) {
+    const [a, b] = [parts[0].trim(), parts[1].trim()];
+    return a <= b ? `${a}|${b}` : `${b}|${a}`;
+  }
+  return key.trim().toLowerCase();
+}
+
+function clashes(p: Profile, library: LibraryEntry[], ackedByProfile: Map<string, AcknowledgedClash[]>): ForeignClashes {
   const acknowledged = [...(ackedByProfile.get(p.id) ?? [])];
   const none: ForeignClashes = { session: "2026-11-09T11:42:00Z", clashes: [], curated: [], off: [], acknowledged };
   const mod = (kind: "shroudforge" | "greeneye", id: string) => {
@@ -121,13 +146,14 @@ function modAge(library: LibraryEntry[]): ModAgeView {
 }
 
 export function chainMockHandlers({ profiles, library, reject }: Deps): Record<string, Handler> {
+  const ackedByProfile = new Map<string, AcknowledgedClash[]>();
   const get = (id: unknown) => profiles.get(String(id ?? "")) ?? reject("not_found", "No such profile.");
   return {
     chain_view: (a) => view(get(a.profileId), library),
-    foreign_clashes: (a) => clashes(get(a.profileId), library),
+    foreign_clashes: (a) => clashes(get(a.profileId), library, ackedByProfile),
     foreign_clash_ack: (a) => {
       const p = get(a.profileId);
-      const entry = normalizeMockPair(String(a.aId ?? ""), String(a.aVersion ?? ""), String(a.bId ?? ""), String(a.bVersion ?? ""));
+      const entry = normalizeMockPair(String(a.aId ?? ""), String(a.aVersion ?? ""), String(a.bId ?? ""), String(a.bVersion ?? ""), reject);
       const list = (ackedByProfile.get(p.id) ?? []).filter((x) => x.key !== entry.key);
       list.push(entry);
       ackedByProfile.set(p.id, list);
@@ -135,7 +161,7 @@ export function chainMockHandlers({ profiles, library, reject }: Deps): Record<s
     },
     foreign_clash_unack: (a) => {
       const p = get(a.profileId);
-      const target = String(a.key ?? "").trim().toLowerCase();
+      const target = normalizePairKey(String(a.key ?? ""));
       const list = (ackedByProfile.get(p.id) ?? []).filter((x) => x.key !== target);
       if (list.length) ackedByProfile.set(p.id, list); else ackedByProfile.delete(p.id);
       return [...list];

@@ -154,3 +154,75 @@ test("mock chain handlers round-trip foreign_clash_ack, unack, and clear", () =>
   handlers.foreign_clash_ack_clear({ profileId: "p1" });
   expect((handlers.foreign_clashes({ profileId: "p1" }) as ForeignClashes).acknowledged).toEqual([]);
 });
+
+test("version transitions None/empty <-> version and 3-way pairwise clashes", () => {
+  const dllA: ClashMod = { kind: null, id: null, name: "a.dll", modules: ["a.dll"], on: null, version: null };
+  const modB = sf("b-mod", "Mod B", true, "1.0.0");
+  const modC = sf("c-mod", "Mod C", true, "2.0.0");
+  const ab: ForeignClash = {
+    key: "dll:a.dll|shroudforge:b-mod",
+    a: dllA,
+    b: modB,
+    how: "bytes",
+    places: [{ how: "bytes", rva: "0x1000", symbol: null }],
+  };
+  const ac: ForeignClash = {
+    key: "dll:a.dll|shroudforge:c-mod",
+    a: dllA,
+    b: modC,
+    how: "bytes",
+    places: [{ how: "bytes", rva: "0x1010", symbol: null }],
+  };
+  const bc: ForeignClash = {
+    key: "shroudforge:b-mod|shroudforge:c-mod",
+    a: modB,
+    b: modC,
+    how: "function",
+    places: [{ how: "function", rva: "0x2000", symbol: null }],
+  };
+
+  // Acknowledge dllA (no version) + modB (1.0.0)
+  const ackEmpty = normalizeClashPair("DLL:a.dll", undefined, "ShroudForge:b-mod", "1.0.0");
+  expect(ackEmpty.aVersion).toBe("");
+  expect(ackEmpty.bVersion).toBe("1.0.0");
+
+  // None vs "" matches; only (A, B) is suppressed while (A, C) and (B, C) remain visible
+  const threeWay = partitionClashes(
+    { ...report(ab, ac, bc), acknowledged: [ackEmpty] },
+    [row("b-mod", "Mod B", true, true, "1.0.0"), row("c-mod", "Mod C", true, true, "2.0.0")],
+  );
+  expect(threeWay.suppressed.map((s) => s.key)).toEqual([ab.key]);
+  expect(threeWay.lines.map((l) => l.key)).toEqual([ac.key, bc.key]);
+
+  // Transition None -> Some("0.5.0") on dllA re-shows (A, B)
+  const abWithVer: ForeignClash = { ...ab, a: { ...dllA, version: "0.5.0" } };
+  expect(clashLines({ ...report(abWithVer), acknowledged: [ackEmpty] }, [row("b-mod", "Mod B", true, true, "1.0.0")]).map((l) => l.key)).toEqual([ab.key]);
+
+  // Transition Some("1.0.0") -> None (or "") on modB re-shows (A, B)
+  const abNoBVer: ForeignClash = { ...ab, b: { ...modB, version: null } };
+  expect(clashLines({ ...report(abNoBVer), acknowledged: [ackEmpty] }, []).map((l) => l.key)).toEqual([ab.key]);
+  const abEmptyBVer: ForeignClash = { ...ab, b: { ...modB, version: "" } };
+  expect(clashLines({ ...report(abEmptyBVer), acknowledged: [ackEmpty] }, []).map((l) => l.key)).toEqual([ab.key]);
+});
+
+test("mock chain handlers isolate per instance, validate pair sides, and accept reversed unack keys", () => {
+  const mk = (id: string) => {
+    const p: Profile = {
+      format: 1, id, name: id, created: "", updated: "", generation: 1, notes: "",
+      mods: emptyMods(), dropins: [], dataDir: "shared", server: null,
+    };
+    return chainMockHandlers({
+      profiles: new Map([[id, p]]),
+      library: [],
+      reject: (code, message) => { throw new Error(`${code}: ${message}`); },
+    });
+  };
+  const h1 = mk("p1");
+  const h2 = mk("p1");
+  h1.foreign_clash_ack({ profileId: "p1", aId: "eml:a", aVersion: "1.0", bId: "shroudforge:b", bVersion: "2.0" });
+  expect((h2.foreign_clashes({ profileId: "p1" }) as ForeignClashes).acknowledged).toEqual([]);
+  expect(() => h1.foreign_clash_ack({ profileId: "p1", aId: "EML:a", aVersion: "1.0", bId: "eml:a", bVersion: "2.0" })).toThrow();
+  expect(() => h1.foreign_clash_ack({ profileId: "p1", aId: "", aVersion: "1.0", bId: "eml:b", bVersion: "2.0" })).toThrow();
+  // Reversed key unacks the sorted pair
+  expect(h1.foreign_clash_unack({ profileId: "p1", key: "shroudforge:b|eml:a" })).toEqual([]);
+});

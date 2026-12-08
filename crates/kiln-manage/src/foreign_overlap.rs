@@ -954,20 +954,35 @@ fn read_acked(path: &Path) -> Vec<AcknowledgedClash> {
     let Ok(Some(file)) = crate::util::read_json::<AcknowledgedFile>(path) else {
         return Vec::new();
     };
+    if file.format > 1 {
+        return Vec::new();
+    }
     file.pairs.into_iter().filter_map(|p| AcknowledgedClash::new(&p.a_id, &p.a_version, &p.b_id, &p.b_version).ok()).collect()
 }
 
 fn write_acked(path: &Path, pairs: &[AcknowledgedClash]) -> Result<()> {
     if pairs.is_empty() {
-        if path.exists() {
-            let _ = std::fs::remove_file(path);
-        }
-        return Ok(());
+        return match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(crate::util::io_at(path, "removing")(e)),
+        };
     }
     let file = AcknowledgedFile { format: 1, pairs: pairs.to_vec() };
     let mut text = serde_json::to_string_pretty(&file)?;
     text.push('\n');
     crate::util::write_atomic_exclusive(path, text.as_bytes())
+}
+
+fn normalize_pair_key(key: &str) -> String {
+    let trimmed = key.trim().to_ascii_lowercase();
+    if let Some((a, b)) = trimmed.split_once('|') {
+        let (a, b) = (a.trim(), b.trim());
+        if !b.contains('|') {
+            return if a <= b { format!("{a}|{b}") } else { format!("{b}|{a}") };
+        }
+    }
+    trimmed
 }
 
 /// The pairs marked OK for `profile_id` (empty when the file is missing or unreadable).
@@ -986,8 +1001,9 @@ pub fn acknowledge_pair(
     b_version: &str,
 ) -> Result<Vec<AcknowledgedClash>> {
     let path = ack_path(dirs, profile_id)?;
-    crate::profile::get(dirs, profile_id)?;
     let entry = AcknowledgedClash::new(a_id, a_version, b_id, b_version)?;
+    let _profile_guard = crate::profile::one_at_a_time();
+    crate::profile::get(dirs, profile_id)?;
     let _one = ACK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _across = ack_lock_across_processes(&path);
     let mut pairs = read_acked(&path);
@@ -1004,8 +1020,13 @@ pub fn acknowledge_pair(
 /// Removes one acknowledged pair (by normalized `key`) for `profile_id`.
 pub fn unacknowledge_pair(dirs: &DataDirs, profile_id: &str, key: &str) -> Result<Vec<AcknowledgedClash>> {
     let path = ack_path(dirs, profile_id)?;
-    let target = key.trim().to_ascii_lowercase();
+    let target = normalize_pair_key(key);
+    let _profile_guard = crate::profile::one_at_a_time();
+    crate::profile::get(dirs, profile_id)?;
     let _one = ACK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
     let _across = ack_lock_across_processes(&path);
     let mut pairs = read_acked(&path);
     pairs.retain(|p| p.key != target);
@@ -1016,7 +1037,12 @@ pub fn unacknowledge_pair(dirs: &DataDirs, profile_id: &str, key: &str) -> Resul
 /// Clears every acknowledged pair for `profile_id`.
 pub fn clear_acknowledged(dirs: &DataDirs, profile_id: &str) -> Result<()> {
     let path = ack_path(dirs, profile_id)?;
+    let _profile_guard = crate::profile::one_at_a_time();
+    crate::profile::get(dirs, profile_id)?;
     let _one = ACK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !path.exists() {
+        return Ok(());
+    }
     let _across = ack_lock_across_processes(&path);
     write_acked(&path, &[])
 }
