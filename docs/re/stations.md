@@ -1559,3 +1559,36 @@ out/research/rcstock/ANSWER.md. S = server, C = client, RVAs from image base 0x1
   C `0x4734fb`) and area deposit (C `0x4132de`); a hosting client's client world plans the process's own values.
 - **Not seen in a game yet** (step 4 is the lab): the pass on the dedicated server, the guard under a real area deposit,
   a hosting client's two worlds, and whether a joined client's counts can include an added chest ([hyp], ANSWER.md section 3).
+
+### 16.2 Flame Altar and Flame upgrades from linked sources (GitHub #211) [dis][sig]
+
+Static reads of server 27094742 (`3eda8e4e…`, identical RVAs to 27054986 `d6037fd6…`), server 26430253 (`f0d824be…`),
+and client 27093864 (`12360f80…`); no live game run yet.
+
+- **Recipe-driven upgrade path**: Flame Altar upgrades (`HudScreen.AltarUpgrade` = 13) and Flame upgrades
+  (`HudScreen.FlameUpgrade` = 14) run through the standard `CraftRecipe -> items/RecipeApply -> rules/InventoryPay`
+  (`rules/RecipePaid`) pipeline, distinguished by the recipe's workshop id at `recipe + 0x24` (`altar/recipe.workshop`):
+  - `altar/workshop.altar` = `0xb326e042` (`AltarUpgrade`), checked in `altar/WorkshopCheck` before `CanExtendBase`.
+  - `altar/workshop.flame` = `0x6f7d5d2f` (`FlameUpgrade`).
+- **RVAs**:
+  - Server 27094742 / 27054986: `altar/WorkshopCheck` = `0x8bedb`, `items/RecipeApply` = `0x19d550`, `rules/RecipePaid` =
+    `0x19d60c`, `rules/InventoryPay` = `0x19d000`.
+  - Server 26430253: `altar/WorkshopCheck` = `0x8aff9`, `items/RecipeApply` = `0x19a1d0`, `rules/RecipePaid` = `0x19a28c`,
+    `rules/InventoryPay` = `0x199c80`.
+  - Client 27093864: `altar/WorkshopCheck` = `0x27b77b`, `items/RecipeApply` = `0x3fe340`, `rules/RecipePaid` = `0x3fe3fc`,
+    `rules/InventoryPay` = `0x3fddf0`, `stations/client.CraftPreviewReturn` = `0x2c0fa9`,
+    `stations/client.UiAvailableCount` = `0xd52200`, `stations/client.AvailableListRet` = `0xc00025`.
+- **Server payment and isolation**: `kiln-items` installs a chainable `RawHook` on `items/RecipeApply` (`hk_altar_apply`)
+  once any craft/altar link or output source exists, recording `{tx, recipe, workshop}` in `t_altar_apply`. Inside
+  `craft_pay_impl` (`rules/RecipePaid`), recipes whose workshop matches `ws_altar` or `ws_flame` take `kPayAltar`
+  (`linked_only = true`, filtered strictly to `CraftSource::altar`), so craft-only links (`Altar = false`) and station
+  outputs never pay altar or Flame upgrades. On a host, `h_altar_apply` and `h_preview_apply` chain cleanly on
+  `items/RecipeApply` (`RawHook::caller()` preserves the game return site across links).
+- **Client preview and ingredient rows**: `AltarStock` sends `AltarStockHello` (id 14) on `HudScreen.FlameAltar |
+  AltarUpgrade | FlameUpgrade` and receives `AltarStockRows` (id 15) holding `bag + base Magic chests + Altar links` for
+  every altar/flame recipe input (`RecipeIndex.altar_items`). `kiln.stations.set_altar_stock` feeds `g_altar_have`, used
+  by `craft_preview_impl` when `t_preview.altar` is true and by `hk_avail` / `hk_avail_option` on `AvailableListRet` /
+  `AvailableOptionRet`.
+- **sigdb**: `server.d/altar-sources.json` and `client.d/altar-sources.json` (feature `crafting.altar_sources`). Verified
+  by `native/services/items/tests/altar_sources_sigdb_test.py` (31 passed on 27094742, 27054986, 26430253, and 27093864).
+

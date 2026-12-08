@@ -113,10 +113,12 @@ enum: Apply, Update, End
 
 ## TestKit.FakeCraftSourceRegistration `0.2.15` — A mod's live source registration in the kit.
 - `FakeCraftSourceRegistration(ulong Owner, EntityId Player, EntityId Container, CraftSourceOrder Order, CraftSourceFilter Filter, IReadOnlyList<ItemId> Items)`
+- `Altar { get; init; } -> bool` `upcoming` — Registered with `CraftSourceOptions.Altar`: Flame Altar and Flame upgrades may count and pay items from it.
 - `Building { get; init; } -> bool` `0.2.21` — Registered with `CraftSourceOptions.Building`: block placements may count and pay from it.
 - `Container { get; init; } -> EntityId` — The storage container.
 - `Fills { get; init; } -> bool` `0.2.21` — Registered with `CraftSourceOptions.Fills`: production-station fills may take from it.
 - `Filter { get; init; } -> CraftSourceFilter` — The item-set interpretation.
+- `Gems { get; init; } -> bool` `upcoming` — Registered with `CraftSourceOptions.Gems`: Shroud Forge Insert and Upgrade may count and pay essence from it.
 - `Items { get; init; } -> IReadOnlyList<ItemId>` — A copy of the filter items.
 - `Locks { get; init; } -> bool` `0.2.21` — Registered with `CraftSourceOptions.Locks`: locks may count and pay from it.
 - `Order { get; init; } -> CraftSourceOrder` — Its position relative to station outputs.

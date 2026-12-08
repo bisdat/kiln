@@ -3408,29 +3408,29 @@
         ],
         "literals": [
           "native/core/src/services/ui_values_service.cpp:762 5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77 (layout_supported: the only client build kiln.ui.values' private UI layouts are measured on; gate at ui_values.cpp:530)",
-          "native/core/src/services/ui_values_sources.cpp:99 15 (item category of a gem)"
+          "native/core/src/services/ui_values_sources.cpp:109 15 (item category of a gem)"
         ]
       },
       "hooks": [
         {
           "symbol": "ui/GemForgeGrid",
           "mode": "steer",
-          "at": "native/core/src/services/ui_values_sources.cpp:388"
+          "at": "native/core/src/services/ui_values_sources.cpp:502"
         },
         {
           "symbol": "ui/GemForgeSelectResolve",
           "mode": "steer",
-          "at": "native/core/src/services/ui_values_sources.cpp:391"
+          "at": "native/core/src/services/ui_values_sources.cpp:505"
         },
         {
           "symbol": "ui/GemForgeAffordSlot",
           "mode": "steer",
-          "at": "native/core/src/services/ui_values_sources.cpp:393"
+          "at": "native/core/src/services/ui_values_sources.cpp:415"
         },
         {
           "symbol": "ui/GemForgeAffordUpgrade",
           "mode": "steer",
-          "at": "native/core/src/services/ui_values_sources.cpp:394"
+          "at": "native/core/src/services/ui_values_sources.cpp:416"
         }
       ],
       "writes": [
@@ -3440,10 +3440,10 @@
             "ui/GemForgeGrid"
           ],
           "literals": [
-            "native/core/src/services/ui_values_sources.cpp:171 0 / 8 (array header data and count read at +0, +8)",
-            "native/core/src/services/ui_values_sources.cpp:187 data / count / capacity (Kiln's header layout)"
+            "native/core/src/services/ui_values_sources.cpp:181 0 / 8 (array header data and count read at +0, +8)",
+            "native/core/src/services/ui_values_sources.cpp:197 data / count / capacity (Kiln's header layout)"
           ],
-          "at": "native/core/src/services/ui_values_sources.cpp:204",
+          "at": "native/core/src/services/ui_values_sources.cpp:214",
           "constants": [
             "ui/view.inventoryPage",
             "ui/view.slotIndex",
@@ -3474,9 +3474,9 @@
             "ui/view.stride"
           ],
           "literals": [
-            "native/core/src/services/ui_values_sources.cpp:221 rcx (the item the next call looks up)"
+            "native/core/src/services/ui_values_sources.cpp:231 rcx (the item the next call looks up)"
           ],
-          "at": "native/core/src/services/ui_values_sources.cpp:220"
+          "at": "native/core/src/services/ui_values_sources.cpp:230"
         },
         {
           "what": "the price tests' 'have' (esi) raised by what the offer's payers hold",
@@ -3502,9 +3502,9 @@
       "evidence": [
         "sigdb/symbols/client.d/gemforge.json:357",
         "native/core/src/services/ui_values_sources.cpp:5-26",
-        "native/core/src/services/ui_values_sources.cpp:168-243",
-        "native/core/src/services/ui_values_sources.cpp:249-256",
-        "native/core/src/services/ui_values_sources.cpp:327-408",
+        "native/core/src/services/ui_values_sources.cpp:178-253",
+        "native/core/src/services/ui_values_sources.cpp:279-286",
+        "native/core/src/services/ui_values_sources.cpp:449-530",
         "native/core/src/services/ui_values_service.cpp:701-754"
       ],
       "confidence": "checked",
@@ -3637,7 +3637,7 @@
             "ui/xp.textSize"
           ],
           "literals": [
-            "native/core/src/services/ui_values_internal.h:594 0x150 (text object size bounding the fields)",
+            "native/core/src/services/ui_values_internal.h:595 0x150 (text object size bounding the fields)",
             "native/core/src/services/ui_values_service.cpp:315 0x80 (frame buffer; the game's is 0x28)",
             "native/core/src/services/ui_values_service.cpp:316 0x200 (text object buffer)",
             "native/core/src/services/ui_values_service.cpp:327 8 (small-size flag)",
@@ -3848,7 +3848,7 @@
         ],
         "literals": [
           "native/core/src/services/ui_values_service.cpp:762 5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77 (layout_supported: the only client build kiln.ui.values' private UI layouts are measured on; gate at ui_values.cpp:530)",
-          "native/core/src/services/ui_values_internal.h:491 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)",
+          "native/core/src/services/ui_values_internal.h:492 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)",
           "native/core/src/services/ui_values_slots.cpp:217 22 / 41 / 28 (HudScreenType numbers: chest, chest-style transfer, factory; the screens whose container is proven)"
         ]
       },
@@ -3909,7 +3909,7 @@
         ],
         "literals": [
           "native/core/src/services/ui_values_service.cpp:762 5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77 (layout_supported: the only client build kiln.ui.values' private UI layouts are measured on; gate at ui_values.cpp:530)",
-          "native/core/src/services/ui_values_internal.h:491 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
+          "native/core/src/services/ui_values_internal.h:492 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
         ]
       },
       "hooks": [
@@ -4052,7 +4052,7 @@
             "ui/tt.palUnique"
           ],
           "literals": [
-            "native/core/src/services/ui_values_internal.h:594 0x150 (the game's text object size bounding the field offsets)",
+            "native/core/src/services/ui_values_internal.h:595 0x150 (the game's text object size bounding the field offsets)",
             "native/core/src/services/ui_values_service.cpp:246 0x200 (Kiln's buffer for the text object)",
             "native/core/src/services/ui_values_service.cpp:257 {1, 0} (UiNodeSize mode)",
             "native/core/src/services/ui_values_service.cpp:262 0x40 / bits |= 1 (colour flags)",
@@ -4073,7 +4073,7 @@
         "native/core/src/services/ui_values_tooltip.cpp:213-251",
         "native/core/src/services/ui_values_tooltip.cpp:372-401",
         "native/core/src/services/ui_values_service.cpp:235-282",
-        "native/core/src/services/ui_values_internal.h:577-594"
+        "native/core/src/services/ui_values_internal.h:578-595"
       ],
       "confidence": "checked"
     },
@@ -4144,7 +4144,7 @@
         ],
         "literals": [
           "native/core/src/services/ui_values_service.cpp:762 5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77 (layout_supported: the only client build kiln.ui.values' private UI layouts are measured on; gate at ui_values.cpp:530)",
-          "native/core/src/services/ui_values_internal.h:491 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
+          "native/core/src/services/ui_values_internal.h:492 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
         ]
       },
       "hooks": [
@@ -4181,7 +4181,7 @@
         "sigdb/symbols/client.d/dev28-05a-value-providers.json:401",
         "native/core/src/services/ui_values_bars.cpp:72-91",
         "native/core/src/services/ui_values_bars.cpp:160-176",
-        "native/core/src/services/ui_values.cpp:528-535",
+        "native/core/src/services/ui_values.cpp:533-540",
         "native/core/src/services/ui_values_service.cpp:761-763"
       ],
       "confidence": "checked"
@@ -4206,7 +4206,7 @@
         ],
         "literals": [
           "native/core/src/services/ui_values_service.cpp:762 5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77 (layout_supported: the only client build kiln.ui.values' private UI layouts are measured on; gate at ui_values.cpp:530)",
-          "native/core/src/services/ui_values_internal.h:491 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
+          "native/core/src/services/ui_values_internal.h:492 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
         ]
       },
       "hooks": [
@@ -4338,7 +4338,7 @@
         ],
         "literals": [
           "native/core/src/services/ui_values_service.cpp:762 5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77 (layout_supported: the only client build kiln.ui.values' private UI layouts are measured on; gate at ui_values.cpp:530)",
-          "native/core/src/services/ui_values_internal.h:491 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
+          "native/core/src/services/ui_values_internal.h:492 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
         ]
       },
       "hooks": [
@@ -4373,7 +4373,7 @@
         "native/core/src/services/ui_values_bars.cpp:72-91",
         "native/core/src/services/ui_values_bars.cpp:150-153",
         "native/core/src/services/ui_values_bars.cpp:178-186",
-        "native/core/src/services/ui_values.cpp:528-535"
+        "native/core/src/services/ui_values.cpp:533-540"
       ],
       "confidence": "checked"
     },
@@ -4390,7 +4390,7 @@
         ],
         "literals": [
           "native/core/src/services/ui_values_service.cpp:762 5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77 (layout_supported: the only client build kiln.ui.values' private UI layouts are measured on; gate at ui_values.cpp:530)",
-          "native/core/src/services/ui_values_internal.h:491 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
+          "native/core/src/services/ui_values_internal.h:492 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
         ]
       },
       "hooks": [
