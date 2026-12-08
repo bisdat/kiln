@@ -77,6 +77,8 @@ struct FakeWorld {
     int commit_calls = 0;
     int rollback_calls = 0;
     bool storage_available = true;
+    uint32_t extra_player_pages = 0;
+    uint32_t extra_store_pages = 0;
 } W;
 
 uint8_t fake_ctx = 1;
@@ -440,18 +442,33 @@ bool read_pages(const Access&, KilnEntity e, PageSet* out, bool* initialized) {
         fill_page(&out->p[1], kEqPage, W.p1_eq);
         out->cat[2] = kLinkCurrency;
         fill_page(&out->p[2], kCurPage, W.p1_cur);
+        for (uint32_t j = 0; j < W.extra_player_pages && out->n < KILN_ITEMS_MAX_INVENTORIES; ++j) {
+            out->cat[out->n] = kLinkGeneric;
+            out->p[out->n].entity = 400 + j;
+            out->n++;
+        }
         return true;
     }
     if (e == kStoreARoot) {
         out->n = 1;
         out->cat[0] = kLinkGeneric;
         fill_page(&out->p[0], kStoreAPage, W.s_a_page);
+        for (uint32_t j = 0; j < W.extra_store_pages && out->n < KILN_ITEMS_MAX_INVENTORIES; ++j) {
+            out->cat[out->n] = kLinkGeneric;
+            out->p[out->n].entity = 250 + j;
+            out->n++;
+        }
         return true;
     }
     if (e == kStoreBRoot) {
         out->n = 1;
         out->cat[0] = kLinkGeneric;
         fill_page(&out->p[0], kStoreBPage, W.s_b_page);
+        for (uint32_t j = 0; j < W.extra_store_pages && out->n < KILN_ITEMS_MAX_INVENTORIES; ++j) {
+            out->cat[out->n] = kLinkGeneric;
+            out->p[out->n].entity = 270 + j;
+            out->n++;
+        }
         return true;
     }
     if (e == kOtherStoreRoot) {
@@ -674,12 +691,112 @@ void test_submit_and_non_in_place_compatibility() {
     g_callbacks.clear();
 }
 
+void test_edge_cases_and_overflow_and_storage_guards() {
+    // 1) Over 32 combined pages (player + storage A + storage B) must still find from/prev_cell and clear IsEquipped
+    reset_world();
+    W.extra_player_pages = 23;  // player has 26 pages
+    W.extra_store_pages = 7;    // each storage has 8 pages (26 + 8 = 34 > 32)
+    const uint64_t cell_a = KILN_SLOT_ID(kStoreAPage, 0);
+    const uint64_t cell_b = KILN_SLOT_ID(kStoreBPage, 0);
+    write_slot(W.s_a_page, 0, kItemEternalSpell, 1, 6001);
+    write_slot(W.s_b_page, 0, kItemEternalSpell, 1, 6002);
+
+    KilnItemsEquipRequest eq_a{};
+    eq_a.size = sizeof eq_a;
+    eq_a.player = kPlayer1;
+    eq_a.flags = KILN_ITEMS_EQUIP_IN_PLACE;
+    eq_a.equipment_slot = 15;
+    eq_a.slot = cell_a;
+    const auto r_a = run_req(eq_a);
+    CHECK(r_a.status == KILN_ITEMS_DONE);
+    CHECK((W.item_flags[6001] & 0x08u) != 0);
+
+    // Equipping from Store B while Store A is selected must clear IsEquipped on 6001
+    KilnItemsEquipRequest eq_b = eq_a;
+    eq_b.slot = cell_b;
+    const auto r_b = run_req(eq_b);
+    CHECK(r_b.status == KILN_ITEMS_DONE);
+    CHECK(r_b.replaced == kItemEternalSpell && r_b.replaced_pide == 6001 && r_b.replaced_to == cell_a);
+    CHECK((W.item_flags[6001] & 0x08u) == 0);
+    CHECK((W.item_flags[6002] & 0x08u) != 0);
+
+    // Unequipping a storage-selected slot when combined pages > 32 must still succeed
+    KilnItemsEquipRequest u{};
+    u.size = sizeof u;
+    u.player = kPlayer1;
+    u.flags = KILN_ITEMS_EQUIP_UNEQUIP;
+    u.equipment_slot = 15;
+    const auto r_u = run_req(u);
+    CHECK(r_u.status == KILN_ITEMS_DONE);
+    CHECK((W.item_flags[6002] & 0x08u) == 0);
+    CHECK(get32(W.p1_sel, 15 * 8) == 0);
+
+    // 2) Unequip must refuse if a storage-selected cell holds a non-kind-4 item (e.g. Ring), never calling unequip_item
+    reset_world();
+    write_slot(W.s_a_page, 0, kItemRing, 1, 6003);
+    put32(W.p1_sel, 10 * 8, kStoreAPage);
+    W.p1_sel[10 * 8 + 4] = 0;
+    KilnItemsEquipRequest u_ring{};
+    u_ring.size = sizeof u_ring;
+    u_ring.player = kPlayer1;
+    u_ring.flags = KILN_ITEMS_EQUIP_UNEQUIP;
+    u_ring.equipment_slot = 10;
+    const auto rr = run_req(u_ring);
+    CHECK(rr.status == KILN_ITEMS_REFUSED && W.unequip_calls == 0);
+
+    // 3) Replacing a previously selected cell in another player's storage or disabled storage must refuse safely
+    reset_world();
+    write_slot(W.p1_bp, 0, kItemArrow, 10, 0);
+    write_slot(W.s_other_page, 0, kItemEternalArrow, 1, 6004);
+    put32(W.p1_sel, 14 * 8, kOtherStorePage);
+    W.p1_sel[14 * 8 + 4] = 0;
+    KilnItemsEquipRequest bp_in{};
+    bp_in.size = sizeof bp_in;
+    bp_in.player = kPlayer1;
+    bp_in.flags = KILN_ITEMS_EQUIP_IN_PLACE;
+    bp_in.equipment_slot = 14;
+    bp_in.slot = KILN_SLOT_ID(kBpPage, 0);
+    CHECK(run_req(bp_in).status == KILN_ITEMS_REFUSED);
+
+    // Disabled storage persistence when replacing a storage-selected item from backpack
+    write_slot(W.s_a_page, 0, kItemEternalArrow, 1, 6005);
+    put32(W.p1_sel, 14 * 8, kStoreAPage);
+    W.p1_sel[14 * 8 + 4] = 0;
+    W.storage_available = false;
+    CHECK(run_req(bp_in).status == KILN_ITEMS_UNAVAILABLE);
+
+    // 4) Passing holder root entity directly as slot is refused/SlotChanged, and DryRun on ANY + same cell is clean
+    reset_world();
+    write_slot(W.s_a_page, 0, kItemEternalSpell, 1, 6006);
+    KilnItemsEquipRequest root_req{};
+    root_req.size = sizeof root_req;
+    root_req.player = kPlayer1;
+    root_req.flags = KILN_ITEMS_EQUIP_IN_PLACE;
+    root_req.equipment_slot = KILN_ITEMS_EQUIP_ANY;
+    root_req.slot = KILN_SLOT_ID(kStoreARoot, 0);
+    CHECK(run_req(root_req).status == KILN_ITEMS_SLOT_CHANGED);
+
+    // DryRun with ANY resolves slot and leaves state untouched, including re-select DryRun
+    KilnItemsEquipRequest any_dry = root_req;
+    any_dry.slot = KILN_SLOT_ID(kStoreAPage, 0);
+    any_dry.flags = KILN_ITEMS_EQUIP_IN_PLACE | KILN_ITEMS_EQUIP_DRY_RUN;
+    const auto ad = run_req(any_dry);
+    CHECK(ad.status == KILN_ITEMS_DONE && ad.equipment_slot == 15 && ad.to == any_dry.slot);
+    CHECK(get32(W.p1_sel, 15 * 8) == 0 && (W.item_flags[6006] & 0x08u) == 0);
+    any_dry.flags = KILN_ITEMS_EQUIP_IN_PLACE;
+    CHECK(run_req(any_dry).status == KILN_ITEMS_DONE);
+    any_dry.flags = KILN_ITEMS_EQUIP_IN_PLACE | KILN_ITEMS_EQUIP_DRY_RUN;
+    const auto re_dry = run_req(any_dry);
+    CHECK(re_dry.status == KILN_ITEMS_DONE && re_dry.replaced == 0 && (W.item_flags[6006] & 0x08u) != 0);
+}
+
 int run_all() {
     test_unequip_storage_selected_slot();
     test_in_place_storage_equips_with_full_backpack();
     test_in_place_replace_across_storages_and_dry_run();
     test_in_place_player_generic_vs_non_generic_and_refusals();
     test_submit_and_non_in_place_compatibility();
+    test_edge_cases_and_overflow_and_storage_guards();
     std::printf("equip_in_place_test: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

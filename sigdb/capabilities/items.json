@@ -1155,9 +1155,9 @@
             "native/services/items/equip_logic.h:22 selection_index: EquipmentSlot 0-16 and 21-23 to SlotSelection entries",
             "native/services/items/equip_logic.h:47 in_place_slot_of: EquipmentSlot 12, 14, 15, 16 for InPlace ANY",
             "native/services/items/engine.h:210 kInventorySize 96, kSetupSize 84",
-            "native/services/items/equip.cpp:416 ItemInfo +0x104 EquipmentSlotType"
+            "native/services/items/equip.cpp:425 ItemInfo +0x104 EquipmentSlotType"
           ],
-          "at": "native/services/items/equip.cpp:417-490"
+          "at": "native/services/items/equip.cpp:428-501"
         }
       ],
       "api": [
@@ -1169,8 +1169,8 @@
         "native/services/items/items.cpp:2502-2526",
         "native/services/items/equip.cpp:196-231",
         "native/services/items/equip.cpp:325-342",
-        "native/services/items/equip.cpp:361-545",
-        "native/services/items/equip.cpp:1116-1175"
+        "native/services/items/equip.cpp:367-567",
+        "native/services/items/equip.cpp:1137-1196"
       ],
       "confidence": "checked"
     },
@@ -1225,7 +1225,7 @@
       ],
       "evidence": [
         "managed/services/Kiln.Items/EquipLayouts.cs:700-730",
-        "native/services/items/equip.cpp:1526-1531",
+        "native/services/items/equip.cpp:1547-1552",
         "native/services/items/setexec.cpp:190-230"
       ],
       "confidence": "checked"
@@ -1278,7 +1278,7 @@
       ],
       "evidence": [
         "managed/services/Kiln.Items/EquipLayouts.cs:721-729",
-        "native/services/items/equip.cpp:1512-1514"
+        "native/services/items/equip.cpp:1533-1535"
       ],
       "confidence": "checked"
     },
@@ -2040,7 +2040,7 @@
         "native/services/items/items.cpp:2519-2526",
         "native/services/items/qualified_code.h:14-16",
         "native/services/items/engine.cpp:2077-2083",
-        "native/services/items/equip.cpp:417-480"
+        "native/services/items/equip.cpp:428-491"
       ],
       "confidence": "checked"
     },
@@ -3281,7 +3281,7 @@
       "evidence": [
         "native/services/items/items.cpp:1982",
         "native/services/items/items.cpp:2667",
-        "native/services/items/equip.cpp:1526-1619"
+        "native/services/items/equip.cpp:1547-1640"
       ],
       "confidence": "checked"
     },

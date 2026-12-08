@@ -350,6 +350,12 @@ void fail(KilnItemsEquipResult* res, int32_t status, const char* fmt, uint32_t x
     std::snprintf(res->message, sizeof res->message, fmt, x, y);
 }
 
+const Stack* read_storage_stack(const Access& a, uint32_t root, uint64_t slot, PageSet* scratch) {
+    bool initialized = false;
+    if (!root || !read_pages(a, root, scratch, &initialized) || !initialized) return nullptr;
+    return stack_in(*scratch, slot);
+}
+
 bool append_storage_pages(const Access& a, uint32_t root, PageSet* pages) {
     PageSet extra{}; bool initialized = false;
     if (!root || !read_pages(a, root, &extra, &initialized) || !initialized ||
@@ -389,7 +395,7 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
                     return fail(res, KILN_ITEMS_UNAVAILABLE, "player storage persistence is unavailable");
                 if (!storage_actor(KILN_SLOT_INVENTORY(from), p))
                     return fail(res, KILN_ITEMS_REFUSED, "the storage belongs to another player");
-                if (append_storage_pages(a, storage_source, &v[0])) s = stack_in(v[0], from);
+                s = read_storage_stack(a, storage_source, from, &v[1]);
             }
         }
         if (!s || is_empty(*s)) return fail(res, KILN_ITEMS_SLOT_CHANGED, "nothing is equipped in that slot of player %u", p);
@@ -401,7 +407,10 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
         const Stack* s = stack_in(v[0], from);
         if (!s) {
             storage_source = storage_root(KILN_SLOT_INVENTORY(from));
-            if (storage_source && append_storage_pages(a, storage_source, &v[0])) s = stack_in(v[0], from);
+            if (storage_source) {
+                if (in_place) s = read_storage_stack(a, storage_source, from, &v[1]);
+                else if (append_storage_pages(a, storage_source, &v[0])) s = stack_in(v[0], from);
+            }
         }
         if (!s) return fail(res, KILN_ITEMS_SLOT_CHANGED, "the slot (inventory %u) is not one of player %u's", KILN_SLOT_INVENTORY(from), p);
         if (is_empty(*s)) return fail(res, KILN_ITEMS_SLOT_CHANGED, "the slot holds nothing");
@@ -414,6 +423,8 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
     res->from = from;
     const auto* info = static_cast<const uint8_t*>(E.item_find(src.item, a.items));
     const uint8_t item_slot_type = info ? info[0x104] : 0;  // ItemInfo +0x104 EquipmentSlotType
+    if (unequip && storage_source && (!E.equip_location_kind || !info || E.equip_location_kind(info) != 4))
+        return fail(res, KILN_ITEMS_REFUSED, "storage-selected equipment cannot be unequipped into the backpack");
     if (in_place) {
         if (!storage_source && page_category(v[0], from) != kLinkGeneric)
             return fail(res, KILN_ITEMS_REFUSED, "in-place equip requires a backpack, action-bar, or player storage slot");
@@ -429,17 +440,27 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
                                                       : "the item has no matching in-place equipment slot");
         }
         const uint64_t prev_cell = before.eq[target_idx];
-        const Stack* prev_stack = nullptr;
+        Stack prev{};
+        bool has_prev = false;
         if (prev_cell && prev_cell != from) {
-            prev_stack = stack_in(v[0], prev_cell);
+            const Stack* prev_stack = stack_in(v[0], prev_cell);
+            if (!prev_stack && storage_source) prev_stack = stack_in(v[1], prev_cell);
             if (!prev_stack) {
                 if (const uint32_t prev_root = storage_root(KILN_SLOT_INVENTORY(prev_cell)); prev_root && prev_root != storage_source) {
-                    if (append_storage_pages(a, prev_root, &v[0])) prev_stack = stack_in(v[0], prev_cell);
+                    if (!storage_mutable(KILN_SLOT_INVENTORY(prev_cell)))
+                        return fail(res, KILN_ITEMS_UNAVAILABLE, "player storage persistence is unavailable");
+                    if (!storage_actor(KILN_SLOT_INVENTORY(prev_cell), p))
+                        return fail(res, KILN_ITEMS_REFUSED, "the storage belongs to another player");
+                    prev_stack = read_storage_stack(a, prev_root, prev_cell, &v[1]);
                 }
             }
+            if (prev_stack && !is_empty(*prev_stack)) {
+                prev = *prev_stack;
+                has_prev = true;
+            }
         }
-        const uint32_t prev_pide = (prev_stack && !is_empty(*prev_stack)) ? pide_of(*prev_stack) : 0;
-        const void* prev_info = (prev_pide && prev_pide != res->pide) ? E.item_find(prev_stack->item, a.items) : nullptr;
+        const uint32_t prev_pide = has_prev ? pide_of(prev) : 0;
+        const void* prev_info = (prev_pide && prev_pide != res->pide) ? E.item_find(prev.item, a.items) : nullptr;
         if (prev_pide && prev_pide != res->pide && !prev_info)
             return fail(res, KILN_ITEMS_REFUSED, "unknown previously equipped item: cannot clear selection safely");
 
@@ -469,8 +490,8 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
             return;
         }
         res->to = from;
-        if (prev_stack && !is_empty(*prev_stack)) {
-            res->replaced = prev_stack->item;
+        if (has_prev) {
+            res->replaced = prev.item;
             res->replaced_pide = prev_pide;
             res->replaced_to = prev_cell;
         }
@@ -495,7 +516,7 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
     int got = idx;
     if (err == 0) {
         read_pages(a, p, &v[1], nullptr);
-        if (storage_source) append_storage_pages(a, storage_source, &v[1]);
+        if (storage_source && !unequip) append_storage_pages(a, storage_source, &v[1]);
         res->to = where_now(v[0].p, v[0].n, v[1].p, v[1].n, src.item, res->pide, from);
         Selection mid{};
         if (!unequip && read_selection(a, p, &mid)) {
@@ -507,7 +528,7 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
         room = has_free_generic(a, p);
     }
     bool filtered = false;
-    if (storage_source && err == 0) for (uint32_t i = 0; i < v[1].n; ++i) {
+    if (storage_source && !unequip && err == 0) for (uint32_t i = 0; i < v[1].n; ++i) {
         if (!storage_contains(v[1].p[i].entity)) continue;
         for (const Stack& after : v[1].p[i].s) {
             const Stack* before_stack = stack_in(v[0], after.slot);

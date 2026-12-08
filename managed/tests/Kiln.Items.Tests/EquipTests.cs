@@ -344,9 +344,17 @@ public sealed unsafe class EquipInPlaceTests : IDisposable
         var slot = SlotId.Of(new EntityId(201), 0);
         var r = Items.Equip(new EntityId(1), slot, EquipmentSlot.Arrow, EquipOptions.InPlace | EquipOptions.DryRun).GetAwaiter().GetResult();
         Assert.True(r.Ok);
+        Assert.True(r.DryRun);
+        Assert.Equal(EquipmentSlot.Arrow, r.Slot);
         Assert.Equal(1, _equipCalls);
         Assert.Equal(ItemsNative.EquipInPlace | ItemsNative.EquipDryRun, _lastEquip.Flags);
         Assert.Equal(slot.Value, _lastEquip.Slot);
+
+        var any = Items.Equip(new EntityId(1), slot, null, EquipOptions.InPlace).GetAwaiter().GetResult();
+        Assert.True(any.Ok);
+        Assert.False(any.DryRun);
+        Assert.Equal(ItemsNative.EquipAny, _lastEquip.EquipmentSlot);
+        Assert.Equal(ItemsNative.EquipInPlace, _lastEquip.Flags);
     }
 
     [Fact]
