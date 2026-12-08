@@ -188,14 +188,22 @@ int main() {
     {
         check(classify_present(kVkSuccess) == PresentOutcome::ok, "VK_SUCCESS classifies as ok");
         check(classify_present(kVkSuboptimalKhr) == PresentOutcome::suboptimal, "VK_SUBOPTIMAL_KHR classifies as suboptimal");
+        for (int32_t pos : {1, 2, 5, 1000297000, 1000999000}) {
+            check(classify_present(pos) == PresentOutcome::ok, "any other positive Vulkan success result classifies as ok");
+        }
         for (int32_t err : {kVkErrorOutOfDateKhr, kVkErrorSurfaceLostKhr, kVkErrorDeviceLost,
                             kVkErrorOutOfHostMemory, kVkErrorOutOfDeviceMemory,
-                            kVkErrorFullScreenExclusiveModeLostExt, kVkErrorPresentTimingQueueFullExt}) {
+                            kVkErrorFullScreenExclusiveModeLostExt, kVkErrorPresentTimingQueueFullExt,
+                            -13, -1000003001, -1000011001}) {
             check(classify_present(err) == PresentOutcome::pause, "negative present result pauses swapchain");
         }
 
         bool drawable = true;
         check(apply_present_result(drawable, kVkSuccess) == PresentOutcome::ok && drawable, "VK_SUCCESS keeps drawable true");
+        for (int32_t pos : {1, 1000999000}) {
+            check(apply_present_result(drawable, pos) == PresentOutcome::ok && drawable,
+                  "positive unknown VkResult keeps swapchain drawable");
+        }
         for (int frame = 0; frame < 300; ++frame) {
             check(apply_present_result(drawable, kVkSuboptimalKhr) == PresentOutcome::suboptimal && drawable,
                   "sustained VK_SUBOPTIMAL_KHR without recreation keeps swapchain drawable");
@@ -208,15 +216,28 @@ int main() {
               "swapchain recreation restores drawable state");
         check(apply_present_result(drawable, kVkErrorDeviceLost) == PresentOutcome::pause && !drawable,
               "VK_ERROR_DEVICE_LOST pauses swapchain");
+        drawable = true;
+        check(apply_present_result(drawable, -13) == PresentOutcome::pause && !drawable,
+              "unknown negative VkResult pauses swapchain");
 
         check(uses_per_swap_results(kVkSuboptimalKhr, true), "VK_SUBOPTIMAL_KHR uses pResults when provided");
+        check(uses_per_swap_results(1000999000, true), "positive Vulkan result uses pResults when provided");
+        check(!uses_per_swap_results(1000999000, false), "null pResults falls back to aggregate positive result");
         check(!uses_per_swap_results(kVkSuboptimalKhr, false), "null pResults falls back to aggregate result");
         check(uses_per_swap_results(kVkErrorOutOfDateKhr, true), "VK_ERROR_OUT_OF_DATE_KHR uses pResults when provided");
-        check(!uses_per_swap_results(kVkErrorDeviceLost, true), "VK_ERROR_DEVICE_LOST applies to all swapchains");
+        check(!uses_per_swap_results(kVkErrorOutOfHostMemory, true) &&
+                  !uses_per_swap_results(kVkErrorOutOfDeviceMemory, true) &&
+                  !uses_per_swap_results(kVkErrorDeviceLost, true) &&
+                  !uses_per_swap_results(-13, true),
+              "device-wide OOM/DEVICE_LOST/unknown errors ignore uninitialized pResults");
         check(!uses_per_swap_results(kVkSuccess, true), "aggregate VK_SUCCESS skips per-swapchain loop");
         check(should_restore_present_waits(kVkErrorOutOfHostMemory) && should_restore_present_waits(kVkErrorOutOfDeviceMemory),
               "only OOM results restore game present waits");
-        check(!should_restore_present_waits(kVkSuboptimalKhr) && !should_restore_present_waits(kVkErrorOutOfDateKhr) &&
+        check(!should_restore_present_waits(kVkSuboptimalKhr) && !should_restore_present_waits(1000999000) &&
+                  !should_restore_present_waits(kVkErrorOutOfDateKhr) &&
+                  !should_restore_present_waits(kVkErrorSurfaceLostKhr) &&
+                  !should_restore_present_waits(kVkErrorFullScreenExclusiveModeLostExt) &&
+                  !should_restore_present_waits(kVkErrorPresentTimingQueueFullExt) &&
                   !should_restore_present_waits(kVkErrorDeviceLost),
               "non-OOM results never re-submit wait restoration");
     }

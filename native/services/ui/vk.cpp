@@ -1648,6 +1648,7 @@ void present_result(const VkPresentInfoKHR* info, VkResult result, VkQueue queue
         auto it = g_swaps.find(info->pSwapchains[i]);
         if (it == g_swaps.end() || !it->second.drawable) continue;
         const auto outcome = vk_present::apply_present_result(it->second.drawable, static_cast<int32_t>(r));
+        if (outcome == vk_present::PresentOutcome::ok) continue;
         if (outcome == vk_present::PresentOutcome::suboptimal) {
             if (!it->second.suboptimal_said) {
                 it->second.suboptimal_said = true;
@@ -1733,7 +1734,7 @@ VkResult VKAPI_CALL hk_present(VkQueue queue, const VkPresentInfoKHR* info) {
     p.pWaitSemaphores = waits.semaphores;
     const VkResult result = R.present.load()(queue, submitted ? &p : info);
     present_result(game, result, queue, submitted ? wait : pre_overlay_wait);
-    if (drew && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)) overlay_guard_drawn();
+    if (drew && result >= 0) overlay_guard_drawn();
     if (!g_failed.load(std::memory_order_acquire)) {
         rtex::after_present();
         faces::after_present();

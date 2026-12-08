@@ -156,13 +156,13 @@ enum class PresentOutcome : uint8_t {
 };
 
 inline constexpr PresentOutcome classify_present(int32_t result) {
-    if (result == kVkSuccess) return PresentOutcome::ok;
     if (result == kVkSuboptimalKhr) return PresentOutcome::suboptimal;
+    if (result >= 0) return PresentOutcome::ok;
     return PresentOutcome::pause;
 }
 
 inline constexpr bool uses_per_swap_results(int32_t aggregate, bool has_results) {
-    return has_results && (aggregate == kVkSuboptimalKhr || aggregate == kVkErrorOutOfDateKhr ||
+    return has_results && (aggregate > 0 || aggregate == kVkErrorOutOfDateKhr ||
                            aggregate == kVkErrorSurfaceLostKhr ||
                            aggregate == kVkErrorFullScreenExclusiveModeLostExt ||
                            aggregate == kVkErrorPresentTimingQueueFullExt);
