@@ -375,6 +375,11 @@ void scroll_entry_drawn(bool chosen);          // UI thread, after each call of 
 void scroll_rows_drawn(uint32_t n);            // UI thread: Kiln drew n rows of its own in the pause menu (Settings' call)
 void scroll_after_frame(uint64_t frame);       // UI thread, after each UI frame: the frame count, the crash guard
 void scroll_exit();                            // on_unload (the process exits with code 0): the crash guard's marker goes
+// ---- backpack_scroll.cpp (kiln#206: native Backpack grid scrolling and >128 slot vector growth) ----
+bool backpack_scroll_install();                // game_install: resolve feature ui.backpack_scroll, install 4 mid hooks
+void backpack_scroll_ready();                  // game_ready: resolve keen::HudScreenType Backpack/InGameMenu from kiln.types
+void backpack_scroll_after_frame();            // UI thread, after each UI frame: crash guard idle/world-stop clearing
+void backpack_scroll_exit();                   // on_unload: crash guard marker goes on orderly exit
 bool game_unsubscribe(KilnHandle h);
 void game_status_line(char* out, size_t cap);
 uint64_t game_frames();                        // UI frames finished so far (any thread)

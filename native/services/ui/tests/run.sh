@@ -139,6 +139,16 @@ if [[ -n ${KILN_CLIENT_EXE:-} ]]; then
 else
     echo "SKIP menu_scroll signatures: supply KILN_CLIENT_EXE (a static client copy)"
 fi
+# native Backpack grid scrolling and >128 slot vector growth (kiln#206; backpack_scroll.h, backpack_scroll.cpp)
+g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../../core/abi" -I"$here/../../../third_party" \
+    "$here/backpack_scroll_test.cpp" -o "$out/backpack_scroll_test"
+"$out/backpack_scroll_test"
+bash "$here/run-backpack-scroll-host.sh"
+if [[ -n ${KILN_CLIENT_EXE:-} ]]; then
+    python3 -I "$here/backpack_scroll_sigdb_test.py" --exe "$KILN_CLIENT_EXE" ${KILN_CLIENT_NEW_EXE:+--exe "$KILN_CLIENT_NEW_EXE"}
+else
+    echo "SKIP backpack_scroll signatures: supply KILN_CLIENT_EXE (a static client copy)"
+fi
 # the preview's stock factory/target layouts, the footer's text object and window call from sigdb's captures on read-only
 # client copies: each value as 32.13 compiled in, each lost probe holds its own feature alone (ui_layouts_sigdb_test.py)
 if [[ -n ${KILN_CLIENT_EXE:-} ]]; then
