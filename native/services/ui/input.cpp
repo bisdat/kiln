@@ -245,7 +245,7 @@ void say_capture_event(HWND h, const char* what) {
 // A window's class name, UTF-8 (process_windows.h).
 std::string class_utf8(HWND w) {
     wchar_t name[256]{};
-    char narrow[512]{};
+    char narrow[1024]{};
     if (GetClassNameW(w, name, 256) > 0) WideCharToMultiByte(CP_UTF8, 0, name, -1, narrow, sizeof narrow - 1, nullptr, nullptr);
     return narrow;
 }
@@ -303,18 +303,25 @@ void note_pregame_foreground(HWND game) {
 
 std::atomic<bool> g_pad_hide_said{false};
 std::mutex g_pad_keeper_mu;
-pregame_diag::PadKeeper g_pad_keepers[4]{};
+pregame_diag::PadKeeper g_pad_keepers[4][18]{};
 
 bool resolve_pad_owner_id(KilnOwner owner, char* buf, size_t cap) {
-    if (!owner || !g_api || !buf || cap == 0) return false;
+    if (!owner || !g_api || !g_api->service || !buf || cap == 0) return false;
+    static std::mutex mu;
     static std::atomic<const KilnOwnersInternalApi*> cached{nullptr};
-    static std::atomic<bool> tried{false};
+    static bool tried = false;
     const KilnOwnersInternalApi* api = cached.load(std::memory_order_acquire);
-    if (!api && !tried.exchange(true, std::memory_order_acq_rel)) {
-        api = static_cast<const KilnOwnersInternalApi*>(
-            g_api->service(KilnStr{KILN_OWNERS_INTERNAL_SERVICE, sizeof(KILN_OWNERS_INTERNAL_SERVICE) - 1},
-                           KILN_OWNERS_INTERNAL_VERSION));
-        if (api) cached.store(api, std::memory_order_release);
+    if (!api) {
+        std::lock_guard lk(mu);
+        if (!tried) {
+            tried = true;
+            api = static_cast<const KilnOwnersInternalApi*>(
+                g_api->service(KilnStr{KILN_OWNERS_INTERNAL_SERVICE, sizeof(KILN_OWNERS_INTERNAL_SERVICE) - 1},
+                               KILN_OWNERS_INTERNAL_VERSION));
+            if (api) cached.store(api, std::memory_order_release);
+        } else {
+            api = cached.load(std::memory_order_relaxed);
+        }
     }
     if (!api || api->header.size < offsetof(KilnOwnersInternalApi, owner_id) + sizeof(void*) || !api->owner_id) return false;
     const KilnResult rc = api->owner_id(owner, buf, cap, nullptr);
@@ -1528,15 +1535,27 @@ uint32_t pad_presses(DWORD user, const PadState& pad, bool captured, bool* b_kep
     // with a listener ends here)
     if (!keys_pad_wanted() && !g_chat_pad.load(std::memory_order_acquire)) {
         g_pad_buttons.reset(user);
+        if (user < 4 && !g_pad_hide_said.load(std::memory_order_relaxed)) {
+            std::lock_guard<std::mutex> lk(g_pad_keeper_mu);
+            for (auto& k : g_pad_keepers[user]) k = {};
+        }
         return 0;
     }
     auto deliver = [&](uint32_t vk, bool down, uint32_t mods) {
-        const bool track = down && user < 4 && !g_pad_hide_said.load(std::memory_order_relaxed);
-        if (track) pad_keep_clear();
+        const bool track = user < 4 && !g_pad_hide_said.load(std::memory_order_relaxed);
+        if (track && down) pad_keep_clear();
         const bool kept_btn = pad_key(user, vk, down, mods, captured);
-        if (kept_btn && track) {
-            std::lock_guard<std::mutex> lk(g_pad_keeper_mu);
-            g_pad_keepers[user] = pad_keep_get();
+        if (track && vk >= kui::pad::kVkFirst && vk <= kui::pad::kVkLast) {
+            const uint32_t bit = vk - kui::pad::kVkFirst;
+            if (bit < 18) {
+                if (!down) {
+                    std::lock_guard<std::mutex> lk(g_pad_keeper_mu);
+                    g_pad_keepers[user][bit] = {};
+                } else if (kept_btn) {
+                    std::lock_guard<std::mutex> lk(g_pad_keeper_mu);
+                    g_pad_keepers[user][bit] = pad_keep_get();
+                }
+            }
         }
         return kept_btn;
     };
@@ -1589,7 +1608,12 @@ DWORD xinput_poll(SafetyHookInline& hook, DWORD user, XState* st) {
             pregame_diag::PadKeeper keeper{};
             {
                 std::lock_guard<std::mutex> lk(g_pad_keeper_mu);
-                keeper = g_pad_keepers[user];
+                for (uint32_t i = 0; i < 18; ++i) {
+                    if (kept & (1u << i)) {
+                        keeper = g_pad_keepers[user][i];
+                        break;
+                    }
+                }
             }
             char owner_buf[128]{};
             const char* resolved = resolve_pad_owner_id(keeper.owner, owner_buf, sizeof owner_buf) ? owner_buf : nullptr;

@@ -4,7 +4,10 @@
 #include "../pregame_diag.h"
 
 #include <cstdio>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 using namespace kui::pregame_diag;
 using kui::procwin::Foreground;
@@ -104,6 +107,42 @@ void pad_hide_owner_formatting() {
 
     const auto kiln = format_pad_hide(0, 0x1000u, PadKeeper{PadKeepKind::KeySub, 0, 0x20Cu}, nullptr);
     check(has(kiln, "kiln (owner 0)"), "owner 0 key subscriber identifies kiln", kiln);
+
+    const std::string huge_owner(300, 'a');
+    const auto long_line = format_pad_hide(0, 0x1000u, PadKeeper{PadKeepKind::KeySub, 11, 0x20Cu}, huge_owner.c_str());
+    check(has(long_line, "controller 0") && long_line.size() < 256, "long owner id safely truncates without overflow", long_line);
+}
+
+void pregame_play_pregame_and_concurrent_access() {
+    FocusTracker t;
+    check(t.on_foreground(true, Foreground::Game, "").empty(), "initial game foreground quiet");
+    const auto f1 = t.on_foreground(true, Foreground::Process, "ModToolWnd");
+    check(has(f1, "(1/4)"), "first PreGame focus loss logs", f1);
+
+    // Entering Play suppresses logs and preserves state.
+    check(t.on_foreground(false, Foreground::Other, "").empty(), "Play foreground ignored");
+    check(t.on_wm_activate_inactive(false, Foreground::Other, "").empty(), "Play WM_ACTIVATE ignored");
+
+    // Returning to PreGame still detects changes from last PreGame state and respects total cap of 4.
+    check(t.on_foreground(true, Foreground::Process, "ModToolWnd").empty(), "returning with same window is deduplicated");
+    const auto f2 = t.on_foreground(true, Foreground::Game, "");
+    check(has(f2, "(2/4)"), "returning to game window in PreGame logs 2/4", f2);
+
+    // Concurrent FocusTracker / PadKeeper usage under a mutex stays race-free under TSan.
+    std::mutex mu;
+    FocusTracker mt;
+    std::vector<std::thread> workers;
+    for (int i = 0; i < 4; ++i) {
+        workers.emplace_back([&, i]() {
+            for (int n = 0; n < 32; ++n) {
+                std::lock_guard lk(mu);
+                (void)mt.on_foreground(n % 3 != 0, (n + i) % 2 == 0 ? Foreground::Process : Foreground::Game, "WorkerWnd");
+                (void)mt.on_wm_activate_inactive(true, Foreground::Other, "");
+            }
+        });
+    }
+    for (auto& w : workers) w.join();
+    check(mt.done() && mt.logged == kMaxFocusLogs, "concurrent FocusTracker stays capped at 4");
 }
 }  // namespace
 
@@ -111,6 +150,7 @@ int main() {
     wm_activate_inactive_and_cap_at_4();
     foreground_transitions_dedup_and_initial_steal();
     pad_hide_owner_formatting();
+    pregame_play_pregame_and_concurrent_access();
     std::printf("pregame_diag_test: %d checks, %d failed\n", g_checks, g_fails);
     return g_fails == 0 ? 0 : 1;
 }
