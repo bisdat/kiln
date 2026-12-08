@@ -85,9 +85,10 @@ pub fn load_known() -> Option<KnownList> {
 
 /// `exclude`: other mods' files the player left out on the check step (a new report is prepared for each change).
 pub async fn prepare(app: tauri::AppHandle, target: Option<crate::commands::logs::LogTarget>, from: SendFrom, exclude: Vec<String>) -> Result<ReportPreview, Error> {
-    let mut input = crate::commands::logs::report_input(&app, target)?;
-    input.exclude = exclude;
+    let snap = crate::commands::logs::report_app_snap(&app);
     blocking(move || {
+        let mut input = crate::commands::logs::report_input_from_snap(snap, target)?;
+        input.exclude = exclude;
         let r = kiln_manage::report::build(&input);
         // in memory: the zip is never written to a temp folder other users of this PC could read
         let zip = kiln_manage::report::zip_bytes(&r)?;
