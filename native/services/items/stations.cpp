@@ -25,7 +25,9 @@
 #include "stations.h"
 #include "basestock.h"
 #include "dyes.h"
+#include "gems.h"
 #include "storage_guard.h"
+#include "services/kiln_ui_values.h"
 
 #include <windows.h>
 #include <intrin.h>
@@ -1142,15 +1144,147 @@ bool respec_may_pay(uint32_t owner) {
     return false;
 }
 
-// What one payment adapter call is (craft_pay_impl): a recipe's craft, a block placement (GitHub #132), a respec (#150).
-enum PayKind : int { kPayCraft = 0, kPayBuild = 1, kPayRespec = 2 };
-const char* pay_noun(int kind) { return kind == kPayRespec ? "skill respec" : kind == kPayBuild ? "block placement" : "craft"; }
-LogLimit& pay_log(int kind, LogLimit& craft) { return kind == kPayRespec ? g_log_respec_pay : kind == kPayBuild ? g_log_build_pay : craft; }
+// ---- GitHub #210: Shroud Forge Insert and Upgrade essence from linked sources (crafting.gem_sources) ----
+struct GemSites {
+    uintptr_t pay_lines = 0, pay_slot = 0, pay_fn = 0;
+    uintptr_t actions = 0, afford_slot = 0, afford_upgrade = 0, avail_fn = 0;  // client checks
+};
+GemSites g_gems;
+bool g_gems_feat = false;
+std::atomic<bool> g_gems_off{false};
+std::atomic<bool> g_gems_ready{false};
+std::atomic<bool> g_gems_hooked{false};
+kiln::RawHook h_gems_pay_lines;
+thread_local void* t_gems_pay_tx = nullptr;
+std::mutex g_gem_snap_mu;
+std::atomic<bool> g_gem_on{false};
+std::unordered_map<uint32_t, uint32_t> g_gem_have;  // extra linked counts for AvailableListRet while forge is open
+LogLimit g_log_gems_pay{24}, g_log_gems_snap{8};
+
+using GemPayLinesFn = void*(__fastcall*)(void* out, void* iter, void* tx, uint32_t item, uint32_t count);
+void* __fastcall hk_gems_pay_lines(void* out, void* iter, void* tx, uint32_t item, uint32_t count) {
+    struct Scope {
+        void* prev = t_gems_pay_tx;
+        ~Scope() { t_gems_pay_tx = prev; }
+    } scope;
+    t_gems_pay_tx = tx;
+    return h_gems_pay_lines.original<GemPayLinesFn>()(out, iter, tx, item, count);
+}
+
+bool gems_may_pay(uint32_t owner) {
+    const char* const why = g_gems_off.load(std::memory_order_relaxed)
+                                ? "Shroud Forge essence from linked sources stood down on this build (an earlier gems: line says why)"
+                            : !g_gems_ready.load(std::memory_order_acquire)
+                                ? "the server half's code check has not run yet (it runs on the next server tick)"
+                                : nullptr;
+    if (!why) return true;
+    if (const uint32_t n = g_log_gems_pay.take())
+        LOGI("gems: player %u's Shroud Forge payment left to the game: %s (the bag and base Magic chests pay)%s", owner, why,
+             n > 1 ? " (more held back)" : "");
+    return false;
+}
+
+// ---- GitHub #211: Flame Altar and Flame upgrades from linked sources (crafting.altar_sources) ----
+struct AltarSites {
+    uintptr_t ws_check = 0, apply_fn = 0, paid = 0, pay_fn = 0;
+    int64_t recipe_ws = 0;
+    uint32_t ws_altar = 0, ws_flame = 0;
+};
+AltarSites g_altar;
+bool g_altar_feat = false;
+std::atomic<bool> g_altar_off{false};
+std::atomic<bool> g_altar_ready{false};
+std::atomic<bool> g_altar_hooked{false};
+kiln::RawHook h_altar_apply;
+struct AltarApplyScope {
+    void* tx = nullptr;
+    uint32_t recipe = 0;
+    uint32_t workshop = 0;
+};
+thread_local AltarApplyScope t_altar_apply;
+std::mutex g_altar_snap_mu;
+std::atomic<bool> g_altar_on{false};
+std::unordered_map<uint32_t, uint32_t> g_altar_have;  // total (bag + base + Altar links) for altar/flame preview & UI
+LogLimit g_log_altar_pay{24}, g_log_altar_snap{8};
+
+bool is_altar_workshop(uint32_t ws) { return g_altar_feat && ws && (ws == g_altar.ws_altar || ws == g_altar.ws_flame); }
+
+struct AltarRecipeMetaRead {
+    const void* recipe;
+    int64_t ws_off;
+    uint32_t id = 0, ws = 0;
+};
+void altar_recipe_meta_impl(void* p) {
+    auto* r = static_cast<AltarRecipeMetaRead*>(p);
+    r->id = rd<uint32_t>(r->recipe, kRecipeId);
+    r->ws = rd<uint32_t>(r->recipe, r->ws_off);
+}
+uint32_t __fastcall hk_altar_apply(void* tx, const void* recipe, const void* inputs, uint64_t props, const void* station,
+                                   const uint32_t* workshop, uint32_t owner, int32_t amount) {
+    struct Scope {
+        AltarApplyScope prev = t_altar_apply;
+        ~Scope() { t_altar_apply = prev; }
+    } scope;
+    AltarApplyScope cur{tx, 0, 0};
+    if (recipe && g_altar_feat) {
+        AltarRecipeMetaRead m{recipe, g_altar.recipe_ws};
+        unsigned long fault = 0;
+        if (guard(&altar_recipe_meta_impl, &m, &fault)) {
+            cur.recipe = m.id;
+            cur.workshop = m.ws;
+        }
+    }
+    t_altar_apply = cur;
+    return h_altar_apply.original<RecipeApplyFn>()(tx, recipe, inputs, props, station, workshop, owner, amount);
+}
+
+bool altar_may_pay(uint32_t owner) {
+    const char* const why = g_altar_off.load(std::memory_order_relaxed)
+                                ? "altar upgrades from linked sources stood down on this build (an earlier altar: line says why)"
+                            : !g_altar_ready.load(std::memory_order_acquire)
+                                ? "the server half's code check has not run yet (it runs on the next server tick)"
+                                : nullptr;
+    if (!why) return true;
+    if (const uint32_t n = g_log_altar_pay.take())
+        LOGI("altar: player %u's altar/flame upgrade left to the game: %s (the bag and base Magic chests pay)%s", owner, why,
+             n > 1 ? " (more held back)" : "");
+    return false;
+}
+
+// What one payment adapter call is (craft_pay_impl): a recipe's craft, a block placement (GitHub #132), a respec (#150),
+// a Shroud Forge action (#210), or a Flame Altar / Flame upgrade (#211).
+enum PayKind : int { kPayCraft = 0, kPayBuild = 1, kPayRespec = 2, kPayGems = 3, kPayAltar = 4 };
+const char* pay_noun(int kind) {
+    switch (kind) {
+    case kPayRespec: return "skill respec";
+    case kPayBuild: return "block placement";
+    case kPayGems: return "Shroud Forge action";
+    case kPayAltar: return "altar/flame upgrade";
+    default: return "craft";
+    }
+}
+const char* pay_tag(int kind) {
+    switch (kind) {
+    case kPayRespec: return "respec";
+    case kPayGems: return "gems";
+    case kPayAltar: return "altar";
+    default: return "stations";
+    }
+}
+LogLimit& pay_log(int kind, LogLimit& craft) {
+    switch (kind) {
+    case kPayRespec: return g_log_respec_pay;
+    case kPayBuild: return g_log_build_pay;
+    case kPayGems: return g_log_gems_pay;
+    case kPayAltar: return g_log_altar_pay;
+    default: return craft;
+    }
+}
 
 void left_to_game(const char* why, unsigned mode, unsigned err, uint32_t owner, int kind = kPayCraft) {
     trace(kTraceLeft, 0, why);
     if (const uint32_t n = pay_log(kind, g_log_left).take())
-        LOGI("%s: %s payment left to the game (%s; mode %u, stock error %u, payer %u)%s", kind == kPayRespec ? "respec" : "stations",
+        LOGI("%s: %s payment left to the game (%s; mode %u, stock error %u, payer %u)%s", pay_tag(kind),
              pay_noun(kind), why, mode, err, owner, n > 1 ? " (more held back)" : "");
 }
 
@@ -1170,25 +1304,41 @@ int craft_pay_impl(void* tx, void* costs, uint32_t owner, uint32_t multiplier, v
     // GitHub #150: the respec payer's call (the skill tree's paid reset or a node's unlearn) pays from the player's respec
     // links only, never from station outputs, after the bag and the Magic chests (the game's stock mode 2)
     const bool respec = !build && g_respec.paid && ret == g_respec.paid;
-    if (ret != G.recipe_paid && !build && !respec) {
+    // GitHub #210: Shroud Forge Insert/Upgrade through gems/PayLines -> rules/InventoryPay. Scoped via hk_gems_pay_lines
+    // (t_gems_pay_tx == tx) as well as ret == pay_slot + 5 so gems.payers' mid hook trampoline on gems/PaySlot never
+    // breaks matching; when gems.payers routes an explicit GemPayer (!= Player), gems_in_routed_pay() yields to it.
+    const bool gem_pay = !build && !respec && g_gems.pay_slot && !gems_in_routed_pay() &&
+                         (ret == g_gems.pay_slot + 5 || (t_gems_pay_tx && tx == t_gems_pay_tx));
+    // GitHub #211: Flame Altar and Flame upgrades pay through CraftRecipe -> RecipeApply -> InventoryPay (rules/RecipePaid),
+    // identified by recipe+altar/recipe.workshop captured in hk_altar_apply. Isolated to Altar-opted links only.
+    const bool altar_pay = !build && !respec && !gem_pay && ret == G.recipe_paid && t_altar_apply.tx == tx &&
+                           is_altar_workshop(t_altar_apply.workshop);
+    if (ret != G.recipe_paid && !build && !respec && !gem_pay) {
         trace(kTraceOtherPayer);
         return 0;
     }
-    const int kind = respec ? kPayRespec : build ? kPayBuild : kPayCraft;
+    const int kind = respec ? kPayRespec : build ? kPayBuild : gem_pay ? kPayGems : altar_pay ? kPayAltar : kPayCraft;
     if (respec) CS.respec.fetch_add(1, std::memory_order_relaxed);
     const bool linked_only = kind != kPayCraft;  // one purpose's links: no station outputs, the transaction's reads only
-    const char* const what = respec ? "a skill respec" : build ? "a block placement" : "a craft";
-    const char* const tag = respec ? "respec" : "stations";  // kiln.log's prefix: respec lines read as the locks: lines do
+    const char* const what = respec ? "a skill respec"
+                           : build ? "a block placement"
+                           : gem_pay ? "a Shroud Forge action"
+                           : altar_pay ? "an altar/flame upgrade"
+                                       : "a craft";
+    const char* const tag = pay_tag(kind);
     CS.calls.fetch_add(1, std::memory_order_relaxed);
     auto registered = G.registered_ok ? craft_sources_copy(owner) : std::vector<CraftSource>{};
     if (linked_only)
-        registered.erase(std::remove_if(registered.begin(), registered.end(),
-                                        [&](const CraftSource& s) { return respec ? !s.respec : !s.building; }),
+        registered.erase(std::remove_if(registered.begin(), registered.end(), [&](const CraftSource& s) {
+                             return respec ? !s.respec : build ? !s.building : gem_pay ? !s.gems : !s.altar;
+                         }),
                          registered.end());
     // labs only: a spawned character's lab links (respec_lab_sources); a real player's links are the registry's
     const bool lab_payer = respec && owner > kMaxPlayerEntity && respec_lab_on();
     if (lab_payer) registered = respec_lab_sources(owner);
     if (respec && !registered.empty() && !respec_may_pay(owner)) return 0;  // a stand-down: the game's (bag and Magic chests)
+    if (gem_pay && !registered.empty() && !gems_may_pay(owner)) return 0;
+    if (altar_pay && !registered.empty() && !altar_may_pay(owner)) return 0;
     {
         std::lock_guard lock(g_mu);
         if ((linked_only || g_sources.empty()) && registered.empty()) {
@@ -1413,13 +1563,31 @@ int craft_pay_impl(void* tx, void* costs, uint32_t owner, uint32_t multiplier, v
         CS.paid.fetch_add(1, std::memory_order_relaxed);
         CS.from_outputs.fetch_add(static_cast<uint32_t>(std::min<uint64_t>(from, 0xffffffffu)), std::memory_order_relaxed);
         trace(kTracePaid, from);
-        if (const uint32_t n = pay_log(kind, g_log_paid).take())
-            LOGI("%s: %s paid %llu from additional crafting sources (base %d, payer %u; the bag and Magic chests "
-                 "counted %llu, paid %llu; the payer's bag held %llu, paid %llu; %u take(s) refused, last error 0x%02x)%s",
-                 tag, what, static_cast<unsigned long long>(from), base, owner, static_cast<unsigned long long>(game_counted),
-                 static_cast<unsigned long long>(game_paid), static_cast<unsigned long long>(payer_held),
-                 static_cast<unsigned long long>(payer_paid), refusals, static_cast<unsigned>(last_refusal),
-                 n > 1 ? " (more held back)" : "");
+        if (const uint32_t n = pay_log(kind, g_log_paid).take()) {
+            if (altar_pay)
+                LOGI("altar: %s paid %llu from Altar-opted linked sources via CraftRecipe -> RecipeApply -> InventoryPay "
+                     "(workshop 0x%08x, recipe 0x%08x, base %d, payer %u; bag and Magic chests counted %llu, paid %llu; "
+                     "payer bag held %llu, paid %llu; %u take(s) refused, last error 0x%02x)%s",
+                     what, static_cast<unsigned long long>(from), t_altar_apply.workshop, t_altar_apply.recipe, base, owner,
+                     static_cast<unsigned long long>(game_counted), static_cast<unsigned long long>(game_paid),
+                     static_cast<unsigned long long>(payer_held), static_cast<unsigned long long>(payer_paid), refusals,
+                     static_cast<unsigned>(last_refusal), n > 1 ? " (more held back)" : "");
+            else if (gem_pay)
+                LOGI("gems: %s paid %llu from Gems-opted linked sources via gems/PayLines -> InventoryPay (base %d, payer %u; "
+                     "bag and Magic chests counted %llu, paid %llu; payer bag held %llu, paid %llu; %u take(s) refused, "
+                     "last error 0x%02x)%s",
+                     what, static_cast<unsigned long long>(from), base, owner, static_cast<unsigned long long>(game_counted),
+                     static_cast<unsigned long long>(game_paid), static_cast<unsigned long long>(payer_held),
+                     static_cast<unsigned long long>(payer_paid), refusals, static_cast<unsigned>(last_refusal),
+                     n > 1 ? " (more held back)" : "");
+            else
+                LOGI("%s: %s paid %llu from additional crafting sources (base %d, payer %u; the bag and Magic chests "
+                     "counted %llu, paid %llu; the payer's bag held %llu, paid %llu; %u take(s) refused, last error 0x%02x)%s",
+                     tag, what, static_cast<unsigned long long>(from), base, owner, static_cast<unsigned long long>(game_counted),
+                     static_cast<unsigned long long>(game_paid), static_cast<unsigned long long>(payer_held),
+                     static_cast<unsigned long long>(payer_paid), refusals, static_cast<unsigned>(last_refusal),
+                     n > 1 ? " (more held back)" : "");
+        }
         *code = 0;
         return 1;
     }
@@ -1466,6 +1634,7 @@ struct PreviewCall {
     // that payer returns (0 = not checked: InventoryPay also pays from bases' stock through other sites).
     uintptr_t pay_ret = 0, take_ret = 0;
     uint8_t route = 0;  // kPreviewPayRoute or kPreviewAltRoute once the descriptor was read
+    bool altar = false; // GitHub #211: true when recipe's workshop is AltarUpgrade or FlameUpgrade
 };
 thread_local PreviewCall t_preview;
 
@@ -1656,6 +1825,7 @@ void preview_read_impl(void* arg) {
     }
     j.stage = "client-recipe-identity";
     j.call.recipe = rd<uint32_t>(j.recipe, kRecipeId);
+    j.call.altar = g_altar_feat && is_altar_workshop(rd<uint32_t>(j.recipe, g_altar.recipe_ws));
     void* const reg = g_client_recipes.load(std::memory_order_acquire);
     if (!j.call.recipe || !reg || find_recipe(j.call.recipe, reg) != j.recipe) return;
     j.stage = "client-storage";
@@ -1707,7 +1877,8 @@ uint32_t __fastcall hk_preview_apply(void* tx, const void* recipe, const void* i
     t_preview = {};
     t_preview_diag = nullptr;
     PreviewDiagnostic diag{tx};
-    const bool scoped = !g_off.load() && ret == g_preview_ret && (g_craft_on.load(std::memory_order_acquire) || preview_free());
+    const bool scoped = !g_off.load() && ret == g_preview_ret &&
+                        (g_craft_on.load(std::memory_order_acquire) || g_altar_on.load(std::memory_order_acquire) || preview_free());
     if (scoped) {
         t_preview_diag = &diag;
         if (tx && recipe && inputs && owner && owner <= kMaxPlayerEntity && amount > 0 && amount <= 1000) {
@@ -1758,7 +1929,9 @@ uint32_t craft_preview_impl(void* tx, void* costs, uint32_t owner, uint32_t amou
     }
     if (!t_preview.saw_take) return refuse("no-native-material-take");
     if (t_preview.take_error) return refuse(t_preview.take_error);
-    if (!g_craft_on.load(std::memory_order_acquire) || g_off.load()) return refuse("snapshot-off");
+    const bool use_altar = t_preview.altar;
+    if ((use_altar ? !g_altar_on.load(std::memory_order_acquire) : !g_craft_on.load(std::memory_order_acquire)) || g_off.load())
+        return refuse("snapshot-off");
     if (!preview_code_ok(diag ? &diag->code : nullptr, t_preview.route)) return refuse("payment-code");
     RawCosts rc{static_cast<const uint8_t*>(costs), nullptr, 0, {}, {}, 0};
     unsigned long fault = 0;
@@ -1767,24 +1940,27 @@ uint32_t craft_preview_impl(void* tx, void* costs, uint32_t owner, uint32_t amou
         return refuse("payment-cost-lines");
     }
     {
-        std::lock_guard lock(g_craft_mu);
-        if (!g_craft_on.load(std::memory_order_relaxed)) return refuse("snapshot-off");
+        std::lock_guard lock(use_altar ? g_altar_snap_mu : g_craft_mu);
+        if (use_altar ? !g_altar_on.load(std::memory_order_relaxed) : !g_craft_on.load(std::memory_order_relaxed))
+            return refuse("snapshot-off");
+        const auto& snap = use_altar ? g_altar_have : g_craft_have;
         for (uint32_t i = 0; i < rc.n; ++i) {
             if (!rc.item[i] || !rc.count[i] || rc.item[i] != t_preview.costs.item[i] || rc.count[i] != t_preview.costs.count[i])
                 return refuse("payment-cost-mismatch");
             for (uint32_t k = 0; k < i; ++k) if (rc.item[k] == rc.item[i]) return refuse("duplicate-cost-item");
             const uint64_t need = static_cast<uint64_t>(rc.count[i]) * amount;
-            const auto it = g_craft_have.find(rc.item[i]);
-            if (need > UINT32_MAX || it == g_craft_have.end() || it->second < need) {
-                if (diag) { diag->item = rc.item[i]; diag->need = need; diag->have = it == g_craft_have.end() ? 0 : it->second; }
+            const auto it = snap.find(rc.item[i]);
+            if (need > UINT32_MAX || it == snap.end() || it->second < need) {
+                if (diag) { diag->item = rc.item[i]; diag->need = need; diag->have = it == snap.end() ? 0 : it->second; }
                 return refuse(need > UINT32_MAX ? "cost-overflow" : "snapshot-insufficient");
             }
         }
     }
     if (diag) diag->payment = nullptr;
-    if (const uint32_t n = g_log_preview.take())
-        LOGI("stations: client craft preview of recipe 0x%08x x%u: material shortfall covered by the server stock; "
-             "native eligibility and output checks continue, real payment still required%s", t_preview.recipe, amount,
+    if (const uint32_t n = (use_altar ? g_log_altar_snap : g_log_preview).take())
+        LOGI("%s: client %s preview of recipe 0x%08x x%u: material shortfall covered by the server stock; "
+             "native eligibility and output checks continue, real payment still required%s",
+             use_altar ? "altar" : "stations", use_altar ? "altar/flame upgrade" : "craft", t_preview.recipe, amount,
              n > 1 ? " (more held back)" : "");
     return 0;
 }
@@ -1799,7 +1975,8 @@ uint32_t __fastcall hk_preview_alt(void* tx, void* costs, uint32_t owner, uint32
 }
 // Once a Kiln server's craft-stock snapshot is on (linked crafting) or the local player crafts free (free crafting).
 void preview_hook_on_demand() {
-    if (!g_preview_feat || g_preview_failed || g_preview_hooked.load() || !(g_craft_on.load() || preview_free())) return;
+    if (!g_preview_feat || g_preview_failed || g_preview_hooked.load() ||
+        !(g_craft_on.load() || g_altar_on.load() || preview_free())) return;
     if (PreviewCodeRefusal why; !preview_code_ok(&why, kPreviewInstall)) {
         g_preview_failed = true;  // retried in the next client world (client_world, KILN_WORLD_STOPPING)
         char note[512]{};
@@ -1835,7 +2012,7 @@ void preview_hook_on_demand() {
     }
     g_preview_hooked.store(true);
     LOGI("stations: the crafting menus' dry-run material check hooked (%s); native status and real payment remain authoritative",
-         g_craft_on.load() ? "linked crafting's server stock" : "free crafting");
+         g_craft_on.load() ? "linked crafting's server stock" : g_altar_on.load() ? "Flame Altar / Flame upgrade stock" : "free crafting");
 }
 
 // ---- the station screen's fill buttons on a Kiln client (GitHub #68, docs/re/stations.md §10.3) ----
@@ -1972,19 +2149,51 @@ uint32_t avail_shown(uint32_t item, uint32_t game, uint32_t site, bool named, ui
     return out;
 }
 
+bool avail_altar_snapshot(uint32_t item, uint64_t* have) {
+    std::lock_guard lock(g_altar_snap_mu);
+    if (!g_altar_on.load(std::memory_order_relaxed)) return false;
+    const auto it = g_altar_have.find(item);
+    *have = it != g_altar_have.end() ? it->second : 0;
+    return it != g_altar_have.end();
+}
+uint32_t avail_gem_extra(uint32_t item) {
+    std::lock_guard lock(g_gem_snap_mu);
+    if (!g_gem_on.load(std::memory_order_relaxed)) return 0;
+    const auto it = g_gem_have.find(item);
+    return it != g_gem_have.end() ? it->second : 0;
+}
+
 uint32_t __fastcall hk_avail(uint32_t item, const void* view, const void* stock) {
     const uintptr_t ret = h_avail.caller();  // the game's call site (read before the original runs)
     const uint32_t game = h_avail.call<uint32_t>(item, view, stock);
     const uint32_t site = stock_ui_site(ret, g_avail_sites);
-    if (site == kAvailOther || !g_craft_on.load(std::memory_order_acquire)) return game;
-    uint64_t have = 0;
-    const bool named = avail_snapshot(item, &have);
-    uint32_t fixed = 0;
-    if (stock_ui_needs_fixed(site, named, have, game) && (!g_avail_fixed || !fixed_slots(item, view, &fixed))) {
-        g_avail_faults.fetch_add(1, std::memory_order_relaxed);
+    if (site == kAvailOther) return game;
+    if (g_craft_on.load(std::memory_order_acquire)) {
+        uint64_t have = 0;
+        const bool named = avail_snapshot(item, &have);
+        uint32_t fixed = 0;
+        if (stock_ui_needs_fixed(site, named, have, game) && (!g_avail_fixed || !fixed_slots(item, view, &fixed))) {
+            g_avail_faults.fetch_add(1, std::memory_order_relaxed);
+            return game;
+        }
+        return avail_shown(item, game, site, named, have, fixed);
+    }
+    if (g_gem_on.load(std::memory_order_acquire) && site == kAvailMenuList) {
+        if (const uint32_t extra = avail_gem_extra(item))
+            return static_cast<uint32_t>(std::min<uint64_t>(uint64_t{game} + extra, 0x7fffffffu));
         return game;
     }
-    return avail_shown(item, game, site, named, have, fixed);
+    if (g_altar_on.load(std::memory_order_acquire) && (site == kAvailMenuList || site == kAvailMenuOption)) {
+        uint64_t have = 0;
+        const bool named = avail_altar_snapshot(item, &have);
+        uint32_t fixed = 0;
+        if (stock_ui_needs_fixed(site, named, have, game) && (!g_avail_fixed || !fixed_slots(item, view, &fixed))) {
+            g_avail_faults.fetch_add(1, std::memory_order_relaxed);
+            return game;
+        }
+        return avail_shown(item, game, site, named, have, fixed);
+    }
+    return game;
 }
 
 // The crafting menu's option count on a build that inlined UiAvailableCount there (clients 27054636, 27063612, 27093864):
@@ -2004,12 +2213,14 @@ void avail_option_impl(KilnRegisters& r) {
     if (!menu || !rd<uint8_t>(menu, g_avail_option_flag)) return;  // the bag alone: the game's own count
     const uint32_t item = rd<uint32_t>(reinterpret_cast<const void*>(r.rsi), 0), game = static_cast<uint32_t>(r.rdi);
     uint64_t have = 0;
-    const bool named = avail_snapshot(item, &have);
+    const bool named = g_craft_on.load(std::memory_order_acquire) ? avail_snapshot(item, &have)
+                                                                  : avail_altar_snapshot(item, &have);
     const uint32_t out = avail_shown(item, game, kAvailMenuOption, named, have, 0);
     if (out != game) r.rdi = out;  // a 32-bit register: the upper half is zero
 }
 void hk_avail_option(KilnRegisters& r) {
-    if (g_avail_option_off.load(std::memory_order_relaxed) || !g_craft_on.load(std::memory_order_acquire)) return;
+    if (g_avail_option_off.load(std::memory_order_relaxed) ||
+        !(g_craft_on.load(std::memory_order_acquire) || g_altar_on.load(std::memory_order_acquire))) return;
     __try {
         avail_option_impl(r);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -2027,7 +2238,10 @@ void avail_hook_on_demand() {
     if (g_avail_option_fault_report.exchange(false))
         lower("stations.stock_ui", KILN_CAP_REASON_FAULTED,
               "the crafting menu's option count hook faulted (see kiln.log): its options keep the game's count");
-    if (!g_avail_feat || !g_craft_on.load(std::memory_order_acquire)) return;
+    if (!g_avail_feat ||
+        !(g_craft_on.load(std::memory_order_acquire) || g_altar_on.load(std::memory_order_acquire) ||
+          g_gem_on.load(std::memory_order_acquire)))
+        return;
     if (!g_avail_failed && !g_avail_hooked.load(std::memory_order_acquire)) {
         if (!h_avail.install(g_api, g_owner, g_avail_fn, reinterpret_cast<void*>(&hk_avail), "stations/client.UiAvailableCount")) {
             g_avail_failed = true;
@@ -4259,7 +4473,9 @@ KilnResult KILN_CALL t_fill_asks(KilnStationFillKey* out, uint32_t capacity, uin
 struct RecipeIndex {
     void* reg = nullptr;
     uint64_t count = 0;
+    uint32_t ws_altar = 0, ws_flame = 0;
     std::vector<std::vector<uint32_t>> inputs;  // per recipe: its input items and every option of a category input
+    std::vector<uint32_t> altar_items;          // sorted unique input items of altar/flame upgrade recipes (#211)
 };
 RecipeIndex g_rindex;
 int64_t g_rmap_cap = -1, g_rmap_bits = -1, g_rmap_values = -1, g_rmap_count = -1;
@@ -4284,10 +4500,12 @@ void recipe_map_impl(void* p) {
 struct RecipeInputsRead {
     const uint8_t* recipe;
     uint32_t n;
+    uint32_t workshop;
     uint32_t item[KILN_STATIONS_MAX_INPUTS], category[KILN_STATIONS_MAX_INPUTS];
 };
 void recipe_inputs_impl(void* p) {
     auto* c = static_cast<RecipeInputsRead*>(p);
+    c->workshop = rd<uint32_t>(c->recipe, kRecipeWorkshop);
     const int32_t rel = rd<int32_t>(c->recipe, kRecipeInputs);
     const uint32_t n = std::min(rd<uint32_t>(c->recipe, kRecipeInputs + 4), KILN_STATIONS_MAX_INPUTS);
     if (!rel) return;
@@ -4303,15 +4521,20 @@ bool recipe_index(void* reg) {
     unsigned long code = 0;
     RecipeMapCopy probe{static_cast<const uint8_t*>(reg), 0, 0, nullptr, 0, 0};
     if (!guard(&recipe_map_impl, &probe, &code)) return false;
-    if (g_rindex.reg == reg && g_rindex.count == probe.count && !g_rindex.inputs.empty()) return true;
+    const uint32_t want_altar = g_altar_feat ? g_altar.ws_altar : 0;
+    const uint32_t want_flame = g_altar_feat ? g_altar.ws_flame : 0;
+    if (g_rindex.reg == reg && g_rindex.count == probe.count && !g_rindex.inputs.empty() &&
+        g_rindex.ws_altar == want_altar && g_rindex.ws_flame == want_flame)
+        return true;
     std::vector<const uint8_t*> recipes(static_cast<size_t>(std::min<uint64_t>(probe.count + 64, 1u << 16)));
     RecipeMapCopy c{static_cast<const uint8_t*>(reg), 0, 0, recipes.data(), static_cast<uint32_t>(recipes.size()), 0};
     if (!guard(&recipe_map_impl, &c, &code) || c.n == 0) return false;
     std::unordered_map<uint32_t, std::vector<uint32_t>> options;  // category -> its items (read once)
     std::vector<std::vector<uint32_t>> all;
+    std::vector<uint32_t> altar_items;
     all.reserve(c.n);
     for (uint32_t r = 0; r < c.n; ++r) {
-        RecipeInputsRead in{recipes[r], 0, {}, {}};
+        RecipeInputsRead in{recipes[r], 0, 0, {}, {}};
         if (!guard(&recipe_inputs_impl, &in, &code)) continue;
         std::vector<uint32_t> v;
         for (uint32_t i = 0; i < in.n; ++i) {
@@ -4328,11 +4551,20 @@ bool recipe_index(void* reg) {
             }
             v.insert(v.end(), it->second.begin(), it->second.end());
         }
-        if (!v.empty()) all.push_back(std::move(v));
+        if (!v.empty()) {
+            if (want_altar && (in.workshop == want_altar || in.workshop == want_flame))
+                altar_items.insert(altar_items.end(), v.begin(), v.end());
+            all.push_back(std::move(v));
+        }
     }
+    std::sort(altar_items.begin(), altar_items.end());
+    altar_items.erase(std::unique(altar_items.begin(), altar_items.end()), altar_items.end());
     g_rindex.reg = reg;
     g_rindex.count = probe.count;
+    g_rindex.ws_altar = want_altar;
+    g_rindex.ws_flame = want_flame;
     g_rindex.inputs = std::move(all);
+    g_rindex.altar_items = std::move(altar_items);
     return true;
 }
 
@@ -5039,6 +5271,86 @@ KilnResult KILN_CALL t_set_respec_stock(uint32_t on, const KilnStationStack* row
     return KILN_OK;
 }
 
+// GitHub #210: client linked gem-forge stock (any thread). Updates AvailableListRet display stock AND forwards to
+// kiln.ui.values gemforge_linked_stock for Insert/Upgrade price tests (shared cleanly with ui.gemforge.sources).
+KilnResult KILN_CALL t_set_gem_stock(uint32_t on, const KilnStationStack* rows, uint32_t count) {
+    if (on > 1 || (on && (count > KILN_STATIONS_MAX_GEM_STOCK || (count && !rows)))) return KILN_ERR_INVALID_ARGUMENT;
+    for (uint32_t i = 0; on && i < count; ++i)
+        if (!rows[i].item) return KILN_ERR_INVALID_ARGUMENT;
+    bool was = false;
+    size_t kept = 0;
+    std::vector<KilnUiGemForgeStock> uv_rows;
+    if (on && count) {
+        uv_rows.reserve(count);
+        for (uint32_t i = 0; i < count; ++i)
+            if (rows[i].count) uv_rows.push_back({rows[i].item, rows[i].count});
+    }
+    {
+        std::lock_guard lock(g_gem_snap_mu);
+        was = g_gem_on.load(std::memory_order_relaxed);
+        g_gem_have.clear();
+        if (on)
+            for (const auto& r : uv_rows) g_gem_have[r.item] = r.count;
+        kept = g_gem_have.size();
+        g_gem_on.store(on != 0 && kept != 0, std::memory_order_release);
+    }
+    const bool now_on = on != 0 && kept != 0;
+    if ((now_on || was) && g_api && g_api->service) {
+        const auto* uv = static_cast<const KilnUiValuesApi*>(g_api->service(str(KILN_UI_VALUES_SERVICE), KILN_UI_VALUES_VERSION));
+        if (uv && uv->header.version == KILN_UI_VALUES_VERSION &&
+            uv->header.size >= offsetof(KilnUiValuesApi, gemforge_linked_stock) + sizeof(uv->gemforge_linked_stock) &&
+            uv->gemforge_linked_stock) {
+            const KilnResult rc = uv->gemforge_linked_stock(now_on ? 1u : 0u, uv_rows.empty() ? nullptr : uv_rows.data(),
+                                                            static_cast<uint32_t>(uv_rows.size()));
+            if (now_on && rc == KILN_ERR_UNAVAILABLE && g_gems_feat && !g_gems_off.load(std::memory_order_relaxed)) {
+                LOGW("gems: client Gem Forge price-test hooks for linked sources could not be installed (kiln.ui.values returned %d)",
+                     static_cast<int>(rc));
+            }
+        }
+    }
+    if (now_on != was) {
+        if (const uint32_t n = g_log_gems_snap.take()) {
+            if (now_on)
+                LOGI("gems: Shroud Forge linked essence snapshot on: %u item row(s)%s", static_cast<unsigned>(kept),
+                     n > 1 ? " (more held back)" : "");
+            else
+                LOGI("gems: Shroud Forge linked essence snapshot cleared: the game's own forge counts again%s",
+                     n > 1 ? " (more held back)" : "");
+        }
+    }
+    return KILN_OK;
+}
+
+// GitHub #211: client Flame Altar / Flame upgrade snapshot (any thread).
+KilnResult KILN_CALL t_set_altar_stock(uint32_t on, const KilnStationStack* rows, uint32_t count) {
+    if (on > 1 || (on && (count > KILN_STATIONS_MAX_ALTAR_STOCK || (count && !rows)))) return KILN_ERR_INVALID_ARGUMENT;
+    for (uint32_t i = 0; on && i < count; ++i)
+        if (!rows[i].item) return KILN_ERR_INVALID_ARGUMENT;
+    bool was = false;
+    size_t kept = 0;
+    {
+        std::lock_guard lock(g_altar_snap_mu);
+        was = g_altar_on.load(std::memory_order_relaxed);
+        g_altar_have.clear();
+        if (on)
+            for (uint32_t i = 0; i < count; ++i) g_altar_have[rows[i].item] = rows[i].count;
+        kept = g_altar_have.size();
+        g_altar_on.store(on != 0 && kept != 0, std::memory_order_release);
+    }
+    const bool now_on = on != 0 && kept != 0;
+    if (now_on != was) {
+        if (const uint32_t n = g_log_altar_snap.take()) {
+            if (now_on)
+                LOGI("altar: Flame Altar / Flame upgrade snapshot on: %u item row(s)%s", static_cast<unsigned>(kept),
+                     n > 1 ? " (more held back)" : "");
+            else
+                LOGI("altar: Flame Altar / Flame upgrade snapshot cleared: the game's own upgrade counts again%s",
+                     n > 1 ? " (more held back)" : "");
+        }
+    }
+    return KILN_OK;
+}
+
 KilnResult KILN_CALL t_add_source(KilnOwner owner, const KilnCraftSourceRequest* r, uint64_t* out) {
     if (!out) return KILN_ERR_INVALID_ARGUMENT;
     *out = 0;
@@ -5048,7 +5360,8 @@ KilnResult KILN_CALL t_add_source(KilnOwner owner, const KilnCraftSourceRequest*
     const bool has_flags = r->size >= sizeof *r;
     const uint32_t flags = has_flags ? r->flags : 0u;
     constexpr uint32_t kKnownFlags = uint32_t{KILN_CRAFT_SOURCE_LOCKS} | uint32_t{KILN_CRAFT_SOURCE_FILLS} | uint32_t{KILN_CRAFT_SOURCE_BUILDING} |
-                                     uint32_t{KILN_CRAFT_SOURCE_RESPEC};  // 31.12; RESPEC since 31.18 (GitHub #150)
+                                     uint32_t{KILN_CRAFT_SOURCE_RESPEC} | uint32_t{KILN_CRAFT_SOURCE_GEMS} |
+                                     uint32_t{KILN_CRAFT_SOURCE_ALTAR};  // #147, #132, #150, #210, #211
     if ((flags & ~kKnownFlags) || (has_flags && r->reserved)) return KILN_ERR_INVALID_ARGUMENT;
     if (KilnResult g = read_gate(); g != KILN_OK) return g;
     if (!G.registered_ok || g_off.load()) return KILN_ERR_UNAVAILABLE;
@@ -5080,13 +5393,41 @@ void KILN_CALL t_cancel_sources(KilnOwner owner) {
 
 KilnResult KILN_CALL t_source_stock(KilnEntity player, uint32_t flags, KilnStationStack* out, uint32_t capacity, uint32_t* out_count) {
     constexpr uint32_t kPurpose = uint32_t{KILN_CRAFT_SOURCE_STOCK_LOCKS} | uint32_t{KILN_CRAFT_SOURCE_STOCK_FILLS} |
-                                  uint32_t{KILN_CRAFT_SOURCE_STOCK_BUILDING} | uint32_t{KILN_CRAFT_SOURCE_STOCK_RESPEC};
+                                  uint32_t{KILN_CRAFT_SOURCE_STOCK_BUILDING} | uint32_t{KILN_CRAFT_SOURCE_STOCK_RESPEC} |
+                                  uint32_t{KILN_CRAFT_SOURCE_STOCK_GEMS} | uint32_t{KILN_CRAFT_SOURCE_STOCK_ALTAR};
     if (!out_count || (capacity && !out) || !player || player > kMaxPlayerEntity ||
         (flags & ~(static_cast<uint32_t>(KILN_CRAFT_SOURCE_STOCK_ALL) | kPurpose)) ||
         __builtin_popcount(flags & kPurpose) > 1) return KILN_ERR_INVALID_ARGUMENT;
     *out_count = 0;
     if (KilnResult g = read_gate(); g != KILN_OK) return g;
     if (!G.registered_ok || g_off.load()) return KILN_ERR_UNAVAILABLE;
+    if (flags & KILN_CRAFT_SOURCE_STOCK_GEMS) {  // GitHub #210: Gems-opted links (excluding current base's Magic chests)
+        if (!g_gems_feat) return KILN_ERR_UNAVAILABLE;
+        void* const bases = singleton("PlayerBasesSystemServer");
+        if (!bases) return KILN_ERR_UNAVAILABLE;
+        const auto rows = link_rows(bases, player, craft_sources_copy(player), &CraftSource::gems, player_base_chests(player));
+        *out_count = static_cast<uint32_t>(rows.size());
+        if (capacity < rows.size()) return KILN_ERR_BUFFER_TOO_SMALL;
+        if (!rows.empty()) std::memcpy(out, rows.data(), rows.size() * sizeof rows[0]);
+        return KILN_OK;
+    }
+    if (flags & KILN_CRAFT_SOURCE_STOCK_ALTAR) {  // GitHub #211: every altar/flame upgrade input with Altar-opted link counts
+        if (!g_altar_feat || !recipe_index(recipes_registry())) return KILN_ERR_UNAVAILABLE;
+        void* const bases = singleton("PlayerBasesSystemServer");
+        if (!bases) return KILN_ERR_UNAVAILABLE;
+        std::unordered_map<uint32_t, uint32_t> held;
+        for (const KilnStationStack& row : link_rows(bases, player, craft_sources_copy(player), &CraftSource::altar,
+                                                     player_base_chests(player)))
+            held[row.item] = row.count;
+        const auto& items = g_rindex.altar_items;
+        *out_count = static_cast<uint32_t>(items.size());
+        if (capacity < items.size()) return KILN_ERR_BUFFER_TOO_SMALL;
+        for (size_t i = 0; i < items.size(); ++i) {
+            const auto it = held.find(items[i]);
+            out[i] = {items[i], it == held.end() ? 0u : it->second};
+        }
+        return KILN_OK;
+    }
     if (flags & KILN_CRAFT_SOURCE_STOCK_RESPEC) {  // GitHub #150: the respec item's row from the respec links alone
         if (!g_respec_feat) return KILN_ERR_UNAVAILABLE;
         void* const bases = singleton("PlayerBasesSystemServer");
@@ -5822,6 +6163,8 @@ const KilnStationsApi kTable = {
     &t_set_respec_stock, // GitHub #150 (0.2.0-dev.31.18)
     &t_base_stock_lists, &t_set_base_stock_lists,  // 0.2.0-dev.32.3: the crafting stock overlay's lists for Kiln clients
     &t_respec_sources,   // respec-apis (0.2.0-dev.32.11)
+    &t_set_gem_stock,    // GitHub #210
+    &t_set_altar_stock,  // GitHub #211
 };
 
 bool sym(const char* name, uintptr_t* out) {
@@ -6255,6 +6598,109 @@ void respec_client_pre() {
          "sources%s", row ? " (and the respec tree's item row)" : "");
 }
 
+// ---- GitHub #210: crafting.gem_sources resolve and server pre ----
+void gems_sources_resolve() {
+    if (!feat("crafting.gem_sources")) return;
+    GemSites s;
+    bool ok = sym("gems/PayLines", &s.pay_lines) && sym("gems/PaySlot", &s.pay_slot) &&
+              sym("rules/InventoryPay", &s.pay_fn) && s.pay_slot > s.pay_lines && s.pay_slot - s.pay_lines < 200 &&
+              call_matches(s.pay_slot + 5, s.pay_fn);
+    if (ok && g_api->side() == KILN_SIDE_CLIENT) {
+        ok = sym("ui/GemForgeActions", &s.actions) && sym("ui/GemForgeAffordSlot", &s.afford_slot) &&
+             sym("ui/GemForgeAffordUpgrade", &s.afford_upgrade) && sym("stations/client.UiAvailableCount", &s.avail_fn) &&
+             call_matches(s.afford_slot, s.avail_fn) && call_matches(s.afford_upgrade, s.avail_fn);
+    }
+    g_gems_feat = ok;
+    if (ok) {
+        g_gems = s;
+        return;
+    }
+    g_gems = {};
+    LOGW("gems: Shroud Forge essence from linked sources is unavailable: a symbol of crafting.gem_sources did not check out");
+    lower("crafting.gem_sources", KILN_CAP_REASON_SYMBOL_MISSING,
+          "gems/PayLines, gems/PaySlot (calling rules/InventoryPay), or client Gem Forge price-test sites did not check out");
+}
+
+void gems_server_pre() {
+    if (!g_gems_feat || !G.registered_ok || g_gems_off.load() || g_gems_ready.load()) return;
+    if (!g_registered.any_gems()) return;
+    LockCodeRefusal why;
+    // Check PayLines body (accepts KILN_CODE_ORIGINAL and KILN_CODE_MANAGED so gems.payers' mid hook on PaySlot coexists)
+    if (!lock_dep_ok(g_gems.pay_lines, 160, "the Shroud Forge payment helper (gems/PayLines)", &why)) {
+        g_gems_off.store(true);
+        PreviewCodeRefusal p{why.name, why.at, why.size, why.state, why.rc};
+        char note[512]{};
+        preview_code_note(p, note, sizeof note);
+        LOGW("gems: Shroud Forge essence from linked sources stands down%s (the game's own forge payment is used)", note);
+        lower("crafting.gem_sources", KILN_CAP_REASON_FAULTED,
+              "another module patched gems/PayLines (see kiln.log)");
+        return;
+    }
+    if (!g_gems_hooked.load()) {
+        if (!h_gems_pay_lines.install(g_api, g_owner, g_gems.pay_lines, reinterpret_cast<void*>(&hk_gems_pay_lines),
+                                      "gems/PayLines")) {
+            g_gems_off.store(true);
+            LOGW("gems: gems/PayLines could not be hooked (%s): Shroud Forge linked essence stands down",
+                 h_gems_pay_lines.error() ? h_gems_pay_lines.error() : "refused");
+            lower("crafting.gem_sources", KILN_CAP_REASON_FAULTED, "gems/PayLines hook could not be installed (see kiln.log)");
+            return;
+        }
+        g_gems_hooked.store(true, std::memory_order_release);
+    }
+    g_gems_ready.store(true, std::memory_order_release);
+    LOGI("gems: a link opted in with Gems: Shroud Forge Insert and Upgrade pay essence from Gems-opted linked sources "
+         "after the bag and base Magic chests (also at a forge outside any base) via gems/PayLines -> rules/InventoryPay");
+}
+
+// ---- GitHub #211: crafting.altar_sources resolve and server pre ----
+void altar_resolve() {
+    if (!feat("crafting.altar_sources")) return;
+    AltarSites s;
+    int64_t ws_off = -1, wa = -1, wf = -1;
+    bool ok = sym("altar/WorkshopCheck", &s.ws_check) && sym("items/RecipeApply", &s.apply_fn) &&
+              sym("rules/RecipePaid", &s.paid) && sym("rules/InventoryPay", &s.pay_fn) &&
+              call_matches(s.paid, s.pay_fn) && cst("altar/recipe.workshop", &ws_off) &&
+              cst("altar/workshop.altar", &wa) && cst("altar/workshop.flame", &wf) &&
+              ws_off == kRecipeWorkshop && wa > 0 && wa <= 0xffffffffll && wf > 0 && wf <= 0xffffffffll && wa != wf;
+    if (ok && g_api->side() == KILN_SIDE_CLIENT) ok = g_preview_feat && g_avail_feat;
+    if (ok) {
+        s.recipe_ws = ws_off;
+        s.ws_altar = static_cast<uint32_t>(wa);
+        s.ws_flame = static_cast<uint32_t>(wf);
+        g_altar = s;
+        g_altar_feat = true;
+        return;
+    }
+    g_altar = {};
+    g_altar_feat = false;
+    LOGW("altar: Flame Altar / Flame upgrades from linked sources are unavailable: a symbol or constant of crafting.altar_sources did not check out");
+    lower("crafting.altar_sources", KILN_CAP_REASON_SYMBOL_MISSING,
+          "altar/WorkshopCheck, altar/workshop.*, items/RecipeApply, rules/RecipePaid (and client preview/stock sites) did not check out");
+}
+
+void altar_server_pre() {
+    if (!g_altar_feat || !G.registered_ok || g_altar_off.load()) return;
+    const bool any_sources = !g_registered.empty() || [&] { std::lock_guard lk(g_mu); return !g_sources.empty(); }();
+    if (!any_sources) return;
+    if (!g_altar_hooked.load()) {
+        if (!h_altar_apply.install(g_api, g_owner, g_altar.apply_fn, reinterpret_cast<void*>(&hk_altar_apply),
+                                   "altar/RecipeApply")) {
+            g_altar_off.store(true);
+            LOGW("altar: items/RecipeApply could not be hooked (%s): Flame Altar / Flame upgrades from linked sources stand down",
+                 h_altar_apply.error() ? h_altar_apply.error() : "refused");
+            lower("crafting.altar_sources", KILN_CAP_REASON_FAULTED, "items/RecipeApply hook could not be installed (see kiln.log)");
+            return;
+        }
+        g_altar_hooked.store(true, std::memory_order_release);
+    }
+    if (!g_altar_ready.load() && g_registered.any_altar()) {
+        g_altar_ready.store(true, std::memory_order_release);
+        LOGI("altar: a link opted in with Altar: Flame Altar (workshop 0x%08x) and Flame (workshop 0x%08x) upgrades pay "
+             "from Altar-opted linked sources after the bag and base Magic chests via CraftRecipe -> RecipeApply -> InventoryPay (rules/RecipePaid)",
+             g_altar.ws_altar, g_altar.ws_flame);
+    }
+}
+
 // The server world's Pre (tick thread): the cache, and the server's hooks once a link with Locks exists.
 void lock_server_pre(uint64_t step) {
     lock_fault_lower();
@@ -6319,6 +6765,8 @@ void craft_pre(uint64_t step) {
     lock_server_pre(step);
     build_server_pre(step);  // GitHub #132
     respec_server_pre();     // GitHub #150
+    gems_server_pre();       // GitHub #210
+    altar_server_pre();      // GitHub #211
     static bool checked = false;
     if (!checked) {
         checked = true;
@@ -6336,6 +6784,14 @@ void craft_pre(uint64_t step) {
             if (g_respec_feat) {  // GitHub #150: the respec payer's payment goes through the same hook
                 g_respec_off.store(true);
                 lower("crafting.respec_sources", reason, why.c_str());
+            }
+            if (g_gems_feat) {  // GitHub #210: Shroud Forge payment goes through the same InventoryPay hook
+                g_gems_off.store(true);
+                lower("crafting.gem_sources", reason, why.c_str());
+            }
+            if (g_altar_feat) {  // GitHub #211: altar/flame upgrades go through the same InventoryPay hook
+                g_altar_off.store(true);
+                lower("crafting.altar_sources", reason, why.c_str());
             }
             G.craft_ok = G.registered_ok = false;
             return;
@@ -6374,6 +6830,8 @@ void KILN_CALL client_pre(const KilnTickInfo*, void*) {
                 g_craft_have.clear();
                 g_craft_on.store(false, std::memory_order_release);
             }
+            t_set_gem_stock(0, nullptr, 0);
+            t_set_altar_stock(0, nullptr, 0);
             fill_clear();
         }
         g_client_recipes.store(w ? reinterpret_cast<void*>(g_api->singleton(w, str("g38_items::RecipeRegistry"))) : nullptr,
@@ -6416,6 +6874,8 @@ void KILN_CALL client_world(const KilnWorldEvent* ev, void*) {
     g_lock_prompt_last.store(0, std::memory_order_relaxed);  // the next world's requirement line logs its state again
     t_set_build_stock(0, nullptr, 0);  // and the building snapshot this session's materials (GitHub #132)
     t_set_respec_stock(0, nullptr, 0);  // and the respec snapshot (GitHub #150)
+    t_set_gem_stock(0, nullptr, 0);     // and the gem-forge linked stock (GitHub #210)
+    t_set_altar_stock(0, nullptr, 0);   // and the altar/flame upgrade snapshot (GitHub #211)
     g_client_recipes.store(nullptr, std::memory_order_release);
     // A stand-down is checked again in the next world (GitHub #132: it was decided once per session); hooks already in stay.
     if (!g_preview_hooked.load()) g_preview_failed.store(false);
@@ -6474,6 +6934,8 @@ void report_station_layouts() {
         lower("stations.craft_sources", KILN_CAP_REASON_SYMBOL_MISSING, why);
         if (feat("crafting.build_sources")) lower("crafting.build_sources", KILN_CAP_REASON_SYMBOL_MISSING, why);
         if (feat("crafting.respec_sources")) lower("crafting.respec_sources", KILN_CAP_REASON_SYMBOL_MISSING, why);
+        if (feat("crafting.gem_sources")) lower("crafting.gem_sources", KILN_CAP_REASON_SYMBOL_MISSING, why);
+        if (feat("crafting.altar_sources")) lower("crafting.altar_sources", KILN_CAP_REASON_SYMBOL_MISSING, why);
     }
     if (g_preview_feat && (!G.preview_layout.ok || !G.stack_layout.ok))
         lower("stations.craft_ui", KILN_CAP_REASON_SYMBOL_MISSING, "the preview transaction/cost layout captures did not resolve");
@@ -6560,6 +7022,8 @@ void stations_resolve() {
     lock_resolve();  // GitHub #147, after G.pay may have resolved
     build_resolve();  // GitHub #132
     respec_resolve();  // GitHub #150
+    gems_sources_resolve();  // GitHub #210
+    altar_resolve();  // GitHub #211
     G.fill_ok = G.read && feat("stations.fill") && E.tx_ok && sym("stations/AutoTransferRecipe", &G.fill) &&
                 sym("stations/FactoryInfoInvalidate", &G.invalidate) && E.setup_operator > 0 &&
                 E.setup_operator + 4 <= static_cast<int64_t>(kSetupBlock);
@@ -6598,6 +7062,10 @@ void stations_resolve() {
         lower("items.lock_sources",KILN_CAP_REASON_SYMBOL_MISSING,"crafting.sources (the links a lock uses) is unavailable on this build");
     if (!G.registered_ok && g_respec_feat && g_api->side() == KILN_SIDE_SERVER)  // GitHub #150: the same links pay a respec
         lower("crafting.respec_sources",KILN_CAP_REASON_SYMBOL_MISSING,"crafting.sources (the links a respec uses) is unavailable on this build");
+    if (!G.registered_ok && g_gems_feat && g_api->side() == KILN_SIDE_SERVER)  // GitHub #210
+        lower("crafting.gem_sources",KILN_CAP_REASON_SYMBOL_MISSING,"crafting.sources (the links the forge uses) is unavailable on this build");
+    if (!G.registered_ok && g_altar_feat && g_api->side() == KILN_SIDE_SERVER)  // GitHub #211
+        lower("crafting.altar_sources",KILN_CAP_REASON_SYMBOL_MISSING,"crafting.sources (the links altar upgrades use) is unavailable on this build");
     // the recipe map, for the items a Kiln client is sent (craft_items); absolute offsets in the RecipeRegistry
     if (!(cst("content/recipes.cap", &g_rmap_cap) && cst("content/recipes.bits", &g_rmap_bits) &&
           cst("content/recipes.values", &g_rmap_values) && cst("content/recipes.count", &g_rmap_count)))

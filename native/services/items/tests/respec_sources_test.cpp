@@ -209,7 +209,7 @@ int main() {
         uint64_t h=0; return t_add_source(10,&r,&h)==KILN_OK ? h : 0;
     };
     fixture::inventory={{PLAYER,{{RUNE,2}}},{CHEST,{{RUNE,3}}},{LINK,{{RUNE,20},{OTHER,4}}},{CRAFT_ONLY,{{RUNE,50}}}};
-    {KilnCraftSourceRequest bad{sizeof bad,PLAYER,LINK,0,0,0,nullptr,16,0};uint64_t h=0;
+    {KilnCraftSourceRequest bad{sizeof bad,PLAYER,LINK,0,0,0,nullptr,64,0};uint64_t h=0;
      CHECK(t_add_source(10,&bad,&h)==KILN_ERR_INVALID_ARGUMENT && !h);}  // the next unknown bit
     const uint64_t craft_only=add(CRAFT_ONLY,0), link=add(LINK,KILN_CRAFT_SOURCE_RESPEC);
     CHECK(craft_only && link && g_registered.any_respec());
@@ -217,7 +217,7 @@ int main() {
     CHECK(t_source_stock(PLAYER,KILN_CRAFT_SOURCE_STOCK_RESPEC,rows,4,&n)==KILN_OK && n==1 && rows[0].item==RUNE && rows[0].count==20);
     CHECK(t_source_stock(PLAYER,KILN_CRAFT_SOURCE_STOCK_RESPEC,rows,0,&n)==KILN_ERR_BUFFER_TOO_SMALL && n==1);
     CHECK(t_source_stock(PLAYER,uint32_t{KILN_CRAFT_SOURCE_STOCK_RESPEC}|KILN_CRAFT_SOURCE_STOCK_BUILDING,rows,4,&n)==KILN_ERR_INVALID_ARGUMENT);
-    CHECK(t_source_stock(PLAYER,32,rows,4,&n)==KILN_ERR_INVALID_ARGUMENT);
+    CHECK(t_source_stock(PLAYER,128,rows,4,&n)==KILN_ERR_INVALID_ARGUMENT);
     // a link to a Magic chest of the player's base counts with the bag, not as a link
     fixture::in_base=true;uint32_t base_chest=LINK;wr(bases,0,uint32_t{1});wr(bases,0x20,&base_chest);wr(bases,0x28,uint64_t{1});
     CHECK(t_source_stock(PLAYER,KILN_CRAFT_SOURCE_STOCK_RESPEC,rows,4,&n)==KILN_OK && n==1 && rows[0].item==RUNE && rows[0].count==0);
