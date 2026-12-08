@@ -166,7 +166,7 @@ every package whose id starts with `Kiln.` to the MDK folder and nowhere else (N
   (A `PackageReference` to `Kiln.Api` or `Kiln.TestKit` says `NU1101: Unable to find package Kiln.Api ...` the same way.) Put your
   MDK folder in `kiln-local`, or make the project again with `--feed <folder>`.
 - **Older projects need the file added.** `kiln lint` and `kiln build` warn when a Kiln.Sdk project's nearest `nuget.config`
-  is missing, has no `<clear />`, or does not send `Kiln.*` to a folder only: [KL801](lint.md#kl801-nuget-source-mapping),
+  is missing, has no `<clear />`, or does not send `Kiln.*` to a local folder or Kiln's hosted feed (`https://frostdev.io/kiln/downloads/<version>/sdk/feed/index.json`) only: [KL801](lint.md#kl801-nuget-source-mapping),
   a warning, never an error. Copy the snippet above and set `kiln-local`.
 - A project made before this change that already restored `Kiln.Sdk` from your MDK folder keeps working: the packages are
   in `~/.nuget/packages`. The file protects the next restore (a new version, a new PC, a cleaned cache).

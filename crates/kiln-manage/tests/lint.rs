@@ -950,6 +950,13 @@ fn kl801_follows_the_nearest_nuget_config() {
     // the config the templates write: nothing
     std::fs::write(dir.join("nuget.config"), &mapped).unwrap();
     assert!(kl801(&dir, &opts()).is_empty());
+    // Kiln's official hosted feed (frostdev.io/kiln/downloads/<version>/sdk/feed/index.json) is allowed too; third-party URLs still warn
+    let hosted = mapped.replace("PUT-THE-KILN-MDK-NUGET-FOLDER-HERE", "https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json");
+    std::fs::write(dir.join("nuget.config"), &hosted).unwrap();
+    assert!(kl801(&dir, &opts()).is_empty());
+    let third_party = mapped.replace("PUT-THE-KILN-MDK-NUGET-FOLDER-HERE", "https://evil.example/v3/index.json");
+    std::fs::write(dir.join("nuget.config"), &third_party).unwrap();
+    assert_eq!(kl801(&dir, &opts()).len(), 1);
     // without <clear />
     std::fs::write(dir.join("nuget.config"), mapped.replace("    <clear />\n", "")).unwrap();
     let f = kl801(&dir, &opts());
@@ -1004,6 +1011,24 @@ fn every_template_writes_a_nuget_config_that_maps_kiln_to_a_folder() {
         assert!(!tj.contains("\"nuget.config\""), "templates/{name}: template.json leaves nuget.config out");
     }
     assert!(seen >= 30, "{seen} templates that restore Kiln packages");
+}
+
+/// kiln#205 follow-up: nuget-publish.yml must default `unlist` to false so `source=release` never unlists a real
+/// release by accident, while `source=placeholders` always unlists automatically.
+#[test]
+fn nuget_publish_workflow_defaults_release_to_listed_and_unlists_placeholders() {
+    let wf = std::fs::read_to_string(repo().join(".github/workflows/nuget-publish.yml")).unwrap();
+    let unlist_idx = wf.find("\n      unlist:\n").expect("unlist workflow input");
+    let unlist_block = &wf[unlist_idx..wf.len().min(unlist_idx + 400)];
+    let after_unlist = unlist_block.split("\npermissions:").next().unwrap_or(unlist_block);
+    assert!(after_unlist.contains("default: false"), "unlist input must default to false:\n{after_unlist}");
+    assert!(!after_unlist.contains("default: true"), "unlist input must not default to true:\n{after_unlist}");
+    // Effective unlist decision must force true for placeholders and respect inputs.unlist for release,
+    // and both Push and Summary must read that resolved value rather than raw inputs.unlist.
+    assert!(wf.contains("SOURCE == placeholders") || wf.contains("inputs.source == 'placeholders'"),
+        "workflow must unlist placeholders automatically");
+    assert!(!wf.contains("UNLIST: ${{ inputs.unlist }}"),
+        "push/summary must use the resolved unlist decision, not raw inputs.unlist");
 }
 
 /// A very long value is checked whole: the shipped kiln-publish tag pattern on 100,000 characters once aborted the

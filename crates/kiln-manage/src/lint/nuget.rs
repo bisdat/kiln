@@ -30,7 +30,7 @@ pub enum Problem {
     NoClear,
     /// A source that is not a folder is listed, and nothing maps package ids to sources.
     NoMapping,
-    /// A Kiln package id is not sent to local folder sources only (`source`: the one that is not, if any).
+    /// A Kiln package id is not sent to local folder or Kiln's hosted feed sources only (`source`: the one that is not, if any).
     NotLocal { id: String, source: Option<String> },
 }
 
@@ -63,8 +63,8 @@ impl Finding {
                  Add a `<packageSourceMapping>` that sends `Kiln.*` to your MDK folder only and `*` to nuget.org: {DOCS_URL}"
             ),
             Problem::NotLocal { id, source } => format!(
-                "{file} does not send {id} to a local folder only ({}), so a package of that name from the internet could be restored. \
-                 Add `<packageSource key=\"kiln-local\"><package pattern=\"Kiln.*\" /></packageSource>` inside `<packageSourceMapping>`, with `kiln-local` the folder of your MDK: {DOCS_URL}",
+                "{file} does not send {id} to a local folder or Kiln's hosted feed only ({}), so a package of that name from the internet could be restored. \
+                 Add `<packageSource key=\"kiln-local\"><package pattern=\"Kiln.*\" /></packageSource>` inside `<packageSourceMapping>`, with `kiln-local` the folder of your MDK (or Kiln's hosted feed on frostdev.io): {DOCS_URL}",
                 match source {
                     Some(s) => format!("it goes to {s}"),
                     None => "it goes to no source".to_string(),
@@ -161,8 +161,8 @@ pub fn evaluate(text: &str) -> Option<Problem> {
     if !cleared {
         return Some(Problem::NoClear);
     }
-    if !sources.iter().any(|(_, v)| is_remote(v)) {
-        return None; // nothing that is not a folder can be asked: no package can come from the internet
+    if sources.iter().all(|(_, v)| is_trusted_kiln_source(v)) {
+        return None; // only local folders and/or Kiln's official hosted feed: no package can come from nuget.org or a third party
     }
     // packageSourceMapping: source key -> its patterns
     let mut mapping: Vec<(String, Vec<String>)> = Vec::new();
@@ -182,8 +182,8 @@ pub fn evaluate(text: &str) -> Option<Problem> {
             return Some(Problem::NotLocal { id: (*id).to_string(), source: None });
         }
         for key in allowed {
-            let local = sources.iter().find(|(k, _)| k.eq_ignore_ascii_case(&key)).is_some_and(|(_, v)| !is_remote(v));
-            if !local {
+            let trusted = sources.iter().find(|(k, _)| k.eq_ignore_ascii_case(&key)).is_some_and(|(_, v)| is_trusted_kiln_source(v));
+            if !trusted {
                 return Some(Problem::NotLocal { id: (*id).to_string(), source: Some(key) });
             }
         }
@@ -195,6 +195,35 @@ pub fn evaluate(text: &str) -> Option<Problem> {
 fn is_remote(value: &str) -> bool {
     let v = value.trim().to_ascii_lowercase();
     v.starts_with("http://") || v.starts_with("https://")
+}
+
+/// True when `value` is Kiln's official static NuGet v3 feed on frostdev.io:
+/// `https://frostdev.io/kiln/downloads/<version>/sdk/feed/index.json`.
+/// Rejects plain HTTP, look-alike hosts, userinfo/ports, query/fragment strings, and path traversal.
+pub fn is_kiln_hosted_feed(value: &str) -> bool {
+    let v = value.trim();
+    let Some(rest) = v.get(..8).filter(|s| s.eq_ignore_ascii_case("https://")).map(|_| &v[8..]) else {
+        return false;
+    };
+    let Some((host, path)) = rest.split_once('/') else {
+        return false;
+    };
+    if !host.eq_ignore_ascii_case("frostdev.io") {
+        return false;
+    }
+    let Some(mid) = path.strip_prefix("kiln/downloads/").and_then(|p| p.strip_suffix("/sdk/feed/index.json")) else {
+        return false;
+    };
+    !mid.is_empty()
+        && mid.len() <= 64
+        && !mid.contains("..")
+        && mid.as_bytes()[0].is_ascii_alphanumeric()
+        && mid.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+/// A source allowed to serve `Kiln.*` packages: a local folder or Kiln's official hosted feed.
+fn is_trusted_kiln_source(value: &str) -> bool {
+    !is_remote(value) || is_kiln_hosted_feed(value)
 }
 
 /// The sources NuGet may take package `id` from: those with the most specific pattern that matches it (an exact id, else
@@ -513,5 +542,78 @@ mod tests {
         // a repository sample imports Sdk.props from the checkout; a plain project restores nothing of Kiln's
         assert!(!references_kiln_packages(r#"<Project><Import Project="../../../managed/Kiln.Sdk/Sdk/Sdk.props" /></Project>"#));
         assert!(!references_kiln_packages(r#"<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="13" /></ItemGroup></Project>"#));
+    }
+
+    #[test]
+    fn kiln_hosted_feed_is_allowed_and_lookalike_urls_are_rejected() {
+        for good in [
+            "https://frostdev.io/kiln/downloads/0.2.0-dev.26/sdk/feed/index.json",
+            "https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://frostdev.io/kiln/downloads/0.2.0-dev.29-beta.1/sdk/feed/index.json",
+            "https://frostdev.io/kiln/downloads/1.0.0/sdk/feed/index.json",
+            "HTTPS://FROSTDEV.IO/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "  https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json  ",
+        ] {
+            assert!(is_kiln_hosted_feed(good), "should accept official hosted feed: {good}");
+            let cfg = TEMPLATE.replace("/opt/kiln/mdk/nuget", good);
+            assert_eq!(evaluate(&cfg), None, "should not warn KL801 for hosted feed: {good}");
+        }
+
+        // Hosted feed alone after <clear /> (no nuget.org or third-party source) needs no mapping
+        let hosted_only = r#"<configuration><packageSources><clear /><add key="kiln" value="https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json" /></packageSources></configuration>"#;
+        assert_eq!(evaluate(hosted_only), None);
+
+        // Hosted feed + local folder both mapped to Kiln.* alongside nuget.org
+        let both = r#"<configuration>
+          <packageSources>
+            <clear />
+            <add key="kiln-local" value="/opt/kiln/mdk/nuget" />
+            <add key="kiln-hosted" value="https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json" />
+            <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+          </packageSources>
+          <packageSourceMapping>
+            <packageSource key="kiln-local"><package pattern="Kiln.*" /></packageSource>
+            <packageSource key="kiln-hosted"><package pattern="Kiln.*" /></packageSource>
+            <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+          </packageSourceMapping>
+        </configuration>"#;
+        assert_eq!(evaluate(both), None);
+
+        // Hosted feed + nuget.org without packageSourceMapping still warns NoMapping
+        let hosted_unmapped = r#"<configuration><packageSources><clear />
+            <add key="kiln-hosted" value="https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json" />
+            <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+        </packageSources></configuration>"#;
+        assert_eq!(evaluate(hosted_unmapped), Some(Problem::NoMapping));
+
+        // Hosted feed without <clear /> still warns NoClear
+        let hosted_no_clear = r#"<configuration><packageSources><add key="kiln" value="https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json" /></packageSources></configuration>"#;
+        assert_eq!(evaluate(hosted_no_clear), Some(Problem::NoClear));
+
+        // Every non-official, HTTP, traversal, lookalike, query/fragment, or third-party URL MUST be rejected
+        for bad in [
+            "http://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://api.nuget.org/v3/index.json",
+            "https://evil.example/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://frostdev.io.evil.com/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://evil.frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://frostdev.io@evil.com/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://frostdev.io:8443/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://frostdev.io/kiln/downloads/../other/sdk/feed/index.json",
+            "https://frostdev.io/kiln/downloads/%2e%2e/sdk/feed/index.json",
+            "https://frostdev.io/kiln/downloads/0.2.0/extra/sdk/feed/index.json",
+            "https://frostdev.io/kiln/downloads//sdk/feed/index.json",
+            "https://frostdev.io/kiln/downloads/./sdk/feed/index.json",
+            "https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json?redirect=evil",
+            "https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json#frag",
+            "https://frostdev.io/kiln/downloads/packs/index.json",
+            "https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/",
+            "https://frostdev.io/kiln/crucible/p/abcd/sdk/feed/index.json",
+        ] {
+            assert!(!is_kiln_hosted_feed(bad), "must reject non-official feed: {bad}");
+            let cfg = TEMPLATE.replace("/opt/kiln/mdk/nuget", bad);
+            assert!(matches!(evaluate(&cfg), Some(Problem::NotLocal { source: Some(ref s), .. }) if s == "kiln-local"),
+                "must warn KL801 for {bad}, got {:?}", evaluate(&cfg));
+        }
     }
 }

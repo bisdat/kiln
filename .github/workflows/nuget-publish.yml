@@ -1,8 +1,8 @@
 # NuGet publish: pushes Kiln's own packages (Kiln.*) to nuget.org. By hand only: Actions -> "NuGet publish" -> Run workflow.
 #   source=placeholders  packs tools/nuget-placeholders (the empty 0.0.0-placeholder packages that reserve Kiln.Sdk, Kiln.Api,
-#                        Kiln.TestKit and Kiln.Templates) and pushes them; unlist (on by default) hides each one again right away.
-#   source=release       downloads the packages named by `packages` from the GitHub release `tag` and pushes them (untick
-#                        `unlist`: a real release must stay listed).
+#                        Kiln.TestKit and Kiln.Templates) and pushes them; placeholders are always unlisted right away.
+#   source=release       downloads the packages named by `packages` from the GitHub release `tag` and pushes them; stays
+#                        listed by default (tick `unlist` only if you intentionally want an unlisted release).
 # No key is stored anywhere. The job asks nuget.org for a short-lived one with GitHub's OIDC token (NuGet/login), through the
 # trusted-publishing policy "kiln" on nuget.org (owner frostdev, repository frostdev-ops/kiln, workflow file nuget-publish.yml,
 # environment nuget; scopes: push and unlist/relist, package glob Kiln.*). The job runs in the environment `nuget`, so it waits
@@ -32,10 +32,10 @@ on:
         required: true
         default: "Kiln.*.nupkg"
       unlist:
-        description: "Unlist each package right after pushing it (keep it ticked for the placeholders, untick it for a release)"
+        description: "source=release only: unlist each package right after pushing it (source=placeholders always unlists automatically)"
         type: boolean
         required: false
-        default: true
+        default: false
 
 permissions: {}
 
@@ -103,10 +103,18 @@ jobs:
           esac
 
       - name: Check the packages (every id must start with Kiln.)
+        id: check
         env:
           PACKAGES: ${{ inputs.packages }}
+          SOURCE: ${{ inputs.source }}
+          UNLIST_INPUT: ${{ inputs.unlist }}
         run: |
           set -euo pipefail
+          if [[ $SOURCE == placeholders || $UNLIST_INPUT == true ]]; then
+            echo "unlist=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "unlist=false" >> "$GITHUB_OUTPUT"
+          fi
           python3 -I - "$RUNNER_TEMP/kiln-packages" "$RUNNER_TEMP/kiln-manifest.tsv" <<'PY'
           import fnmatch, os, re, sys, zipfile
           import xml.etree.ElementTree as ET
@@ -161,7 +169,7 @@ jobs:
       - name: Push to nuget.org
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
-          UNLIST: ${{ inputs.unlist }}
+          UNLIST: ${{ steps.check.outputs.unlist }}
         run: |
           set -euo pipefail
           # The key only lives in $NUGET_API_KEY (NuGet/login masks it in the log); nothing here prints it or turns tracing on.
@@ -177,7 +185,7 @@ jobs:
 
       - name: Summary
         env:
-          UNLIST: ${{ inputs.unlist }}
+          UNLIST: ${{ steps.check.outputs.unlist }}
         run: |
           {
             echo "### NuGet publish"
