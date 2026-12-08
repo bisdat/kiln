@@ -183,6 +183,8 @@ IMGUI_IMPL_API ImGui_ImplVulkan_RenderState* ImGui_ImplVulkan_GetRenderState();
 IMGUI_IMPL_API void             ImGui_ImplVulkan_KilnSetTextureOutputMode(VkDescriptorSet texture, uint32_t mode);
 // Kiln private: drain all in-flight async texture uploads up to timeout_ns; false if any remain pending after timeout.
 IMGUI_IMPL_API bool             ImGui_ImplVulkan_KilnDrainUploads(uint64_t timeout_ns);
+// Kiln private, overlay thread only: the queue (of InitInfo.QueueFamily) this frame submits on; later uploads go there.
+IMGUI_IMPL_API void             ImGui_ImplVulkan_KilnSetQueue(VkQueue queue);
 
 //-------------------------------------------------------------------------
 // Internal / Miscellaneous Vulkan Helpers

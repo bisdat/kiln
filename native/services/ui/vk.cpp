@@ -771,6 +771,9 @@ bool draw(VkQueue queue, const VkPresentInfoKHR* info, VkSemaphore* out_wait, ui
     if (steps) logf(KILN_LOG_INFO, "ui: first draw: resources ready, creating ImGui");
     if (!imgui_ready() && !imgui_create(s->hwnd, dpi)) return fail(KILN_LOG_ERROR, "ImGui could not start", "ImGui's Win32 backend could not start");
     if (!ensure_imgui_vulkan(d, *s, queue, family)) return fail(KILN_LOG_ERROR, "ImGui could not start", "ImGui's Vulkan backend could not start");
+    // texture uploads go to this frame's queue (ensure_pool kept its family): barriers order the frame after them only
+    // there; a texture still uploading on another queue is neither drawn nor updated until that upload finishes
+    ImGui_ImplVulkan_KilnSetQueue(queue);
     input_attach(s->hwnd);
     if (steps) logf(KILN_LOG_INFO, "ui: first draw: ImGui backends ready, building the frame");
     if (g_overlay_vk.load(std::memory_order_acquire) != 1 || g_overlay_device.load(std::memory_order_acquire) != d.device)

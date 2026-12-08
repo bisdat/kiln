@@ -311,6 +311,7 @@ struct ImGui_ImplVulkan_UploadSlot
     VkBuffer                    UploadBuffer;
     VkDeviceMemory              UploadMemory;
     ImGui_ImplVulkan_Texture*   TargetTexture;
+    VkQueue                     Queue;          // Kiln: the queue this slot's upload was submitted to
     bool                        InFlight;
     bool                        FenceSignalled;
 };
@@ -724,6 +725,29 @@ static ImGui_ImplVulkan_UploadSlot* ImGui_ImplVulkan_AcquireUploadSlot(ImGui_Imp
     return nullptr;
 }
 
+// Kiln: an upload of this texture is still in flight on another queue than the one this frame submits on. Pipeline
+// barriers order work on one queue only, so the frame neither samples the texture nor uploads to it again until that
+// upload's fence signals (the overlay may present from another queue of the same family).
+static bool ImGui_ImplVulkan_KilnUploadOnOtherQueue(ImGui_ImplVulkan_Data* bd, const ImGui_ImplVulkan_Texture* backend_tex)
+{
+    if (backend_tex == nullptr || backend_tex->InFlightUploads == 0)
+        return false;
+    for (uint32_t i = 0; i < ImGui_ImplVulkan_KilnUploadSlotCount; i++)
+    {
+        const ImGui_ImplVulkan_UploadSlot& slot = bd->TexUploadSlots[i];
+        if (slot.InFlight && slot.TargetTexture == backend_tex && slot.Queue != bd->VulkanInitInfo.Queue)
+            return true;
+    }
+    return false;
+}
+
+void ImGui_ImplVulkan_KilnSetQueue(VkQueue queue)
+{
+    ImGui_ImplVulkan_Data* bd = ImGui_ImplVulkan_GetBackendData();
+    if (bd != nullptr && queue != VK_NULL_HANDLE)
+        bd->VulkanInitInfo.Queue = queue;
+}
+
 bool ImGui_ImplVulkan_KilnDrainUploads(uint64_t timeout_ns)
 {
     ImGui_ImplVulkan_Data* bd = ImGui_ImplVulkan_GetBackendData();
@@ -916,8 +940,10 @@ void ImGui_ImplVulkan_RenderDrawData(ImDrawData* draw_data, VkCommandBuffer comm
                     continue;
 
                 // Kiln: skip draw commands referencing a texture whose WantCreate upload was deferred (ring full)
-                // so ImDrawCmd::GetTexID() does not assert and VK_NULL_HANDLE is never bound.
-                if (pcmd->TexRef._TexData != nullptr && pcmd->TexRef._TexData->TexID == ImTextureID_Invalid)
+                // so ImDrawCmd::GetTexID() does not assert and VK_NULL_HANDLE is never bound, or whose upload is
+                // still in flight on another queue (no barrier orders this frame after it).
+                if (pcmd->TexRef._TexData != nullptr && (pcmd->TexRef._TexData->TexID == ImTextureID_Invalid ||
+                    ImGui_ImplVulkan_KilnUploadOnOtherQueue(bd, (const ImGui_ImplVulkan_Texture*)pcmd->TexRef._TexData->BackendUserData)))
                     continue;
                 VkDescriptorSet image_view = (VkDescriptorSet)pcmd->GetTexID();
                 if (image_view == VK_NULL_HANDLE)
@@ -1021,6 +1047,9 @@ void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
     }
 
     if (tex->Status != ImTextureStatus_WantCreate && tex->Status != ImTextureStatus_WantUpdates)
+        return;
+    // Kiln: an update waits (UpdateRect keeps growing) while an earlier upload of this texture is unfinished on another queue.
+    if (tex->Status == ImTextureStatus_WantUpdates && ImGui_ImplVulkan_KilnUploadOnOtherQueue(bd, (const ImGui_ImplVulkan_Texture*)tex->BackendUserData))
         return;
 
     // Kiln: acquire an idle ring slot before allocating texture/staging objects; defer cleanly if ring is full.
@@ -1257,6 +1286,7 @@ void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
                 slot->UploadBuffer = upload_buffer;
                 slot->UploadMemory = upload_buffer_memory;
                 slot->TargetTexture = backend_tex;
+                slot->Queue = v->Queue;
                 slot->InFlight = true;
                 backend_tex->InFlightUploads++;
                 bd->TexUploadInFlightCount++;

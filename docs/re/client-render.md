@@ -70,11 +70,14 @@ Service: `native/services/ui` (`kiln.ui`), managed `Kiln.Ui`; usage `docs/kiln/u
    change rebuilds ImGui's pipeline (`ImGui_ImplVulkan_CreateMainPipeline`). HDR10 and floating-point scRGB select
    200-nit fragment variants for ImGui and world faces (`shaders/overlay_color.glsl`); SDR keeps the original shaders.
    The faces' pipeline cache keys on both the pass and output mode. `vkDestroyDevice` shuts the ImGui backend down.
-5. ImGui's texture uploads (font atlas and images) submit asynchronously on the present queue using a 16-slot ring (each
+5. ImGui's texture uploads (font atlas and images) submit asynchronously on the frame's present queue (`ImGui_ImplVulkan_KilnSetQueue`
+   each frame) using a 16-slot ring (each
    slot owns an isolated `VkCommandPool`, `VkCommandBuffer`, `VkFence`, and staging `VkBuffer`/`VkDeviceMemory` retired
    only once `vkGetFenceStatus` returns `VK_SUCCESS`, without calling `vkQueueWaitIdle`). When all slots are in flight
-   on a slow GPU frame, pending creates/updates/destroys stay deferred to later frames instead of blocking or disabling
-   the overlay; deferred uncreated textures skip draw binding cleanly, and device teardown/shutdown drains in-flight
+   on a slow GPU frame, pending creates/updates stay deferred to later frames instead of blocking or disabling the
+   overlay, and a destroy waits until the texture's own uploads retired; deferred uncreated textures skip draw binding
+   cleanly. When the game presents from another queue of the same family, a texture whose upload is still in flight on
+   the earlier queue is neither drawn nor updated until that fence signals. Device teardown/shutdown drains in-flight
    upload fences for up to 5 s (retaining still-pending resources without freeing in use if the GPU is wedged).
    Queue-family/device migration still disables drawing instead of waiting for device idle inside present. Uploads run
    at the first frame and when images or new glyphs are needed. The font atlas and images are RGBA32 (width × height × 4 bytes), with

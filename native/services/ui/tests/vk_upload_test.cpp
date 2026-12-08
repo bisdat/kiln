@@ -139,8 +139,11 @@ struct DriverState {
             uintptr_t image = 0;
             VkImageLayout old_layout = VK_IMAGE_LAYOUT_UNDEFINED;
             VkImageLayout new_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+            VkPipelineStageFlags src_stage = 0, dst_stage = 0;
+            VkAccessFlags src_access = 0, dst_access = 0;
         };
         std::vector<Barrier> barriers;
+        std::vector<uintptr_t> sampled;  // images whose descriptor sets the command buffer binds for drawing
     };
     std::unordered_map<uintptr_t, CbRecord> cb_records;
 
@@ -153,6 +156,7 @@ struct DriverState {
         bool signalled = false;
         bool wedged = false;
         bool is_upload = false;
+        VkQueue queue = VK_NULL_HANDLE;
     };
     std::unordered_map<uintptr_t, Flight> flights;
     std::unordered_map<uintptr_t, bool> pool_unbounded_inflight;
@@ -168,6 +172,9 @@ struct DriverState {
     FenceMode fence_mode = FenceMode::AutoSignal;
     uint32_t idle_calls = 0;
     uint32_t wait_calls = 0;
+    uint32_t last_wait_count = 0;
+    uint32_t war_barriers = 0;
+    uint32_t raw_barriers = 0;
     uint32_t present_wait_calls = 0;
     uint32_t poll_calls = 0;
     uint32_t upload_submits = 0;
@@ -516,14 +523,15 @@ VkResult VKAPI_CALL drv_reset_cb(VkCommandBuffer cb, VkCommandBufferResetFlags) 
 }
 VkResult VKAPI_CALL drv_end_cb(VkCommandBuffer) { return maybe_named_fail("end"); }
 
-void VKAPI_CALL drv_cmd_barrier(VkCommandBuffer cb, VkPipelineStageFlags, VkPipelineStageFlags, VkDependencyFlags,
+void VKAPI_CALL drv_cmd_barrier(VkCommandBuffer cb, VkPipelineStageFlags src_stage, VkPipelineStageFlags dst_stage, VkDependencyFlags,
                                 uint32_t, const VkMemoryBarrier*, uint32_t, const VkBufferMemoryBarrier*,
                                 uint32_t img_count, const VkImageMemoryBarrier* img_barriers) {
     note_driver_call();
     auto& rec = g_drv.cb_records[reinterpret_cast<uintptr_t>(cb)];
     for (uint32_t i = 0; i < img_count; ++i) {
-        rec.barriers.push_back({reinterpret_cast<uintptr_t>(img_barriers[i].image),
-                                img_barriers[i].oldLayout, img_barriers[i].newLayout});
+        rec.barriers.push_back({reinterpret_cast<uintptr_t>(img_barriers[i].image), img_barriers[i].oldLayout,
+                                img_barriers[i].newLayout, src_stage, dst_stage, img_barriers[i].srcAccessMask,
+                                img_barriers[i].dstAccessMask});
     }
 }
 void VKAPI_CALL drv_cmd_copy_buf_to_img(VkCommandBuffer cb, VkBuffer src, VkImage dst, VkImageLayout layout, uint32_t, const VkBufferImageCopy*) {
@@ -533,13 +541,15 @@ void VKAPI_CALL drv_cmd_copy_buf_to_img(VkCommandBuffer cb, VkBuffer src, VkImag
     rec.buffers.push_back(reinterpret_cast<uintptr_t>(src));
     rec.images.push_back(reinterpret_cast<uintptr_t>(dst));
 }
-void VKAPI_CALL drv_cmd_bind_desc_sets(VkCommandBuffer, VkPipelineBindPoint, VkPipelineLayout, uint32_t first,
+void VKAPI_CALL drv_cmd_bind_desc_sets(VkCommandBuffer cb, VkPipelineBindPoint, VkPipelineLayout, uint32_t first,
                                       uint32_t count, const VkDescriptorSet* sets, uint32_t, const uint32_t*) {
     note_driver_call();
     if (first == 0) {
         for (uint32_t i = 0; i < count; ++i) {
             check(sets[i] != VK_NULL_HANDLE, "never bind a VK_NULL_HANDLE texture descriptor set in vkCmdBindDescriptorSets");
             g_drv.bound_sets.push_back(sets[i]);
+            if (auto it = g_drv.set_image.find(reinterpret_cast<uintptr_t>(sets[i])); it != g_drv.set_image.end())
+                g_drv.cb_records[reinterpret_cast<uintptr_t>(cb)].sampled.push_back(it->second);
         }
     }
 }
@@ -606,6 +616,7 @@ VkResult VKAPI_CALL drv_get_fence_status(VkDevice, VkFence fence) {
 }
 VkResult VKAPI_CALL drv_wait_for_fences(VkDevice, uint32_t count, const VkFence* fences, VkBool32 wait_all, uint64_t timeout) {
     ++g_drv.wait_calls;
+    g_drv.last_wait_count = count;
     if (g_drv.in_present_call) ++g_drv.present_wait_calls;
     g_drv.max_wait_timeout = std::max(g_drv.max_wait_timeout, timeout);
     const VkResult named = maybe_named_fail("wait_fences");
@@ -650,7 +661,16 @@ VkResult VKAPI_CALL drv_device_wait_idle(VkDevice) {
     signal_all_non_wedged();
     return VK_SUCCESS;
 }
-VkResult VKAPI_CALL drv_queue_submit(VkQueue, uint32_t count, const VkSubmitInfo* infos, VkFence fence) {
+// An unsignalled upload on another queue than `queue` that writes `image`: pipeline barriers order one queue only.
+bool upload_in_flight_elsewhere(uintptr_t image, VkQueue queue) {
+    for (const auto& [fid, fl] : g_drv.flights)
+        if (!fl.signalled && fl.is_upload && fl.queue != queue &&
+            std::find(fl.images.begin(), fl.images.end(), image) != fl.images.end())
+            return true;
+    return false;
+}
+
+VkResult VKAPI_CALL drv_queue_submit(VkQueue queue, uint32_t count, const VkSubmitInfo* infos, VkFence fence) {
     const VkResult r = maybe_named_fail("submit");
     if (r != VK_SUCCESS) return r;
     for (uint32_t i = 0; i < count; ++i) {
@@ -667,6 +687,7 @@ VkResult VKAPI_CALL drv_queue_submit(VkQueue, uint32_t count, const VkSubmitInfo
         else if (si.commandBufferCount > 0) ++g_drv.upload_submits;
 
         DriverState::Flight fl;
+        fl.queue = queue;
         fl.is_upload = !is_overlay_frame && si.commandBufferCount > 0;
         if (fl.is_upload && g_drv.fence_mode == FenceMode::WedgedForever) fl.wedged = true;
         for (uint32_t c = 0; c < si.commandBufferCount; ++c) {
@@ -675,7 +696,29 @@ VkResult VKAPI_CALL drv_queue_submit(VkQueue, uint32_t count, const VkSubmitInfo
             if (pit != g_drv.pool_of_cb.end()) fl.pool = reinterpret_cast<VkCommandPool>(pit->second);
             const auto rec_it = g_drv.cb_records.find(cbid);
             if (rec_it != g_drv.cb_records.end()) {
+                for (uintptr_t img : rec_it->second.sampled)
+                    check(!upload_in_flight_elsewhere(img, queue),
+                          "an overlay frame never samples a texture whose upload is still in flight on another queue");
+                if (fl.is_upload)
+                    for (uintptr_t img : rec_it->second.images)
+                        check(!upload_in_flight_elsewhere(img, queue),
+                              "a texture upload never overlaps an unfinished upload to the same image on another queue");
                 for (const auto& b : rec_it->second.barriers) {
+                    if (b.old_layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && b.new_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+                        // write-after-read: earlier frames on this queue may still sample the texture in their fragment shaders
+                        ++g_drv.war_barriers;
+                        check((b.src_stage & VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT) != 0,
+                              "a texture update's barrier waits for earlier fragment-shader reads before the copy (WAR)");
+                        check((b.dst_stage & VK_PIPELINE_STAGE_TRANSFER_BIT) != 0 && (b.dst_access & VK_ACCESS_TRANSFER_WRITE_BIT) != 0,
+                              "a texture update's barrier makes the image ready for the transfer write");
+                    }
+                    if (b.old_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && b.new_layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+                        // read-after-write: the overlay frame submitted after this upload samples the texture
+                        ++g_drv.raw_barriers;
+                        check((b.src_stage & VK_PIPELINE_STAGE_TRANSFER_BIT) != 0 && (b.src_access & VK_ACCESS_TRANSFER_WRITE_BIT) != 0 &&
+                                  (b.dst_stage & VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT) != 0 && (b.dst_access & VK_ACCESS_SHADER_READ_BIT) != 0,
+                              "an upload's copy is made visible to later fragment-shader reads on the queue (RAW)");
+                    }
                     const auto cur = g_drv.gpu_image_layout.find(b.image);
                     if (cur != g_drv.gpu_image_layout.end()) {
                         if (b.old_layout != VK_IMAGE_LAYOUT_UNDEFINED) {
@@ -1361,6 +1404,78 @@ void test_oom_staging_cleanup_and_ring_integrity() {
     }
 }
 
+// 6. The game presents from another queue of the same family (vk.cpp mixed_queues). Pipeline barriers order work on one
+//    queue only: uploads follow the queue the overlay frame is submitted on, and a frame neither samples nor uploads again
+//    to a texture whose upload is still unfinished on another queue (the old upload wait finished it on the CPU first).
+void test_present_queue_change_orders_uploads() {
+    TestSession s;
+    s.setup(FenceMode::HoldAll);
+    s.present_frame(0);  // the font atlas's create upload stays in flight on the first queue
+    check(!g_failed && in_flight_upload_count() == 1, "font atlas upload in flight on the first present queue");
+    ImTextureData* atlas = ImGui::GetIO().Fonts->TexData;
+
+    s.queue = reinterpret_cast<VkQueue>(uintptr_t{5});
+    g_draw_extra_glyphs = true;  // new glyphs: the atlas wants an update while its create upload is unfinished elsewhere
+    ImTextureData tex;
+    tex.Create(ImTextureFormat_RGBA32, 16, 16);
+    tex.SetStatus(ImTextureStatus_WantCreate);
+    ImGui::RegisterUserTexture(&tex);
+    g_frame_textures.push_back(&tex);
+    const uint32_t frames_before = g_drv.overlay_submits;
+    s.present_frame(1);
+    check(!g_failed && g_drv.overlay_submits == frames_before + 1, "a present from another queue keeps drawing the overlay");
+    check(g_drv.present_wait_calls == 0 && g_drv.idle_calls == 0, "a present queue change never blocks on the earlier upload");
+    bool on_second = false;
+    for (const auto& [fid, fl] : g_drv.flights)
+        if (fl.is_upload && fl.queue == s.queue) on_second = true;
+    check(on_second && tex.Status == ImTextureStatus_OK, "new uploads go to the queue the overlay frame is submitted on");
+    check(atlas->Status == ImTextureStatus_WantUpdates,
+          "an update waits while the texture's earlier upload is unfinished on another queue");
+
+    // the first queue's upload finishes: the atlas update goes to the present queue and the text draws again
+    signal_all_non_wedged();
+    const uint32_t draws_before = g_drv.draw_calls;
+    s.present_frame(2);
+    check(!g_failed && atlas->Status == ImTextureStatus_OK, "the deferred update runs once the other queue's upload finished");
+    s.present_frame(0);
+    check(g_drv.draw_calls > draws_before + 1, "the overlay samples the atlas again once no upload is unfinished elsewhere");
+    check(g_drv.war_barriers > 0 && g_drv.raw_barriers > 0, "update and upload barriers were checked against the fragment stage");
+
+    g_frame_textures.clear();
+    signal_all_non_wedged();
+    s.teardown();
+    tex.DestroyPixels();
+}
+
+// 7. A wedged GPU with several uploads in flight: teardown waits once for all their fences together, 5 s in all (not
+//    5 s per slot), and keeps every unfinished upload's resources.
+void test_wedged_drain_is_one_aggregate_wait() {
+    TestSession s;
+    s.setup(FenceMode::HoldAll);
+    s.present_frame(0);
+    signal_all_non_wedged();
+    s.present_frame(1);  // the atlas upload retired
+
+    g_drv.fence_mode = FenceMode::WedgedForever;
+    std::vector<ImTextureData> textures(5);
+    for (auto& t : textures) {
+        t.Create(ImTextureFormat_RGBA32, 8, 8);
+        t.SetStatus(ImTextureStatus_WantCreate);
+        ImGui::RegisterUserTexture(&t);
+    }
+    s.present_frame(2);
+    check(!g_failed && in_flight_upload_count() == textures.size(), "five wedged uploads in flight in five ring slots");
+    const uint32_t waits_before = g_drv.wait_calls;
+    s.teardown(false);
+    check(g_drv.wait_calls == waits_before + 1 && g_drv.last_wait_count == textures.size() &&
+              g_drv.max_wait_timeout == 5000000000ull,
+          "teardown drains every in-flight upload with one 5-second wait for all fences");
+    check(drain_timeout_warnings == 1, "the timed-out drain is logged once");
+    check(g_drv.live_buffers.size() >= textures.size() && g_drv.live_images.size() >= textures.size(),
+          "the timed-out drain keeps every unfinished upload's staging buffer and image");
+    for (auto& t : textures) t.DestroyPixels();
+}
+
 } // namespace bridge
 
 int main() {
@@ -1369,6 +1484,8 @@ int main() {
     bridge::test_in_flight_update_and_destroy_serialization();
     bridge::test_shutdown_drain_and_wedged_timeout();
     bridge::test_oom_staging_cleanup_and_ring_integrity();
+    bridge::test_present_queue_change_orders_uploads();
+    bridge::test_wedged_drain_is_one_aggregate_wait();
     std::printf("vk_upload: %d checks, %d failures\n", g_checks, g_errors);
     return g_errors ? 1 : 0;
 }
