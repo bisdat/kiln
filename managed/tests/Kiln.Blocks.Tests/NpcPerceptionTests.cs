@@ -9,12 +9,17 @@ namespace Kiln.BlockTests;
 
 public sealed class NpcPerceptionTests
 {
-    private sealed class QueryBackend(nint table) : IKilnBackend
+    private sealed class QueryBackend(nint table, nint world = 0) : IKilnBackend
     {
         public string Version => "test";
         public bool IsTickThread => true;
         public bool HasFeature(string name) => true;
-        public nint Service(string name, uint minVersion) => name == "kiln.queries" ? table : 0;
+        public nint Service(string name, uint minVersion) => name switch
+        {
+            "kiln.queries" => table,
+            "kiln.world" => world,
+            _ => 0,
+        };
         public void Log(ulong owner, LogLevel level, string text) { }
     }
 
@@ -24,23 +29,39 @@ public sealed class NpcPerceptionTests
         var previous = Backend.Current;
         var table = (QueriesNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(QueriesNative.Table));
         table->Header = new ServiceHeader { Size = (uint)sizeof(QueriesNative.Table), Version = QueriesNative.Version };
+        // LOS also needs kiln.world. Use its real table layout (internal to Kiln.World); this phase only probes it.
+        var native = typeof(World).Assembly.GetType("Kiln.WorldNative")!;
+        var worldSize = Marshal.SizeOf(native.GetNestedType("Table")!);
+        var world = NativeMemory.AllocZeroed((nuint)worldSize);
+        *(ServiceHeader*)world = new ServiceHeader { Size = (uint)worldSize, Version = 1 };
+        void ResetWorld() => native.GetMethod("Reset", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null);
         string? Off() => (string?)typeof(NpcRuntime).GetMethod("SightOff", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null);
         try
         {
-            Backend.Current = new QueryBackend((nint)table);
+            Backend.Current = new QueryBackend((nint)table, (nint)world);
             Capabilities.Reset();
             QueriesNative.Forget();
+            ResetWorld();
+            Assert.True(World.Available);
             QueriesCaps.Require(QueriesCaps.LineOfSight);
             ServiceCaps.Static(QueriesCaps.LineOfSight, false, CapabilityReason.ServiceMissing, "reported before dependencies were ready");
+            Assert.False(Capabilities.Is(QueriesCaps.LineOfSight));
             var p = Voxels();
             Assert.Equal([A], p.Look(Self, At, [Three[0]], Off, (_, _, _) => Open));
             Assert.Equal(0ul, p.Stats.CapabilityUnavailableUpdates);
+            Assert.True(Capabilities.Is(QueriesCaps.LineOfSight));
             Capabilities.Report("queries.voxel_ray", CapabilityState.Unavailable, CapabilityReason.Faulted, "ray faulted");
             Assert.Empty(p.Look(Self, At, [Three[0]], Off, (_, _, _) => Open));
             Assert.Equal(1ul, p.Stats.CapabilityUnavailableUpdates);
             Assert.Contains("ray faulted", p.Stats.LastRefusal);
-            // The real Look must handle an unavailable capability before asking the world for candidates. This backend
-            // has no world table; the automatic path still clears its old target and counts exactly one update.
+            // The real Look must handle an unavailable capability before asking the world for candidates. Remove the
+            // world table and reset the ray fault, so a missing world alone must clear the old target and count one update.
+            Backend.Current = new QueryBackend((nint)table);
+            Capabilities.Reset();
+            QueriesNative.Forget();
+            ResetWorld();
+            Assert.False(World.Available);
+            Assert.True(Capabilities.Is(QueriesCaps.VoxelRay));
             var ctl = new NpcControl(Self, new NpcCreature
             {
                 Mod = "perception-test", Name = "guard", Variant = "perception-test:guard", Template = "test", Owner = default,
@@ -51,12 +72,15 @@ public sealed class NpcPerceptionTests
             Assert.Empty(ctl.Seen);
             Assert.True(ctl.Target.IsNone);
             Assert.Equal((1ul, 1ul), (ctl.PerceptionStats.Updates, ctl.PerceptionStats.CapabilityUnavailableUpdates));
+            Assert.Contains("kiln.world", ctl.PerceptionStats.LastRefusal);
         }
         finally
         {
             QueriesNative.Forget();
+            ResetWorld();
             Backend.Current = previous;
             Capabilities.Reset();
+            NativeMemory.Free(world);
             NativeMemory.Free(table);
         }
     }
