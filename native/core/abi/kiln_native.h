@@ -41,7 +41,8 @@ enum {
 enum {
     KILN_NATIVE_INIT_OK = 0,
     KILN_NATIVE_INIT_FAILED = 1,      /* the mod could not start; it stays loaded, its status is "failed" */
-    KILN_NATIVE_INIT_UNSUPPORTED = 2, /* this game build / side is not supported; status "unsupported", not an error */
+    KILN_NATIVE_INIT_UNSUPPORTED = 2, /* this game build / side is not supported; status "unsupported", not an error.
+                                         Log a brief explanation with ctx->api->log(ctx->owner, KILN_LOG_WARN, ...) before returning 2. */
 };
 
 /* Passed to init. Filled by the core; the struct and every string in it stay valid for the life of the process. */
