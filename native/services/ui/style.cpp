@@ -1533,7 +1533,7 @@ void style_frame_begin() {
     // style and scale only where it is pushed (Kiln.Ui does for its own windows and those of mods made for mod API 0.2.35+).
     ImGui::GetStyle() = g_player_classic.st;
     ImGui::GetStyle().FontSizeBase = 0.0f;  // ... at the default font's size; a look with its own size pushes it (push_look)
-    // images: textures for new ones (at most img::kUploadsPerFrame a frame: the backend submits and waits for each), a
+    // images: textures for new ones (at most img::kUploadsPerFrame a frame: the backend submits each without waiting), a
     // texture the backend uploaded without a descriptor set marked failed (never drawn), freed ones dropped
     std::lock_guard lk(g_img_mu);
     img::upload_some(g_images.begin(), g_images.end(), [](const auto& p) { return !p.second->registered && !p.second->dead; }, [](auto& p) {

@@ -70,7 +70,7 @@ and `UiNative.TableImageState`.
 texture with one descriptor set from the overlay's ImGui Vulkan pool, which holds 1024 sets (it held 64 before
 0.2.0-dev.29.15). Kiln lets 960 images exist at once (freed ones count until their texture is destroyed); past that both loads
 answer 0 (kiln.log says so once). ImGui keeps the other 64 for its fonts. At most 8 new textures are uploaded a frame (the
-backend submits and waits for each); the rest wait for the next frames. A set the pool cannot give leaves the texture without
+backend submits each without waiting for it); the rest wait for the next frames. A set the pool cannot give leaves the texture without
 one: kiln.log says so once, the image's state is FAILED, and `image`, `image_button` and kiln.render's image draws draw
 nothing for it (keeping its place; a button stays clickable), as they do for an image still WAITING. Vulkan errors of the
 overlay's backend are logged once per error code. Kiln.Ui's item icon cache keeps at most 256 images.

@@ -122,11 +122,13 @@ void* GetProcAddress(HMODULE, const char*) { return nullptr; }
 uint64_t GetTickCount64() { return 1; }
 uint32_t GetDpiForWindow(HWND) { return 96; }
 uint64_t now_ms() { return 1; }
-uint32_t swap_logs = 0, recovery_warnings = 0, destroy_warnings = 0;
+uint32_t swap_logs = 0, recovery_warnings = 0, destroy_warnings = 0, suboptimal_logs = 0, pause_logs = 0, guard_drawn_calls = 0;
 void logf(int, const char* fmt, ...) {
     if (std::strstr(fmt, "couldn't restore the game's present")) ++recovery_warnings;
     if (std::strstr(fmt, "final wait for swapchain")) ++destroy_warnings;
     if (std::strstr(fmt, "ui: recreating swapchain") || std::strstr(fmt, "ui: swapchain %ux%u")) ++swap_logs;
+    if (std::strstr(fmt, "overlay continues drawing")) ++suboptimal_logs;
+    if (std::strstr(fmt, "overlay skips it until recreation")) ++pause_logs;
 }
 const char* vk_name(VkResult) { return "fake result"; }
 struct Real {
@@ -135,6 +137,7 @@ struct Real {
     REAL(create_device, vkCreateDevice) REAL(destroy_device, vkDestroyDevice) REAL(get_queue, vkGetDeviceQueue)
     REAL(get_queue2, vkGetDeviceQueue2) REAL(create_swapchain, vkCreateSwapchainKHR) REAL(destroy_swapchain, vkDestroySwapchainKHR)
     REAL(present, vkQueuePresentKHR) REAL(create_surface, vkCreateWin32SurfaceKHR)
+    REAL(create_shader_module, vkCreateShaderModule) REAL(create_compute_pipelines, vkCreateComputePipelines)
 #undef REAL
 } R;
 #include "vsync_types_under_test.inc"
@@ -160,10 +163,11 @@ uint64_t g_frame_serial = 0;
 bool g_frame_covered = false, g_logged_draw = false;
 uint32_t g_fault_code = 0;
 void* g_fault_addr = nullptr;
-uint32_t wait_calls = 0, idle_calls = 0, present_calls = 0, overlay_submits = 0, timeout_call = 1;
+uint32_t wait_calls = 0, upload_wait_calls = 0, idle_calls = 0, present_calls = 0, overlay_submits = 0, fence_status_polls = 0, timeout_call = 1;
 uint64_t max_timeout = 0;
-bool timeout_wait = false, result_only = false, window_visible = true, defer_present_waits = false;
-VkResult next_present = VK_SUCCESS, create_result = VK_SUCCESS;
+bool timeout_wait = false, hold_async_upload_fence = false, result_only = false, window_visible = true, defer_present_waits = false;
+bool custom_results = false, leave_presults_untouched = false;
+VkResult next_present = VK_SUCCESS, next_present_first = VK_SUCCESS, next_present_second = VK_SUCCESS, create_result = VK_SUCCESS;
 std::map<VkSemaphore, bool> signalled;
 size_t live_signals = 0;
 std::vector<VkSemaphore> last_present_waits;
@@ -172,6 +176,10 @@ VkSwapchainKHR next_swap = VK_NULL_HANDLE, stalled_swap = VK_NULL_HANDLE;
 VkFence stalled_fence = VK_NULL_HANDLE, lost_submit_fence = VK_NULL_HANDLE;
 VkSemaphore promised_signal = VK_NULL_HANDLE; // submitted signal; the GPU hasn't executed it yet
 std::map<VkFence, bool> submitted_fences;
+std::map<VkFence, bool> upload_fences;
+bool any_upload_fence() {
+    return std::any_of(upload_fences.begin(), upload_fences.end(), [](const auto& kv) { return kv.second; });
+}
 std::map<VkSemaphore, bool> restore_pending; // queued signal, not necessarily executed when the hook returns
 bool in_destroy = false, pre_only = false, reject_recovery = false;
 VkResult draw_error = VK_SUCCESS;
@@ -189,7 +197,7 @@ bool overlay_budget(uint64_t, uint32_t) { return true; }
 void overlay_state(uint32_t state, VkDevice d, const char*) { g_overlay_vk = state; g_overlay_device = d; }
 void overlay_guard_stage(overlay_guard::Stage) {}
 void overlay_guard_first_draw() {}
-void overlay_guard_drawn() {}
+void overlay_guard_drawn() { ++guard_drawn_calls; }
 void overlay_guard_tools(bool*, bool*) {}
 void input_attach(HWND) {}
 void input_capture_changed() {}
@@ -198,6 +206,8 @@ void wheel_cancel_undrawable() {}
 void announce_failure() {}
 void tell_overlay() {}
 void graphics_after_present() {}
+void fog_shader_after_present() {}
+bool fog_shader_on() { return false; }
 void set_error(const char*) {}
 bool imgui_ready() { return ImGui::GetCurrentContext(); }
 bool imgui_create(HWND, float) { return true; }
@@ -255,13 +265,21 @@ void VKAPI_CALL hk_get_queue(VkDevice, uint32_t, uint32_t, VkQueue*) {}
 void VKAPI_CALL hk_get_queue2(VkDevice, const VkDeviceQueueInfo2*, VkQueue*) {}
 VkResult VKAPI_CALL hk_create_surface(VkInstance, const VkWin32SurfaceCreateInfoKHR*, const VkAllocationCallbacks*, VkSurfaceKHR*) { return VK_SUCCESS; }
 VkResult VKAPI_CALL hk_create_instance(const VkInstanceCreateInfo*, const VkAllocationCallbacks*, VkInstance*) { return VK_SUCCESS; }
+VkResult VKAPI_CALL hk_create_shader_module(VkDevice, const VkShaderModuleCreateInfo*, const VkAllocationCallbacks*, VkShaderModule*) { return VK_SUCCESS; }
+VkResult VKAPI_CALL hk_create_compute_pipelines(VkDevice, VkPipelineCache, uint32_t, const VkComputePipelineCreateInfo*, const VkAllocationCallbacks*, VkPipeline*) { return VK_SUCCESS; }
 #include "vsync_dispatch_under_test.inc"
 
 VkResult VKAPI_CALL wait(VkDevice, uint32_t count, const VkFence* fences, VkBool32, uint64_t timeout) {
     ++wait_calls;
     max_timeout = std::max(max_timeout, timeout);
     check(timeout <= (in_destroy ? 10000000000ull : 100000000ull), "every wait has the deadline for its path");
-    for (uint32_t i = 0; i < count; ++i) check(submitted_fences[fences[i]], "never wait on an unsubmitted or already completed fence");
+    for (uint32_t i = 0; i < count; ++i) {
+        check(submitted_fences[fences[i]], "never wait on an unsubmitted or already completed fence");
+        if (upload_fences[fences[i]]) {
+            ++upload_wait_calls;
+            check(in_destroy, "async upload never calls vkWaitForFences during present");
+        }
+    }
     if (lost_submit_fence && std::find(fences, fences + count, lost_submit_fence) != fences + count) {
         lost_submit_fence = VK_NULL_HANDLE; return VK_ERROR_DEVICE_LOST;
     }
@@ -270,10 +288,25 @@ VkResult VKAPI_CALL wait(VkDevice, uint32_t count, const VkFence* fences, VkBool
         stalled_fence = VK_NULL_HANDLE; // completes on the longer destroy wait (also lets the base's infinite wait terminate)
     }
     if (timeout_wait && wait_calls == timeout_call) return VK_TIMEOUT;
-    for (uint32_t i = 0; i < count; ++i) submitted_fences[fences[i]] = false;
-    upload_in_flight = false; return VK_SUCCESS; // eventual completion lets broken base finish instead of hanging the test
+    for (uint32_t i = 0; i < count; ++i) {
+        submitted_fences[fences[i]] = false;
+        upload_fences[fences[i]] = false;
+    }
+    return VK_SUCCESS; // eventual completion lets broken base finish instead of hanging the test
 }
-VkResult VKAPI_CALL idle_driver(VkQueue) { ++idle_calls; upload_in_flight = false; return VK_SUCCESS; }
+VkResult VKAPI_CALL fence_status_driver(VkDevice, VkFence fence) {
+    ++fence_status_polls;
+    if (!upload_fences[fence]) return VK_SUCCESS;
+    if (hold_async_upload_fence) return VK_NOT_READY;
+    upload_fences[fence] = false;
+    submitted_fences[fence] = false;
+    return VK_SUCCESS;
+}
+VkResult VKAPI_CALL idle_driver(VkQueue) {
+    ++idle_calls;
+    upload_fences.clear();
+    return VK_SUCCESS;
+}
 VkResult VKAPI_CALL submit_driver(VkQueue q, uint32_t count, const VkSubmitInfo* infos, VkFence fence) {
     for (uint32_t j = 0; j < count; ++j) {
         const auto& i = infos[j];
@@ -283,12 +316,15 @@ VkResult VKAPI_CALL submit_driver(VkQueue q, uint32_t count, const VkSubmitInfo*
             check(q == info().Queue && i.waitSemaphoreCount == 1 && i.pWaitDstStageMask && !fence, "recovery is one unfenced empty submit on the presenting queue");
             if (reject_recovery) return VK_ERROR_OUT_OF_HOST_MEMORY;
         }
-        if (draw_error != VK_SUCCESS && i.commandBufferCount && fence) {
+        if (draw_error != VK_SUCCESS && i.commandBufferCount && fence && i.signalSemaphoreCount) {
             if (draw_error == VK_ERROR_DEVICE_LOST) { submitted_fences[fence] = true; lost_submit_fence = fence; }
             return draw_error;
         }
         if (fence) submitted_fences[fence] = true;
-        if (i.commandBufferCount && !fence) upload_in_flight = true;
+        if (i.commandBufferCount && !i.signalSemaphoreCount) {
+            check(fence != VK_NULL_HANDLE, "async texture upload always submits with a slot fence");
+            upload_fences[fence] = true;
+        }
         for (uint32_t n = 0; n < i.waitSemaphoreCount; ++n) {
             check(signalled[i.pWaitSemaphores[n]] || i.pWaitSemaphores[n] == promised_signal, "a wait references a submitted signal");
             if (i.pWaitSemaphores[n] == promised_signal) promised_signal = VK_NULL_HANDLE;
@@ -312,11 +348,13 @@ VkResult VKAPI_CALL present_driver(VkQueue, const VkPresentInfoKHR* p) {
         restore_pending[sem] = false;
         // OUT_OF_DATE still enqueues this wait. Defer its execution until orderly device teardown in these cases;
         // an overlay submit fence (earlier than present) can already be signalled in the meantime.
-        if (next_present == VK_SUCCESS && (!defer_present_waits || sem == reinterpret_cast<VkSemaphore>(uintptr_t{7}))) signalled[sem] = false;
+        if (next_present >= 0 &&
+            (!defer_present_waits || sem == reinterpret_cast<VkSemaphore>(uintptr_t{7})))
+            signalled[sem] = false;
     }
-    if (p->pResults) {
-        p->pResults[0] = next_present;
-        if (p->swapchainCount == 2) p->pResults[1] = VK_SUCCESS;
+    if (p->pResults && !leave_presults_untouched) {
+        p->pResults[0] = custom_results ? next_present_first : next_present;
+        if (p->swapchainCount == 2) p->pResults[1] = next_present_second;
     }
     return next_present; // aggregate agrees with the worst per-swapchain result
 }
@@ -347,7 +385,7 @@ void VKAPI_CALL destroy_swap(VkDevice, VkSwapchainKHR sc, const VkAllocationCall
 }
 PFN_vkVoidFunction VKAPI_CALL gdpa(VkDevice, const char* name) {
 #define RETURN(n, f) if (std::strcmp(name, #n) == 0) return reinterpret_cast<PFN_vkVoidFunction>(f);
-    RETURN(vkQueueWaitIdle, idle_driver) RETURN(vkQueueSubmit, submit_driver) RETURN(vkWaitForFences, wait)
+    RETURN(vkQueueWaitIdle, idle_driver) RETURN(vkQueueSubmit, submit_driver) RETURN(vkWaitForFences, wait) RETURN(vkGetFenceStatus, fence_status_driver)
     RETURN(vkCreateSwapchainKHR, create_swap) RETURN(vkDestroySwapchainKHR, destroy_swap) RETURN(vkQueuePresentKHR, present_driver)
 #define BACKEND(n) RETURN(n, driver.pfn_##n)
     IMGUI_VULKAN_FUNC_MAP(BACKEND)
@@ -363,9 +401,15 @@ void game_destroy(Device& d, VkSwapchainKHR sc) {
     in_destroy = true; hk_destroy_swapchain(d.device, sc, nullptr); in_destroy = false;
 }
 void initialize(Device& d) {
-    submitted_fences.clear(); restore_pending.clear(); recoveries = 0; promised_signal = VK_NULL_HANDLE;
+    submitted_fences.clear(); upload_fences.clear(); fence_in_flight.clear(); restore_pending.clear(); recoveries = 0; promised_signal = VK_NULL_HANDLE;
+    hold_async_upload_fence = false; upload_in_flight = false; fence_status_polls = 0;
     ImGui::CreateContext(); functions(); driver = ImGuiImplVulkanFuncs; reset(0);
     driver.pfn_vkGetBufferMemoryRequirements = +[](VkDevice, VkBuffer, VkMemoryRequirements* r) { *r = {4 * 1024 * 1024, 64, 3}; };
+    driver.pfn_vkDestroyFence = +[](VkDevice dev, VkFence f, const VkAllocationCallbacks* a) {
+        check(!f || !upload_fences[f], "never destroy an in-flight upload fence");
+        upload_fences.erase(f);
+        destroy<VkFence>(dev, f, a);
+    };
     driver.pfn_vkAllocateDescriptorSets = +[](VkDevice, const VkDescriptorSetAllocateInfo*, VkDescriptorSet* out) {
         *out = reinterpret_cast<VkDescriptorSet>(++next_handle); return VK_SUCCESS; // pool-owned, distinct atlas/image IDs
     };
@@ -398,7 +442,7 @@ void initialize(Device& d) {
     d.fn.vkDestroyFramebuffer = destroy<VkFramebuffer>; d.fn.vkDestroyCommandPool = destroy<VkCommandPool>;
     d.fn.vkDestroyFence = destroy<VkFence>; d.fn.vkDestroySemaphore = destroy_semaphore;
     d.fn.vkGetSwapchainImagesKHR = images; d.fn.vkAllocateCommandBuffers = command_buffers; d.fn.vkFreeCommandBuffers = free_buffers;
-    d.fn.vkQueueSubmit = submit_driver; d.fn.vkWaitForFences = wait;
+    d.fn.vkQueueSubmit = submit_driver; d.fn.vkWaitForFences = wait; d.fn.vkGetFenceStatus = fence_status_driver;
     g_devices[d.device] = &d;
     R.gdpa = gdpa; R.gipa = gipa; R.create_swapchain = create_swap; R.destroy_swapchain = destroy_swap; R.present = present_driver;
     auto device_resolver = reinterpret_cast<PFN_vkGetDeviceProcAddr>(hk_gipa(d.instance, "vkGetDeviceProcAddr"));
@@ -408,8 +452,11 @@ void initialize(Device& d) {
     check(ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_0, imgui_loader), "production ImGui loader loads fake device functions");
     cached_image.Create(ImTextureFormat_RGBA32, 16, 16); cached_image.SetStatus(ImTextureStatus_WantCreate);
     ImGui::RegisterUserTexture(&cached_image);
-    cached_id = ImTextureID_Invalid; window_frames = present_calls = overlay_submits = idle_calls = wait_calls = 0;
-    timeout_call = 1; max_timeout = 0; window_visible = true; result_only = false; defer_present_waits = false; create_result = VK_SUCCESS;
+    cached_id = ImTextureID_Invalid; window_frames = present_calls = overlay_submits = idle_calls = wait_calls = upload_wait_calls = 0;
+    timeout_call = 1; max_timeout = 0; window_visible = true; result_only = false; defer_present_waits = false;
+    pre_only = false; custom_results = false; leave_presults_untouched = false;
+    next_present_first = VK_SUCCESS; next_present_second = VK_SUCCESS; create_result = VK_SUCCESS;
+    suboptimal_logs = 0; pause_logs = 0; guard_drawn_calls = 0;
     mesh::initialize();
 }
 VkSwapchainKHR recreate(Device& d, VkSwapchainKHR old, bool hooked = true, bool shared = false) {
@@ -450,14 +497,18 @@ template<class D> void free_retained_semaphores(D& d) {
     if constexpr (requires { d.upload_wait; }) if (d.upload_wait) destroy(d.device, d.upload_wait, nullptr);
 }
 void cleanup(Device& d) {
-    timeout_wait = false; upload_in_flight = false; signalled.clear();
+    timeout_wait = false; hold_async_upload_fence = false;
+    in_destroy = true;
+    ImGui_ImplVulkan_DestroyTexture(&cached_image); ImGui::UnregisterUserTexture(&cached_image); cached_image.DestroyPixels();
+    if (d.imgui_vk) ImGui_ImplVulkan_Shutdown();
+    in_destroy = false;
+    check(!any_upload_fence(), "teardown drains all in-flight upload fences before freeing slots");
+    upload_fences.clear(); fence_in_flight.clear(); upload_in_flight = false; signalled.clear();
     for (auto& [key, swap] : g_swaps) destroy_swap_resources(d, swap, true);
     for (auto& swap : g_retired_swaps) destroy_swap_resources(d, swap, true);
     free_retained_semaphores(d);
     g_swaps.clear(); g_retired_swaps.clear(); g_devices.clear();
     mesh::cleanup();
-    ImGui_ImplVulkan_DestroyTexture(&cached_image); ImGui::UnregisterUserTexture(&cached_image); cached_image.DestroyPixels();
-    if (d.imgui_vk) ImGui_ImplVulkan_Shutdown();
     if (d.imgui_pass) destroy(d.device, d.imgui_pass, nullptr);
     if (d.pool) destroy(d.device, d.pool, nullptr);
     ImGui::DestroyContext(); g_dev = nullptr; failed = false;
@@ -465,14 +516,20 @@ void cleanup(Device& d) {
 }
 void additional_scenarios() {
     {
-        Device d; initialize(d); next_present = VK_SUCCESS; timeout_wait = true; timeout_call = 1;
-        auto swap = recreate(d, VK_NULL_HANDLE); present(swap);
-        check(idle_calls == 0, "font/image upload never invokes an unbounded queue-idle wait");
-        check(g_failed && upload_in_flight, "upload timeout reaches failure boundary with staging resources still owned");
-        check(max_timeout <= 100000000ull && wait_calls == 1, "upload gives up on its first 100 ms wait");
-        check(last_present_waits == std::vector<VkSemaphore>{reinterpret_cast<VkSemaphore>(uintptr_t{7})}, "timed-out upload fails open before consuming the game's present semaphore");
-        const auto retained = live.size(); present(swap);
-        check(live.size() == retained && present_calls == 2, "later presents neither poll nor overwrite the timed-out upload");
+        Device d; initialize(d); next_present = VK_SUCCESS; hold_async_upload_fence = true;
+        auto swap = recreate(d, VK_NULL_HANDLE);
+        present(swap);
+        check(!g_failed && any_upload_fence(), "async upload keeps running without disabling the overlay while fence is unsignalled");
+        check(idle_calls == 0 && upload_wait_calls == 0, "async upload never calls vkQueueWaitIdle or vkWaitForFences during present");
+        present(swap); present(swap);
+        const auto in_flight_live = live.size();
+        check(!g_failed && any_upload_fence() && fence_status_polls > 0 && present_calls == 3 && overlay_submits == 3,
+              "backgrounded slow upload fence across frames keeps overlay alive and polls fence status");
+        hold_async_upload_fence = false;
+        present(swap);
+        check(!g_failed && !any_upload_fence() && live.size() < in_flight_live && present_calls == 4 && overlay_submits == 4,
+              "slow upload retires staging resources cleanly once its fence signals");
+        check(idle_calls == 0 && upload_wait_calls == 0, "full slow-then-signalled upload lifecycle never blocks on idle or upload wait");
         cleanup(d);
     }
     {
@@ -493,14 +550,105 @@ void additional_scenarios() {
         cleanup(d);
     }
     {
-        Device d; initialize(d); next_present = VK_ERROR_OUT_OF_DATE_KHR; timeout_wait = false;
+        Device d; initialize(d); next_present = VK_ERROR_OUT_OF_DATE_KHR; next_present_second = VK_SUBOPTIMAL_KHR; timeout_wait = false;
         VkSwapchainKHR swaps[] = {recreate(d, VK_NULL_HANDLE), recreate(d, VK_NULL_HANDLE)};
         const uint32_t indices[] = {0, 0}; VkResult results[2]{};
         VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         p.swapchainCount = 2; p.pSwapchains = swaps; p.pImageIndices = indices; p.pResults = results;
         hk_present(info().Queue, &p);
         check(!g_swaps.at(swaps[0]).drawable && g_swaps.at(swaps[1]).drawable,
-              "one OUT_OF_DATE surface does not disable a successful sibling in the same present");
+              "one OUT_OF_DATE surface does not disable a SUBOPTIMAL sibling in the same present");
+        cleanup(d);
+    }
+    {
+        Device d; initialize(d); next_present = VK_SUBOPTIMAL_KHR; next_present_second = VK_SUCCESS; timeout_wait = false;
+        VkSwapchainKHR swaps[] = {recreate(d, VK_NULL_HANDLE), recreate(d, VK_NULL_HANDLE)};
+        const uint32_t indices[] = {0, 0}; VkResult results[2]{};
+        VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        p.swapchainCount = 2; p.pSwapchains = swaps; p.pImageIndices = indices; p.pResults = results;
+        hk_present(info().Queue, &p);
+        check(g_swaps.at(swaps[0]).drawable && g_swaps.at(swaps[1]).drawable && suboptimal_logs == 1,
+              "aggregate VK_SUBOPTIMAL_KHR keeps both SUBOPTIMAL and SUCCESS siblings drawable");
+        cleanup(d);
+    }
+    {
+        Device d; initialize(d); custom_results = true;
+        next_present = VK_SUBOPTIMAL_KHR; next_present_first = VK_SUCCESS; next_present_second = VK_SUBOPTIMAL_KHR;
+        VkSwapchainKHR swaps[] = {recreate(d, VK_NULL_HANDLE), recreate(d, VK_NULL_HANDLE)};
+        const uint32_t indices[] = {0, 0}; VkResult results[2]{};
+        VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        p.swapchainCount = 2; p.pSwapchains = swaps; p.pImageIndices = indices; p.pResults = results;
+        hk_present(info().Queue, &p);
+        check(g_swaps.at(swaps[0]).drawable && g_swaps.at(swaps[1]).drawable && suboptimal_logs == 1 && guard_drawn_calls == 1,
+              "mixed {VK_SUCCESS, VK_SUBOPTIMAL_KHR} logs suboptimal only for the second swapchain");
+        next_present_first = VK_SUBOPTIMAL_KHR; next_present_second = VK_SUCCESS;
+        hk_present(info().Queue, &p);
+        check(g_swaps.at(swaps[0]).drawable && g_swaps.at(swaps[1]).drawable && suboptimal_logs == 2 && guard_drawn_calls == 2,
+              "first swapchain still logs suboptimal once when it later becomes suboptimal");
+        cleanup(d);
+    }
+    {
+        Device d; initialize(d); custom_results = true;
+        next_present = VK_ERROR_OUT_OF_DATE_KHR; next_present_first = VK_ERROR_OUT_OF_DATE_KHR; next_present_second = VK_SUCCESS;
+        VkSwapchainKHR swaps[] = {recreate(d, VK_NULL_HANDLE), recreate(d, VK_NULL_HANDLE)};
+        const uint32_t indices[] = {0, 0}; VkResult results[2]{};
+        VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        p.swapchainCount = 2; p.pSwapchains = swaps; p.pImageIndices = indices; p.pResults = results;
+        hk_present(info().Queue, &p);
+        check(!g_swaps.at(swaps[0]).drawable && g_swaps.at(swaps[1]).drawable && !recoveries && !guard_drawn_calls,
+              "mixed {OUT_OF_DATE, VK_SUCCESS} pauses only the failing swapchain and does not restore waits");
+        cleanup(d);
+    }
+    {
+        Device d; initialize(d); custom_results = true;
+        next_present = VK_ERROR_OUT_OF_DATE_KHR; next_present_first = VK_SUBOPTIMAL_KHR; next_present_second = VK_ERROR_OUT_OF_DATE_KHR;
+        VkSwapchainKHR swaps[] = {recreate(d, VK_NULL_HANDLE), recreate(d, VK_NULL_HANDLE)};
+        const uint32_t indices[] = {0, 0}; VkResult results[2]{};
+        VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        p.swapchainCount = 2; p.pSwapchains = swaps; p.pImageIndices = indices; p.pResults = results;
+        hk_present(info().Queue, &p);
+        check(g_swaps.at(swaps[0]).drawable && !g_swaps.at(swaps[1]).drawable && suboptimal_logs == 1 && !recoveries && !guard_drawn_calls,
+              "mixed {SUBOPTIMAL, OUT_OF_DATE} keeps the suboptimal drawn swapchain active and pauses only the failing sibling");
+        cleanup(d);
+    }
+    for (VkResult dev_err : {VK_ERROR_OUT_OF_HOST_MEMORY, VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_ERROR_DEVICE_LOST, VK_ERROR_UNKNOWN}) {
+        Device d; initialize(d); next_present = dev_err; leave_presults_untouched = true;
+        VkSwapchainKHR swaps[] = {recreate(d, VK_NULL_HANDLE), recreate(d, VK_NULL_HANDLE)};
+        const uint32_t indices[] = {0, 0};
+        VkResult stale_results[2] = {VK_SUCCESS, VK_SUCCESS};
+        VkSemaphore game = reinterpret_cast<VkSemaphore>(uintptr_t{7}); signalled[game] = true;
+        VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        p.swapchainCount = 2; p.pSwapchains = swaps; p.pImageIndices = indices;
+        p.waitSemaphoreCount = 1; p.pWaitSemaphores = &game; p.pResults = stale_results;
+        hk_present(info().Queue, &p);
+        const bool expect_oom = (dev_err == VK_ERROR_OUT_OF_HOST_MEMORY || dev_err == VK_ERROR_OUT_OF_DEVICE_MEMORY);
+        check(!g_swaps.at(swaps[0]).drawable && !g_swaps.at(swaps[1]).drawable,
+              "device-wide or unlisted present errors ignore uninitialized pResults and pause all swapchains");
+        check(recoveries == (expect_oom ? 1u : 0u) && !guard_drawn_calls,
+              "only OOM restores present waits when pResults is ignored");
+        cleanup(d);
+    }
+    for (bool per_swapchain : {false, true}) {
+        Device d; initialize(d); next_present = static_cast<VkResult>(1000999000); result_only = per_swapchain;
+        auto sc = recreate(d, VK_NULL_HANDLE);
+        present(sc, 0); present(sc, 1);
+        check(g_swaps.at(sc).drawable && overlay_submits == 2 && guard_drawn_calls == 2 && suboptimal_logs == 0 && pause_logs == 0,
+              "unknown positive VkResult > 0 keeps drawing without suboptimal/pause warning");
+        cleanup(d);
+    }
+    {
+        Device d; initialize(d); custom_results = true;
+        next_present = static_cast<VkResult>(1000999000);
+        next_present_first = VK_SUBOPTIMAL_KHR;
+        next_present_second = static_cast<VkResult>(1000999000);
+        VkSwapchainKHR swaps[] = {recreate(d, VK_NULL_HANDLE), recreate(d, VK_NULL_HANDLE)};
+        const uint32_t indices[] = {0, 0}; VkResult results[2]{};
+        VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        p.swapchainCount = 2; p.pSwapchains = swaps; p.pImageIndices = indices; p.pResults = results;
+        hk_present(info().Queue, &p);
+        check(g_swaps.at(swaps[0]).drawable && g_swaps.at(swaps[1]).drawable &&
+                  suboptimal_logs == 1 && pause_logs == 0 && guard_drawn_calls == 1,
+              "multi-swapchain positive unknown VkResult uses pResults safely");
         cleanup(d);
     }
     {
@@ -578,11 +726,13 @@ void additional_scenarios() {
     }
     for (VkResult result : {VK_ERROR_OUT_OF_DATE_KHR, VK_SUBOPTIMAL_KHR}) {
         Device d; initialize(d); next_present = result; timeout_wait = false;
+        defer_present_waits = (result == VK_SUBOPTIMAL_KHR);
         auto swap = recreate(d, VK_NULL_HANDLE); present(swap);
         // Do not wait for another acquire/present to consume the old semaphore before destroying the old swapchain.
         game_destroy(d, swap);
-        next_present = VK_SUCCESS; auto fresh = recreate(d, VK_NULL_HANDLE); present(fresh);
-        check(!g_failed && mesh::draws == 2, "destroy immediately after present failure retains semaphores and the mod's mesh");
+        next_present = VK_SUCCESS; defer_present_waits = false;
+        auto fresh = recreate(d, VK_NULL_HANDLE); present(fresh);
+        check(!g_failed && mesh::draws == 2, "destroy immediately after OUT_OF_DATE or SUBOPTIMAL retains semaphores and the mod's mesh");
         cleanup(d);
     }
     {
@@ -631,14 +781,38 @@ void scenarios() {
         if (bypass || pending) check(last_present_waits == std::vector<VkSemaphore>{reinterpret_cast<VkSemaphore>(uintptr_t{7})}, "undrawable replacement presents using the game's original semaphore");
         cleanup(d);
     }
-    for (VkResult result : {VK_ERROR_OUT_OF_DATE_KHR, VK_SUBOPTIMAL_KHR}) for (bool per_swapchain : {false, true}) {
-        Device d; initialize(d); timeout_wait = false; next_present = result; result_only = per_swapchain;
-        auto old = recreate(d, VK_NULL_HANDLE); present(old);
-        check(!g_swaps.at(old).drawable, "OUT_OF_DATE/SUBOPTIMAL leaves the old target alone until recreation");
-        // Do not fake reacquisition of this image: a real acquire would certify its prior present wait completed.
-        next_present = VK_SUCCESS; wait_calls = 0;
-        auto replacement = recreate(d, old); present(replacement);
-        check(window_frames == 2 && mesh::draws == 2 && present_calls == 2, "fresh swapchain resumes the held mod window/image/faces after present result");
+    for (VkResult result : {VK_ERROR_OUT_OF_DATE_KHR, VK_ERROR_SURFACE_LOST_KHR, VK_ERROR_DEVICE_LOST})
+        for (bool per_swapchain : {false, true}) {
+            if (result == VK_ERROR_DEVICE_LOST && per_swapchain) continue;
+            Device d; initialize(d); timeout_wait = false; next_present = result; result_only = per_swapchain;
+            auto old = recreate(d, VK_NULL_HANDLE); present(old);
+            check(!g_swaps.at(old).drawable && guard_drawn_calls == 0, "OUT_OF_DATE/SURFACE_LOST/DEVICE_LOST pauses drawing on the target until recreation");
+            // Do not fake reacquisition of this image: a real acquire would certify its prior present wait completed.
+            next_present = VK_SUCCESS; wait_calls = 0;
+            auto replacement = recreate(d, old); present(replacement);
+            check(window_frames == 2 && mesh::draws == 2 && present_calls == 2 && guard_drawn_calls == 1,
+                  "fresh swapchain resumes the held mod window/image/faces after present error and recreation");
+            cleanup(d);
+        }
+    // kiln#216: Wine/Proton (winevulkan) may return VK_SUBOPTIMAL_KHR indefinitely without recreating the swapchain,
+    // including during startup before any overlay frame wants to draw. Presentation still succeeded and released image
+    // ownership on each reacquire, so the overlay must keep drawing without waiting for swapchain recreation.
+    for (bool per_swapchain : {false, true}) {
+        Device d; initialize(d); timeout_wait = false; next_present = VK_SUBOPTIMAL_KHR; result_only = per_swapchain;
+        auto sc = recreate(d, VK_NULL_HANDLE);
+        pre_only = true;
+        present(sc, 0); // first suboptimal present happens while nothing wants to draw (startup splash)
+        check(g_swaps.at(sc).drawable && guard_drawn_calls == 0, "VK_SUBOPTIMAL_KHR before first draw does not disable the swapchain");
+        pre_only = false;
+        for (uint32_t f = 0; f < 30; ++f) present(sc, f % 3);
+        check(!g_failed && g_swaps.at(sc).drawable && window_frames == 30 && mesh::draws == 30 && overlay_submits == 30 && guard_drawn_calls == 30,
+              "sustained VK_SUBOPTIMAL_KHR continues drawing cached mod window/image/faces without swapchain recreation");
+        check(suboptimal_logs == 1, "VK_SUBOPTIMAL_KHR is logged at most once per swapchain");
+        // Recreation after sustained VK_SUBOPTIMAL_KHR still works cleanly when the user or game later recreates.
+        next_present = VK_SUCCESS;
+        auto replacement = recreate(d, sc); present(replacement, 0);
+        check(!g_failed && window_frames == 31 && mesh::draws == 31 && present_calls == 32 && guard_drawn_calls == 31,
+              "recreation after sustained VK_SUBOPTIMAL_KHR continues drawing cleanly");
         cleanup(d);
     }
 }

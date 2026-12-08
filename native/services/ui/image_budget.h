@@ -7,8 +7,8 @@
 // VK_NULL_HANDLE: the old backend marked that texture uploaded and could bind a null set (a crash on some drivers).
 // Kiln now stops the backend immediately on any allocation error. The pool remains sized above every image, the atlas
 // keeps a reserve, an image
-// is drawn only once its set exists (state Ready), and new uploads (a vkQueueSubmit and vkQueueWaitIdle each in the
-// backend) are spread over frames.
+// is drawn only once its set exists (state Ready), and new uploads (a vkQueueSubmit each in the backend's async upload
+// ring, never waited for inside present) are spread over frames.
 #pragma once
 #include <cstddef>
 #include <cstdint>

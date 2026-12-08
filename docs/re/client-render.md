@@ -65,15 +65,22 @@ Service: `native/services/ui` (`kiln.ui`), managed `Kiln.Ui`; usage `docs/kiln/u
    generations after a fenced draw on a reacquired successor image in the same swapchain chain and on the same queue
    (the [Khronos recreation pattern](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html)).
    Without that proof it keeps the semaphores until device teardown. Active and retired semaphores are bounded to 128
-   per device; if no reservation fits, drawing stops rather than recycling a pending wait. OUT_OF_DATE/SUBOPTIMAL targets are skipped until recreated. Cached mod images and
+   per device; if no reservation fits, drawing stops rather than recycling a pending wait. Present-error targets (`OUT_OF_DATE`/`SURFACE_LOST`) are skipped until recreated, while `VK_SUBOPTIMAL_KHR` (a Vulkan success result) keeps drawing. Cached mod images and
    face batches survive normal recreation. A format or output-transfer
    change rebuilds ImGui's pipeline (`ImGui_ImplVulkan_CreateMainPipeline`). HDR10 and floating-point scRGB select
    200-nit fragment variants for ImGui and world faces (`shaders/overlay_color.glsl`); SDR keeps the original shaders.
    The faces' pipeline cache keys on both the pass and output mode. `vkDestroyDevice` shuts the ImGui backend down.
-5. ImGui's texture uploads (font atlas and images) submit on the present queue. Its function loader replaces
-   `vkQueueWaitIdle` with an empty submit and a bounded 100 ms fence wait; timeout stops drawing and retains the upload
-   until game device teardown. Queue-family/device migration also disables drawing instead of waiting for device idle
-   inside present. Uploads run at the first frame and when images or new glyphs are needed. The font atlas and images are RGBA32 (width × height × 4 bytes), with
+5. ImGui's texture uploads (font atlas and images) submit asynchronously on the frame's present queue (`ImGui_ImplVulkan_KilnSetQueue`
+   each frame) using a 16-slot ring (each
+   slot owns an isolated `VkCommandPool`, `VkCommandBuffer`, `VkFence`, and staging `VkBuffer`/`VkDeviceMemory` retired
+   only once `vkGetFenceStatus` returns `VK_SUCCESS`, without calling `vkQueueWaitIdle`). When all slots are in flight
+   on a slow GPU frame, pending creates/updates stay deferred to later frames instead of blocking or disabling the
+   overlay, and a destroy waits until the texture's own uploads retired; deferred uncreated textures skip draw binding
+   cleanly. When the game presents from another queue of the same family, a texture whose upload is still in flight on
+   the earlier queue is neither drawn nor updated until that fence signals. Device teardown/shutdown drains in-flight
+   upload fences for up to 5 s (retaining still-pending resources without freeing in use if the GPU is wedged).
+   Queue-family/device migration still disables drawing instead of waiting for device idle inside present. Uploads run
+   at the first frame and when images or new glyphs are needed. The font atlas and images are RGBA32 (width × height × 4 bytes), with
    a host-visible staging copy. Vertex/index buffers grow to the frame's geometry, aligned to the driver's requirements;
    the descriptor pool holds 1024 sampled-image sets plus ImGui's sampler reserve. The swapchain views/framebuffers do
    not allocate another full-screen colour image. With `VK_EXT_memory_budget` and memory-properties2 available, the
