@@ -3974,3 +3974,179 @@ fn open_game_log_allows_active_writer_with_delete_sharing() {
     let got = read_game_log(&f.game, GAME_LOGS[0]).expect("read_game_log should not fail when writer holds handle").expect("some");
     assert!(got.text.contains("alive line"), "{}", got.text);
 }
+
+#[test]
+fn tail_truncate_handles_tiny_budgets_utf8_boundaries_crlf_and_huge_lines() {
+    let f = Fx::healthy("tail-truncate-edge-cases");
+    let red = red(&f.root);
+
+    // 1. Body already fits in `left`, only the prepended `note` pushed `t` over `left`:
+    // MUST keep line 1 intact instead of dropping it or saying "truncated 0 earlier bytes".
+    let small_body = "first line\nsecond line\n";
+    let mut cx_fit = Ctx {
+        game: Some(&f.game),
+        red: &red,
+        exclude: &[],
+        files: Vec::new(),
+        left_out: Vec::new(),
+        total: TOTAL_MAX - 100,
+        errors: Vec::new(),
+        findings: Vec::new(),
+    };
+    cx_fit.add_log_text("game/test.log", small_body, Some(&"n".repeat(90)));
+    assert!(cx_fit.total <= TOTAL_MAX);
+    let kept_fit = std::str::from_utf8(&cx_fit.files[0].1).unwrap();
+    assert_eq!(kept_fit, small_body, "body fit inside remaining budget, should not drop line 1: {kept_fit:?}");
+
+    // 2. Tiny remaining budgets (0, 10, smaller than truncation header) must return empty and never exceed TOTAL_MAX.
+    let too_big = "line1\nline2\nline3\n".repeat(10);
+    for budget in [0usize, 10, 40] {
+        let mut cx = Ctx {
+            game: Some(&f.game),
+            red: &red,
+            exclude: &[],
+            files: Vec::new(),
+            left_out: Vec::new(),
+            total: TOTAL_MAX - budget,
+            errors: Vec::new(),
+            findings: Vec::new(),
+        };
+        cx.add_log_text("game/tiny.log", &too_big, None);
+        assert!(cx.total <= TOTAL_MAX, "budget {budget}: total {} > {TOTAL_MAX}", cx.total);
+        assert!(cx.files[0].1.is_empty(), "budget {budget}: expected empty when header does not fit, got {:?}", String::from_utf8_lossy(&cx.files[0].1));
+    }
+
+    // 3. Multi-byte UTF-8 characters (2-byte and 4-byte) right across the cut point, plus single huge line with no newline.
+    let single_huge_utf8 = "🦀".repeat(120); // 480 bytes, zero newlines
+    for budget in [90usize, 91, 92, 93, 120] {
+        let mut cx = Ctx {
+            game: Some(&f.game),
+            red: &red,
+            exclude: &[],
+            files: Vec::new(),
+            left_out: Vec::new(),
+            total: TOTAL_MAX - budget,
+            errors: Vec::new(),
+            findings: Vec::new(),
+        };
+        cx.add_log_text("game/utf8.log", &single_huge_utf8, None);
+        assert!(cx.total <= TOTAL_MAX, "budget {budget}: exceeded TOTAL_MAX");
+        let s = std::str::from_utf8(&cx.files[0].1).expect("valid utf8 after tail_truncate");
+        assert!(s.contains('🦀') || s.is_empty());
+    }
+
+    // 4. CRLF lines and missing trailing newline: keep full trailing line(s) cleanly.
+    let crlf = "old-1\r\nold-2\r\nold-3\r\nnewest-line-without-lf";
+    let mut cx_crlf = Ctx {
+        game: Some(&f.game),
+        red: &red,
+        exclude: &[],
+        files: Vec::new(),
+        left_out: Vec::new(),
+        total: TOTAL_MAX - 120,
+        errors: Vec::new(),
+        findings: Vec::new(),
+    };
+    cx_crlf.add_log_text("game/crlf.log", crlf, None);
+    assert!(cx_crlf.total <= TOTAL_MAX);
+    let kept_crlf = std::str::from_utf8(&cx_crlf.files[0].1).unwrap();
+    assert!(kept_crlf.ends_with("newest-line-without-lf"), "{kept_crlf:?}");
+}
+
+#[test]
+fn unreadable_launcher_log_is_reported_once_and_readable_once() {
+    let f = Fx::healthy("launcher-log-once");
+    std::fs::create_dir_all(f.root.join("data/logs")).unwrap();
+    // Make launcher.log a directory so tail() returns Err("not a file")!
+    std::fs::create_dir_all(f.root.join("data/logs/launcher.log")).unwrap();
+    let r = build(&f.input());
+    let hits: Vec<&String> = r.errors.iter().filter(|e| e.starts_with("launcher.log:")).collect();
+    assert_eq!(hits.len(), 1, "expected exactly one launcher.log error, got: {hits:?}");
+
+    // Readable launcher.log is also included exactly once.
+    std::fs::remove_dir(f.root.join("data/logs/launcher.log")).unwrap();
+    std::fs::write(f.root.join("data/logs/launcher.log"), "2026-12-08T18:00:00Z started\n").unwrap();
+    let r2 = build(&f.input());
+    assert_eq!(r2.files.iter().filter(|(n, _)| n == "launcher/launcher.log").count(), 1);
+}
+
+#[test]
+fn redact_word_in_place_catches_unicode_and_mixed_case_without_leaks() {
+    let mut r = Redactor::new(Some(r"C:\Users\ÜserName"), Some("ÜserName"), Some("HostBox"));
+    r.add_players_from("[I 12:00:00.000] [kiln] players: joined slot 0 entity 1 'StraßeSpieler' (steam 76561198000000001)\n");
+    let raw = "path=C:\\Users\\üsername\\log.txt upper=ÜSERNAME lower=üsername player=STRAẞESPIELER and straßespieler <player>";
+    let out = redact(raw, &r);
+    assert!(!out.to_lowercase().contains("üsername"), "user leaked: {out}");
+    assert!(!out.to_lowercase().contains("straßespieler"), "player leaked: {out}");
+    assert!(out.contains("<home>"), "{out}");
+    assert!(out.contains("<user>"), "{out}");
+    assert!(out.contains("<player>"), "{out}");
+}
+
+#[test]
+fn newer_mods_for_receipt_matches_install_status_parity() {
+    let f = Fx::healthy("newer-mods-parity");
+    let receipt_path = f.game.join("kiln/.install.json");
+    let orig_receipt = std::fs::read(&receipt_path).unwrap();
+
+    // Missing receipt -> no newer-mods finding.
+    std::fs::remove_file(&receipt_path).unwrap();
+    let r_none = build(&f.input());
+    assert!(!r_none.findings.iter().any(|x| x.id == "newer-mods"));
+
+    // Corrupt receipt -> error recorded, no newer-mods finding.
+    f.w("kiln/.install.json", "{not-json");
+    let r_bad = build(&f.input());
+    assert!(!r_bad.findings.iter().any(|x| x.id == "newer-mods"));
+    assert!(r_bad.errors.iter().any(|e| e.contains("kiln/.install.json")));
+
+    // Installed older Kiln (0.2.0-dev.22 in Fx::healthy) + enabled mod built against 0.2.0-dev.32.28 -> newer-mods warning.
+    std::fs::write(&receipt_path, orig_receipt).unwrap();
+    let dirs = DataDirs::at(f.root.join("data"));
+    let hash = format!("kdh1:{}", "a".repeat(64));
+    let mod_dir = dirs.library_entry(ModKind::Kiln, "future-mod", "1.0.0", &hash).unwrap();
+    std::fs::create_dir_all(&mod_dir).unwrap();
+    std::fs::write(
+        mod_dir.join("kiln.mod.json"),
+        serde_json::json!({
+            "format": 1,
+            "id": "future-mod",
+            "name": "Future Mod",
+            "version": "1.0.0",
+            "apiVersion": "0.2",
+            "side": "both",
+            "kilnBuild": { "version": "0.2.0-dev.32.28" }
+        }).to_string(),
+    ).unwrap();
+    crate::manifest::read_kiln(&mod_dir).unwrap();
+    let prof_dir = dirs.profile("my-mods");
+    std::fs::create_dir_all(&prof_dir).unwrap();
+    std::fs::write(
+        prof_dir.join("meta.json"),
+        serde_json::json!({
+            "format": 1,
+            "id": "my-mods",
+            "name": "My mods",
+            "created": "2026-12-01T00:00:00Z",
+            "updated": "2026-12-01T00:00:00Z",
+            "generation": 1,
+            "mods": { "kiln": [{ "id": "future-mod", "version": "1.0.0", "hash": &hash, "enabled": true }] }
+        }).to_string(),
+    ).unwrap();
+    crate::profile::get(&dirs, "my-mods").unwrap();
+    f.profile(
+        serde_json::json!(false),
+        serde_json::json!({"kiln": [{"id": "future-mod", "version": "1.0.0", "path": mod_dir.display().to_string()}]}),
+    );
+    let install = crate::game::inspect_with(&f.game, &[], &dirs.root).unwrap();
+    let st = crate::install::status(&dirs, &install).unwrap();
+    let from_status = crate::game::newer_mods(&dirs, &st, Some("my-mods"));
+    assert_eq!(from_status.len(), 1, "expected future-mod from install::status: {from_status:?}");
+    assert_eq!(
+        from_status,
+        crate::game::newer_mods_for_receipt(&dirs, st.receipt.as_ref(), Some("my-mods")),
+    );
+    let r_newer = build(&f.input());
+    let finding = r_newer.findings.iter().find(|x| x.id == "newer-mods").expect("newer-mods finding");
+    assert!(finding.text.contains("future-mod"), "{}", finding.text);
+}

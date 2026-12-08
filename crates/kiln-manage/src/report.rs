@@ -3946,27 +3946,28 @@ fn check_not_loaded(cx: &mut Ctx, install: Option<&GameInstall>, dirs: Option<&D
 }
 
 fn tail_truncate(body: &str, left: usize) -> String {
+    if body.len() <= left {
+        return body.to_string();
+    }
     let header_for = |dropped: usize| format!("[... truncated {dropped} earlier bytes; the report reached its size limit ...]\n");
     let hdr_cap = header_for(body.len()).len();
     if left <= hdr_cap {
         return String::new();
     }
     let avail = left - hdr_cap;
-    let mut start = body.len().saturating_sub(avail);
+    let mut start = body.len() - avail;
     while start < body.len() && !body.is_char_boundary(start) {
         start += 1;
     }
-    if start == 0 {
-        if let Some(nl) = body.find('\n')
-            && nl + 1 < body.len()
-        {
-            start = nl + 1;
-        }
-    } else if !body.as_bytes()[start - 1..].starts_with(b"\n")
+    if start > 0
+        && !body.as_bytes()[start - 1..].starts_with(b"\n")
         && let Some(nl) = body[start..].find('\n')
         && start + nl + 1 < body.len()
     {
         start += nl + 1;
+    }
+    if start >= body.len() {
+        return String::new();
     }
     let hdr = header_for(start);
     let mut out = String::with_capacity(hdr.len() + (body.len() - start));
@@ -3994,8 +3995,10 @@ fn add_launcher_log(cx: &mut Ctx, input: &ReportInput, dirs: Option<&DataDirs>, 
 
 #[allow(clippy::too_many_arguments)]
 fn finish(mut cx: Ctx, mut s: String, sys: String, body: String, input: &ReportInput, dirs: Option<&DataDirs>, tool: &str, now: SystemTime, facts: &Facts) -> Report {
-    // when no game was given, launcher.log still goes into the report here
-    add_launcher_log(&mut cx, input, dirs, facts);
+    if cx.game.is_none() {
+        // when no game was given, launcher.log still goes into the report here
+        add_launcher_log(&mut cx, input, dirs, facts);
+    }
     cx.findings.sort_by_key(|f| f.level);
     let _ = writeln!(s, "\n== Findings ==");
     if cx.findings.is_empty() {
