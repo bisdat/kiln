@@ -364,6 +364,73 @@ internal static class PreviewCasterReader
     /// ids, its gem's impact entity.</summary>
     internal sealed record Slot(ItemId Item, uint Pide, uint Own, uint[] Perks, uint[] PerkIds, uint Gem);
 
+    /// <summary>One owned spell instance found in the caster's equipment, backpack or mod player storages.</summary>
+    internal readonly record struct OwnedSpellCandidate(EntityId Entity, int Level, int PerksUnlocked, bool Equipped);
+
+    internal static (int? Unlocked, string? Why) ResolveOwnedSpellUnlocked(IReadOnlyList<OwnedSpellCandidate> owned, int spellRank)
+    {
+        if (owned.Count == 0) return (null, null);
+        // deduplicate by item entity id (preserving Equipped if seen in both Equipped and Items.Read)
+        var byEntity = new Dictionary<EntityId, OwnedSpellCandidate>();
+        foreach (var c in owned)
+        {
+            if (byEntity.TryGetValue(c.Entity, out var prev))
+                byEntity[c.Entity] = prev with { Equipped = prev.Equipped || c.Equipped };
+            else
+                byEntity[c.Entity] = c;
+        }
+        var unique = byEntity.Values.ToList();
+        var equipped = unique.FirstOrDefault(c => c.Equipped);
+        if (!equipped.Entity.IsNone) return (equipped.PerksUnlocked, null);
+        if (spellRank > 0 && unique.Any(c => c.Level == spellRank))
+            unique = unique.Where(c => c.Level == spellRank).ToList();
+        var distinct = unique.Select(c => c.PerksUnlocked).Distinct().ToList();
+        if (distinct.Count == 1) return (distinct[0], null);
+        return (null, "the caster owns several instances of the spell with different unlocked perks (pass one to CombatPreview.PreviewSpellInstance)");
+    }
+
+    /// <summary>Find owned instances of <paramref name="spell"/> across the caster's spell slot, own inventories, and mod
+    /// player storages registered with <see cref="Items.RegisterPlayerStorage"/>.</summary>
+    internal static (int? Unlocked, string? Why) ReadOwnedSpellUnlocked(EntityId actor, ItemId spell, int spellRank)
+    {
+        var list = new List<OwnedSpellCandidate>();
+        void AddRef(ItemInstanceRef r, bool isEquipped)
+        {
+            if (r.IsNone || r.Item != spell) return;
+            if (ItemInstances.Read(r) is { } info)
+                list.Add(new OwnedSpellCandidate(r.Entity.Id, info.Record.Level, info.Record.PerksUnlocked, isEquipped));
+        }
+        try
+        {
+            AddRef(Items.Equipped(actor, EquipmentSlot.Spell), true);
+        }
+        catch (KilnUnavailableException)
+        {
+        }
+        void ScanHolder(EntityId holder)
+        {
+            try
+            {
+                if (Items.Read(holder) is not { } inv) return;
+                foreach (var s in inv.Slots)
+                    if (s.Item == spell && !s.Ref.IsNone) AddRef(s.Ref, false);
+            }
+            catch (KilnUnavailableException)
+            {
+            }
+        }
+        ScanHolder(actor);
+        try
+        {
+            foreach (var st in Items.PlayerStorages.Of(actor))
+                ScanHolder(st.Holder);
+        }
+        catch (KilnUnavailableException)
+        {
+        }
+        return ResolveOwnedSpellUnlocked(list, spellRank);
+    }
+
     // Equipment.equipmentImpacts (keen::ecs::ItemImpact): the item, its own impact entity, its perk entities and ids, its gem's
     internal static IReadOnlyList<Slot>? Slots(EntityId actor)
     {
@@ -412,52 +479,92 @@ internal static class PreviewCasterReader
         }
     }
 
+    private static bool IsSlotItem(Slot s, ItemInstanceRef r) => !r.IsNone && !s.Item.IsNone && s.Pide == r.Entity.Id.Value && s.Item == r.Item;
+
+    private static bool HasRunningImpacts(Slot s) => s.Own != 0 || s.Gem != 0 || s.Perks.Any(p => p != 0);
+
     /// <summary>Where the held item and the equipped spell are in the equipment's impact slots, each found by its item entity, not
-    /// assumed. The game's slot 0 is the held item's (it follows the selection, docs/re/abilities.md "Perks"): a held item that is
-    /// not in slot 0, or an item in slot 0 while none is held, is a reason (which running effects are the held item's is not
-    /// known), not a guess. A slot of -1: none. The equipped spell not being found is a reason only when it is not the spell
-    /// previewed (its running effects are the ones the swap takes off).</summary>
+    /// assumed. Slot 0 is the held item's (equipment_impacts 0x145590): when a weapon is sheathed or disabled, the game clears
+    /// slot 0 and slot 10 (Spell) cleanly while SlotSelection still reports the selected item — an empty slot 0 (with no stray
+    /// running impact entities) means nothing is running in slot 0 (Held = -1), not a refusal. Slot 10 (Spell) is only filled
+    /// when slot 0 holds a staff (ammunitionType == Spell): when slot 10 is cleanly empty (sheathed staff, bow or melee weapon
+    /// held), no spell impacts are running (Spell = -1). A non-empty mismatch is still refused, never guessed.</summary>
     internal static (int Held, int Spell, string? Why) Locate(IReadOnlyList<Slot> slots, ItemInstanceRef held, ItemInstanceRef equipped, bool spellEquipped)
     {
-        static bool Is(Slot s, ItemInstanceRef r) => !r.IsNone && !s.Item.IsNone && s.Pide == r.Entity.Id.Value && s.Item == r.Item;
         var heldAt = -1;
         if (slots.Count > 0)
         {
-            if (!held.IsNone && !Is(slots[0], held))
-                return (-1, -1, $"the held item {held.Item} is not in the equipment's held impact slot (slot 0 holds {(slots[0].Item.IsNone ? "no item" : slots[0].Item.ToString())}), so which running effects are its is not known");
-            if (held.IsNone && !slots[0].Item.IsNone)
-                return (-1, -1, $"the equipment's held impact slot holds {slots[0].Item} while no held item is reported, so which running effects are the held item's is not known");
-            if (!held.IsNone) heldAt = 0;
+            if (slots[0].Item.IsNone)
+            {
+                if (HasRunningImpacts(slots[0]))
+                    return (-1, -1, "the equipment's held impact slot has running effects while holding no item, so which running effects are the held item's is not known");
+            }
+            else
+            {
+                if (held.IsNone)
+                    return (-1, -1, $"the equipment's held impact slot holds {slots[0].Item} while no held item is reported, so which running effects are the held item's is not known");
+                if (!IsSlotItem(slots[0], held))
+                    return (-1, -1, $"the held item {held.Item} is not in the equipment's held impact slot (slot 0 holds {slots[0].Item}), so which running effects are its is not known");
+                heldAt = 0;
+            }
         }
         var spellAt = -1;
         for (var i = 1; i < slots.Count && !equipped.IsNone && spellAt < 0; i++)
-            if (Is(slots[i], equipped)) spellAt = i;
-        if (spellAt < 0 && !equipped.IsNone && !spellEquipped)
-            return (-1, -1, $"the equipped spell {equipped.Item} is not in the equipment's impact slots, so which running effects are its is not known");
+            if (IsSlotItem(slots[i], equipped)) spellAt = i;
+        if (spellAt < 0 && !equipped.IsNone)
+        {
+            // in the game's 11-slot ImpactEquippedItems layout, slot 10 is Spell and is empty whenever no staff is active in slot 0
+            // (sheathed staff, bow, melee weapon); if slot 10 is cleanly empty and no other slot holds the equipped spell item,
+            // no spell impacts are running
+            var slot10Clean = slots.Count > 10 && slots[10].Item.IsNone && !HasRunningImpacts(slots[10]);
+            var noConflictingSpell = !slots.Skip(1).Any(s => s.Item == equipped.Item);
+            if ((slot10Clean || (heldAt < 0 && slots.Count <= 10)) && noConflictingSpell)
+                return (heldAt, -1, null);
+            if (!spellEquipped)
+                return (-1, -1, $"the equipped spell {equipped.Item} is not in the equipment's impact slots, so which running effects are its is not known");
+        }
         return (heldAt, spellAt, null);
     }
 
     /// <summary>The caster for a preview of <paramref name="staff"/> and <paramref name="spell"/>; the second value is why
     /// it could not be read (then the first is null).</summary>
-    internal static (PreviewCaster? Caster, string? Why) Read(EntityId actor, ItemInstanceRef staff, ItemId spell, LivePreviewData data)
+    internal static (PreviewCaster? Caster, string? Why) Read(EntityId actor, ItemInstanceRef staff, ItemId spell, ItemInstanceRef spellInstance, LivePreviewData data)
     {
         var held = Items.Held(actor);
-        var heldChanges = held.IsNone || held.Entity != staff.Entity || held.Item != staff.Item;
         var equipped = Items.Equipped(actor, EquipmentSlot.Spell);
-        var spellEquipped = !equipped.IsNone && equipped.Item == spell;
+        var spellMatchesEquipped = !equipped.IsNone && (!spellInstance.IsNone
+            ? equipped.Entity == spellInstance.Entity && equipped.Item == spellInstance.Item
+            : equipped.Item == spell);
         var off = new List<PreviewRunning>();
         var worn = new List<PreviewRunning>();
         if (Slots(actor) is not { } slots) return (null, "the caster's Equipment (equipmentImpacts) is not readable on this build");
         // the held item's and the equipped spell's impact slots, found by their item entities; the other slots are the worn gear's,
         // whose running effects stay (a proc or a held-weapon check among them is named)
-        var (heldAt, spellAt, why) = Locate(slots, held, equipped, spellEquipped);
+        var (heldAt, spellAt, why) = Locate(slots, held, equipped, spellMatchesEquipped);
         if (why is not null) return (null, why);
+        // a sheathed staff leaves slot 0 empty (heldAt < 0): its perks are NOT running in live attributes, so heldChanges is true
+        // and the swap puts the previewed staff's perks on cleanly
+        var staffRunning = heldAt >= 0 && IsSlotItem(slots[heldAt], staff);
+        var heldChanges = !staffRunning;
+        // similarly, a spell is running in live attributes ONLY when it actually occupies its equipmentImpacts slot
+        var spellRunning = spellAt >= 0 && (!spellInstance.IsNone ? IsSlotItem(slots[spellAt], spellInstance) : slots[spellAt].Item == spell);
         if (heldAt >= 0 && heldChanges)
             off.AddRange(Running(slots[heldAt], Content.Items.Get(held.Item)?.DisplayName ?? held.Item.ToString(), PreviewEffectKind.Staff));
-        if (spellAt >= 0 && !spellEquipped)
+        if (spellAt >= 0 && !spellRunning)
             off.AddRange(Running(slots[spellAt], Content.Items.Get(equipped.Item)?.DisplayName ?? equipped.Item.ToString(), PreviewEffectKind.Spell));
+        // if holding a bow with a perked arrow active in slot 9 (equipmentImpacts[9]), swapping to a staff deactivates slot 9 too
+        var arrowAt = -1;
+        if (heldChanges && slots.Count > 9 && 9 != spellAt && !slots[9].Item.IsNone)
+        {
+            var arrow = Items.Equipped(actor, EquipmentSlot.Arrow);
+            if (IsSlotItem(slots[9], arrow))
+            {
+                arrowAt = 9;
+                off.AddRange(Running(slots[9], Content.Items.Get(arrow.Item)?.DisplayName ?? arrow.Item.ToString(), PreviewEffectKind.Spell));
+            }
+        }
         for (var i = 0; i < slots.Count; i++)
-            if (i != heldAt && i != spellAt && i != 0 && !slots[i].Item.IsNone)
+            if (i != heldAt && i != spellAt && i != arrowAt && i != 0 && !slots[i].Item.IsNone)
                 worn.AddRange(Running(slots[i], Content.Items.Get(slots[i].Item)?.DisplayName ?? slots[i].Item.ToString(), PreviewEffectKind.CasterAttributes,
                     PreviewEffectKind.CasterAttributes));
         var standing = new List<PreviewEffectData>();
@@ -479,6 +586,6 @@ internal static class PreviewCasterReader
         {
             return (null, "the caster's effects are not readable");
         }
-        return (new PreviewCaster((component, id) => Abilities.Attributes.Get(actor, component, id), off, standing, heldChanges, spellEquipped) { Worn = worn }, null);
+        return (new PreviewCaster((component, id) => Abilities.Attributes.Get(actor, component, id), off, standing, heldChanges, spellRunning) { Worn = worn }, null);
     }
 }

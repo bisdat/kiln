@@ -23,7 +23,11 @@ internal sealed class ImpactProgramModel
     // natives the preview reads (FNV-1a of the node name; tools/impact/data/natives.json)
     internal const uint ApplyDamage = 0xb04d0e7a, ApplyBuff = 0x91f30b26, SpawnEntity = 0x61b11b03, RandomValue = 0x92bf9f5b,
         AddValues = 0x53f7fdba, SubValues = 0xd367cdeb, MulValues = 0xc19163a7, DivValues = 0x67eed8fe,
-        ClearConsecutiveHits = 0x5fdbd8ee, FilterConsecutiveHits = 0x6e453d91, ApplyChange = 0x798388df, RevertChange = 0xe41652a7,
+        CreateDamageSetup = 0x947a6bd5, ForEachCollisionInStream = 0xd0a532b0,
+        ClearConsecutiveHits = 0x5fdbd8ee, FilterConsecutiveHits = 0x6e453d91,
+        FilterSameRoot = 0xf52a5619, FilterRootEntity = 0xdb4bf324, FilterFriends = 0xd6bb2b78,
+        FilterFaction = 0xf56c44f1, FilterEntityTag = 0xbd6aa1d0, FilterIsInState = 0x55d4c71d, FilterRandom = 0xa5e145f8,
+        ApplyChange = 0x798388df, RevertChange = 0xe41652a7,
         AddSkillLevel = 0xee3b6ad1, RevertAddSkillLevel = 0x1bed77df, GetParent = 0xb8329a37, GetRoot = 0xbf5ad13b, GetSelf = 0x01d09759,
         ChangeAttribute = 0x044e4187, SetAttribute = 0x93853d29, DestroyEntity = 0xc691c4da;
 
@@ -218,7 +222,80 @@ internal sealed class ImpactProgramModel
     /// <summary>The call whose output (args[0]) is the variable, when that is the only write of it and of the variables sharing its bytes.</summary>
     internal ImpactCall? WrittenBy(int v) => !_allWritten && v >= 0 && v < _touched.Length && _touched[v] == 1 && _writers.TryGetValue(v, out var c) ? c : null;
 
-    private static bool Writes(uint native) => native is RandomValue or AddValues or SubValues or MulValues or DivValues or SpawnEntity or GetParent or GetRoot or GetSelf;
+    private static bool Writes(uint native) => native is RandomValue or AddValues or SubValues or MulValues or DivValues
+        or CreateDamageSetup or SpawnEntity or GetParent or GetRoot or GetSelf
+        or FilterConsecutiveHits or FilterSameRoot or FilterRootEntity or FilterFriends or FilterFaction or FilterEntityTag
+        or FilterIsInState or FilterRandom;
+
+    /// <summary>True when <paramref name="applyDamage"/> unconditionally receives an all-zero DamageSetup built by
+    /// <c>createDamageSetup</c> (e.g. <c>Base_Player_ApplyStaminaDamage_IntScaling</c>'s 0-damage stun trigger).</summary>
+    internal bool IsZeroDamage(ImpactCall applyDamage, IReadOnlyDictionary<uint, byte[]?> configs)
+    {
+        if (applyDamage.Args.Length <= 14 || applyDamage.Args[14] < 0) return false;
+        if (WrittenBy(applyDamage.Args[14]) is not { Native: CreateDamageSetup, Args.Length: >= 14 } cds) return false;
+        if (!AlwaysRunsBefore(cds, applyDamage, configs)) return false;
+        for (var k = 1; k <= 13; k++)
+        {
+            var v = cds.Args[k];
+            if (v < 0) continue;
+            if (Start(v, configs) is not { Length: 4 } b) return false;
+            var zero = k <= 9 ? BitConverter.ToSingle(b) == 0f : BitConverter.ToInt32(b) == 0;
+            if (!zero) return false;
+        }
+        return true;
+    }
+
+    /// <summary>True when <paramref name="applyDamage"/>'s target comes exclusively from a <c>forEachCollisionInStream</c>
+    /// whose stream passed through <c>filterConsecutiveHits</c> before reaching the call (proven from server 27094742:
+    /// per-hit apply 0x194190 inserts into the hit set 0x9aafd0 unconditionally, and filterConsecutiveHits 0x185b60 removes
+    /// entries in that hit set via combat/AlreadyHit 0x9a69e0).</summary>
+    internal bool FiltersConsecutiveHits(ImpactCall applyDamage, IReadOnlyDictionary<uint, byte[]?> configs)
+    {
+        if (Opaque || _allWritten || applyDamage.Shutdown || applyDamage.Args.Length <= 2) return false;
+        var target = applyDamage.Args[2];
+        if (target < 0 || target >= _touched.Length || _touched[target] != 1) return false;
+        ImpactCall? fe = null;
+        foreach (var c in Calls)
+        {
+            if (c.Shutdown || c.Native != ForEachCollisionInStream || c.Args.Length <= 10) continue;
+            if (c.Args[0] == target || c.Args[1] == target) { fe = c; break; }
+        }
+        if (fe is null || !AlwaysRunsBefore(fe, applyDamage, configs)) return false;
+        var stream = fe.Args[10];
+        for (var depth = 0; depth < 8 && stream >= 0; depth++)
+        {
+            if (WrittenBy(stream) is not { } fc || !AlwaysRunsBefore(fc, fe, configs)) return false;
+            if (fc.Native == FilterConsecutiveHits) return true;
+            stream = fc.Native switch
+            {
+                FilterSameRoot or FilterRootEntity or FilterFriends or FilterFaction or FilterEntityTag when fc.Args.Length > 2 => fc.Args[2],
+                FilterRandom when fc.Args.Length > 1 => fc.Args[1],
+                FilterIsInState when fc.Args.Length > 3 => fc.Args[3],
+                _ => -1,
+            };
+        }
+        return false;
+    }
+
+    // CFG dominance: true when every neutral-target path from entry (0) to `after` passes through `before`
+    private bool AlwaysRunsBefore(ImpactCall before, ImpactCall after, IReadOnlyDictionary<uint, byte[]?>? configs)
+    {
+        if (Opaque || before.Shutdown || after.Shutdown || !_at.TryGetValue(before.Pc, out var b) || !_at.TryGetValue(after.Pc, out var a))
+            return false;
+        if (b == a) return true;
+        var seen = new HashSet<int>();
+        var work = new Stack<int>();
+        if (_insns.Count > 0 && b != 0) work.Push(0);
+        while (work.Count > 0)
+        {
+            var i = work.Pop();
+            if (!seen.Add(i)) continue;
+            if (i == a) return false;
+            foreach (var n in Next(i, configs))
+                if (n != b) work.Push(n);
+        }
+        return true;
+    }
 
     /// <summary>A float variable's range over the game's random value (randomValueNode: a 32-bit generator output times
     /// 2^-32, so 0 to 1), for expressions of start values, AddValues/SubValues/MulValues/DivValues (by the op variable:

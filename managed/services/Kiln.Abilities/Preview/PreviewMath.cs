@@ -42,12 +42,19 @@ internal static class PreviewMath
 
     /// <summary>The hit and the critical hit of one applyDamage call on the neutral target, in damage points: the steps
     /// before the hit sum (stat, weapon and attack scales, the player's DamageMod, the magic helper when the category has
-    /// the Magic bit), then the crit step on the base. Null scales are not applied (an unconnected input).</summary>
+    /// the Magic bit), then the crit step on the base. Null scales are not applied (an unconnected input).
+    /// Terrain mining channels (9..11: wood, stone, metal) have 0 susceptibility on every creature/NPC/player template in
+    /// the game (Susceptibility 0x183710, 27094742 KFC census) and are zeroed for creature targets; channel 12 (explosion)
+    /// has 1.0 susceptibility on neutral creatures and enters Sum unscaled (Step/Magic/CritFactor skip k = 12).</summary>
     internal static (int Hit, int Crit) Hit(ReadOnlySpan<float> raw, float? statScale, float? weaponScale, float? attackMod, float damageMod,
         bool magic, float magicMod, ReadOnlySpan<float> magicPerType, float critFactor)
     {
         Span<float> v = stackalloc float[Kinds], a = stackalloc float[Kinds];
-        for (var k = 0; k < Kinds; k++) v[k] = MathF.Abs(raw[k]);
+        for (var k = 0; k < 9; k++) v[k] = MathF.Abs(raw[k]);
+        v[9] = 0f;
+        v[10] = 0f;
+        v[11] = 0f;
+        v[12] = MathF.Abs(raw[12]);
         foreach (var f in new[] { statScale, weaponScale, attackMod })
             if (f is { } x && x != 1f) Step(v, v, x);
         v.CopyTo(a);

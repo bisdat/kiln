@@ -28,6 +28,10 @@ public enum SpellPreviewStatus
     NotASpell = 5,
     /// <summary>The caster is not a player character Kiln can read.</summary>
     NotAPlayer = 6,
+    /// <summary>The spell ref passed to <see cref="CombatPreview.PreviewSpellInstance"/> names no item now, or another item
+    /// (a stale stamp). Since 0.2.0-dev.32.26.</summary>
+    [System.Diagnostics.CodeAnalysis.Experimental("KILNX034", UrlFormat = CombatPreview.Kilnx034Url)]
+    StaleSpell = 7,
 }
 
 /// <summary>Why a <see cref="PreviewValue"/> has no number. Since 0.2.0-dev.32.1.</summary>
@@ -53,8 +57,26 @@ public readonly record struct PreviewValue(double? Value, string Unit, PreviewGa
     /// <summary>True when <see cref="Value"/> is a number.</summary>
     public bool Known => Value.HasValue;
 
+    /// <summary>Exact proven lower bound when <see cref="Value"/> is a gap (for example, at least 1 hit in a bounded zone or
+    /// at least <c>ChargeTime + FireTime</c> for a non-channelled cast interval); null when no lower bound is proven.
+    /// Since 0.2.0-dev.32.26.</summary>
+    [System.Diagnostics.CodeAnalysis.Experimental("KILNX034", UrlFormat = CombatPreview.Kilnx034Url)]
+    public double? Min { get; init; }
+
+    /// <summary>Exact proven upper bound when <see cref="Value"/> is a gap (for example, at most <c>floor(lifetime / timer) + 1</c>
+    /// hits in a zone, at most <c>ExpectedMax / CastInterval.Min</c> damage per second); null when no upper bound is proven.
+    /// Since 0.2.0-dev.32.26.</summary>
+    [System.Diagnostics.CodeAnalysis.Experimental("KILNX034", UrlFormat = CombatPreview.Kilnx034Url)]
+    public double? Max { get; init; }
+
+    /// <summary>True when <see cref="Min"/> or <see cref="Max"/> carries a proven bound. Since 0.2.0-dev.32.26.</summary>
+    [System.Diagnostics.CodeAnalysis.Experimental("KILNX034", UrlFormat = CombatPreview.Kilnx034Url)]
+    public bool HasBounds => Min.HasValue || Max.HasValue;
+
     internal static PreviewValue Of(double value, string unit) => new(value, unit, PreviewGap.None, null);
     internal static PreviewValue NotMapped(string unit, string why) => new(null, unit, PreviewGap.NotMapped, why);
+    internal static PreviewValue NotMapped(string unit, string why, double? min, double? max) =>
+        new(null, unit, PreviewGap.NotMapped, why) { Min = min, Max = max };
     internal static PreviewValue NotApplicable(string unit, string why) => new(null, unit, PreviewGap.NotApplicable, why);
 }
 
@@ -278,6 +300,11 @@ internal sealed record SpellPreviewInput(EntityId Actor, ulong Revision, ItemIns
     /// <summary>Why the hit formula or the cast times cannot be used on this build (their sigdb capability is off); null: they can.</summary>
     public string? HitCodeWhy { get; init; }
     public string? CastCodeWhy { get; init; }
+    /// <summary>How many perks of the previewed spell are unlocked (from its <see cref="ItemInstanceRef"/> or a uniquely
+    /// matched owned instance in the caster's inventories or mod storages); null: not known.</summary>
+    public int? SpellUnlocked { get; init; }
+    /// <summary>Why <see cref="SpellUnlocked"/> is not known when the caster owns several conflicting copies; null: default reason.</summary>
+    public string? SpellUnlockedWhy { get; init; }
 }
 
 /// <summary>An item's power at the level used (Kiln.Content's damage solver, GearStats.PowerAt) and its damage shares.</summary>
@@ -309,6 +336,7 @@ internal sealed record CombatPreviewContextParts(EntityId Actor, IReadOnlyList<P
 /// </summary>
 public static class CombatPreview
 {
+    internal const string Kilnx034Url = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/analyzers.md#kilnx034";
     internal const string HitUnit = "damage points per hit";
     // sigdb features (sigdb/symbols/server.d/combat-preview.json): the game code whose arithmetic the preview repeats
     internal const string HitCapability = "combat.preview_hit", CastCapability = "combat.preview_cast";
@@ -377,6 +405,40 @@ public static class CombatPreview
         if (spell.IsNone) throw new ArgumentException("no spell", nameof(spell));
         ArgumentOutOfRangeException.ThrowIfNegative(spellRank);
         ArgumentNullException.ThrowIfNull(target);
+        return PreviewCore(actor, staff, spell, ItemInstanceRef.None, spellRank, target, expectedContextRevision);
+    }
+
+    /// <summary>
+    /// What a cast of the owned <paramref name="spell"/> instance with the owned <paramref name="staff"/> would deal,
+    /// using the spell instance's exact level and unlocked perks (whether equipped, in the caster's backpack, or in a mod
+    /// player storage registered with <see cref="Items.RegisterPlayerStorage"/>). Read-only. Since 0.2.0-dev.32.26.
+    /// </summary>
+    /// <param name="actor">The caster (a player character).</param>
+    /// <param name="staff">An owned staff (in the caster's backpack, worn or held, or in one of the caster's storages), with its kiln.items stamp.</param>
+    /// <param name="spell">An owned spell instance (equipped, in the caster's backpack, or in one of the caster's storages), with its kiln.items stamp.</param>
+    /// <param name="target">The target (<see cref="SpellTargetProfile.Neutral"/>).</param>
+    /// <param name="expectedContextRevision">The revision of <see cref="Context"/> the caller shows.</param>
+    /// <returns>The preview; a refusal is a result (<see cref="SpellPreviewStatus"/>), with the current revision.</returns>
+    /// <exception cref="ArgumentException">A none actor, staff or spell, or a null target.</exception>
+    /// <exception cref="InvalidOperationException">Not on the tick thread.</exception>
+    /// <exception cref="KilnUnavailableException">Item instances (<c>items.instances</c>) or the content registries are off.</exception>
+    [System.Diagnostics.CodeAnalysis.Experimental("KILNX034", UrlFormat = Kilnx034Url)]
+    [ServerOnly]
+    [TickThreadOnly]
+    public static SpellCombatPreview PreviewSpellInstance(EntityId actor, ItemInstanceRef staff, ItemInstanceRef spell,
+        SpellTargetProfile target, ulong expectedContextRevision)
+    {
+        Services.RequireTickThread("CombatPreview.PreviewSpellInstance");
+        if (actor.IsNone) throw new ArgumentException("no actor", nameof(actor));
+        if (staff.IsNone) throw new ArgumentException("no staff", nameof(staff));
+        if (spell.IsNone) throw new ArgumentException("no spell", nameof(spell));
+        ArgumentNullException.ThrowIfNull(target);
+        return PreviewCore(actor, staff, spell.Item, spell, 0, target, expectedContextRevision);
+    }
+
+    private static SpellCombatPreview PreviewCore(EntityId actor, ItemInstanceRef staff, ItemId spell, ItemInstanceRef spellInstance,
+        int spellRank, SpellTargetProfile target, ulong expectedContextRevision)
+    {
         var parts = PartsOf(actor);
         if (parts is null) return SpellCombatPreview.Refused(SpellPreviewStatus.NotAPlayer, $"{actor} is not a player character Kiln can read", actor, 0, staff, spell);
         var revision = RevisionOf(parts);
@@ -391,13 +453,28 @@ public static class CombatPreview
         var staffGear = staffEntry is null ? null : Content.Gear(staffEntry);
         if (staffEntry is null || staffGear is not { HasDamage: true } || !IsStaff(staffEntry))
             return SpellCombatPreview.Refused(SpellPreviewStatus.NotAStaff, $"{staff.Item} is not a staff (an item with damage of its own that casts the spell it is given)", actor, revision, staff, spell);
+        int? spellUnlocked = null;
+        string? spellUnlockedWhy = null;
+        int spellInstanceLevel = 0;
+        if (!spellInstance.IsNone)
+        {
+            var spInfo = ItemInstances.Read(spellInstance);
+            if (spInfo is not { } spAt)
+                return SpellCombatPreview.Refused(SpellPreviewStatus.StaleSpell, $"{spellInstance.Entity.Id} is not that spell now (gone, or a stale stamp)", actor, revision, staff, spell);
+            if (!Owned(actor, spAt.Location.Holder))
+                return SpellCombatPreview.Refused(SpellPreviewStatus.NotOwned, $"the spell lies in {spAt.Location.Holder}, not in the caster's inventories or storages", actor, revision, staff, spell);
+            spellInstanceLevel = spAt.Record.Level;
+            spellUnlocked = spAt.Record.PerksUnlocked;
+        }
         var spellInfo = Items.Get(spell);
         var spellEntry = Content.Items.Get(spell);
         var spellGear = spellEntry is null ? null : Content.Gear(spellEntry);
         if (spellInfo is null || spellInfo.EquipSlot != 7 || spellGear is not { HasDamage: true })
             return SpellCombatPreview.Refused(SpellPreviewStatus.NotASpell, $"{spell} is not a spell item (the spell equipment slot, with damage of its own)", actor, revision, staff, spell);
         var staffLevel = Math.Max(1, at.Record.Level);
-        var spellLevel = spellRank > 0 ? spellRank : spellGear.Level;
+        var spellLevel = spellInstanceLevel > 0 ? spellInstanceLevel : spellRank > 0 ? spellRank : spellGear.Level;
+        if (spellInstance.IsNone)
+            (spellUnlocked, spellUnlockedWhy) = PreviewCasterReader.ReadOwnedSpellUnlocked(actor, spell, spellRank);
         var (staffName, staffSource) = (staffEntry.DisplayName, staffEntry.DisplayNameSource);
         var gemKilnId = at.Record.Gem.IsNone || Content.Items.Get(at.Record.Gem) is not { } gemEntry ? null : KilnIdOf(gemEntry.Name);
         // kiln#166: the game data, the caster as it is now and the staff's gem, read live; what cannot be read is a gap
@@ -406,7 +483,7 @@ public static class CombatPreview
         string? casterWhy;
         try
         {
-            (caster, casterWhy) = PreviewCasterReader.Read(actor, staff, spell, data);
+            (caster, casterWhy) = PreviewCasterReader.Read(actor, staff, spell, spellInstance, data);
         }
         catch (KilnUnavailableException e)
         {
@@ -432,6 +509,7 @@ public static class CombatPreview
                 : $"the game's hit formula (the crit and magic helpers, the attribute change and recalculation) is not verified on this build (capability {HitCapability})",
             CastCodeWhy = Capabilities.Is(CastCapability) ? null
                 : $"the game's cast builder (charge and fire times) is not verified on this build (capability {CastCapability})",
+            SpellUnlocked = spellUnlocked, SpellUnlockedWhy = spellUnlockedWhy,
         };
         return Evaluate(input);
     }
@@ -474,10 +552,10 @@ public static class CombatPreview
         var power = (float)(uint)(x.StaffDamage.Power + x.SpellDamage.Power);
         var raw = new float[PreviewMath.Kinds];
         for (var k = 0; k < 9; k++) raw[k] = power * acc[k];
-        // the whole-number kinds: the items' own numbers, not scaled (docs/re/abilities.md section 2); the hit's sum takes them,
-        // and SpellPreviewNumbers names them as a gap
+        // the whole-number kinds (wood, stone, metal, explosion): summed as signed int32s from weapon + ammo without scaling
+        // (DamageWriter 0x1956dd + 0x9478d0); wood/stone/metal have 0 susceptibility on creatures and explosion enters Sum unscaled
         for (var j = 0; j < WholeKinds.Length; j++)
-            raw[9 + j] = (float)(x.StaffDamage.Shares.GetValueOrDefault(WholeKinds[j]) + x.SpellDamage.Shares.GetValueOrDefault(WholeKinds[j]));
+            raw[9 + j] = (float)((int)x.StaffDamage.Shares.GetValueOrDefault(WholeKinds[j]) + (int)x.SpellDamage.Shares.GetValueOrDefault(WholeKinds[j]));
 
         var healing = x.SpellDamage.Shares.GetValueOrDefault(GearDamageKind.Healing) > 0 && HitKinds.All(k => x.SpellDamage.Shares.GetValueOrDefault(k) == 0);
         var interval = PreviewValue.NotMapped("s", SpellPreviewNumbers.IntervalWhy);
@@ -503,17 +581,18 @@ public static class CombatPreview
         var total = parts.Sum(p => p.Damage);
         return new SpellCombatPreview(SpellPreviewStatus.Ok, null, x.Actor, x.Revision, x.Staff, x.StaffDisplayName, x.StaffDisplayNameSource, x.StaffLevel,
             x.StaffDamage.Power, x.Spell, x.SpellDisplayName, x.SpellDisplayNameSource, x.SpellLevel, x.SpellDamage.Power, parts,
-            PreviewValue.Of(total, HitUnit), n.CritProbability, n.CritFactor, n.CritDamage, n.Expected, interval, effects)
+            PreviewValue.Of(total, HitUnit), n.CritProbability, n.CritFactor, n.CritDamage, n.Expected, n.CastInterval, effects)
         {
             Hit = n.Hit, HitMax = n.HitMax, CritDamageMax = n.CritDamageMax, HitsPerCast = n.HitsPerCast, ChargeTime = n.ChargeTime,
             FireTime = n.FireTime, DamagePerSecond = n.DamagePerSecond, Applied = n.Applied,
         };
     }
 
-    internal const string NeutralTarget = "one eligible, dry target: no armour, no susceptibility, no faction (no DamageModAgainst bonus), not soaked "
-        + "(no Vs_Soaked bonus) and no combat flags (it does not block, is not immune and ignores no kind of hit), touched by one collision of the "
-        + "damage entity per step (two collisions at once would roll its critical hit twice, and the game keeps the larger hit); a new cast at the first "
-        + "legal step, enough resources, full charge";
+    internal const string NeutralTarget = "one eligible, dry creature target: no armour, no elemental/physical susceptibility (Wood, Stone and Metal "
+        + "susceptibility is 0 on creatures so terrain mining damage does not enter creature hits; Explosion susceptibility is 1.0 and enters unscaled), "
+        + "no faction (no DamageModAgainst bonus), not soaked (no Vs_Soaked bonus) and no combat flags (it does not block, is not immune and ignores no "
+        + "kind of hit), touched by one collision of the damage entity per step (two collisions at once would roll its critical hit twice, and the game "
+        + "keeps the larger hit); a new cast at the first legal step, enough resources, full charge";
 
     // a hit kind's place in the game's damage vector (keen::DamageSetup: cut .. lightning 0-6, healing 7, poison 8)
     private static int KindIndex(int hitKind) => hitKind < 7 ? hitKind : 8;

@@ -11,16 +11,16 @@ namespace Kiln;
 /// <summary>The numbers <see cref="SpellPreviewNumbers.Compute"/> found.</summary>
 internal sealed record SpellNumbers(PreviewValue Hit, PreviewValue HitMax, PreviewValue CritProbability, PreviewValue CritFactor,
     PreviewValue CritDamage, PreviewValue CritDamageMax, PreviewValue Expected, PreviewValue HitsPerCast, PreviewValue ChargeTime,
-    PreviewValue FireTime, PreviewValue DamagePerSecond, IReadOnlyList<SpellAppliedEffect> Applied);
+    PreviewValue FireTime, PreviewValue CastInterval, PreviewValue DamagePerSecond, IReadOnlyList<SpellAppliedEffect> Applied);
 
 internal static class SpellPreviewNumbers
 {
     internal const string Probability = "probability (0-1)", Factor = "factor", PerCast = "damage points per cast", Hits = "hits per cast",
         PerSecond = "damage points per s";
 
-    internal const string IntervalWhy = "when the next cast can start depends on whether a held cast re-enters its charge after the fire step or after the "
-        + "ease-out (the ranged weapon's state machine), on how long the cast sequence's Loop events hold (they stay alive on the Preparing and Shooting state flags), and on "
-        + "the simulation step the cast ends in; Kiln has not decoded the re-entry or the ease-out's length on this build (ChargeTime and FireTime are the parts it knows)";
+    internal const string IntervalWhy = "non-channelled spells skip FireEaseOut and re-enter AimAndCharge once Fire ends (ranged_weapon::StateMachine::update), "
+        + "so ChargeTime + FireTime is the lower bound; each phase ends at a simulation step (a varying number of 1/60 s clock ticks), "
+        + "so the exact interval depends on step length and input timing";
 
     private enum Mode { On, Off, Running, SpellPerk, Standing }
 
@@ -29,7 +29,7 @@ internal static class SpellPreviewNumbers
     {
         PreviewValue G(string unit) => PreviewValue.NotMapped(unit, why);
         return new SpellNumbers(G(CombatPreview.HitUnit), G(CombatPreview.HitUnit), G(Probability), G(Factor), G(CombatPreview.HitUnit),
-            G(CombatPreview.HitUnit), G(PerCast), G(Hits), G("s"), G("s"), G(PerSecond), []);
+            G(CombatPreview.HitUnit), G(PerCast), G(Hits), G("s"), G("s"), PreviewValue.NotMapped("s", IntervalWhy), G(PerSecond), []);
     }
 
     /// <summary>The numbers of <paramref name="x"/> whose hit damage config is <paramref name="raw"/> (the game's 13 kinds);
@@ -170,10 +170,13 @@ internal static class SpellPreviewNumbers
                     Row(e, true, c.Why);
                     break;
                 case (Mode.SpellPerk, PreviewEffectRole.Attributes):
+                {
+                    var whySpell = x.SpellUnlockedWhy ?? "which perks of a spell that is not equipped are unlocked is not known";
                     foreach (var o in c.Ops)
-                        blocked.TryAdd(o.Attribute, $"{e.Name} (a perk of the spell) changes it, and which perks of a spell that is not equipped are unlocked is not known");
-                    Row(e, false, $"it changes {c.Why}, and which perks of a spell that is not equipped are unlocked is not known: the numbers that read them are gaps");
+                        blocked.TryAdd(o.Attribute, $"{e.Name} (a perk of the spell) changes it, and {whySpell}");
+                    Row(e, false, $"it changes {c.Why}, and {whySpell}: the numbers that read them are gaps");
                     break;
+                }
                 case (Mode.On or Mode.SpellPerk, PreviewEffectRole.Proc):
                     ops.AddRange(c.Ops);
                     procWhy ??= $"{e.Name}: {c.Why}";
@@ -234,9 +237,25 @@ internal static class SpellPreviewNumbers
         {
             if (spell.Perks[s] == Guid.Empty) continue;
             if (d.Perk(spell.Perks[s]) is { } perk)
-                // the equipped spell's unlocked perks run now; which perks of another spell are unlocked is not known
-                Use(perk, null, spellEquipped ? Mode.Running : Mode.SpellPerk);
-            else if (!spellEquipped) allWhy ??= $"the spell's perk {spell.Perks[s]} is not readable";
+            {
+                if (spellEquipped)
+                {
+                    if (x.SpellUnlocked is { } su && s >= su) Row(perk, false, "locked");
+                    else Use(perk, null, Mode.Running);
+                }
+                else if (x.SpellUnlocked is { } su)
+                {
+                    if (s < su) Use(perk, null, Mode.On);
+                    else Row(perk, false, "locked");
+                }
+                else if (caster is not null)
+                {
+                    // only emit unequipped-spell perk gaps when caster itself was readable (never mask CasterWhy)
+                    Use(perk, null, Mode.SpellPerk);
+                }
+            }
+            else if (!spellEquipped && (x.SpellUnlocked is not { } su || s < su))
+                allWhy ??= $"the spell's perk {spell.Perks[s]} is not readable";
         }
         if (caster is not null)
         {
@@ -264,10 +283,9 @@ internal static class SpellPreviewNumbers
 
         // ---- the hit and the critical hit ----
         // a damage config with healing is a healing hit: applyDamage drops every kind of damage for it (applydamage-new.c,
-        // the healing test before the sum); the whole-number kinds (wood, stone, metal, explosion) are in the game's sum, and
-        // what the damage writer makes of the items' whole numbers is not decoded
-        string? configWhy = raw[7] != 0 ? "the hit's damage config has healing, which makes the game's hit a healing one without its damage"
-            : raw.Skip(9).Any(v => v != 0) ? "the items carry wood, stone, metal or explosion damage, whose part in the hit is not decoded" : null;
+        // the healing test before the sum); terrain mining damage (wood, stone, metal) has 0 susceptibility on creatures and
+        // explosion enters Sum unscaled (DamageWriter 0x1956dd + 0x9478d0 + Susceptibility 0x183710)
+        string? configWhy = raw[7] != 0 ? "the hit's damage config has healing, which makes the game's hit a healing one without its damage" : null;
         var hitWhy = x.HitCodeWhy ?? configWhy ?? siteWhy;
         var critWhy = hitWhy;
         float? statScale = null, weaponScale = null;
@@ -298,7 +316,7 @@ internal static class SpellPreviewNumbers
             critFactor = Float(SpellAnalysis.CritDamageMod, ref critWhy) ?? 1f;
         }
         PreviewValue hit, hitMax, critDamage, critDamageMax, critP, critF;
-        double? expectedHit = null;
+        double? expectedHit = null, expectedHitMin = null, expectedHitMax = null;
         string? expectedWhy = null;
         var noCrit = PreviewValue.NotApplicable(CombatPreview.HitUnit, "the hit cannot be critical");
         if (hitWhy is null)
@@ -313,14 +331,20 @@ internal static class SpellPreviewNumbers
             if (!canCrit) (critDamage, critDamageMax) = (noCrit, noCrit);
             else if (critWhy is null) (critDamage, critDamageMax) = (PreviewValue.Of(lo.Crit, CombatPreview.HitUnit), PreviewValue.Of(hi.Crit, CombatPreview.HitUnit));
             else (critDamage, critDamageMax) = (PreviewValue.NotMapped(CombatPreview.HitUnit, critWhy), PreviewValue.NotMapped(CombatPreview.HitUnit, critWhy));
-            if (spread is { } sw)
-                expectedWhy = $"the hit has a random factor ({sw.Min:0.###} to {sw.Max:0.###}); its average over the game's random values is not proven, so Hit and HitMax give the range";
-            else if (!canCrit) expectedHit = lo.Hit;
+            if (!canCrit)
+            {
+                expectedHitMin = lo.Hit;
+                expectedHitMax = hi.Hit;
+            }
             else if (critWhy is null)
             {
                 var p = Math.Clamp((double)new CritStats(critChance, 0, 0, critAdder, 0, critFactor, 0).ChanceFor(false, false, magic, false), 0, 1);
-                expectedHit = (1 - p) * lo.Hit + p * lo.Crit;
+                expectedHitMin = (1 - p) * lo.Hit + p * lo.Crit;
+                expectedHitMax = (1 - p) * hi.Hit + p * hi.Crit;
             }
+            if (spread is { } sw)
+                expectedWhy = $"the hit has a random factor ({sw.Min:0.###} to {sw.Max:0.###}); its average over the game's random values is not proven, so Hit and HitMax give the range";
+            else if (expectedHitMin is { } eh) expectedHit = eh;
             else expectedWhy = critWhy;
         }
         else
@@ -344,10 +368,22 @@ internal static class SpellPreviewNumbers
             critP = PreviewValue.NotMapped(Probability, critWhy);
             critF = PreviewValue.NotMapped(Factor, critWhy);
         }
-        var hits = shape.Hits is { } h ? PreviewValue.Of(h, Hits) : PreviewValue.NotMapped(Hits, shape.HitsWhy ?? shape.SiteWhy ?? "not decoded");
+        var hits = shape.Hits is { } h ? PreviewValue.Of(h, Hits)
+            : PreviewValue.NotMapped(Hits, shape.HitsWhy ?? shape.SiteWhy ?? "not decoded", shape.HitsMin, shape.HitsMax);
         PreviewValue expected;
-        if (expectedHit is { } eh && shape.Hits is { } n && procWhy is null) expected = PreviewValue.Of(n * eh, PerCast);
-        else expected = PreviewValue.NotMapped(PerCast, expectedWhy ?? (shape.Hits is null ? hits.Why! : $"{procWhy} (its damage would add to the cast's)"));
+        if (expectedHit is { } ehExact && shape.Hits is { } n && procWhy is null) expected = PreviewValue.Of(n * ehExact, PerCast);
+        else
+        {
+            double? expMin = null, expMax = null;
+            if (procWhy is null && expectedHitMin is { } ehLo && expectedHitMax is { } ehHi)
+            {
+                double? hLo = shape.Hits ?? shape.HitsMin;
+                double? hHi = shape.Hits ?? shape.HitsMax;
+                if (hLo is { } loN) expMin = loN * ehLo;
+                if (hHi is { } hiN) expMax = hiN * ehHi;
+            }
+            expected = PreviewValue.NotMapped(PerCast, expectedWhy ?? (shape.Hits is null ? hits.Why! : $"{procWhy} (its damage would add to the cast's)"), expMin, expMax);
+        }
 
         // ---- the charge and fire times (the cast builder, RE.md sections 2 and 6) ----
         var castWhy = x.CastCodeWhy;
@@ -356,6 +392,8 @@ internal static class SpellPreviewNumbers
         if (spell.AmmoType != 2) castWhy ??= $"the spell item's ammunition type is {spell.AmmoType}, not Spell: the cast builder's other branch";
         static long? Ns(PreviewItemData it, uint config) =>
             !it.Configs.TryGetValue(config, out var b) ? 0 : b is { Length: 4 } ? (long)((double)BinaryPrimitives.ReadSingleLittleEndian(b) * 1e9) : null;
+        static bool BoolTrue(IReadOnlyDictionary<uint, byte[]?> cfg, uint id) =>
+            cfg.TryGetValue(id, out var b) && b is { Length: >= 1 } && b[0] != 0;
         PreviewValue Time(uint config, uint mod)
         {
             var why = castWhy;
@@ -366,8 +404,26 @@ internal static class SpellPreviewNumbers
         }
         var charge = Time(SpellAnalysis.ChargeTimeConfig, SpellAnalysis.SpellChargeMod);
         var fire = Time(SpellAnalysis.FireTimeConfig, SpellAnalysis.SpellFireMod);
-        var dps = PreviewValue.NotMapped(PerSecond, spell.PlacedEntity == Guid.Empty && spell.ImpactEvents > 0 && shape.SiteWhy is { } channel
-            ? channel : "it is the expected damage per cast over the cast interval, and " + IntervalWhy);
+        var channelSeq = spell.PlacedEntity == Guid.Empty && spell.ImpactEvents > 0;
+        var isChannelled = channelSeq || BoolTrue(staff.Configs, SpellAnalysis.IsChannelingConfig) || BoolTrue(spell.Configs, SpellAnalysis.IsChannelingConfig);
+        PreviewValue castInterval, dps;
+        if (isChannelled)
+        {
+            var chWhy = channelSeq && shape.SiteWhy is { } ch ? ch
+                : "a channelled spell holds its fire phase while cast input is held and enters FireEaseOut on release, whose length is not fixed";
+            castInterval = PreviewValue.NotMapped("s", chWhy);
+            dps = PreviewValue.NotMapped(PerSecond, chWhy);
+        }
+        else
+        {
+            double? intervalMin = castWhy is null && charge.Value is { } ct && fire.Value is { } ft && ct + ft > 0 ? ct + ft : null;
+            var iWhy = intervalMin is { } im
+                ? $"non-channelled spells skip FireEaseOut and re-enter AimAndCharge once Fire ends (at least ChargeTime + FireTime, {im:0.###} s), but each phase ends at a simulation step (a varying number of 1/60 s clock ticks), so the exact interval depends on step length and input timing"
+                : IntervalWhy;
+            castInterval = PreviewValue.NotMapped("s", iWhy, intervalMin, null);
+            double? dpsMax = intervalMin is > 0 && procWhy is null && (expected.Value ?? expected.Max) is { } eMax ? eMax / intervalMin.Value : null;
+            dps = PreviewValue.NotMapped(PerSecond, "it is the expected damage per cast over the cast interval, and " + iWhy, null, dpsMax);
+        }
 
         // ---- the effects the hit puts on ----
         var applied = new List<SpellAppliedEffect>();
@@ -394,7 +450,7 @@ internal static class SpellPreviewNumbers
             caster is not null ? $"{x.Talents} unlocked talent(s): in the caster's attributes as they are now (one that reacts to hits or checks the held weapon is named apart)" : $"not evaluated: {x.CasterWhy}"));
         effects.Add(new PreviewEffect("caster.effects", "Effects", DisplayNameSource.Derived, PreviewEffectKind.Buff, caster is not null,
             caster is not null ? $"{x.Effects} effect(s) on the caster: in the caster's attributes as they are now (one that reacts to hits or checks the held weapon is named apart)" : $"not evaluated: {x.CasterWhy}"));
-        return new SpellNumbers(hit, hitMax, critP, critF, critDamage, critDamageMax, expected, hits, charge, fire, dps, applied);
+        return new SpellNumbers(hit, hitMax, critP, critF, critDamage, critDamageMax, expected, hits, charge, fire, castInterval, dps, applied);
     }
 
     // no game data: the staff's perks and gem named as not evaluated, and the caster rows

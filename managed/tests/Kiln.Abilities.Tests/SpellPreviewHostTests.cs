@@ -118,6 +118,71 @@ public sealed class SpellPreviewHostTests
     }
 
     [Fact]
+    public void RealLightningBallAndShockWispProgramsResolveToSingleDamageSite()
+    {
+        // Real 27094742 game programs: LightningBall_3 (c27c41b9) + Base_Player_ApplyStaminaDamage_IntScaling (1704a6f1),
+        // ShockWisp (18ef0b22), and Lightning Totem (9f84a74f).
+        var ball = Program("c27c41b9");
+        var stamina = Program("1704a6f1");
+        var wisp = Program("18ef0b22");
+        var totem = Program("9f84a74f");
+        var noCfg = new Dictionary<uint, byte[]?>();
+        var ballGuid = ball.Guid;
+        var stamGuid = stamina.Guid;
+        var wispGuid = wisp.Guid;
+        var totemGuid = totem.Guid;
+        var staffItem = new PreviewItemData(1, Guid.Empty, Guid.Empty, noCfg, [], 0, 0) { AmmoType = 2 };
+        var d = new HostProgData();
+        d.Programs[ballGuid] = ball;
+        d.Programs[stamGuid] = stamina;
+        d.Programs[wispGuid] = wisp;
+        d.Programs[totemGuid] = totem;
+        // LightningBall_3 template binds WaitTime (0xe21b4b72) = 0.5s, LifeTime = 8s; c27c41b9 defaults reference the real
+        // Base_Player_ApplyStaminaDamage_IntScaling template (02fe2e7a...) and hit VFX template (50bb5cda..., no program)
+        var stamTemplate = new Guid("02fe2e7a-aa7f-4707-b75c-9284381f5917");
+        var vfxTemplate = new Guid("50bb5cda-61bd-468a-89cc-d902e114f7bd");
+        var waitCfg = new Dictionary<uint, byte[]?> { [0xe21b4b72] = BitConverter.GetBytes(500_000_000L) };
+        d.Templates[ballGuid] = new PreviewTemplate(ballGuid, "Projectile_Player_Staff_LightningBall_3", ballGuid, 8_000_000_000L, waitCfg);
+        d.Templates[stamTemplate] = new PreviewTemplate(stamTemplate, "Base_Player_ApplyStaminaDamage_IntScaling", stamGuid, null, noCfg);
+        d.Templates[vfxTemplate] = new PreviewTemplate(vfxTemplate, "VFX_LightningBall_Hit", Guid.Empty, null, noCfg);
+        var ballSpell = new PreviewItemData(2, ballGuid, Guid.Empty, noCfg, [], 1, 0) { AmmoType = 2 };
+        var ballShape = SpellAnalysis.Shape(d, staffItem, ballSpell);
+        Assert.NotNull(ballShape.Site);
+        Assert.Equal("Projectile_Player_Staff_LightningBall_3", ballShape.Site!.Entity);
+        Assert.Contains("at most 17 hits", ballShape.HitsWhy);
+        Assert.Equal(1, ballShape.HitsMin);
+        Assert.Equal(17, ballShape.HitsMax);
+
+        // ShockWisp: 3 mutually exclusive branches differing only in hitReactionType and noiseRange -> 1 site
+        d.Templates[wispGuid] = new PreviewTemplate(wispGuid, "Projectile_Companion_ShockWisp", wispGuid, null, noCfg);
+        var wispSpell = new PreviewItemData(3, wispGuid, Guid.Empty, noCfg, [], 1, 0) { AmmoType = 2 };
+        var wispShape = SpellAnalysis.Shape(d, staffItem, wispSpell);
+        Assert.NotNull(wispShape.Site);
+        Assert.Equal("Projectile_Companion_ShockWisp", wispShape.Site!.Entity);
+
+        // Lightning Totem: AlreadyStunned genuinely omits AttackCategory (args[15]) -> still 2 distinct damage sites
+        d.Templates[totemGuid] = new PreviewTemplate(totemGuid, "Projectile_Companion_Totem_Lightning", totemGuid, null, noCfg);
+        var totemSpell = new PreviewItemData(4, totemGuid, Guid.Empty, noCfg, [], 1, 0) { AmmoType = 2 };
+        var totemShape = SpellAnalysis.Shape(d, staffItem, totemSpell);
+        Assert.Null(totemShape.Site);
+        Assert.Contains("2 damage sites", totemShape.SiteWhy);
+    }
+
+    private sealed class HostProgData : IPreviewData
+    {
+        public readonly Dictionary<Guid, PreviewTemplate> Templates = new();
+        public readonly Dictionary<Guid, ImpactProgramModel> Programs = new();
+        public PreviewItemData? Item(uint id) => null;
+        public PreviewTemplate? Template(Guid guid) => Templates.GetValueOrDefault(guid);
+        public ImpactProgramModel? Program(Guid guid) => Programs.GetValueOrDefault(guid);
+        public PreviewEffectData? Perk(Guid guid) => null;
+        public PreviewBuffData? Buff(uint id) => null;
+        public IReadOnlyList<PreviewAttrGroup> Groups => [];
+        public float? PerPoint => 0.05f;
+        public uint? CategoryMod(Guid category) => null;
+    }
+
+    [Fact]
     public void TheStaffCategorysDamageModIsTheFnvOfItsGuid()
     {
         var groups = Groups();

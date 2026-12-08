@@ -103,12 +103,17 @@ internal sealed record PreviewApplied(uint Buff, PreviewAppliedKind Kind, long? 
     public string? NotPeriodicWhy { get; init; }
 }
 
-internal sealed record SpellShape(PreviewSite? Site, string? SiteWhy, int? Hits, string? HitsWhy, IReadOnlyList<PreviewApplied> Applied);
+internal sealed record SpellShape(PreviewSite? Site, string? SiteWhy, int? Hits, string? HitsWhy, IReadOnlyList<PreviewApplied> Applied)
+{
+    /// <summary>Proven inclusive lower/upper hit bounds when <see cref="Hits"/> is a gap (bounded zones, multi-spawn casts).</summary>
+    public int? HitsMin { get; init; }
+    public int? HitsMax { get; init; }
+}
 
 internal static class SpellAnalysis
 {
-    // configs (FNV of the config names; docs/re/abilities.md, RE.md section 2)
-    internal const uint ChargeTimeConfig = 0x579b2657, FireTimeConfig = 0x41a7d373, WandConfig = 0x1e8302eb;
+    // configs (FNV of the config names; docs/re/abilities.md, RE.md section 2, server 27094742 0x214200)
+    internal const uint ChargeTimeConfig = 0x579b2657, FireTimeConfig = 0x41a7d373, WandConfig = 0x1e8302eb, IsChannelingConfig = 0xd2a76272;
     // attributes (FNV of their declaration GUIDs; RE.md section 1)
     internal const uint DamageMod = 0xb86636b9, CritChance = 0x67369c1b, CritAdderMelee = 0xaca624c1, CritAdderRanged = 0xf07290d0,
         CritAdderMagic = 0x18f5e41f, CritDamageMod = 0x91b73308, MagicDamageMod = 0x222b02e3, SpellChargeMod = 0x4ecf6f15, SpellFireMod = 0x4cb92eb8;
@@ -170,7 +175,7 @@ internal static class SpellAnalysis
         if (spell.PlacedEntity == Guid.Empty)
             return new SpellShape(null, spell.ImpactEvents > 0 ? ChannelWhy(spell.ImpactEvents)
                 : "the spell spawns no entity of its own (a summon, a totem or an effect on the caster)", null, null, []);
-        var sites = new List<(PreviewSite Site, Rerun? Rerun, long? Life, long? Clear)>();
+        var sites = new List<(PreviewSite Site, Rerun? Rerun, long? Life, long? Clear, bool ZeroDamage)>();
         string? why = null;
         var spawnsAgain = false;
         var unreachable = 0;
@@ -187,7 +192,7 @@ internal static class SpellAnalysis
             long? clear = null;
             // this instance's own sites: an entity it spawns is an impact of its own, with a hit set and a re-hit timer of its own
             var first = sites.Count;
-            var own = new List<(PreviewSite Site, Rerun? Rerun)>();
+            var own = new List<(PreviewSite Site, Rerun? Rerun, bool ZeroDamage)>();
             foreach (var c in p.Calls)
             {
                 if (c.Shutdown) continue;
@@ -206,7 +211,7 @@ internal static class SpellAnalysis
                         clear = TimeOf(p.Start(c.Args[0], cfg));
                         break;
                     case ImpactProgramModel.ApplyDamage:
-                        own.Add((new PreviewSite(p, c, cfg, t.Name), p.Reruns(c, cfg)));
+                        own.Add((new PreviewSite(p, c, cfg, t.Name), p.Reruns(c, cfg), p.IsZeroDamage(c, cfg)));
                         break;
                     case ImpactProgramModel.ApplyBuff:
                         if (GuidOf(p.Start(c.Args[0], cfg)) is not { } buff || buff == Guid.Empty) break;
@@ -218,19 +223,20 @@ internal static class SpellAnalysis
                     case ImpactProgramModel.SpawnEntity:
                         if (GuidOf(p.Start(c.Args[5], cfg)) is not { } child) { why = $"{t.Name} spawns a template its program computes"; return; }
                         if (child == Guid.Empty) break;
-                        if (p.OnCycle(c, cfg) != false) spawnsAgain = true;
+                        var beforeNonZero = sites.Count(s => !s.ZeroDamage);
                         Walk(child, depth + 1);
+                        if (sites.Count(s => !s.ZeroDamage) > beforeNonZero && p.OnCycle(c, cfg) != false) spawnsAgain = true;
                         break;
                 }
             }
             // the sites of one instance that differ only in where they hit (the target they name, the hit reaction) land the same hit,
             // and the game keeps one hit per target and impact in a step: they are one site (Lightburst: four sites by faction). The
             // merged site runs again when one of them runs again, or one runs after another; in a later step that is another hit
-            var groups = new List<List<(PreviewSite Site, Rerun? Rerun)>>();
+            var groups = new List<List<(PreviewSite Site, Rerun? Rerun, bool ZeroDamage)>>();
             foreach (var s in own)
                 if (groups.Find(gr => SameHit(gr[0].Site, s.Site)) is { } same) same.Add(s);
                 else groups.Add([s]);
-            var merged = new List<(PreviewSite, Rerun?, long?, long?)>();
+            var merged = new List<(PreviewSite, Rerun?, long?, long?, bool)>();
             foreach (var gr in groups)
             {
                 Rerun? rerun = Rerun.None;
@@ -241,48 +247,57 @@ internal static class SpellAnalysis
                         if (!ReferenceEquals(a.Site.Call, b.Site.Call))
                             rerun = rerun is { } r1 && p.Follows(a.Site.Call, b.Site.Call, cfg) is { } rb ? r1 | rb : null;
                 }
-                merged.Add((gr[0].Site, rerun, t.LifeNs, clear));
+                merged.Add((gr[0].Site, rerun, t.LifeNs, clear, gr.All(x => x.ZeroDamage)));
             }
             sites.InsertRange(first, merged);
         }
         Walk(spell.PlacedEntity, 0);
         if (why is not null) return new SpellShape(null, why, null, null, Applied());
+        // kiln#209: ignore 0-damage stamina-break/stun triggers (createDamageSetup with all-zero channels, e.g.
+        // Base_Player_ApplyStaminaDamage_IntScaling) when a real health-damage site is present alongside them
+        if (sites.Any(s => !s.ZeroDamage))
+            sites = sites.Where(s => !s.ZeroDamage).ToList();
         if (sites.Count == 0)
             return new SpellShape(null, unreachable > 0 ? "the spell's damage (applyDamage) sits behind a branch the neutral target does not take (a hit it blocks)"
                 : "the spell's entities have no damage site (applyDamage)", null, null, Applied());
         if (sites.Count > 1)
             return new SpellShape(null, $"{sites.Count} damage sites ({string.Join(", ", sites.Select(s => s.Site.Entity).Distinct())}) can hit the neutral target: which of them land on one target is not decoded",
                 null, null, Applied());
-        var (site, rerun, lifeNs, clearNs) = sites[0];
+        var (site, rerun, lifeNs, clearNs, _) = sites[0];
         if (site.Call.Args[14] != site.Program.FirstDamageVar)
             return new SpellShape(null, $"{site.Entity}'s hit does not take the variable the game writes the items' damage into", null, null, Applied());
         if (site.Program.Written(site.Call.Args[14]))
             return new SpellShape(null, $"{site.Entity}'s program changes the damage its hit takes as it runs", null, null, Applied());
         string? hitsWhy = null;
+        int? hitsMin = null, hitsMax = null;
         if (rerun is null)
             hitsWhy = $"{site.Entity}'s program uses subroutines, whose control flow Kiln does not follow";
         else if ((rerun & Rerun.LaterStep) != 0)
-            hitsWhy = ZoneWhy(site, clearNs, lifeNs);
+            (hitsWhy, hitsMin, hitsMax) = ZoneInfo(site, clearNs, lifeNs);
         else if (spawnsAgain)
             hitsWhy = "an entity of the spell can spawn the damage entity more than once";
         else if (spell.SpawnsVary > 0)
             hitsWhy = "how many times one cast spawns the spell's entity depends on its sequence's spawn count range, chance or skill and tag conditions";
         else if (spell.SpawnEvents != 1)
+        {
             hitsWhy = spell.SpawnEvents == 0 ? "the spell's sequences do not spawn its entity themselves" : $"one cast spawns the spell's entity {spell.SpawnEvents} times, each its own impact that lands at most one hit on a target; how many land on one target (at most {spell.SpawnEvents}) depends on where they land";
+            if (spell.SpawnEvents > 1 && spell.OtherSpawns == 0 && spell.ImpactEvents == 0)
+                (hitsMin, hitsMax) = (1, spell.SpawnEvents);
+        }
         else if (spell.OtherSpawns > 0 || spell.ImpactEvents > 0)
             hitsWhy = $"the spell's sequences also start {spell.OtherSpawns + spell.ImpactEvents} other entit(ies) or impact(s), whose hits Kiln does not follow";
         // a hit the program makes again in the same step (a pass over the step's collision events) lands once: the game keeps the
         // largest hit of one impact on one target in a step (combat/HitConclusion), so a cast lands one hit on the target
-        return new SpellShape(site, null, hitsWhy is null ? 1 : null, hitsWhy, Applied());
+        return new SpellShape(site, null, hitsWhy is null ? 1 : null, hitsWhy, Applied()) { HitsMin = hitsMin, HitsMax = hitsMax };
     }
 
-    // two applyDamage calls of one program whose arguments are the same variables apart from the target, the hit reaction and the
-    // wasBlocked output: the same hit on whichever target they name
+    // two applyDamage calls of one program whose arguments are the same variables apart from the target, the hit reaction,
+    // AI noise range (args[8], never enters HP damage: applydamage-new.c) and the wasBlocked output: the same hit on whichever target they name
     private static bool SameHit(PreviewSite a, PreviewSite b)
     {
         if (a.Program != b.Program || a.Call.Args.Length != b.Call.Args.Length) return false;
         for (var k = 0; k < a.Call.Args.Length; k++)
-            if (k is not (0 or 2 or 13) && a.Call.Args[k] != b.Call.Args[k]) return false;
+            if (k is not (0 or 2 or 8 or 13) && a.Call.Args[k] != b.Call.Args[k]) return false;
         return true;
     }
 
@@ -291,18 +306,23 @@ internal static class SpellAnalysis
         + "of hits depends on how long the player channels, and the repeat's period is the sequence loop's timing, which Kiln has not decoded on this build";
 
     // a damage call that can run in a later step: the zone's re-hit rule bounds the hits, the simulation's steps decide them
-    private static string ZoneWhy(PreviewSite site, long? clearNs, long? lifeNs)
+    private static (string Why, int? Min, int? Max) ZoneInfo(PreviewSite site, long? clearNs, long? lifeNs)
     {
         var a = site.Call.Args;
         var ignores = a.Length > 23 && a[23] >= 0 && site.Program.Start(a[23], site.Configs) is { Length: >= 1 } ic && ic[0] != 0;
+        var filters = site.Program.FiltersConsecutiveHits(site.Call, site.Configs);
         var why = $"a zone: {site.Entity} can hit the same target again" + (clearNs is { } cn ? $" (it forgets its hits every {cn / 1e9:0.###} s)" : "")
             + (lifeNs is { } ln ? $" during its lifetime of {ln / 1e9:0.###} s" : "");
-        // the hit set forgets an entry once it is a re-hit timer old, so two hits on one target are at least a timer apart: at most
-        // lifetime / timer + 1 hits (RE.md "Zones"); which step the next one lands in depends on the simulation step length
-        if (ignores && clearNs is > 0 && lifeNs is > 0)
-            why += $"; one target takes at most {lifeNs.Value / clearNs.Value + 1} hits from it, and how many depends on when it is in the zone and on the simulation's step length, which are not fixed";
-        else why += "; how many hits one target takes is not decoded";
-        return why;
+        // the hit set forgets an entry once it is a re-hit timer old, and per-hit apply (0x194190 -> 0x9aafd0) inserts every hit
+        // unconditionally, so either ignoreConsecutiveHits or filterConsecutiveHits enforces at least a timer between hits:
+        // at most floor(lifetime / timer) + 1 hits (RE.md "Zones"); which step the next one lands in depends on step length
+        if ((ignores || filters) && clearNs is > 0 && lifeNs is > 0)
+        {
+            var max = (int)(lifeNs.Value / clearNs.Value + 1);
+            why += $"; one target takes at most {max} hits from it, and how many depends on when it is in the zone and on the simulation's step length, which are not fixed";
+            return (why, 1, max);
+        }
+        return (why + "; how many hits one target takes is not decoded", null, null);
     }
 
     // an effect the hit puts on: its kind from the effect's own program, else from the hit's calls
