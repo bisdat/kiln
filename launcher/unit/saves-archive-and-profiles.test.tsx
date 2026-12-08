@@ -237,6 +237,77 @@ test("mock per-profile save isolation defaults OFF, seeds empty/copy, and swaps 
     seedMode: null,
   });
   expect(off.profile.isolatedSaves ?? false).toBe(false);
+
+  // CopyCurrent on an INACTIVE profile while game is running must refuse!
+  const inactive = await mockInvoke<{ id: string }>("profile_create", {
+    name: "Inactive Copy Test",
+    copyFrom: null,
+  });
+  mockStartOutside(0, gid);
+  await expect(
+    mockInvoke("saves_profile_set_isolation", {
+      profileId: inactive.id,
+      gameId: gid,
+      isolated: true,
+      seedMode: "copy-current",
+    }),
+  ).rejects.toThrow();
+  mockStopGame(gid);
+});
+
+test("mock profile_save preserves isolatedSaves, gameId=null rules, and profile_delete clears stashes", async () => {
+  ensureStorage();
+  const { mockInvoke } = await import("../src/api/mock");
+  const gid = "client-steam";
+  const p2 = await mockInvoke<{ id: string }>("profile_create", {
+    name: "Delete Guard Test",
+    copyFrom: null,
+  });
+
+  // CopyCurrent without a gameId must refuse!
+  await expect(
+    mockInvoke("saves_profile_set_isolation", {
+      profileId: p2.id,
+      gameId: null,
+      isolated: true,
+      seedMode: "copy-current",
+    }),
+  ).rejects.toThrow();
+
+  // Disable without gameId restores live saves owned by this profile back to shared
+  await mockInvoke("saves_profile_set_isolation", {
+    profileId: p2.id,
+    gameId: gid,
+    isolated: true,
+    seedMode: "empty",
+  });
+  await mockInvoke("profile_activate", { profileId: p2.id, gameId: gid });
+  await expect(mockInvoke("profile_delete", { profileId: p2.id })).rejects.toThrow();
+  const offNoGame = await mockInvoke<SetIsolationResult>("saves_profile_set_isolation", {
+    profileId: p2.id,
+    gameId: null,
+    isolated: false,
+    seedMode: null,
+  });
+  expect(offNoGame.profile.isolatedSaves ?? false).toBe(false);
+  expect((await mockInvoke<ProfileSavesStatus>("saves_profile_status", { gameId: gid })).liveOwner.kind).toBe("shared");
+  await mockInvoke("profile_activate", { profileId: "ember-run", gameId: gid });
+
+  // profile_save preserves isolatedSaves, and deleting an isolated profile clears stashedProfiles
+  await mockInvoke("saves_profile_set_isolation", {
+    profileId: p2.id,
+    gameId: gid,
+    isolated: true,
+    seedMode: "empty",
+  });
+  const loadedProf = await mockInvoke<Record<string, unknown>>("profile_get", { profileId: p2.id });
+  const savedProf = await mockInvoke<Record<string, unknown>>("profile_save", {
+    profile: { ...loadedProf, isolatedSaves: false },
+  });
+  expect(savedProf.isolatedSaves).toBe(true);
+  await mockInvoke("profile_delete", { profileId: p2.id });
+  const stAfterDel = await mockInvoke<ProfileSavesStatus>("saves_profile_status", { gameId: gid });
+  expect(stAfterDel.stashedProfiles.some((s) => s.profileId === p2.id)).toBe(false);
 });
 
 test("every locale translates all new save archive and per-profile save keys", () => {

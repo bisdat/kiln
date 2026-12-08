@@ -192,15 +192,19 @@ export function ProfileIsolationModal({
 }) {
   const tr = useT();
   const qc = useQueryClient();
+  const defaultSeed = (): SeedMode =>
+    hasExistingStash ? "keep-existing" : gameId ? "copy-current" : "empty";
   const [isolated, setIsolated] = useState(!currentlyIsolated);
-  const [seed, setSeed] = useState<SeedMode>(hasExistingStash ? "keep-existing" : "copy-current");
+  const [seed, setSeed] = useState<SeedMode>(defaultSeed);
 
   useEffect(() => {
     if (open) {
       setIsolated(!currentlyIsolated);
-      setSeed(hasExistingStash ? "keep-existing" : "copy-current");
+      setSeed(hasExistingStash ? "keep-existing" : gameId ? "copy-current" : "empty");
     }
-  }, [open, currentlyIsolated, hasExistingStash]);
+    // Intentionally depend on [open, profileId] so background status polls never overwrite user choices while open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, profileId]);
 
   const apply = useMutation({
     mutationFn: () =>
@@ -208,7 +212,12 @@ export function ProfileIsolationModal({
     onSuccess: (res) => {
       qc.setQueryData(qk.profile(profileId), res.profile);
       qc.invalidateQueries({ queryKey: qk.profiles });
-      if (gameId) invalidateGame(qc, gameId);
+      if (gameId) {
+        if (res.status) qc.setQueryData(qk.profileSaves(gameId), res.status);
+        invalidateGame(qc, gameId);
+      } else {
+        qc.invalidateQueries({ queryKey: ["saves_profile_status"] });
+      }
       toast.ok(
         isolated
           ? tr("profileSaves.enabledToast", { name: profileName })
@@ -279,18 +288,20 @@ export function ProfileIsolationModal({
                   </span>
                 </label>
               )}
-              <label className="k-row" style={{ gap: 8, alignItems: "flex-start", cursor: "pointer" }}>
-                <input
-                  type="radio"
-                  name="seed-mode"
-                  checked={seed === "copy-current"}
-                  onChange={() => setSeed("copy-current")}
-                />
-                <span className="k-stack" style={{ gap: 2 }}>
-                  <span>{tr("profileSaves.seedCopy")}</span>
-                  <span className="k-hint">{tr("profileSaves.seedCopyHint")}</span>
-                </span>
-              </label>
+              {!!gameId && (
+                <label className="k-row" style={{ gap: 8, alignItems: "flex-start", cursor: "pointer" }}>
+                  <input
+                    type="radio"
+                    name="seed-mode"
+                    checked={seed === "copy-current"}
+                    onChange={() => setSeed("copy-current")}
+                  />
+                  <span className="k-stack" style={{ gap: 2 }}>
+                    <span>{tr("profileSaves.seedCopy")}</span>
+                    <span className="k-hint">{tr("profileSaves.seedCopyHint")}</span>
+                  </span>
+                </label>
+              )}
               <label className="k-row" style={{ gap: 8, alignItems: "flex-start", cursor: "pointer" }}>
                 <input
                   type="radio"
@@ -447,14 +458,12 @@ export function RestoreArchiveModal({
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
 
   useEffect(() => {
-    if (!open) {
-      setSelected("");
-      setConfirmOverwrite(false);
-    }
-  }, [open]);
+    setSelected("");
+    setConfirmOverwrite(false);
+  }, [open, archive?.id]);
 
   useEffect(() => {
-    if (q.data && !selected) {
+    if (q.data && (!selected || !q.data.some((o) => o.slotKey === selected))) {
       const rec = q.data.find((o) => o.recommended) ?? q.data[0];
       if (rec) setSelected(rec.slotKey);
     }

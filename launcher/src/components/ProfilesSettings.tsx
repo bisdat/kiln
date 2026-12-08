@@ -174,6 +174,7 @@ export function ProfilesCard() {
             qc.removeQueries({ queryKey: ["profile_resolve", id] });
             toast.ok(t("profilesSettings.deleted"));
             qc.invalidateQueries({ queryKey: qk.profiles });
+            qc.invalidateQueries({ queryKey: ["saves_profile_status"] });
           }
           catch (e) { toast.error(e); throw e; }
         }} />

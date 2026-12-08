@@ -1829,7 +1829,7 @@ const handlers: Record<string, Handler> = {
     const cur = profiles.get(p.id) ?? reject("not_found", `No profile '${p.id}'.`);
     if (cur.created !== p.created) reject("conflict", `profile ${p.id} was deleted and made again meanwhile; this change was for the deleted one, reload it`);
     if (cur.generation !== p.generation) reject("conflict", "The profile changed elsewhere. Reload it.");
-    const next = { ...clone(p), generation: p.generation + 1, updated: now() };
+    const next = { ...clone(p), isolatedSaves: cur.isolatedSaves, generation: p.generation + 1, updated: now() };
     // kiln_manage::profile::save keeps the newest MOD_SETS_KEPT (5) mod sets
     if (next.modSets && next.modSets.length > 5) next.modSets = next.modSets.slice(-5);
     if (next.modSets && !next.modSets.length) delete next.modSets;
@@ -1841,7 +1841,13 @@ const handlers: Record<string, Handler> = {
     const id = S(a.profileId);
     if (!profiles.has(id)) reject("not_found", `No profile '${id}'.`);
     if (Object.values(activations).some((x) => x?.profileId === id)) reject("conflict", "Active profiles can't be deleted. Activate another first.");
+    if (Object.values(liveSaveOwner).some((o) => o.kind === "profile" && o.profileId === id)) {
+      reject("conflict", "This profile currently owns live worlds or characters; switch back to another profile first.");
+    }
     profiles.delete(id);
+    for (const gStashes of Object.values(stashedSaveSets)) {
+      delete gStashes[`profile:${id}`];
+    }
     return null;
   },
   profile_resolve: (a) => resolve(profiles.get(S(a.profileId)) ?? reject("not_found", "No such profile."), (a.side as "client" | "server") ?? "client", a.gameId ? S(a.gameId) : null),
@@ -2441,35 +2447,43 @@ const handlers: Record<string, Handler> = {
     const isolated = Boolean(a.isolated);
     const seedMode = (a.seedMode as SeedMode | null) ?? null;
     const cur = profiles.get(pid) ?? reject("not_found", `No profile '${pid}'.`);
+    if (isolated && seedMode === "copy-current" && !gid) {
+      reject("invalid_argument", "Copying current worlds and characters requires selecting a game installation.");
+    }
+    const profOwner: SaveOwner = { kind: "profile", profileId: pid };
     let backupId: string | null = null;
-    let steamCloudWarning = false;
+    let liveModified = false;
+    let hasSteamCloud = false;
     if (gid) {
       gameOf(gid);
-      steamCloudWarning = true;
+      hasSteamCloud = true;
       const stashes = (stashedSaveSets[gid] ??= {});
-      const profOwner: SaveOwner = { kind: "profile", profileId: pid };
       const activeHere = activations[gid]?.profileId === pid;
-      if (isolated && !cur.isolatedSaves) {
+      const liveKey = ownerKey(currentOwner(gid));
+      if (isolated && (!cur.isolatedSaves || (activeHere && liveKey !== ownerKey(profOwner)))) {
         const seed: SeedMode = seedMode ?? (stashes[ownerKey(profOwner)] ? "keep-existing" : "copy-current");
         if (activeHere) {
-          if (running[gid]) reject("game_running", "Quit Enshrouded before enabling isolated saves on the active profile.");
-          if (seed === "copy-current") {
-            backupId = makeBackup(gid, "profile-swap", `before isolating saves for profile "${cur.name}"`).id;
-            const managed = gameSaveFiles(gid).filter((s) => s.kind !== "other");
-            stashes["shared"] = { files: clone(managed), updated: now() };
-            stashes[ownerKey(profOwner)] = { files: clone(managed), updated: now() };
-            liveSaveOwner[gid] = profOwner;
-          } else if (seed === "empty") {
-            stashes[ownerKey(profOwner)] = { files: [], updated: now() };
-            syncMockProfileSaves(gid, profOwner);
-            backupId = backups[gid]?.[0]?.id ?? null;
-          } else {
-            stashes[ownerKey(profOwner)] ??= { files: [], updated: now() };
-            syncMockProfileSaves(gid, profOwner);
-            backupId = backups[gid]?.[0]?.id ?? null;
+          if (liveKey !== ownerKey(profOwner)) {
+            if (running[gid]) reject("game_running", "Quit Enshrouded before enabling isolated saves on the active profile.");
+            if (seed === "copy-current") {
+              backupId = makeBackup(gid, "profile-swap", `before isolating saves for profile "${cur.name}"`).id;
+              const managed = gameSaveFiles(gid).filter((s) => s.kind !== "other");
+              stashes["shared"] = { files: clone(managed), updated: now() };
+              stashes[ownerKey(profOwner)] = { files: clone(managed), updated: now() };
+              liveSaveOwner[gid] = profOwner;
+            } else if (seed === "empty") {
+              stashes[ownerKey(profOwner)] = { files: [], updated: now() };
+              liveModified = syncMockProfileSaves(gid, profOwner) || liveModified;
+              backupId = backups[gid]?.[0]?.id ?? null;
+            } else {
+              stashes[ownerKey(profOwner)] ??= { files: [], updated: now() };
+              liveModified = syncMockProfileSaves(gid, profOwner) || liveModified;
+              backupId = backups[gid]?.[0]?.id ?? null;
+            }
           }
-        } else {
+        } else if (!cur.isolatedSaves) {
           if (seed === "copy-current") {
+            if (running[gid]) reject("game_running", "Quit Enshrouded before copying active saves into another profile.");
             stashes[ownerKey(profOwner)] = { files: clone(gameSaveFiles(gid).filter((s) => s.kind !== "other")), updated: now() };
           } else if (seed === "empty") {
             stashes[ownerKey(profOwner)] = { files: [], updated: now() };
@@ -2477,10 +2491,21 @@ const handlers: Record<string, Handler> = {
             stashes[ownerKey(profOwner)] ??= { files: [], updated: now() };
           }
         }
-      } else if (!isolated && cur.isolatedSaves && ownerKey(currentOwner(gid)) === ownerKey(profOwner)) {
+      } else if (!isolated && ownerKey(currentOwner(gid)) === ownerKey(profOwner)) {
         if (running[gid]) reject("game_running", "Quit Enshrouded before switching back to shared saves.");
-        syncMockProfileSaves(gid, { kind: "shared" });
+        liveModified = syncMockProfileSaves(gid, { kind: "shared" }) || liveModified;
         backupId = backups[gid]?.[0]?.id ?? null;
+      }
+    }
+    if (!isolated) {
+      for (const otherId of Object.keys(liveSaveOwner)) {
+        if (otherId === gid) continue;
+        if (ownerKey(currentOwner(otherId)) === ownerKey(profOwner)) {
+          if (running[otherId]) reject("game_running", "Quit Enshrouded before switching back to shared saves.");
+          liveModified = syncMockProfileSaves(otherId, { kind: "shared" }) || liveModified;
+          hasSteamCloud = true;
+          if (!backupId) backupId = backups[otherId]?.[0]?.id ?? null;
+        }
       }
     }
     const next: Profile = { ...clone(cur), isolatedSaves: isolated, generation: cur.generation + 1, updated: now() };
@@ -2490,7 +2515,7 @@ const handlers: Record<string, Handler> = {
       profile: clone(next),
       status: gid ? mockProfileSavesStatus(gid) : null,
       backupId,
-      steamCloudWarning,
+      steamCloudWarning: liveModified && hasSteamCloud,
     } satisfies SetIsolationResult;
   },
 
