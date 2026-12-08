@@ -324,7 +324,7 @@ void prime_api(bool lines_row = true, bool values_row = true) {
 
 void tooltip_api_lines() {
     static_assert(offsetof(KilnUiValuesApi, tooltip_values) == 136 && offsetof(KilnUiValuesApi, tooltip_native_state) == 144 &&
-                  sizeof(KilnUiValuesApi) == 152);
+                  offsetof(KilnUiValuesApi, gemforge_linked_stock) == 152 && sizeof(KilnUiValuesApi) == 160);
     static_assert(offsetof(KilnUiLineWriter, append) == 280 && offsetof(KilnUiLineWriter, append_line) == 288 &&
                   sizeof(KilnUiLineWriter) == 296 && sizeof(KilnUiTooltipNativeState) == 152);
     prime_api();
