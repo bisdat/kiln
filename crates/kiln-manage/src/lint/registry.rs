@@ -233,7 +233,7 @@ pub(super) fn clients(m: &LMod, mods: &[LMod]) -> Option<&'static str> {
                 let registry = edit.str_of("registry")?;
                 let need = if let Some(operation) = edit.str_of("entry") {
                     match (registry, operation) {
-                        ("loot", "remove") => 0,
+                        ("loot", "remove") | ("drops", "add") => 0,
                         ("items" | "recipes", "add" | "remove") => 1,
                         _ => return None,
                     }

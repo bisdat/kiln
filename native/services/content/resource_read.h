@@ -13,9 +13,17 @@ namespace gd {
 // lifetime and uses ordinary guarded reads. Suspend this scope before calling out of the walk.
 class ResourceReadScope {
 public:
+    struct Span {
+        uintptr_t begin;
+        size_t size;
+    };
     ResourceReadScope(const void* data, size_t size)
         : begin_(reinterpret_cast<uintptr_t>(data)), size_(size), previous_(active_) {
         active_ = data ? this : nullptr;
+    }
+    explicit ResourceReadScope(Span s)
+        : begin_(s.begin), size_(s.size), previous_(active_) {
+        active_ = s.begin ? this : nullptr;
     }
     ~ResourceReadScope() { active_ = previous_; }
     ResourceReadScope(const ResourceReadScope&) = delete;

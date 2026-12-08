@@ -284,6 +284,7 @@ void run() {
     check(fake::state[{"pack:a", "content/x.json"}] == R"({"v":"old"})" && fake::state[{"pack:b", "content/b.json"}] == R"({"v":"b"})",
           "before: the service holds a's and b's sections");
     const uint64_t t2_version = def(kT2)->version;
+    const_cast<kc::gd::Def*>(def(kT2))->parse_notes = {"before-note"};
 
     // ---- the application with the pack that throws: b first, then a (marked)
     kc::gd_packs_begin();
@@ -293,6 +294,7 @@ void run() {
     kc::gd_pack_mark(kA);
     check(define(kA, clone(kT1, "TplOne", 10)), "throw: a's pack clones T1");
     check(define(kA, clone(kT2, "TplTwo", 20)) && def(kT2)->fields["x"] == 20, "throw: a's pack redefines T2 (x 20)");
+    const_cast<kc::gd::Def*>(def(kT2))->parse_notes.push_back("stale-pack-note");
     check(define(kA, clone(kT3, "TplThree", 30)) && def(kT3)->owner == kA, "throw: a's pack takes T3 from b's pack");
     kc::gd::g_added[{kA, 0x1000}] = {kc::gd::Added{5, 0x8000, 1, 4}, kc::gd::Added{6, 0x8010, 1, 4}};  // a's layers added two configs
     sections(kA, R"({"creatures": {"v": "new"}})");
@@ -303,8 +305,9 @@ void run() {
     const uint32_t n = kc::gd_pack_rollback(kA);
     check(n == 3 + 2 + 1 + 1, "rollback: three clones, two config adds, one section and one waiting section come off (" + std::to_string(n) + ")");
     check(def(kT1) && def(kT1)->orphan, "rollback: T1, which the pack added, is orphaned (its record stays reserved)");
-    check(def(kT2)->fields["x"] == 1 && def(kT2)->owner == kA && def(kT2)->version == t2_version + 2 && !def(kT2)->orphan,
-          "rollback: T2 is its definition from before (x 1), as a new version");
+    check(def(kT2)->fields["x"] == 1 && def(kT2)->owner == kA && def(kT2)->version == t2_version + 2 && !def(kT2)->orphan &&
+              def(kT2)->parse_notes == std::vector<std::string>{"before-note"},
+          "rollback: T2 is its definition and parse_notes from before (x 1), as a new version");
     check(def(kT3)->owner == kB && def(kT3)->fields["x"] == 3, "rollback: T3 is b's pack's again");
     check(!kc::gd::g_added.count({kA, 0x1000}) && kc::gd::g_added.count({kB, 0x2000}), "rollback: a's config adds are forgotten, b's stay");
     check(count_calls("revert", "pack:a") == 1 && fake::state.count({"pack:a", "content/x.json"}) == 0,

@@ -510,6 +510,7 @@ fn registry_clients_does_not_guess_for_code_mixed_or_raw_packs() {
         ("strictest", false, false, vec![loot.clone(),json!({"registry":"balance","select":{"id":"game:balance"},"field":"levelCap","op":60})], Some("mod")),
         ("wrong-side", false, false, vec![json!({"registry":"balance","select":{"id":"game:balance"},"field":"levelCap","op":60})], Some("mod")),
         ("loot-remove", false, false, vec![json!({"registry":"loot","select":{"id":"*"},"entry":"remove"})], Some("none")),
+        ("drops-add", false, false, vec![json!({"registry":"drops","entry":"add","id":"registry-test:lily_seedling","like":"game:t5_plant_growth_yellow_gentian_seedling_0"})], Some("none")),
         ("unknown-override", false, false, vec![json!({"registry":"items","entry":"add","id":"registry-test:token","like":"game:x","fields":{"comfort":2}})], None),
     ] {
         let dir = std::env::temp_dir().join(format!("kiln-lint-registry-caution-{name}-{}", std::process::id()));
@@ -519,7 +520,8 @@ fn registry_clients_does_not_guess_for_code_mixed_or_raw_packs() {
         if name == "wrong-side" { manifest["side"] = json!("server"); manifest["clients"] = json!("mod"); }
         if code { manifest["entryAssembly"] = json!("Test.dll"); std::fs::write(dir.join("Test.dll"), []).unwrap(); }
         std::fs::write(dir.join("kiln.mod.json"),manifest.to_string()).unwrap();
-        let mut content = json!({"format":1,"registry":{"alter":edits}});
+        let phase = if name == "drops-add" { "add" } else { "alter" };
+        let mut content = json!({"format":1,"registry":{phase:edits}});
         if mixed { content["items"] = json!({"*":{"maxStackSize":20}}); }
         std::fs::write(dir.join("content/a.json"),content.to_string()).unwrap();
         let r = lint_paths(&[dir.clone()], &LintOptions { no_catalog: true, ..Default::default() });

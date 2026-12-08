@@ -652,6 +652,32 @@
         "fields": { "type": "object", "additionalProperties": { "$ref": "#/$defs/value" } },
         "addComponents": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Templates: components of the game's types the clone has and its base hasn't, zeroed; its fields fill them in." },
         "removeComponents": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Templates: components of the base the clone does without, such as a creature's gear (SubEntities) on another body. A component the base hasn't, CurrentTransform, and an actor's own are refused." },
+        "copyComponents": {
+          "type": "object",
+          "propertyNames": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "additionalProperties": { "type": "string", "minLength": 1 },
+          "description": "Templates: component type name to donor template (name, GUID, 0x id, or item:<name>) whose whole component (lists, strings, optionals, variants, refs) is deep-copied onto the clone after addComponents and before growArrays and fields. Added when absent, replaced when present; CurrentTransform and actor essentials are refused."
+        },
+        "growArrays": {
+          "type": "object",
+          "propertyNames": { "type": "string", "minLength": 1 },
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "integer", "minimum": 1, "maximum": 64 },
+              {
+                "type": "object",
+                "required": ["count"],
+                "properties": {
+                  "count": { "type": "integer", "minimum": 1, "maximum": 64 },
+                  "type": { "type": "string", "minLength": 1 }
+                },
+                "additionalProperties": false
+              }
+            ],
+            "x-kiln-message": "a count of 1 to 64, or {\"count\": 1..64, \"type\": \"<TypeName>\"}"
+          },
+          "description": "Templates: BlobArray paths to extend (or seed when empty) before fields, in key order. An integer (1..64) duplicates the last element of a non-empty list, or seeds zero-initialized elements in an empty non-variant list. {\"count\": 1..64, \"type\": \"<TypeName>\"} seeds (or appends) zero-initialized instances of that derived type in a BlobVariant list (such as BoxColliderData in ColliderResourceComponent.colliders[0].dataArray)."
+        },
         "displayName": { "type": "string" },
         "description": { "type": "string" },
         "texts": {
@@ -681,10 +707,14 @@
             "properties": {
               "guid": { "x-kiln-def": "templates" },
               "name": { "x-kiln-def-name": "templates" },
-              "base": { "x-kiln-ref": "templates", "x-kiln-ref-forms": ["name", "id", "guid"], "x-kiln-ref-missing": "error" },
+              "base": { "x-kiln-ref": "templates", "x-kiln-ref-forms": ["name", "id", "guid", "item:"], "x-kiln-ref-missing": "error" },
+              "copyComponents": {
+                "additionalProperties": { "x-kiln-ref": "templates", "x-kiln-ref-forms": ["name", "id", "guid", "item:"], "x-kiln-ref-missing": "error" }
+              },
               "texts": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on templates)" },
               "displayName": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on templates)" },
-              "description": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on templates)" }
+              "description": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on templates)" },
+              "fields": { "x-kiln-fields": "templates" }
             }
           }
         }
@@ -720,7 +750,8 @@
               "guid": { "x-kiln-def": "sequences" },
               "name": { "x-kiln-def-name": "sequences" },
               "base": { "x-kiln-ref": "sequences", "x-kiln-ref-forms": ["name", "guid"], "x-kiln-ref-missing": "error" },
-              "texts": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on sequences)" }
+              "texts": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on sequences)" },
+              "fields": { "x-kiln-fields": "sequences" }
             }
           }
         }
@@ -739,7 +770,8 @@
             "properties": {
               "guid": { "x-kiln-def": "buffs" },
               "name": { "x-kiln-def-name": "buffs" },
-              "base": { "x-kiln-ref": "buffs", "x-kiln-ref-forms": ["id", "buff_", "guid", "name"], "x-kiln-ref-missing": "error" }
+              "base": { "x-kiln-ref": "buffs", "x-kiln-ref-forms": ["id", "buff_", "guid", "name"], "x-kiln-ref-missing": "error" },
+              "fields": { "x-kiln-fields": "buffs" }
             }
           }
         }
@@ -758,7 +790,8 @@
             "properties": {
               "guid": { "x-kiln-def": "perks" },
               "name": { "x-kiln-def-name": "perks" },
-              "base": { "x-kiln-ref": "perks", "x-kiln-ref-forms": ["name", "id", "guid"], "x-kiln-ref-missing": "error" }
+              "base": { "x-kiln-ref": "perks", "x-kiln-ref-forms": ["name", "id", "guid"], "x-kiln-ref-missing": "error" },
+              "fields": { "x-kiln-fields": "perks" }
             }
           }
         }

@@ -298,12 +298,13 @@ void plain_root() {
     const kc::Entry t = table(0x2000, false);
     g_wanted = {item(SWORD, GSWORD)};
     kc::nc_drop_appends_refresh(t);
-    const uintptr_t gh = t.addr + L.group_groups;
-    const uintptr_t groups = gh + at<int32_t>(gh);
-    check(at<uint32_t>(gh + 4) == 2 && at<uint32_t>(t.addr + L.group_stacks + 4) == 2, "one more child group; the root's own stacks as they were");
-    const uintptr_t ng = groups + L.group_size;
-    const uintptr_t ns = ng + L.group_stacks + at<int32_t>(ng + L.group_stacks);
-    check(at<uint32_t>(ng + L.group_stacks + 4) == 1 && at<uint32_t>(ns + L.s_item) == SWORD && inert(ns), "it holds the appended stack, inert");
+    // Plain groups (including plant harvest tables walked via immediate_loot_action, which ignores child groups) extend
+    // rootGroup.stacks directly instead of appending a child group in rootGroup.groups.
+    const uintptr_t sh = t.addr + L.group_stacks;
+    const uintptr_t ns = sh + at<int32_t>(sh) + 2 * L.stack_size;
+    check(at<uint32_t>(sh + 4) == 3 && at<uint32_t>(t.addr + L.group_groups + 4) == 1,
+          "the root's stacks: its two and the appended one; its child groups as they were");
+    check(at<uint32_t>(ns + L.s_item) == SWORD && inert(ns), "the root holds the appended stack, inert");
     kc::DropAppendState st;
     check(kc::nc_drop_appends(t.id, &st) && st.ok && st.stacks == std::vector<uintptr_t>{ns}, "where it is");
     std::vector<kc::DropStackRef> walk;
@@ -311,6 +312,7 @@ void plain_root() {
     check(walk.size() == 4 && walk[2].addr == A(0x2300) && walk[3].addr == ns && walk[3].added == kc::kDropAddedRegistry, "the walk: the game's, then it");
     g_wanted.clear();
     kc::nc_drop_appends_refresh(t);
+    check(at<uint32_t>(sh + 4) == 2 && at<uint32_t>(t.addr + L.group_groups + 4) == 1, "nothing appended any more: the game's stack list is back");
 }
 
 void selector_full() {
@@ -408,11 +410,13 @@ void plain_root_keeps_nested_new_items() {
     run();
     kc::DropAppendState st;
     check(kc::nc_drop_appends(t.id, &st) && st.ok && st.stacks.size() == 1, "the registry's append is made");
-    check(at<uint32_t>(t.addr + L.group_groups + 4) == 2, "the root: its child group copied and one more holding the append");
+    check(at<uint32_t>(t.addr + L.group_groups + 4) == 1 && at<uint32_t>(t.addr + L.group_stacks + 4) == 3,
+          "the root: its stacks extended and its child group untouched");
     check(has_axe(&walk), "the new item's stack an older mod put in the child group is still in the table the game reads");
     check(walk.size() == 5 && walk[2].addr != A(0x5300) && !walk[2].added && at<uint32_t>(walk[2].addr + L.s_item) == STONE &&
-              at<uint32_t>(walk[4].addr + L.s_item) == SWORD && walk[4].added == kc::kDropAddedRegistry,
-          "the walk: the game's three (the stone in the child's list copy), the new item's, the appended one");
+              at<uint32_t>(walk[3].addr + L.s_item) == SWORD && walk[3].added == kc::kDropAddedRegistry &&
+              at<uint32_t>(walk[4].addr + L.s_item) == AXE && walk[4].added == kc::kDropAddedContent,
+          "the walk: the game's three (the stone in the child's list copy), the root's appended one, and the new item's");
     g_wanted.clear();
     run();
     check(at<uint32_t>(t.addr + L.group_groups + 4) == 1 && has_axe(&walk) && walk.size() == 4,
@@ -427,6 +431,39 @@ void plain_root_keeps_nested_new_items() {
     check(walk.size() == 3, "nothing added: the game's table");
 }
 
+void plain_root_plant_harvest() {
+    std::printf("a plain root plant harvest (0 stacks and 1 stack, no child groups)\n");
+    const kc::DropLayout& L = kc::DL;
+    auto plant = [&](size_t t, uint32_t base_stacks) {
+        const uintptr_t root = A(t), s0 = A(t + 0x100);
+        std::memset(reinterpret_cast<void*>(root), 0, 0x200);
+        if (base_stacks) {
+            put<int32_t>(root + L.group_stacks, static_cast<int32_t>(s0 - (root + L.group_stacks)));
+            put<uint32_t>(root + L.group_stacks + 4, 1);
+            put<uint32_t>(s0 + L.s_item, WOOD), put<uint32_t>(s0 + L.s_min, 1), put<uint32_t>(s0 + L.s_max, 1);
+            put<float>(s0 + L.s_chance, 1.0f), put<float>(s0 + L.s_weight, 100.0f);
+        }
+        kc::Entry e;
+        e.id = 0x777 + static_cast<uint32_t>(t), e.name = "DT_Plant", e.addr = root;
+        return e;
+    };
+    for (auto [t_off, base_n] : {std::pair<size_t, uint32_t>{0x6000, 0}, std::pair<size_t, uint32_t>{0x6400, 1}}) {
+        const kc::Entry t = plant(t_off, base_n);
+        g_wanted = {item(SWORD, GSWORD)};
+        kc::nc_drop_appends_refresh(t);
+        const uintptr_t sh = t.addr + L.group_stacks;
+        check(at<uint32_t>(t.addr + L.group_groups + 4) == 0 && at<uint32_t>(sh + 4) == base_n + 1,
+              "rootGroup.stacks holds base + appended directly (immediate_loot_action reads rootGroup.stacks only)");
+        const uintptr_t stacks = sh + at<int32_t>(sh);
+        const uintptr_t appended = stacks + base_n * L.stack_size;
+        check(at<uint32_t>(appended + L.s_item) == SWORD && inert(appended), "appended stack is at rootGroup.stacks[base]");
+        if (base_n) check(at<uint32_t>(stacks + L.s_item) == WOOD, "base stack kept first");
+        g_wanted.clear();
+        kc::nc_drop_appends_refresh(t);
+        check(at<uint32_t>(sh + 4) == base_n, "clearing appends restores original stack count");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -437,6 +474,7 @@ int main() {
     selector_full();
     selector_full_keeps_new_items();
     plain_root_keeps_nested_new_items();
+    plain_root_plant_harvest();
     std::printf("drop appends: %d failed\n", failures);
     return failures ? 1 : 0;
 }

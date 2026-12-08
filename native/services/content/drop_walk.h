@@ -4,9 +4,9 @@
 // (dev.32 G6b, drop-stack add).
 //
 // A table is a tree of groups. Legacy Content indexes each group's stacks followed by its child groups, depth first.
-// The new-content back-end (newcontent.cpp) adds stacks to a group by giving it a new list: a selector group (one stack picked
-// by weight) gets its stacks copied with the new ones appended, a plain group one more child group holding them. Both lists start
-// with the game's own elements, in the game's order.
+// The new-content back-end (newcontent.cpp) adds stacks to any group by giving it a new stacks list (its stacks copied
+// with the new ones appended), keeping rootGroup.stacks directly populated even on plain groups (which plant harvests require,
+// kiln#198). Both lists start with the game's own elements, in the game's order.
 //
 // The drops registry lists the game's stacks first, in the game's order, and every stack Kiln added after all of them. A selector's
 // appended stacks would otherwise come before its child groups' stacks and move every one of those by as many places. So a game

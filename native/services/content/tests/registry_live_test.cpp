@@ -3194,6 +3194,159 @@ void drop_stacks_appended() {
     check(at<uint32_t>(BOAR_AT + 8) == 2 && at<float>(BOAR_S0 + 0x1C) == 0.5f, "and nothing of it is written");
 }
 
+void drop_table_cleared_table_live() {
+    auto run_clear = [](const std::string& json_pack, bool test_late_refusal) {
+        world();
+        drop_extended_reset();
+        g_nc_drops.clear(), g_nc_refreshes = 0;
+        nc_drop_appends = &fake_nc_drop_appends, nc_drop_appends_refresh = &fake_nc_drop_appends_refresh;
+        g_generations.clear();
+        std::memset(g_arena + BOAR_AT, 0, 36);  // cleared added DefaultInventoryResource: !isSelector, 0 stacks, 0 groups
+        std::memset(g_arena + 0x30000, 0, 36);
+        mem<int32_t>(0x30004, static_cast<int32_t>(0x30100 - 0x30004)), mem<uint32_t>(0x30008, 1);
+        mem<uint32_t>(0x30110, WOOD), mem<uint32_t>(0x30114, 1), mem<uint32_t>(0x30118, 1), mem<float>(0x3011C, 1.0f), mem<float>(0x30120, 1.0f);
+        add_drop_table();
+        add_entry(g_regs[KILN_CONTENT_DROPS], BOAR, "Nightcrops_Lily_Harvest", BOAR_AT, G5);
+        g_stage_extra = [](RegistryLive& in) {
+            in.ids["drops|nightcrops:lily_harvest"] = guid_text(G5);
+            in.nums["drops|nightcrops:lily_harvest"] = BOAR;
+        };
+        struct Unhook { ~Unhook() { nc_drop_appends = nullptr, nc_drop_appends_refresh = nullptr, drop_extended_reset(), g_stage_extra = nullptr, g_generations.clear(); } } unhook;
+        g_files = {{"nightcrops/content/a.json", json_pack}};
+        if (test_late_refusal) {
+            g_generations["late_clear"] = 1;
+            g_files["late_clear/content/a.json"] = R"({"registry": {"alter": [
+                {"registry": "drops", "select": {"id": "nightcrops:lily_harvest"}, "field": "entries", "list": "clear"}
+            ]}})";
+            g_files["game_clear/content/a.json"] = R"({"registry": {"alter": [
+                {"registry": "drops", "select": {"id": "game:dt_wolf"}, "field": "entries", "list": "clear"}
+            ]}})";
+        }
+        const auto files = test_late_refusal
+            ? files_of({{"nightcrops", "nightcrops/content/a.json"}, {"late_clear", "late_clear/content/a.json"}, {"game_clear", "game_clear/content/a.json"}})
+            : files_of({{"nightcrops", "nightcrops/content/a.json"}});
+        stage(files);
+        apply_registry_files(files);
+        if (!test_late_refusal) {
+            std::string reasons;
+            for (const registry::Refusal& r : g_last_report.refused) reasons += r.reason + " | ";
+            check(g_last_report.refused.empty(), "cleared added drop table with fresh stack has zero refusals: " + reasons);
+        } else {
+            bool refused_late = false, refused_night = false;
+            for (const registry::Refusal& r : g_last_report.refused) {
+                if (r.id == "nightcrops:lily_harvest") {
+                    if (r.mod == "late_clear") refused_late = true;
+                    if (r.mod == "nightcrops") refused_night = true;
+                }
+            }
+            check(refused_late && !refused_night && reported("drops[nightcrops:lily_harvest].entries: a drop table keeps its stacks"),
+                  "WorldLoad clear on added table refuses late_clear without breaking nightcrops");
+            check(reported("drops[game:dt_wolf].entries: a drop table keeps its stacks"),
+                  "GameStart clear on game table is still refused");
+        }
+        check(at<uint32_t>(BOAR_AT + 8) == 1 && at<uint32_t>(BOAR_AT + 0x10) == 0,
+              "cleared added drop table has 1 stack directly in rootGroup.stacks and 0 rootGroup.groups");
+        const size_t list = boar_stacks_at();
+        check(list != BOAR_AT && at<uint32_t>(list + 0x10) == SWORD && at<uint32_t>(list + 0x14) == 2 &&
+                  at<uint32_t>(list + 0x18) == 3 && at<float>(list + 0x1C) == 1.0f,
+              "rootGroup.stacks[0] is sword_t2 x2..3 @ 1.0");
+    };
+    run_clear(R"({"registry": {"add": [
+        {"registry": "drops", "entry": "add", "id": "nightcrops:lily_harvest", "like": "game:dt_wolf",
+         "fields": {"entries": [{"item": "game:sword_t2", "count": {"min": 2, "max": 3}, "chance": 1.0}]}}
+    ]}})", true);
+    run_clear(R"({"registry": {
+        "add": [{"registry": "drops", "entry": "add", "id": "nightcrops:lily_harvest", "like": "game:dt_wolf"}],
+        "alter": [
+            {"registry": "drops", "select": {"id": "nightcrops:lily_harvest"}, "field": "entries", "list": "clear"},
+            {"registry": "drops", "select": {"id": "nightcrops:lily_harvest"}, "field": "entries",
+             "list": {"append": [{"item": "game:sword_t2", "count": {"min": 2, "max": 3}, "chance": 1.0}]}}
+        ]
+    }})", false);
+
+    // kiln#198 review: generation-1 GameStart clear/append + real WorldLoad (live:) clear/remove refusal in both generation 0 and 1,
+    // including when the added table starts empty (0 stacks after GameStart).
+    for (uint8_t live_gen : {uint8_t(0), uint8_t(1)}) {
+        world();
+        drop_extended_reset();
+        g_nc_drops.clear(), g_nc_refreshes = 0;
+        nc_drop_appends = &fake_nc_drop_appends, nc_drop_appends_refresh = &fake_nc_drop_appends_refresh;
+        g_generations.clear();
+        g_generations["nightcrops"] = 1;
+        g_generations["late_clear"] = live_gen;
+        std::memset(g_arena + BOAR_AT, 0, 36);
+        add_drop_table();
+        add_entry(g_regs[KILN_CONTENT_DROPS], BOAR, "Nightcrops_Lily_Harvest", BOAR_AT, G5);
+        g_stage_extra = [](RegistryLive& in) {
+            in.ids["drops|nightcrops:lily_harvest"] = guid_text(G5);
+            in.nums["drops|nightcrops:lily_harvest"] = BOAR;
+        };
+        struct UnhookLive { ~UnhookLive() { nc_drop_appends = nullptr, nc_drop_appends_refresh = nullptr, drop_extended_reset(), g_stage_extra = nullptr, g_generations.clear(); } } unhook;
+        g_files = {{"nightcrops/content/a.json", R"({"registry": {
+            "add": [{"registry": "drops", "entry": "add", "id": "nightcrops:lily_harvest", "like": "game:dt_wolf"}],
+            "alter": [
+                {"registry": "drops", "select": {"id": "nightcrops:lily_harvest"}, "field": "entries", "list": "clear"},
+                {"registry": "drops", "select": {"id": "nightcrops:lily_harvest"}, "field": "entries",
+                 "list": {"append": [{"item": "game:sword_t2", "count": {"min": 2, "max": 3}, "chance": 1.0}]}}
+            ]
+        }})"}};
+        const auto files = files_of({{"nightcrops", "nightcrops/content/a.json"}});
+        stage(files);
+        registry_live_world_begin();
+        apply_registry_files(files);
+        check(g_last_report.refused.empty(), "gen-1 GameStart clear+append has zero refusals (gen=" + std::to_string(live_gen) + ")");
+        check(at<uint32_t>(BOAR_AT + 8) == 1 && at<uint32_t>(boar_stacks_at() + 0x10) == SWORD,
+              "gen-1 GameStart clear+append writes sword_t2 to rootGroup.stacks[0]");
+
+        uint64_t h = 0;
+        RegistryLiveReply reply;
+        check(registry_live_begin(77, "late_clear", KILN_REGISTRY_LIVE_WORLD_LOAD, &h) == KILN_OK, "begin WorldLoad clear");
+        const std::string clear_ir = R"({"ir":1,"mod":"late_clear","stage":"alter","edits":[{"registry":"drops","select":"nightcrops:lily_harvest","field":"entries","list":{"clear":true}}]})";
+        check(registry_live_submit(77, h, clear_ir, &reply, nullptr) == KILN_OK, "submit WorldLoad clear");
+        check(registry_live_commit(77, h, &reply) == KILN_OK, "commit WorldLoad clear returns reply");
+        check(reply.outcome == RegistryLiveOutcome::Refused && reply.refused >= 1 &&
+                  reply.reason.find("a drop table keeps its stacks") != std::string::npos,
+              "WorldLoad clear on gen-1 added table is refused regardless of mod generation");
+        check(at<uint32_t>(BOAR_AT + 8) == 1 && at<uint32_t>(boar_stacks_at() + 0x10) == SWORD,
+              "WorldLoad clear refusal leaves gen-1 GameStart stack intact");
+    }
+
+    // Empty suppressed table at GameStart + WorldLoad clear: must STILL refuse WorldLoad clear.
+    for (uint8_t live_gen : {uint8_t(0), uint8_t(1)}) {
+        world();
+        drop_extended_reset();
+        g_nc_drops.clear(), g_nc_refreshes = 0;
+        nc_drop_appends = &fake_nc_drop_appends, nc_drop_appends_refresh = &fake_nc_drop_appends_refresh;
+        g_generations.clear();
+        g_generations["late_clear"] = live_gen;
+        std::memset(g_arena + BOAR_AT, 0, 36);
+        add_drop_table();
+        add_entry(g_regs[KILN_CONTENT_DROPS], BOAR, "Nightcrops_Lily_Empty", BOAR_AT, G5);
+        g_stage_extra = [](RegistryLive& in) {
+            in.ids["drops|nightcrops:lily_harvest"] = guid_text(G5);
+            in.nums["drops|nightcrops:lily_harvest"] = BOAR;
+        };
+        struct UnhookEmpty { ~UnhookEmpty() { nc_drop_appends = nullptr, nc_drop_appends_refresh = nullptr, drop_extended_reset(), g_stage_extra = nullptr, g_generations.clear(); } } unhook;
+        g_files = {{"nightcrops/content/a.json", R"({"registry": {"add": [
+            {"registry": "drops", "entry": "add", "id": "nightcrops:lily_harvest", "like": "game:dt_wolf",
+             "fields": {"entries": []}}
+        ]}})"}};
+        const auto files = files_of({{"nightcrops", "nightcrops/content/a.json"}});
+        stage(files);
+        registry_live_world_begin();
+        apply_registry_files(files);
+        uint64_t h = 0;
+        RegistryLiveReply reply;
+        check(registry_live_begin(77, "late_clear", KILN_REGISTRY_LIVE_WORLD_LOAD, &h) == KILN_OK, "begin WorldLoad clear on empty added table");
+        const std::string clear_ir = R"({"ir":1,"mod":"late_clear","stage":"alter","edits":[{"registry":"drops","select":"nightcrops:lily_harvest","field":"entries","list":{"clear":true}}]})";
+        check(registry_live_submit(77, h, clear_ir, &reply, nullptr) == KILN_OK, "submit WorldLoad clear on empty added table");
+        check(registry_live_commit(77, h, &reply) == KILN_OK, "commit WorldLoad clear on empty added table");
+        check(reply.outcome == RegistryLiveOutcome::Refused && reply.refused >= 1 &&
+                  reply.reason.find("a drop table keeps its stacks") != std::string::npos,
+              "WorldLoad clear on empty added table is still refused (gen=" + std::to_string(live_gen) + ")");
+    }
+}
+
 // review-gate-g6b: a new item's stack in a drop table (NewContent "drops": kiln.content's own, past the game's stacks in the walk)
 // is no entry of the drops registry since G6b, but an older mod's (generation 0) every-entry edit ("entries[*].count.max") reached
 // it before G6b and must still: an old mod keeps its numbers (decision 5). A generation-1 mod's edits are the game's entries and
@@ -3551,6 +3704,7 @@ int main() {
         {"skills_cost_live", skills_cost_live},
         {"skills_cost_not_a_plain_value", skills_cost_not_a_plain_value},
         {"G6b drop_stacks_appended", drop_stacks_appended},
+        {"G6b drop_table_cleared_table_live", drop_table_cleared_table_live},
         {"G6b skills_links_live", skills_links_live},
         {"review-gate-g6b old_wildcards_reach_new_item_stacks", old_wildcards_reach_new_item_stacks},
         {"review-gate-g6b skills_links_one_row_at_a_time", skills_links_one_row_at_a_time},

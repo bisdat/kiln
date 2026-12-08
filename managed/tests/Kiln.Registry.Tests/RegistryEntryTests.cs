@@ -80,6 +80,43 @@ public sealed class RegistryEntryTests
         Assert.Equal(2, ir["edits"]![0]!["fields"]!["inputs"]![0]!["count"]!.GetValue<int>()); context.Close();
     }
     [Fact]
+    public void DropsAddLikeCanClearCopiedEntriesAndAuthorFreshHarvestStacks()
+    {
+        var context = new RegistryContext(HostAccess.CreateContext(new ModInfo("test", "Test", "1", "."), 77, "."),
+            RegistryEntryPoint.GameStart, RegistryPhase.Add, null, "entries",
+            (_, _, field) => field == "entries"
+                ? """[{"item":"game:gentian","count":{"min":1,"max":1},"chance":1,"weight":100}]"""
+                : "10",
+            (_, _) => ["game:wood"]);
+        using var scope = context.Enter();
+        var view = DataRegistry.For(context);
+        view.Add(stage =>
+        {
+            stage.Drops.AddLike(new("test:lily_harvest"), new("game:t5_plant_growth_yellow_gentian_seedling_0"), drop =>
+            {
+                Assert.Single(drop.Entries);
+                drop.Entries.Clear();
+                var lily = drop.Entries.AppendNew();
+                lily.Item = new RegistryId("test:midnight_lily");
+                lily.Count.Min = 2;
+                lily.Count.Max = 3;
+                lily.Chance = 1;
+            });
+            stage.Drops.AddLike(new("test:lily_suppressed"), new("game:t5_plant_growth_yellow_gentian_seedling_0"), drop =>
+            {
+                drop.Entries.Clear();
+            });
+        });
+        var edits = JsonNode.Parse(context.CaptureIr()!)!["edits"]!.AsArray();
+        Assert.Equal(2, edits.Count);
+        var lilyEntries = edits[0]!["fields"]!["entries"]!.AsArray();
+        Assert.Single(lilyEntries);
+        Assert.Equal("test:midnight_lily", lilyEntries[0]!["item"]!.GetValue<string>());
+        Assert.Equal(2, lilyEntries[0]!["count.min"]?.GetValue<int>() ?? lilyEntries[0]!["count"]!["min"]!.GetValue<int>());
+        Assert.Empty(edits[1]!["fields"]!["entries"]!.AsArray());
+        context.Close();
+    }
+    [Fact]
     public void AddNamespacesAndReadOnlyContextsFailBeforeRecording()
     {
         var context = Frame(RegistryPhase.Add); using var scope = context.Enter(); var view = DataRegistry.For(context);
