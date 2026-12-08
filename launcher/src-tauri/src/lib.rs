@@ -58,6 +58,8 @@ pub mod watch;
 /// The page's web process ending (Linux: reload once, then a native fallback screen) and a close that never waits for a
 /// dead page (0.2.0-dev.31.13).
 pub mod webproc;
+/// Remembers the desktop window size and maximized state across restarts (`<data>/state/window.json`).
+pub mod window;
 
 /// `--selftest [--out <file>] [--keep]`: runs the Rust side headless and returns the exit code (see selftest.rs).
 pub fn selftest() -> i32 {
@@ -93,6 +95,8 @@ pub fn run() {
         .setup(|app| {
             // the release version the relay hears, as About shows it (commands/community.rs)
             commands::community::set_version(app.handle());
+            // the main window (`create: false` in tauri.conf.json), sized from its saved logical bounds before first paint
+            window::create_main_window(app)?;
             // the window exists: the render watchdog's clock starts, software mode reaches the webview (render.rs)
             render::window_created(app.handle());
             // the data folder first (commands/data_folder.rs): found once, its lock, an unfinished move. The start-up
@@ -112,6 +116,7 @@ pub fn run() {
         // (tray.rs; the page's close guard sees it hidden and leaves it); else Tauri holds it for the page's close guard,
         // and a dead or silent page must not keep the window open (webproc.rs)
         .on_window_event(|window, event| {
+            window::on_window_event(window, event);
             if let tauri::WindowEvent::CloseRequested { api, .. } = event && window.label() == "main" {
                 if tray::close_requested(window) {
                     api.prevent_close();
@@ -490,14 +495,16 @@ pub fn run() {
         ]))
         .build(tauri::generate_context!())
         .expect("error while building the Kiln Launcher")
-        .run(|_, event| {
+        .run(|app, event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = &event { mod_files::opened(urls); }
             // any exit (the page's own close, Deck's Quit, a restart): the close path quits nothing more (webproc.rs)
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+                window::on_exit_requested(app);
                 webproc::leaving();
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                window::on_exit();
                 // a clean exit after the page started is no DMA-BUF crash: its start guard goes (render.rs)
                 render::leaving();
                 webproc::leaving();
@@ -680,6 +687,24 @@ mod tests {
     #[test]
     fn selftest_passes() {
         assert_eq!(crate::selftest::run(&["kiln-launcher".into(), "--selftest".into()]), 0);
+    }
+
+    #[test]
+    fn main_window_config_defers_creation_with_expected_defaults() {
+        let context: tauri::Context<tauri::Wry> = tauri::generate_context!(test = true);
+        let cfg = context
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|w| w.label == "main")
+            .expect("main window config");
+        assert!(!cfg.create, "main window creation must be deferred to setup to avoid a default-size flash");
+        let bounds = crate::window::bounds_from_config(cfg);
+        assert_eq!(
+            (bounds.default_width, bounds.default_height, bounds.min_width, bounds.min_height),
+            (1280, 800, 1024, 640)
+        );
     }
 }
 
