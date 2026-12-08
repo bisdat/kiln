@@ -43,6 +43,7 @@ KilnResult KILN_CALL fake_path(int32_t kind, char* buffer, size_t capacity, size
     const auto game = g_root / "game";
     const std::filesystem::path p = kind == KILN_PATH_GAME ? game
         : kind == KILN_PATH_KILN                           ? game / "kiln"
+        : kind == KILN_PATH_CONFIG                         ? g_root / "config"
         : kind == KILN_PATH_STATE                          ? g_state
                                                            : std::filesystem::path();
     if (p.empty()) return KILN_ERR_NOT_FOUND;
@@ -797,6 +798,39 @@ int main() {
     });
     std::filesystem::remove(g_root / "game/version.dll");
     std::filesystem::remove(g_root / "game/OptiScaler.ini");
+
+    // OptiScaler dbghelp.dll under Wine/Proton + VK_INSERT hotkey conflict warnings
+    {
+        std::filesystem::create_directories(g_root / "config");
+        std::ofstream(g_root / "game/dbghelp.dll", std::ios::binary) << "OptiScaler.ini";
+        { std::ofstream f(g_root / "game/OptiScaler.ini"); f << "[Menu]\nOverlayMenu=auto\n"; }
+        set_json(R"({"ui":{"overlay":"on"}})");
+        g_fake_wine = true;
+        start("OptiScaler dbghelp.dll under Wine and Insert conflict", [&] {
+            expect(!kui::overlay_guard_start(), "ui.overlay \"on\" draws anyway");
+            expect(logged("rename dbghelp.dll to dxgi.dll"), "warns to rename dbghelp.dll under Wine/Proton");
+            expect(logged("both default to Insert (VK_INSERT)"), "warns on Insert key conflict");
+        });
+        // Rebinding OptiScaler ShortcutKey clears Insert warning (dbghelp Wine warning remains)
+        { std::ofstream f(g_root / "game/OptiScaler.ini"); f << "[Menu]\nOverlayMenu=auto\nShortcutKey=0x24\n"; }
+        start("OptiScaler ShortcutKey=0x24 clears Insert conflict", [&] {
+            kui::overlay_guard_start();
+            expect(logged("rename dbghelp.dll to dxgi.dll"), "dbghelp Wine warning still logs");
+            expect(!logged("both default to Insert (VK_INSERT)"), "Insert conflict clears when ShortcutKey rebound");
+        });
+        // Restoring ShortcutKey=auto and rebinding keybinds.json clears Insert warning too
+        { std::ofstream f(g_root / "game/OptiScaler.ini"); f << "[Menu]\nOverlayMenu=auto\n"; }
+        { std::ofstream f(g_root / "config/keybinds.json"); f << R"({"bindings":{"kiln.menu":"F8"}})"; }
+        start("keybinds.json rebind clears Insert conflict", [&] {
+            kui::overlay_guard_start();
+            expect(!logged("both default to Insert (VK_INSERT)"), "Insert conflict clears when kiln.menu rebound");
+        });
+        g_fake_wine = false;
+        set_json(nullptr);
+        std::filesystem::remove(g_root / "config/keybinds.json");
+        std::filesystem::remove(g_root / "game/dbghelp.dll");
+        std::filesystem::remove(g_root / "game/OptiScaler.ini");
+    }
 
     std::filesystem::remove_all(g_root);
     std::printf("overlay_guard_host: %u checks, %u failures\n", g_checks, g_failures);

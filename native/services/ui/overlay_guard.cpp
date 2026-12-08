@@ -368,6 +368,25 @@ int kiln_json_overlay() {
     }
 }
 
+bool under_wine() {
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    return ntdll && GetProcAddress(ntdll, "wine_get_version") != nullptr;
+}
+
+bool kiln_menu_key_insert() {
+    try {
+        const auto cfg = api_path(KILN_PATH_CONFIG);
+        const auto dir = cfg.empty() ? (api_path(KILN_PATH_KILN) / L"config") : cfg;
+        if (dir.empty()) return true;
+        std::ifstream in(dir / L"keybinds.json", std::ios::binary);
+        if (!in) return true;
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        return menu_key_is_insert(text);
+    } catch (...) {
+        return true;
+    }
+}
+
 }
 bool overlay_guard_start() noexcept {
     try {
@@ -429,6 +448,11 @@ bool overlay_guard_start() noexcept {
                      file.c_str(), optiscaler_settings(optiscaler).c_str());
         } else if (optiscaler.ini_only) {
             logf(KILN_LOG_INFO, "ui: OptiScaler.ini is in the game folder, but no OptiScaler DLL next to it; Kiln's overlay is not changed by it");
+        }
+        if (optiscaler.found() && under_wine() && overlay_guard::is_dbghelp_name(utf8(optiscaler.file.filename()))) {
+            logf(KILN_LOG_WARN,
+                 "ui: OptiScaler is installed as dbghelp.dll under Wine/Proton, which breaks .NET host startup (error 0x8007013d); "
+                 "rename dbghelp.dll to dxgi.dll and change WINEDLLOVERRIDES from dbghelp=n,b to dxgi=n,b");
         }
         // Drawing off by the player's switch, or stepping aside for another layer on the game's presents: one line that
         // names it and says what the Mods entry does then (the game's own Mods rows, never a menu Kiln cannot draw). A
@@ -542,6 +566,13 @@ bool overlay_guard_start() noexcept {
         else if (chosen == 1 && (sl || optiscaler_off || start.off))
             logf(KILN_LOG_WARN, "ui: %s: trying overlay drawing despite %s; the crash guard records this attempt",
                  switch_name, start.off ? "an interrupted start" : sl ? "Streamline" : "OptiScaler's own overlay");
+        if (overlay_drawing_on() && optiscaler.found() && optiscaler.ini.overlay_menu != 0 &&
+            optiscaler.ini.shortcut_is_insert() && kiln_menu_key_insert()) {
+            logf(KILN_LOG_WARN,
+                 "ui: Kiln's overlay and OptiScaler's menu are both enabled and both default to Insert (VK_INSERT); "
+                 "opening the menu may trigger both or let OptiScaler keep input focus. Rebind one key (e.g. ShortcutKey=0x24 "
+                 "in OptiScaler.ini for Home, or Kiln > Keys) or set OverlayMenu=false in OptiScaler.ini / ui.overlay to auto");
+        }
         return !overlay_drawing_on();
     } catch (...) { error(); return !overlay_drawing_on(); }
 }

@@ -2452,7 +2452,10 @@ builds come from; not yet seen on a PC with OptiScaler):
 
 With `OverlayMenu=false` and no frame generation OptiScaler makes none of the device, present or window patches, so
 Kiln's overlay works as it does without OptiScaler. Its upscaling still works; set it up in OptiScaler.ini instead of
-its menu.
+its menu. Under Wine/Proton, avoid naming OptiScaler `dbghelp.dll` (it blocks Kiln's .NET host with `0x8007013d` —
+prefer `dxgi.dll` with `WINEDLLOVERRIDES="dxgi=n,b"`). When forcing `ui.overlay="on"` while OptiScaler's menu is active
+and both default to `Insert`, rebind one menu key (for example `ShortcutKey=0x24` for Home in OptiScaler.ini, or Kiln's
+Keys tab) or turn one overlay off.
 
 Detection, by contents and never by a name alone (`dxgi.dll`, `winmm.dll`, `version.dll` and `dbghelp.dll` are ReShade's,
 ShroudForge's, EML's and Shroudtopia's names too): a file under one of OptiScaler's names (those four, `d3d12.dll`,

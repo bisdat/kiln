@@ -528,3 +528,20 @@ fn enshrouded_modloader_packages_are_never_plain_dlls() {
     assert!(format!("{rep:?}").contains("without its manifest"), "{rep:?}");
     assert!(library::list(&dirs, None).unwrap().iter().all(|e| e.kind == kiln_manage::manifest::ModKind::Dllmod));
 }
+
+#[test]
+fn optiscaler_shortcut_key_detects_insert_default_and_rebinds() {
+    use kiln_manage::engines::OptiScalerIni;
+    assert!(OptiScalerIni::shortcut_is_insert(""));
+    assert!(OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=auto\n"));
+    assert!(OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=0x2D\n"));
+    assert!(OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=45\n"));
+    assert!(!OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=0x24\n")); // Home
+    assert!(!OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=0x7A\n")); // F11
+    assert!(OptiScalerIni::shortcut_is_insert("[Hotfix]\nShortcutKey=0x24\n"));
+    assert!(OptiScalerIni::shortcut_is_insert("[Menu]\nShortcutKey=0x24\nShortcutKey=0x2d\n"));
+    let t = tmp("optiscaler-shortcut");
+    assert!(OptiScalerIni::read_shortcut_is_insert(&t.0));
+    put(&t.0, "OptiScaler.ini", b"[Menu]\nShortcutKey=0x24\n");
+    assert!(!OptiScalerIni::read_shortcut_is_insert(&t.0));
+}

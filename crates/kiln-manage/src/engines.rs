@@ -64,9 +64,9 @@ pub struct OptiScalerIni {
 }
 
 impl OptiScalerIni {
-    pub fn parse(text: &str) -> Self {
+    fn parse_fields(text: &str) -> (Self, String) {
         let mut section = String::new();
-        let (mut menu, mut input, mut output) = (None, String::new(), String::new());
+        let (mut menu, mut input, mut output, mut shortcut) = (None, String::new(), String::new(), String::new());
         for line in text.split('\n') {
             let line = line.trim_start_matches('\u{feff}').trim();
             if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
@@ -80,18 +80,28 @@ impl OptiScalerIni {
             let (key, value) = (key.trim().to_ascii_lowercase(), value.trim().to_ascii_lowercase());
             match (section.as_str(), key.as_str()) {
                 ("menu", "overlaymenu") => menu = match value.as_str() { "false" => Some(false), "true" => Some(true), _ => None },
+                ("menu", "shortcutkey") => shortcut = value,
                 ("framegen", "fginput") => input = value,
                 ("framegen", "fgoutput") => output = value,
                 _ => {}
             }
         }
         let none = |v: &str| v.is_empty() || v == "auto" || v == "nofg";
-        OptiScalerIni { overlay_menu: menu, frame_gen: !none(&input) && !none(&output) }
+        (OptiScalerIni { overlay_menu: menu, frame_gen: !none(&input) && !none(&output) }, shortcut)
     }
 
-    /// OptiScaler.ini in `dir` (any spelling of its name); the default settings when there is none, or when it is not a
-    /// file or larger than [`OPTISCALER_INI_MAX`] (kiln.ui's limit: both then take OptiScaler's menu for on).
-    pub fn read(dir: &Path) -> Self {
+    pub fn parse(text: &str) -> Self {
+        Self::parse_fields(text).0
+    }
+
+    /// True when `[Menu] ShortcutKey` uses OptiScaler's default Insert key (`0x2D` / `45` / `auto` / unset).
+    pub fn shortcut_is_insert(text: &str) -> bool {
+        let (_, shortcut) = Self::parse_fields(text);
+        let v = shortcut.trim();
+        v.is_empty() || v == "auto" || v == "0x2d" || v == "2d" || v == "45" || v == "insert"
+    }
+
+    fn read_text(dir: &Path) -> Option<String> {
         std::fs::read_dir(dir)
             .into_iter()
             .flatten()
@@ -99,8 +109,18 @@ impl OptiScalerIni {
             .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case("OptiScaler.ini"))
             .filter(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() <= OPTISCALER_INI_MAX))
             .and_then(|e| std::fs::read(e.path()).ok())
-            .map(|b| Self::parse(&String::from_utf8_lossy(&b)))
-            .unwrap_or_default()
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+
+    /// OptiScaler.ini in `dir` (any spelling of its name); the default settings when there is none, or when it is not a
+    /// file or larger than [`OPTISCALER_INI_MAX`] (kiln.ui's limit: both then take OptiScaler's menu for on).
+    pub fn read(dir: &Path) -> Self {
+        Self::read_text(dir).map(|t| Self::parse(&t)).unwrap_or_default()
+    }
+
+    /// True when OptiScaler.ini in `dir` leaves `[Menu] ShortcutKey` on Insert (or the file is absent).
+    pub fn read_shortcut_is_insert(dir: &Path) -> bool {
+        Self::read_text(dir).is_none_or(|t| Self::shortcut_is_insert(&t))
     }
 
     /// Kiln's overlay draws next to OptiScaler: its own overlay menu is off and no frame generation is set, so it

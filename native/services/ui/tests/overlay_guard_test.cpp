@@ -655,6 +655,15 @@ int main() {
         std::filesystem::create_directories(system32);
         std::ofstream(system32 / "dxgi.dll", std::ios::binary) << opti_bytes;
         expect(!detect_optiscaler(root / "empty-game", {system32 / "dxgi.dll"}).found(), "a copy without an ini next to it is not read");
+        // [Menu] ShortcutKey default Insert vs rebound + dbghelp.dll filename helper
+        expect(parse_optiscaler_ini("").shortcut_is_insert(), "absent ShortcutKey defaults to Insert");
+        expect(parse_optiscaler_ini("[Menu]\nShortcutKey=auto\n").shortcut_is_insert(), "auto ShortcutKey is Insert");
+        expect(parse_optiscaler_ini("[Menu]\nShortcutKey=0x2D\n").shortcut_is_insert(), "0x2D is Insert");
+        expect(parse_optiscaler_ini("[Menu]\nShortcutKey=45\n").shortcut_is_insert(), "45 is Insert");
+        expect(!parse_optiscaler_ini("[Menu]\nShortcutKey=0x24\n").shortcut_is_insert(), "Home (0x24) is not Insert");
+        expect(!parse_optiscaler_ini("[Hotfix]\nShortcutKey=0x24\n[Menu]\nShortcutKey=0x7A\n").shortcut_is_insert(), "F11 is not Insert");
+        expect(is_dbghelp_name("dbghelp.dll") && is_dbghelp_name("DBGHELP.DLL") && !is_dbghelp_name("dxgi.dll"),
+               "is_dbghelp_name matches dbghelp.dll case-insensitively");
     }
     std::filesystem::remove_all(root);
     std::printf("overlay_guard: %u checks, %u failures\n", checks, failures);

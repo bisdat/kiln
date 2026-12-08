@@ -40,4 +40,23 @@ inline int overlay_setting(std::string_view kiln_json) {
     }
 }
 
+// <config>/keybinds.json "bindings"."kiln.menu": true unless explicitly rebound away from "Insert".
+inline bool menu_key_is_insert(std::string_view keybinds_json) {
+    try {
+        const auto doc = nlohmann::json::parse(keybinds_json.begin(), keybinds_json.end(), nullptr, false, true);
+        if (!doc.is_object()) return true;
+        const auto bindings = doc.find("bindings");
+        if (bindings == doc.end() || !bindings->is_object()) return true;
+        const auto menu = bindings->find("kiln.menu");
+        if (menu == bindings->end() || !menu->is_string()) return true;
+        std::string v = menu->get<std::string>();
+        while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.erase(v.begin());
+        while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
+        for (auto& c : v) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        return v == "insert";
+    } catch (...) {
+        return true;
+    }
+}
+
 }  // namespace kui
