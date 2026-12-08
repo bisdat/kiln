@@ -7,19 +7,22 @@ import { useT, type TFunction } from "../i18n";
 import { KeyValue, Lockup, Page, SplitPage } from "../ui";
 import credits from "../../../CREDITS.md?raw";
 
-interface Credit { project: string; url: string | null; who: string; what: string }
+export interface Credit { project: string; url: string | null; who: string; what: string }
 
 /** The table rows of CREDITS.md, markdown links reduced to text (+ the first https URL). */
-function parseCredits(md: string): { rows: Credit[]; notes: string[] } {
+export function parseCredits(md: string): { rows: Credit[]; notes: string[] } {
   const rows: Credit[] = [];
   const notes: string[] = [];
   const text = (s: string) => s.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/`([^`]+)`/g, "$1").trim();
-  for (const line of md.split("\n")) {
-    const ln = line.trim();
-    if (ln.startsWith("|") && !/^\|\s*-/.test(ln) && !/^\|\s*Project\s*\|/.test(ln)) {
+  const lines = md.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i].trim();
+    const next = (lines[i + 1] ?? "").trim();
+    if (ln.startsWith("|")) {
+      if (/^\|\s*-/.test(ln) || /^\|\s*-/.test(next)) continue;
       const cells = ln.split("|").slice(1, -1);
       if (cells.length >= 3) rows.push({ project: text(cells[0]), url: /\((https:[^)]+)\)/.exec(cells[0])?.[1] ?? null, who: text(cells[1]), what: text(cells[2]) });
-    } else if (ln && !ln.startsWith("#") && !ln.startsWith("|") && !ln.startsWith("Kiln builds on")) notes.push(text(ln));
+    } else if (ln && !ln.startsWith("#") && !ln.startsWith("Kiln builds on")) notes.push(text(ln));
   }
   return { rows, notes };
 }
