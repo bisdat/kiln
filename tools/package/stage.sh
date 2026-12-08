@@ -3,7 +3,7 @@
 # their game-relative paths, plus kiln-runtime.json without files[] (kilnctl bundle create hashes and zips them).
 #   tools/package/stage.sh <stage dir> [--no-build] [--allow-missing]
 # Components: core (proxy, kiln-core, services, host, .NET, kiln.json, compat-rules.json, Kiln's other plugins), sigdb-server,
-# sigdb-client, admin (Kiln.Admin), emf (kiln-emf plugin and upstream Lua host), eml (kiln-eml, GPL-3), samples (hello mod +
+# sigdb-client, admin (Kiln.Admin), emf (kiln-emf plugin and source-built Lua host), eml (kiln-eml, GPL-3), samples (hello mod +
 # native hello plugin), shroudforge (ShroudForge's runtime, GPL-3, kiln/plugins/shroudforge/, from
 # third_party/shroudforge), enshwick (Enshwick's own loader, MIT, kiln/plugins/enshwick/, built from the pinned
 # upstream tag by native/plugins/enshwick/tools/build-runtime.sh). The layout rules are tools/deploy-server.sh's (same
@@ -146,6 +146,7 @@ if ((build)); then
   for dir in "$repo"/native/services/*/ "$repo"/native/plugins/*/; do
     [[ -f $dir/CMakeLists.txt ]] && targets+=("kiln-$(basename "$dir")")
   done
+  [[ -f $repo/native/plugins/emf/lua/CMakeLists.txt ]] && targets+=(emf-lua)
   # the native build's stamp: native/cmake/kiln_build_stamp.sh writes it there before the core and its DLLs build
   native_build_h=$out/cmake/generated/kiln_build.h
   if [[ -n ${KILN_NATIVE_PREBUILT:-} ]]; then
@@ -164,6 +165,9 @@ if ((build)); then
       [[ -s $out/cmake/bin/plugins/kiln-$p.dll ]] && continue
       built "kiln-$p" "$repo/native/build.sh" "kiln-$p" || miss "native plugin kiln-$p failed to build (log: $logs/kiln-$p.log)"
     done
+    if [[ -f $repo/native/plugins/emf/lua/CMakeLists.txt ]] && { [[ ! -s $out/cmake/bin/emf-lua/lua.dll || ! -s $out/cmake/bin/emf-lua/mod.json ]]; }; then
+      built emf-lua "$repo/native/build.sh" emf-lua || miss "EMF Lua host failed to build (log: $logs/emf-lua.log)"
+    fi
   elif ! built native-all "$repo/native/build.sh" "${targets[@]}" 2>/dev/null; then
     echo "stage: the one native build failed (log: $logs/native-all.log): building each target alone" >&2
     "$repo/native/build.sh" kiln-core kiln-proxy kiln-native-hello >/dev/null
@@ -176,6 +180,9 @@ if ((build)); then
       p=$(basename "$dir"); [[ -f $dir/CMakeLists.txt ]] || continue
       built "kiln-$p" "$repo/native/build.sh" "kiln-$p" || miss "native plugin kiln-$p failed to build (log: $logs/kiln-$p.log)"
     done
+    if [[ -f $repo/native/plugins/emf/lua/CMakeLists.txt ]]; then
+      built emf-lua "$repo/native/build.sh" emf-lua || miss "EMF Lua host failed to build (log: $logs/emf-lua.log)"
+    fi
   fi
   dn "$repo/managed/Kiln.Host/Kiln.Host.csproj" -o "$out/host" >/dev/null
   for proj in "$repo"/managed/services/*/*.csproj; do
@@ -233,6 +240,9 @@ for dir in "$repo"/native/plugins/*/; do
   grep -q "Builds no plugin" "$dir/CMakeLists.txt" && continue  # compat: shared code and host tests (plugins.py NO_PLUGIN)
   [[ -s $bin/plugins/kiln-$p.dll ]] || miss "native plugin kiln-$p: no $bin/plugins/kiln-$p.dll"
 done
+if [[ -f $repo/native/plugins/emf/lua/CMakeLists.txt ]]; then
+  [[ -s $bin/emf-lua/lua.dll && -s $bin/emf-lua/mod.json ]] || miss "EMF Lua host: no $bin/emf-lua/lua.dll or $bin/emf-lua/mod.json"
+fi
 [[ -s $bin/plugins/kiln-eml.dll ]] || miss "plugin kiln-eml: no $bin/plugins/kiln-eml.dll"
 [[ -s $out/host/Kiln.Eml.dll ]] || miss "managed service Kiln.Eml: no $out/host/Kiln.Eml.dll"
 # A successful command (or --no-build) is not evidence that its required output exists.
@@ -292,19 +302,28 @@ if [[ -d $bin/plugins ]]; then
     install -m 644 "$f" "$stage/$comp/kiln/plugins/"
   done
 fi
-# EMF's unmodified Lua host (MIT): staged only with kiln-emf, in a private subfolder rather than a game drop-in.
-if [[ -f $stage/emf/kiln/plugins/kiln-emf.dll ]]; then
-  if built emf-lua python3 -I "$repo/tools/package/stage-emf-lua.py" "$out/emf-lua-runtime"; then
-    install -d "$stage/emf/kiln/plugins/emf-lua"
-    install -m 644 "$out/emf-lua-runtime/"{lua.dll,mod.json,EMF-LICENSE.txt,Lua-LICENSE.txt,SOURCE.txt} "$stage/emf/kiln/plugins/emf-lua/"
-  else
-    miss "EMF Lua host: could not stage the pinned release (log: $logs/emf-lua.log)"
-  fi
-fi
 # kiln-eml (component eml): the GPL-3 licence and where its source is go next to the DLL
 if [[ -f $stage/eml/kiln/plugins/kiln-eml.dll ]]; then
   install -m 644 "$repo/gpl/kiln-eml/LICENSE" "$stage/eml/kiln/plugins/kiln-eml.LICENSE.txt"
   install -m 644 "$repo/gpl/kiln-eml/NOTICE.txt" "$stage/eml/kiln/plugins/kiln-eml.NOTICE.txt"
+fi
+# EMF's Lua host (MIT): built from source (native/plugins/emf/lua), staged only with kiln-emf, in a private subfolder rather than a game drop-in.
+if [[ -f $stage/emf/kiln/plugins/kiln-emf.dll ]]; then
+  if [[ -s $bin/emf-lua/lua.dll && -s $bin/emf-lua/mod.json ]]; then
+    el=$stage/emf/kiln/plugins/emf-lua
+    install -d "$el"
+    install -m 644 "$bin/emf-lua/lua.dll" "$bin/emf-lua/mod.json" "$el/"
+    install -m 644 "$repo/licenses/EMF-LICENSE.txt" "$el/EMF-LICENSE.txt"
+    install -m 644 "$repo/native/plugins/emf/lua/third_party/lua/LICENSE.txt" "$el/Lua-LICENSE.txt"
+    cat > "$el/SOURCE.txt" <<'EOF'
+EMF's Lua host 1.43.0 (MIT), built from source in Kiln (native/plugins/emf/lua).
+Upstream origin: https://github.com/matenm/emf-enshrouded/tree/v0.6.23/mods/lua and src/lua_host (commit 32f0ac9).
+Lua 5.4.9 (MIT): native/plugins/emf/lua/third_party/lua.
+EOF
+    chmod 644 "$el/SOURCE.txt"
+  else
+    miss "EMF Lua host: no $bin/emf-lua/lua.dll or $bin/emf-lua/mod.json (emf-lua build)"
+  fi
 fi
 # kiln-eml's archive inspector (component eml, GPL-3) in its own folder per platform, with its licence,
 # notice, schema and version.json (tools/sfi/sfi_stage.py version: its version, protocol and SHA-256); the Linux one 0755
