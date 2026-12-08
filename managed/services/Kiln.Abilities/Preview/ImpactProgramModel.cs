@@ -265,7 +265,13 @@ internal sealed class ImpactProgramModel
         for (var depth = 0; depth < 8 && stream >= 0; depth++)
         {
             if (WrittenBy(stream) is not { } fc || !AlwaysRunsBefore(fc, fe, configs)) return false;
-            if (fc.Native == FilterConsecutiveHits) return true;
+            if (fc.Native == FilterConsecutiveHits)
+            {
+                if (fc.Args.Length <= 2 || fc.Args[2] < 0 || (Start(fc.Args[2], configs) is { Length: >= 1 } en && en[0] != 0))
+                    return true;
+                stream = fc.Args.Length > 1 ? fc.Args[1] : -1;
+                continue;
+            }
             stream = fc.Native switch
             {
                 FilterSameRoot or FilterRootEntity or FilterFriends or FilterFaction or FilterEntityTag when fc.Args.Length > 2 => fc.Args[2],
@@ -277,11 +283,12 @@ internal sealed class ImpactProgramModel
         return false;
     }
 
-    // CFG dominance: true when every neutral-target path from entry (0) to `after` passes through `before`
+    // CFG dominance: true when `after` is reachable and every neutral-target path from entry (0) to `after` passes through `before`
     private bool AlwaysRunsBefore(ImpactCall before, ImpactCall after, IReadOnlyDictionary<uint, byte[]?>? configs)
     {
         if (Opaque || before.Shutdown || after.Shutdown || !_at.TryGetValue(before.Pc, out var b) || !_at.TryGetValue(after.Pc, out var a))
             return false;
+        if (Reachable(after, configs) != true) return false;
         if (b == a) return true;
         var seen = new HashSet<int>();
         var work = new Stack<int>();

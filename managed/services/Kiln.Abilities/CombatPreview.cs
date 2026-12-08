@@ -75,8 +75,13 @@ public readonly record struct PreviewValue(double? Value, string Unit, PreviewGa
 
     internal static PreviewValue Of(double value, string unit) => new(value, unit, PreviewGap.None, null);
     internal static PreviewValue NotMapped(string unit, string why) => new(null, unit, PreviewGap.NotMapped, why);
-    internal static PreviewValue NotMapped(string unit, string why, double? min, double? max) =>
-        new(null, unit, PreviewGap.NotMapped, why) { Min = min, Max = max };
+    internal static PreviewValue NotMapped(string unit, string why, double? min, double? max)
+    {
+        if (min is { } lo && !double.IsFinite(lo)) min = null;
+        if (max is { } hi && !double.IsFinite(hi)) max = null;
+        if (min is { } a && max is { } b && a > b) (min, max) = (b, a);
+        return new(null, unit, PreviewGap.NotMapped, why) { Min = min, Max = max };
+    }
     internal static PreviewValue NotApplicable(string unit, string why) => new(null, unit, PreviewGap.NotApplicable, why);
 }
 
@@ -237,7 +242,8 @@ public sealed record SpellCombatPreview(SpellPreviewStatus Status, string? Reaso
 
     /// <summary>How many direct hits one cast lands on one target: 1 for a projectile, or the explosion it ends in, whose
     /// damage call may run for every collision of a step (the game keeps one hit per target and impact in a step). A zone that
-    /// can hit the same target again, several spawns and a channelled spell are gaps. Since 0.2.0-dev.32.25.</summary>
+    /// can hit the same target again, several spawns and a channelled spell are gaps (bounded zones and multi-spawn casts carry
+    /// proven <see cref="PreviewValue.Min"/> and <see cref="PreviewValue.Max"/> bounds). Since 0.2.0-dev.32.25.</summary>
     [System.Diagnostics.CodeAnalysis.Experimental("KILNX034", UrlFormat = Kilnx034Url)]
     public PreviewValue HitsPerCast { get; init; } = PreviewValue.NotApplicable("hits per cast", "not evaluated");
 
@@ -377,7 +383,8 @@ public static class CombatPreview
     /// effects taken off, the staff's put on, by the game's arithmetic), the critical chance and factor, the hits per cast,
     /// the expected damage per cast, the charge and fire times and the effects the hit puts on. A perk, gem, talent or effect
     /// Kiln cannot evaluate exactly turns the numbers it touches into gaps that name it. The interval between casts and the
-    /// damage per second are gaps in this release.
+    /// damage per second are gaps (with proven <see cref="PreviewValue.Min"/> / <see cref="PreviewValue.Max"/> bounds for
+    /// non-channelled spells since KILNX034).
     /// </summary>
     /// <param name="actor">The caster (a player character).</param>
     /// <param name="staff">An owned staff (in the caster's backpack, worn or held, or in one of the caster's storages), with its kiln.items stamp.</param>
@@ -464,7 +471,7 @@ public static class CombatPreview
             if (!Owned(actor, spAt.Location.Holder))
                 return SpellCombatPreview.Refused(SpellPreviewStatus.NotOwned, $"the spell lies in {spAt.Location.Holder}, not in the caster's inventories or storages", actor, revision, staff, spell);
             spellInstanceLevel = spAt.Record.Level;
-            spellUnlocked = spAt.Record.PerksUnlocked;
+            spellUnlocked = Math.Max(0, spAt.Record.PerksUnlocked);
         }
         var spellInfo = Items.Get(spell);
         var spellEntry = Content.Items.Get(spell);
@@ -498,7 +505,7 @@ public static class CombatPreview
                 gem = new PreviewEffectData(gemKilnId ?? at.Record.Gem.ToString(), gemName, gemSource, PreviewEffectKind.Gem, g.Program, g.Configs);
             else gemWhy = "the gem's item data (ItemInfo) is not readable";
         }
-        var input = new SpellPreviewInput(actor, revision, staff, staffName, staffSource, staffLevel, at.Record.PerksUnlocked, at.Record.Gem,
+        var input = new SpellPreviewInput(actor, revision, staff, staffName, staffSource, staffLevel, Math.Max(0, at.Record.PerksUnlocked), at.Record.Gem,
             new PreviewItemDamage(staffGear.PowerAt(staffLevel), SharesOf(staffGear)), spell, spellInfo.DisplayName, spellInfo.DisplayNameSource, spellLevel,
             new PreviewItemDamage(spellGear.PowerAt(spellLevel), SharesOf(spellGear)), PerksOf(staffEntry), target,
             parts.Worn.Count, parts.Talents.Count, parts.Effects.Count)
@@ -555,7 +562,7 @@ public static class CombatPreview
         // the whole-number kinds (wood, stone, metal, explosion): summed as signed int32s from weapon + ammo without scaling
         // (DamageWriter 0x1956dd + 0x9478d0); wood/stone/metal have 0 susceptibility on creatures and explosion enters Sum unscaled
         for (var j = 0; j < WholeKinds.Length; j++)
-            raw[9 + j] = (float)((int)x.StaffDamage.Shares.GetValueOrDefault(WholeKinds[j]) + (int)x.SpellDamage.Shares.GetValueOrDefault(WholeKinds[j]));
+            raw[9 + j] = (float)unchecked((int)x.StaffDamage.Shares.GetValueOrDefault(WholeKinds[j]) + (int)x.SpellDamage.Shares.GetValueOrDefault(WholeKinds[j]));
 
         var healing = x.SpellDamage.Shares.GetValueOrDefault(GearDamageKind.Healing) > 0 && HitKinds.All(k => x.SpellDamage.Shares.GetValueOrDefault(k) == 0);
         var interval = PreviewValue.NotMapped("s", SpellPreviewNumbers.IntervalWhy);
@@ -686,6 +693,7 @@ public static class CombatPreview
     // The staff lies in the caster's own inventories, or in one of the caster's storages.
     private static bool Owned(EntityId actor, EntityId holder)
     {
+        if (holder.IsNone) return false;
         if (holder == actor) return true;
         try
         {

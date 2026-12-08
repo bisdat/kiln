@@ -29,7 +29,8 @@ internal static class SpellPreviewNumbers
     {
         PreviewValue G(string unit) => PreviewValue.NotMapped(unit, why);
         return new SpellNumbers(G(CombatPreview.HitUnit), G(CombatPreview.HitUnit), G(Probability), G(Factor), G(CombatPreview.HitUnit),
-            G(CombatPreview.HitUnit), G(PerCast), G(Hits), G("s"), G("s"), PreviewValue.NotMapped("s", IntervalWhy), G(PerSecond), []);
+            G(CombatPreview.HitUnit), G(PerCast), G(Hits), G("s"), G("s"),
+            PreviewValue.NotMapped("s", $"{why}; exact cast interval depends on simulation step length and input timing"), G(PerSecond), []);
     }
 
     /// <summary>The numbers of <paramref name="x"/> whose hit damage config is <paramref name="raw"/> (the game's 13 kinds);
@@ -326,21 +327,25 @@ internal static class SpellPreviewNumbers
             // it), as a bolt whose spread is configured as 0 (random x 0 + 1)
             var spread = attack is { Random: true } sp && sp.Min != sp.Max ? attack : null;
             var hi = spread is { } sr ? PreviewMath.Hit(raw, statScale, weaponScale, sr.Max, damageMod, magic, magicMod, perType, critFactor) : lo;
-            hit = PreviewValue.Of(lo.Hit, CombatPreview.HitUnit);
-            hitMax = PreviewValue.Of(hi.Hit, CombatPreview.HitUnit);
+            var (hitLo, hitHi) = (Math.Min(lo.Hit, hi.Hit), Math.Max(lo.Hit, hi.Hit));
+            var (critLo, critHi) = (Math.Min(lo.Crit, hi.Crit), Math.Max(lo.Crit, hi.Crit));
+            hit = PreviewValue.Of(hitLo, CombatPreview.HitUnit);
+            hitMax = PreviewValue.Of(hitHi, CombatPreview.HitUnit);
             if (!canCrit) (critDamage, critDamageMax) = (noCrit, noCrit);
-            else if (critWhy is null) (critDamage, critDamageMax) = (PreviewValue.Of(lo.Crit, CombatPreview.HitUnit), PreviewValue.Of(hi.Crit, CombatPreview.HitUnit));
+            else if (critWhy is null) (critDamage, critDamageMax) = (PreviewValue.Of(critLo, CombatPreview.HitUnit), PreviewValue.Of(critHi, CombatPreview.HitUnit));
             else (critDamage, critDamageMax) = (PreviewValue.NotMapped(CombatPreview.HitUnit, critWhy), PreviewValue.NotMapped(CombatPreview.HitUnit, critWhy));
             if (!canCrit)
             {
-                expectedHitMin = lo.Hit;
-                expectedHitMax = hi.Hit;
+                expectedHitMin = hitLo;
+                expectedHitMax = hitHi;
             }
             else if (critWhy is null)
             {
                 var p = Math.Clamp((double)new CritStats(critChance, 0, 0, critAdder, 0, critFactor, 0).ChanceFor(false, false, magic, false), 0, 1);
-                expectedHitMin = (1 - p) * lo.Hit + p * lo.Crit;
-                expectedHitMax = (1 - p) * hi.Hit + p * hi.Crit;
+                var e1 = (1 - p) * lo.Hit + p * lo.Crit;
+                var e2 = (1 - p) * hi.Hit + p * hi.Crit;
+                expectedHitMin = Math.Min(e1, e2);
+                expectedHitMax = Math.Max(e1, e2);
             }
             if (spread is { } sw)
                 expectedWhy = $"the hit has a random factor ({sw.Min:0.###} to {sw.Max:0.###}); its average over the game's random values is not proven, so Hit and HitMax give the range";
@@ -375,12 +380,21 @@ internal static class SpellPreviewNumbers
         else
         {
             double? expMin = null, expMax = null;
-            if (procWhy is null && expectedHitMin is { } ehLo && expectedHitMax is { } ehHi)
+            if (procWhy is null && expectedHitMin is { } ehLo && expectedHitMax is { } ehHi && double.IsFinite(ehLo) && double.IsFinite(ehHi))
             {
                 double? hLo = shape.Hits ?? shape.HitsMin;
                 double? hHi = shape.Hits ?? shape.HitsMax;
-                if (hLo is { } loN) expMin = loN * ehLo;
-                if (hHi is { } hiN) expMax = hiN * ehHi;
+                if (hLo is { } loN && hHi is { } hiN)
+                {
+                    var p1 = loN * ehLo;
+                    var p2 = loN * ehHi;
+                    var p3 = hiN * ehLo;
+                    var p4 = hiN * ehHi;
+                    expMin = Math.Min(Math.Min(p1, p2), Math.Min(p3, p4));
+                    expMax = Math.Max(Math.Max(p1, p2), Math.Max(p3, p4));
+                }
+                else if (hLo is { } onlyLo && ehLo >= 0) expMin = onlyLo * ehLo;
+                else if (hHi is { } onlyHi && ehLo >= 0) expMax = onlyHi * ehHi;
             }
             expected = PreviewValue.NotMapped(PerCast, expectedWhy ?? (shape.Hits is null ? hits.Why! : $"{procWhy} (its damage would add to the cast's)"), expMin, expMax);
         }
@@ -390,38 +404,55 @@ internal static class SpellPreviewNumbers
         if (staff.Configs.ContainsKey(SpellAnalysis.WandConfig) || spell.Configs.ContainsKey(SpellAnalysis.WandConfig))
             castWhy ??= "the staff or the spell carries the wand config (0x1e8302eb), whose branch of the cast builder Kiln has not identified";
         if (spell.AmmoType != 2) castWhy ??= $"the spell item's ammunition type is {spell.AmmoType}, not Spell: the cast builder's other branch";
-        static long? Ns(PreviewItemData it, uint config) =>
-            !it.Configs.TryGetValue(config, out var b) ? 0 : b is { Length: 4 } ? (long)((double)BinaryPrimitives.ReadSingleLittleEndian(b) * 1e9) : null;
-        static bool BoolTrue(IReadOnlyDictionary<uint, byte[]?> cfg, uint id) =>
-            cfg.TryGetValue(id, out var b) && b is { Length: >= 1 } && b[0] != 0;
+        static long? Ns(PreviewItemData it, uint config)
+        {
+            if (!it.Configs.TryGetValue(config, out var b)) return 0;
+            if (b is not { Length: 4 }) return null;
+            var f = BinaryPrimitives.ReadSingleLittleEndian(b);
+            return float.IsFinite(f) && f >= 0f && (double)f * 1e9 < long.MaxValue ? (long)((double)f * 1e9) : null;
+        }
+        static bool? BoolCfg(IReadOnlyDictionary<uint, byte[]?> cfg, uint id) =>
+            !cfg.TryGetValue(id, out var b) ? false : b is { Length: >= 1 } ? b[0] != 0 : null;
         PreviewValue Time(uint config, uint mod)
         {
             var why = castWhy;
             long? w = Ns(staff, config), a = Ns(spell, config);
-            if (w is null || a is null) why ??= "an item's cast time is not a fixed float";
+            if (w is null || a is null) why ??= "an item's cast time is not a fixed non-negative float";
             var m = why is null ? Float(mod, ref why) : null;
-            return why is null ? PreviewValue.Of(PreviewMath.CastTime(w!.Value, a!.Value, m!.Value) / 1e9, "s") : PreviewValue.NotMapped("s", why);
+            if (why is null && (!float.IsFinite(m!.Value) || m.Value < 0f))
+                why = "the caster's cast duration modifier is negative or not finite";
+            if (why is not null) return PreviewValue.NotMapped("s", why);
+            var ns = PreviewMath.CastTime(w!.Value, a!.Value, m!.Value);
+            return ns >= 0 ? PreviewValue.Of(ns / 1e9, "s") : PreviewValue.NotMapped("s", "the cast time overflowed");
         }
         var charge = Time(SpellAnalysis.ChargeTimeConfig, SpellAnalysis.SpellChargeMod);
         var fire = Time(SpellAnalysis.FireTimeConfig, SpellAnalysis.SpellFireMod);
         var channelSeq = spell.PlacedEntity == Guid.Empty && spell.ImpactEvents > 0;
-        var isChannelled = channelSeq || BoolTrue(staff.Configs, SpellAnalysis.IsChannelingConfig) || BoolTrue(spell.Configs, SpellAnalysis.IsChannelingConfig);
+        var chStaff = BoolCfg(staff.Configs, SpellAnalysis.IsChannelingConfig);
+        var chSpell = BoolCfg(spell.Configs, SpellAnalysis.IsChannelingConfig);
         PreviewValue castInterval, dps;
-        if (isChannelled)
+        if (channelSeq || chStaff == true || chSpell == true)
         {
             var chWhy = channelSeq && shape.SiteWhy is { } ch ? ch
                 : "a channelled spell holds its fire phase while cast input is held and enters FireEaseOut on release, whose length is not fixed";
             castInterval = PreviewValue.NotMapped("s", chWhy);
             dps = PreviewValue.NotMapped(PerSecond, chWhy);
         }
+        else if (chStaff is null || chSpell is null)
+        {
+            const string unkCh = "whether the staff or the spell is channelled (config 0xd2a76272) is not a fixed bool";
+            castInterval = PreviewValue.NotMapped("s", unkCh);
+            dps = PreviewValue.NotMapped(PerSecond, "it is the expected damage per cast over the cast interval, and " + unkCh);
+        }
         else
         {
-            double? intervalMin = castWhy is null && charge.Value is { } ct && fire.Value is { } ft && ct + ft > 0 ? ct + ft : null;
+            double? intervalMin = castWhy is null && charge.Value is { } ct && fire.Value is { } ft && double.IsFinite(ct + ft) && ct + ft > 0 ? ct + ft : null;
             var iWhy = intervalMin is { } im
                 ? $"non-channelled spells skip FireEaseOut and re-enter AimAndCharge once Fire ends (at least ChargeTime + FireTime, {im:0.###} s), but each phase ends at a simulation step (a varying number of 1/60 s clock ticks), so the exact interval depends on step length and input timing"
-                : IntervalWhy;
+                : $"{castWhy ?? (!charge.Known ? charge.Why! : !fire.Known ? fire.Why! : "ChargeTime + FireTime is not positive")}, and exact cast interval depends on simulation step length and input timing";
             castInterval = PreviewValue.NotMapped("s", iWhy, intervalMin, null);
-            double? dpsMax = intervalMin is > 0 && procWhy is null && (expected.Value ?? expected.Max) is { } eMax ? eMax / intervalMin.Value : null;
+            double? dpsMax = intervalMin is > 0 && procWhy is null && (expected.Value ?? expected.Max) is { } eMax
+                && double.IsFinite(eMax) && eMax / intervalMin.Value is var dVal && double.IsFinite(dVal) ? dVal : null;
             dps = PreviewValue.NotMapped(PerSecond, "it is the expected damage per cast over the cast interval, and " + iWhy, null, dpsMax);
         }
 

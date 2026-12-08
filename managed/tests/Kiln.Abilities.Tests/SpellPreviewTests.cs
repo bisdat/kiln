@@ -968,9 +968,12 @@ public sealed class SpellPreviewTests
         Assert.Contains("not in the equipment's held impact slot", other.Why);
         // an item in slot 0 while none is held
         Assert.Contains("while no held item is reported", PreviewCasterReader.Locate(slots, none, none, false).Why);
-        // the equipped spell that is not found is a reason only when its effects are to be taken off
+        // a conflicting spell instance in impact slots is refused regardless of spellEquipped (otherwise Read would double-apply perks)
         Assert.Contains("equipped spell", PreviewCasterReader.Locate(slots, R(StaffItem, 5101), R(FireballItem, 7999), false).Why);
-        Assert.Null(PreviewCasterReader.Locate(slots, R(StaffItem, 5101), R(FireballItem, 7999), true).Why);
+        Assert.Contains("equipped spell", PreviewCasterReader.Locate(slots, R(StaffItem, 5101), R(FireballItem, 7999), true).Why);
+        // cleanly empty slot 10 with no conflicting spell in slots allows spellAt = -1 (bow/sheathed staff)
+        var bowSlots = Enumerable.Range(0, 11).Select(i => i == 0 ? S(StaffItem, 5101) : S(0, 0)).ToArray();
+        Assert.Equal((0, -1, (string?)null), PreviewCasterReader.Locate(bowSlots, R(StaffItem, 5101), R(FireballItem, 7999), true));
     }
 
     // ---- kiln#209: terrain damage, sheathed staff, stamina-only sites, owned/mod-storage spells, cast bounds ----
@@ -1412,6 +1415,383 @@ public sealed class SpellPreviewTests
         Assert.Equal(drawnAndEquipped.HitsPerCast, sheathedInGrimoire.HitsPerCast);
         Assert.Equal(drawnAndEquipped.ExpectedDamagePerCycle.Max!.Value, sheathedInGrimoire.ExpectedDamagePerCycle.Max!.Value, 4);
         Assert.Equal(drawnAndEquipped.DamagePerSecond.Max!.Value, sheathedInGrimoire.DamagePerSecond.Max!.Value, 4);
+    }
+
+    // ---- independent review regression tests ----
+
+    [Fact]
+    public void ExplosionOnlyHitWithSignedInt32SumAndAbsIsUnscaledAndNotDropped()
+    {
+        var d = Game();
+        var live = Live();
+        // raw[0..6, 8] are all zero; weapon + spell carry signed int32 explosion (-25 + 10 = -15 -> |raw[12]| = 15)
+        // and wrapping terrain mining wood (int.MaxValue + 1) does not throw or enter creature damage.
+        var r = CombatPreview.Evaluate(Input(d, StaffA, 1, Caster(live, false)) with
+        {
+            StaffDamage = new PreviewItemDamage(14, new Dictionary<GearDamageKind, double>
+            {
+                [GearDamageKind.Explosion] = -25,
+                [GearDamageKind.Wood] = int.MaxValue,
+            }),
+            SpellDamage = new PreviewItemDamage(94, new Dictionary<GearDamageKind, double>
+            {
+                [GearDamageKind.Explosion] = 10,
+                [GearDamageKind.Wood] = 1,
+            }),
+        });
+        Assert.Empty(r.HitDamage);
+        Assert.Equal(0.0, r.BaseHitDamage.Value);
+        // Must not be dropped when raw[0..6, 8] are zero, and must NOT be scaled by StatScale/WeaponScale/MagicMod/CritFactor
+        Assert.Equal(15.0, r.Hit.Value);
+        Assert.Equal(15.0, r.HitMax.Value);
+        Assert.Equal(15.0, r.CritDamage.Value);
+        Assert.Equal(15.0, r.CritDamageMax.Value);
+    }
+
+    [Fact]
+    public void HealingOnStaffWithExplosionMakesHitAGapAndHealingSpellWithExplosionIsNotApplicable()
+    {
+        var d = Game();
+        var staffHeal = CombatPreview.Evaluate(Input(d, StaffA, 1, Caster(Live(), false)) with
+        {
+            StaffDamage = new PreviewItemDamage(14, new Dictionary<GearDamageKind, double>
+            {
+                [GearDamageKind.Healing] = 0.5,
+                [GearDamageKind.Explosion] = 20,
+            }),
+            SpellDamage = new PreviewItemDamage(94, new Dictionary<GearDamageKind, double>()),
+        });
+        Assert.Null(staffHeal.Hit.Value);
+        Assert.Equal(PreviewGap.NotMapped, staffHeal.Hit.Gap);
+        Assert.Contains("healing", staffHeal.Hit.Why);
+        Assert.Null(staffHeal.CritDamage.Value);
+
+        var spellHeal = CombatPreview.Evaluate(Input(d, StaffA, 1, Caster(Live(), false)) with
+        {
+            SpellDamage = new PreviewItemDamage(94, new Dictionary<GearDamageKind, double>
+            {
+                [GearDamageKind.Healing] = 1.0,
+                [GearDamageKind.Explosion] = 20,
+            }),
+        });
+        Assert.Equal(PreviewGap.NotApplicable, spellHeal.Hit.Gap);
+        Assert.Equal(PreviewGap.NotApplicable, spellHeal.BaseHitDamage.Gap);
+    }
+
+    [Fact]
+    public void LocateRefusesNonEmptySlot10AndEquippedNoneMismatch()
+    {
+        PreviewCasterReader.Slot S(uint item, uint pide, uint own = 0) => new(new ItemId(item), pide, own, [], [], 0);
+        ItemInstanceRef R(uint item, uint pide) => new(new EntityRef(new EntityId(pide), 5), new ItemId(item));
+        var empty11 = Enumerable.Range(0, 11).Select(_ => S(0, 0)).ToArray();
+
+        // Slot 10 holds a DIFFERENT spell while previewing the equipped spell (spellEquipped = true) -> MUST refuse
+        var otherSpell11 = empty11.ToArray();
+        otherSpell11[0] = S(StaffItem, 5101);
+        otherSpell11[10] = S(0x22229999, 8888);
+        Assert.NotNull(PreviewCasterReader.Locate(otherSpell11, R(StaffItem, 5101), R(FireballItem, 7001), true).Why);
+
+        // Slot 10 holds the same spell item with a different entity pide even when spellEquipped = true -> MUST refuse
+        var wrongPide11 = empty11.ToArray();
+        wrongPide11[0] = S(StaffItem, 5101);
+        wrongPide11[10] = S(FireballItem, 7001);
+        Assert.NotNull(PreviewCasterReader.Locate(wrongPide11, R(StaffItem, 5101), R(FireballItem, 7999), true).Why);
+
+        // Slot 10 has stray running impact entities with Item == None even when spellEquipped = true -> MUST refuse
+        var straySpell11 = empty11.ToArray();
+        straySpell11[0] = S(StaffItem, 5101);
+        straySpell11[10] = S(0, 0, own: 999);
+        Assert.NotNull(PreviewCasterReader.Locate(straySpell11, R(StaffItem, 5101), R(FireballItem, 7001), true).Why);
+
+        // Equipped == None while slot 10 still has an item or stray running impacts -> MUST refuse
+        var noEquipNonEmpty = empty11.ToArray();
+        noEquipNonEmpty[10] = S(FireballItem, 7001);
+        Assert.NotNull(PreviewCasterReader.Locate(noEquipNonEmpty, ItemInstanceRef.None, ItemInstanceRef.None, false).Why);
+        var noEquipStray = empty11.ToArray();
+        noEquipStray[10] = S(0, 0, own: 999);
+        Assert.NotNull(PreviewCasterReader.Locate(noEquipStray, ItemInstanceRef.None, ItemInstanceRef.None, false).Why);
+
+        // Empty slots array with non-none held or equipped -> MUST refuse
+        Assert.NotNull(PreviewCasterReader.Locate([], R(StaffItem, 5101), ItemInstanceRef.None, false).Why);
+        Assert.NotNull(PreviewCasterReader.Locate([], ItemInstanceRef.None, R(FireballItem, 7001), false).Why);
+    }
+
+    [Fact]
+    public void FilterConsecutiveHitsDisabledFlagAndUnreachableCallAreNotFalsePositives()
+    {
+        // filterConsecutiveHits args[2] == false disables filtering in the VM (0x185b60 -> 0x185c99)
+        const uint FilterConsecutiveHits = ImpactProgramModel.FilterConsecutiveHits;
+        V[] vars =
+        [
+            .. HitVars,                                             // 0..7
+            new(0, TimeT, 8, T(0.5)),                               // 8: WaitTime
+            new(0, BoolT, 1, [0]),                                  // 9: ignoreConsecutiveHits = false
+            new(0, EntityT, 4),                                     // 10: raw stream
+            new(0, EntityT, 4),                                     // 11: filtered stream
+            new(0, EntityT, 4),                                     // 12: collision otherEntity
+            new(0xabcdef01, BoolT, 1, [0]),                         // 13: filter enabled = false (configurable)
+        ];
+        var code = new Asm()
+            .Label("top")
+            .Call(ImpactProgramModel.ClearConsecutiveHits, 8)
+            .Call(FilterConsecutiveHits, 11, 10, 13)
+            .Label("loop").CallKeep(ForEachCollision, Args(11, (0, 12), (10, 11))).Jump(BrT, "body")
+            .Raw(Rvm).Jump(Br, "top")
+            .Label("body")
+            .Call(ImpactProgramModel.ApplyDamage, Args(25, (2, 12), (6, 1), (11, 3), (14, 0), (15, 2), (16, 4), (23, 9)))
+            .Jump(Br, "loop")
+            .Done();
+        var cfgModel = ImpactProgramModel.Decode(Blob(Zone, vars, code));
+        var cfgAd = Assert.Single(cfgModel.Calls, c => c.Native == ImpactProgramModel.ApplyDamage);
+        Assert.False(cfgModel.FiltersConsecutiveHits(cfgAd, Cfg()));
+        Assert.True(cfgModel.FiltersConsecutiveHits(cfgAd, Cfg((0xabcdef01, [1]))));
+
+        // Unreachable applyDamage behind constant-false branch must return false from IsZeroDamage and FiltersConsecutiveHits
+        V[] deadVars = [new(0, DamageT, 52), new(0, OpT, 4, U(0)), new(0, BoolT, 1, [0]), new(0, EntityT, 4), new(0, EntityT, 4), new(0, EntityT, 4)];
+        var deadCode = new Asm()
+            .Raw(22, 2).Jump(BrT, "dead") // GLOAD var2 (false); BrT dead
+            .Raw(Halt)
+            .Label("dead")
+            .Call(CreateDamageSetup, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+            .Call(FilterConsecutiveHits, 4, 3, -1)
+            .CallKeep(ForEachCollision, Args(11, (0, 5), (10, 4))).Jump(BrT, "hit").Raw(Halt)
+            .Label("hit")
+            .Call(ImpactProgramModel.ApplyDamage, Args(25, (2, 5), (14, 0)))
+            .Raw(Halt)
+            .Done();
+        var deadModel = ImpactProgramModel.Decode(Blob(Zone, deadVars, deadCode));
+        var deadAd = Assert.Single(deadModel.Calls, c => c.Native == ImpactProgramModel.ApplyDamage);
+        Assert.False(deadModel.IsZeroDamage(deadAd, Cfg()));
+        Assert.False(deadModel.FiltersConsecutiveHits(deadAd, Cfg()));
+    }
+
+    [Fact]
+    public void ZoneWithTinyRehitTimerDoesNotOverflowIntAndDisagreeingClearsStayUnbounded()
+    {
+        // 1. Tiny rehit timer (1 ns over 10 s -> 10_000_000_001 > int.MaxValue): must not overflow int to negative/wrong bound
+        var d = Game();
+        V[] zoneVars = [.. HitVars, new(0, TimeT, 8, BitConverter.GetBytes(1L)), new(0, BoolT, 1, [1])];
+        d.Add(Zone, Blob(Zone, zoneVars, [.. Call(ImpactProgramModel.ClearConsecutiveHits, 8),
+            .. Call(ImpactProgramModel.ApplyDamage, Args(25, (6, 1), (11, 3), (14, 0), (15, 2), (16, 4), (23, 9))), Rvm, Br, 0]));
+        d.Templates[Zone] = new PreviewTemplate(Zone, "Overflow_Zone", Zone, 10_000_000_000L, Cfg());
+        d.Items[FireballItem] = d.Items[FireballItem] with { PlacedEntity = Zone };
+        var r = CombatPreview.Evaluate(Input(d, StaffA, 1, Caster(Live(), false)));
+        Assert.Null(r.HitsPerCast.Value);
+        Assert.Null(r.HitsPerCast.Max);
+        Assert.False(r.HitsPerCast.HasBounds);
+
+        // 2. Disagreeing ClearConsecutiveHits timers (0.1 s and 2.0 s) must not trust the last one
+        var d2 = Game();
+        V[] multiClearVars = [.. HitVars, new(0, TimeT, 8, T(0.1)), new(0, TimeT, 8, T(2.0)), new(0, BoolT, 1, [1])];
+        d2.Add(Zone, Blob(Zone, multiClearVars, [.. Call(ImpactProgramModel.ClearConsecutiveHits, 8),
+            .. Call(ImpactProgramModel.ClearConsecutiveHits, 9),
+            .. Call(ImpactProgramModel.ApplyDamage, Args(25, (6, 1), (11, 3), (14, 0), (15, 2), (16, 4), (23, 10))), Rvm, Br, 0]));
+        d2.Templates[Zone] = new PreviewTemplate(Zone, "MultiClear_Zone", Zone, 10_000_000_000L, Cfg());
+        d2.Items[FireballItem] = d2.Items[FireballItem] with { PlacedEntity = Zone };
+        var r2 = CombatPreview.Evaluate(Input(d2, StaffA, 1, Caster(Live(), false)));
+        Assert.Null(r2.HitsPerCast.Max);
+        Assert.False(r2.HitsPerCast.HasBounds);
+
+        // 3. Zero ClearConsecutiveHits timer: unbounded and must not claim "every 0 s"
+        var d3 = Game();
+        V[] zeroClearVars = [.. HitVars, new(0, TimeT, 8, T(0)), new(0, BoolT, 1, [1])];
+        d3.Add(Zone, Blob(Zone, zeroClearVars, [.. Call(ImpactProgramModel.ClearConsecutiveHits, 8),
+            .. Call(ImpactProgramModel.ApplyDamage, Args(25, (6, 1), (11, 3), (14, 0), (15, 2), (16, 4), (23, 9))), Rvm, Br, 0]));
+        d3.Templates[Zone] = new PreviewTemplate(Zone, "ZeroClear_Zone", Zone, 10_000_000_000L, Cfg());
+        d3.Items[FireballItem] = d3.Items[FireballItem] with { PlacedEntity = Zone };
+        var r3 = CombatPreview.Evaluate(Input(d3, StaffA, 1, Caster(Live(), false)));
+        Assert.Null(r3.HitsPerCast.Max);
+        Assert.DoesNotContain("every 0 s", r3.HitsPerCast.Why);
+    }
+
+    [Fact]
+    public void MergedZoneSitesRequireAllSitesToFilterConsecutiveHits()
+    {
+        // Two ApplyDamage calls differing only in args[2] (target): site 0 uses filtered stream, site 1 uses raw stream
+        var d = Game();
+        V[] vars =
+        [
+            .. HitVars,                                             // 0..7
+            new(0, TimeT, 8, T(1)),                                 // 8: WaitTime = 1s
+            new(0, BoolT, 1, [0]),                                  // 9: ignoreConsecutiveHits = false
+            new(0, EntityT, 4),                                     // 10: raw stream
+            new(0, EntityT, 4),                                     // 11: filtered stream
+            new(0, EntityT, 4),                                     // 12: targetFiltered
+            new(0, EntityT, 4),                                     // 13: targetRaw
+        ];
+        var code = new Asm()
+            .Label("top")
+            .Call(ImpactProgramModel.ClearConsecutiveHits, 8)
+            .Call(ImpactProgramModel.FilterConsecutiveHits, 11, 10, -1)
+            .Label("loop1").CallKeep(ForEachCollision, Args(11, (0, 12), (10, 11))).Jump(BrT, "hit1")
+            .Label("loop2").CallKeep(ForEachCollision, Args(11, (0, 13), (10, 10))).Jump(BrT, "hit2")
+            .Raw(Rvm).Jump(Br, "top")
+            .Label("hit1").Call(ImpactProgramModel.ApplyDamage, Args(25, (2, 12), (6, 1), (11, 3), (14, 0), (15, 2), (16, 4), (23, 9))).Jump(Br, "loop1")
+            .Label("hit2").Call(ImpactProgramModel.ApplyDamage, Args(25, (2, 13), (6, 1), (11, 3), (14, 0), (15, 2), (16, 4), (23, 9))).Jump(Br, "loop2")
+            .Done();
+        d.Add(Zone, Blob(Zone, vars, code));
+        d.Templates[Zone] = new PreviewTemplate(Zone, "MixedFilter_Zone", Zone, 10_000_000_000L, Cfg());
+        d.Items[FireballItem] = d.Items[FireballItem] with { PlacedEntity = Zone };
+        var r = CombatPreview.Evaluate(Input(d, StaffA, 1, Caster(Live(), false)));
+        Assert.Null(r.HitsPerCast.Value);
+        Assert.Null(r.HitsPerCast.Max);
+        Assert.False(r.HitsPerCast.HasBounds);
+    }
+
+    [Fact]
+    public void PerksUnlockedBoundsAndNoneEntityEquippedCandidateWorkCleanly()
+    {
+        // Equipped candidate with EntityId.None must still win over unequipped candidates
+        Assert.Equal((3, (string?)null), PreviewCasterReader.ResolveOwnedSpellUnlocked(
+            [new(EntityId.None, 45, 3, true), new(new EntityId(9002), 45, 1, false)], 0));
+
+        // SpellUnlocked < 0 and > perks.Count must never throw and must clamp cleanly (all locked vs all unlocked)
+        var d = Game();
+        d.Items[FireballItem] = d.Items[FireballItem] with { Perks = [MagicCritPerk, Guid.Empty, Guid.Empty, Guid.Empty, Guid.Empty] };
+        var neg = CombatPreview.Evaluate(Input(d, StaffA, -1, Caster(Live(), false, spellEquipped: false)) with { SpellUnlocked = -1 });
+        Assert.Equal((double)(0.05f + 0.1f + 0.05f), neg.CritProbability.Value!.Value, 6);
+        Assert.Contains(neg.Effects, e => e.Id == "game:perk_magiccrit" && !e.Included && e.Detail == "locked");
+
+        var over = CombatPreview.Evaluate(Input(d, StaffA, 99, Caster(Live(), false, spellEquipped: false)) with { SpellUnlocked = 99 });
+        Assert.Equal((double)(0.05f + 0.1f + 0.05f + 0.05f), over.CritProbability.Value!.Value, 6);
+        Assert.Contains(over.Effects, e => e.Id == "game:perk_magiccrit" && e.Included);
+    }
+
+    [Fact]
+    public void InstantCastScaledIsChannelingAndNonFiniteCastTimesGuardBoundsAndDivisionByZero()
+    {
+        // 1. Instant cast (ChargeTime = 0, FireTime = 0): no division by zero, CastInterval/DPS unbounded, accurate Why
+        var dZero = Game();
+        dZero.Items[FireballItem] = dZero.Items[FireballItem] with
+        {
+            Configs = Cfg((ScaleAttrCfg, IntGuid.ToByteArray()), (CategoryCfg, U(0x24)),
+                (SpellAnalysis.ChargeTimeConfig, F(0f)), (SpellAnalysis.FireTimeConfig, F(0f))),
+        };
+        var rZero = CombatPreview.Evaluate(Input(dZero, StaffA, 1, Caster(Live(), false)));
+        Assert.Equal(0.0, rZero.ChargeTime.Value);
+        Assert.Equal(0.0, rZero.FireTime.Value);
+        Assert.Null(rZero.CastInterval.Min);
+        Assert.False(rZero.CastInterval.HasBounds);
+        Assert.Null(rZero.DamagePerSecond.Max);
+        Assert.False(rZero.DamagePerSecond.HasBounds);
+        Assert.DoesNotContain("is the lower bound", rZero.CastInterval.Why);
+
+        // 2. CastCodeWhy != null: CastInterval.Why must not claim ChargeTime + FireTime is the lower bound
+        var rNoCode = CombatPreview.Evaluate(Input(Game(), StaffA, 1, Caster(Live(), false)) with
+        {
+            CastCodeWhy = "not verified (capability combat.preview_cast)",
+        });
+        Assert.Null(rNoCode.CastInterval.Min);
+        Assert.False(rNoCode.CastInterval.HasBounds);
+        Assert.Contains("combat.preview_cast", rNoCode.CastInterval.Why);
+        Assert.DoesNotContain("is the lower bound", rNoCode.CastInterval.Why);
+
+        // 3. Scaled/null IsChannelingConfig (0xd2a76272 -> null): must not assume non-channelled
+        var dScaledCh = Game();
+        var cfgScaled = new Dictionary<uint, byte[]?>(dScaledCh.Items[FireballItem].Configs) { [0xd2a76272] = null };
+        dScaledCh.Items[FireballItem] = dScaledCh.Items[FireballItem] with { Configs = cfgScaled };
+        var rScaledCh = CombatPreview.Evaluate(Input(dScaledCh, StaffA, 1, Caster(Live(), false)));
+        Assert.Null(rScaledCh.CastInterval.Min);
+        Assert.False(rScaledCh.CastInterval.HasBounds);
+        Assert.Null(rScaledCh.DamagePerSecond.Max);
+        Assert.False(rScaledCh.DamagePerSecond.HasBounds);
+
+        // 4. NaN/negative cast duration mod: ChargeTime is NotMapped, CastInterval/DPS stay unbounded (no negative/NaN)
+        var liveNaN = Live();
+        liveNaN[SpellAnalysis.SpellChargeMod] = Bits(float.NaN);
+        var rNaN = CombatPreview.Evaluate(Input(Game(), StaffA, 1, Caster(liveNaN, false)));
+        Assert.Null(rNaN.ChargeTime.Value);
+        Assert.Equal(PreviewGap.NotMapped, rNaN.ChargeTime.Gap);
+        Assert.Null(rNaN.CastInterval.Min);
+        Assert.False(rNaN.CastInterval.HasBounds);
+        Assert.Null(rNaN.DamagePerSecond.Max);
+        Assert.False(rNaN.DamagePerSecond.HasBounds);
+    }
+
+    [Fact]
+    public void PlanSwapHandlesBowArrowSlot9SameSpellSwapAndRefusesSlot9Mismatch()
+    {
+        PreviewCasterReader.Slot S(uint item, uint pide, uint own = 0) => new(new ItemId(item), pide, own, [], [], 0);
+        ItemInstanceRef R(uint item, uint pide) => new(new EntityRef(new EntityId(pide), 5), new ItemId(item));
+        const uint BowItem = 0x99990001, ArrowItem = 0x99990002;
+        var empty11 = Enumerable.Range(0, 11).Select(_ => S(0, 0)).ToArray();
+
+        // 1. Bow in slot 0, Arrow in slot 9, slot 10 cleanly empty, Fireball equipped -> arrowAt = 9, heldChanges = true, spellRunning = false
+        var bow = empty11.ToArray();
+        bow[0] = S(BowItem, 8001);
+        bow[9] = S(ArrowItem, 8002);
+        var (plan, why) = PreviewCasterReader.PlanSwap(bow, StaffA, new ItemId(FireballItem), ItemInstanceRef.None,
+            R(BowItem, 8001), R(FireballItem, 7001), () => R(ArrowItem, 8002));
+        Assert.Null(why);
+        Assert.NotNull(plan);
+        Assert.Equal((0, -1, 9, true, false), (plan!.HeldAt, plan.SpellAt, plan.ArrowAt, plan.HeldChanges, plan.SpellRunning));
+
+        // 2. Slot 9 mismatch (equipped arrow differs or is None) -> MUST refuse instead of leaking slot 9 into worn
+        var (_, arrowMismatch) = PreviewCasterReader.PlanSwap(bow, StaffA, new ItemId(FireballItem), ItemInstanceRef.None,
+            R(BowItem, 8001), R(FireballItem, 7001), () => ItemInstanceRef.None);
+        Assert.NotNull(arrowMismatch);
+        var (_, arrowOtherPide) = PreviewCasterReader.PlanSwap(bow, StaffA, new ItemId(FireballItem), ItemInstanceRef.None,
+            R(BowItem, 8001), R(FireballItem, 7001), () => R(ArrowItem, 8999));
+        Assert.NotNull(arrowOtherPide);
+
+        // 3. Slot 9 has Item == None with stray running impact entities while heldChanges == true -> MUST refuse
+        var strayArrow = empty11.ToArray();
+        strayArrow[0] = S(BowItem, 8001);
+        strayArrow[9] = S(0, 0, own: 777);
+        var (_, strayWhy) = PreviewCasterReader.PlanSwap(strayArrow, StaffA, new ItemId(FireballItem), ItemInstanceRef.None,
+            R(BowItem, 8001), R(FireballItem, 7001), () => ItemInstanceRef.None);
+        Assert.NotNull(strayWhy);
+
+        // 4. PreviewSpellInstance targeting a bag copy (7999) while another copy (7001) of the SAME spell is equipped in slot 10 ->
+        //    SpellAt == 10, SpellRunning == false so Read takes slot 10 off and puts bag copy's perks on cleanly
+        var staffWithSpell = empty11.ToArray();
+        staffWithSpell[0] = S(StaffItem, 5101);
+        staffWithSpell[10] = S(FireballItem, 7001);
+        var (swapCopy, swapCopyWhy) = PreviewCasterReader.PlanSwap(staffWithSpell, StaffA, new ItemId(FireballItem), R(FireballItem, 7999),
+            R(StaffItem, 5101), R(FireballItem, 7001), () => ItemInstanceRef.None);
+        Assert.Null(swapCopyWhy);
+        Assert.Equal((0, 10, -1, false, false), (swapCopy!.HeldAt, swapCopy.SpellAt, swapCopy.ArrowAt, swapCopy.HeldChanges, swapCopy.SpellRunning));
+    }
+
+    [Fact]
+    public void NegativeModSpreadAndPartialPreviewValueBoundsPreserveMinMaxInvariants()
+    {
+        // Partial bounds ([Min, null] and [null, Max]) set HasBounds = true; NaN/swapped bounds are sanitized
+        var minOnly = PreviewValue.NotMapped("s", "why", 3.0, null);
+        Assert.True(minOnly.HasBounds);
+        Assert.Equal(3.0, minOnly.Min);
+        Assert.Null(minOnly.Max);
+
+        var maxOnly = PreviewValue.NotMapped("dps", "why", null, 50.0);
+        Assert.True(maxOnly.HasBounds);
+        Assert.Null(maxOnly.Min);
+        Assert.Equal(50.0, maxOnly.Max);
+
+        var sanitized = PreviewValue.NotMapped("u", "why", 10.0, 5.0);
+        Assert.Equal(5.0, sanitized.Min);
+        Assert.Equal(10.0, sanitized.Max);
+
+        var nanBound = PreviewValue.NotMapped("u", "why", double.NaN, double.PositiveInfinity);
+        Assert.False(nanBound.HasBounds);
+        Assert.Null(nanBound.Min);
+        Assert.Null(nanBound.Max);
+
+        // Random bolt with negative damageMod (flips attackMod monotonicity): Hit <= HitMax, CritDamage <= CritDamageMax, Expected.Min <= Expected.Max
+        var db = Game();
+        V[] boltVars = [.. HitVars, new(0, FloatT, 4), new(0, OpT, 4, U(0)), new(0, FloatT, 4, F(1f)), new(0, FloatT, 4), new(0, OpT, 4, U(2)),
+            new(0, FloatT, 4), new(0, FloatT, 4, F(0.5f))];
+        uint[] boltCode = [.. Call(ImpactProgramModel.RandomValue, 13), .. Call(ImpactProgramModel.MulValues, 11, 12, 13, 14),
+            .. Call(ImpactProgramModel.AddValues, 8, 9, 10, 11), .. HitCall(8), DSelf, Rvm];
+        db.Add(Bolt, Blob(Bolt, boltVars, boltCode));
+        db.Templates[Bolt] = new PreviewTemplate(Bolt, "Fire_Bolt", Bolt, null, Cfg());
+        db.Items[FireballItem] = db.Items[FireballItem] with { PlacedEntity = Bolt };
+        var liveNeg = Live();
+        liveNeg[SpellAnalysis.DamageMod] = Bits(-1f);
+        liveNeg[DmBase] = Bits(-1f);
+        var b = CombatPreview.Evaluate(Input(db, StaffA, 1, Caster(liveNeg, false)));
+        Assert.True(b.Hit.Value <= b.HitMax.Value);
+        Assert.True(b.CritDamage.Value <= b.CritDamageMax.Value);
+        Assert.True(b.ExpectedDamagePerCycle.Min <= b.ExpectedDamagePerCycle.Max);
     }
 
     private sealed class Issue209Data(Data inner, uint chargeSlot, uint magicCritSlot, uint lightSlot, uint mcBase, uint ltBase, uint chBase) : IPreviewData

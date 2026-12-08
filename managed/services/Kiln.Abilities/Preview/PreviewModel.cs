@@ -175,7 +175,7 @@ internal static class SpellAnalysis
         if (spell.PlacedEntity == Guid.Empty)
             return new SpellShape(null, spell.ImpactEvents > 0 ? ChannelWhy(spell.ImpactEvents)
                 : "the spell spawns no entity of its own (a summon, a totem or an effect on the caster)", null, null, []);
-        var sites = new List<(PreviewSite Site, Rerun? Rerun, long? Life, long? Clear, bool ZeroDamage)>();
+        var sites = new List<(PreviewSite Site, Rerun? Rerun, long? Life, long? Clear, bool ZeroDamage, bool AllFilter)>();
         string? why = null;
         var spawnsAgain = false;
         var unreachable = 0;
@@ -190,6 +190,7 @@ internal static class SpellAnalysis
             if (p is null) { why = $"the program {t.Program} of {t.Name} is not loaded"; return; }
             var cfg = Bind(t.Configs, staff.Configs, spell.Configs);
             long? clear = null;
+            var seenClear = false;
             // this instance's own sites: an entity it spawns is an impact of its own, with a hit set and a re-hit timer of its own
             var first = sites.Count;
             var own = new List<(PreviewSite Site, Rerun? Rerun, bool ZeroDamage)>();
@@ -208,7 +209,9 @@ internal static class SpellAnalysis
                 switch (c.Native)
                 {
                     case ImpactProgramModel.ClearConsecutiveHits:
-                        clear = TimeOf(p.Start(c.Args[0], cfg));
+                        var nextClear = TimeOf(p.Start(c.Args[0], cfg));
+                        if (!seenClear) { clear = nextClear; seenClear = true; }
+                        else if (clear != nextClear) clear = null;
                         break;
                     case ImpactProgramModel.ApplyDamage:
                         own.Add((new PreviewSite(p, c, cfg, t.Name), p.Reruns(c, cfg), p.IsZeroDamage(c, cfg)));
@@ -236,7 +239,7 @@ internal static class SpellAnalysis
             foreach (var s in own)
                 if (groups.Find(gr => SameHit(gr[0].Site, s.Site)) is { } same) same.Add(s);
                 else groups.Add([s]);
-            var merged = new List<(PreviewSite, Rerun?, long?, long?, bool)>();
+            var merged = new List<(PreviewSite, Rerun?, long?, long?, bool, bool)>();
             foreach (var gr in groups)
             {
                 Rerun? rerun = Rerun.None;
@@ -247,7 +250,8 @@ internal static class SpellAnalysis
                         if (!ReferenceEquals(a.Site.Call, b.Site.Call))
                             rerun = rerun is { } r1 && p.Follows(a.Site.Call, b.Site.Call, cfg) is { } rb ? r1 | rb : null;
                 }
-                merged.Add((gr[0].Site, rerun, t.LifeNs, clear, gr.All(x => x.ZeroDamage)));
+                var allFilter = gr.All(x => x.Site.Program.FiltersConsecutiveHits(x.Site.Call, x.Site.Configs));
+                merged.Add((gr[0].Site, rerun, t.LifeNs, clear, gr.All(x => x.ZeroDamage), allFilter));
             }
             sites.InsertRange(first, merged);
         }
@@ -263,7 +267,7 @@ internal static class SpellAnalysis
         if (sites.Count > 1)
             return new SpellShape(null, $"{sites.Count} damage sites ({string.Join(", ", sites.Select(s => s.Site.Entity).Distinct())}) can hit the neutral target: which of them land on one target is not decoded",
                 null, null, Applied());
-        var (site, rerun, lifeNs, clearNs, _) = sites[0];
+        var (site, rerun, lifeNs, clearNs, _, allFilter) = sites[0];
         if (site.Call.Args[14] != site.Program.FirstDamageVar)
             return new SpellShape(null, $"{site.Entity}'s hit does not take the variable the game writes the items' damage into", null, null, Applied());
         if (site.Program.Written(site.Call.Args[14]))
@@ -273,7 +277,7 @@ internal static class SpellAnalysis
         if (rerun is null)
             hitsWhy = $"{site.Entity}'s program uses subroutines, whose control flow Kiln does not follow";
         else if ((rerun & Rerun.LaterStep) != 0)
-            (hitsWhy, hitsMin, hitsMax) = ZoneInfo(site, clearNs, lifeNs);
+            (hitsWhy, hitsMin, hitsMax) = ZoneInfo(site, clearNs, lifeNs, allFilter);
         else if (spawnsAgain)
             hitsWhy = "an entity of the spell can spawn the damage entity more than once";
         else if (spell.SpawnsVary > 0)
@@ -306,21 +310,24 @@ internal static class SpellAnalysis
         + "of hits depends on how long the player channels, and the repeat's period is the sequence loop's timing, which Kiln has not decoded on this build";
 
     // a damage call that can run in a later step: the zone's re-hit rule bounds the hits, the simulation's steps decide them
-    private static (string Why, int? Min, int? Max) ZoneInfo(PreviewSite site, long? clearNs, long? lifeNs)
+    private static (string Why, int? Min, int? Max) ZoneInfo(PreviewSite site, long? clearNs, long? lifeNs, bool allFilter)
     {
         var a = site.Call.Args;
         var ignores = a.Length > 23 && a[23] >= 0 && site.Program.Start(a[23], site.Configs) is { Length: >= 1 } ic && ic[0] != 0;
-        var filters = site.Program.FiltersConsecutiveHits(site.Call, site.Configs);
-        var why = $"a zone: {site.Entity} can hit the same target again" + (clearNs is { } cn ? $" (it forgets its hits every {cn / 1e9:0.###} s)" : "")
-            + (lifeNs is { } ln ? $" during its lifetime of {ln / 1e9:0.###} s" : "");
+        var why = $"a zone: {site.Entity} can hit the same target again" + (clearNs is long cn && cn > 0 ? $" (it forgets its hits every {cn / 1e9:0.###} s)" : "")
+            + (lifeNs is long ln && ln > 0 ? $" during its lifetime of {ln / 1e9:0.###} s" : "");
         // the hit set forgets an entry once it is a re-hit timer old, and per-hit apply (0x194190 -> 0x9aafd0) inserts every hit
         // unconditionally, so either ignoreConsecutiveHits or filterConsecutiveHits enforces at least a timer between hits:
         // at most floor(lifetime / timer) + 1 hits (RE.md "Zones"); which step the next one lands in depends on step length
-        if ((ignores || filters) && clearNs is > 0 && lifeNs is > 0)
+        if ((ignores || allFilter) && clearNs is > 0 && lifeNs is > 0)
         {
-            var max = (int)(lifeNs.Value / clearNs.Value + 1);
-            why += $"; one target takes at most {max} hits from it, and how many depends on when it is in the zone and on the simulation's step length, which are not fixed";
-            return (why, 1, max);
+            var hits = lifeNs.Value / clearNs.Value;
+            if (hits < int.MaxValue)
+            {
+                var max = (int)(hits + 1);
+                why += $"; one target takes at most {max} hits from it, and how many depends on when it is in the zone and on the simulation's step length, which are not fixed";
+                return (why, 1, max);
+            }
         }
         return (why + "; how many hits one target takes is not decoded", null, null);
     }
