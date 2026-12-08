@@ -390,8 +390,8 @@ var now = Ui.Crafting.Current;   // CraftingScreen?: AtStation, Workshop (keen::
   slider's typed number of the panel takes that press first), as do a click outside the panel, the panel not drawn
   (`When` said no), the screen closing and the panel disposed; `Ui.Crafting.ReturnFocus()` does it from code and
   `Ui.Crafting.PanelFocused(panel)` tells. False when the panel is not shown now or is not `Interactive`. Call it from a
-  key of yours registered with `OnGameScreens = true` (a key works on the game's screens only with it) or from a
-  controller button:
+  key or controller button of yours registered with `OnGameScreens = true` (a key or controller button works on the
+  game's screens only with it):
   ```csharp
   var panel = Ui.Crafting.AddPanel("Recipe info", Draw, new CraftingPanelOptions { AtFactories = true });
   var key = KeyBindings.Register("mymod.panel", "F7", () => Ui.Crafting.FocusPanel(panel), "Use the recipe panel");
@@ -1480,8 +1480,9 @@ b.OnRelease = …;  b.IsDown;  b.TakePresses();  b.Consume = false;  b.WhileCapt
   shoulder buttons and triggers held: `Pad:LB+A`, `Pad:LT+RS`, `Pad:LB+RB+Y`. `KeyBindings.Register("fav.mark", "Pad:LS", …)`
   works like a key; the player can put any binding on the pad on the Keys page.
   - Kiln reads the pad where the game does (XInput: an Xbox pad, or any pad Steam Input presents as one), every
-    controller, at each poll of the game. A binding fires on the thread the game polls the pad from, during play and on
-    the game's own screens (the inventory too), never while a Kiln screen has the input (the pad navigates the screen).
+    controller, at each poll of the game. A binding fires on the thread the game polls the pad from, during play or while
+    a Kiln screen is open (never while a Kiln screen has the input, when the pad navigates the screen); set
+    `OnGameScreens = true` to fire it on the game's own menus and screens too.
   - A matching binding keeps the button from the game (`Consume`) until it is let go: the game reads it as not pressed (a
     trigger as not pulled). The buttons held for a combination (LB, RB, LT, RT) reach the game: `Pad:LB+A` keeps A, not LB.
   - `KeyChord.IsPad`; pad chords use `KeyMods.PadLB`, `PadRB`, `PadLT`, `PadRT` and never mix with Ctrl, Shift or Alt
@@ -1503,7 +1504,7 @@ b.OnRelease = …;  b.IsDown;  b.TakePresses();  b.Consume = false;  b.WhileCapt
   mouse: the raw record and the window message, each press counted once although the game's window gets both).
 - **A key that types** (a letter, digit, punctuation or Space, without Ctrl or Alt) fires only during play or while a Kiln screen is open. The
   game's own text fields (chat, a rename, the main menu's boxes) don't tell Kiln they have the keyboard, so a tree bound to K used to open inside
-  chat and take the rest of the line. `b.OnGameScreens = true` fires it on every game screen too. Function keys and Ctrl/Alt chords always
+  chat and take the rest of the line. The wheel without Ctrl or Alt and game controller buttons (`Pad:`) follow the same rule (`b.OnGameScreens = true` fires them on every game screen too). Function keys and Ctrl/Alt chords always
   fire. Without the game UI hooks (an unknown build) the screen isn't known and they fire as before.
 - `kiln.creative` (default **F7**) opens Kiln's creative menu (items with level, rarity, upgrades and gem slot, a
   backpack grid to place them in a chosen slot, time of day, the day and night cycle, map reveal, character flight; also

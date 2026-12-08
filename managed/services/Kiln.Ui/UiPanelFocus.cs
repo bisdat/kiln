@@ -53,8 +53,7 @@ public static unsafe partial class Ui
         /// <see cref="ReturnFocus"/>. False when the panel is not shown now, takes no input
         /// (<see cref="CraftingPanelOptions.Interactive"/> false), or is not one of yours. Call it from a key or button of
         /// your own (<see cref="KeyBindings.Register(string, string, Action?, string?, string?)"/> with
-        /// <see cref="KeyBinding.OnGameScreens"/>: a key works on the game's screens only with it; a controller button does
-        /// either way). Any thread. Since 0.2.0-dev.32.24.
+        /// <see cref="KeyBinding.OnGameScreens"/>: a key or controller button works on the game's screens only with it). Any thread. Since 0.2.0-dev.32.24.
         /// </summary>
         [Experimental("KILNX033", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/analyzers.md#kilnx033")]
         public static bool FocusPanel(IDisposable panel)

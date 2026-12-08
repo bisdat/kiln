@@ -485,6 +485,7 @@ void after_frame(uintptr_t sys10) {
         g_screen = s;
         g_have_prev = true;
     }
+    input_set_ui_state(s.ui_state);
     if (changed && s.ui_state == KILN_UI_STATE_PLAY) start_drawn("the first world frame");  // a start straight into a world
     if (changed) {
         logf(KILN_LOG_DEBUG, "ui: game screen %s hud %u interaction %u crafting %u station %u workshop %08x recipe %08x language %u (frame %llu, thread %lu)",

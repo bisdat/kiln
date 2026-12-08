@@ -1176,9 +1176,9 @@ internal static unsafe partial class UiEngine
     }
 
     /// <summary>The binding fires only during play or while a Kiln screen is open (unless <see cref="KeyBinding.OnGameScreens"/>):
-    /// a key that types, or the wheel without Ctrl or Alt (the game's own screens scroll with it).</summary>
+    /// a key that types, the wheel without Ctrl or Alt (the game's own screens scroll with it), or a game controller button.</summary>
     internal static bool ForPlay(uint vk, KeyMods mods) =>
-        TypesText(vk, mods) || (MouseKeys.IsWheel(vk) && (mods & (KeyMods.Ctrl | KeyMods.Alt)) == 0);
+        TypesText(vk, mods) || (MouseKeys.IsWheel(vk) && (mods & (KeyMods.Ctrl | KeyMods.Alt)) == 0) || PadKeys.IsPad(vk);
 
     /// <summary>The key would type a character in a text field (Shift still types).</summary>
     internal static bool TypesText(uint vk, KeyMods mods)

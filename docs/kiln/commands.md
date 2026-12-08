@@ -111,7 +111,9 @@ reported with the usage: `65 is out of range (whole number 1..64) (<count>). Usa
 `CommandContext.Get<T>(name)`, `TryGet`, `GetOrDefault`, `Has`, `Values`; the plain `Args`/`Int(i)`/... still work.
 
 ## Help, completion, describe
-- `/help` lists what the source may use; `/help <cmd> [sub]` shows the description, every usage line the source may
+- `/help` lists what the source may use (single-slash commands alphabetically before doubled-prefix `//` commands;
+  `[Server] ` omitted for the local host player in a hosted/singleplayer session, kept for remote and dedicated-server
+  players); `/help <cmd> [sub]` shows the description, every usage line the source may
   use (`/zone create <name> <at> [radius]`), the argument types and (for admins/console) the permission node.
 - `Commands.Complete(source, "/heal Al")` → `CommandCompletion(Start, Suggestions)`: command names, subcommands, player
   names, enum values, `@s @p @r @a @e[`, `~`, item names (2+ characters), `on/off`, placeholders like `<amount>`.

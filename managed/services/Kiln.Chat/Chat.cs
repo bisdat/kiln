@@ -235,6 +235,8 @@ public static unsafe partial class Chat
     private static Table* _table;
     private static Table* T => _table != null ? _table : (_table = Services.Get<Table>("kiln.chat", 1));
 
+    internal static void ResetTableForTests() => _table = null;
+
     private static readonly object Lock = new();
     private static readonly List<(ChatMessageHandler Handler, ModContext? Owner, int Faults)> Handlers = new();
     private static bool _subscribed;
@@ -302,9 +304,9 @@ public static unsafe partial class Chat
     }
 
     // The older look: a line spoken by the recipient, to them alone ("<their name>: [Server] text").
-    private static bool Spoken(Table* t, EntityId player, string text)
+    private static bool Spoken(Table* t, EntityId player, string text, string? prefix = null)
     {
-        foreach (var line in Lines(ServerPrefix, text))
+        foreach (var line in Lines(prefix ?? ServerPrefix, text))
         {
             var bytes = Utf8(line);
             int rc;
@@ -318,14 +320,17 @@ public static unsafe partial class Chat
     /// <summary>Sends a server line to one player. Returns false when they are not connected. Tick thread only.</summary>
     [TickThreadOnly]
     [RequiresCapability(Caps.Service)]
-    public static bool Tell(EntityId player, string text)
+    public static bool Tell(EntityId player, string text) => Tell(player, text, serverPrefix: true);
+
+    internal static bool Tell(EntityId player, string text, bool serverPrefix)
     {
         var t = Require();
         Services.RequireTickThread("Chat.Tell");
         if (player.IsNone) return false;
-        if (ServerLines == ServerLineStyle.Spoken) return Spoken(t, player, text);
+        var prefix = serverPrefix ? ServerPrefix : "";
+        if (ServerLines == ServerLineStyle.Spoken) return Spoken(t, player, text, prefix);
         var any = false;
-        foreach (var line in Lines(ServerPrefix, text))
+        foreach (var line in Lines(prefix, text))
         {
             uint delivered = 0;
             var rc = SendRaw(t, player.Value, line, &delivered);
@@ -489,6 +494,8 @@ public static unsafe partial class Chat
     private static readonly HashSet<string> KilnOnly = new(StringComparer.OrdinalIgnoreCase);
     private static volatile bool _modsAsked;
 
+    internal static bool ModsAsked { get => _modsAsked; set => _modsAsked = value; }
+
     /// <summary>A mod asked for players' lines: every line goes to the handlers and the commands.</summary>
     internal static bool EnsureSubscribed()
     {
@@ -544,18 +551,27 @@ public static unsafe partial class Chat
         try
         {
             var text = m->Text.ToString();
-            if (!Takes(text)) return 0;  // no mod asked and not a line for Kiln's own command: the game's, untouched
             // The service fills the sender from the connection record; without one only the handle is set.
             var player = m->Sender.Entity != 0 || m->Sender.Name[0] != 0 ? Convert(&m->Sender) : null;
-            var message = new ChatMessage(m->Id, player, m->Sender.Connection, text, Commands.IsCommandLine(text));
-            OfflineChat.Seen(message);  // an offline line naming no Kiln command: was anyone's? (OfflineChat.Pump)
-            return Dispatch(message) ? (byte)1 : (byte)0;
+            return OnNativeText(m->Id, player, m->Sender.Connection, text) ? (byte)1 : (byte)0;
         }
         catch (Exception e)
         {
             Backend.Current.Log(0, LogLevel.Error, $"kiln.chat: dispatch threw: {e}");
             return 0;
         }
+    }
+
+    internal static bool OnNativeText(ulong id, ChatPlayer? player, uint connection, string text)
+    {
+        if (!Takes(text))
+        {
+            Commands.NoteSlashPassThrough(text);
+            return false;  // no mod asked and not a line for Kiln's own command: the game's, untouched
+        }
+        var message = new ChatMessage(id, player, connection, text, Commands.IsCommandLine(text));
+        OfflineChat.Seen(message);  // an offline line naming no Kiln command: was anyone's? (OfflineChat.Pump)
+        return Dispatch(message);
     }
 
     /// <summary>Handlers, then commands. Returns true when the line must not reach the chat.</summary>
@@ -582,8 +598,16 @@ public static unsafe partial class Chat
         }
         if (Events.HasSubscribers<ChatMessageEvent>()) return DispatchEvent(message);
         if (message.Cancel) return true;
-        if (message.IsCommand) return Commands.RunFromChat(message);
+        if (message.IsCommand) return RunChatCommand(message, message.Text);
+        Commands.NoteSlashPassThrough(message.Text);
         return false;
+    }
+
+    private static bool RunChatCommand(ChatMessage message, string text)
+    {
+        var eaten = Commands.RunFromChat(message, text);
+        if (!eaten && Commands.PassesThrough(text)) Commands.NoteSlashPassThrough(text);
+        return eaten;
     }
 
     /// <summary>The bus part of <see cref="Dispatch"/>: <see cref="ChatMessageEvent"/>, then cancel / rewrite.</summary>
@@ -591,7 +615,12 @@ public static unsafe partial class Chat
     {
         var ev = Events.Post(new ChatMessageEvent(message) { Canceled = message.Cancel });
         if (ev.Canceled) return true;
-        if (!ev.TextChanged) return message.IsCommand && Commands.RunFromChat(message);
+        if (!ev.TextChanged)
+        {
+            if (message.IsCommand) return RunChatCommand(message, message.Text);
+            Commands.NoteSlashPassThrough(message.Text);
+            return false;
+        }
         var text = ev.Text ?? "";
         // rewritten to an unknown command that passes through: the rewritten line is said below, like any rewrite
         if (message.IsCommand && Commands.IsCommandLine(text) && !Commands.PassesThrough(text)) return Commands.RunFromChat(message, text);
@@ -609,7 +638,9 @@ public static unsafe partial class Chat
         }
         Backend.Current.Log(0, LogLevel.Warn,
             $"kiln.chat: line #{message.Id} was rewritten by a ChatMessageEvent handler, but its sender has no entity; passed on unchanged");
-        return message.IsCommand && Commands.RunFromChat(message);
+        if (message.IsCommand) return RunChatCommand(message, message.Text);
+        Commands.NoteSlashPassThrough(message.Text);
+        return false;
     }
 
     private static Table* Require()

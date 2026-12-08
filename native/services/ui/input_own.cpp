@@ -50,6 +50,16 @@ struct Offering {
     bool disowned = false;
 };
 thread_local Offering t_offering;
+thread_local pregame_diag::PadKeeper t_pad_keep{};
+
+KilnOwner owner_of_handle(KilnHandle handle) {
+    if (!handle) return 0;
+    std::lock_guard lk(g_mu);
+    for (const auto& s : g_subs)
+        if (s->handle == handle) return s->owner;
+    if (const auto it = g_retiring.find(handle); it != g_retiring.end()) return it->second->owner;
+    return 0;
+}
 
 int bit_index(uint32_t source) { return source == own::kKeys ? 0 : source == own::kMouse ? 1 : source == own::kPointer ? 2 : 3; }
 
@@ -172,6 +182,12 @@ void deliver(const std::vector<own::Note>& notes, const OwnInput* e, bool leaked
 
 }  // namespace
 
+void pad_keep_clear() { t_pad_keep = {}; }
+void pad_keep_record(pregame_diag::PadKeepKind kind, KilnOwner owner, uint32_t vk) {
+    t_pad_keep = {kind, owner, vk};
+}
+pregame_diag::PadKeeper pad_keep_get() { return t_pad_keep; }
+
 bool own_wanted(uint32_t source) {
     if (!g_table.empty()) return true;  // a claim (an orphan too) still routes its release
     for (int i = 0; i < 4; ++i)
@@ -185,6 +201,8 @@ bool own_route(const OwnInput& e, bool down, bool repeat, bool* keep) {
     if (g_table.empty()) return false;
     std::vector<own::Note> notes;
     const own::Decision d = g_table.transition(own::id_of(e.vk, e.controller), down, repeat, generation(), &notes);
+    if (d.handled && d.keep && down)
+        pad_keep_record(pregame_diag::PadKeepKind::OwnedRoute, notes.empty() ? 0 : owner_of_handle(notes.front().sub), e.vk);
     deliver(notes, &e, d.handled && !d.keep);
     if (!d.handled) return false;
     if (keep) *keep = d.keep;
@@ -196,11 +214,12 @@ bool own_offer(const OwnInput& e) {
     if (!source || !g_count[bit_index(source)].load(std::memory_order_acquire)) return false;
     struct Entry {
         KilnHandle handle;
+        KilnOwner owner;
         uint32_t sources;
         std::shared_ptr<OwnSub> sub;
     };
     std::vector<Entry> subs;
-    for (auto& s : snapshot()) subs.push_back({s->handle, s->sources, s});
+    for (auto& s : snapshot()) subs.push_back({s->handle, s->owner, s->sources, s});
     const KilnUiOwnedInput in = record(e, KILN_UI_OWNED_PRESS);
     const uint32_t id = own::id_of(e.vk, e.controller);
     const Offering outer = t_offering;
@@ -212,6 +231,12 @@ bool own_offer(const OwnInput& e) {
     const bool disowned = owner && t_offering.sub == owner && t_offering.disowned;
     t_offering = outer;
     if (disowned) g_table.disown(owner, id);  // it gave the press up in its own call: taken, and nobody's
+    if (owner) {
+        KilnOwner resolved = 0;
+        for (const auto& s : subs)
+            if (s.handle == owner) { resolved = s.owner; break; }
+        pad_keep_record(pregame_diag::PadKeepKind::OwnedOffer, resolved, e.vk);
+    }
     return owner != 0;
 }
 

@@ -104,6 +104,12 @@ bool keys_synthetic(bool on) {
 
 bool keys_dispatch(const KilnUiKey& key, bool mouse) { return keys_dispatch_to(key, mouse ? KILN_UI_KEYS_MOUSE : 0u); }
 
+namespace {
+inline void note_pad_keep(uint8_t kind, uint64_t owner, uint32_t vk) {
+    pad_keep_record(static_cast<pregame_diag::PadKeepKind>(kind), owner, vk);
+}
+}  // namespace
+
 bool keys_dispatch_to(const KilnUiKey& key, uint32_t need, uint32_t controller, ChatPadFn chat) {
     // A new press goes to the owning subscribers (kiln.ui.input, 0.2.0-dev.31.13) first: one that takes it owns it, and
     // no key subscriber gets it, nor its repeats or release (input.cpp routes those to the owner). The wheel's notches
@@ -121,13 +127,18 @@ bool keys_dispatch_to(const KilnUiKey& key, uint32_t need, uint32_t controller, 
         if (own_offer(e)) return true;
     }
     // The game's focused chat can take a pad press only after owners passed it. Releases still reach key subscribers.
-    if (chat && chat(key.vk, key.mods, key.down != 0) && key.down) return true;
+    if (chat && chat(key.vk, key.mods, key.down != 0) && key.down) {
+        if (need == KILN_UI_KEYS_PAD) note_pad_keep(3, 0, key.vk);
+        return true;
+    }
     std::vector<std::shared_ptr<KeySub>> subs;
     {
         std::lock_guard lk(g_mu);
         subs = g_subs;
     }
     bool consumed = false;
+    KilnOwner first_owner = 0;
+    bool have_owner = false;
     for (const auto& s : subs) {
         if (need && !(s->flags & need)) continue;  // subscribe_key: keyboard keys only; the mouse and the pad by flag
         std::lock_guard call(s->gate);
@@ -146,8 +157,13 @@ bool keys_dispatch_to(const KilnUiKey& key, uint32_t need, uint32_t controller, 
             count_mouse_locked();
             continue;
         }
+        if (c && !have_owner) {
+            first_owner = s->owner;
+            have_owner = true;
+        }
         consumed |= c;
     }
+    if (consumed && need == KILN_UI_KEYS_PAD) note_pad_keep(4, first_owner, key.vk);
     return consumed;
 }
 
