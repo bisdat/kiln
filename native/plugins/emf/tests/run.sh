@@ -42,6 +42,13 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread -ffunc
     -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
     "$here/chat_test.cpp" "$here/../src/v26_model.cpp" -Wl,--gc-sections -o "$out/chat_test"
 "$out/chat_test"
+# EMF's own API cases as conformance checks of kiln-emf (conformance/, kiln#215): doctest, the same production
+# api_game.cpp over fake services. A case tagged [differs] asserts what Kiln does where EMF does something else.
+g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread -ffunction-sections -fdata-sections \
+    -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
+    -I"$here/../lua/third_party/doctest" \
+    "$here/conformance/test_api_chat.cpp" "$here/../src/v26_model.cpp" -Wl,--gc-sections -o "$out/conformance_api_chat"
+"$out/conformance_api_chat"
 # v36 checked building pickup/refunds through native build/items/content and rarity-aware pickups.
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread -ffunction-sections -fdata-sections \
     -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
