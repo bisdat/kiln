@@ -635,6 +635,14 @@ public static class Commands
     private static readonly List<Entry> All = new();
     private static (Func<CommandSource, bool> Check, ModContext? Owner)? _adminCheck;
     private const string DoublePrefixCapability = "chat.double_prefix";
+    private const long PassThroughLogCooldownMs = 5_000;
+    private static readonly object SummaryLock = new();
+    private static EventSubscription? _summarySubscription;
+    private static long _summaryLoggedSession = -1;
+    private static readonly object PassThroughLock = new();
+    private static long _lastPassThroughLogMs;
+    private static bool _hasPassThroughLog;
+    internal static Func<long> PassThroughNow = static () => Environment.TickCount64;
     private static readonly ServiceCapRows PrefixRows = new("Kiln.Commands", static () =>
         ServiceCaps.Static(DoublePrefixCapability, true, CapabilityReason.None, ""));
 
@@ -662,6 +670,7 @@ public static class Commands
             .Then(Argument("command", Arg.Word()).Executes(HelpOne)
                 .Then(Argument("sub", Arg.Greedy()).Executes(HelpOne)));
         AddTyped(help, CommandPermission.Everyone, null, null);
+        EnsureSummarySubscription();
     }
 
     /// <summary>What starts a command in chat. Default "/".</summary>
@@ -787,6 +796,7 @@ public static class Commands
             if (held is not null) return Asked(held, caller);  // added meanwhile
             RegisterNode(entry.Info.PermissionNode, entry.Info.Permission, $"{Prefix}{entry.Info.Name}");
             Backend.Current.Log(0, LogLevel.Info, $"kiln.chat: {Prefix}{entry.Info.Name} added (Kiln's, node {entry.Info.PermissionNode}) for {ModCalls.OwnerName(caller)}");
+            EnsureSummarySubscription();
             if (caller is not null) Chat.EnsureSubscribed();
             return registration;
         }
@@ -895,6 +905,7 @@ public static class Commands
         }
         RegisterNode(entry.Info.PermissionNode, entry.Info.Permission, $"{Prefix}{entry.Info.Name}");
         ModCalls.Watch(owner);
+        EnsureSummarySubscription();
         if (owner is not null) Chat.EnsureSubscribed();
         return new CommandRegistration(entry.Info);
     }
@@ -1277,6 +1288,84 @@ public static class Commands
         }
         _unknownCommands = UnknownCommandPolicy.PassThrough;
         ChatConfig.ResetForTests();
+        Interlocked.Exchange(ref _summaryLoggedSession, -1);
+        lock (SummaryLock) _summarySubscription = null;
+        lock (PassThroughLock)
+        {
+            _hasPassThroughLog = false;
+            _lastPassThroughLogMs = 0;
+        }
+        PassThroughNow = static () => Environment.TickCount64;
+    }
+
+    internal static void EnsureSummarySubscription()
+    {
+        if (Volatile.Read(ref _summarySubscription) is { Active: true }) return;
+        lock (SummaryLock)
+        {
+            if (_summarySubscription is { Active: true }) return;
+            var caller = ModContext.CurrentMod;
+            ModContext.CurrentMod = null;
+            try
+            {
+                _summarySubscription = Events.On<ServerStartedEvent>(_ => LogWorldStartSummary(), EventPriority.Monitor);
+            }
+            finally
+            {
+                ModContext.CurrentMod = caller;
+            }
+        }
+    }
+
+    internal static void LogWorldStartSummary()
+    {
+        var session = Lifecycle.ServerSession;
+        if (Interlocked.Exchange(ref _summaryLoggedSession, session) == session) return;
+        int total, doubleSlash, doubleSlashAliases;
+        lock (Lock)
+        {
+            total = All.Count;
+            doubleSlash = All.Count(e => e.Info.Name.StartsWith('/'));
+            doubleSlashAliases = All.Count(e => !e.Info.Name.StartsWith('/') && e.Info.Aliases.Any(a => a.StartsWith('/')));
+        }
+        var aliasPart = doubleSlashAliases > 0 ? $", {doubleSlashAliases} with // aliases" : "";
+        Backend.Current.Log(0, LogLevel.Info, $"kiln.chat: {total} command(s) registered ({doubleSlash} starting with //{aliasPart})");
+    }
+
+    internal static string? FirstToken(string? text)
+    {
+        if (string.IsNullOrEmpty(text) || !text.StartsWith(Prefix, StringComparison.Ordinal)) return null;
+        var end = 0;
+        while (end < text.Length && !char.IsWhiteSpace(text[end])) end++;
+        const int maxLen = 64;
+        var len = Math.Min(end, maxLen);
+        var raw = text.AsSpan(0, len);
+        var needsClean = false;
+        foreach (var c in raw)
+            if (char.IsControl(c)) { needsClean = true; break; }
+        var token = !needsClean
+            ? raw.ToString()
+            : string.Create(len, text, static (dst, src) =>
+            {
+                for (var i = 0; i < dst.Length; i++)
+                    dst[i] = char.IsControl(src[i]) ? '?' : src[i];
+            });
+        return end > maxLen ? token + "..." : token;
+    }
+
+    internal static void NoteSlashPassThrough(string? text)
+    {
+        var token = FirstToken(text);
+        if (token is null) return;
+        lock (PassThroughLock)
+        {
+            var now = PassThroughNow();
+            if (_hasPassThroughLog && now - _lastPassThroughLogMs < PassThroughLogCooldownMs) return;
+            _hasPassThroughLog = true;
+            _lastPassThroughLogMs = now;
+        }
+        Backend.Current.Log(0, LogLevel.Info,
+            $"kiln.chat: slash line '{token}' passed through unconsumed (first token only; rate-limited)");
     }
 
     private static void HelpList(CommandContext ctx)
