@@ -412,6 +412,13 @@ pub struct KilnUiGemForgeSourcesState {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct KilnUiGemForgeStock {
+    pub item: u32,
+    pub count: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct KilnUiValuesApi {
     pub header: KilnServiceHeader,
     pub subscribe: Option<unsafe extern "C" fn(KilnOwner, u32, u32, KilnUiValueFn, *mut core::ffi::c_void, *mut KilnUiRegistration) -> KilnResult>,
@@ -432,4 +439,5 @@ pub struct KilnUiValuesApi {
     pub tooltip_lines_native: Option<unsafe extern "C" fn(KilnOwner, u32, u32, KilnUiLinesFn, *mut core::ffi::c_void, *mut KilnUiRegistration) -> KilnResult>,
     pub tooltip_values: Option<unsafe extern "C" fn(KilnOwner, u32, KilnUiScaleFn, *mut core::ffi::c_void, *mut KilnUiRegistration) -> KilnResult>,
     pub tooltip_native_state: Option<unsafe extern "C" fn(*mut KilnUiTooltipNativeState) -> KilnResult>,
+    pub gemforge_linked_stock: Option<unsafe extern "C" fn(u32, *const KilnUiGemForgeStock, u32) -> KilnResult>,
 }

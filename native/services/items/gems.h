@@ -19,5 +19,8 @@ void gems_pre(uint64_t step);
 void gems_world_closed();
 // kiln_plugin_main: publishes kiln.gemcraft (also when gems.craft is off: status says why).
 KilnResult gems_publish(const KilnApi* api, KilnOwner owner);
+// GitHub #210: true while this thread runs an explicit GemPayer route (From / BaseStorage / PlayerThenBaseStorage):
+// stations.cpp's craft_pay_impl must leave those payments strictly to gems.payers.
+bool gems_in_routed_pay();
 
 }  // namespace kitems

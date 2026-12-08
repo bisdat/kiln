@@ -26,6 +26,10 @@ public sealed record FakeCraftSourceRegistration(ulong Owner, EntityId Player, E
     public bool Building { get; init; }
     /// <summary>Registered with <see cref="CraftSourceOptions.Respec"/>: the skill respec may count and pay its respec item from it. Since 0.2.0-dev.31.18.</summary>
     public bool Respec { get; init; }
+    /// <summary>Registered with <see cref="CraftSourceOptions.Gems"/>: Shroud Forge Insert and Upgrade may count and pay essence from it.</summary>
+    public bool Gems { get; init; }
+    /// <summary>Registered with <see cref="CraftSourceOptions.Altar"/>: Flame Altar and Flame upgrades may count and pay items from it.</summary>
+    public bool Altar { get; init; }
 }
 
 /// <summary>Player-source registrations and their filtered counts in the kit. No base, game payment hook, station
@@ -40,7 +44,7 @@ public sealed class HarnessCrafting
         var s = KitFakes.State<CraftingState>(_harness);
         lock (s.Gate) return (IReadOnlyList<FakeCraftSourceRegistration>)[..s.Sources.Select(x=>new FakeCraftSourceRegistration(x.Owner,
             new EntityId(x.Player),new EntityId(x.Container),(CraftSourceOrder)x.Order,x.Deny?CraftSourceFilter.Deny:CraftSourceFilter.Allow,
-            Array.AsReadOnly(x.Items.Select(i=>new ItemId(i)).ToArray())){Locks=x.Locks,Fills=x.Fills,Building=x.Building,Respec=x.Respec})];
+            Array.AsReadOnly(x.Items.Select(i=>new ItemId(i)).ToArray())){Locks=x.Locks,Fills=x.Fills,Building=x.Building,Respec=x.Respec,Gems=x.Gems,Altar=x.Altar})];
     });
     /// <summary>Registered source counts only (not the bag), with the same per-player allow/deny union and current
     /// inventory permission check as source_stock. No base restriction is applied.</summary>
@@ -73,6 +77,20 @@ public sealed class HarnessCrafting
     /// No respec payment or respec screen is simulated. Since 0.2.0-dev.31.18.</summary>
     public IReadOnlyDictionary<ItemId, long> RespecStock(EntityId player) => _harness.Run(() =>
         (IReadOnlyDictionary<ItemId, long>)CraftingFake.Counts(KitFakes.State<CraftingState>(_harness), player.Value, respec: true)
+            .ToDictionary(x => new ItemId(x.Key), x => x.Value));
+
+    /// <summary>The counts Shroud Forge Insert and Upgrade may use: the links registered with <see cref="CraftSourceOptions.Gems"/>
+    /// only, every item, with the same filters, player-session generation and inventory permission. No forge payment or
+    /// forge screen is simulated.</summary>
+    public IReadOnlyDictionary<ItemId, long> GemStock(EntityId player) => _harness.Run(() =>
+        (IReadOnlyDictionary<ItemId, long>)CraftingFake.Counts(KitFakes.State<CraftingState>(_harness), player.Value, gems: true)
+            .ToDictionary(x => new ItemId(x.Key), x => x.Value));
+
+    /// <summary>The counts Flame Altar and Flame upgrades may use: the links registered with <see cref="CraftSourceOptions.Altar"/>
+    /// only, every item, with the same filters, player-session generation and inventory permission. No upgrade payment or
+    /// upgrade screen is simulated.</summary>
+    public IReadOnlyDictionary<ItemId, long> AltarStock(EntityId player) => _harness.Run(() =>
+        (IReadOnlyDictionary<ItemId, long>)CraftingFake.Counts(KitFakes.State<CraftingState>(_harness), player.Value, altar: true)
             .ToDictionary(x => new ItemId(x.Key), x => x.Value));
 
     /// <summary>The same registered counts restricted to ColorPalette items (dyes), with current filters, player-session

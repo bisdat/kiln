@@ -9869,11 +9869,13 @@
             "recipe_inputs": 96,
             "remove_source": 256,
             "respec_sources": 344,
+            "set_altar_stock": 360,
             "set_base_stock_lists": 336,
             "set_build_stock": 304,
             "set_craft_stock": 216,
             "set_dye_stock": 280,
             "set_fill_answers": 232,
+            "set_gem_stock": 352,
             "set_lock_stock": 288,
             "set_output_source": 176,
             "set_respec_stock": 320,
@@ -9885,7 +9887,7 @@
             "watch": 152,
             "workshop_recipes": 120
           },
-          "size": 352
+          "size": 368
         },
         "KilnStationsStatus": {
           "align": 4,
@@ -9908,7 +9910,7 @@
           "size": 188
         }
       },
-      "sha256": "bf98ebc7cfbd0b349c2bc17e86569ff4cc0cedbd18e1154152faf84eb0ac3658"
+      "sha256": "4b82758bce6378087a4fbb74e8cc612950f17e0b38e4d93278cec4c00627fd56"
     },
     "native/core/abi/services/kiln_stations_client.h": {
       "function_macros": [],
@@ -12504,6 +12506,14 @@
           },
           "size": 200
         },
+        "KilnUiGemForgeStock": {
+          "align": 4,
+          "fields": {
+            "count": 4,
+            "item": 0
+          },
+          "size": 8
+        },
         "KilnUiItemView": {
           "align": 8,
           "fields": {
@@ -12709,6 +12719,7 @@
             "close_tooltip_details": 64,
             "copy_gemforge_candidates": 88,
             "copy_slots": 32,
+            "gemforge_linked_stock": 152,
             "gemforge_sockets": 104,
             "gemforge_sources": 112,
             "gemforge_sources_state": 120,
@@ -12726,7 +12737,7 @@
             "tooltip_values": 136,
             "unsubscribe": 24
           },
-          "size": 152
+          "size": 160
         },
         "KilnUiVisibleSlot": {
           "align": 8,
@@ -12779,7 +12790,7 @@
           "size": 120
         }
       },
-      "sha256": "1e5e39b559ed9f13686e734e7fbe5684d9fd576440f6dcad9c070dec7c04a8fa"
+      "sha256": "a514a5b3a188babd496fb728a282345c783ac8255a23281d0f3fb4e2cf0f4a3a"
     },
     "native/core/abi/services/kiln_ui_widgets.h": {
       "function_macros": [],
@@ -14100,7 +14111,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "42340f58321881284e119de522c7f5700407ac11587ed652ea2b4005f3517e9c",
+    "src/layout.rs": "b4005db454f29c6484e605b5e1f323cacb73ce4d462858e43a6f9a7e37770133",
     "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
     "src/services/kiln_action_speed.rs": "a06289a6762a788439d26ef4beb86f3918103f0db1492a41f3e1441dfef246b2",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -14190,7 +14201,7 @@
     "src/services/kiln_skills_client.rs": "77c319c395ef94591f37bfb76a007a25a5b8a3f8f971a9613fb01bf133de21ed",
     "src/services/kiln_spawn.rs": "134e047f72d8781ce3d3fc153ad27ec2e69a8fa88302832a0d41cabb5906fbf2",
     "src/services/kiln_station_menus.rs": "f9755639d612efc6c34785105f36e6798337387dfe8a642b78ca413a1e70cac8",
-    "src/services/kiln_stations.rs": "00514d1e0d8ea3aa0c95f4d3a911082b5b57484d4261cf68c3d0906e09771dd8",
+    "src/services/kiln_stations.rs": "36c552b8d5e1243e7a4a3ea7413453466b5fa811ffeba6dca389f9c4c7ddaf85",
     "src/services/kiln_stations_client.rs": "de710dc230986c0b606b9594a313660301616c2e4dfde3fdbcd80fbfd6c4eb4b",
     "src/services/kiln_steamguard.rs": "f14ecec92f945c2b34f4682c216940187797b8db81a8de652fcba6ddb61f072c",
     "src/services/kiln_surfaces.rs": "d4d991aef0a14f4be7246227b95a0f34161ca23fe04561e9c94d6d2aba0db4a0",
@@ -14218,7 +14229,7 @@
     "src/services/kiln_ui_snapshot.rs": "789a0d13f6a7a770b42537e758f3e4f10dd6e05480c445848930fb54bfd6de4e",
     "src/services/kiln_ui_theme.rs": "aab2957dfe988f0bbae384cebcafac3712db9b853be563c53dfd3f4cd5ac9b4d",
     "src/services/kiln_ui_tints.rs": "25f47ba11c95eaff66d0864f1b3c1024c77260e0188d8883d69a70267f6a1f6a",
-    "src/services/kiln_ui_values.rs": "a13a3afbfb1ec443322ba4ae250fe499d13ce599a438ba0b9652f8e572073627",
+    "src/services/kiln_ui_values.rs": "1a00f4b947a6372744e67d7f69f05d9d2035b995c1fe4a1b45b8558e83cf3fef",
     "src/services/kiln_ui_widgets.rs": "dc801f232c09105e3580d35f60f940ad9eb264f7b819ec0261bd3f74cca0f482",
     "src/services/kiln_vfx.rs": "2d96d142aa54613571ea436f11398b27fc0e9f4694a31b5b553f141ed94bb0f3",
     "src/services/kiln_villager_guard.rs": "39c3f91855060f8606774b295f836fbd190c2e68a8db4a2996b51e867127417d",

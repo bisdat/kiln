@@ -1,0 +1,41 @@
+{
+  "format": 1,
+  "side": "server",
+  "comment": "GitHub #210: the Shroud Forge's Insert and Upgrade actions count and pay their essence from a player's crafting sources linked with CraftSourceOptions.Gems (after the bag and, when in a base, the base's Magic chests; also at a forge outside any base). Since server 27054986 / client 27054636, equipment_actions' weapon-gem handler (gems/GemAction) opens a stock-mode-2 transaction carrying PlayerBasesSystemServer and the player's position (no Fuel accessor) and pays Slot, Unslot and Upgrade through one helper (gems/PayLines: S 27054986/27094742 0x149360, C 27093864 0x38c020): cost 0 answers {0, 0} at once; else one 24-byte cost line {item, count} paid through rules/InventoryPay at gems/PaySlot (S 0x1493ec, C 0x38c0ac). kiln-items scopes that helper on demand via a RawHook on gems/PayLines (never touching gems/PaySlot so gems.payers installs cleanly in either order), and craft_pay_impl pays from bag, base Magic chests (if any), and Gems-opted links when not inside an explicit GemPayer route. Recycle is untouched. Evidence: docs/re/gems-forge.md.",
+  "symbols": {
+    "gems/PayLines": {
+      "comment": "The Gem Forge payment helper void*(out = rcx, iter = rdx, tx = r8, item = r9d, count = [rsp+0x28]): cost 0 returns {0, 0}; else builds one 24-byte cost line at [rsp+0x40] (item +0x10, count +0x14), reads world/CurrentEntityId and calls rules/InventoryPay at +0x8c (gems/PaySlot), writing error 0x16 on nonzero. Identical bytes on server 27054986/27094742 (0x149360) and client 27093864 (0x38c020); absent on 26430253/26430625 (which called gems/PayMaterial directly).",
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 60 8B 84 24 90 00 00 00 33 FF 49 8B F0 4C 8B C2 48 8B D9 85 C0 75 19 89 79 04 48 8B C1 40 88 39 48 8B 5C 24 70 48 8B 74 24 78 48 83 C4 60 5F C3 33 C9 48 89 7C 24 40 48 89 4C 24 48 48 8D 94 24 90 00 00 00 49 8B 08 44 89 4C 24 50 89 44 24 54 E8 ?? ?? ?? ?? 48 8D 4C 24 40 48 C7 44 24 38 01 00 00 00 48 89 4C 24 30 48 8D 54 24 30 48 8B CE 48 89 7C 24 20 44 8B 00 41 B9 01 00 00 00 E8 ?? ?? ?? ?? 89 7B 04 85 C0 74 ?? C6 03 16"
+        }
+      ]
+    },
+    "@gems/PayLines.body": {
+      "comment": "Full-body qualification of gems/PayLines (entry prologue, zero-cost fast return, 24-byte cost line, InventoryPay call, 0x16 error tail). Kept separate from gems/PayLines so a changed byte inside PayLines always disables crafting.gem_sources even when gems/SlotCostCall still captures gems/PayLines.",
+      "find": [
+        {
+          "scope": { "symbol": "gems/PayLines", "size": 176 },
+          "pattern": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 60 8B 84 24 90 00 00 00 33 FF 49 8B F0 4C 8B C2 48 8B D9 85 C0 75 19 89 79 04 48 8B C1 40 88 39 48 8B 5C 24 70 48 8B 74 24 78 48 83 C4 60 5F C3 33 C9 48 89 7C 24 40 48 89 4C 24 48 48 8D 94 24 90 00 00 00 49 8B 08 44 89 4C 24 50 89 44 24 54 E8 ?? ?? ?? ?? 48 8D 4C 24 40 48 C7 44 24 38 01 00 00 00 48 89 4C 24 30 48 8D 54 24 30 48 8B CE 48 89 7C 24 20 44 8B 00 41 B9 01 00 00 00 E8 ?? ?? ?? ?? 89 7B 04 85 C0 74 ?? C6 03 16"
+        }
+      ]
+    }
+  },
+  "constants": {},
+  "features": {
+    "crafting.gem_sources": {
+      "symbols": [
+        "gems/PayLines",
+        "@gems/PayLines.body",
+        "gems/PaySlot",
+        "rules/InventoryPay"
+      ],
+      "constants": [
+        "crafting/bases.players",
+        "crafting/player.stride",
+        "crafting/player.permissions",
+        "players/info.handle"
+      ]
+    }
+  }
+}

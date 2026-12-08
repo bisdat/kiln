@@ -477,6 +477,7 @@ void sockets_reset_for_tests();
 KilnResult sources_set(KilnOwner owner, const KilnUiGemForgeSource* rows, uint32_t count, const KilnUiGemForgePayer* payers,
                        uint32_t payer_count);
 KilnResult sources_state(KilnUiGemForgeSourcesState* out);
+KilnResult sources_linked_stock(uint32_t on, const KilnUiGemForgeStock* rows, uint32_t count);
 void sources_owner_retired(KilnOwner owner);
 void sources_reset_for_tests();
 bool gemforge_grid_hooked();  // ui.gemforge.inspect's link is on the GEMS grid (its entry is Kiln's detour now)

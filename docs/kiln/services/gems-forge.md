@@ -95,6 +95,12 @@ in the payers and in `ReturnTo`. Other than the player, both need the capability
   game's price (taken from the bag and the base, one transaction). A `PayFrom` container pays alone, as before. The
   client's forge screen follows since client 27054636 (also 27063612 and 27093864): its Insert and Upgrade buttons count
   the bag and, while the player stands in a base, the base's Magic chests, as the crafting screens do.
+- **Linked crafting sources (GitHub #210)**: on server 27054986 / 27094742+ and client 27093864 (`crafting.gem_sources`),
+  a container registered with `Crafting.AddSource(player, container, new CraftSourceOptions { Gems = true })` also pays
+  Shroud Forge Insert and Upgrade essence after the bag and base Magic chests — including at a wilds forge outside any
+  base — for both the player's own gems and offered chest gems whose `PayFrom` is the default `GemPayer.Player`.
+  Explicit `GemPayer` groups (`From`, `BaseStorage`, `PlayerThenBaseStorage`) and Recycle stay untouched. See
+  [stations.md](stations.md#shroud-forge-essence-from-linked-sources).
 
 ### Chest gems in the forge's own GEMS list (since 0.2.0-dev.29.15)
 A server mod can offer a player the loose gems of a container at the Shroud Forge: on the player's Kiln client they appear

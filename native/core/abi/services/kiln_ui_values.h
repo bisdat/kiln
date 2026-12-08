@@ -380,6 +380,13 @@ typedef struct KilnUiGemForgeSourcesState {
     char why[128];
 } KilnUiGemForgeSourcesState;
 
+/* Linked crafting sources' stock for the Gem Forge's price tests (gemforge_linked_stock, kiln#210). */
+#define KUI_GEMFORGE_LINKED_MAX 1024u
+typedef struct KilnUiGemForgeStock {
+    uint32_t item;
+    uint32_t count;
+} KilnUiGemForgeStock;
+
 typedef struct KilnUiValuesApi {
     KilnServiceHeader header; /* { sizeof(KilnUiValuesApi), KILN_UI_VALUES_VERSION }; append-only */
     /* A value provider of `kind` (KilnUiValueKind) for one item id or 0. Any thread. */
@@ -469,6 +476,16 @@ typedef struct KilnUiValuesApi {
     KilnResult(KILN_CALL* tooltip_values)(KilnOwner, uint32_t item_filter, KilnUiScaleFn, void* user,
                                           KilnUiRegistration*);
     KilnResult(KILN_CALL* tooltip_native_state)(KilnUiTooltipNativeState* out);
+    /* ---- appended (kiln#210): linked crafting sources on the Gem Forge's Insert/Upgrade price tests. Check header.size. ----
+     * Extra counts of items held in the player's Gems-opted linked sources (excluding bag and base Magic chests, which
+     * the game's UiAvailableCount already counts). While on != 0, the forge's Insert and Upgrade price tests add a
+     * matching item's count to the game's count for the player's own gems and for offered chest gems with the default
+     * payer (group == 0); offered gems with an explicit payer group keep their payer's count untouched. Shares the
+     * price-test hooks with ui.gemforge.sources so either feature installs cleanly in any order. Client only, any
+     * thread. on == 0 clears the stock (always succeeds on the client). KILN_ERR_INVALID_ARGUMENT: on > 1, count >
+     * KUI_GEMFORGE_LINKED_MAX, rows NULL with count > 0, or an item 0; KILN_ERR_UNAVAILABLE: a server, no client world
+     * when on != 0, or the price-test hooks could not go in. */
+    KilnResult(KILN_CALL* gemforge_linked_stock)(uint32_t on, const KilnUiGemForgeStock* rows, uint32_t count);
 } KilnUiValuesApi;
 
 #ifdef __cplusplus

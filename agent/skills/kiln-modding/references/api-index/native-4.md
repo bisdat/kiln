@@ -282,7 +282,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_ui_tints.h `KilnUiTintsApi.unsubscribe` @16 `0.2.17`
 
 ## services/kiln_ui_values.h — service `kiln.ui.values`
-### KilnUiValuesApi — 152 bytes
+### KilnUiValuesApi — 160 bytes
 - kiln_ui_values.h `KilnUiValuesApi.subscribe` @8 `0.2.3` — A value provider of 'kind' (KilnUiValueKind) for one item id or 0.
 - kiln_ui_values.h `KilnUiValuesApi.tooltip_lines` @16 `0.2.3` — A tooltip-lines provider (Kiln's details window).
 - kiln_ui_values.h `KilnUiValuesApi.unsubscribe` @24 `0.2.3` — Removes any registration of this service (KILN_ERR_NOT_FOUND when unknown or already gone).
@@ -301,6 +301,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_ui_values.h `KilnUiValuesApi.tooltip_lines_native` @128 `0.2.12` — appended in 0.2.0-dev.29.19 (equipment wave): native tooltip lines and values.
 - kiln_ui_values.h `KilnUiValuesApi.tooltip_values` @136 `0.2.12`
 - kiln_ui_values.h `KilnUiValuesApi.tooltip_native_state` @144 `0.2.12`
+- kiln_ui_values.h `KilnUiValuesApi.gemforge_linked_stock` @152 `upcoming` — Extra counts of items held in the player's Gems-opted linked sources (excluding bag and base Magic chests...
 
 ## services/kiln_ui_widgets.h — service `kiln.ui.widgets`
 ### KilnUiWidgetsApi — 256 bytes

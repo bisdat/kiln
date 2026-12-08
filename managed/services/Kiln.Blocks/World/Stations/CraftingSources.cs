@@ -65,6 +65,27 @@ public sealed class CraftSourceOptions
     /// Altar offer the unlearn and the reset when the bag and the Magic chests alone are short (a vanilla client greys
     /// them out and sends nothing). Without the capability the link still serves crafting. Since 0.2.0-dev.31.18.</summary>
     public bool Respec { get; init; }
+    /// <summary>Shroud Forge Insert and Upgrade essence too (default false): slotting a gem into a weapon and upgrading a
+    /// slotted gem at a Shroud Forge count and pay their Archaic Essence from this container, through <see cref="Filter"/>
+    /// and <see cref="Items"/>: after the player's bag (and base Magic chests when inside a base), only what they cannot
+    /// cover, in the forge's one all-or-nothing transaction, including at a forge outside any base. Covers both the
+    /// player's own gems and offered chest gems (<c>Gems.OfferChestGems</c>) that use the default payer
+    /// (<c>GemPayer.Player</c>); explicit <c>GemPayer</c> groups and Recycle stay untouched. Needs capability
+    /// <see cref="Crafting.GemSourcesCapability"/> on the server or host: the server pays for every player, and a Kiln
+    /// client's forge screen counts the linked essence on Insert/Upgrade checks and the essence display row (a vanilla
+    /// client only enables the forge buttons when its bag and base Magic chests cover the cost). Without the capability
+    /// the link still serves crafting.</summary>
+    public bool Gems { get; init; }
+    /// <summary>Flame Altar and Flame upgrades too (default false): upgrading a Flame Altar (<see cref="HudScreen.AltarUpgrade"/>)
+    /// and strengthening the Flame (<see cref="HudScreen.FlameUpgrade"/>) count and pay their upgrade items (Shroud Cores,
+    /// sparks, boss trophies, etc.) from this container, through <see cref="Filter"/> and <see cref="Items"/>: after the
+    /// player's bag and the base's Magic chests, only what they cannot cover, in the game's all-or-nothing recipe
+    /// transaction. Links without <c>Altar = true</c> and opted-in station outputs never pay altar or Flame upgrades. Needs
+    /// capability <see cref="Crafting.AltarSourcesCapability"/> on the server or host: the server pays for every player,
+    /// and a Kiln client's upgrade screens count the linked stock on the item rows and upgrade button (a vanilla client
+    /// only enables the button when its bag and base Magic chests cover the cost). Without the capability the link still
+    /// serves crafting.</summary>
+    public bool Altar { get; init; }
 }
 
 /// <summary>A session-only player crafting source. Dispose or unload its registering mod to remove it. In-flight
@@ -78,8 +99,9 @@ public sealed class CraftSourceHandle : IDisposable
     private readonly object? _lockSession;  // the lock session this handle counts in (GitHub #147)
     private readonly object? _fillSession, _buildSession;  // GitHub #132
     private readonly object? _respecSession;               // GitHub #150
+    private readonly object? _gemSession, _altarSession;   // GitHub #210, #211
     internal CraftSourceHandle(ulong owner, ulong handle, EntityId player, EntityId container, ModContext? mod, bool locks = false,
-        bool fills = false, bool building = false, bool respec = false)
+        bool fills = false, bool building = false, bool respec = false, bool gems = false, bool altar = false)
     {
         _owner = owner; _handle = unchecked((long)handle); Player = player; Container = container; _mod = mod; _locks = locks;
         if (mod is not null) mod.Retiring += Dispose;
@@ -91,6 +113,8 @@ public sealed class CraftSourceHandle : IDisposable
         }
         if (building) _buildSession = BuildStock.Track(player);
         if (respec) _respecSession = RespecStock.Track(player);
+        if (gems) _gemSession = GemStock.Track(player);
+        if (altar) _altarSession = AltarStock.Track(player);
     }
     /// <summary>The only player this registration can supply.</summary>
     public EntityId Player { get; }
@@ -112,6 +136,8 @@ public sealed class CraftSourceHandle : IDisposable
             if (_fillSession is not null) LinkPurposes.Fills.Untrack(Player, _fillSession);
             if (_buildSession is not null) BuildStock.Untrack(Player, _buildSession);
             if (_respecSession is not null) RespecStock.Untrack(Player, _respecSession);
+            if (_gemSession is not null) GemStock.Untrack(Player, _gemSession);
+            if (_altarSession is not null) AltarStock.Untrack(Player, _altarSession);
         }
     }
 }
@@ -139,6 +165,18 @@ public static class Crafting
     /// snapshot). Off, or faulted, when a symbol, a hook or the game's code it relies on is missing or patched by another
     /// module (kiln.log names it). Since 0.2.0-dev.31.18.</summary>
     public const string RespecSourcesCapability = "crafting.respec_sources";
+    /// <summary>Shroud Forge Insert and Upgrade essence counts and pays from links registered with
+    /// <see cref="CraftSourceOptions.Gems"/>: on a server or host through the forge's payment (<c>gems/PayLines</c> ->
+    /// <c>rules/InventoryPay</c>, including outside any base), on a Kiln client through the forge screen's Insert/Upgrade
+    /// price checks and essence display row (from the server's snapshot). Off, or faulted, when a symbol, a hook or the
+    /// game's code it relies on is missing or patched by another module (<c>kiln.log</c> names it).</summary>
+    public const string GemSourcesCapability = "crafting.gem_sources";
+    /// <summary>Flame Altar and Flame upgrades (<see cref="HudScreen.AltarUpgrade"/>, <see cref="HudScreen.FlameUpgrade"/>)
+    /// count and pay their items from links registered with <see cref="CraftSourceOptions.Altar"/>: on a server or host
+    /// through <c>CraftRecipe -> RecipeApply -> InventoryPay</c>, on a Kiln client through the upgrade screens' item counts
+    /// and dry-run craft preview (from the server's snapshot). Off, or faulted, when a symbol, a hook or the game's code
+    /// it relies on is missing or patched by another module (<c>kiln.log</c> names it).</summary>
+    public const string AltarSourcesCapability = "crafting.altar_sources";
 
     /// <summary>Registers a container for this player, in any base or none. The mod decides which containers the player
     /// may use; the server rechecks the player's own global CanAccessInventories permission and a readable initialized
@@ -174,8 +212,10 @@ public static class Crafting
         var building = o.Building && purposes;
         if (building) CraftingCore.NoteBuilding();
         var respec = o.Respec && CraftingCore.NoteRespec();
-        var handle = CraftingCore.Add(owner, player, container, o.Order, o.Filter, items, o.Locks, fills, building, respec);
-        return new CraftSourceHandle(owner, handle, player, container, mod, o.Locks, fills, building, respec);
+        var gems = o.Gems && CraftingCore.NoteGems();
+        var altar = o.Altar && CraftingCore.NoteAltar();
+        var handle = CraftingCore.Add(owner, player, container, o.Order, o.Filter, items, o.Locks, fills, building, respec, gems, altar);
+        return new CraftSourceHandle(owner, handle, player, container, mod, o.Locks, fills, building, respec, gems, altar);
     }
 }
 
@@ -262,8 +302,48 @@ internal static unsafe class CraftingCore
                         "serves crafting): " + Capabilities.Why(Crafting.RespecSourcesCapability));
         return true;
     }
+    // GitHub #210: kiln.stations' Gems flag and set_gem_stock (after respec_sources).
+    internal static bool HasGemMembers(uint size) => size >= (uint)StationsNative.TableGems;
+    internal static bool HasGems => Table is var t && t != null && HasGemMembers(t->Header.Size) && t->SetGemStock != null;
+    private static int _gemsNoted;
+    internal static bool NoteGems()
+    {
+        if (!HasGems)
+        {
+            ServiceCaps.Static(Crafting.GemSourcesCapability, false, CapabilityReason.ServiceOlder,
+                "kiln.stations has no gem-source members (older kiln-items.dll)", StationsNative.Name);
+            if (Interlocked.Exchange(ref _gemsNoted, 1) == 0)
+                ModLog.Warn("crafting: a source asked for Gems, but kiln.stations has no such member (older kiln-items.dll): " +
+                            "the link serves crafting only");
+            return false;
+        }
+        if (!Capabilities.Is(Crafting.GemSourcesCapability) && Interlocked.Exchange(ref _gemsNoted, 1) == 0)
+            ModLog.Warn("crafting: a source asked for Gems, but Shroud Forge Insert/Upgrade does not use linked sources here " +
+                        "(the link still serves crafting): " + Capabilities.Why(Crafting.GemSourcesCapability));
+        return true;
+    }
+    // GitHub #211: kiln.stations' Altar flag and set_altar_stock (after set_gem_stock).
+    internal static bool HasAltarMembers(uint size) => size >= (uint)StationsNative.TableAltar;
+    internal static bool HasAltar => Table is var t && t != null && HasAltarMembers(t->Header.Size) && t->SetAltarStock != null;
+    private static int _altarNoted;
+    internal static bool NoteAltar()
+    {
+        if (!HasAltar)
+        {
+            ServiceCaps.Static(Crafting.AltarSourcesCapability, false, CapabilityReason.ServiceOlder,
+                "kiln.stations has no altar-source members (older kiln-items.dll)", StationsNative.Name);
+            if (Interlocked.Exchange(ref _altarNoted, 1) == 0)
+                ModLog.Warn("crafting: a source asked for Altar, but kiln.stations has no such member (older kiln-items.dll): " +
+                            "the link serves crafting only");
+            return false;
+        }
+        if (!Capabilities.Is(Crafting.AltarSourcesCapability) && Interlocked.Exchange(ref _altarNoted, 1) == 0)
+            ModLog.Warn("crafting: a source asked for Altar, but Flame Altar and Flame upgrades do not use linked sources here " +
+                        "(the link still serves crafting): " + Capabilities.Why(Crafting.AltarSourcesCapability));
+        return true;
+    }
     internal static ulong Add(ulong owner, EntityId player, EntityId container, CraftSourceOrder order, CraftSourceFilter filter, uint[] items,
-        bool locks = false, bool fills = false, bool building = false, bool respec = false)
+        bool locks = false, bool fills = false, bool building = false, bool respec = false, bool gems = false, bool altar = false)
     {
         var t = Need(); ulong id = 0; int rc;
         fixed (uint* p = items)
@@ -279,7 +359,9 @@ internal static unsafe class CraftingCore
                 Items = p,
                 Flags = (locks && HasLocks ? StationsNative.SourceLocks : 0u) |
                         (fills && HasPurposes ? StationsNative.SourceFills : 0u) | (building && HasPurposes ? StationsNative.SourceBuilding : 0u) |
-                        (respec && HasRespec ? StationsNative.SourceRespec : 0u),
+                        (respec && HasRespec ? StationsNative.SourceRespec : 0u) |
+                        (gems && HasGems ? StationsNative.SourceGems : 0u) |
+                        (altar && HasAltar ? StationsNative.SourceAltar : 0u),
             };
             rc = t->AddSource(owner, &r, &id);
         }
@@ -319,6 +401,22 @@ internal static unsafe class CraftingCore
     {
         if (!HasRespec) return StationsNative.Unavailable;
         fixed (StationsNative.Stack* p = rows) return Table->SetRespecStock(on ? 1u : 0u, p, (uint)rows.Length);
+    }
+    /// <summary>GitHub #210: Gems-opted links' counts (excluding the player's current base's Magic chests).</summary>
+    internal static (int Rc, StationsNative.Stack[] Rows) GemStockRows(EntityId player) =>
+        HasGems ? Stock(player, StationsNative.StockGems) : (StationsNative.Unavailable, []);
+    internal static int SetGemStock(bool on, StationsNative.Stack[] rows)
+    {
+        if (!HasGems) return StationsNative.Unavailable;
+        fixed (StationsNative.Stack* p = rows) return Table->SetGemStock(on ? 1u : 0u, p, (uint)rows.Length);
+    }
+    /// <summary>GitHub #211: every altar/flame upgrade input with Altar-opted link counts (excluding base Magic chests).</summary>
+    internal static (int Rc, StationsNative.Stack[] Rows) AltarStockRows(EntityId player) =>
+        HasAltar ? Stock(player, StationsNative.StockAltar) : (StationsNative.Unavailable, []);
+    internal static int SetAltarStock(bool on, StationsNative.Stack[] rows)
+    {
+        if (!HasAltar) return StationsNative.Unavailable;
+        fixed (StationsNative.Stack* p = rows) return Table->SetAltarStock(on ? 1u : 0u, p, (uint)rows.Length);
     }
     // respec-apis (0.2.0-dev.32.11): the skill reset's price data, after set_base_stock_lists. Read through the bare header:
     // it needs no crafting-source prefix of its own.

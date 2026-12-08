@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "side": "client",
+  "extends": "server.d/gem-sources.json",
+  "comment": "GitHub #210 on the client: extends server.d/gem-sources.json with the Gem Forge action panel's two Insert/Upgrade price-test sites (ui/GemForgeActions, ui/GemForgeAffordSlot, ui/GemForgeAffordUpgrade, stations/client.UiAvailableCount, shared with ui.gemforge.sources via kiln.ui.values gemforge_linked_stock). Measured on client 27093864: gems/PayLines 0x38c020, gems/PaySlot 0x38c0ac, rules/InventoryPay 0x3fddf0, ui/GemForgeActions 0xd3c600, ui/GemForgeAffordSlot 0xd3caf9, ui/GemForgeAffordUpgrade 0xd3ce19, stations/client.UiAvailableCount 0xd52200.",
+  "symbols": {},
+  "constants": {},
+  "features": {
+    "crafting.gem_sources": {
+      "symbols": [
+        "gems/PayLines",
+        "@gems/PayLines.body",
+        "gems/PaySlot",
+        "rules/InventoryPay",
+        "ui/GemForgeActions",
+        "ui/GemForgeAffordSlot",
+        "ui/GemForgeAffordUpgrade",
+        "stations/client.UiAvailableCount"
+      ],
+      "constants": [
+        "crafting/bases.players",
+        "crafting/player.stride",
+        "crafting/player.permissions",
+        "players/info.handle"
+      ]
+    }
+  }
+}

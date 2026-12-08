@@ -1,5 +1,15 @@
 # TestKit (Kiln.TestKit): part 3 of 3
 
+## TestKit.HarnessTaming `0.2.33` — Kiln.Taming offline: the players in game, the creatures they tame and what their inventories hold.
+- `Count(PlayerRef player, ItemId item) -> int` — How many of `item` the player holds now.
+- `Give(PlayerRef player, ItemId item, int count) -> ItemSelection` — Puts `count` of `item` (a plain stack) in a slot of the player's own and returns its selection, as `Taming.Choices`...
+- `Hurt(EntityRef creature, double healthFraction) -> void` — The creature's health is now `healthFraction` of its maximum (a weaken step reads it).
+- `Join(CharacterKey character, WorldPosition at = default(WorldPosition)) -> PlayerRef` — The player is in game at `at` (a character joined to `HarnessPets` too is the same player there).
+- `Leave(PlayerRef player) -> void` — The player left: their attempts fail OwnerLeft at the next step.
+- `NativeStep(EntityRef creature) -> void` — The game counted one native step on the creature (a petting while it ate its bait).
+- `Place(string creature, WorldPosition at, double healthFraction = 1, bool nativeTameable = false) -> EntityRef` — A creature of `creature` (a creatures registry id or a creature block's) at `at`; `nativeTameable`: a tameable wild...
+- `Remove(EntityRef creature) -> void` — The creature is gone (its attempt fails BodyGone).
+
 ## TestKit.HarnessTasks `0.2.10` — The Kiln tasks of a harness's mods (`KilnHarness.Tasks`).
 - `Live { get; } -> int` — The tasks that have not ended yet (and ended ones with a hop still to run).
 - `Settle(int maxSteps = 1000, TimeSpan? timeout = null) -> int` — Runs the mods' tasks to their end: waits while their work runs on the workers, and steps the server whenever all of...

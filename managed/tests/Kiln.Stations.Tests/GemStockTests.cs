@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: MIT
+// GitHub #210: CraftSourceOptions.Gems on the real managed API against the kit's kiln.stations fake:
+// the opt-in flag, its filtered counts, the Shroud Forge linked-stock snapshot a Kiln client gets
+// (GemStock: message 13 on kiln:craftstock) and its screen-gated hand-off to kiln-items.
+// The native server payment and client price-test/display hooks are tested in
+// native/services/items/tests/gem_sources_test.cpp and native/core/tests/ui_values_sources_test.inc.
+using Kiln;
+using Kiln.TestKit;
+using Xunit;
+namespace Kiln.StationsTests;
+
+public sealed class GemStockTests : IDisposable
+{
+    private const uint Essence = 0x2b0cf1d5, Other = 0x11112222;
+
+    public void Dispose() => GemStock.ResetForTests();
+
+    private static GameScreen Hud(HudScreen hud) =>
+        GameScreen.None with { State = GameUiState.Play, Kind = hud == HudScreen.InGame ? ScreenKind.InGame : ScreenKind.Other, Hud = hud };
+
+    [Fact]
+    public void Gems_is_off_by_default_and_recorded_when_asked_for()
+    {
+        Assert.False(new CraftSourceOptions().Gems);
+        using var h = new KilnHarness();
+        var player = h.Players.Join("Smith", rights: PlayerPermissions.AccessInventories);
+        var visitor = h.Players.Join("Visitor");
+        h.Step();
+        var essence = h.Items.AddItem("essence", 100);
+        var other = h.Items.AddItem("other", 100);
+        var a = h.Entities.Create(); h.Items.AddContainer(a).Put(essence, 4);
+        var b = h.Entities.Create(); var inv = h.Items.AddContainer(b); inv.Put(essence, 12); inv.Put(other, 5);
+        using var crafting = h.Run(() => Crafting.AddSource(player.Entity, a));
+        using var gems = h.Run(() => Crafting.AddSource(player.Entity, b,
+            new CraftSourceOptions { Gems = true, Filter = CraftSourceFilter.Allow, Items = [essence] }));
+        using var refused = h.Run(() => Crafting.AddSource(visitor.Entity, b, new CraftSourceOptions { Gems = true }));
+        Assert.Equal([false, true, true], h.Crafting.Sources.Select(s => s.Gems));
+        Assert.Equal([false, false, false], h.Crafting.Sources.Select(s => s.Locks || s.Fills || s.Building || s.Respec || s.Altar));
+        // crafting counts every link; Gems only the opted-in one, through its filter
+        Assert.Equal(16, h.Crafting.Stock(player.Entity)[essence]);
+        Assert.Equal(12, Assert.Single(h.Crafting.GemStock(player.Entity)).Value);
+        Assert.Empty(h.Crafting.GemStock(visitor.Entity));  // no AccessInventories
+        // the kit has no forge payer: source_stock's Gems row is unavailable, as where crafting.gem_sources is off
+        Assert.Equal(StationsNative.Unavailable, h.Run(() => CraftingCore.GemStockRows(player.Entity)).Rc);
+        Assert.False(h.Run(() => Capabilities.Is(Crafting.GemSourcesCapability)));
+        // the snapshot follows the player's Gems links
+        Assert.Equal((true, 1), GemStock.SessionOf(player.Entity));
+        gems.Dispose();
+        Assert.Equal((true, 0), GemStock.SessionOf(player.Entity));  // closes on next tick after Off goes out
+        Assert.Empty(h.Crafting.GemStock(player.Entity));
+    }
+
+    [Fact]
+    public void The_gem_snapshot_goes_to_the_players_Kiln_client_while_a_link_is_opted_in()
+    {
+        var sent = new List<(EntityId Player, GemStockRows Message)>();
+        GemStock.SendHook = (p, m) => { sent.Add((p, m)); return true; };
+        GemStock.SupportedHook = () => true;
+        var rows = new[] { new StationsNative.Stack { Item = Essence, Count = 10 }, new StationsNative.Stack { Item = Other, Count = 0 } };
+        GemStock.RowsHook = _ => (StationsNative.Ok, rows);
+        var player = new EntityId(5);
+        var s = GemStock.Track(player);
+        Assert.Equal((true, 1), GemStock.SessionOf(player));
+        GemStock.Pump(100);
+        // zero-count rows are dropped; positive rows go out sorted
+        Assert.Equal([new CraftStockRow(Essence, 10)], Assert.Single(sent).Message.Rows);
+        Assert.True(sent[0].Message.Supported);
+        GemStock.Pump(110);
+        Assert.Single(sent);  // unchanged, not due
+        rows[0].Count = 25;
+        GemStock.Pump(131);
+        Assert.Equal(2, sent.Count);
+        Assert.Equal([new CraftStockRow(Essence, 25)], sent[^1].Message.Rows);
+        GemStock.RowsHook = _ => (StationsNative.Unavailable, []);
+        GemStock.Pump(162);
+        Assert.False(sent[^1].Message.Supported);
+        GemStock.RowsHook = _ => (StationsNative.Ok, rows);
+        GemStock.SupportedHook = () => false;
+        GemStock.Pump(193);
+        Assert.False(sent[^1].Message.Supported);
+        GemStock.SupportedHook = () => true;
+        // join into the slot resends; earlier session handle never closes later session
+        GemStock.Joined(player);
+        GemStock.Pump(194);
+        Assert.True(sent[^1].Message.Supported);
+        GemStock.Gone(player);
+        var s2 = GemStock.Track(player);
+        GemStock.Untrack(player, s);
+        Assert.Equal((true, 1), GemStock.SessionOf(player));
+        GemStock.Untrack(player, s2);
+        GemStock.Pump(195);
+        Assert.False(sent[^1].Message.Supported);
+        Assert.Equal((false, 0), GemStock.SessionOf(player));
+    }
+
+    [Fact]
+    public void The_wire_message_round_trips_and_the_client_applies_it_only_while_ShroudForge_is_open()
+    {
+        Assert.Equal(13, GemStockRows.Id);  // 1 to 12 are taken on kiln:craftstock
+        var w = new NetWriter();
+        GemStockRows.Encode(new GemStockRows(true, [new(Essence, 25)]), w);
+        var reader = new NetReader(w.WrittenSpan);
+        var back = GemStockRows.Decode(ref reader);
+        Assert.True(back.Supported && back.Rows.Single() == new CraftStockRow(Essence, 25));
+        // duplicate item rejected
+        var bad = new NetWriter();
+        bad.Bool(true).UInt16(2).UInt32(Essence).UInt32(1).UInt32(Essence).UInt32(2);
+        Assert.Throws<InvalidDataException>(() => { var rr = new NetReader(bad.WrittenSpan); GemStockRows.Decode(ref rr); });
+        // over max rows rejected
+        var many = new NetWriter();
+        many.Bool(true).UInt16((ushort)(GemStock.MaxRows + 1));
+        Assert.Throws<InvalidDataException>(() => { var rr = new NetReader(many.WrittenSpan); GemStockRows.Decode(ref rr); });
+        // item 0 rejected
+        var zeroItem = new NetWriter();
+        zeroItem.Bool(true).UInt16(1).UInt32(0).UInt32(5);
+        Assert.Throws<InvalidDataException>(() => { var rr = new NetReader(zeroItem.WrittenSpan); GemStockRows.Decode(ref rr); });
+        // truncated buffers rejected
+        Assert.ThrowsAny<Exception>(() => { var rr = new NetReader(ReadOnlySpan<byte>.Empty); GemStockRows.Decode(ref rr); });
+        var trunc = new NetWriter();
+        trunc.Bool(true).UInt16(1).UInt32(Essence);
+        Assert.ThrowsAny<Exception>(() => { var rr = new NetReader(trunc.WrittenSpan); GemStockRows.Decode(ref rr); });
+        // Off round-trips
+        var off = new NetWriter();
+        GemStockRows.Encode(GemStock.Off, off);
+        var ro = new NetReader(off.WrittenSpan);
+        Assert.False(GemStockRows.Decode(ref ro).Supported);
+
+        var applied = new List<(bool On, int Rows)>();
+        GemStock.ApplyHook = (on, r) => { applied.Add((on, r.Length)); return StationsNative.Ok; };
+        GemStock.ServerSideHook = () => true;
+
+        // Receiving rows while forge is closed caches them without turning native stock on yet
+        Assert.True(GemStock.ClientReceive(back));
+        Assert.Empty(applied);
+
+        // Opening ShroudForge immediately applies cached rows
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        Assert.Equal([(true, 1)], applied);
+
+        // Server update while forge is open pushes immediately
+        Assert.True(GemStock.ClientReceive(new GemStockRows(true, [new(Essence, 30), new(Other, 2)])));
+        Assert.Equal([(true, 1), (true, 2)], applied);
+
+        // Closing ShroudForge immediately clears native stock
+        GemStock.ClientChanged(Hud(HudScreen.ShroudForge), Hud(HudScreen.InGame));
+        Assert.Equal([(true, 1), (true, 2), (false, 0)], applied);
+
+        // Opening on a vanilla server never turns native stock on
+        GemStock.ServerSideHook = () => false;
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        Assert.Equal(3, applied.Count);
+    }
+
+    [Fact]
+    public void World_change_to_menu_or_vanilla_clears_cached_gem_stock()
+    {
+        var applied = new List<(bool On, int Rows)>();
+        GemStock.ApplyHook = (on, r) => { applied.Add((on, r.Length)); return StationsNative.Ok; };
+        GemStock.ServerSideHook = () => true;
+        var rows = new GemStockRows(true, [new(Essence, 25)]);
+
+        // Receive cached rows on Server A while forge is closed, leave to PreGame/Load, join Server B (no Gems)
+        Assert.True(GemStock.ClientReceive(rows));
+        GemStock.ClientChanged(Hud(HudScreen.InGame), GameScreen.None with { State = GameUiState.PreGame });
+        GemStock.ClientChanged(GameScreen.None with { State = GameUiState.PreGame }, Hud(HudScreen.InGame));
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        Assert.Empty(applied);
+
+        // Messages arriving while not on a Kiln server are not cached for later worlds either
+        GemStock.ClientChanged(Hud(HudScreen.ShroudForge), Hud(HudScreen.InGame));
+        GemStock.ServerSideHook = () => false;
+        Assert.True(GemStock.ClientReceive(rows));
+        GemStock.ServerSideHook = () => true;
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        Assert.Empty(applied);
+    }
+
+    [Fact]
+    public void Screen_close_and_concurrent_receive_cannot_leave_native_stock_enabled()
+    {
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var applied = new List<(bool On, int Rows)>();
+        var nativeOn = false;
+        GemStock.ServerSideHook = () => true;
+        GemStock.ApplyHook = (on, r) =>
+        {
+            if (on && !entered.IsSet)
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(5));
+            }
+            Volatile.Write(ref nativeOn, on);
+            applied.Add((on, r.Length));
+            return StationsNative.Ok;
+        };
+
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        var rows = new GemStockRows(true, [new(Essence, 25)]);
+        var recv = Task.Run(() => GemStock.ClientReceive(rows));
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+        var close = Task.Run(() => GemStock.ClientChanged(Hud(HudScreen.ShroudForge), Hud(HudScreen.InGame)));
+        Thread.Sleep(50);
+        release.Set();
+        Task.WaitAll(recv, close);
+        Assert.False(Volatile.Read(ref nativeOn));
+        Assert.Equal([(true, 1), (false, 0)], applied);
+    }
+
+    [Fact]
+    public void Pump_does_not_clobber_untrack_due_flag_during_deliver()
+    {
+        var sent = new List<GemStockRows>();
+        var player = new EntityId(5);
+        object? handle = null;
+        GemStock.SupportedHook = () => true;
+        GemStock.RowsHook = _ => (StationsNative.Ok, [new StationsNative.Stack { Item = Essence, Count = 10 }]);
+        GemStock.SendHook = (p, m) =>
+        {
+            sent.Add(m);
+            if (sent.Count == 1) GemStock.Untrack(p, handle);
+            return true;
+        };
+
+        handle = GemStock.Track(player);
+        GemStock.Pump(100);
+        Assert.Single(sent);
+        // Before RefreshSteps elapses, Untrack's Due=true must still drive immediate Off send and session cleanup
+        GemStock.Pump(101);
+        Assert.Equal(2, sent.Count);
+        Assert.False(sent[1].Supported);
+        Assert.Equal((false, 0), GemStock.SessionOf(player));
+    }
+
+    [Fact]
+    public void The_gem_flags_and_table_checkpoint_reach_kiln_stations()
+    {
+        Assert.Equal((16u, 32u, 1024), (StationsNative.SourceGems, StationsNative.StockGems, StationsNative.MaxGemStock));
+        Assert.False(CraftingCore.HasGemMembers((uint)StationsNative.TableRespecSources));
+        Assert.True(CraftingCore.HasGemMembers((uint)StationsNative.TableGems));
+        Assert.Equal(StationsNative.TableRespecSources + sizeof(long), StationsNative.TableGems);
+        Assert.Equal("crafting.gem_sources", Crafting.GemSourcesCapability);
+    }
+}
