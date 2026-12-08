@@ -5,6 +5,14 @@ namespace Kiln.Api.Tests;
 
 public sealed class ChatDiagnosticsTests : KilnTest
 {
+    private readonly ServerPhase _previousPhase = Lifecycle.Phase;
+
+    public override void Dispose()
+    {
+        Lifecycle.Phase = _previousPhase;
+        base.Dispose();
+    }
+
     private static bool Typed(string text) => Chat.Dispatch(new ChatMessage(1, null, 0x41, text, Commands.IsCommandLine(text)));
 
     [Fact]
@@ -161,5 +169,56 @@ public sealed class ChatDiagnosticsTests : KilnTest
         Assert.Contains("'//doublepass'", after[1]);
         Assert.DoesNotContain("secret-reply", string.Join('\n', Backend.Lines));
         Assert.DoesNotContain("secret-double", string.Join('\n', Backend.Lines));
+    }
+
+    [Fact]
+    public void First_token_sanitizes_control_chars_surrogates_whitespace_and_empty_prefix()
+    {
+        Assert.Null(Commands.FirstToken(null));
+        Assert.Null(Commands.FirstToken(""));
+        Assert.Null(Commands.FirstToken(" /wand secret"));
+        Assert.Null(Commands.FirstToken("\t//lua secret"));
+        Assert.Equal("/wand", Commands.FirstToken("/wand\nsecret\r\nmore"));
+        Assert.Equal("/wand?[31m", Commands.FirstToken("/wand\u001b[31m secret"));
+        Assert.Equal("/wand??", Commands.FirstToken("/wand\u0007\u007f arg"));
+
+        var longToken = "/" + new string('a', 80) + " secret";
+        var clipped = Commands.FirstToken(longToken);
+        Assert.Equal("/" + new string('a', 63) + "...", clipped);
+
+        // Surrogate pair straddling index 63..64 must not leave an unpaired high surrogate before "...".
+        var withSurrogate = "/" + new string('a', 62) + "\U0001F600tail secret";
+        var clippedSurrogate = Commands.FirstToken(withSurrogate);
+        Assert.Equal("/" + new string('a', 62) + "...", clippedSurrogate);
+
+        var prevPrefix = Commands.Prefix;
+        Commands.Prefix = "";
+        try
+        {
+            Assert.Null(Commands.FirstToken("private chat secret"));
+        }
+        finally
+        {
+            Commands.Prefix = prevPrefix;
+        }
+    }
+
+    [Fact]
+    public void Reset_for_tests_keeps_single_world_start_summary_subscription_without_mod_commands()
+    {
+        // Calling ResetForTests mid-test (without Events.Reset) and registering zero mod commands must still log once per session.
+        Commands.ResetForTests();
+        Backend.Lines.Clear();
+
+        Lifecycle.Phase = ServerPhase.Booting;
+        Lifecycle.Phase = ServerPhase.Running;
+        Events.Post(new ServerStartedEvent(1, "first-step"));
+        Events.Post(new ServerStartedEvent(2, "duplicate"));
+
+        var summaries = Backend.Lines
+            .Where(l => l.StartsWith("Info: kiln.chat:", StringComparison.Ordinal) && l.Contains("command(s) registered", StringComparison.Ordinal))
+            .ToList();
+        var line = Assert.Single(summaries);
+        Assert.Contains($"{Commands.List().Count} command(s) registered", line);
     }
 }

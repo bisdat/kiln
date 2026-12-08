@@ -1298,7 +1298,12 @@ public static class Commands
         _unknownCommands = UnknownCommandPolicy.PassThrough;
         ChatConfig.ResetForTests();
         Interlocked.Exchange(ref _summaryLoggedSession, -1);
-        lock (SummaryLock) _summarySubscription = null;
+        lock (SummaryLock)
+        {
+            _summarySubscription?.Dispose();
+            _summarySubscription = null;
+        }
+        EnsureSummarySubscription();
         lock (PassThroughLock)
         {
             _hasPassThroughLog = false;
@@ -1343,11 +1348,12 @@ public static class Commands
 
     internal static string? FirstToken(string? text)
     {
-        if (string.IsNullOrEmpty(text) || !text.StartsWith(Prefix, StringComparison.Ordinal)) return null;
+        if (Prefix.Length == 0 || string.IsNullOrEmpty(text) || !text.StartsWith(Prefix, StringComparison.Ordinal)) return null;
         var end = 0;
         while (end < text.Length && !char.IsWhiteSpace(text[end])) end++;
         const int maxLen = 64;
         var len = Math.Min(end, maxLen);
+        if (end > maxLen && len > 0 && char.IsHighSurrogate(text[len - 1])) len--;
         var raw = text.AsSpan(0, len);
         var needsClean = false;
         foreach (var c in raw)
@@ -1406,8 +1412,14 @@ public static class Commands
 
     private static void HelpOne(CommandContext ctx)
     {
-        var name = ctx.Get<string>("command").TrimStart(Prefix.ToCharArray());
+        var raw = ctx.Get<string>("command");
+        var name = Prefix.Length > 0 && raw.StartsWith(Prefix, StringComparison.Ordinal) ? raw[Prefix.Length..] : raw;
         var info = Find(name);
+        if (info is null && name != raw && Find(raw) is { } doublePrefixed)
+        {
+            info = doublePrefixed;
+            name = doublePrefixed.Name;
+        }
         if (info is null && HelpPages.PageNumber(name) is { } page && !ctx.TryGet<string>("sub", out _) && HelpPages.Paged(ctx.Source))
         {
             HelpPages.Reply(ctx, List(ctx.Source), page);

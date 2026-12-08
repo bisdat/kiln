@@ -321,4 +321,38 @@ public sealed class HelpPagesTests : KilnTest
         Assert.NotEmpty(chat.PlainCalls);
         Assert.All(chat.PlainCalls, c => Assert.StartsWith("[Server] ", c.Line));
     }
+
+    [Fact]
+    public void Help_one_explains_double_slash_commands_and_omits_server_prefix_for_local_host()
+    {
+        var (hostSource, guestSource) = SetupHelpPrefixPlayers();
+        As(NewMod("double-help"), () =>
+        {
+            Commands.Register("/wand", _ => { }, CommandPermission.Everyone, "<pos>", "double wand");
+            Commands.Register("pair", _ => { }, CommandPermission.Everyone, "", "single pair");
+            Commands.Register("/pair", _ => { }, CommandPermission.Everyone, "", "double pair");
+        });
+        using var chat = new FakeChat(Backend);
+        ChatLinesNetwork.LocalState = () => (true, A);
+        HelpPages.Features = _ => ChatClientFeatures.None;
+
+        Assert.True(Commands.Execute(hostSource, "help //wand").Ok);
+        Assert.Contains(chat.PlainCalls, c => c.Line == "//wand - double wand");
+
+        chat.PlainCalls.Clear();
+        Assert.True(Commands.Execute(hostSource, "help /wand").Ok);
+        Assert.Contains(chat.PlainCalls, c => c.Line == "//wand - double wand");
+
+        chat.PlainCalls.Clear();
+        Assert.True(Commands.Execute(hostSource, "help //pair").Ok);
+        Assert.Contains(chat.PlainCalls, c => c.Line == "//pair - double pair");
+
+        chat.PlainCalls.Clear();
+        Assert.True(Commands.Execute(hostSource, "help /pair").Ok);
+        Assert.Contains(chat.PlainCalls, c => c.Line == "/pair - single pair");
+
+        chat.PlainCalls.Clear();
+        Assert.True(Commands.Execute(guestSource, "help //wand").Ok);
+        Assert.Contains(chat.PlainCalls, c => c.Line == "[Server] //wand - double wand");
+    }
 }
