@@ -90,10 +90,12 @@ struct Def {
     gjson applied_fields;     // last successful field chain; null after an apply refusal or a placeholder rebuild
     uintptr_t applied_addr = 0;
     uint64_t applied_failures = 0;
+    uint64_t applied_reg_gen = 0;
     std::string applied_mod;
     gjson texts = gjson::object();  // perks, buffs: {"<language>": {"name", "description"}}
     std::string state = "pending", problem;
     std::vector<std::string> warnings;
+    std::vector<std::string> parse_notes;
     uintptr_t data = 0;       // the clone's live bytes (kiln.assets' copy; buffs: its record in Kiln's collection)
     std::set<uintptr_t> worlds;
     struct Registration { std::string reason; unsigned attempts = 0; bool permanent = false; };
@@ -163,6 +165,7 @@ void publish_budget();  // the buff budget and the receipts, after a change (g_m
 // Bumped whenever a template clone goes into a world's table: kiln.content then resolves the item references that named
 // it before it was there (an item's equipment.placedEntity), at once instead of at its next periodic retry.
 std::atomic<uint64_t> g_template_gen{0};
+uint64_t g_clone_reg_gen = 0;  // bumped when a new clone joins T/S/P/B so pending forward references in earlier clones retry
 
 // Registering many at once (a world's load, one section of a data pack, the content sync's definitions): the writes and the
 // event order are done once per turn of the store lock instead of once per clone, and the buff collection's header once per
@@ -372,7 +375,7 @@ void apply_fields(Def& d, const GEntry& e) {
     const uint64_t key = (uint64_t(d.section) << 32) | e.id;
     if (g_defs_layered.count(key) && d.applied_addr == e.addr && d.applied_failures == failures && d.applied_mod == d.mod &&
         same_definition_json(d.applied_fields, inputs)) {
-        d.warnings.clear();  // define_parsed appends this call's parse notes after registration
+        d.warnings = d.parse_notes;
         return;
     }
     // A redefinition: the old definition's layers come off first (an entry the definitions never wrote to in this world has none).
@@ -403,8 +406,10 @@ void apply_fields(Def& d, const GEntry& e) {
     d.applied_addr = e.addr;
     d.applied_mod = d.mod;
     d.applied_failures = failures;  // read before writing: a refused flush during or after this apply invalidates it
-    d.warnings = errs;
-    for (const std::string& w : errs) LOGW("gamedata: clone %s: %s", d.name.c_str(), w.c_str());
+    d.applied_reg_gen = g_clone_reg_gen;
+    d.warnings = std::move(errs);
+    for (const std::string& w : d.warnings) LOGW("gamedata: clone %s: %s", d.name.c_str(), w.c_str());
+    d.warnings.insert(d.warnings.end(), d.parse_notes.begin(), d.parse_notes.end());
 }
 
 // The clone's TemplateInfo in one world (its own thread). false + d.state "error" when it cannot be added.
@@ -657,7 +662,9 @@ void register_sequence(Def& d, uintptr_t world) {
         d.state = "error", d.problem = "the clone has no sub-sequences";
         return;
     }
+    const bool fresh_seq = !S.get(sub_id_of(d.guid, 0));
     sequence_clone_entries(S, d.guid, d.name, sd, sn, S.type->size);
+    if (fresh_seq && S.get(sub_id_of(d.guid, 0))) ++g_clone_reg_gen;
     apply_fields(d, *S.get(sub_id_of(d.guid, 0)));
     changed();
     d.state = "registered";
@@ -1327,6 +1334,7 @@ void register_template(Def& d, uintptr_t world) {
         e.id = id, e.name = d.name, e.addr = d.data, e.clone = true;
         std::memcpy(e.guid, d.guid, 16);
         T.add(std::move(e));
+        ++g_clone_reg_gen;
     }
     apply_fields(d, *T.get(id));
     changed();
@@ -1423,6 +1431,7 @@ void register_perk(Def& d, uintptr_t world) {
         e.id = id, e.name = d.name, e.addr = d.data, e.clone = true;
         std::memcpy(e.guid, d.guid, 16);
         P.add(std::move(e));
+        ++g_clone_reg_gen;
     }
     apply_fields(d, *P.get(id));
     changed();
@@ -1948,6 +1957,7 @@ void register_buff(Def& d, uintptr_t world) {
         e.id = id, e.name = d.name, e.addr = dst, e.clone = true;
         std::memcpy(e.guid, d.guid, 16);
         B.add(std::move(e));
+        ++g_clone_reg_gen;
     }
     apply_fields(d, *B.get(id));
     changed();
@@ -1985,7 +1995,31 @@ void batch_finish(uintptr_t world, bool buffs = true) {
     batch_finish_turn(world, buffs);
     publish_budget();
 }
+bool retry_fields(uintptr_t world) {
+    if (!world || !res_ready()) return false;
+    bool any = false;
+    for (int pass = 0; pass < 4; ++pass) {
+        const uint64_t gen = g_clone_reg_gen;
+        bool pass_retried = false;
+        for (Def& d : g_defs) {
+            if (d.orphan || d.placeholder || d.state == "error" || !d.applied_addr || !d.applied_fields.is_null() ||
+                d.applied_reg_gen == gen)
+                continue;
+            const GEntry* e = d.section == KILN_GD_SEQUENCES
+                                  ? greg(d.section).get(sub_id_of(d.guid, 0))
+                                  : greg(d.section).get(fnv1a(d.guid, 16));
+            if (!e) continue;
+            apply_fields(d, *e);
+            pass_retried = true;
+            any = true;
+            if (g_batch) g_batch_changes = true;
+        }
+        if (!pass_retried) break;
+    }
+    return any;
+}
 void batch_finish_turn(uintptr_t world, bool buffs) {
+    retry_fields(world);
     if (g_batch_changes) {
         g_batch_changes = false;
         after_changes();
@@ -2615,14 +2649,18 @@ KilnResult define_parsed(KilnOwner owner, uint32_t section, const gjson& j, Def 
         g_def_at.insert_or_assign(guid_key(g_defs.back().guid), g_defs.size() - 1);
         it = g_defs.end() - 1;
     }
+    it->parse_notes = notes;
+    it->warnings = notes;
     const uintptr_t w = active_world();
-    if (w && g_api->on_world_thread(active_kind()) && res_ready()) register_def(*it, w);
+    if (w && g_api->on_world_thread(active_kind()) && res_ready()) {
+        register_def(*it, w);
+        if (!g_batch && retry_fields(w)) after_changes();
+    }
     const bool err = it->state == "error";
     r["ok"] = !err;
     r["state"] = err ? "error" : it->state == "waiting" ? "waiting" : state;
     r["id"] = fnv1a(it->guid, 16);
     if (err || it->state == "waiting") r["error"] = it->problem;
-    for (const std::string& n : notes) it->warnings.push_back(n);
     if (!it->warnings.empty()) r["warnings"] = it->warnings;
     r["entry"] = listing(*it);  // what definitions() lists for it: the caller needs not list them all
     *report = r.dump(-1, ' ', false, gjson::error_handler_t::replace);
@@ -3288,6 +3326,7 @@ void gd_pack_add(KilnOwner owner, uint32_t section, const gjson& list, const std
             g_batch = false;
         }
     } batch;
+    std::vector<std::array<uint8_t, 16>> added_guids;
     for (const gjson& d : list) {
         std::string rep;
         if (clones_define(owner, section, d.dump(), true, source, &rep) != KILN_OK) {
@@ -3297,10 +3336,24 @@ void gd_pack_add(KilnOwner owner, uint32_t section, const gjson& list, const std
         } else {
             ++out->applied;
             const gjson r = gjson::parse(rep, nullptr, false);
-            if (r.is_object() && r.contains("warnings"))
+            const std::string gtxt = d.contains("guid") && d["guid"].is_string() ? d["guid"].get<std::string>()
+                                   : r.is_object() && r.contains("entry") && r["entry"].is_object()
+                                       ? r["entry"].value("guid", "")
+                                       : std::string();
+            uint8_t g[16]{};
+            if (!gtxt.empty() && guid_parse(gtxt, g)) {
+                std::array<uint8_t, 16> k{};
+                std::memcpy(k.data(), g, 16);
+                added_guids.push_back(k);
+            } else if (r.is_object() && r.contains("warnings")) {
                 for (const gjson& w : r["warnings"]) out->warnings.push_back(w.is_string() ? w.get<std::string>() : w.dump());
+            }
         }
     }
+    if (const uintptr_t w = active_world(); w && g_api->on_world_thread(active_kind()) && res_ready()) retry_fields(w);
+    for (const auto& k : added_guids)
+        if (const auto it = find_def(k.data()); it != g_defs.end())
+            for (const std::string& w : it->warnings) out->warnings.push_back(w);
 }
 
 }  // namespace kc::gd

@@ -1506,6 +1506,60 @@ void test_empty_grow_arrays() {
     }
 }
 
+void test_forward_template_refs() {
+    // kiln#198: a cloned seedling stage defined before its cloned harvest stage in the same templates.add batch (or in two
+    // subsequent live definitions) resolves its TemplateReference (Destructible.debrisRef) once the target stage registers.
+    const char* g_seed = "50000000-0000-4000-8000-000000000001";
+    const char* g_harv = "50000000-0000-4000-8000-000000000002";
+    const kc::gjson pack = kc::gjson::array({
+        {{"guid", g_seed}, {"name", "Forward_Seedling"}, {"base", "Base_WithDestr"},
+         {"copyComponents", {{"Destructible", "Donor_Door"}}},
+         {"fields", {{"Destructible.debrisRef", "Forward_Harvest"}}}},
+        {{"guid", g_harv}, {"name", "Forward_Harvest"}, {"base", "Base_Bare"}},
+    });
+    kc::ApplyResult res;
+    kc::gd::gd_pack_add(10, KILN_GD_TEMPLATES, pack, "nightcrops/content/plants.json", &res);
+    check(res.applied == 2 && res.errors.empty() && res.warnings.empty(),
+          "gd_pack_add defining Forward_Seedling before Forward_Harvest succeeds with 0 warnings");
+    const GEntry* e_seed = greg(KILN_GD_TEMPLATES).lookup("Forward_Seedling");
+    check(e_seed != nullptr, "Forward_Seedling is registered");
+    if (e_seed) {
+        uint8_t got[16]{}, want[16]{};
+        kc::guid_parse(g_harv, want);
+        check(read_field(*e_seed, "Destructible.debrisRef", &got) && std::memcmp(got, want, 16) == 0,
+              "Forward_Seedling.Destructible.debrisRef resolves to Forward_Harvest's GUID");
+    }
+
+    // Sequential live definitions: first clone warns while target is absent; once target registers, earlier clone heals and clears warnings.
+    const char* g_seq_a = "50000000-0000-4000-8000-000000000003";
+    const char* g_seq_b = "50000000-0000-4000-8000-000000000004";
+    KilnResult rc = KILN_ERR_INVALID_ARGUMENT;
+    const auto ra = define_tmpl({
+        {"guid", g_seq_a}, {"name", "Seq_Seedling"}, {"base", "Base_WithDestr"},
+        {"copyComponents", {{"Destructible", "Donor_Door"}}},
+        {"fields", {{"Destructible.debrisRef", "Seq_Harvest"}}},
+    }, &rc);
+    check(rc == KILN_OK && ra.contains("warnings") && !ra["warnings"].empty(),
+          "first live define warns once while forward target is absent");
+    define_tmpl({
+        {"guid", g_seq_b}, {"name", "Seq_Harvest"}, {"base", "Base_Bare"},
+    }, &rc);
+    check(rc == KILN_OK, "second live define registers Seq_Harvest");
+    if (const GEntry* ea = greg(KILN_GD_TEMPLATES).lookup("Seq_Seedling")) {
+        uint8_t got[16]{}, want[16]{};
+        kc::guid_parse(g_seq_b, want);
+        check(read_field(*ea, "Destructible.debrisRef", &got) && std::memcmp(got, want, 16) == 0,
+              "Seq_Seedling.Destructible.debrisRef resolves once Seq_Harvest registers");
+    }
+    const auto defs = kc::gjson::parse(clones_json(), nullptr, false);
+    bool cleared = false;
+    if (defs.is_array()) {
+        for (const auto& entry : defs)
+            if (entry.value("name", "") == "Seq_Seedling") cleared = !entry.contains("warnings") || entry["warnings"].empty();
+    }
+    check(cleared, "Seq_Seedling warnings cleared after forward reference resolved");
+}
+
 }  // namespace
 
 int main() {
@@ -1513,6 +1567,7 @@ int main() {
     test_copy_components();
     test_logic_entity_type_clone();
     test_empty_grow_arrays();
+    test_forward_template_refs();
     std::printf("clone-components-test: %d checks passed, %d failed\n", checks - failed, failed);
     return failed ? 1 : 0;
 }

@@ -755,6 +755,96 @@ void drop_tables() {
     g6(!in.result.definitions.count({"drops", "nightcrops:lily_copy"}) && refused_with(in.result, "copy of a game table") &&
            in.result.definitions.count(lily),
        "a refused table is refused alone, named; the valid one stays");
+
+    // kiln#198: an added drop table whose GameStart edits clear/replace its initial like stacks (Entries.Clear() + AppendNew(),
+    // or list clear) lowers with clearStacks=true so drop_table_put serves an empty DefaultInventoryGroupResource (preserving
+    // isSelector) without carrying phantom vanilla stacks into plant immediate_loot_action harvests.
+    RegistryLive in_clr = g6_live();
+    auto sc_clr = std::make_shared<registry::Schema>(*in_clr.schema);
+    sc_clr->registries["drops"] = registry_schema().registries.at("drops");
+    in_clr.schema = sc_clr;
+    auto stru = [](std::vector<std::pair<std::string, registry::Value>> kv) {
+        registry::Value x;
+        x.kind = registry::Value::Struct;
+        std::sort(kv.begin(), kv.end(), [](auto& a, auto& b) { return a.first < b.first; });
+        for (auto& [k, v] : kv) x.keys.push_back(k), x.list.push_back(v);
+        return x;
+    };
+    registry::BaseModel::Entry base_gentian;
+    base_gentian.id = "game:t5_plant_growth_yellow_gentian_seedling_0";
+    base_gentian.fields["entries"] = registry::Value::of_list({
+        stru({{"chance", registry::Value::number(1.0)}, {"count.max", registry::Value::integer(1)},
+              {"count.min", registry::Value::integer(1)}, {"item", registry::Value::text("game:wood")},
+              {"weight", registry::Value::number(100.0)}}),
+    });
+    in_clr.base.registries["drops"].push_back(base_gentian);
+    in_clr.ids["drops|game:t5_plant_growth_yellow_gentian_seedling_0"] = GENTIAN_SEEDLING;
+    in_clr.nums["drops|game:t5_plant_growth_yellow_gentian_seedling_0"] = 0x1234u;
+    in_clr.mods = {
+        g6_mod(in_clr, "nightcrops", json::array({
+            json{{"registry", "drops"}, {"entry", "add"}, {"id", "nightcrops:lily_cleared"},
+                 {"like", "game:t5_plant_growth_yellow_gentian_seedling_0"},
+                 {"fields", {{"entries", json::array({json{{"item", "game:bench_item"}, {"count", {{"min", 2}, {"max", 3}}}, {"chance", 1.0}}})}}}},
+            json{{"registry", "drops"}, {"entry", "add"}, {"id", "nightcrops:lily_empty"},
+                 {"like", "game:t5_plant_growth_yellow_gentian_seedling_0"}},
+            json{{"registry", "drops"}, {"entry", "add"}, {"id", "nightcrops:lily_kept"},
+                 {"like", "game:t5_plant_growth_yellow_gentian_seedling_0"}},
+        })),
+        g6_mod(in_clr, "nightcrops", json::array({
+            json{{"registry", "drops"}, {"select", {{"id", "nightcrops:lily_empty"}}}, {"field", "entries"}, {"list", "clear"}},
+            json{{"registry", "drops"}, {"select", {{"id", "nightcrops:lily_kept"}}}, {"field", "entries[0].chance"}, {"op", 0.5}},
+        }), "alter"),
+    };
+    compose_into(in_clr);
+    for (const auto& [ref, d] : in_clr.result.definitions) {
+        const std::string guid = fake_guid(ref.registry, ref.id);
+        uint8_t g[16];
+        guid_parse(guid, g);
+        in_clr.ids[ref.registry + "|" + ref.id] = guid, in_clr.nums[ref.registry + "|" + ref.id] = fnv1a(g, 16);
+    }
+    auto lower_clr = [&](const char* id) {
+        why.clear();
+        const auto d = in_clr.result.definitions.find({"drops", id});
+        return d == in_clr.result.definitions.end() ? json() : registry_entry_definition({"drops", id}, d->second, in_clr, &why);
+    };
+    const json clr_def = lower_clr("nightcrops:lily_cleared");
+    const json emp_def = lower_clr("nightcrops:lily_empty");
+    const json kept_def = lower_clr("nightcrops:lily_kept");
+    g6(clr_def.value("clearStacks", false), "added table replacing copied entries sets clearStacks: " + clr_def.dump());
+    g6(emp_def.value("clearStacks", false), "added table cleared at GameStart sets clearStacks: " + emp_def.dump());
+    g6(!kept_def.value("clearStacks", false), "added table keeping copied stack leaves clearStacks off: " + kept_def.dump());
+    auto* saved_ts = g_registry_type_size;
+    auto* saved_fo = g_registry_field_offset;
+    g_registry_type_size = [](const char* q) -> uint32_t {
+        if (std::string(q) == "keen::ecs::DefaultInventoryResource") return 36u;
+        return std::string(q) == "keen::KnowledgeQueryData" ? 12u : 0u;
+    };
+    g_registry_field_offset = [](const char* q, const char* f) -> int64_t {
+        const std::string t(q), m(f);
+        if (t == "keen::ecs::DefaultInventoryResource" && m == "rootGroup") return 0;
+        if (t == "keen::ecs::DefaultInventoryGroupResource" && m == "isSelector") return 0;
+        return -1;
+    };
+    fake_assets::puts.clear();
+    fake_assets::game[GENTIAN_SEEDLING] = bytes;
+    fake_assets::game[GENTIAN_SEEDLING][0] = 0x01;  // isSelector byte preserved when clearing stacks
+    g6(drop_table_put(&A, 0x61, clr_def, &why), "put cleared table: " + why);
+    g6(drop_table_put(&A, 0x62, emp_def, &why), "put empty cleared table: " + why);
+    g6(drop_table_put(&A, 0x63, kept_def, &why), "put kept table: " + why);
+    g_registry_type_size = saved_ts;
+    g_registry_field_offset = saved_fo;
+    if (fake_assets::puts.size() == 3) {
+        const auto& b0 = fake_assets::puts[0].bytes;
+        const auto& b1 = fake_assets::puts[1].bytes;
+        const auto& b2 = fake_assets::puts[2].bytes;
+        bool z0 = b0.size() == 36 && std::all_of(b0.begin() + 4, b0.end(), [](uint8_t x) { return x == 0; });
+        bool z1 = b1.size() == 36 && std::all_of(b1.begin() + 4, b1.end(), [](uint8_t x) { return x == 0; });
+        g6(z0 && b0[0] == 0x01, "cleared added table puts 36-byte stack-free DefaultInventoryResource preserving isSelector");
+        g6(z1 && b1[0] == 0x01, "empty cleared added table puts 36-byte stack-free DefaultInventoryResource preserving isSelector");
+        g6(b2 == fake_assets::game[GENTIAN_SEEDLING], "kept added table still puts copied like table bytes verbatim");
+    } else {
+        g6(false, "expected 3 puts for clear/empty/kept tables, got " + std::to_string(fake_assets::puts.size()));
+    }
 }
 
 int main() {
