@@ -57,6 +57,7 @@
 #include "text_keep.h"
 #include "theme.h"
 #include "ui.h"
+#include "../../core/src/owners_internal.h"
 #include "raw_input_source.h"
 #include "wndproc_chain.h"
 
@@ -247,6 +248,77 @@ std::string class_utf8(HWND w) {
     char narrow[512]{};
     if (GetClassNameW(w, name, 256) > 0) WideCharToMultiByte(CP_UTF8, 0, name, -1, narrow, sizeof narrow - 1, nullptr, nullptr);
     return narrow;
+}
+
+std::atomic<uint8_t> g_ui_state{0};
+std::atomic<bool> g_pregame_done{false};
+std::mutex g_pregame_mu;
+pregame_diag::FocusTracker g_pregame_focus;
+
+procwin::Foreground classify_window(HWND game, HWND w, std::string* out_cls) {
+    if (!w) return procwin::Foreground::None;
+    if (w == game) return procwin::Foreground::Game;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId()) {
+        if (out_cls) *out_cls = class_utf8(w);
+        return procwin::Foreground::Process;
+    }
+    return procwin::Foreground::Other;
+}
+
+void note_pregame_wm_activate_inactive(HWND game, HWND other) {
+    if (g_ui_state.load(std::memory_order_relaxed) != KILN_UI_STATE_PREGAME ||
+        g_pregame_done.load(std::memory_order_relaxed))
+        return;
+    HWND target = GetForegroundWindow();
+    if (!target || target == game) {
+        if (other && other != game) target = other;
+    }
+    std::string cls;
+    const procwin::Foreground where = classify_window(game, target, &cls);
+    std::string line;
+    {
+        std::lock_guard lk(g_pregame_mu);
+        line = g_pregame_focus.on_wm_activate_inactive(true, where, cls);
+        if (g_pregame_focus.done()) g_pregame_done.store(true, std::memory_order_relaxed);
+    }
+    if (!line.empty()) logf(KILN_LOG_INFO, "ui: %s", line.c_str());
+}
+
+void note_pregame_foreground(HWND game) {
+    if (!game || g_ui_state.load(std::memory_order_relaxed) != KILN_UI_STATE_PREGAME ||
+        g_pregame_done.load(std::memory_order_relaxed))
+        return;
+    std::string cls;
+    const procwin::Foreground where = classify_window(game, GetForegroundWindow(), &cls);
+    std::string line;
+    {
+        std::lock_guard lk(g_pregame_mu);
+        line = g_pregame_focus.on_foreground(true, where, cls);
+        if (g_pregame_focus.done()) g_pregame_done.store(true, std::memory_order_relaxed);
+    }
+    if (!line.empty()) logf(KILN_LOG_INFO, "ui: %s", line.c_str());
+}
+
+std::atomic<bool> g_pad_hide_said{false};
+std::mutex g_pad_keeper_mu;
+pregame_diag::PadKeeper g_pad_keepers[4]{};
+
+bool resolve_pad_owner_id(KilnOwner owner, char* buf, size_t cap) {
+    if (!owner || !g_api || !buf || cap == 0) return false;
+    static std::atomic<const KilnOwnersInternalApi*> cached{nullptr};
+    static std::atomic<bool> tried{false};
+    const KilnOwnersInternalApi* api = cached.load(std::memory_order_acquire);
+    if (!api && !tried.exchange(true, std::memory_order_acq_rel)) {
+        api = static_cast<const KilnOwnersInternalApi*>(
+            g_api->service(KilnStr{KILN_OWNERS_INTERNAL_SERVICE, sizeof(KILN_OWNERS_INTERNAL_SERVICE) - 1},
+                           KILN_OWNERS_INTERNAL_VERSION));
+        if (api) cached.store(api, std::memory_order_release);
+    }
+    if (!api || api->header.size < offsetof(KilnOwnersInternalApi, owner_id) + sizeof(void*) || !api->owner_id) return false;
+    const KilnResult rc = api->owner_id(owner, buf, cap, nullptr);
+    return rc == KILN_OK || rc == KILN_ERR_BUFFER_TOO_SMALL;
 }
 
 // The first wheel turn the game window hands on to the game in play: the foreground window and the process's top-level
@@ -1188,6 +1260,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (cap) hide_arrow();
             if (fed) feed_focus_gained();
             if (cap) say_capture_event(h, "WM_SETFOCUS: the game window has the keyboard focus again");
+            note_pregame_foreground(h);
             keys_back();
             enqueue(h, m, w, l);
             break;
@@ -1200,9 +1273,14 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 std::snprintf(what, sizeof what, "WM_KILLFOCUS: the keyboard focus went to window %p", reinterpret_cast<void*>(w));
                 say_capture_event(h, what);
             }
+            note_pregame_foreground(h);
             if (const ChatInputSink* chat = g_chat_sink.load(std::memory_order_acquire)) chat->blur();
             forget_keys();
             enqueue(h, m, w, l);
+            break;
+        case WM_ACTIVATE:
+            if (LOWORD(w) == WA_INACTIVE) note_pregame_wm_activate_inactive(h, reinterpret_cast<HWND>(l));
+            else note_pregame_foreground(h);
             break;
         case WM_DPICHANGED:
             vk_display_message(h, m, w);  // Kiln's looks follow at the next overlay frame (ImGui's backend ignores it)
@@ -1452,7 +1530,16 @@ uint32_t pad_presses(DWORD user, const PadState& pad, bool captured, bool* b_kep
         g_pad_buttons.reset(user);
         return 0;
     }
-    auto deliver = [&](uint32_t vk, bool down, uint32_t mods) { return pad_key(user, vk, down, mods, captured); };
+    auto deliver = [&](uint32_t vk, bool down, uint32_t mods) {
+        const bool track = down && user < 4 && !g_pad_hide_said.load(std::memory_order_relaxed);
+        if (track) pad_keep_clear();
+        const bool kept_btn = pad_key(user, vk, down, mods, captured);
+        if (kept_btn && track) {
+            std::lock_guard<std::mutex> lk(g_pad_keeper_mu);
+            g_pad_keepers[user] = pad_keep_get();
+        }
+        return kept_btn;
+    };
     const uint32_t kept = connected ? g_pad_buttons.step(user, kui::pad::held(pad.buttons, pad.lt, pad.rt), deliver)
                                     : g_pad_buttons.disconnect(user, deliver);
     *b_kept = (kept & 0x2000u) != 0;
@@ -1496,6 +1583,18 @@ DWORD xinput_poll(SafetyHookInline& hook, DWORD user, XState* st) {
             tail = g_pad_tail[user].step(false, held);
             g_pad_head[user].step(true, held);  // (all of it, should Kiln take the input at the next poll)
             g_pad_views[user].poll(polled, st->packet, kept | tail, now_ms());
+        }
+        if (kept != 0 && !g_pad_hide_said.load(std::memory_order_relaxed) &&
+            !g_pad_hide_said.exchange(true, std::memory_order_acq_rel)) {
+            pregame_diag::PadKeeper keeper{};
+            {
+                std::lock_guard<std::mutex> lk(g_pad_keeper_mu);
+                keeper = g_pad_keepers[user];
+            }
+            char owner_buf[128]{};
+            const char* resolved = resolve_pad_owner_id(keeper.owner, owner_buf, sizeof owner_buf) ? owner_buf : nullptr;
+            const auto line = pregame_diag::format_pad_hide(user, kept, keeper, resolved);
+            logf(KILN_LOG_INFO, "ui: %s", line.c_str());
         }
         kui::pad::hide(kept | tail, &st->pad.buttons, &st->pad.lt, &st->pad.rt);  // a kept press never reaches the game
         return r;
@@ -1991,7 +2090,10 @@ void feed_raw_presses(ImGuiIO& io, const std::vector<pointer::RawButtons::Press>
 
 }  // namespace
 
+void input_set_ui_state(uint8_t state) { g_ui_state.store(state, std::memory_order_relaxed); }
+
 void input_replay() {
+    note_pregame_foreground(g_attached);
     std::deque<Msg> q;
     {
         std::lock_guard<std::mutex> lk(g_qmu);
