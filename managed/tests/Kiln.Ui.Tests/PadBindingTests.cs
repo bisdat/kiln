@@ -324,4 +324,25 @@ public sealed unsafe class PadBindingTests : IDisposable
         Assert.Equal(1, calls);
         Assert.Equal(1, chord.TakePresses());
     }
+
+    [Fact]
+    public void Pad_press_held_into_captured_screen_releases_cleanly_without_sticking()
+    {
+        var pressed = 0;
+        var released = 0;
+        var a = Register("t.pad.capture_rel", "Pad:A", () => pressed++);
+        a.OnRelease = () => released++;
+        a.OnGameScreens = true; // even with OnGameScreens, captured screen takes presses, never drops release
+
+        _screen = default;
+        Assert.True(Send(A, captured: false));
+        Assert.True(a.IsDown);
+        Assert.Equal(1, pressed);
+
+        // Kiln screen takes capture before release: pressing another button doesn't fire, releasing A clears IsDown.
+        Assert.False(Send(A, down: true, captured: true));
+        Assert.False(Send(A, down: false, captured: true));
+        Assert.False(a.IsDown);
+        Assert.Equal(1, released);
+    }
 }
