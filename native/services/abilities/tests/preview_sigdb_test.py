@@ -30,25 +30,26 @@ FILE = ROOT / "sigdb" / "symbols" / "server.d" / "combat-preview.json"
 DAMAGE = ROOT / "sigdb" / "symbols" / "server.d" / "combat-damage.json"
 HIT, CAST = "combat.preview_hit", "combat.preview_cast"
 SITES = ("preview/CritChance", "preview/MagicHelper", "preview/AttrApply", "preview/AttrRevert", "preview/AttrRecalc",
-         "preview/AttrInterp", "preview/DamageWriter", "preview/CastSpellMods", "preview/CastScale", "preview/ItemTime")
-# sha256 -> (label, rva of each name in SITES); evidence: out/spell-preview-166/RE.md (the 26430253 and 27054986 reading)
+         "preview/AttrInterp", "preview/DamageWriter", "preview/DamageWriterWhole", "preview/DamageScaleTail",
+         "preview/CastSpellMods", "preview/CastScale", "preview/ItemTime", "preview/CastReentry")
+# sha256 -> (label, rva of each name in SITES); evidence: out/spell-preview-166/RE.md and kiln#209 static RE
 PINNED = {
     "f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2":
-        ("server 26430253", (0x186766, 0x17FAD0, 0x17CA7B, 0x18AB86, 0x115BB0, 0x52B10, 0x1922A8, 0x20F1EE, 0x20F3C1, 0x20E01B)),
+        ("server 26430253", (0x186766, 0x17FAD0, 0x17CA7B, 0x18AB86, 0x115BB0, 0x52B10, 0x1922A8, 0x1924CD, 0x9360F0, 0x20F1EE, 0x20F3C1, 0x20E01B, 0x210DB4)),
     "d6037fd60049a7f4a596f8d5015441e27ffa8d607893ed57231d8cb1c08a3605":
-        ("server 27054986", (0x189796, 0x182AD0, 0x17FA4B, 0x18E3C6, 0x117A70, 0x53970, 0x1954B8, 0x212D5E, 0x212F31, 0x211B8B)),
-    # the server hotfix 27094742 keeps 27054986's code at the same addresses
+        ("server 27054986", (0x189796, 0x182AD0, 0x17FA4B, 0x18E3C6, 0x117A70, 0x53970, 0x1954B8, 0x1956DD, 0x9473F0, 0x212D5E, 0x212F31, 0x211B8B, 0x214924)),
+    # the server hotfix 27094742 keeps 27054986's code at the same addresses (DamageSetup scale shifted +0x590)
     "3eda8e4e573afc5cea38620d1cc00edfc9944ccab1dc2a9fe8360dfe7c3ed956":
-        ("server 27094742", (0x189796, 0x182AD0, 0x17FA4B, 0x18E3C6, 0x117A70, 0x53970, 0x1954B8, 0x212D5E, 0x212F31, 0x211B8B)),
+        ("server 27094742", (0x189796, 0x182AD0, 0x17FA4B, 0x18E3C6, 0x117A70, 0x53970, 0x1954B8, 0x1956DD, 0x947980, 0x212D5E, 0x212F31, 0x211B8B, 0x214924)),
     "5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77":
-        ("client 26430625", (0x3E55A6, 0x3DE910, 0x3DB8BB, 0x3E98E6, 0x356550, 0x235CD0, 0x3F1008, 0x47696E, 0x476B41, 0x47579B)),
-    # the client builds 27054636 and 27063612 share this code (and its addresses)
+        ("client 26430625", (0x3E55A6, 0x3DE910, 0x3DB8BB, 0x3E98E6, 0x356550, 0x235CD0, 0x3F1008, 0x3F122D, 0xE8EFB0, 0x47696E, 0x476B41, 0x47579B, 0x478534)),
+    # the client builds 27054636 and 27063612 share this code (DamageSetup scale shifted +0xae0)
     "9dc2f50dbc4e1734e75bdfc1f76cba141e5013529fa2b6b3f1af04398470253c":
-        ("client 27054636", (0x3EA536, 0x3E3870, 0x3E07EB, 0x3EF086, 0x35A2A0, 0x238170, 0x3F6178, 0x47C53E, 0x47C711, 0x47B36B)),
+        ("client 27054636", (0x3EA536, 0x3E3870, 0x3E07EB, 0x3EF086, 0x35A2A0, 0x238170, 0x3F6178, 0x3F639D, 0xEAE990, 0x47C53E, 0x47C711, 0x47B36B, 0x47E104)),
     "20f1d447dffba3f027295ce8923296305b3ca7cd3db7e582c6030b958c306e9d":
-        ("client 27063612", (0x3EA536, 0x3E3870, 0x3E07EB, 0x3EF086, 0x35A2A0, 0x238170, 0x3F6178, 0x47C53E, 0x47C711, 0x47B36B)),
+        ("client 27063612", (0x3EA536, 0x3E3870, 0x3E07EB, 0x3EF086, 0x35A2A0, 0x238170, 0x3F6178, 0x3F639D, 0xEAF470, 0x47C53E, 0x47C711, 0x47B36B, 0x47E104)),
     "12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33":
-        ("client 27093864", (0x3EA666, 0x3E39A0, 0x3E091B, 0x3EF1B6, 0x35A3D0, 0x2382A0, 0x3F62A8, 0x47C66E, 0x47C841, 0x47B49B)),
+        ("client 27093864", (0x3EA666, 0x3E39A0, 0x3E091B, 0x3EF1B6, 0x35A3D0, 0x2382A0, 0x3F62A8, 0x3F64CD, 0xEAFB00, 0x47C66E, 0x47C841, 0x47B49B, 0x47E234)),
 }
 
 
@@ -107,9 +108,25 @@ def cases(path, label, want):
 
         def test_cast_scale_changed(self):
             # mulss xmm0, xmm7 (the charge time by Spell_ChargeDurationMod) -> addss: the cast builder is not this code
-            at = self.image.img.find(bytes.fromhex("f30f59c7"), want[8], want[8] + 0x73)
+            at = self.image.img.find(bytes.fromhex("f30f59c7"), want[10], want[10] + 0x73)
             self.assertGreater(at, 0)
             f = self.features_after(at, bytes.fromhex("f30f59c7"), bytes.fromhex("f30f58c7"))
+            self.assertFalse(f.get(CAST), f"{label}: {CAST} still on")
+            self.assertTrue(f.get(HIT), f"{label}: {HIT} went off")
+
+        def test_damage_scale_tail_changed(self):
+            # mov eax, [r8+0x30] (explosion copy verbatim) -> mov eax, [r8+0x2c]: whole-number handling changed
+            at = self.image.img.find(bytes.fromhex("418b4030"), want[8], want[8] + 0x28)
+            self.assertGreater(at, 0)
+            f = self.features_after(at, bytes.fromhex("418b4030"), bytes.fromhex("418b402c"))
+            self.assertFalse(f.get(HIT), f"{label}: {HIT} still on")
+            self.assertTrue(f.get(CAST), f"{label}: {CAST} went off")
+
+        def test_cast_reentry_changed(self):
+            # mov al, 2 (re-enter AimAndCharge directly) -> mov al, 4 (enter FireEaseOut): cast interval lower bound no longer holds
+            at = self.image.img.find(bytes.fromhex("b002"), want[12], want[12] + 0x40)
+            self.assertGreater(at, 0)
+            f = self.features_after(at, bytes.fromhex("b002"), bytes.fromhex("b004"))
             self.assertFalse(f.get(CAST), f"{label}: {CAST} still on")
             self.assertTrue(f.get(HIT), f"{label}: {HIT} went off")
 

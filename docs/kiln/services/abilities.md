@@ -629,8 +629,9 @@ else if (p.Ok)
 | Member | Side, thread | What |
 |---|---|---|
 | `CombatPreview.Context(actor)` → `CombatPreviewContext?` | `[ServerOnly][TickThreadOnly]` | `Revision` (64-bit) of: each worn item (its entity, stamp, level, unlocked enhancements, gem), the held item, the unlocked talents (node and level: talents re-spent with the same points are another revision), the effects on the caster (buff and level). Null for an entity that is not a player character |
-| `CombatPreview.PreviewSpell(actor, staff, spell, spellRank, target, expectedContextRevision)` → `SpellCombatPreview` | `[ServerOnly][TickThreadOnly]` | the preview; a refusal is a result: `StaleContext` (with the current revision), `StaleStaff` (the ref names no item or another one now), `NotOwned` (not in the caster's inventories or storages), `NotAStaff`, `NotASpell`, `NotAPlayer` |
-| `SpellCombatPreview` (`IKilnResult`) | value | `HitDamage` (per kind), `BaseHitDamage`, `CritProbability`, `CritFactor`, `CritDamage`, `ExpectedDamagePerCycle`, `CastInterval` (each a `PreviewValue`: `Value`, `Unit`, `Gap`, `Why`), the staff's and spell's levels and powers, their names (`DisplayName`, `DisplayNameSource`), `Effects` (every input: `Included` or named as left out, with `DisplayName`); since 0.2.0-dev.32.25 (KILNX034) `Hit`, `HitMax`, `CritDamageMax`, `HitsPerCast`, `ChargeTime`, `FireTime`, `DamagePerSecond`, `Applied` (below) |
+| `CombatPreview.PreviewSpell(actor, staff, spell, spellRank, target, expectedContextRevision)` → `SpellCombatPreview` | `[ServerOnly][TickThreadOnly]` | the preview; a refusal is a result: `StaleContext` (with the current revision), `StaleStaff` (the ref names no item or another one now), `NotOwned` (not in the caster's inventories or storages), `NotAStaff`, `NotASpell`, `NotAPlayer`. Auto-resolves unlocked perks for an owned spell in the spell slot, backpack, or a mod storage (`Items.RegisterPlayerStorage`) when all owned copies agree |
+| `CombatPreview.PreviewSpellInstance(actor, staff, spell, target, expectedContextRevision)` → `SpellCombatPreview` | `[ServerOnly][TickThreadOnly][KILNX034]` | same read-only preview taking an owned spell's `ItemInstanceRef` (equipped, in backpack, or in a mod storage), using its exact `Level` and `PerksUnlocked`; refuses a stale spell ref with `SpellPreviewStatus.StaleSpell` (or `NotOwned` / `NotASpell`) |
+| `SpellCombatPreview` (`IKilnResult`) | value | `HitDamage` (per kind), `BaseHitDamage`, `CritProbability`, `CritFactor`, `CritDamage`, `ExpectedDamagePerCycle`, `CastInterval` (each a `PreviewValue`: `Value`, `Unit`, `Gap`, `Why`; since KILNX034 follow-up `Min`, `Max`, `HasBounds` for proven bounds on gaps), the staff's and spell's levels and powers, their names (`DisplayName`, `DisplayNameSource`), `Effects` (every input: `Included` or named as left out, with `DisplayName`); since 0.2.0-dev.32.25 (KILNX034) `Hit`, `HitMax`, `CritDamageMax`, `HitsPerCast`, `ChargeTime`, `FireTime`, `DamagePerSecond`, `Applied` (below) |
 
 What the preview maps:
 - **The hit's damage per kind**, as the game writes a cast's `Damage` config (docs/re/abilities.md section 2): the staff's
@@ -663,25 +664,37 @@ foreach (var e in p.Applied)                                     // a burn, a sl
 | `Hit`, `HitMax` | one hit on the neutral target in damage points, without a critical hit. A hit with a random factor (a bolt's spread) gives its exact range: `Hit` at the lowest factor, `HitMax` at the highest; otherwise they are equal |
 | `CritDamage`, `CritDamageMax` | the same hit when it is critical (`CritDamage` existed; it now has a number) |
 | `CritProbability`, `CritFactor` | the chance of a critical hit (0 to 1) and its factor (both existed; they now have numbers) |
-| `HitsPerCast` | direct hits one cast lands on one target: 1 for a projectile, or the explosion it ends in (an explosion whose damage call runs for every collision of a step, like Fireball's or Lightburst's, still lands one hit: see "How many hits a cast lands" below) |
-| `ExpectedDamagePerCycle` | `HitsPerCast x ((1 - p) x Hit + p x CritDamage)` (existed; it now has a number when all its parts are known and nothing reacts to the hit) |
+| `HitsPerCast` | direct hits one cast lands on one target: 1 for a projectile, or the explosion it ends in (an explosion whose damage call runs for every collision of a step, like Fireball's or Lightburst's, still lands one hit: see "How many hits a cast lands" below). Bounded zones (Blizzard, Fire Pillar, Lightning Ball) and multi-spawn casts (Meteor) stay gaps with proven `Min` / `Max` bounds |
+| `ExpectedDamagePerCycle` | `HitsPerCast x ((1 - p) x Hit + p x CritDamage)` (existed; it now has a number when all its parts are known and nothing reacts to the hit; bounded zones, multi-spawns and random-spread bolts carry proven `Min` / `Max` bounds) |
 | `ChargeTime`, `FireTime` | how long the cast charges and fires, in s: the larger of the staff's and the spell's time, times the caster's `RangedCombat_Spell_ChargeDurationMod` / `_FireDurationMod`, in the game's float steps |
-| `DamagePerSecond` | a gap in this release (it needs the cast interval) |
+| `CastInterval`, `DamagePerSecond` | gaps (exact timing depends on simulation step rounding and input timing); for non-channelled spells, `CastInterval.Min` is the proven lower bound `ChargeTime + FireTime` (non-channelled spells skip `FireEaseOut` and re-enter `AimAndCharge` after `Fire`) and `DamagePerSecond.Max` is the proven upper bound `(ExpectedDamagePerCycle.Value ?? ExpectedDamagePerCycle.Max) / CastInterval.Min` |
+| `PreviewValue.Min`, `Max`, `HasBounds` | `[KILNX034]` optional exact proven bounds alongside a `NotMapped` gap (null when no bound is proven) |
 | `Applied` | `SpellAppliedEffect` per effect the hit puts on: `Kind` (`Periodic` damage, `Debuff`, `Buff` on the caster; since the next release from the effect's own program, see below), `Duration`, and for periodic damage `TickInterval` and `DamagePerTick` (gaps, with the reason read from the program); `Id`, `DisplayName`, `DisplayNameSource` |
 
 How the numbers are made:
 - **The hit** follows the game's steps in float32: the hit's damage scaled by the attribute the spell scales with
   (Intelligence: `attribute x scale + 1`, the scale per point read from the game's balancing table, 0.05 today), the staff's weapon category
   (`WeaponCategoryDamageMod_Staff`) and the hit's attack modifier; then the caster's `DamageMod` and, for a magic hit,
-  `MagicDamageMod` and the per-type magic mods; summed and rounded half away from zero, as the game rounds.
+  `MagicDamageMod` and the per-type magic mods; summed and rounded half away from zero, as the game rounds. Terrain mining
+  damage (`Wood`, `Stone`, `Metal`) has 0 susceptibility on creatures and does not enter creature hits; `Explosion` damage
+  (copied unscaled as int32 by `DamageWriter` / `0x9478d0`) has 1.0 susceptibility on the neutral creature and enters `Sum`
+  unscaled (not multiplied by stats, damage mods or crit factor).
 - **The critical hit**: the chance is `CritChance` plus `CritChance_Adder_Magic` for a magic hit, added in the game's order
   and clamped to 0 to 1; the factor is `CritDamageMod`. A hit that cannot be critical has `CritProbability` 0.
-- **The staff swap**: the caster's attributes are read as they are now. What the held weapon's own program, its unlocked
-  perks and its gem added is taken off by the amounts they stored, and what the previewed staff's would add is put on by
-  their start values; each change recalculates the attribute's group with the game's formulas. When changes to one group
-  give different bits in different orders, the numbers that read it are gaps. A preview of the held staff changes nothing.
-  The equipped spell's perks are running and stay; for a spell that is not equipped, which perks are unlocked is not known,
-  so a spell perk that changes an attribute the numbers read makes those numbers gaps that name it.
+- **The staff and spell swap**: the caster's attributes are read as they are now. What the running held weapon (slot 0),
+  any different running spell (slot 10), and—when swapping off a bow—any running arrow (slot 9) added is taken off by the
+  amounts they stored, and what the previewed staff and non-running spell would add is put on by their start values; each
+  change recalculates the attribute's group with the game's formulas. When changes to one group give different bits in
+  different orders, the numbers that read it are gaps.
+  - **Sheathed staff / bow held**: when a staff is sheathed (`equipmentImpacts[0]` and `[10]` cleanly empty) or a bow/melee
+    weapon is held (`equipmentImpacts[10]` cleanly empty), Kiln does not refuse the caster; neither the sheathed staff's nor
+    the inactive spell's perks are running in live attributes, so Kiln applies their unlocked perks on top of the caster's
+    live attributes cleanly.
+  - **Owned / unequipped spells and mod storages**: pass an owned spell's `ItemInstanceRef` (equipped, in backpack, or in a
+    mod storage registered with `Items.RegisterPlayerStorage`) to `CombatPreview.PreviewSpellInstance` to evaluate its exact
+    `Level` and `PerksUnlocked`. `CombatPreview.PreviewSpell` also looks up owned copies across the spell slot, backpack, and
+    mod player storages and evaluates their perks automatically when all owned copies agree on `PerksUnlocked` (conflicting
+    copies stay a gap naming `PreviewSpellInstance`).
 - **Effects** are classified by the game calls their programs make: one that only changes attributes is evaluated, one
   that reacts to hits with damage of its own (a leech, a proc) leaves the hit exact but makes `ExpectedDamagePerCycle` a
   gap that names it, and one that changes the attributes in a way Kiln does not evaluate (a skill level, a branch, a native
@@ -689,28 +702,36 @@ How the numbers are made:
   effect on the caster, or a running effect of the worn gear or of the equipped spell that checks the held weapon, when the
   preview changes it. The worn gear's running effects (armour and accessory perks) are classified like the talents.
 
-**The neutral target** is dry (not soaked), has no armour, no damage susceptibility, no creature kind or faction, and no
+**The neutral target** is dry (not soaked), has no armour, no elemental/physical damage susceptibility (`Wood`, `Stone` and
+`Metal` susceptibility is 0 on creatures; `Explosion` susceptibility is 1.0 and unscaled), no creature kind or faction, and no
 combat flags: none of the game's target-side steps (the soaked critical bonuses, `DamageModAgainst_*`, susceptibility,
 blocking) apply. It is touched by one collision of the damage entity per step: a target an explosion touches in two collisions
 of one step would roll its critical hit and attack modifier twice, and the game keeps the larger hit, so `ExpectedDamagePerCycle`
 is for one collision. A real target can take more or less.
 
-**How many hits a cast lands** (`HitsPerCast`; since the release after 0.2.0-dev.32.25, proven from the game's hit code on server
-27054986 and 27094742): the game applies the hits of one impact to one target by the largest one per step
-(`combat/HitConclusion`, 0x199010 on both builds, keeps the biggest health change of an impact on a target and drops the rest),
-and a hit of an impact that already hit the target is skipped when the call's `ignoreConsecutiveHits` is on (`combat/AlreadyHit`,
-0x9a6450 on 27054986, 0x9a69e0 on 27094742). So Kiln follows the damage call's control flow:
+**How many hits a cast lands** (`HitsPerCast`; proven from the game's hit code on server 27054986 and 27094742): the game
+applies the hits of one impact to one target by the largest one per step (`combat/HitConclusion`, 0x199010 on both builds,
+keeps the biggest health change of an impact on a target and drops the rest), inserts every applied hit unconditionally into
+the impact's hit set (`0x194190 -> 0x9aafd0` on 27094742), and skips a hit when either `ignoreConsecutiveHits` is on
+(`combat/AlreadyHit`, 0x9a69e0) or the collision stream passed through `filterConsecutiveHits` (`0x185b60 -> 0x9a69e0`).
+So Kiln follows the damage call's control flow:
+- **Zero-damage triggers** (`createDamageSetup` with all 13 channels constant 0 dominating `applyDamage`, such as
+  `Base_Player_ApplyStaminaDamage_IntScaling` spawned by Lightning Ball to trigger a stun on stamina break) are ignored when
+  a real health-damage site is present alongside them.
 - **A call that can run again only in the same step** (the explosion of Fireball, Meteor and Acid Cone: a wait, one pass over
-  the step's collisions, a wait, `DSELF`; Lightburst's four sites by the target's faction, which differ only in the target they
-  name and the hit reaction, so they are one site) lands **one** hit per target per cast. Only the sites of one entity are
-  merged: each spawned entity is an impact of its own, so two entities' sites are two hits (a gap), even with one program.
-- **A call that can run again in a later step** (a zone: Blizzard, Fire Pillar) is a gap. A later step is a path through an
-  `RVM`, or through a native that can make the entity wait (`destroyEntity`, which suspends, or a native tools/impact does not
-  know, such as a Kiln or mod native, which may answer a step later); two sites of one hit that run in different steps count
-  the same way. A zone's re-hit timer (`clearConsecutiveHits`, 0x184430) forgets a hit once it is a timer old, so one target
-  takes **at most lifetime / timer + 1** hits (Blizzard: at most 13 over 12 s with a 1 s timer, which the reason names), and
-  how many it takes depends on when it is in the zone and on the simulation's step length (a step is a varying number of the
-  game's 1/60 s clock ticks), so there is no exact count.
+  the step's collisions, a wait, `DSELF`; Lightburst's four sites by faction, or ShockWisp's Normal/Stun/AlreadyStunned
+  branches which differ only in target, hit reaction and AI noise range `args[8]`, so they are one site) lands **one** hit
+  per target per cast. Only the sites of one entity are merged: each spawned entity is an impact of its own, so two entities'
+  sites with non-zero damage are two hits (a gap), even with one program.
+- **A call that can run again in a later step** (a zone: Blizzard, Fire Pillar, Lightning Ball) is a gap. A later step is a
+  path through an `RVM`, or through a native that can make the entity wait (`destroyEntity`, which suspends, or a native
+  tools/impact does not know, such as a Kiln or mod native, which may answer a step later); two sites of one hit that run in
+  different steps count the same way. When either `ignoreConsecutiveHits` is on or `filterConsecutiveHits` filters the call's
+  collision stream, the zone's re-hit timer (`clearConsecutiveHits`, 0x184430) forgets a hit once it is a timer old, so one
+  target takes **at least 1 and at most `floor(lifetime / timer) + 1`** hits (`HitsPerCast.Min = 1`, `HitsPerCast.Max = 13`
+  for Blizzard 4 or `17` for Lightning Ball 3 over 8 s with a 0.5 s timer), and how many depends on when it is in the zone
+  and on the simulation's step length (a step is a varying number of the game's 1/60 s clock ticks), so there is no exact
+  count.
 - **A channelled spell** repeats inside Loop events of its cast sequence that stay alive while the cast is held: the number of
   hits depends on how long the player channels, and its period is the sequence's loop timing, which is not decoded.
 
@@ -723,31 +744,36 @@ periodic and the reason says so. The ticks stay gaps: a tick comes at the first 
 after the program's wait, and the tick's damage goes through the hit formula for the attacker the program names (the effect's own
 entity), whose attributes Kiln has not decoded the source of.
 
-**Gaps** (each `NotMapped` with its reason, never an estimate):
-- a zone that can hit the same target again (its lifetime, re-hit timer and the most hits one target can take are in the
-  reason), a spell with damage sites that hit differently, several spawns per cast (Meteor), a spawn of the spell's entity with
-  a count range, a chance under 1, or a skill, tag or enemy-count condition, a cast that also starts other
-  entities or impacts, a channelled spell, and a summon, totem or companion: `HitsPerCast`, and with it `ExpectedDamagePerCycle`;
-- the average of a random factor with a real spread: `ExpectedDamagePerCycle` (`Hit` and `HitMax` give the range; a factor whose two ends are equal, like the Fire and Ice Bolts' spread of 0, is no random factor and has a number);
+**Gaps** (each `NotMapped` with its reason, never an estimate; proven `Min` / `Max` bounds are set where decoded):
+- a zone that can hit the same target again (`Min = 1`, `Max = floor(lifetime / timer) + 1` when bounded), a spell with
+  damage sites that hit differently (e.g. Lightning Totem, whose `AlreadyStunned` branch omits `AttackCategory`), several
+  spawns per cast (Meteor: `Min = 1`, `Max = 10`), a spawn of the spell's entity with a count range, a chance under 1, or a
+  skill, tag or enemy-count condition, a cast that also starts other entities or impacts, a channelled spell, and a summon,
+  totem or companion: `HitsPerCast`, and with it `ExpectedDamagePerCycle`;
+- the average of a random factor with a real spread: `ExpectedDamagePerCycle` (`Hit`/`HitMax`, `CritDamage`/`CritDamageMax`,
+  and `ExpectedDamagePerCycle.Min`/`Max` give the exact bounds; a factor whose two ends are equal, like the Fire and Ice
+  Bolts' spread of 0, is no random factor and has a number);
 - a hit category with melee, ranged, tool or skill-shot steps, a computed hit input (a damage, attack modifier or other
-  input the program writes as it runs), a visceral hit, a weapon category the game does not list, a damage config with
-  healing (the game makes that a healing hit), or items with wood, stone, metal or explosion damage: the hit and the
-  critical hit;
-- `CastInterval` and `DamagePerSecond`: when the next cast can start is not decoded. The ranged weapon's state machine (hold,
-  aim, aim and charge, fire, fire ease-out) sets the cast's phases, and the cast sequence's Loop events stay alive on its
-  Preparing and Shooting state flags; whether a held cast re-enters its charge after the fire step or after the ease-out, and
-  how long the ease-out lasts, is not decoded on this build;
+  input the program writes as it runs), a visceral hit, a weapon category the game does not list, or a damage config with
+  healing (the game makes that a healing hit): the hit and the critical hit;
+- `CastInterval` and `DamagePerSecond`: non-channelled spells skip `FireEaseOut` and re-enter `AimAndCharge` when `Fire`
+  ends (`ranged_weapon::StateMachine::update`, `preview/CastReentry`), so `CastInterval.Min = ChargeTime + FireTime` and
+  `DamagePerSecond.Max = ExpectedMax / CastInterval.Min` are exact proven bounds, while exact cycle time depends on
+  simulation step rounding and input timing. Channelled spells (config `0xd2a76272` true, or `PlacedEntity == Empty` with
+  sequence `SpawnImpact` loops) hold `Fire` and enter `FireEaseOut` on release, so both remain unbounded gaps;
 - the wand config (0x1e8302eb) on the staff or the spell, or a spell whose ammunition type is not Spell: `ChargeTime` and
   `FireTime`;
 - the ticks of periodic damage (`TickInterval`, `DamagePerTick`): the wait ends at a simulation step and the attacker's
   attributes are not decoded (reasons read from the effect's program);
-- an effect, perk or gem Kiln cannot evaluate exactly: the numbers it touches, with its name in the reason.
+- an effect, perk or gem Kiln cannot evaluate exactly, or an unowned/ambiguous unequipped spell with attribute perks: the
+  numbers it touches, with its name in the reason.
 
 **Per build.** The arithmetic the preview repeats is checked on each game build by two sigdb features:
-`combat.preview_hit` (the crit and magic helpers, the attribute change, revert and recalculation, the formula interpreter
-and the damage writer, with `combat.damage_calc`) and `combat.preview_cast` (the cast builder). On a build where one is off,
-the numbers it covers are gaps that name the capability. Both are on for every supported build (servers 26430253,
-27054986, 27094742; clients 26430625, 27054636, 27063612, 27093864).
+`combat.preview_hit` (the crit and magic helpers, the attribute change, revert and recalculation, the formula interpreter,
+and the damage writer including its unscaled whole-number tail and `DamageSetup` scale tail, with `combat.damage_calc`) and
+`combat.preview_cast` (the cast builder and `ranged_weapon::StateMachine::update` Fire->AimAndCharge re-entry). On a build
+where one is off, the numbers it covers are gaps that name the capability. Both are on for every supported build (servers
+26430253, 27054986, 27094742; clients 26430625, 27054636, 27063612, 27093864).
 
 **The context revision, form 2** (since 0.2.0-dev.32.25): `CombatPreview.Context`'s revision also hashes the raw values of
 the attributes the preview reads (the damage, critical, magic, Intelligence, cast-time and weapon-category attributes, every
