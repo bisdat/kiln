@@ -45,7 +45,7 @@
     }
   },
   "declared": {
-    "symbols": 1126,
+    "symbols": 1129,
     "constants": 1153,
     "features": 274
   },
@@ -720,10 +720,13 @@
     "preview/AttrInterp": "0x53970",
     "preview/AttrRecalc": "0x117a70",
     "preview/AttrRevert": "0x18e3c6",
+    "preview/CastReentry": "0x214924",
     "preview/CastScale": "0x212f31",
     "preview/CastSpellMods": "0x212d5e",
     "preview/CritChance": "0x189796",
+    "preview/DamageScaleTail": "0x947980",
     "preview/DamageWriter": "0x1954b8",
+    "preview/DamageWriterWhole": "0x1956dd",
     "preview/ItemTime": "0x211b8b",
     "preview/MagicHelper": "0x182ad0",
     "queries/CreatePathQuery": "0x5ff0c0",
@@ -2648,10 +2651,13 @@
         "preview/AttrInterp": "static",
         "preview/AttrRecalc": "static",
         "preview/AttrRevert": "static",
+        "preview/CastReentry": "static",
         "preview/CastScale": "static",
         "preview/CastSpellMods": "static",
         "preview/CritChance": "static",
+        "preview/DamageScaleTail": "static",
         "preview/DamageWriter": "static",
+        "preview/DamageWriterWhole": "static",
         "preview/ItemTime": "static",
         "preview/MagicHelper": "static"
       },

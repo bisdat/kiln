@@ -18,7 +18,7 @@
     }
   },
   "declared": {
-    "symbols": 1944,
+    "symbols": 1947,
     "constants": 2019,
     "features": 433
   },
@@ -1017,12 +1017,15 @@
     "preview/AttrRecalc": "0x35a3d0",
     "preview/AttrRevert": "0x3ef1b6",
     "preview/BackendCreateTexture": "0x100a060",
+    "preview/CastReentry": "0x47e234",
     "preview/CastScale": "0x47c841",
     "preview/CastSpellMods": "0x47c66e",
     "preview/ClientCreate": "0x852100",
     "preview/ClientTeardown": "0x8546f0",
     "preview/CritChance": "0x3ea666",
+    "preview/DamageScaleTail": "0xeafb00",
     "preview/DamageWriter": "0x3f62a8",
+    "preview/DamageWriterWhole": "0x3f64cd",
     "preview/DegreesToRadians": "0x14054d8",
     "preview/Description": "0xbb81c0",
     "preview/Destroy": "0x244a10",
@@ -4825,10 +4828,13 @@
         "preview/AttrInterp": "static",
         "preview/AttrRecalc": "static",
         "preview/AttrRevert": "static",
+        "preview/CastReentry": "static",
         "preview/CastScale": "static",
         "preview/CastSpellMods": "static",
         "preview/CritChance": "static",
+        "preview/DamageScaleTail": "static",
         "preview/DamageWriter": "static",
+        "preview/DamageWriterWhole": "static",
         "preview/ItemTime": "static",
         "preview/MagicHelper": "static"
       },
