@@ -31,6 +31,10 @@ export const qk = {
   logs: (t: api.LogTarget) => ["logs_list", t] as const,
   crashes: (t: api.LogTarget) => ["logs_crash_reports", t] as const,
   saves: (g: GameId) => ["saves_list", g] as const,
+  saveSlots: (g: GameId) => ["saves_slots", g] as const,
+  saveArchives: (g: GameId) => ["saves_archives", g] as const,
+  saveArchiveSlots: (g: GameId, a: string) => ["saves_archive_slots", g, a] as const,
+  profileSaves: (g: GameId) => ["saves_profile_status", g] as const,
   backups: (g: GameId) => ["saves_backups", g] as const,
   pending: (g: GameId) => ["modpack_pending", g] as const,
   dataFolder: ["data_folder_get"] as const,
@@ -201,7 +205,7 @@ export const useRuntimeChanges = create<RuntimeChanges>((set, get) => ({
 export function invalidateGame(qc: QueryClient, g: GameId) {
   // the game list too: an install's id changes once Kiln is installed (path hash -> receipt id)
   // (cook_plan: which mods need a cook follows the profile in the game and the game's build)
-  for (const k of [qk.games, qk.gameStatus(g), qk.launchState(g), qk.runtimeStatus(g), qk.active(g), qk.pending(g), qk.profiles, qk.backups(g), ["cook_plan", g], ["launch_progress", g]])
+  for (const k of [qk.games, qk.gameStatus(g), qk.launchState(g), qk.runtimeStatus(g), qk.active(g), qk.pending(g), qk.profiles, qk.saves(g), qk.saveSlots(g), qk.saveArchives(g), qk.profileSaves(g), qk.backups(g), ["cook_plan", g], ["launch_progress", g]])
     qc.invalidateQueries({ queryKey: k });
   // Native compatibility follows this game's installed runtime, which an install or rollback can change without
   // changing its id. Keep other games' and unbound previews separate (the game is last in qk.resolve).

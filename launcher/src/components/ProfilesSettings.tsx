@@ -4,7 +4,7 @@
 // the loaded one), Rename, the folders and notes dialog, Delete (not the loaded one), and "No profile" (the game folder
 // decides). The modpack flow's "Server: <name>" profiles are listed here too; that flow loads them itself. Crucible's
 // packs are a group of their own under it (pages/settings/sections/Mods.tsx).
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal } from "lucide-react";
 import { useState } from "react";
 import * as api from "../api/commands";
@@ -13,6 +13,7 @@ import { otherFolderProfile, otherFolderTitle } from "../shell/dataFolderText";
 import { invalidateGame, qk, showActive, useActiveProfile, useGame, useGameStatus, useProfile, useProfiles } from "../api/hooks";
 import { totalCount } from "../api/kinds";
 import { ProfileSettingsModal } from "../pages/profiles/ProfileLayout";
+import { ProfileIsolationModal } from "./SaveArchives";
 import { dropinKinds, setDropins } from "../pages/profiles/dropins";
 import { forgetProfileEdits, useProfileEdit } from "../pages/profiles/useProfileEdit";
 import { notifyLibraryChanged } from "../shell/libraryChanged";
@@ -33,9 +34,15 @@ export function ProfilesCard() {
   const status = useGameStatus(game?.id);
   const profiles = useProfiles();
   const active = useActiveProfile(game?.id);
+  const profileSaves = useQuery({
+    queryKey: qk.profileSaves(game?.id ?? ""),
+    queryFn: () => api.savesProfileStatus(game!.id),
+    enabled: !!game,
+  });
   const [saveAs, setSaveAs] = useState<SaveProfile | null>(null);
   const [rename, setRename] = useState<ProfileSummary | null>(null);
   const [folders, setFolders] = useState<string | null>(null);
+  const [isolationFor, setIsolationFor] = useState<ProfileSummary | null>(null);
   const [del, setDel] = useState<ProfileSummary | null>(null);
   // (dev.30) Crucible packs: a profile made from a pack is an instance (its pack, version, update, Undo, Uninstall)
   const crucible = useCrucibleOn();
@@ -85,7 +92,11 @@ export function ProfilesCard() {
             return (
               <li key={p.id} className="k-list-item" style={{ padding: "8px 0" }}>
                 <span className="k-stack" style={{ gap: 1, flex: 1, minWidth: 0 }}>
-                  <span className="k-item-title k-ellipsis">{p.name}{inst && <span className="kcr-tag" data-testid="crucible-tag">{t("crucible.profiles.tag")}</span>}</span>
+                  <span className="k-item-title k-ellipsis">
+                    {p.name}
+                    {inst && <span className="kcr-tag" data-testid="crucible-tag">{t("crucible.profiles.tag")}</span>}
+                    {p.isolatedSaves && <span className="k-pill k-tone-info" style={{ marginLeft: 6 }} data-testid="own-saves-pill">{t("profilesSettings.ownSaves")}</span>}
+                  </span>
                   {inst && <PackLine instance={inst} update={upd} profileId={p.id} />}
                   <span className="k-item-sub">{p.server
                     ? t("profilesSettings.lineServer", { count: n, server: p.server.name ?? p.server.id, ago: fmtAgo(p.updated) })
@@ -97,6 +108,7 @@ export function ProfilesCard() {
                 <Menu label={t("profilesSettings.more", { name: p.name })} icon={<MoreHorizontal />} size="s" items={[
                   { label: t("profilesSettings.rename"), onSelect: () => setRename(p) },
                   { label: t("profilesSettings.folders"), onSelect: () => setFolders(p.id) },
+                  { label: t("profilesSettings.savesIsolation"), onSelect: () => setIsolationFor(p) },
                   ...(inst ? packMenu(p.id, inst, upd, game?.id ?? null, qc, p.active.length > 0, () => setUninstall({ id: p.id, instance: inst }), lacking.get(p.id)) : []),
                   ...(inst ? [] : [{ label: t("common.delete"), danger: true, disabled: p.active.length > 0, onSelect: () => setDel(p) }]),
                 ]} />
@@ -126,7 +138,31 @@ export function ProfilesCard() {
       }} />}
       <RenameModal profile={rename} onClose={() => setRename(null)} />
       {uninstall && <UninstallPackModal profileId={uninstall.id} instance={uninstall.instance} onClose={() => setUninstall(null)} />}
-      {folders && <FoldersModal id={folders} onClose={() => setFolders(null)} />}
+      {folders && (
+        <FoldersModal
+          id={folders}
+          onClose={() => setFolders(null)}
+          onOpenIsolation={() => {
+            const target = list.find((x) => x.id === folders) ?? null;
+            setFolders(null);
+            if (target) setIsolationFor(target);
+          }}
+        />
+      )}
+      {isolationFor && (
+        <ProfileIsolationModal
+          open
+          onClose={() => setIsolationFor(null)}
+          profileId={isolationFor.id}
+          profileName={isolationFor.name}
+          gameId={game?.id ?? null}
+          currentlyIsolated={!!isolationFor.isolatedSaves}
+          hasExistingStash={!!profileSaves.data?.stashedProfiles.some((s) => s.profileId === isolationFor.id)}
+          existingStashFiles={profileSaves.data?.stashedProfiles.find((s) => s.profileId === isolationFor.id)?.files ?? 0}
+          steamCloud={!!profileSaves.data?.steamCloud}
+          running={running}
+        />
+      )}
       <ConfirmDanger open={!!del} onClose={() => setDel(null)} title={t("profilesSettings.deleteAsk", { name: del?.name ?? "" })} message={t("profilesSettings.deleteMessage")} word={del?.id ?? ""}
         action={t("common.delete")} onConfirm={async () => {
           try {
@@ -187,13 +223,22 @@ function RenameModal({ profile, onClose }: { profile: ProfileSummary | null; onC
 }
 
 /** The profile's folders and notes (name, mod data, drop-in folders, notes): the dialog the mods' views open too. */
-function FoldersModal({ id, onClose }: { id: string; onClose: () => void }) {
+function FoldersModal({ id, onClose, onOpenIsolation }: { id: string; onClose: () => void; onOpenIsolation: () => void }) {
   const q = useProfile(id);
   const { update } = useProfileEdit(id);
   const p = q.data;
   if (!p) return null;
   return (
-    <ProfileSettingsModal open onClose={onClose} name={p.name} notes={p.notes} dropins={dropinKinds(p)} dataDir={p.dataDir}
-      onSave={(v) => { update((x) => { x.name = v.name; x.notes = v.notes; setDropins(x, v.dropins); x.dataDir = v.dataDir; }); onClose(); }} />
+    <ProfileSettingsModal
+      open
+      onClose={onClose}
+      name={p.name}
+      notes={p.notes}
+      dropins={dropinKinds(p)}
+      dataDir={p.dataDir}
+      isolatedSaves={!!p.isolatedSaves}
+      onConfigureSaves={onOpenIsolation}
+      onSave={(v) => { update((x) => { x.name = v.name; x.notes = v.notes; setDropins(x, v.dropins); x.dataDir = v.dataDir; }); onClose(); }}
+    />
   );
 }

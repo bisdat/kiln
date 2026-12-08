@@ -1,12 +1,13 @@
 // /mods/* frame (the advanced views of the loaded profile's mods), the aside portal, Activate or Apply, and the profile's
 // settings dialog (name, mod data, drop-in folders, notes), which Settings, Profiles opens too.
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link, Outlet, useLocation, useOutletContext } from "react-router-dom";
 import * as api from "../../api/commands";
 import type { ModKind } from "../../api/commands";
-import { invalidateGame, showActive, useActiveProfile, useGame, useGameStatus } from "../../api/hooks";
+import { invalidateGame, qk, showActive, useActiveProfile, useGame, useGameStatus } from "../../api/hooks";
+import { ProfileIsolationModal } from "../../components/SaveArchives";
 import { Banner, Button, EmptyState, Field, Modal, NavTabs, Page, PageHeader, Segmented, Skeleton, TextArea, TextInput, Toggle, errorText, toast } from "../../ui";
 import { notifyActivation } from "../../shell/notices";
 import { isDefaultProfile } from "../../shell/useMods";
@@ -83,10 +84,17 @@ function ModsFrame() {
   const loc = useLocation();
   const { game } = useGame();
   const active = useActiveProfile(game?.id);
+  const status = useGameStatus(game?.id);
+  const profileSaves = useQuery({
+    queryKey: qk.profileSaves(game?.id ?? ""),
+    queryFn: () => api.savesProfileStatus(game!.id),
+    enabled: !!game,
+  });
   const { profile, query, update } = useProfileEdit(id);
   const { isActive, stale } = useActivation();
   const [aside, setAside] = useState<HTMLElement | null>(null);
   const [edit, setEdit] = useState(false);
+  const [editSaves, setEditSaves] = useState(false);
   const tab = loc.pathname.split("/")[2] ?? "order";
   const head = headOf(tab);
 
@@ -94,6 +102,7 @@ function ModsFrame() {
   if (active.isLoading || (id && query.isLoading)) return <Page><Skeleton lines={5} /></Page>;
   if (!id) return <Page><EmptyState page title={t("profiles.layout.noProfile")} hint={t("profiles.layout.noProfileHint")} action={<Link to="/settings#profiles"><Button>{t("profiles.layout.settings")}</Button></Link>} /></Page>;
   if (!profile) return <Page><EmptyState page title={t("profiles.layout.notReadable")} hint={query.error ? errorText(query.error) : id} action={<Link to="/settings#profiles"><Button>{t("profiles.layout.settings")}</Button></Link>} /></Page>;
+  const stashed = profileSaves.data?.stashedProfiles.find((s) => s.profileId === profile.id);
   return (
     <Page fill>
       <div className="k-split-page">
@@ -103,6 +112,7 @@ function ModsFrame() {
               meta={<>
                 <Link to="/" className="k-link" style={{ fontSize: 16 }}>{t("mods.allMods")}</Link>
                 {!isDefaultProfile(profile) && <span className="k-pill k-tone-gold" title={t("profiles.layout.loadedProfile")}>{profile.name}</span>}
+                {profile.isolatedSaves && <span className="k-pill k-tone-info">{t("profilesSettings.ownSaves")}</span>}
                 {isActive && stale && <span className="k-pill k-tone-warn">{t("profiles.layout.changedSince")}</span>}
                 {profile.server && <span className="k-pill k-tone-info">{t("profiles.layout.forServer", { name: profile.server.name ?? profile.server.id })}</span>}
               </>} />
@@ -118,8 +128,29 @@ function ModsFrame() {
         </div>
         <aside ref={setAside} className="k-aside k-profile-aside" />
       </div>
-      <ProfileSettingsModal open={edit} onClose={() => setEdit(false)} name={profile.name} notes={profile.notes} dropins={dropinKinds(profile)} dataDir={profile.dataDir}
-        onSave={(v) => { update((p) => { p.name = v.name; p.notes = v.notes; setDropins(p, v.dropins); p.dataDir = v.dataDir; }); setEdit(false); }} />
+      <ProfileSettingsModal
+        open={edit}
+        onClose={() => setEdit(false)}
+        name={profile.name}
+        notes={profile.notes}
+        dropins={dropinKinds(profile)}
+        dataDir={profile.dataDir}
+        isolatedSaves={!!profile.isolatedSaves}
+        onConfigureSaves={() => { setEdit(false); setEditSaves(true); }}
+        onSave={(v) => { update((p) => { p.name = v.name; p.notes = v.notes; setDropins(p, v.dropins); p.dataDir = v.dataDir; }); setEdit(false); }}
+      />
+      <ProfileIsolationModal
+        open={editSaves}
+        onClose={() => setEditSaves(false)}
+        profileId={profile.id}
+        profileName={profile.name}
+        gameId={game.id}
+        currentlyIsolated={!!profile.isolatedSaves}
+        hasExistingStash={!!stashed}
+        existingStashFiles={stashed?.files ?? 0}
+        steamCloud={!!profileSaves.data?.steamCloud}
+        running={!!status.data?.running}
+      />
     </Page>
   );
 }
@@ -149,8 +180,10 @@ const engineDropins = (): DropinRow[] => [
   { kind: "shroudlink", label: t("profiles.dropins.shroudlink"), folder: "shroudlink_mods" },
 ];
 
-export function ProfileSettingsModal({ open, onClose, onSave, ...init }: {
+export function ProfileSettingsModal({ open, onClose, onSave, isolatedSaves, onConfigureSaves, ...init }: {
   open: boolean; onClose: () => void; name: string; notes: string; dropins: ModKind[]; dataDir: "shared" | "profile";
+  isolatedSaves?: boolean;
+  onConfigureSaves?: () => void;
   onSave: (v: { name: string; notes: string; dropins: ModKind[]; dataDir: "shared" | "profile" }) => void;
 }) {
   const t = useT();
@@ -169,6 +202,16 @@ export function ProfileSettingsModal({ open, onClose, onSave, ...init }: {
       <Field label={t("profiles.settings.modData")} hint={t("profiles.settings.modDataHint")}>
         <Segmented aria-label={t("profiles.settings.modData")} value={v.dataDir} onChange={(d) => setV({ ...v, dataDir: d })} options={[{ id: "shared", label: t("profiles.settings.shared") }, { id: "profile", label: t("profiles.settings.thisProfile") }]} />
       </Field>
+      {onConfigureSaves && (
+        <Field label={t("profileSaves.fieldLabel")} hint={t("profileSaves.fieldHint")}>
+          <div className="k-row" style={{ gap: 8, alignItems: "center" }}>
+            <span className={isolatedSaves ? "k-pill k-tone-gold" : "k-pill k-tone-info"}>
+              {isolatedSaves ? t("profileSaves.modeIsolated") : t("profileSaves.modeShared")}
+            </span>
+            <Button size="s" onClick={onConfigureSaves}>{t("profileSaves.configureAction")}</Button>
+          </div>
+        </Field>
+      )}
       <Field label={t("profiles.settings.dropins")} hint={t("profiles.settings.dropinsHint")}>
         <div className="k-stack">
           {kilnDropins().map(row)}

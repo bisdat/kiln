@@ -1,0 +1,708 @@
+// Per-profile worlds & characters status/modal + Save archiving, free-slot & slot-remapping restore UI.
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Archive, FolderSync, MoreHorizontal, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import * as api from "../api/commands";
+import type {
+  ArchiveKind,
+  LogicalSaveSlot,
+  ProfileSavesStatus,
+  SaveArchive,
+  SeedMode,
+  SlotFormat,
+  SlotOccupancy,
+} from "../api/commands";
+import { invalidateGame, qk, useGameStatus } from "../api/hooks";
+import { rich, t, useT } from "../i18n";
+import {
+  Badge,
+  Banner,
+  Button,
+  Card,
+  ConfirmDanger,
+  EmptyState,
+  Field,
+  Menu,
+  Modal,
+  Segmented,
+  Select,
+  Table,
+  TextInput,
+  Toggle,
+  errorText,
+  fmtAgo,
+  fmtBytes,
+  fmtTime,
+  toast,
+  type Column,
+} from "../ui";
+
+/** Formats a slot identifier cleanly for UI display. */
+export function formatSlotLabel(
+  kind: ArchiveKind,
+  format: SlotFormat,
+  slotKey: string,
+  slotIndex?: number | null,
+): string {
+  if (format === "ksd" && slotIndex !== null && slotIndex !== undefined) {
+    return kind === "world"
+      ? t("saveArchives.slotWorld", { n: slotIndex + 1 })
+      : t("saveArchives.slotCharacter", { n: slotIndex + 1 });
+  }
+  if (format === "legacy-hex") {
+    return slotIndex !== null && slotIndex !== undefined
+      ? t("saveArchives.slotLegacyWorld", { n: slotIndex + 1, id: slotKey })
+      : slotKey;
+  }
+  if (format === "legacy-characters") {
+    return t("saveArchives.slotLegacyCharacters");
+  }
+  return slotKey;
+}
+
+/** Prominent warning shown before freeing a slot inside Steam Cloud (`userdata/<id>/1203620/remote`). */
+export function SteamCloudFreeWarning() {
+  const tr = useT();
+  return (
+    <div data-testid="steam-cloud-free-warning">
+      <Banner tone="warn" title={tr("saveArchives.steamCloudFreeTitle")}>
+        {tr("saveArchives.steamCloudFreeWarning")}
+      </Banner>
+    </div>
+  );
+}
+
+/** Status summary of whether the active profile uses shared saves or its own isolated worlds & characters. */
+export function ProfileSavesBanner({ status }: { status: ProfileSavesStatus }) {
+  const tr = useT();
+  const profileName = status.activeProfileName ?? status.activeProfileId ?? "";
+  return (
+    <div className="k-stack" style={{ gap: 8 }} data-testid="profile-saves-status">
+      {status.pendingRecovery && <Banner tone="warn">{tr("profileSaves.pendingRecovery")}</Banner>}
+      {status.recoveryNote && <Banner tone="info">{status.recoveryNote}</Banner>}
+      <div className="k-row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <Badge tone={status.isolated ? "ember" : "idle"}>
+          {status.isolated
+            ? tr("profileSaves.isolatedTitle", { name: profileName })
+            : tr("profileSaves.sharedTitle")}
+        </Badge>
+        {status.steamCloud && <Badge tone="idle">{tr("saves.steamCloudBadge")}</Badge>}
+      </div>
+      <p className="k-hint" style={{ margin: 0 }}>
+        {status.isolated
+          ? tr("profileSaves.isolatedDesc")
+          : profileName
+            ? tr("profileSaves.sharedDesc", { name: profileName })
+            : tr("profileSaves.sharedDescNoProfile")}
+      </p>
+      {status.isolated && status.steamCloud && (
+        <p className="k-hint" style={{ margin: 0 }}>{tr("profileSaves.steamCloudHint")}</p>
+      )}
+      {status.stashedProfiles.length > 0 && (
+        <p className="k-hint" style={{ margin: 0 }}>
+          {tr("profileSaves.stashedSummary", {
+            list: status.stashedProfiles
+              .map((s) => `${s.profileName} (${tr("saves.fileCount", { count: s.files })})`)
+              .join(", "),
+          })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Card on SavesPage showing active profile's save isolation status + button to toggle/configure. */
+export function ProfileSavesCard({ gameId }: { gameId: string }) {
+  const tr = useT();
+  const status = useGameStatus(gameId);
+  const q = useQuery({
+    queryKey: qk.profileSaves(gameId),
+    queryFn: () => api.savesProfileStatus(gameId),
+  });
+  const [configuring, setConfiguring] = useState(false);
+  const running = !!status.data?.running;
+  const data = q.data;
+  const activeProfileId = data?.activeProfileId ?? null;
+  const activeProfileName = data?.activeProfileName ?? activeProfileId ?? "";
+
+  if (!data && q.isLoading) return null;
+  return (
+    <Card
+      title={tr("profileSaves.title")}
+      actions={
+        activeProfileId && data && (
+          <Button
+            size="s"
+            icon={<FolderSync />}
+            disabled={running}
+            title={running ? tr("saveArchives.closeGame") : undefined}
+            onClick={() => setConfiguring(true)}
+          >
+            {data.isolated ? tr("profileSaves.disableAction") : tr("profileSaves.enableAction")}
+          </Button>
+        )
+      }
+    >
+      {q.error ? (
+        <EmptyState title={tr("saves.unavailable")} hint={errorText(q.error)} />
+      ) : data ? (
+        <ProfileSavesBanner status={data} />
+      ) : null}
+      {configuring && activeProfileId && data && (
+        <ProfileIsolationModal
+          open
+          onClose={() => setConfiguring(false)}
+          profileId={activeProfileId}
+          profileName={activeProfileName}
+          gameId={gameId}
+          currentlyIsolated={data.isolated}
+          hasExistingStash={data.stashedProfiles.some((s) => s.profileId === activeProfileId)}
+          existingStashFiles={data.stashedProfiles.find((s) => s.profileId === activeProfileId)?.files ?? 0}
+          steamCloud={data.steamCloud}
+          running={running}
+        />
+      )}
+    </Card>
+  );
+}
+
+/** Modal to enable/disable per-profile isolated worlds & characters with explicit seed choice (copy vs empty vs keep). */
+export function ProfileIsolationModal({
+  open,
+  onClose,
+  profileId,
+  profileName,
+  gameId,
+  currentlyIsolated,
+  hasExistingStash = false,
+  existingStashFiles = 0,
+  steamCloud = false,
+  running = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  profileId: string;
+  profileName: string;
+  gameId: string | null;
+  currentlyIsolated: boolean;
+  hasExistingStash?: boolean;
+  existingStashFiles?: number;
+  steamCloud?: boolean;
+  running?: boolean;
+}) {
+  const tr = useT();
+  const qc = useQueryClient();
+  const [isolated, setIsolated] = useState(!currentlyIsolated);
+  const [seed, setSeed] = useState<SeedMode>(hasExistingStash ? "keep-existing" : "copy-current");
+
+  useEffect(() => {
+    if (open) {
+      setIsolated(!currentlyIsolated);
+      setSeed(hasExistingStash ? "keep-existing" : "copy-current");
+    }
+  }, [open, currentlyIsolated, hasExistingStash]);
+
+  const apply = useMutation({
+    mutationFn: () =>
+      api.savesProfileSetIsolation(profileId, gameId, isolated, isolated && !currentlyIsolated ? seed : null),
+    onSuccess: (res) => {
+      qc.setQueryData(qk.profile(profileId), res.profile);
+      qc.invalidateQueries({ queryKey: qk.profiles });
+      if (gameId) invalidateGame(qc, gameId);
+      toast.ok(
+        isolated
+          ? tr("profileSaves.enabledToast", { name: profileName })
+          : tr("profileSaves.disabledToast", { name: profileName }),
+        res.steamCloudWarning ? tr("saveArchives.archivedCloudDetail") : undefined,
+      );
+      onClose();
+    },
+    onError: (e) => toast.error(e),
+  });
+
+  const turningOn = isolated && !currentlyIsolated;
+  const turningOff = !isolated && currentlyIsolated;
+  const unchanged = isolated === currentlyIsolated;
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      locked={apply.isPending}
+      title={tr("profileSaves.modalTitle", { name: profileName })}
+      width={560}
+      footer={
+        <>
+          <Button variant="ghost" disabled={apply.isPending} onClick={onClose}>
+            {tr("common.cancel")}
+          </Button>
+          <Button
+            variant="primary"
+            loading={apply.isPending}
+            disabled={running || unchanged}
+            title={running ? tr("saveArchives.closeGame") : undefined}
+            onClick={() => apply.mutate()}
+          >
+            {tr("profileSaves.saveAction")}
+          </Button>
+        </>
+      }
+    >
+      <div className="k-stack" style={{ gap: 14 }}>
+        {running && <Banner tone="warn">{tr("saves.runningSaves")}</Banner>}
+        <Field label={tr("profileSaves.modeLabel")} hint={tr("profileSaves.modeHint")}>
+          <Segmented
+            aria-label={tr("profileSaves.modeLabel")}
+            value={isolated ? "isolated" : "shared"}
+            onChange={(v) => setIsolated(v === "isolated")}
+            options={[
+              { id: "shared", label: tr("profileSaves.modeShared") },
+              { id: "isolated", label: tr("profileSaves.modeIsolated") },
+            ]}
+          />
+        </Field>
+
+        {turningOn && (
+          <Field label={tr("profileSaves.seedLabel")}>
+            <div className="k-stack" style={{ gap: 8 }}>
+              {hasExistingStash && (
+                <label className="k-row" style={{ gap: 8, alignItems: "flex-start", cursor: "pointer" }}>
+                  <input
+                    type="radio"
+                    name="seed-mode"
+                    checked={seed === "keep-existing"}
+                    onChange={() => setSeed("keep-existing")}
+                  />
+                  <span className="k-stack" style={{ gap: 2 }}>
+                    <span>{tr("profileSaves.seedKeep", { count: existingStashFiles })}</span>
+                    <span className="k-hint">{tr("profileSaves.seedKeepHint")}</span>
+                  </span>
+                </label>
+              )}
+              <label className="k-row" style={{ gap: 8, alignItems: "flex-start", cursor: "pointer" }}>
+                <input
+                  type="radio"
+                  name="seed-mode"
+                  checked={seed === "copy-current"}
+                  onChange={() => setSeed("copy-current")}
+                />
+                <span className="k-stack" style={{ gap: 2 }}>
+                  <span>{tr("profileSaves.seedCopy")}</span>
+                  <span className="k-hint">{tr("profileSaves.seedCopyHint")}</span>
+                </span>
+              </label>
+              <label className="k-row" style={{ gap: 8, alignItems: "flex-start", cursor: "pointer" }}>
+                <input
+                  type="radio"
+                  name="seed-mode"
+                  checked={seed === "empty"}
+                  onChange={() => setSeed("empty")}
+                />
+                <span className="k-stack" style={{ gap: 2 }}>
+                  <span>{tr("profileSaves.seedEmpty")}</span>
+                  <span className="k-hint">{tr("profileSaves.seedEmptyHint")}</span>
+                </span>
+              </label>
+            </div>
+          </Field>
+        )}
+
+        {turningOff && <Banner tone="info">{tr("profileSaves.disableNotice")}</Banner>}
+        {steamCloud && !unchanged && <Banner tone="warn">{tr("profileSaves.steamCloudHint")}</Banner>}
+      </div>
+    </Modal>
+  );
+}
+
+/** Modal for archiving a world or character slot, with optional verified free-slot removal & Steam Cloud warning. */
+export function ArchiveSlotModal({
+  open,
+  onClose,
+  gameId,
+  slot,
+  defaultFreeSlot,
+  running,
+  onDone,
+}: {
+  open: boolean;
+  onClose: () => void;
+  gameId: string;
+  slot: LogicalSaveSlot | null;
+  defaultFreeSlot: boolean;
+  running: boolean;
+  onDone: () => void;
+}) {
+  const tr = useT();
+  const [name, setName] = useState("");
+  const [note, setNote] = useState("");
+  const [freeSlot, setFreeSlot] = useState(defaultFreeSlot);
+
+  useEffect(() => {
+    if (open && slot) {
+      const slotLbl = formatSlotLabel(slot.kind, slot.format, slot.slotKey, slot.slotIndex);
+      setName(slot.displayName ? `${slot.displayName} (${slotLbl})` : slotLbl);
+      setNote("");
+      setFreeSlot(defaultFreeSlot);
+    }
+  }, [open, slot, defaultFreeSlot]);
+
+  const m = useMutation({
+    mutationFn: () => api.savesArchive(gameId, slot!.primaryPath, name.trim(), note.trim() || null, freeSlot),
+    onSuccess: (res) => {
+      toast.ok(
+        res.freedFiles.length > 0
+          ? tr("saveArchives.archivedFreedToast", { name: res.archive.name })
+          : tr("saveArchives.archivedToast", { name: res.archive.name }),
+        res.steamCloudWarning && res.freedFiles.length > 0 ? tr("saveArchives.archivedCloudDetail") : undefined,
+      );
+      onDone();
+      onClose();
+    },
+    onError: (e) => toast.error(e),
+  });
+
+  if (!slot) return null;
+  const slotLbl = formatSlotLabel(slot.kind, slot.format, slot.slotKey, slot.slotIndex);
+  const blocked = !name.trim() || (freeSlot && running);
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      locked={m.isPending}
+      title={tr("saveArchives.archiveTitle", { slot: slotLbl })}
+      width={540}
+      footer={
+        <>
+          <Button variant="ghost" disabled={m.isPending} onClick={onClose}>
+            {tr("common.cancel")}
+          </Button>
+          <Button
+            variant="primary"
+            loading={m.isPending}
+            disabled={blocked}
+            title={freeSlot && running ? tr("saveArchives.closeGame") : undefined}
+            onClick={() => m.mutate()}
+          >
+            {freeSlot ? tr("saveArchives.freeSlotAction") : tr("saveArchives.archiveAction")}
+          </Button>
+        </>
+      }
+    >
+      <div className="k-stack" style={{ gap: 14 }}>
+        <Field label={tr("saveArchives.archiveName")} htmlFor="arch-name">
+          <TextInput
+            id="arch-name"
+            data-autofocus
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={tr("saveArchives.archiveNamePlaceholder")}
+          />
+        </Field>
+        <Field label={tr("saveArchives.archiveNote")} hint={tr("saveBackups.optional")} htmlFor="arch-note">
+          <TextInput
+            id="arch-note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder={tr("saveArchives.archiveNotePlaceholder")}
+          />
+        </Field>
+        <Toggle
+          checked={freeSlot}
+          onChange={setFreeSlot}
+          label={tr("saveArchives.freeSlotToggle")}
+          hint={tr("saveArchives.freeSlotHint")}
+        />
+        {freeSlot && running && <Banner tone="warn">{tr("saves.runningSaves")}</Banner>}
+        {freeSlot && slot.steamCloud && <SteamCloudFreeWarning />}
+      </div>
+    </Modal>
+  );
+}
+
+/** Modal to restore an archived world or character into an auto-picked free slot or a chosen slot. */
+export function RestoreArchiveModal({
+  open,
+  onClose,
+  gameId,
+  archive,
+  running,
+  onDone,
+}: {
+  open: boolean;
+  onClose: () => void;
+  gameId: string;
+  archive: SaveArchive | null;
+  running: boolean;
+  onDone: () => void;
+}) {
+  const tr = useT();
+  const q = useQuery({
+    queryKey: qk.saveArchiveSlots(gameId, archive?.id ?? ""),
+    queryFn: () => api.savesArchiveSlots(gameId, archive!.id),
+    enabled: open && !!archive,
+  });
+
+  const [selected, setSelected] = useState<string>("");
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setSelected("");
+      setConfirmOverwrite(false);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (q.data && !selected) {
+      const rec = q.data.find((o) => o.recommended) ?? q.data[0];
+      if (rec) setSelected(rec.slotKey);
+    }
+  }, [q.data, selected]);
+
+  const currentOpt: SlotOccupancy | undefined = q.data?.find((o) => o.slotKey === selected);
+  const allOccupied = !!q.data?.length && q.data.every((o) => o.occupied);
+
+  const restore = useMutation({
+    mutationFn: () =>
+      api.savesArchiveRestore(gameId, archive!.id, selected || null, currentOpt?.occupied ? confirmOverwrite : false),
+    onSuccess: (res) => {
+      const idx = q.data?.find((o) => o.slotKey === res.restoredSlot)?.slotIndex ?? null;
+      const lbl = formatSlotLabel(archive!.kind, archive!.slotFormat, res.restoredSlot, idx);
+      toast.ok(
+        tr("saveArchives.restoredToast", { name: archive!.name, slot: lbl }),
+        res.steamCloudWarning ? tr("saveArchives.archivedCloudDetail") : undefined,
+      );
+      onDone();
+      onClose();
+    },
+    onError: (e) => toast.error(e),
+  });
+
+  if (!archive) return null;
+  const needsOverwriteConfirm = !!currentOpt?.occupied && !confirmOverwrite;
+  const blocked = running || q.isLoading || !selected || needsOverwriteConfirm;
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      locked={restore.isPending}
+      title={tr("saveArchives.restoreTitle", { name: archive.name })}
+      width={540}
+      footer={
+        <>
+          <Button variant="ghost" disabled={restore.isPending} onClick={onClose}>
+            {tr("common.cancel")}
+          </Button>
+          <Button
+            variant="primary"
+            loading={restore.isPending}
+            disabled={blocked}
+            title={running ? tr("saveArchives.closeGame") : undefined}
+            onClick={() => restore.mutate()}
+          >
+            {tr("saveArchives.restore")}
+          </Button>
+        </>
+      }
+    >
+      <div className="k-stack" style={{ gap: 14 }}>
+        {running && <Banner tone="warn">{tr("saves.runningSaves")}</Banner>}
+        {q.error ? (
+          <EmptyState title={tr("saveArchives.unavailable")} hint={errorText(q.error)} />
+        ) : (
+          <Field label={tr("saveArchives.restoreSlot")} htmlFor="restore-slot">
+            <Select
+              id="restore-slot"
+              aria-label={tr("saveArchives.restoreSlot")}
+              value={selected}
+              onChange={(v) => {
+                setSelected(v);
+                setConfirmOverwrite(false);
+              }}
+              options={(q.data ?? []).map((o) => {
+                const slotLbl = formatSlotLabel(archive.kind, archive.slotFormat, o.slotKey, o.slotIndex);
+                const label = o.occupied
+                  ? tr("saveArchives.restoreSlotOccupied", { slot: slotLbl, file: o.existingFile ?? o.file })
+                  : o.isOriginal
+                    ? tr("saveArchives.restoreSlotOriginalFree", { slot: slotLbl })
+                    : tr("saveArchives.restoreSlotFree", { slot: slotLbl });
+                return { value: o.slotKey, label };
+              })}
+            />
+          </Field>
+        )}
+        {allOccupied && <Banner tone="warn">{tr("saveArchives.restoreAllFull")}</Banner>}
+        {currentOpt?.occupied && (
+          <div className="k-stack" style={{ gap: 10 }}>
+            <Banner tone="warn">
+              {tr("saveArchives.restoreOccupiedBanner", { file: currentOpt.existingFile ?? currentOpt.file })}
+            </Banner>
+            <Toggle
+              checked={confirmOverwrite}
+              onChange={setConfirmOverwrite}
+              label={tr("saveArchives.restoreOverwriteConfirm")}
+            />
+          </div>
+        )}
+        {(currentOpt?.steamCloud || archive.steamId) && (
+          <Banner tone="info">
+            {rich("saveArchives.restoreSteamCloud", { local: <b>{tr("saveBackups.local")}</b> })}
+          </Banner>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** Card listing archived worlds & characters with Restore (slot-picker) and Delete actions. */
+export function SaveArchivesCard({ gameId }: { gameId: string }) {
+  const tr = useT();
+  const qc = useQueryClient();
+  const status = useGameStatus(gameId);
+  const q = useQuery({
+    queryKey: qk.saveArchives(gameId),
+    queryFn: () => api.savesArchives(gameId),
+  });
+  const [restoring, setRestoring] = useState<SaveArchive | null>(null);
+  const [deleting, setDeleting] = useState<SaveArchive | null>(null);
+  const running = !!status.data?.running;
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: qk.saveArchives(gameId) });
+    qc.invalidateQueries({ queryKey: qk.saveSlots(gameId) });
+    qc.invalidateQueries({ queryKey: qk.saves(gameId) });
+    qc.invalidateQueries({ queryKey: qk.backups(gameId) });
+  };
+
+  const cols: Column<SaveArchive>[] = [
+    {
+      key: "name",
+      header: tr("saveArchives.col.name"),
+      width: "minmax(0, 1.5fr)",
+      render: (a) => (
+        <span className="k-row" style={{ gap: 6, minWidth: 0 }}>
+          <span className="k-ellipsis" style={{ fontWeight: 500 }}>{a.name}</span>
+          {a.hasKilnData && <Badge tone="idle">{tr("saves.kilnDataBadge")}</Badge>}
+          {a.note && <span className="k-muted k-ellipsis">{a.note}</span>}
+        </span>
+      ),
+    },
+    {
+      key: "kind",
+      header: tr("saveArchives.col.kind"),
+      width: "110px",
+      render: (a) => (
+        <Badge tone={a.kind === "character" ? "ember" : "idle"}>
+          {a.kind === "character" ? tr("saves.kind.character") : tr("saves.kind.world")}
+        </Badge>
+      ),
+    },
+    {
+      key: "slot",
+      header: tr("saveArchives.col.originalSlot"),
+      width: "minmax(0, 1fr)",
+      render: (a) => (
+        <span className="k-mono k-muted">
+          {formatSlotLabel(a.kind, a.slotFormat, a.originalSlot, a.originalSlotIndex)}
+        </span>
+      ),
+    },
+    {
+      key: "created",
+      header: tr("saveArchives.col.archived"),
+      width: "120px",
+      sort: (a, b) => a.created.localeCompare(b.created),
+      render: (a) => <span title={fmtTime(a.created)}>{fmtAgo(a.created)}</span>,
+    },
+    {
+      key: "bytes",
+      header: tr("saveArchives.col.size"),
+      width: "90px",
+      align: "right",
+      render: (a) => (
+        <span className="k-num" title={tr("saves.fileCount", { count: a.files })}>
+          {fmtBytes(a.bytes)}
+        </span>
+      ),
+    },
+    {
+      key: "act",
+      header: "",
+      width: "130px",
+      align: "right",
+      render: (a) => (
+        <span className="k-row" style={{ justifyContent: "flex-end", gap: 4 }}>
+          <Button
+            size="s"
+            icon={<RotateCcw />}
+            disabled={running}
+            title={running ? tr("saveArchives.closeGame") : undefined}
+            onClick={() => setRestoring(a)}
+          >
+            {tr("saveArchives.restore")}
+          </Button>
+          <Menu
+            label={tr("saveArchives.more", { name: a.name })}
+            icon={<MoreHorizontal />}
+            items={[
+              {
+                label: tr("common.delete"),
+                icon: <Trash2 />,
+                danger: true,
+                onSelect: () => setDeleting(a),
+              },
+            ]}
+          />
+        </span>
+      ),
+    },
+  ];
+
+  return (
+    <Card flush title={tr("saveArchives.title")} sub={tr("saveArchives.sub")}>
+      {q.error ? (
+        <EmptyState title={tr("saveArchives.unavailable")} hint={errorText(q.error)} />
+      ) : (
+        <Table
+          aria-label={tr("saveArchives.label")}
+          columns={cols}
+          rows={q.data ?? []}
+          rowKey={(a) => a.id}
+          rowHeight={46}
+          empty={<EmptyState icon={<Archive />} title={tr("saveArchives.none")} hint={tr("saveArchives.noneHint")} />}
+        />
+      )}
+      <RestoreArchiveModal
+        open={!!restoring}
+        onClose={() => setRestoring(null)}
+        gameId={gameId}
+        archive={restoring}
+        running={running}
+        onDone={refresh}
+      />
+      <ConfirmDanger
+        open={!!deleting}
+        onClose={() => setDeleting(null)}
+        title={tr("saveArchives.deleteAsk", { name: deleting?.name ?? "" })}
+        message={tr("saveArchives.deleteMessage")}
+        word={tr("common.confirmWord.delete")}
+        action={tr("common.delete")}
+        onConfirm={async () => {
+          try {
+            await api.savesArchiveDelete(gameId, deleting!.id);
+            toast.ok(tr("saveArchives.deletedToast"));
+            refresh();
+          } catch (e) {
+            toast.error(e);
+            throw e;
+          }
+        }}
+      />
+    </Card>
+  );
+}
+
+/** Small icon re-export convenience for SavesPage banners if needed. */
+export { ShieldAlert };

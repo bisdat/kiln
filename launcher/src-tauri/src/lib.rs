@@ -205,6 +205,14 @@ pub fn run() {
             commands::saves::saves_backup,
             commands::saves::saves_restore,
             commands::saves::saves_delete,
+            commands::saves::saves_slots,
+            commands::saves::saves_archives,
+            commands::saves::saves_archive,
+            commands::saves::saves_archive_slots,
+            commands::saves::saves_archive_restore,
+            commands::saves::saves_archive_delete,
+            commands::saves::saves_profile_status,
+            commands::saves::saves_profile_set_isolation,
             commands::editor::editor_list_saves,
             commands::editor::editor_file_info,
             commands::editor::editor_read_file,
@@ -547,6 +555,10 @@ pub(crate) fn after_snapshot(app: &tauri::AppHandle) {
         // kept versions (kiln_manage::kept): a change a stop left half done is finished or undone before anything uses them
         for line in kiln_manage::kept::recover(&d) {
             commands::app::launcher_log("library", &line);
+        }
+        // per-profile save swaps (kiln_manage::saves::profile_saves): settle any interrupted swap before play
+        for line in kiln_manage::saves::profile_saves::recover_all(&d) {
+            commands::app::launcher_log("saves", &line);
         }
     }
     watch::start(app.clone());

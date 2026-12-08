@@ -510,8 +510,17 @@
       "labelSize": "Tamaño del texto",
       "iconSize": "Tamaño de iconos",
       "labelFont": "Fuente del mapa",
-      "size": {"s": "Pequeño", "m": "Mediano", "l": "Grande", "xl": "Muy grande"},
-      "font": {"original": "Original", "sans": "Sans", "system": "Sistema"},
+      "size": {
+        "s": "Pequeño",
+        "m": "Mediano",
+        "l": "Grande",
+        "xl": "Muy grande"
+      },
+      "font": {
+        "original": "Original",
+        "sans": "Sans",
+        "system": "Sistema"
+      },
       "chestGold": "Cofre de oro",
       "chestSilver": "Cofre de plata",
       "chestWood": "Cofre de madera",
@@ -3950,7 +3959,9 @@
     "copyOf": "Una copia de {name}: sus mods, interruptores y configuraciones.",
     "copyName": "Copia de {name}",
     "renamed": "Renombrado a {name}",
-    "renameTitle": "Renombrar {name}"
+    "renameTitle": "Renombrar {name}",
+    "ownSaves": "Partidas propias",
+    "savesIsolation": "Mundos y personajes…"
   },
   "restoreDataOffer": {
     "title": "Restaurar los datos del juego",
@@ -3973,7 +3984,8 @@
       "restore": "antes de restaurar",
       "withoutMods": "antes de iniciar sin mods",
       "unverified": "antes de un inicio no verificado",
-      "newBuild": "antes de una nueva versión del juego"
+      "newBuild": "antes de una nueva versión del juego",
+      "profileSwap": "antes de cambiar de perfil"
     },
     "title": "Copias de seguridad",
     "when": "Cuándo",
@@ -5207,7 +5219,9 @@
       "file": "Archivo",
       "kind": "Tipo",
       "changed": "Modificado",
-      "size": "Tamaño"
+      "size": "Tamaño",
+      "save": "Partida",
+      "slot": "Ranura"
     },
     "sub": {
       "one": "{count} archivo de partida. Kiln hace una copia de seguridad antes de un inicio con otros mods y conserva las últimas.",
@@ -5217,7 +5231,18 @@
     "steamUser": "Usuario de Steam {id}",
     "openFolder": "Abrir carpeta de partidas",
     "unavailable": "Partidas no disponibles",
-    "none": "No se encontraron partidas"
+    "none": "No se encontraron partidas",
+    "worldsAndChars": "Mundos y personajes",
+    "slotUsageKsd": "{worlds} / 10 mundos · {characters} / 10 personajes",
+    "slotUsageSimple": "{worlds} mundos · {characters} personajes",
+    "runningSaves": "Cierra el juego antes de liberar ranuras, restaurar archivos o cambiar el aislamiento de partidas.",
+    "noneSlots": "No se encontraron mundos ni personajes en la carpeta de partidas activa",
+    "fileCount": {
+      "one": "{count} archivo",
+      "other": "{count} archivos"
+    },
+    "kilnDataBadge": "Datos de Kiln",
+    "steamCloudBadge": "Steam Cloud"
   },
   "ticks": {
     "now": "ahora",
@@ -7432,5 +7457,93 @@
     "kept": "kiln/data/characters y kiln/data/worlds se conservan. Mantienen a salvo el almacén hasta que vuelvas a instalar Kiln.",
     "unreadable": "Algunos registros almacenados no se pueden mostrar. Se dejan sin cambios.",
     "modItems": "{count} pilas de objetos de mods permanecen en el almacén: necesitan su mod."
+  },
+  "saveArchives": {
+    "title": "Mundos y personajes archivados",
+    "sub": "Instantáneas verificadas guardadas por Kiln. Restáuralas en cualquier ranura libre cuando quieras.",
+    "label": "Archivos de partidas",
+    "unavailable": "Archivos no disponibles",
+    "none": "No hay mundos ni personajes archivados",
+    "noneHint": "Archiva arriba un mundo o personaje para guardar una copia verificada y liberar opcionalmente su ranura del juego.",
+    "closeGame": "Cierra el juego primero",
+    "archiveSlot": "Archivar copia…",
+    "freeSlot": "Archivar y liberar ranura",
+    "archiveAction": "Archivar copia",
+    "freeSlotAction": "Archivar y liberar ranura",
+    "archiveTitle": "Archivar {slot}",
+    "archiveName": "Nombre del archivo",
+    "archiveNamePlaceholder": "Mundo principal de supervivencia",
+    "archiveNote": "Nota",
+    "archiveNotePlaceholder": "Antes de empezar una construcción nueva",
+    "freeSlotToggle": "Liberar esta ranura del juego tras verificar el archivo",
+    "freeSlotHint": "Kiln escribe y verifica cada archivo y suma de comprobación antes de quitar los archivos activos de la ranura.",
+    "steamCloudFreeTitle": "Steam Cloud puede volver a descargar las partidas eliminadas",
+    "steamCloudFreeWarning": "Esta partida está en Steam Cloud. Steam puede restaurar los archivos eliminados al próximo inicio si no pausas Steam Cloud para Enshrouded o eliges los archivos locales cuando Steam muestre un conflicto.",
+    "archivedToast": "{name} archivado",
+    "archivedFreedToast": "{name} archivado y ranura liberada",
+    "archivedCloudDetail": "Si Steam pregunta por un conflicto de Cloud en el próximo inicio, elige los archivos locales.",
+    "slotWorld": "Ranura de mundo {n}",
+    "slotCharacter": "Ranura de personaje {n}",
+    "slotLegacyWorld": "Ranura de mundo {n} ({id})",
+    "slotLegacyCharacters": "Personajes heredados",
+    "restore": "Restaurar",
+    "restoreTitle": "Restaurar {name}",
+    "restoreSlot": "Ranura de destino",
+    "restoreSlotFree": "{slot} (libre)",
+    "restoreSlotOriginalFree": "{slot} (original · libre)",
+    "restoreSlotOccupied": "{slot} (ocupada: {file})",
+    "restoreAllFull": "Todas las ranuras del juego están ocupadas. Libera una primero o elige una abajo para reemplazarla tras hacer copia de seguridad.",
+    "restoreOccupiedBanner": "La ranura está ocupada por {file}. Kiln hace una copia de seguridad de tus partidas actuales antes de reemplazarla.",
+    "restoreOverwriteConfirm": "Hacer copia de seguridad actual y reemplazar esta ranura ocupada",
+    "restoreSteamCloud": "Si Steam Cloud pregunta qué copia conservar al próximo inicio, elige {local}.",
+    "restoredToast": "{name} restaurado en {slot}",
+    "more": "Más para {name}",
+    "deleteAsk": "¿Eliminar el archivo {name}?",
+    "deleteMessage": "Esto elimina permanentemente la instantánea archivada del almacenamiento de Kiln. Las partidas activas del juego no se tocan.",
+    "deletedToast": "Archivo eliminado",
+    "col": {
+      "name": "Archivo",
+      "kind": "Tipo",
+      "originalSlot": "Ranura original",
+      "archived": "Archivado",
+      "size": "Tamaño"
+    }
+  },
+  "profileSaves": {
+    "title": "Partidas del perfil",
+    "pillShared": "Partidas compartidas",
+    "pillIsolated": "{name}: partidas propias",
+    "sharedTitle": "Mundos y personajes compartidos",
+    "isolatedTitle": "Mundos y personajes propios ({name})",
+    "sharedDesc": "{name} usa los mundos y personajes compartidos de Enshrouded, como cualquier otro perfil sin aislar.",
+    "sharedDescNoProfile": "No hay ningún perfil cargado. Enshrouded usa los mundos y personajes compartidos.",
+    "isolatedDesc": "Al cambiar de perfil, Kiln hace copia de seguridad, guarda e intercambia automáticamente los mundos, personajes y datos de Kiln de este perfil. Los ajustes de cuenta siguen compartidos.",
+    "pendingRecovery": "Se detectó un intercambio de partidas interrumpido. Kiln lo recuperará de forma segura en la próxima acción de partidas o perfil.",
+    "steamCloudHint": "Steam Cloud sincroniza la carpeta de partidas activa. Si Steam pregunta por un conflicto tras cambiar de perfil, elige los archivos locales.",
+    "stashedSummary": "Conjuntos guardados: {list}",
+    "enableAction": "Usar partidas propias…",
+    "disableAction": "Gestionar aislamiento…",
+    "configureAction": "Configurar…",
+    "fieldLabel": "Mundos y personajes",
+    "fieldHint": "Opcional: da a este perfil sus propios mundos y personajes en lugar de compartir las ranuras de Enshrouded.",
+    "modalTitle": "Mundos y personajes para {name}",
+    "modeLabel": "Ranuras de partidas para este perfil",
+    "modeHint": "Desactivado por defecto. Al activarlo, Kiln crea una copia de seguridad e intercambia mundos y personajes al cambiar de perfil.",
+    "modeShared": "Partidas compartidas",
+    "modeIsolated": "Partidas propias",
+    "seedLabel": "Mundos y personajes iniciales",
+    "seedCopy": "Copiar mundos y personajes actuales",
+    "seedCopyHint": "Guarda una copia de tus partidas actuales en este perfil dejando intacto el conjunto compartido.",
+    "seedEmpty": "Empezar con ranuras vacías",
+    "seedEmptyHint": "Da a este perfil ranuras vacías de mundos y personajes. Tus partidas compartidas quedan guardadas a salvo.",
+    "seedKeep": {
+      "one": "Conservar la partida guardada de este perfil ({count} archivo)",
+      "other": "Conservar las partidas guardadas de este perfil ({count} archivos)"
+    },
+    "seedKeepHint": "Reutiliza los mundos y personajes guardados anteriormente para este perfil.",
+    "disableNotice": "Al desactivarlo vuelves a los mundos y personajes compartidos. Las partidas aisladas de este perfil siguen guardadas para que no se pierda nada.",
+    "saveAction": "Aplicar ajuste de partidas",
+    "enabledToast": "{name} ahora usa sus propios mundos y personajes",
+    "disabledToast": "{name} ahora usa mundos y personajes compartidos"
   }
 }

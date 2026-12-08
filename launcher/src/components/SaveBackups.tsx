@@ -19,6 +19,7 @@ export function backupReasonText(b: Pick<SaveBackup, "reason" | "withoutMods" | 
     case "modpack": return t("saveBackups.reason.modpack");
     case "manual": return t("saveBackups.reason.manual");
     case "restore": return t("saveBackups.reason.restore");
+    case "profile-swap": return t("saveBackups.reason.profileSwap");
     default: return String(b.reason);
   }
 }
