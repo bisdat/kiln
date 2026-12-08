@@ -510,8 +510,17 @@
       "labelSize": "Beschriftungsgröße",
       "iconSize": "Symbolgröße",
       "labelFont": "Schriftart",
-      "size": {"s": "Klein", "m": "Mittel", "l": "Groß", "xl": "Sehr groß"},
-      "font": {"original": "Original", "sans": "Sans", "system": "System"},
+      "size": {
+        "s": "Klein",
+        "m": "Mittel",
+        "l": "Groß",
+        "xl": "Sehr groß"
+      },
+      "font": {
+        "original": "Original",
+        "sans": "Sans",
+        "system": "System"
+      },
       "chestGold": "Goldtruhe",
       "chestSilver": "Silbertruhe",
       "chestWood": "Holztruhe",
@@ -3950,7 +3959,9 @@
     "copyOf": "Eine Kopie von {name}: seine Mods, Schalter und Konfigurationen.",
     "copyName": "{name} Kopie",
     "renamed": "Umbenannt in {name}",
-    "renameTitle": "{name} umbenennen"
+    "renameTitle": "{name} umbenennen",
+    "ownSaves": "Eigene Spielstände",
+    "savesIsolation": "Welten & Charaktere…"
   },
   "restoreDataOffer": {
     "title": "Die Daten des Spiels wiederherstellen",
@@ -3973,7 +3984,8 @@
       "restore": "vor Wiederherstellung",
       "withoutMods": "vor einem Start ohne Mods",
       "unverified": "vor einem ungeprüften Start",
-      "newBuild": "vor neuer Spielversion"
+      "newBuild": "vor neuer Spielversion",
+      "profileSwap": "vor Profilwechsel"
     },
     "title": "Sicherungen",
     "when": "Wann",
@@ -5207,7 +5219,9 @@
       "file": "Datei",
       "kind": "Art",
       "changed": "Geändert",
-      "size": "Größe"
+      "size": "Größe",
+      "save": "Spielstand",
+      "slot": "Platz"
     },
     "sub": {
       "one": "{count} Spielstanddatei. Kiln sichert sie vor einem Start mit anderen Mods und behält die letzten Sicherungen.",
@@ -5217,7 +5231,18 @@
     "steamUser": "Steam-Nutzer {id}",
     "openFolder": "Spielstandordner öffnen",
     "unavailable": "Spielstände nicht verfügbar",
-    "none": "Keine Spielstände gefunden"
+    "none": "Keine Spielstände gefunden",
+    "worldsAndChars": "Welten & Charaktere",
+    "slotUsageKsd": "{worlds} / 10 Welten · {characters} / 10 Charaktere",
+    "slotUsageSimple": "{worlds} Welten · {characters} Charaktere",
+    "runningSaves": "Schließe das Spiel, bevor du Plätze freigibst, Archive wiederherstellst oder die Spielstand-Trennung änderst.",
+    "noneSlots": "Keine Welten oder Charaktere im aktiven Spielstandordner gefunden",
+    "fileCount": {
+      "one": "{count} Datei",
+      "other": "{count} Dateien"
+    },
+    "kilnDataBadge": "Kiln-Daten",
+    "steamCloudBadge": "Steam Cloud"
   },
   "ticks": {
     "now": "jetzt",
@@ -7432,5 +7457,93 @@
     "kept": "kiln/data/characters und kiln/data/worlds bleiben erhalten. Sie bewahren das Spielerlager, bis du Kiln wieder installierst.",
     "unreadable": "Einige gespeicherte Einträge können nicht angezeigt werden. Sie bleiben unverändert.",
     "modItems": "{count} Stapel mit Mod-Gegenständen bleiben im Lager: Sie benötigen ihren Mod."
+  },
+  "saveArchives": {
+    "title": "Archivierte Welten & Charaktere",
+    "sub": "Geprüfte Schnappschüsse im Kiln-Speicher. Stelle sie jederzeit in einen freien Platz wieder her.",
+    "label": "Spielstand-Archive",
+    "unavailable": "Archive nicht verfügbar",
+    "none": "Keine archivierten Welten oder Charaktere",
+    "noneHint": "Archiviere oben eine Welt oder einen Charakter, um einen geprüften Schnappschuss zu speichern und den Spielplatz optional freizugeben.",
+    "closeGame": "Spiel zuerst schließen",
+    "archiveSlot": "Kopie archivieren…",
+    "freeSlot": "Archivieren & Platz freigeben",
+    "archiveAction": "Kopie archivieren",
+    "freeSlotAction": "Archivieren & Platz freigeben",
+    "archiveTitle": "{slot} archivieren",
+    "archiveName": "Archivname",
+    "archiveNamePlaceholder": "Haupt-Überlebenswelt",
+    "archiveNote": "Notiz",
+    "archiveNotePlaceholder": "Vor einem Neubeginn",
+    "freeSlotToggle": "Diesen Spielplatz nach Prüfung des Archivs freigeben",
+    "freeSlotHint": "Kiln schreibt und prüft jede Datei und Prüfsumme im Archiv, bevor die aktiven Dateien entfernt werden.",
+    "steamCloudFreeTitle": "Steam Cloud könnte gelöschte Spielstände wiederherstellen",
+    "steamCloudFreeWarning": "Dieser Spielstand liegt in Steam Cloud. Steam kann entfernte Dateien beim nächsten Start wieder herunterladen, sofern du Steam Cloud für Enshrouded nicht pausierst oder bei einem Cloud-Konflikt lokale Dateien wählst.",
+    "archivedToast": "{name} archiviert",
+    "archivedFreedToast": "{name} archiviert und Platz freigegeben",
+    "archivedCloudDetail": "Falls Steam beim nächsten Start wegen eines Cloud-Konflikts fragt, wähle die lokalen Dateien.",
+    "slotWorld": "Weltplatz {n}",
+    "slotCharacter": "Charakterplatz {n}",
+    "slotLegacyWorld": "Weltplatz {n} ({id})",
+    "slotLegacyCharacters": "Ältere Charaktere",
+    "restore": "Wiederherstellen",
+    "restoreTitle": "{name} wiederherstellen",
+    "restoreSlot": "Zielplatz",
+    "restoreSlotFree": "{slot} (frei)",
+    "restoreSlotOriginalFree": "{slot} (Original · frei)",
+    "restoreSlotOccupied": "{slot} (belegt: {file})",
+    "restoreAllFull": "Alle Spielplätze sind derzeit belegt. Gib zuerst einen Platz frei oder wähle unten einen Platz zum Ersetzen nach Sicherung.",
+    "restoreOccupiedBanner": "Dieser Platz ist aktuell durch {file} belegt. Kiln sichert deine aktuellen Spielstände vor dem Ersetzen.",
+    "restoreOverwriteConfirm": "Aktuelle Spielstände sichern und diesen belegten Platz ersetzen",
+    "restoreSteamCloud": "Falls Steam Cloud beim nächsten Start fragt, welche Kopie behalten werden soll, wähle {local}.",
+    "restoredToast": "{name} in {slot} wiederhergestellt",
+    "more": "Mehr für {name}",
+    "deleteAsk": "Archiv {name} löschen?",
+    "deleteMessage": "Dadurch wird der archivierte Schnappschuss dauerhaft aus dem Kiln-Speicher entfernt. Aktive Spielstände im Spielordner bleiben unberührt.",
+    "deletedToast": "Archiv gelöscht",
+    "col": {
+      "name": "Archiv",
+      "kind": "Art",
+      "originalSlot": "Ursprungsplatz",
+      "archived": "Archiviert",
+      "size": "Größe"
+    }
+  },
+  "profileSaves": {
+    "title": "Profil-Spielstände",
+    "pillShared": "Gemeinsame Spielstände",
+    "pillIsolated": "{name}: eigene Spielstände",
+    "sharedTitle": "Gemeinsame Welten & Charaktere",
+    "isolatedTitle": "Eigene Welten & Charaktere ({name})",
+    "sharedDesc": "{name} nutzt die gemeinsamen Welten und Charaktere von Enshrouded, wie jedes andere nicht getrennte Profil.",
+    "sharedDescNoProfile": "Kein Profil geladen. Enshrouded nutzt die gemeinsamen Welten und Charaktere.",
+    "isolatedDesc": "Beim Profilwechsel sichert, verwahrt und tauscht Kiln automatisch Welten, Charaktere und Kiln-Daten dieses Profils. Kontoeinstellungen bleiben gemeinsam.",
+    "pendingRecovery": "Ein unterbrochener Spielstand-Wechsel wurde erkannt. Kiln stellt ihn beim nächsten Spielstand- oder Profilvorgang sicher wieder her.",
+    "steamCloudHint": "Steam Cloud synchronisiert den aktiven Spielstandordner. Wähle nach einem Profilwechsel bei einem Cloud-Konflikt lokale Dateien.",
+    "stashedSummary": "Verwahrte Spielstandsets: {list}",
+    "enableAction": "Eigene Spielstände nutzen…",
+    "disableAction": "Trennung verwalten…",
+    "configureAction": "Einrichten…",
+    "fieldLabel": "Welten & Charaktere",
+    "fieldHint": "Optional: Gib diesem Profil eigene Welten und Charaktere statt der gemeinsamen Spielplätze von Enshrouded.",
+    "modalTitle": "Welten & Charaktere für {name}",
+    "modeLabel": "Spielstandplätze für dieses Profil",
+    "modeHint": "Standardmäßig aus. Wenn aktiv, erstellt Kiln eine Sicherung und tauscht Welten und Charaktere bei jedem Profilwechsel.",
+    "modeShared": "Gemeinsame Spielstände",
+    "modeIsolated": "Eigene Spielstände",
+    "seedLabel": "Start-Welten & -Charaktere",
+    "seedCopy": "Aktuelle Welten & Charaktere kopieren",
+    "seedCopyHint": "Übernimmt eine Kopie deiner aktuellen Spielstände in dieses Profil und lässt das gemeinsame Set unverändert.",
+    "seedEmpty": "Mit leeren Plätzen starten",
+    "seedEmptyHint": "Gibt diesem Profil leere Welt- und Charakterplätze. Deine gemeinsamen Spielstände bleiben sicher verwahrt.",
+    "seedKeep": {
+      "one": "Vorhandenen verwahrten Spielstand dieses Profils behalten ({count} Datei)",
+      "other": "Vorhandene verwahrte Spielstände dieses Profils behalten ({count} Dateien)"
+    },
+    "seedKeepHint": "Verwendet die zuvor für dieses Profil verwahrten Welten und Charaktere weiter.",
+    "disableNotice": "Beim Ausschalten kehrst du zu den gemeinsamen Welten und Charakteren zurück. Die getrennten Spielstände dieses Profils bleiben sicher verwahrt.",
+    "saveAction": "Spielstand-Einstellung anwenden",
+    "enabledToast": "{name} nutzt jetzt eigene Welten & Charaktere",
+    "disabledToast": "{name} nutzt jetzt gemeinsame Welten & Charaktere"
   }
 }

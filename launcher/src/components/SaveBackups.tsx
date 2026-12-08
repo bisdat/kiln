@@ -19,6 +19,7 @@ export function backupReasonText(b: Pick<SaveBackup, "reason" | "withoutMods" | 
     case "modpack": return t("saveBackups.reason.modpack");
     case "manual": return t("saveBackups.reason.manual");
     case "restore": return t("saveBackups.reason.restore");
+    case "profile-swap": return t("saveBackups.reason.profileSwap");
     default: return String(b.reason);
   }
 }
@@ -34,6 +35,12 @@ export function SaveBackups({ gameId, profileId, title }: { gameId: string; prof
   const running = !!status.data?.running;
   const rows = (q.data ?? []).filter((b) => !profileId || b.profileId === profileId);
   const refresh = () => qc.invalidateQueries({ queryKey: qk.backups(gameId) });
+  const refreshAfterRestore = () => {
+    refresh();
+    qc.invalidateQueries({ queryKey: qk.saves(gameId) });
+    qc.invalidateQueries({ queryKey: qk.saveSlots(gameId) });
+    qc.invalidateQueries({ queryKey: ["saves_archive_slots", gameId] });
+  };
 
   const cols: Column<SaveBackup>[] = [
     { key: "created", header: t("saveBackups.when"), width: "minmax(0, 1.2fr)", sort: (a, b) => a.created.localeCompare(b.created), render: (b) => <span title={fmtTime(b.created)}>{fmtAgo(b.created)}</span> },
@@ -58,7 +65,7 @@ export function SaveBackups({ gameId, profileId, title }: { gameId: string; prof
       <ConfirmDanger open={!!restore} onClose={() => setRestore(null)} title={t("saveBackups.restoreAsk")} word={t("common.confirmWord.restore")} action={t("saveBackups.restore")}
         message={rich("saveBackups.restoreMessage", { local: <b>{t("saveBackups.local")}</b> })}
         onConfirm={async () => {
-          try { await api.savesRestore(gameId, restore!.id); toast.ok(t("saveBackups.restored")); refresh(); }
+          try { await api.savesRestore(gameId, restore!.id); toast.ok(t("saveBackups.restored")); refreshAfterRestore(); }
           catch (e) { toast.error(e); throw e; }
         }} />
       <ConfirmDanger open={!!del} onClose={() => setDel(null)} title={t("saveBackups.deleteAsk")} word={t("common.confirmWord.delete")} action={t("common.delete")}

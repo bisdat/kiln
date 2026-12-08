@@ -614,6 +614,8 @@ export interface Profile {
   /** The last few mod sets from before a bulk switch, oldest first (kiln_manage::profile::ModSet, at most
    *  MOD_SETS_KEPT): "Restore the mod set from before …". Absent when none; a copy of the profile starts without. */
   modSets?: ModSet[];
+  /** Opt-in per-profile worlds and characters (default false: shared saves across profiles). */
+  isolatedSaves?: boolean;
 }
 /** The mods that were on and off right before a bulk switch, as "<kind>/<id>". */
 export interface ModSet {
@@ -638,6 +640,7 @@ export interface ProfileSummary {
   counts: Record<ModKind, number>;
   server: BoundServer | null;
   active: GameId[];
+  isolatedSaves?: boolean;
 }
 export interface Activation {
   gameId: GameId;
@@ -1316,7 +1319,7 @@ export interface SaveSlot {
 export interface SaveBackup {
   id: string;
   created: string;
-  reason: "launch" | "modpack" | "manual" | "restore";
+  reason: "launch" | "modpack" | "manual" | "restore" | "profile-swap";
   profileId: ProfileId | null;
   fingerprint: string | null;
   note: string | null;
@@ -1329,6 +1332,98 @@ export interface SaveBackup {
   /** (0.2.0-dev.32.14) Made by Kiln's core in the game folder (kiln/backups/new-build) before the first start of a game build
    *  it has no verified record of, whoever started it (the launcher or Steam's Play button): that exe's SHA-256. */
   newBuild?: string | null;
+}
+export type ArchiveKind = "world" | "character";
+export type SlotFormat = "ksd" | "legacy-hex" | "legacy-characters";
+export interface LogicalSaveSlot {
+  id: string;
+  kind: ArchiveKind;
+  format: SlotFormat;
+  slotKey: string;
+  slotIndex?: number | null;
+  primaryFile: string;
+  primaryPath: string;
+  files: string[];
+  fileCount: number;
+  size: number;
+  modified: string;
+  dirLabel: string;
+  subdir: string;
+  steamId?: string | null;
+  steamCloud: boolean;
+  entityGuid?: string | null;
+  displayName?: string | null;
+  hasKilnData: boolean;
+  kilnDataFiles: number;
+}
+export interface SaveArchive {
+  id: string;
+  gameId: GameId;
+  name: string;
+  kind: ArchiveKind;
+  slotFormat: SlotFormat;
+  originalSlot: string;
+  originalSlotIndex?: number | null;
+  sourceDirLabel: string;
+  sourceSubdir?: string;
+  steamId?: string | null;
+  entityGuid?: string | null;
+  created: string;
+  note?: string | null;
+  freedSlot: boolean;
+  hasKilnData: boolean;
+  files: number;
+  bytes: number;
+  manifestSha256: string;
+}
+export interface ArchiveSlotResult {
+  archive: SaveArchive;
+  freedFiles: string[];
+  steamCloudWarning: boolean;
+}
+export interface SlotOccupancy {
+  slotKey: string;
+  slotIndex?: number | null;
+  file: string;
+  occupied: boolean;
+  existingFile?: string | null;
+  isOriginal: boolean;
+  recommended: boolean;
+  targetDirLabel: string;
+  steamCloud: boolean;
+}
+export interface RestoreArchiveResult {
+  archiveId: string;
+  restoredSlot: string;
+  restoredFiles: string[];
+  backupId?: string | null;
+  steamCloudWarning: boolean;
+}
+export type SaveOwner = { kind: "shared" } | { kind: "profile"; profileId: ProfileId };
+export type SeedMode = "copy-current" | "empty" | "keep-existing";
+export interface StashedProfileInfo {
+  profileId: ProfileId;
+  profileName: string;
+  files: number;
+  bytes: number;
+  updated: string;
+}
+export interface ProfileSavesStatus {
+  gameId: GameId;
+  activeProfileId?: ProfileId | null;
+  activeProfileName?: string | null;
+  isolated: boolean;
+  liveOwner: SaveOwner;
+  steamCloud: boolean;
+  recoveryNote?: string | null;
+  pendingRecovery: boolean;
+  stashedProfiles: StashedProfileInfo[];
+}
+export interface SetIsolationResult {
+  profile: Profile;
+  status?: ProfileSavesStatus | null;
+  backupId?: string | null;
+  steamCloudWarning: boolean;
 }
 export interface EditorSaveFile {
   path: string;
@@ -2724,6 +2819,23 @@ export const savesBackups = (gameId: GameId) => call<SaveBackup[]>("saves_backup
 export const savesBackup = (gameId: GameId, note: string | null = null) => call<SaveBackup>("saves_backup", { gameId, note });
 export const savesRestore = (gameId: GameId, backupId: string) => call<null>("saves_restore", { gameId, backupId });
 export const savesDelete = (gameId: GameId, backupId: string) => call<null>("saves_delete", { gameId, backupId });
+export const savesSlots = (gameId: GameId) => call<LogicalSaveSlot[]>("saves_slots", { gameId });
+export const savesArchives = (gameId: GameId) => call<SaveArchive[]>("saves_archives", { gameId });
+export const savesArchive = (gameId: GameId, path: string, name: string, note: string | null, freeSlot: boolean) =>
+  call<ArchiveSlotResult>("saves_archive", { gameId, path, name, note, freeSlot });
+export const savesArchiveSlots = (gameId: GameId, archiveId: string) =>
+  call<SlotOccupancy[]>("saves_archive_slots", { gameId, archiveId });
+export const savesArchiveRestore = (gameId: GameId, archiveId: string, targetSlot: string | null, allowOverwrite: boolean) =>
+  call<RestoreArchiveResult>("saves_archive_restore", { gameId, archiveId, targetSlot, allowOverwrite });
+export const savesArchiveDelete = (gameId: GameId, archiveId: string) =>
+  call<null>("saves_archive_delete", { gameId, archiveId });
+export const savesProfileStatus = (gameId: GameId) => call<ProfileSavesStatus>("saves_profile_status", { gameId });
+export const savesProfileSetIsolation = (
+  profileId: ProfileId,
+  gameId: GameId | null,
+  isolated: boolean,
+  seedMode: SeedMode | null = null,
+) => call<SetIsolationResult>("saves_profile_set_isolation", { profileId, gameId, isolated, seedMode });
 
 // editor.rs (the vendored Save Editor's commands)
 const bytes = (data: Uint8Array | number[]) => (data instanceof Uint8Array ? Array.from(data) : data);
@@ -3051,6 +3163,8 @@ export const COMMANDS = [
   "registry_report_read", "registry_pack_level_cap",
   "registry_rollback", "registry_replay_opt_ins", "registry_replay_opt",
   "saves_list", "saves_backups", "saves_backup", "saves_restore", "saves_delete",
+  "saves_slots", "saves_archives", "saves_archive", "saves_archive_slots", "saves_archive_restore", "saves_archive_delete",
+  "saves_profile_status", "saves_profile_set_isolation",
   "editor_list_saves", "editor_file_info", "editor_read_file", "editor_zstd_decompress", "editor_zstd_compress",
   "editor_game_running", "editor_backup_file", "editor_write_save", "editor_list_backups", "editor_restore_backup", "editor_open_backups",
   "editor_storage_read", "editor_return_storage",
