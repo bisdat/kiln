@@ -974,7 +974,7 @@ pub struct Finding {
     /// `mod-failed`, `hosted-mods`, `hosted-off`, `crash`, `profile-invalid`, `newer-mods`, `mod-built-for-older-game`, `no-game`,
     /// `sf-startup-failed`, `sf-startup-skipped`,
     /// `sf-mod-bundled-newer`, `ioring-kiln-content`, `server-usergroups-capital-keys`, `auto-loot-double`,
-    /// `optiscaler`, `optiscaler-twice`, `install-blocked`; from the launcher ([`ReportInput::findings`]): `webkit-sandbox`, `launcher-files-missing`,
+    /// `clr-failed`, `optiscaler`, `optiscaler-twice`, `optiscaler-dbghelp-wine`, `optiscaler-menu-key`, `install-blocked`; from the launcher ([`ReportInput::findings`]): `webkit-sandbox`, `launcher-files-missing`,
     /// `server-kiln-silent` (since 0.2.0-dev.32.17: a local server runs without the Kiln in its folder, server::run::kiln_silent_finding).
     pub id: String,
     pub level: Level,
@@ -1843,6 +1843,96 @@ pub(crate) fn failed_word(w: &str) -> bool {
     w.contains("fail") || w.contains("error") || w.contains("refus")
 }
 
+/// Reason `kiln/state/mods.json` is stale from an earlier run, or `None` when it belongs to the last boot.
+/// Prefers `bootId` comparison with `boot.json`; falls back to CLR failure, safe idle, pid, and start timestamp for older files.
+fn mods_stale_reason(
+    m: &crate::state::ModsJson,
+    boot: Option<&crate::state::BootJson>,
+    log_boot: Option<&crate::logs::BootState>,
+    clr_failed: bool,
+) -> Option<String> {
+    let log_pid = log_boot.and_then(|s| s.pid).map(u64::from);
+    let boot_pid = boot.map(|b| u64::from(b.pid));
+    let last_pid = log_pid.or(boot_pid);
+    let boot_matches_log = log_pid.is_none() || boot_pid == log_pid;
+    if clr_failed {
+        return Some(match m.boot_id.as_deref() {
+            Some(m_id) => format!("the .NET host failed at the last start (mods.json is from bootId {m_id})"),
+            None => "the .NET host failed at the last start (mods.json has no bootId)".into(),
+        });
+    }
+    if boot_matches_log && let Some(b) = boot {
+        if b.safe_idle.is_some() {
+            return Some("Kiln stayed idle at the last start and did not start .NET".into());
+        }
+        if let (Some(b_id), Some(m_id)) = (b.boot_id.as_deref(), m.boot_id.as_deref()) {
+            return (b_id != m_id).then(|| format!("bootId {m_id} != last start's {b_id}"));
+        }
+    }
+    if let Some(p) = last_pid
+        && u64::from(m.pid) != p
+    {
+        return Some(format!("written by pid {}, last start was pid {p}", m.pid));
+    }
+    if boot_matches_log && let Some(b) = boot
+        && let (Some(w), Some(start_ms)) = (crate::util::parse_rfc3339(&m.written), boot_start_ms(b))
+        && w.saturating_mul(1000) < start_ms.saturating_sub(2000)
+    {
+        return Some(format!("written at {}, before the last start began", m.written));
+    }
+    None
+}
+
+fn menu_key_name_is_insert(key: &str) -> bool {
+    let low = key.trim().to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "" | "none" | "insert" | "wheelup" | "wheeldown" | "wheelleft" | "wheelright"
+    ) || low.starts_with("pad:")
+    {
+        return true;
+    }
+    low.strip_prefix("key")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<u32>() == Ok(45))
+}
+
+/// True unless `<config>/keybinds.json` explicitly binds `"kiln.menu"` away from `Insert`.
+fn kiln_menu_key_is_insert(
+    game: &Path,
+    dirs: Option<&DataDirs>,
+    profile: Option<&ProfileFile>,
+    boot: Option<&crate::state::BootJson>,
+    install: Option<&crate::game::GameInstall>,
+) -> bool {
+    let mut paths = Vec::new();
+    if let (Some(d), Some(p)) = (dirs, profile) {
+        paths.push(d.profile(&p.id).join("config/keybinds.json"));
+        paths.push(game.join("kiln/profiles").join(&p.id).join("config/keybinds.json"));
+    }
+    if let (Some(b), Some(i)) = (boot, install)
+        && let Some(cfg) = b.paths.config.as_deref()
+        && let Ok(host) = crate::winpath::to_host(cfg, i)
+    {
+        paths.push(host.join("keybinds.json"));
+    }
+    paths.push(game.join(crate::paths::game::CONFIG).join("keybinds.json"));
+    for p in paths {
+        if let Ok(meta) = std::fs::metadata(&p)
+            && meta.is_file()
+        {
+            if meta.len() <= 1024 * 1024
+                && let Ok(text) = std::fs::read_to_string(&p)
+                && let Ok(v) = crate::jsonc::parse(&text)
+                && let Some(key) = v.pointer("/bindings/kiln.menu").and_then(|k| k.as_str())
+            {
+                return menu_key_name_is_insert(key);
+            }
+            return true;
+        }
+    }
+    true
+}
+
 // ---------------------------------------------------------------- mods in the game folder
 
 /// The game's `kiln/profile.json` as a launcher profile, for [`crate::found::scan`]: the same lists and the same
@@ -2273,6 +2363,13 @@ pub fn build(input: &ReportInput) -> Report {
             "OptiScaler is installed more than once in the game folder: {}. More than one copy can run at the same time, and they work against \
              each other (each hooks the same graphics calls). Keep one copy and remove the others.", copies.join(", ")));
     }
+    let is_wine = matches!(facts.platform, Some(crate::game::Platform::Proton | crate::game::Platform::Wine));
+    if is_wine && copies.iter().any(|c| c.eq_ignore_ascii_case("dbghelp.dll")) {
+        cx.find("optiscaler-dbghelp-wine", Level::Problem,
+            "OptiScaler is installed as dbghelp.dll under Wine/Proton, which blocks Kiln's .NET host from starting (often error 0x8007013d) \
+             so C# mods and Kiln menus do not load. Rename dbghelp.dll to dxgi.dll in the game folder and change WINEDLLOVERRIDES from \
+             dbghelp=n,b to dxgi=n,b.");
+    }
     // (support-report-gfx) the files that decide what an upscaler sees, by name, size and time only (a dedicated server draws
     // nothing: not listed there)
     if facts.side != Some("server") {
@@ -2422,10 +2519,44 @@ pub fn build(input: &ReportInput) -> Report {
         let line = if cut { OVERLAY_GUARD_UNREADABLE.into() } else { overlay_guard_line(&String::from_utf8_lossy(&bytes)) };
         let _ = writeln!(ls, "Overlay guard: {line}");
     }
+    if !copies.is_empty()
+        && crate::game::overlay_anyway(&game)
+        && crate::engines::OptiScalerIni::read(&game).overlay_menu != Some(false)
+        && crate::engines::OptiScalerIni::read_shortcut_is_insert(&game)
+        && kiln_menu_key_is_insert(&game, dirs.as_ref(), profile.as_ref(), boot.as_ref(), install.as_ref())
+    {
+        cx.find("optiscaler-menu-key", Level::Warning,
+            "Kiln's in-game overlay (kiln.json ui.overlay \"on\") and OptiScaler's menu are both enabled and both default to Insert. \
+             Opening one menu may trigger both or leave input captured by OptiScaler. Rebind one key (e.g. ShortcutKey=0x24 in \
+             OptiScaler.ini for Home, or Kiln > Keys in-game) or turn off one overlay (OverlayMenu=false in OptiScaler.ini or ui.overlay to auto).");
+    }
+    let kiln_log_boot = tail(&rel(&game, "kiln/logs/kiln.log"), KILN_LOG_MAX)
+        .ok()
+        .flatten()
+        .map(|(text, _)| crate::logs::boot_state(&text));
+    let boot_pid = boot.as_ref().map(|b| u64::from(b.pid));
+    let log_pid = kiln_log_boot.as_ref().and_then(|s| s.pid).map(u64::from);
+    let last_pid = log_pid.or(boot_pid);
+    let boot_matches_log = log_pid.is_none() || boot_pid == log_pid;
+    let log_clr_ok = kiln_log_boot.as_ref().is_some_and(|s| s.started && s.clr_started);
+    let log_clr_failed = kiln_log_boot.as_ref().is_some_and(|s| s.started && !s.clr_started && !s.clr_errors.is_empty());
+    let boot_clr_failed = !log_clr_ok && boot_matches_log && boot.as_ref().and_then(|b| b.clr.as_ref()).is_some_and(|c| !c.started && c.error.is_some());
+    let clr_failed = log_clr_failed || boot_clr_failed;
+    if clr_failed {
+        let detail = kiln_log_boot.as_ref()
+            .filter(|s| !s.clr_errors.is_empty())
+            .map(|s| s.clr_errors.iter().take(3).cloned().collect::<Vec<_>>().join("; "))
+            .or_else(|| boot.as_ref().and_then(|b| b.clr.as_ref()).and_then(|c| c.error.clone()))
+            .unwrap_or_else(|| "see [kiln] clr lines in kiln.log".into());
+        let _ = writeln!(ls, "CLR host:      failed ({detail})");
+        cx.find("clr-failed", Level::Problem, format!(
+            "Kiln's .NET host (Kiln.Host) failed to start at the last start, so no C# mods or Kiln menus loaded ({detail})."));
+    }
     let mods = crate::state::read_mods(&game).unwrap_or_else(|e| {
         cx.err("kiln/state/mods.json", e.message);
         None
     });
+    let mods_stale = mods.as_ref().and_then(|m| mods_stale_reason(m, boot.as_ref(), kiln_log_boot.as_ref(), clr_failed));
     let native = crate::state::read_native(&game).unwrap_or_else(|e| {
         cx.err("kiln/state/native.json", e.message);
         None
@@ -2434,15 +2565,19 @@ pub fn build(input: &ReportInput) -> Report {
     // a client's server mods: skipped in the menu, they start with the player's own world (docs/kiln/client.md)
     let (mut hosted, mut hosted_off): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
     if let Some(m) = &mods {
-        let _ = writeln!(ls, "Kiln mods (mods.json, {}):", m.written);
-        for x in &m.mods {
-            let st = format!("{:?}", x.state).to_lowercase();
-            let _ = writeln!(ls, "  {:<32} {:<16} {:<9}{}", x.id, x.version.as_deref().unwrap_or("-"), st, x.reason.as_deref().map(|r| format!(" {r}")).unwrap_or_default());
-            if x.state == crate::state::ManagedState::Skipped {
-                match x.reason.as_deref() {
-                    Some(crate::profile::GAME_HOSTED_WAITING) => hosted.push(&x.id),
-                    Some(crate::profile::GAME_HOSTED_OFF) => hosted_off.push(&x.id),
-                    _ => {}
+        if let Some(why) = &mods_stale {
+            let _ = writeln!(ls, "Kiln mods (mods.json, {}): stale from an earlier run ({why}); skipped.", m.written);
+        } else {
+            let _ = writeln!(ls, "Kiln mods (mods.json, {}):", m.written);
+            for x in &m.mods {
+                let st = format!("{:?}", x.state).to_lowercase();
+                let _ = writeln!(ls, "  {:<32} {:<16} {:<9}{}", x.id, x.version.as_deref().unwrap_or("-"), st, x.reason.as_deref().map(|r| format!(" {r}")).unwrap_or_default());
+                if x.state == crate::state::ManagedState::Skipped {
+                    match x.reason.as_deref() {
+                        Some(crate::profile::GAME_HOSTED_WAITING) => hosted.push(&x.id),
+                        Some(crate::profile::GAME_HOSTED_OFF) => hosted_off.push(&x.id),
+                        _ => {}
+                    }
                 }
             }
         }
@@ -2478,7 +2613,6 @@ pub fn build(input: &ReportInput) -> Report {
     }
     // The state files of the last start. An engine plugin's file written before that start began is of an earlier one: the
     // Engines list shows it marked, and nothing below reads it as the last start's (a missing file says as much).
-    let boot_pid = boot.as_ref().map(|b| u64::from(b.pid));
     let start_ms = boot.as_ref().and_then(boot_start_ms);
     let earlier = |st: &serde_json::Value| written_before_start(st, start_ms, boot_pid);
     fn current<'a>(e: &'a engine_mods::EngineStatus, earlier: &dyn Fn(&serde_json::Value) -> Option<i64>) -> Option<&'a serde_json::Value> {
@@ -2501,10 +2635,7 @@ pub fn build(input: &ReportInput) -> Report {
         }
     }
     // the last start's process: kiln.log's last boot (written first: a start that did not get to boot.json, KR-YNQZ),
-    // else boot.json's
-    let log_pid = tail(&rel(&game, "kiln/logs/kiln.log"), KILN_LOG_MAX).ok().flatten()
-        .and_then(|(text, _)| crate::logs::boot_state(&text).pid).map(u64::from);
-    let last_pid = log_pid.or(boot_pid);
+    // else boot.json's (already parsed before mods.json above)
     // Kiln hosted ShroudForge in the start its state file is of: that file's pid, when it is the last start's (the
     // process above, when one is known; boot.json's alone would take a pair of the start before for a later start
     // that ended before its boot.json). Without a pid the file is of no known start.
@@ -2685,7 +2816,7 @@ pub fn build(input: &ReportInput) -> Report {
     check_loaders_in_folder(&mut cx, &proxies, facts.platform, &aside, &ran);
     // the files of the last start, as the launcher's Play page reads them (start_failures.rs), of whatever start here, bar the engine
     // files an earlier start wrote
-    let failed: Vec<String> = crate::start_failures::collect(boot.as_ref(), mods.as_ref(), native.as_ref(),
+    let failed: Vec<String> = crate::start_failures::collect(boot.as_ref(), if mods_stale.is_some() { None } else { mods.as_ref() }, native.as_ref(),
         &crate::start_failures::engine_states(&engines).into_iter().filter(|(_, st)| earlier(st).is_none()).collect::<Vec<_>>(), None)
         .iter().map(|f| f.report_line()).collect();
     if !failed.is_empty() {

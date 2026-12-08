@@ -333,6 +333,8 @@ pub struct ModsJson {
     pub pid: u32,
     pub written: String,
     pub generation: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot_id: Option<String>,
     #[serde(default)]
     pub side: Option<RunSide>,
     #[serde(default)]

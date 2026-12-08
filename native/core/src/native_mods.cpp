@@ -26,6 +26,7 @@
 #include "log.h"
 #include "native_gate.h"
 #include "native_mods_semver.h"
+#include "native_unsupported.h"
 #include "nlohmann/json.hpp"
 #include "profile.h"
 #include "registry.h"
@@ -789,6 +790,10 @@ void write_state() {
 
 // ---- loading ----
 
+std::string unsupported_reason(std::string_view init_fn) {
+    return format_native_unsupported_reason(init_fn, side_name(), image().sha256);
+}
+
 void load_mod(Mod& m, uint32_t phase) {
     std::unique_lock lock(g_mutex);
     if (m.state != St::Pending || m.loading) return;
@@ -883,7 +888,7 @@ void load_mod(Mod& m, uint32_t phase) {
         }
         if (m.init_result == KILN_NATIVE_INIT_UNSUPPORTED) {
             reg::owner_revoke(m.owner);
-            fail(m, St::Unsupported, m.init + " says this game build or side is not supported");
+            fail(m, St::Unsupported, unsupported_reason(m.init));
             break;
         }
         if (m.init_result != KILN_NATIVE_INIT_OK) {
