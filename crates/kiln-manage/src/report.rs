@@ -318,7 +318,7 @@ pub fn redact(text: &str, r: &Redactor) -> String {
         chars = redact_paths(&chars, &r.paths);
     }
     for w in &r.words {
-        chars = redact_word(&chars, w);
+        redact_word_in_place(&mut chars, w);
     }
     chars = redact_steam_ids(&chars);
     chars = redact_ips(&chars);
@@ -712,18 +712,30 @@ fn match_path(low: &[char], i: usize, n: &PathNeedle) -> Option<usize> {
     (p == low.len() || !is_word(low[p])).then_some(p)
 }
 
-fn redact_word(text: &[char], w: &Word) -> Vec<char> {
+fn word_matches_at(text: &[char], i: usize, w: &Word, token_word: bool) -> bool {
     let n = w.text.len();
+    i + n <= text.len()
+        && text[i..i + n].iter().zip(&w.text).all(|(&a, &b)| lower(a) == b)
+        && (!w.whole || ((i == 0 || !text[i - 1].is_alphanumeric()) && (i + n == text.len() || !text[i + n].is_alphanumeric())))
+        && !(token_word && i > 0 && text[i - 1] == '<' && text.get(i + n) == Some(&'>'))
+}
+
+fn redact_word_in_place(text: &mut Vec<char>, w: &Word) {
+    let n = w.text.len();
+    if n == 0 || text.len() < n {
+        return;
+    }
     let token_word = ["home", "user", "host", "steam-name", "steamid", "player", "ip", "mac", "email", "redacted"]
         .iter().any(|t| w.text.iter().copied().eq(t.chars()));
+    let Some(first) = (0..=text.len() - n).find(|&i| word_matches_at(text, i, w, token_word)) else {
+        return;
+    };
     let mut out = Vec::with_capacity(text.len());
-    let mut i = 0;
+    out.extend_from_slice(&text[..first]);
+    let mut i = first;
     while i < text.len() {
-        let fits = i + n <= text.len()
-            && text[i..i + n].iter().zip(&w.text).all(|(&a, &b)| lower(a) == b)
-            && (!w.whole || ((i == 0 || !text[i - 1].is_alphanumeric()) && (i + n == text.len() || !text[i + n].is_alphanumeric())));
         // Explicit player names may be common words, but must not rewrite an existing redaction token.
-        if fits && !(token_word && i > 0 && text[i - 1] == '<' && text.get(i + n) == Some(&'>')) {
+        if word_matches_at(text, i, w, token_word) {
             out.extend(w.token.chars());
             i += n;
         } else {
@@ -731,7 +743,7 @@ fn redact_word(text: &[char], w: &Word) -> Vec<char> {
             i += 1;
         }
     }
-    out
+    *text = out;
 }
 
 fn ends_with_ci(out: &[char], s: &str) -> bool {
@@ -1421,7 +1433,7 @@ fn open_game_log(game: &Path, name: &str) -> std::io::Result<std::fs::File> {
     {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-            FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE};
+            FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE};
         fn pin(path: &Path) -> std::io::Result<std::fs::File> {
             // No FILE_SHARE_DELETE: keep this directory in place until the child handle is open.
             let f = std::fs::OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
@@ -1435,7 +1447,7 @@ fn open_game_log(game: &Path, name: &str) -> std::io::Result<std::fs::File> {
         let root = game.canonicalize()?;
         let _root = pin(&root)?;
         let _logs = if name == GAME_LOGS[1] { Some(pin(&root.join("logs"))?) } else { None };
-        std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(root.join(name))
     }
     #[cfg(not(any(unix, windows)))]
@@ -1911,12 +1923,22 @@ impl Ctx<'_> {
         self.findings.push(Finding { id: id.into(), level, text: redact(&text.into(), self.red) });
     }
 
-    /// Adds a text file (redacted); cut to what is left of [`TOTAL_MAX`].
+    /// Adds a text file (redacted); cut to what is left of [`TOTAL_MAX`], keeping the head.
     fn add_text(&mut self, name: &str, text: &str, note: Option<&str>) {
-        let mut t = redact(text, self.red);
-        if let Some(n) = note {
-            t = format!("{n}\n{t}");
-        }
+        self.add_text_with(name, text, note, false);
+    }
+
+    /// Adds a log/jsonl text file (redacted); if [`TOTAL_MAX`] is reached, keeps the newest tail aligned to a line boundary.
+    fn add_log_text(&mut self, name: &str, text: &str, note: Option<&str>) {
+        self.add_text_with(name, text, note, true);
+    }
+
+    fn add_text_with(&mut self, name: &str, text: &str, note: Option<&str>, keep_tail: bool) {
+        let body = redact(text, self.red);
+        let mut t = match note {
+            Some(n) => format!("{n}\n{body}"),
+            None => body.clone(),
+        };
         // left out by the player: described, never in the zip, and takes nothing of TOTAL_MAX
         if excludable(name) && self.exclude.iter().any(|e| e == name || e == EXCLUDE_OTHER_MODS) {
             self.left_out.push((name.to_string(), t.into_bytes()));
@@ -1924,14 +1946,18 @@ impl Ctx<'_> {
         }
         let left = TOTAL_MAX.saturating_sub(self.total);
         if t.len() > left {
-            const NOTE: &str = "\n... (the report's size limit cut this file)\n";
-            let mut cut = left.saturating_sub(NOTE.len());
-            while cut > 0 && !t.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            t.truncate(cut);
-            if left >= NOTE.len() {
-                t.push_str(NOTE);
+            if keep_tail {
+                t = tail_truncate(&body, left);
+            } else {
+                const NOTE: &str = "\n... (the report's size limit cut this file)\n";
+                let mut cut = left.saturating_sub(NOTE.len());
+                while cut > 0 && !t.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                t.truncate(cut);
+                if left >= NOTE.len() {
+                    t.push_str(NOTE);
+                }
             }
             self.errors.push(format!("{name}: cut, the report reached its size limit"));
         }
@@ -1939,33 +1965,33 @@ impl Ctx<'_> {
         self.files.push((name.to_string(), t.into_bytes()));
     }
 
-    /// A game file's tail (logs).
-    fn add_tail(&mut self, r: &str, max: u64) -> Option<String> {
-        let game = self.game?;
-        match tail(&rel(game, r), max) {
+    /// Adds an already-read tail result as `name`, returning its text when present.
+    fn add_tail_result(&mut self, name: &str, read: &std::result::Result<Option<(String, bool)>, String>, max: u64) -> Option<String> {
+        match read {
             Ok(Some((text, cut))) => {
                 let note = cut.then(|| format!("... (older lines left out: the last {} only)", crate::util::human_size(max)));
-                self.add_text(&format!("game/{r}"), &text, note.as_deref());
-                Some(text)
+                self.add_log_text(name, text, note.as_deref());
+                Some(text.clone())
             }
             Ok(None) => None,
             Err(e) => {
-                self.err(&format!("game/{r}"), format!("could not read: {e}"));
+                self.err(name, format!("could not read: {e}"));
                 None
             }
         }
     }
 
+    /// A game file's tail (logs).
+    fn add_tail(&mut self, r: &str, max: u64) -> Option<String> {
+        let game = self.game?;
+        let read = tail(&rel(game, r), max);
+        self.add_tail_result(&format!("game/{r}"), &read, max)
+    }
+
     /// A file's tail by its own path (a Greeneye mod's log in its folder, which may be in the launcher's Library).
     fn add_tail_at(&mut self, name: &str, p: &Path, max: u64) {
-        match tail(p, max) {
-            Ok(Some((text, cut))) => {
-                let note = cut.then(|| format!("... (older lines left out: the last {} only)", crate::util::human_size(max)));
-                self.add_text(name, &text, note.as_deref());
-            }
-            Ok(None) => {}
-            Err(e) => self.err(name, format!("could not read: {e}")),
-        }
+        let read = tail(p, max);
+        let _ = self.add_tail_result(name, &read, max);
     }
 
     /// (0.2.0-dev.32.24) The game's own log ([`GAME_LOGS`]): its last [`GAME_LOG_LINES`] lines within [`GAME_LOG_MAX`],
@@ -1976,7 +2002,7 @@ impl Ctx<'_> {
                 let (text, fewer) = last_lines(&t.report_tail, GAME_LOG_LINES);
                 let note = (t.truncated || fewer).then(|| format!("... (older lines left out: the last {GAME_LOG_LINES} lines within {} only)",
                     crate::util::human_size(GAME_LOG_MAX)));
-                self.add_text(&format!("game/{}", log.name), text, note.as_deref());
+                self.add_log_text(&format!("game/{}", log.name), text, note.as_deref());
             }
             Ok(None) => {}
             Err(e) => self.err(&format!("game/{}", log.name), format!("could not read: {e}")),
@@ -2046,12 +2072,12 @@ pub fn build(input: &ReportInput) -> Report {
     let game_dir: Option<PathBuf> = install.as_ref().map(|i| i.path.clone()).or_else(|| input.game_dir.clone());
     // Read once: names, attachments and findings must describe the same bytes even while the game appends or rotates.
     let game_logs = game_dir.as_deref().map(|g| GAME_LOGS.map(|name| GameLog { name, content: read_game_log(g, name) }));
+    let kiln_log_read = game_dir.as_deref().map(|g| tail(&rel(g, "kiln/logs/kiln.log"), KILN_LOG_MAX));
+    let shroudlink_log_read = game_dir.as_deref().map(|g| tail(&rel(g, "shroudlink.log"), SMALL_LOG_MAX));
     // other people's names: the players the logs in the report name (a co-op host's friends, a server's players)
-    if let Some(g) = game_dir.as_deref() {
-        for (r, max) in [("kiln/logs/kiln.log", KILN_LOG_MAX), ("shroudlink.log", SMALL_LOG_MAX)] {
-            if let Ok(Some((t, _))) = tail(&rel(g, r), max) {
-                red.add_players_from(&t);
-            }
+    for read in [&kiln_log_read, &shroudlink_log_read].into_iter().flatten() {
+        if let Ok(Some((t, _))) = read {
+            red.add_players_from(t);
         }
     }
     for log in game_logs.iter().flatten() {
@@ -2196,8 +2222,8 @@ pub fn build(input: &ReportInput) -> Report {
     if let Some(exe) = &exe {
         let side = if exe == crate::game::SERVER_EXE { "server" } else { "client" };
         facts.side.get_or_insert(side);
-        match crate::hash::sha256_file(&game.join(exe)) {
-            Ok((sha, _)) => {
+        match crate::filecache::sha256(&game.join(exe)) {
+            Ok(sha) => {
                 let record = game.join("kiln/sigdb/builds").join(side).join(format!("{sha}.json"));
                 let verified = std::fs::read(&record).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
                     .map(|v| v.get("verified").and_then(|x| x.as_bool()).unwrap_or(false));
@@ -2501,8 +2527,12 @@ pub fn build(input: &ReportInput) -> Report {
     }
     // the last start's process: kiln.log's last boot (written first: a start that did not get to boot.json, KR-YNQZ),
     // else boot.json's
-    let log_pid = tail(&rel(&game, "kiln/logs/kiln.log"), KILN_LOG_MAX).ok().flatten()
-        .and_then(|(text, _)| crate::logs::boot_state(&text).pid).map(u64::from);
+    let log_pid = kiln_log_read
+        .as_ref()
+        .and_then(|r| r.as_ref().ok())
+        .and_then(|o| o.as_ref())
+        .and_then(|(text, _)| crate::logs::boot_state(text).pid)
+        .map(u64::from);
     let last_pid = log_pid.or(boot_pid);
     // Kiln hosted ShroudForge in the start its state file is of: that file's pid, when it is the last start's (the
     // process above, when one is known; boot.json's alone would take a pair of the start before for a later start
@@ -2701,7 +2731,10 @@ pub fn build(input: &ReportInput) -> Report {
         }
     }
     // kiln.log: the last boot as the log tells it (logs::boot_state)
-    if let Some(text) = cx.add_tail("kiln/logs/kiln.log", KILN_LOG_MAX) {
+    let kiln_text = kiln_log_read
+        .as_ref()
+        .and_then(|r| cx.add_tail_result("game/kiln/logs/kiln.log", r, KILN_LOG_MAX));
+    if let Some(text) = &kiln_text {
         let st = crate::logs::boot_state(&text);
         if st.started {
             let mut line = format!("kiln.log:      last boot Kiln {}", st.kiln.as_deref().unwrap_or("?"));
@@ -2737,7 +2770,7 @@ pub fn build(input: &ReportInput) -> Report {
     } else {
         let _ = writeln!(ls, "kiln.log:      none");
     }
-    check_ioring_content(&mut cx, game, game_logs.as_ref().and_then(|logs| logs[0].content.as_ref().ok()?.as_ref()),
+    check_ioring_content(&mut cx, kiln_log_read.as_ref(), game_logs.as_ref().and_then(|logs| logs[0].content.as_ref().ok()?.as_ref()),
         receipt.as_ref().map(|r| r.runtime.version.as_str()));
     check_server_rights(&mut cx, game);
     let proxy_log = cx.add_tail(crate::paths::game::PROXY_LOG, SMALL_LOG_MAX);
@@ -2769,20 +2802,26 @@ pub fn build(input: &ReportInput) -> Report {
     if let Some(logs) = &game_logs {
         check_game_logs(&mut cx, &mut ls, game, logs);
     }
+    // launcher.log belongs with Kiln's own logs, before other mods' logs and large state JSONs can fill TOTAL_MAX
+    add_launcher_log(&mut cx, input, dirs.as_ref(), &facts);
     // after Kiln's own logs and the crash report, so they never take TOTAL_MAX's room from those
     for name in OTHER_MOD_LOGS {
-        cx.add_tail(name, SMALL_LOG_MAX);
+        if name == "shroudlink.log" {
+            if let Some(read) = &shroudlink_log_read {
+                cx.add_tail_result("game/shroudlink.log", read, SMALL_LOG_MAX);
+            }
+        } else {
+            cx.add_tail(name, SMALL_LOG_MAX);
+        }
     }
     folder_mod_logs(&mut cx, game);
     check_auto_loot_double(&mut cx, game, profile.as_ref());
-    // the profile's Kiln mods that need a newer Kiln (game::newer_mods, as on Play)
-    if let (Some(d), Some(i)) = (dirs.as_ref(), install.as_ref()) {
-        if let Ok(st) = crate::install::status(d, i) {
-            let newer = crate::game::newer_mods(d, &st, profile.as_ref().map(|p| p.id.as_str()));
-            if !newer.is_empty() {
-                cx.find("newer-mods", Level::Warning, format!("{} {} a newer Kiln than the one in the game: update Kiln on the launcher's Runtime page.",
-                    newer.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", "), if newer.len() == 1 { "needs" } else { "need" }));
-            }
+    // the profile's Kiln mods that need a newer Kiln (game::newer_mods_for_receipt, as on Play)
+    if let Some(d) = dirs.as_ref() {
+        let newer = crate::game::newer_mods_for_receipt(d, receipt.as_ref(), profile.as_ref().map(|p| p.id.as_str()));
+        if !newer.is_empty() {
+            cx.find("newer-mods", Level::Warning, format!("{} {} a newer Kiln than the one in the game: update Kiln on the launcher's Runtime page.",
+                newer.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", "), if newer.len() == 1 { "needs" } else { "need" }));
         }
     }
 
@@ -2839,7 +2878,7 @@ pub fn build(input: &ReportInput) -> Report {
     }
     for (name, text, cut, max) in &mod_logs.files {
         let note = cut.then(|| format!("... (older lines left out: the last {} only)", crate::util::human_size(*max)));
-        cx.add_text(name, text, note.as_deref());
+        cx.add_log_text(name, text, note.as_deref());
     }
     // listings: names, sizes and times only
     let skip_none = |_: &str| false;
@@ -3609,12 +3648,12 @@ fn server_rights_finding(config: &str) -> Option<String> {
         does not read: in {} of {} groups; {}.", l.rights.join(", "), l.affected, l.groups, parts.join("; ")))
 }
 
-fn check_ioring_content(cx: &mut Ctx, game: &Path, log: Option<&GameLogContent>, installed_version: Option<&str>) {
+fn check_ioring_content(cx: &mut Ctx, kiln_log_read: Option<&std::result::Result<Option<(String, bool)>, String>>, log: Option<&GameLogContent>, installed_version: Option<&str>) {
     let Some(log) = log else { return };
     let game_log = &log.text;
-    let (kiln_log, kiln_log_incomplete) = match tail(&rel(game, "kiln/logs/kiln.log"), KILN_LOG_MAX) {
-        Ok(log) => log.unwrap_or_default(),
-        Err(_) => (String::new(), true),
+    let (kiln_log, kiln_log_incomplete) = match kiln_log_read {
+        Some(Ok(log)) => log.clone().unwrap_or_default(),
+        Some(Err(_)) | None => (String::new(), true),
     };
     if let Some(text) = ioring_content_finding(game_log, &kiln_log, installed_version, kiln_log_incomplete) {
         cx.find("ioring-kiln-content", Level::Problem, text);
@@ -3906,20 +3945,57 @@ fn check_not_loaded(cx: &mut Ctx, install: Option<&GameInstall>, dirs: Option<&D
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn finish(mut cx: Ctx, mut s: String, sys: String, body: String, input: &ReportInput, dirs: Option<&DataDirs>, tool: &str, now: SystemTime, facts: &Facts) -> Report {
-    // the launcher's own log
+fn tail_truncate(body: &str, left: usize) -> String {
+    let header_for = |dropped: usize| format!("[... truncated {dropped} earlier bytes; the report reached its size limit ...]\n");
+    let hdr_cap = header_for(body.len()).len();
+    if left <= hdr_cap {
+        return String::new();
+    }
+    let avail = left - hdr_cap;
+    let mut start = body.len().saturating_sub(avail);
+    while start < body.len() && !body.is_char_boundary(start) {
+        start += 1;
+    }
+    if start == 0 {
+        if let Some(nl) = body.find('\n')
+            && nl + 1 < body.len()
+        {
+            start = nl + 1;
+        }
+    } else if !body.as_bytes()[start - 1..].starts_with(b"\n")
+        && let Some(nl) = body[start..].find('\n')
+        && start + nl + 1 < body.len()
+    {
+        start += nl + 1;
+    }
+    let hdr = header_for(start);
+    let mut out = String::with_capacity(hdr.len() + (body.len() - start));
+    out.push_str(&hdr);
+    out.push_str(&body[start..]);
+    out
+}
+
+fn add_launcher_log(cx: &mut Ctx, input: &ReportInput, dirs: Option<&DataDirs>, facts: &Facts) {
+    if cx.files.iter().any(|(n, _)| n == "launcher/launcher.log") {
+        return;
+    }
     let llog = input.launcher_log.clone().or_else(|| dirs.map(|d| d.logs().join("launcher.log")));
     if let Some(p) = llog {
         match tail(&p, SMALL_LOG_MAX) {
             Ok(Some((t, cut))) => {
-                check_blocked_install(&mut cx, &t, facts);
-                cx.add_text("launcher/launcher.log", &t, cut.then_some("... (older lines left out)"))
+                check_blocked_install(cx, &t, facts);
+                cx.add_log_text("launcher/launcher.log", &t, cut.then_some("... (older lines left out)"));
             }
             Ok(None) => {}
             Err(e) => cx.err("launcher.log", format!("could not read: {e}")),
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish(mut cx: Ctx, mut s: String, sys: String, body: String, input: &ReportInput, dirs: Option<&DataDirs>, tool: &str, now: SystemTime, facts: &Facts) -> Report {
+    // when no game was given, launcher.log still goes into the report here
+    add_launcher_log(&mut cx, input, dirs, facts);
     cx.findings.sort_by_key(|f| f.level);
     let _ = writeln!(s, "\n== Findings ==");
     if cx.findings.is_empty() {

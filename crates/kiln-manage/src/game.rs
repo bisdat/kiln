@@ -945,11 +945,16 @@ fn fallback_install_state(install: &GameInstall) -> crate::install::InstallState
 }
 
 /// `GameStatus.newer_mods`: the active profile's Kiln mods built against a newer Kiln than the installed runtime.
-pub fn newer_mods(dirs: &DataDirs, runtime: &crate::install::InstallState, active_profile: Option<&str>) -> Vec<crate::profile::NewerKilnMod> {
-    let Some(receipt) = runtime.receipt.as_ref() else { return Vec::new() };
+/// Mods enabled in `active_profile` that list a `kiln` dependency newer than the installed receipt.
+pub fn newer_mods_for_receipt(dirs: &DataDirs, receipt: Option<&crate::install::InstallReceipt>, active_profile: Option<&str>) -> Vec<crate::profile::NewerKilnMod> {
+    let Some(receipt) = receipt else { return Vec::new() };
     let Some(profile) = active_profile.and_then(|id| crate::profile::get(dirs, id).ok()) else { return Vec::new() };
     let Some(build) = crate::profile::runtime_build(dirs, receipt) else { return Vec::new() };
     crate::profile::built_for_newer(dirs, &profile, &build)
+}
+
+pub fn newer_mods(dirs: &DataDirs, runtime: &crate::install::InstallState, active_profile: Option<&str>) -> Vec<crate::profile::NewerKilnMod> {
+    newer_mods_for_receipt(dirs, runtime.receipt.as_ref(), active_profile)
 }
 
 /// `status` with explicit Steam roots.

@@ -3874,3 +3874,103 @@ try {
     assert!(out.status.success() && said.contains("relay zipcheck: ok"),
         "the relay would refuse a report this launcher builds (players would read \"frostdev.io isn't answering\"): change the relay's zip check, or the report, before releasing: {said}");
 }
+
+#[test]
+fn launcher_log_and_report_logs_keep_newest_tail_when_size_limit_cuts() {
+    // 1. Reproduce HTR's stuck report: large state JSON files + mod logs consume nearly all of TOTAL_MAX,
+    // leaving small room (or prioritizing Kiln logs). launcher/launcher.log MUST keep 2026-12-08 newest entries,
+    // never keep 2026-12-07 entries while truncating away 2026-12-08!
+    let f = Fx::healthy("htr-tail-budget");
+    // Write 14 oversized state JSON files (~440 KB each, ~6.1 MB total; note FILE_MAX is 512 KiB).
+    let filler = format!("{{\"entries\":\"{}\"}}", "x".repeat(440 * 1024));
+    for i in 0..14 {
+        f.w(&format!("kiln/state/pad-{i:02}.json"), &filler);
+    }
+    let mut launcher = String::new();
+    for i in 0..1600 {
+        use std::fmt::Write;
+        let _ = writeln!(launcher, "2026-12-07T12:00:{:02}Z status: old background entry #{i:04} padding padding padding", i % 60);
+    }
+    for i in 0..80 {
+        use std::fmt::Write;
+        let _ = writeln!(launcher, "2026-12-08T18:05:{:02}Z report: newest entry #{i:02} after game launch", i % 60);
+    }
+    std::fs::create_dir_all(f.root.join("data/logs")).unwrap();
+    std::fs::write(f.root.join("data/logs/launcher.log"), &launcher).unwrap();
+
+    let r = build(&f.input());
+    let got = file(&r, "launcher/launcher.log").expect("launcher/launcher.log present");
+    assert!(
+        got.contains("2026-12-08T18:05:") && got.contains("report: newest entry #79 after game launch"),
+        "launcher.log dropped newest Dec 8 entries! Head was:\n{}",
+        &got[..got.len().min(600)]
+    );
+
+    // 2. Direct Ctx budget test across every log type when TOTAL_MAX forces mid-file truncation:
+    // MUST keep newest tail lines on a clean line boundary with `[... truncated N earlier bytes ...]` header.
+    let red = red(&f.root);
+    let sample_log: String = (0..60)
+        .map(|i| format!("2026-12-08T18:{:02}:00Z line-{i:02}: payload payload payload\n", i))
+        .collect();
+    let sample_jsonl: String = (0..40)
+        .map(|i| format!("{{\"seq\":{i},\"world\":\"server\",\"note\":\"entry-{i:02}-padding-padding\"}}\n"))
+        .collect();
+
+    for (name, body, sentinel) in [
+        ("launcher/launcher.log", sample_log.as_str(), "line-59: payload"),
+        ("game/kiln/logs/kiln.log", sample_log.as_str(), "line-59: payload"),
+        ("game/enshrouded.log", sample_log.as_str(), "line-59: payload"),
+        ("game/BuildingTools.log", sample_log.as_str(), "line-59: payload"),
+        ("mod-data/kiln-auto-loot/kiln-auto-loot.log", sample_log.as_str(), "line-59: payload"),
+        ("game/kiln/logs/tick-stats.jsonl", sample_jsonl.as_str(), "\"seq\":39"),
+    ] {
+        let mut cx = Ctx {
+            game: Some(&f.game),
+            red: &red,
+            exclude: &[],
+            files: Vec::new(),
+            left_out: Vec::new(),
+            total: TOTAL_MAX - 320,
+            errors: Vec::new(),
+            findings: Vec::new(),
+        };
+        cx.add_log_text(name, body, Some("... (older lines left out)"));
+        assert!(cx.total <= TOTAL_MAX, "{name}: exceeded TOTAL_MAX ({} > {TOTAL_MAX})", cx.total);
+        let written = std::str::from_utf8(&cx.files[0].1).unwrap();
+        assert!(written.starts_with("[... truncated "), "{name}: expected tail truncation header, got:\n{written}");
+        assert!(written.contains("earlier bytes"), "{name}: expected dropped-bytes count in header, got:\n{written}");
+        assert!(written.contains(sentinel), "{name}: newest line {sentinel:?} was cut off!\n{written}");
+        // Clean line boundary after header: second line must be a complete log/jsonl line, never a split prefix.
+        let rest = written.split_once('\n').expect("header newline").1;
+        let first_kept = rest.lines().next().expect("kept line");
+        assert!(
+            first_kept.starts_with("2026-12-08T18:") || first_kept.starts_with("{\"seq\":"),
+            "{name}: first kept line is partial (not line-aligned): {first_kept:?}"
+        );
+    }
+}
+
+#[test]
+fn open_game_log_allows_active_writer_with_delete_sharing() {
+    let f = Fx::healthy("open-game-log-share");
+    let log_path = f.game.join("enshrouded.log");
+    std::fs::write(&log_path, "[I 00:00:01,000] [app] alive line\n").unwrap();
+
+    #[cfg(windows)]
+    let _held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+        std::fs::OpenOptions::new()
+            .access_mode(FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .open(&log_path)
+            .expect("open log with delete share")
+    };
+    #[cfg(not(windows))]
+    let _held = std::fs::OpenOptions::new().read(true).write(true).open(&log_path).expect("open log for write");
+
+    let got = read_game_log(&f.game, GAME_LOGS[0]).expect("read_game_log should not fail when writer holds handle").expect("some");
+    assert!(got.text.contains("alive line"), "{}", got.text);
+}
