@@ -684,6 +684,30 @@ two chest screens (before 0.2.0-dev.30: factories only).
 **Not in this version:** a button inside the game's chest screen where Enlarge sits (drawn by the game's own button
 renderer), the game's own slot colours (marks are drawn over the slot), the gamepad's focused slot.
 
+### Native Backpack scrolling (kiln#206)
+
+When a mod increases backpack capacities (for example through `OnBoot` resource patches to `InventorySetup.genericSlotCount`
+and `InventorySetup.availableSlotCount`), stock Kiln automatically keeps the native Backpack tab usable on builds where
+feature `ui.backpack_scroll` resolves (contributed by sdfox945; `native/services/ui/backpack_scroll.{h,cpp}`,
+`sigdb/symbols/client.d/backpack-scroll.json`):
+
+- **Full slot counts (>128).** The client's local inventory model holds two 128-entry inline vectors (generic slot indices and
+  item views) and the Backpack tab collects filtered views into a third 128-entry stack vector, all without an allocator.
+  Kiln equips those fresh inline vectors with a bounded tagged allocator (capped at 512 items) through the game's own
+  allocator vtable so the game's resize and frame-teardown paths grow and free them naturally while preserving native slot
+  identities, tooltips, focus and item transfers. Vanilla inventories (<=128) stay inline and never allocate.
+- **Bounded scroll viewport.** The Backpack builder draws its slot grid in a single call before separately drawing the two
+  action bars. When the grid's row height exceeds the space left above the action bars, Kiln wraps only that grid draw in
+  the game's own scroll view with a fixed viewport height (`ui/BackpackNodeFixedHeight`). Mouse wheel, scrollbar thumb and
+  controller/keyboard focus-follow stay native, while content drag and input consumption are turned off so native item
+  drag-and-drop works normally. Backpacks that fit, as well as the action-bar groups themselves, are left unwrapped.
+- **Switch and crash guard.** Enabled by default; switch off with `"ui": {"backpackScroll": false}` in `kiln.json` or
+  `KILN_BACKPACK_SCROLL=0` (`KILN_BACKPACK_SCROLL=1` wins over `kiln.json`; [client.md](client.md)). Guarded by the same
+  48-frame trial crash guard as the scrolling pause menu (`kiln/state/backpack-scroll.trying`, `backpack-scroll.off`,
+  `backpack-scroll.gave-up`): cleared once 48 wrapped frames pass, 8 UI frames after closing the backpack, on orderly world
+  stop, or on normal exit; a start that finds a leftover `.trying` moves it to `.off` for that Kiln version and game build.
+  Capability row: `ui.backpack_scroll`.
+
 ## The HUD's ammunition and spell lists (0.2.0-dev.30.6)
 
 `Ui.AmmoList` (client only; since 0.2.0-dev.30.6, mod API 0.2.15; GitHub issue 127, thanks Fuzen777) lets a mod add rows

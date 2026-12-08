@@ -229,6 +229,13 @@ installed either, and every light's fog looks as it does today. Where a patched 
 is written to `kiln/state/fog-patch.off` (a game that ended while one was being compiled leaves `kiln/state/fog-patch.trying`,
 which becomes an entry in that list at the next start); delete `fog-patch.off` to let Kiln try again. The details and kiln.log lines
 are in [render.md](render.md#the-fog-shader-patch-kiln203).
+`"ui": {"backpackScroll": false}` (kiln#206): native Backpack grid scrolling and >128-slot inventory model growth off, as
+`KILN_BACKPACK_SCROLL=0` (which wins where it is set; `KILN_BACKPACK_SCROLL=1` turns it on over kiln.json). On by default when
+sigdb feature `ui.backpack_scroll` resolves, read by kiln.ui at start. Vanilla backpacks that fit on screen keep their exact
+layout and inline storage; when a capacity mod grows the backpack past 128 slots or past the available height above the two
+action bars, Kiln lets the native inventory model and filtered slot list grow (up to 512 items via a bounded allocator) and
+wraps only the Backpack grid draw in the game's own scroll view so both action bars remain visible. Crash-guarded via
+`kiln/state/backpack-scroll.trying` and `kiln/state/backpack-scroll.off` ([ui.md](ui.md#native-backpack-scrolling-kiln206)).
 `"ui": {"imguiErrors": "show"}` (0.2.0-dev.32.17, for mod authors): Dear ImGui's own error tooltip over the game again for
 a mistake in a mod's drawing (a Begin with no End, a SetCursorPos with no item after it); `"break"` also breaks into an
 attached debugger at each new one. `"log"` (the default; also for a missing or unknown value): each such error is one
