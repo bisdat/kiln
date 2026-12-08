@@ -1061,7 +1061,7 @@ bool logic_entity_type_known(const uint8_t g[16]) {
         uint64_t size = 0;
         const uintptr_t base = res_data(k.data(), sys->hash, &size);
         if (!base || size > SIZE_MAX || size < uint64_t(list_f->offset) + 8) continue;
-        ResourceReadScope scope(reinterpret_cast<const void*>(base), static_cast<size_t>(size));
+        ResourceReadScope scope(ResourceReadScope::Span{base, static_cast<size_t>(size)});
         uintptr_t data = 0;
         uint32_t count = 0;
         if (!blob_array(base + list_f->offset, &data, &count)) continue;
