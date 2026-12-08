@@ -546,8 +546,12 @@ internal static unsafe class DamageNumbersNative
         }
     }
 
+    internal static int BindingEpoch => Volatile.Read(ref _bindingEpoch);
+    private static int _bindingEpoch;
+
     internal static void ReportRows()
     {
+        Interlocked.Increment(ref _bindingEpoch);
         if (T == null) ServiceCaps.LowerOff(Ui.DamageNumbers.Capability, CapabilityReason.ServiceOlder, NoService);
         else ServiceCaps.TakeBackOff(Ui.DamageNumbers.Capability);
     }
@@ -607,6 +611,9 @@ internal static unsafe class DamageNumbersRuntime
 
     private static readonly ConcurrentDictionary<long, Entry> Entries = new();
     private static readonly object PrepareLock = new();
+    private static nint _preparedTable;
+    private static int _preparedEpoch;
+    private static bool _preparedOk;
     private static long _nextId;
 
     internal static bool Available(out string why)
@@ -625,17 +632,34 @@ internal static unsafe class DamageNumbersRuntime
         return true;
     }
 
+    private static bool EnsurePreparedFast(DamageNumbersNative.Table* t)
+    {
+        var epoch = DamageNumbersNative.BindingEpoch;
+        if (Volatile.Read(ref _preparedOk)
+            && Volatile.Read(ref _preparedEpoch) == epoch
+            && Volatile.Read(ref _preparedTable) == (nint)t)
+            return true;
+        return EnsurePrepared(t, out _);
+    }
+
     private static bool EnsurePrepared(DamageNumbersNative.Table* t, out string why)
     {
         lock (PrepareLock)
         {
+            var epoch = DamageNumbersNative.BindingEpoch;
             var st = new DamageNumbersNative.NativeStatus { Size = (uint)sizeof(DamageNumbersNative.NativeStatus) };
             var rc = t->Prepare(&st);
             if (rc == DamageNumbersNative.Ok && st.Ready != 0)
             {
+                Volatile.Write(ref _preparedOk, false);
+                Volatile.Write(ref _preparedTable, (nint)t);
+                Volatile.Write(ref _preparedEpoch, epoch);
+                Volatile.Write(ref _preparedOk, true);
                 why = "";
                 return true;
             }
+            Volatile.Write(ref _preparedOk, false);
+            Volatile.Write(ref _preparedTable, 0);
             why = DamageNumbersNative.ReadReason(st.Reason);
             if (why.Length == 0) why = "kiln.ui.damagenumbers could not hook floating damage numbers (see kiln.log)";
             ServiceCaps.LowerOff(Ui.DamageNumbers.Capability, CapabilityReason.Faulted, why);
@@ -724,7 +748,7 @@ internal static unsafe class DamageNumbersRuntime
         frame = 0;
         var t = DamageNumbersNative.T;
         if (t == null || !Capabilities.Is(Ui.DamageNumbers.Capability)) return [];
-        if (!EnsurePrepared(t, out _)) return [];
+        if (!EnsurePreparedFast(t)) return [];
         uint count = 0;
         var buf = stackalloc DamageNumbersNative.NativeSnapshot[DamageNumbersNative.LiveMax];
         ulong fr = 0;
@@ -743,7 +767,7 @@ internal static unsafe class DamageNumbersRuntime
         destination.Clear();
         var t = DamageNumbersNative.T;
         if (t == null || !Capabilities.Is(Ui.DamageNumbers.Capability)) return 0;
-        if (!EnsurePrepared(t, out _)) return 0;
+        if (!EnsurePreparedFast(t)) return 0;
         uint count = 0;
         var buf = stackalloc DamageNumbersNative.NativeSnapshot[DamageNumbersNative.LiveMax];
         ulong fr = 0;

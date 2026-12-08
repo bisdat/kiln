@@ -126,4 +126,27 @@ public sealed unsafe class DamageNumbersTests
         var exSub = Assert.Throws<System.Reflection.TargetInvocationException>(() => subscribe.Invoke(null, [handler, 0]));
         Assert.IsType<KilnUnavailableException>(exSub.InnerException);
     }
+
+    [Fact]
+    public void CopyLiveClearsDestinationAndThrowsOnNull()
+    {
+        var dmg = typeof(DamageNumberEvent).Assembly.GetType("Kiln.Ui+DamageNumbers", throwOnError: true)!;
+        var copyLive = dmg.GetMethod("CopyLive")!;
+        var exNull = Assert.Throws<System.Reflection.TargetInvocationException>(() => copyLive.Invoke(null, [null!]));
+        Assert.IsType<ArgumentNullException>(exNull.InnerException);
+
+        var stale = new DamageNumberSnapshot(
+            id: 1, gameInstanceId: 2, target: EntityId.None, part: EntityId.None,
+            attacker: EntityId.None, source: EntityId.None, impactId: 0,
+            amount: 10, healthChange: -10, flags: HitFlags.None, damageTypes: 0,
+            weaponCategory: 0, attackCategory: 0, reaction: default,
+            worldPosition: default, screenPosition: default, canvasPosition: default,
+            ageSeconds: 0, durationSeconds: 1, alpha: 1, scale: 1,
+            text: "10", color: null, hidden: false, isImmune: false, isResourceChange: false);
+        var list = new System.Collections.Generic.List<DamageNumberSnapshot> { stale };
+
+        var frame = (ulong)copyLive.Invoke(null, [list])!;
+        Assert.Equal(0ul, frame);
+        Assert.Empty(list);
+    }
 }

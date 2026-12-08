@@ -177,4 +177,78 @@ public sealed class UiDamageNumbersFakeTests
         Assert.Throws<KilnUnavailableException>(() => h.Run(() => Ui.DamageNumbers.Subscribe(_ => { })));
         Assert.Throws<KilnUnavailableException>(() => h.Run(() => Ui.DamageNumbers.Hidden = true));
     }
+
+    [Fact]
+    public void ResourceChangeTicksOnSameTargetFireSeparatelyWhenConcurrentOrAfterExpiry()
+    {
+        using var h = new KilnHarness();
+        h.Step();
+
+        var calls = 0;
+        var seenIds = new List<ulong>();
+        using var sub = h.Run(() => Ui.DamageNumbers.Subscribe(e =>
+        {
+            calls++;
+            seenIds.Add(e.Id);
+            e.Text = $"{e.HealthChange}";
+        }));
+
+        var tickA = new FakeDamageNumber
+        {
+            GameInstanceId = 0,
+            IsResourceChange = true,
+            Target = new EntityId(42),
+            HealthChange = -5,
+            Flags = HitFlags.None,
+        };
+        var tickB = tickA with { HealthChange = -8 };
+
+        // Two concurrent passive ticks on the same target in one frame must each fire Subscribe with unique Ids
+        var d1 = h.UiDamageNumbers.Frame(tickA, tickB);
+        Assert.Equal(2, calls);
+        Assert.NotEqual(d1[0].Id, d1[1].Id);
+        Assert.Equal("-5", d1[0].Text);
+        Assert.Equal("-8", d1[1].Text);
+
+        // Still live in frame 2: neither re-fires Subscribe
+        var d2 = h.UiDamageNumbers.Frame(tickA with { AgeSeconds = 0.2f }, tickB with { AgeSeconds = 0.2f });
+        Assert.Equal(2, calls);
+        Assert.Equal(d1[0].Id, d2[0].Id);
+        Assert.Equal(d1[1].Id, d2[1].Id);
+
+        var copied = new List<DamageNumberSnapshot>();
+        var frame2 = h.Run(() => Ui.DamageNumbers.CopyLive(copied));
+        Assert.True(frame2 > 0);
+        Assert.Equal(2, copied.Count);
+        Assert.Equal("-5", copied[0].Text);
+        Assert.Equal("-8", copied[1].Text);
+
+        // Empty frame clears active ticks; subsequent tick on same target fires Subscribe fresh
+        h.UiDamageNumbers.Frame();
+        var frame3 = h.Run(() => Ui.DamageNumbers.CopyLive(copied));
+        Assert.True(frame3 > frame2);
+        Assert.Empty(copied);
+        var d3 = h.UiDamageNumbers.Frame(tickA);
+        Assert.Equal(3, calls);
+        Assert.NotEqual(d1[0].Id, d3[0].Id);
+    }
+
+    [Fact]
+    public void TwoModsEnablingHiddenKeepHidingUntilBothUnload()
+    {
+        using var h = new KilnHarness();
+        var modA = h.Load<DmgMod>(new ModManifest("dmg-mod-a"));
+        var modB = h.Load<DmgMod>(new ModManifest("dmg-mod-b"));
+        h.Step();
+
+        h.As(modA, () => Ui.DamageNumbers.Hidden = true);
+        h.As(modB, () => Ui.DamageNumbers.Hidden = true);
+        Assert.True(h.Run(() => Ui.DamageNumbers.Hidden));
+
+        h.Unload(modB);
+        Assert.True(h.Run(() => Ui.DamageNumbers.Hidden));
+
+        h.Unload(modA);
+        Assert.False(h.Run(() => Ui.DamageNumbers.Hidden));
+    }
 }

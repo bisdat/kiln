@@ -66,9 +66,10 @@ internal sealed unsafe class UiDamageNumbersFakeState
     public readonly object Gate = new();
     public readonly List<Sub> Subs = [];
     public readonly Dictionary<(ulong Key, byte Resource), Decision> Decisions = [];
+    public readonly Dictionary<(ulong GameInstanceId, uint Target, int HealthChange, uint Flags, int Occur), Decision> ResourceDecisions = [];
     public readonly List<LiveEntry> Live = [];
     public bool GlobalHidden;
-    public ulong HiddenOwner;
+    public readonly HashSet<ulong> HiddenOwners = [];
     public ulong NextHandle = 1;
     public ulong NextSeq = 1;
     public ulong NextId = 1;
@@ -119,11 +120,8 @@ internal sealed unsafe class UiDamageNumbersFake : IKitFake
     internal static void PruneRevokedLocked(KilnHarness harness, UiDamageNumbersFakeState st)
     {
         st.Subs.RemoveAll(s => s.Owner != 0 && harness.DamageNumbersOwnerRevoked(s.Owner));
-        if (st.HiddenOwner != 0 && harness.DamageNumbersOwnerRevoked(st.HiddenOwner))
-        {
-            st.HiddenOwner = 0;
-            st.GlobalHidden = false;
-        }
+        st.HiddenOwners.RemoveWhere(o => o != 0 && harness.DamageNumbersOwnerRevoked(o));
+        if (st.HiddenOwners.Count == 0) st.GlobalHidden = false;
     }
 
     private static bool TryState(out KilnHarness harness, out UiDamageNumbersFakeState state)
@@ -180,12 +178,12 @@ internal sealed unsafe class UiDamageNumbersFake : IKitFake
             if (hidden != 0)
             {
                 st.GlobalHidden = true;
-                st.HiddenOwner = owner;
+                st.HiddenOwners.Add(owner);
             }
             else
             {
                 st.GlobalHidden = false;
-                st.HiddenOwner = 0;
+                st.HiddenOwners.Clear();
             }
         }
         return FakeTables.Ok;
@@ -442,6 +440,8 @@ public sealed class HarnessUiDamageNumbers(KilnHarness harness)
             var capOff = FakeTables.Off(Ui.DamageNumbers.Capability);
             var outList = new List<FakeDrawnDamageNumber>(numbers.Length);
             var liveList = new List<UiDamageNumbersFakeState.LiveEntry>(numbers.Length);
+            var seenResourceKeys = new Dictionary<(ulong GameInstanceId, uint Target, int HealthChange, uint Flags), int>();
+            var activeResourceKeys = new HashSet<(ulong GameInstanceId, uint Target, int HealthChange, uint Flags, int Occur)>();
 
             foreach (var n in numbers)
             {
@@ -459,18 +459,34 @@ public sealed class HarnessUiDamageNumbers(KilnHarness harness)
                 }
                 else
                 {
-                    (ulong Key, byte Resource) key;
+                    (ulong Key, byte Resource) key = default;
+                    (ulong GameInstanceId, uint Target, int HealthChange, uint Flags, int Occur) resKey = default;
                     UiDamageNumbersFakeState.Decision? existing;
                     UiDamageNumbersFakeState.Sub[] subs;
-                    lock (st.Gate)
+                    if (n.IsResourceChange)
                     {
-                        UiDamageNumbersFake.PruneRevokedLocked(harness, st);
-                        var rawKey = n.IsResourceChange
-                            ? (ulong)n.Target.Value
-                            : (n.GameInstanceId != 0 ? n.GameInstanceId : st.SyntheticKey++);
-                        key = (rawKey, n.IsResourceChange ? (byte)1 : (byte)0);
-                        st.Decisions.TryGetValue(key, out existing);
-                        subs = existing is null ? [.. st.Subs] : [];
+                        var baseResKey = (n.GameInstanceId, n.Target.Value, n.HealthChange, (uint)n.Flags);
+                        var occur = seenResourceKeys.TryGetValue(baseResKey, out var prevOccur) ? prevOccur : 0;
+                        seenResourceKeys[baseResKey] = occur + 1;
+                        resKey = (baseResKey.Item1, baseResKey.Item2, baseResKey.Item3, baseResKey.Item4, occur);
+                        activeResourceKeys.Add(resKey);
+                        lock (st.Gate)
+                        {
+                            UiDamageNumbersFake.PruneRevokedLocked(harness, st);
+                            st.ResourceDecisions.TryGetValue(resKey, out existing);
+                            subs = existing is null ? [.. st.Subs] : [];
+                        }
+                    }
+                    else
+                    {
+                        lock (st.Gate)
+                        {
+                            UiDamageNumbersFake.PruneRevokedLocked(harness, st);
+                            var rawKey = n.GameInstanceId != 0 ? n.GameInstanceId : st.SyntheticKey++;
+                            key = (rawKey, 0);
+                            st.Decisions.TryGetValue(key, out existing);
+                            subs = existing is null ? [.. st.Subs] : [];
+                        }
                     }
 
                     if (existing is null)
@@ -536,10 +552,20 @@ public sealed class HarnessUiDamageNumbers(KilnHarness harness)
                         };
                         lock (st.Gate)
                         {
-                            if (!st.Decisions.TryGetValue(key, out var race))
-                                st.Decisions[key] = existing;
+                            if (n.IsResourceChange)
+                            {
+                                if (!st.ResourceDecisions.TryGetValue(resKey, out var race))
+                                    st.ResourceDecisions[resKey] = existing;
+                                else
+                                    existing = race;
+                            }
                             else
-                                existing = race;
+                            {
+                                if (!st.Decisions.TryGetValue(key, out var race))
+                                    st.Decisions[key] = existing;
+                                else
+                                    existing = race;
+                            }
                         }
                     }
 
@@ -607,6 +633,18 @@ public sealed class HarnessUiDamageNumbers(KilnHarness harness)
 
             lock (st.Gate)
             {
+                if (st.ResourceDecisions.Count > 0)
+                {
+                    List<(ulong GameInstanceId, uint Target, int HealthChange, uint Flags, int Occur)>? stale = null;
+                    foreach (var rk in st.ResourceDecisions.Keys)
+                    {
+                        if (!activeResourceKeys.Contains(rk)) (stale ??= []).Add(rk);
+                    }
+                    if (stale is not null)
+                    {
+                        foreach (var rk in stale) st.ResourceDecisions.Remove(rk);
+                    }
+                }
                 st.Live.Clear();
                 if (!capOff) st.Live.AddRange(liveList);
                 st.Frame++;
@@ -623,9 +661,10 @@ public sealed class HarnessUiDamageNumbers(KilnHarness harness)
         lock (st.Gate)
         {
             st.Decisions.Clear();
+            st.ResourceDecisions.Clear();
             st.Live.Clear();
             st.GlobalHidden = false;
-            st.HiddenOwner = 0;
+            st.HiddenOwners.Clear();
         }
     }
 }
