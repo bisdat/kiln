@@ -167,10 +167,14 @@ pub fn evaluate(text: &str) -> Option<Problem> {
     // packageSourceMapping: source key -> its patterns
     let mut mapping: Vec<(String, Vec<String>)> = Vec::new();
     for m in config.children_named("packageSourceMapping") {
-        for s in m.children_named("packageSource") {
-            let Some(key) = s.attr("key") else { continue };
-            let pats: Vec<String> = s.children_named("package").filter_map(|p| p.attr("pattern")).map(str::to_string).collect();
-            mapping.push((key.to_string(), pats));
+        for c in &m.children {
+            if c.name.eq_ignore_ascii_case("clear") {
+                mapping.clear();
+            } else if c.name.eq_ignore_ascii_case("packageSource") {
+                let Some(key) = c.attr("key") else { continue };
+                let pats: Vec<String> = c.children_named("package").filter_map(|p| p.attr("pattern")).map(str::to_string).collect();
+                mapping.push((key.to_string(), pats));
+            }
         }
     }
     if mapping.is_empty() {
@@ -218,6 +222,7 @@ pub fn is_kiln_hosted_feed(value: &str) -> bool {
         && mid.len() <= 64
         && !mid.contains("..")
         && mid.as_bytes()[0].is_ascii_alphanumeric()
+        && mid.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
         && mid.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
@@ -608,6 +613,19 @@ mod tests {
             "https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json#frag",
             "https://frostdev.io/kiln/downloads/packs/index.json",
             "https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/",
+            "https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json/",
+            "https://frostdev.io/kiln/downloads/0.2.0./sdk/feed/index.json",
+            "https://frostdev.io/kiln/downloads/0.2.0-/sdk/feed/index.json",
+            "https://frostdev.io/Kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json?x=1",
+            "https://frostdev.io?evil.com/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://frostdev.io#evil.com/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://frostdev.io\\evil.com/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://frostdev.io/kiln/downloads/1.0\\../sdk/feed/index.json",
+            "https://user@frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://frostdev.io:443/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://frostdev.io./kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
+            "https://fr\u{043e}stdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json",
             "https://frostdev.io/kiln/crucible/p/abcd/sdk/feed/index.json",
         ] {
             assert!(!is_kiln_hosted_feed(bad), "must reject non-official feed: {bad}");
@@ -615,5 +633,19 @@ mod tests {
             assert!(matches!(evaluate(&cfg), Some(Problem::NotLocal { source: Some(ref s), .. }) if s == "kiln-local"),
                 "must warn KL801 for {bad}, got {:?}", evaluate(&cfg));
         }
+
+        // <clear /> inside <packageSourceMapping> clears earlier mappings
+        let cleared_mapping = r#"<configuration>
+          <packageSources>
+            <clear />
+            <add key="kiln-hosted" value="https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json" />
+            <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+          </packageSources>
+          <packageSourceMapping>
+            <packageSource key="kiln-hosted"><package pattern="Kiln.*" /></packageSource>
+            <clear />
+          </packageSourceMapping>
+        </configuration>"#;
+        assert_eq!(evaluate(cleared_mapping), Some(Problem::NoMapping));
     }
 }

@@ -110,7 +110,7 @@ jobs:
           UNLIST_INPUT: ${{ inputs.unlist }}
         run: |
           set -euo pipefail
-          if [[ $SOURCE == placeholders || $UNLIST_INPUT == true ]]; then
+          if [[ $SOURCE == placeholders || ${UNLIST_INPUT,,} == true ]]; then
             echo "unlist=true" >> "$GITHUB_OUTPUT"
           else
             echo "unlist=false" >> "$GITHUB_OUTPUT"

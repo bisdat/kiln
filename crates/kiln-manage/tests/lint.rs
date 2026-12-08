@@ -1029,6 +1029,29 @@ fn nuget_publish_workflow_defaults_release_to_listed_and_unlists_placeholders() 
         "workflow must unlist placeholders automatically");
     assert!(!wf.contains("UNLIST: ${{ inputs.unlist }}"),
         "push/summary must use the resolved unlist decision, not raw inputs.unlist");
+    assert!(wf.contains("UNLIST: ${{ steps.check.outputs.unlist }}"),
+        "push/summary must pass steps.check.outputs.unlist");
+    // Verify the check step shell matrix across all 4 (source, unlist) combinations
+    let script_start = wf.find("if [[ $SOURCE == placeholders").expect("unlist matrix branch");
+    let script_end = script_start + wf[script_start..].find("fi").expect("closing fi") + 2;
+    let branch = &wf[script_start..script_end];
+    for (src, inp, want) in [
+        ("placeholders", "false", "unlist=true"),
+        ("placeholders", "true", "unlist=true"),
+        ("release", "false", "unlist=false"),
+        ("release", "true", "unlist=true"),
+        ("release", "True", "unlist=true"),
+        ("release", "", "unlist=false"),
+    ] {
+        let out = std::process::Command::new("bash")
+            .args(["-c", &format!("set -euo pipefail\nGITHUB_OUTPUT=$(mktemp)\ntrap 'rm -f \"$GITHUB_OUTPUT\"' EXIT\n{branch}\ncat \"$GITHUB_OUTPUT\"")])
+            .env("SOURCE", src)
+            .env("UNLIST_INPUT", inp)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "bash failed for ({src}, {inp}): {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), want, "({src}, {inp})");
+    }
 }
 
 /// A very long value is checked whole: the shipped kiln-publish tag pattern on 100,000 characters once aborted the
