@@ -2497,7 +2497,16 @@
         "one": "{count} mod si carica su un server.",
         "other": "{count} mod si caricano su un server."
       },
-      "notLoadingCount": "{count} accese ma non si caricano."
+      "notLoadingCount": "{count} accese ma non si caricano.",
+      "copyModList": "Copia elenco mod",
+      "copied": "Copiato",
+      "copiedTitle": "Elenco mod copiato",
+      "copiedDetail": {
+        "one": "{count} mod copiata negli appunti.",
+        "other": "{count} mod copiate negli appunti."
+      },
+      "copyFailed": "Impossibile copiare l'elenco delle mod",
+      "noClipboard": "Gli appunti non sono disponibili qui."
     },
     "list": {
       "inGameFolder": "Nella cartella del gioco",

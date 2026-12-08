@@ -1842,7 +1842,15 @@
       "loadsServer": {
         "other": "서버에서 모드 {count}개가 로드됩니다."
       },
-      "notLoadingCount": "{count}개는 켜졌지만 로드되지 않습니다."
+      "notLoadingCount": "{count}개는 켜졌지만 로드되지 않습니다.",
+      "copyModList": "모드 목록 복사",
+      "copied": "복사됨",
+      "copiedTitle": "모드 목록을 복사했습니다",
+      "copiedDetail": {
+        "other": "모드 {count}개를 클립보드에 복사했습니다."
+      },
+      "copyFailed": "모드 목록을 복사할 수 없습니다",
+      "noClipboard": "여기서는 클립보드를 사용할 수 없습니다."
     },
     "list": {
       "inGameFolder": "게임 폴더 안",

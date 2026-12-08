@@ -2559,7 +2559,18 @@
         "many": "Na serwerze wczytuje się {count} modów.",
         "other": "Na serwerze wczytuje się {count} modów."
       },
-      "notLoadingCount": "Włączone, ale się nie wczytują: {count}."
+      "notLoadingCount": "Włączone, ale się nie wczytują: {count}.",
+      "copyModList": "Kopiuj listę modów",
+      "copied": "Skopiowano",
+      "copiedTitle": "Skopiowano listę modów",
+      "copiedDetail": {
+        "one": "Skopiowano {count} mod do schowka.",
+        "few": "Skopiowano {count} mody do schowka.",
+        "many": "Skopiowano {count} modów do schowka.",
+        "other": "Skopiowano {count} modów do schowka."
+      },
+      "copyFailed": "Nie udało się skopiować listy modów",
+      "noClipboard": "Schowek nie jest tutaj dostępny."
     },
     "list": {
       "inGameFolder": "W folderze gry",

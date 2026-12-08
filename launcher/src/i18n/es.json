@@ -1866,7 +1866,16 @@
         "one": "{count} mod se carga en un servidor.",
         "other": "{count} mods se cargan en un servidor."
       },
-      "notLoadingCount": "{count} activados pero sin cargar."
+      "notLoadingCount": "{count} activados pero sin cargar.",
+      "copyModList": "Copiar lista de mods",
+      "copied": "Copiado",
+      "copiedTitle": "Lista de mods copiada",
+      "copiedDetail": {
+        "one": "{count} mod copiado al portapapeles.",
+        "other": "{count} mods copiados al portapapeles."
+      },
+      "copyFailed": "No se pudo copiar la lista de mods",
+      "noClipboard": "No hay portapapeles disponible aquí."
     },
     "list": {
       "inGameFolder": "En la carpeta del juego",

@@ -1842,7 +1842,15 @@
       "loadsServer": {
         "other": "サーバーで {count} 個のモッドが読み込まれます。"
       },
-      "notLoadingCount": "{count} 個がオンですが読み込まれません。"
+      "notLoadingCount": "{count} 個がオンですが読み込まれません。",
+      "copyModList": "モッド一覧をコピー",
+      "copied": "コピーしました",
+      "copiedTitle": "モッド一覧をコピーしました",
+      "copiedDetail": {
+        "other": "{count} 個のモッドをクリップボードにコピーしました。"
+      },
+      "copyFailed": "モッド一覧をコピーできませんでした",
+      "noClipboard": "ここではクリップボードを利用できません。"
     },
     "list": {
       "inGameFolder": "ゲームフォルダー内",

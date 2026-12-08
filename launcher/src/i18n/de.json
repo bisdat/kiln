@@ -1866,7 +1866,16 @@
         "one": "{count} Mod lädt auf einem Server.",
         "other": "{count} Mods laden auf einem Server."
       },
-      "notLoadingCount": "{count} an, aber laden nicht."
+      "notLoadingCount": "{count} an, aber laden nicht.",
+      "copyModList": "Mod-Liste kopieren",
+      "copied": "Kopiert",
+      "copiedTitle": "Mod-Liste kopiert",
+      "copiedDetail": {
+        "one": "{count} Mod in die Zwischenablage kopiert.",
+        "other": "{count} Mods in die Zwischenablage kopiert."
+      },
+      "copyFailed": "Mod-Liste konnte nicht kopiert werden",
+      "noClipboard": "Hier ist keine Zwischenablage verfügbar."
     },
     "list": {
       "inGameFolder": "Im Spielordner",

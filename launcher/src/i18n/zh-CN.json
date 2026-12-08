@@ -1843,7 +1843,15 @@
       "loadsServer": {
         "other": "服务端将加载 {count} 个模组。"
       },
-      "notLoadingCount": "{count} 项已启用但不会加载。"
+      "notLoadingCount": "{count} 项已启用但不会加载。",
+      "copyModList": "复制模组列表",
+      "copied": "已复制",
+      "copiedTitle": "已复制模组列表",
+      "copiedDetail": {
+        "other": "已将 {count} 个模组复制到剪贴板。"
+      },
+      "copyFailed": "无法复制模组列表",
+      "noClipboard": "此处无法使用剪贴板。"
     },
     "list": {
       "inGameFolder": "位于游戏目录",

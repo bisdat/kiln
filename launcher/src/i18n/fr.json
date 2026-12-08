@@ -1866,7 +1866,16 @@
         "one": "{count} mod se charge sur un serveur.",
         "other": "{count} mods se chargent sur un serveur."
       },
-      "notLoadingCount": "{count} activé(s) mais non chargé(s)."
+      "notLoadingCount": "{count} activé(s) mais non chargé(s).",
+      "copyModList": "Copier la liste des mods",
+      "copied": "Copié",
+      "copiedTitle": "Liste des mods copiée",
+      "copiedDetail": {
+        "one": "{count} mod copié dans le presse-papiers.",
+        "other": "{count} mods copiés dans le presse-papiers."
+      },
+      "copyFailed": "Impossible de copier la liste des mods",
+      "noClipboard": "Aucun presse-papiers n'est disponible ici."
     },
     "list": {
       "inGameFolder": "Dans le dossier du jeu",
