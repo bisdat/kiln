@@ -40,17 +40,22 @@ const STEP_LABEL = (id: string, side: RunSide): string => {
   }
 };
 
+const oneLine = (s: string | null | undefined): string => (s ?? "").replace(/[\r\n]+/g, " ").trim();
+
 function whyNotLoading(r: ModRow, preview: ResolvePreview | null): string {
-  const rej = preview?.kiln.rejected.find((x) => x.id === r.id && r.kind === "kiln");
-  return rej?.reason ?? r.note?.title ?? r.wontRun ?? r.note?.text ?? "";
+  const rej = r.kind === "kiln" ? preview?.kiln.rejected.find((x) => x.id === r.id) : undefined;
+  const natRej = r.kind === "native" ? preview?.native.find((n) => n.id === r.id)?.reason ?? undefined : undefined;
+  return rej?.reason ?? natRej ?? r.note?.title ?? r.wontRun ?? r.note?.text ?? "";
 }
 
 function formatModLine(r: ModRow, status: string, num?: number): string {
   const prefix = num !== undefined ? `${num}. ` : "- ";
-  const ver = r.version?.trim() ? ` ${r.version.trim()}` : "";
+  const rawVer = oneLine(r.version);
+  const ver = rawVer ? ` ${rawVer}` : "";
   const kind = r.kind ?? r.found?.kind ?? null;
-  const loader = kind ? ` [${LOADER_LABEL[kind]}]` : "";
-  return `${prefix}${r.name}${ver}${loader} (${status})`;
+  const loader = kind ? ` [${LOADER_LABEL[kind] ?? kind}]` : "";
+  const name = oneLine(r.name) || oneLine(r.id);
+  return `${prefix}${name}${ver}${loader} (${status})`;
 }
 
 export interface ModListFormatOptions {
@@ -64,7 +69,7 @@ export interface ModListFormatOptions {
 export function formatModList({ profileName, side, rows, preview }: ModListFormatOptions): string {
   const { steps: list, notLoading, off } = steps(rows, preview, side);
   if (!list.length && !notLoading.length && !off.length) return "";
-  const name = profileName?.trim();
+  const name = oneLine(profileName);
   const blocks: string[] = [name ? `Profile: ${name} (${side})` : `Mod list (${side})`];
   for (const s of list) {
     const lines: string[] = [`${STEP_LABEL(s.id, side)}:`];
@@ -80,7 +85,7 @@ export function formatModList({ profileName, side, rows, preview }: ModListForma
   if (notLoading.length) {
     const lines = ["On, but not loading:"];
     for (const r of notLoading) {
-      const why = whyNotLoading(r, preview).trim();
+      const why = oneLine(whyNotLoading(r, preview));
       lines.push(formatModLine(r, why ? `enabled, not loading: ${why}` : "enabled, not loading"));
     }
     blocks.push(lines.join("\n"));
@@ -102,7 +107,9 @@ export async function copyLoadOrder(
   if (!text) return false;
   try {
     const writer = write === undefined
-      ? (typeof navigator !== "undefined" && navigator.clipboard ? (s: string) => navigator.clipboard.writeText(s) : null)
+      ? (typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function"
+          ? (s: string) => navigator.clipboard.writeText(s)
+          : null)
       : write;
     if (!writer) throw new Error(t("mods.order.noClipboard"));
     await writer(text);
@@ -163,23 +170,26 @@ export default function LoadOrder() {
   const [side, setSide] = useState<RunSide>("client");
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyGen = useRef(0);
   const act = useActivation();
   const openSettings = useOpenSettings();
   const pid = mods.profileId;
   const preview = useQuery({ queryKey: qk.resolve(pid ?? "", side, game?.id ?? null), queryFn: () => api.profileResolve(pid!, side, game?.id ?? null), enabled: !!pid });
   useEffect(() => {
+    copyGen.current += 1;
     setCopied(false);
     if (copiedTimer.current) {
       clearTimeout(copiedTimer.current);
       copiedTimer.current = null;
     }
     return () => {
+      copyGen.current += 1;
       if (copiedTimer.current) {
         clearTimeout(copiedTimer.current);
         copiedTimer.current = null;
       }
     };
-  }, [pid, side]);
+  }, [pid, side, game?.id]);
   if (!game) return null;
   if (mods.loading) return <Skeleton lines={6} />;
   // where the game reads Kiln mods from (profile::render): players look for them in the game folder and find nothing
@@ -197,8 +207,10 @@ export default function LoadOrder() {
   const loads = list.reduce((n, s) => n + s.rows.length + (s.groups ?? []).reduce((m, g) => m + g.rows.length, 0), 0);
   const total = loads + notLoading.length + off.length;
   const handleCopy = async () => {
+    const gen = ++copyGen.current;
     const text = formatModList({ profileName: mods.profile?.name, side, rows: mods.rows, preview: preview.data ?? null });
     if (await copyLoadOrder(text, total)) {
+      if (gen !== copyGen.current) return;
       setCopied(true);
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => {
@@ -270,7 +282,7 @@ export default function LoadOrder() {
         )}
         <p className="k-hint" style={{ fontSize: 16 }}>{asideHint}</p>
         <div className="k-row" style={{ gap: 8, flexWrap: "wrap" }}>
-          <Button data-testid="copy-mod-list" disabled={!total} onClick={() => void handleCopy()}>
+          <Button data-testid="copy-mod-list" disabled={!total || preview.isLoading || !!preview.error} onClick={() => void handleCopy()}>
             {copied ? t("mods.order.copied") : t("mods.order.copyModList")}
           </Button>
         </div>

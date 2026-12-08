@@ -162,3 +162,54 @@ test("copyLoadOrder writes to the clipboard, confirms with toast, and reports fa
   expect(useToasts.getState().items[0]?.kind).toBe("err");
   expect(useToasts.getState().items[0]?.title).toBe("Could not copy the mod list");
 });
+
+test("formatModList uses server native rejection reason and collapses newlines in names, versions, and reasons", () => {
+  const rows: ModRow[] = [
+    row({
+      kind: "native",
+      id: "client-only-nat",
+      name: "Client\nNative",
+      version: "1.0.0\nbeta",
+      note: null,
+      wontRun: null,
+    }),
+    row({
+      kind: "kiln",
+      id: "blank-name-id",
+      name: "   \n  ",
+      version: "  ",
+      note: { text: "Ignored", tone: "warn", title: "line one\r\nline two" },
+    }),
+  ];
+  const preview: ResolvePreview = {
+    side: "server",
+    kiln: { order: [], rejected: [] },
+    withWorld: [],
+    warnings: [],
+    native: [
+      { id: "client-only-nat", version: "1.0.0", phase: "boot", enabled: false, reason: "client only\nnot on server" },
+    ],
+  };
+  const text = formatModList({ profileName: "My\nProfile", side: "server", rows, preview });
+  expect(text).toBe([
+    "Profile: My Profile (server)",
+    "",
+    "On, but not loading:",
+    "- Client Native 1.0.0 beta [Native] (enabled, not loading: client only not on server)",
+    "- blank-name-id [Kiln] (enabled, not loading: line one line two)",
+    "",
+  ].join("\n"));
+});
+
+test("copyLoadOrder treats navigator.clipboard without writeText function as unavailable", async () => {
+  const orig = globalThis.navigator;
+  Object.defineProperty(globalThis, "navigator", { value: { clipboard: {} }, configurable: true });
+  try {
+    expect(await copyLoadOrder("Profile: P (client)\n", 1)).toBe(false);
+    expect(useToasts.getState().items[0]?.kind).toBe("err");
+    expect(useToasts.getState().items[0]?.title).toBe("Could not copy the mod list");
+    expect(useToasts.getState().items[0]?.detail).toBe("No clipboard is available here.");
+  } finally {
+    Object.defineProperty(globalThis, "navigator", { value: orig, configurable: true });
+  }
+});
