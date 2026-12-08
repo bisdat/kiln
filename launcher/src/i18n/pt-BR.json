@@ -4021,6 +4021,8 @@
       "other": "{count} arquivos deixados de fora"
     },
     "failed": "Não foi possível ler o relatório",
+    "loading": "Verificando os logs e arquivos para o relatório...",
+    "timedOut": "A leitura do relatório demorou demais. Tente de novo ou clique em Salvar para gravar o relatório diretamente.",
     "view": "Ver summary.txt",
     "hideSummary": "Ocultar summary.txt",
     "viewTitle": "summary.txt",

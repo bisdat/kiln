@@ -4134,6 +4134,8 @@
       "other": "{count}개 뺌"
     },
     "failed": "보고서를 읽을 수 없습니다",
+    "loading": "보고서에 들어갈 로그와 파일을 확인하는 중...",
+    "timedOut": "보고서를 읽는 데 시간이 너무 오래 걸렸습니다. 다시 시도하거나 저장을 눌러 보고서를 바로 만드세요.",
     "view": "summary.txt 보기",
     "hideSummary": "summary.txt 닫기",
     "viewTitle": "summary.txt",

@@ -67,6 +67,37 @@ test("Cancel saves nothing; Leave out all takes every other mod's log", async ({
   expect((await reportSaves(page))[0].sort()).toEqual(["game/BuildingTools.log", "game/shroudlink.log"]);
 });
 
+test("Preview timeout enables Save, Retry clears error into loading state, keeps keyboard focus in modal, and recovers", async ({ page }) => {
+  await open(page, "/?mock=1#/logs");
+  await page.evaluate(() => {
+    const m = (window as unknown as { __kilnMock: { planCommand: (cmd: string, plan: unknown) => void } }).__kilnMock;
+    m.planCommand("report_preview", { error: { code: "timeout", message: "backend timeout" } });
+    m.planCommand("report_preview", { gate: "report-retry" });
+  });
+  await page.getByTestId("support-report").getByRole("button", { name: "Save report..." }).click();
+  const dlg = page.getByRole("dialog", { name: "What's in this report" });
+  await expect(dlg).toBeVisible();
+  await expect(page.getByTestId("krc-retry")).toBeVisible();
+  await expect(page.getByTestId("krc-save")).toBeEnabled();
+
+  // Trigger Retry via keyboard and verify stale error clears immediately into loading feedback,
+  // Save is disabled while reloading, and focus remains inside the modal.
+  await page.getByTestId("krc-retry").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("krc-retry")).toHaveCount(0);
+  await expect(page.getByTestId("krc-loading")).toBeVisible();
+  await expect(page.getByTestId("krc-save")).toBeDisabled();
+  const focusInDialog = await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'));
+  expect(focusInDialog).toBe(true);
+
+  // Release the retry gate and verify contents render and Save works.
+  await page.evaluate(() => {
+    (window as unknown as { __kilnMock: { openGate: (name: string) => void } }).__kilnMock.openGate("report-retry");
+  });
+  await expect(page.getByTestId("krc-total")).toHaveText(/^13 files, \S+ \S+ before compression$/);
+  await expect(page.getByTestId("krc-save")).toBeEnabled();
+});
+
 test("Send to Kiln support: the check step says what is in the zip; a log left out is not in what is sent", async ({ page }) => {
   await open(page, "/?mock=1&discord=in#/logs");
   await page.getByTestId("support-report").getByRole("button", { name: "Send to Kiln support" }).click();

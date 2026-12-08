@@ -3949,6 +3949,8 @@
       "other": "{count} 個を除外"
     },
     "failed": "レポートを読み込めませんでした",
+    "loading": "レポート用のログとファイルを確認しています...",
+    "timedOut": "レポートの読み取りに時間がかかりすぎました。再試行するか、保存をクリックしてレポートを直接書き出してください。",
     "view": "summary.txt を見る",
     "hideSummary": "summary.txt を閉じる",
     "viewTitle": "summary.txt",

@@ -130,10 +130,6 @@ pub(crate) fn report_app_snap(app: &tauri::AppHandle) -> ReportAppSnap {
     if let Some(c) = crate::render::choice() {
         facts.push(("Launcher".into(), crate::render::says(c)));
     }
-    // Linux: WebKit's DMA-BUF renderer in this start, why, and the sticky marker's sentence (crate::render)
-    if let Some(d) = crate::render::dmabuf_report() {
-        facts.push(("Launcher DMA-BUF".into(), d));
-    }
     // Linux: whether WebKit composites (its hardware acceleration as applied; what the page measured: inbox 94)
     facts.extend(crate::render::compositing_report());
     // Linux: WebKit's sandbox in this start and the probe of bwrap; a finding when bwrap cannot start (crate::sandbox)
@@ -147,6 +143,11 @@ pub(crate) fn report_app_snap(app: &tauri::AppHandle) -> ReportAppSnap {
 /// What a report covers: a game, a local server, or (None) the system and the launcher only. Reads every time, keeps
 /// nothing between calls. Runs inside `blocking` so disk, registry, process and UDP queries never stall IPC threads.
 pub(crate) fn report_input_from_snap(snap: ReportAppSnap, target: Option<LogTarget>) -> Result<kiln_manage::report::ReportInput, Error> {
+    let mut facts = snap.facts;
+    // Linux: WebKit's DMA-BUF renderer in this start, why, and the sticky marker's sentence (reads marker file on disk)
+    if let Some(d) = crate::render::dmabuf_report() {
+        facts.push(("Launcher DMA-BUF".into(), d));
+    }
     let mut input = kiln_manage::report::ReportInput {
         // a test build says so in the tool's name and in the channel line (dev.29)
         tool: match crate::distribution::beta() {
@@ -157,7 +158,7 @@ pub(crate) fn report_input_from_snap(snap: ReportAppSnap, target: Option<LogTarg
         dirs: crate::state::dirs().ok(),
         deck: Some(crate::deck::detect::current().detected),
         roots: Some(crate::state::steam_roots()),
-        facts: snap.facts,
+        facts,
         findings: snap.findings,
         ..Default::default()
     };
@@ -206,20 +207,50 @@ fn report_channel(version: &str) -> kiln_manage::report::ReportChannel {
 }
 
 const PREVIEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+const MAX_PREVIEW_WORKERS: usize = 4;
+static ACTIVE_PREVIEW_WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-pub(crate) async fn run_preview_with_timeout<F>(timeout: std::time::Duration, f: F) -> Result<kiln_manage::report::Contents, Error>
+struct PreviewWorkerGuard(&'static std::sync::atomic::AtomicUsize);
+impl Drop for PreviewWorkerGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+async fn run_preview_with_limit<F>(
+    active: &'static std::sync::atomic::AtomicUsize,
+    limit: usize,
+    timeout: std::time::Duration,
+    f: F,
+) -> Result<kiln_manage::report::Contents, Error>
 where
     F: FnOnce() -> Result<kiln_manage::report::Contents, Error> + Send + 'static,
 {
+    use std::sync::atomic::Ordering;
+    let mut cur = active.load(Ordering::Acquire);
+    loop {
+        if cur >= limit {
+            return Err(Error::new(
+                ErrorCode::Busy,
+                "A report preview check is still finishing. Wait a moment and retry, or click Save anyway.",
+            ));
+        }
+        match active.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => break,
+            Err(next) => cur = next,
+        }
+    }
+    let guard = PreviewWorkerGuard(active);
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    std::thread::Builder::new()
-        .name("kiln-report-preview".into())
-        .spawn(move || {
-            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
-                .unwrap_or_else(|_| Err(Error::new(ErrorCode::Internal, "The report preview worker panicked.")));
-            let _ = tx.send(res);
-        })
-        .map_err(|e| Error::new(ErrorCode::Internal, format!("Could not start report preview worker: {e}")))?;
+    let spawned = std::thread::Builder::new().name("kiln-report-preview".into()).spawn(move || {
+        let _guard = guard;
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+            .unwrap_or_else(|_| Err(Error::new(ErrorCode::Internal, "The report preview worker panicked.")));
+        let _ = tx.send(res);
+    });
+    if let Err(e) = spawned {
+        return Err(Error::new(ErrorCode::Internal, format!("Could not start report preview worker: {e}")));
+    }
     blocking(move || match rx.recv_timeout(timeout) {
         Ok(res) => res,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(Error::new(
@@ -231,6 +262,13 @@ where
         }
     })
     .await
+}
+
+pub(crate) async fn run_preview_with_timeout<F>(timeout: std::time::Duration, f: F) -> Result<kiln_manage::report::Contents, Error>
+where
+    F: FnOnce() -> Result<kiln_manage::report::Contents, Error> + Send + 'static,
+{
+    run_preview_with_limit(&ACTIVE_PREVIEW_WORKERS, MAX_PREVIEW_WORKERS, timeout, f).await
 }
 
 /// "What's in this report" before Save or Send: the report built as `report_save` would write it (nothing is written),
@@ -373,6 +411,71 @@ mod tests {
             },
         ))
         .expect_err("stalled preview should return timeout error instead of hanging");
+        assert_eq!(err.code, ErrorCode::Timeout);
         assert!(err.message.to_lowercase().contains("timed out"), "{}", err.message);
+    }
+
+    #[test]
+    fn report_preview_bounds_stalled_workers_and_recovers() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::{Arc, Condvar, Mutex};
+
+        static TEST_ACTIVE: AtomicUsize = AtomicUsize::new(0);
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let mut handles = Vec::new();
+        for _ in 0..MAX_PREVIEW_WORKERS {
+            let g = gate.clone();
+            handles.push(std::thread::spawn(move || {
+                tauri::async_runtime::block_on(run_preview_with_limit(
+                    &TEST_ACTIVE,
+                    MAX_PREVIEW_WORKERS,
+                    std::time::Duration::from_millis(40),
+                    move || {
+                        let (lock, cv) = &*g;
+                        let mut open = lock.lock().unwrap();
+                        while !*open {
+                            open = cv.wait(open).unwrap();
+                        }
+                        Ok(kiln_manage::report::contents(&kiln_manage::report::build(&kiln_manage::report::ReportInput::default())))
+                    },
+                ))
+            }));
+        }
+        // Wait until all MAX_PREVIEW_WORKERS stalled workers have entered and timed out.
+        for h in handles {
+            let err = h.join().unwrap().expect_err("stalled worker should time out");
+            assert_eq!(err.code, ErrorCode::Timeout);
+        }
+        // Another request while all slots are still stalled must NOT spawn another OS thread.
+        let busy = tauri::async_runtime::block_on(run_preview_with_limit(
+            &TEST_ACTIVE,
+            MAX_PREVIEW_WORKERS,
+            std::time::Duration::from_millis(40),
+            || Ok(kiln_manage::report::contents(&kiln_manage::report::build(&kiln_manage::report::ReportInput::default()))),
+        ))
+        .expect_err("rapid retry while max stalled workers are held should reject with Busy");
+        assert_eq!(busy.code, ErrorCode::Busy, "got {:?}: {}", busy.code, busy.message);
+
+        // Unblock stalled workers; dropping receiver after timeout must not panic, and slots free up.
+        {
+            let (lock, cv) = &*gate;
+            *lock.lock().unwrap() = true;
+            cv.notify_all();
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            match tauri::async_runtime::block_on(run_preview_with_limit(
+                &TEST_ACTIVE,
+                MAX_PREVIEW_WORKERS,
+                std::time::Duration::from_millis(500),
+                || Ok(kiln_manage::report::contents(&kiln_manage::report::build(&kiln_manage::report::ReportInput::default()))),
+            )) {
+                Ok(_) => break,
+                Err(e) if e.code == ErrorCode::Busy && std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => panic!("expected recovery after stalled workers finished, got {e:?}"),
+            }
+        }
     }
 }

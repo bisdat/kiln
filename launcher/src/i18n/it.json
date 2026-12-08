@@ -5235,6 +5235,8 @@
       "other": "{count} file esclusi"
     },
     "failed": "Impossibile leggere il report",
+    "loading": "Controllo dei log e dei file per il report...",
+    "timedOut": "La lettura del report ha richiesto troppo tempo. Riprova o fai clic su Salva per scrivere il report direttamente.",
     "view": "Vedi summary.txt",
     "hideSummary": "Nascondi summary.txt",
     "viewTitle": "summary.txt",

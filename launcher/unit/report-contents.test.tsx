@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { t } from "../src/i18n";
+import "../src/i18n/index";
+import { registerLocale, setLanguage, t } from "../src/i18n";
 import { mockReportContents } from "../src/api/mockReport";
 import { ReportContentsBody, ReportContentsFooter, previewWithTimeout } from "../src/components/ReportContents";
 
@@ -14,6 +17,14 @@ test("previewWithTimeout rejects with a clear error if report_preview hangs", as
 
 test("previewWithTimeout resolves normally when report_preview completes in time", async () => {
   await expect(previewWithTimeout(async () => "ok", 1000)).resolves.toBe("ok");
+});
+
+test("previewWithTimeout rejects immediately when AbortSignal aborts and clears timer", async () => {
+  const controller = new AbortController();
+  const stalled = () => new Promise<string>(() => {});
+  const p = previewWithTimeout(stalled, 300, "timed out", controller.signal);
+  controller.abort();
+  await expect(p).rejects.toThrow(/abort/i);
 });
 
 const saveButtonTag = (html: string) => html.match(/<button[^>]*data-testid="krc-save"[^>]*>/)?.[0] ?? "";
@@ -49,4 +60,35 @@ test("ReportContents shows loading feedback while waiting, then enables Save and
   );
   expect(readyHtml).toContain("game/kiln/logs/kiln.log");
   expect(saveButtonTag(readyHtml)).not.toContain("disabled");
+});
+
+test("ReportContentsBody localizes backend ErrorCode::Timeout errors", () => {
+  const de = JSON.parse(readFileSync(join(import.meta.dir, "..", "src", "i18n", "de.json"), "utf8"));
+  registerLocale("de", de);
+  setLanguage("de");
+  try {
+    const backendTimeout = { code: "timeout", message: "Building the report preview timed out while reading game or launcher files." };
+    const html = renderToStaticMarkup(
+      <ReportContentsBody contents={undefined} error={backendTimeout} exclude={[]} onExclude={noop} onView={noop} onRetry={noop} />,
+    );
+    expect(html).toContain(t("reportContents.timedOut"));
+    expect(html).not.toContain("Building the report preview timed out");
+  } finally {
+    setLanguage("en");
+  }
+});
+
+test("all 11 shipped locales translate reportContents.loading and reportContents.timedOut without em dashes", () => {
+  const dir = join(import.meta.dir, "..", "src", "i18n");
+  const files = readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
+  expect(files).toHaveLength(11);
+  for (const file of files) {
+    const data = JSON.parse(readFileSync(join(dir, file), "utf8"));
+    for (const key of ["loading", "timedOut"] as const) {
+      const value = data.reportContents?.[key];
+      expect(typeof value, `${file} reportContents.${key}`).toBe("string");
+      expect(value.trim().length, `${file} reportContents.${key}`).toBeGreaterThan(0);
+      expect(value, `${file} reportContents.${key}`).not.toContain("\u2014");
+    }
+  }
 });
