@@ -2997,6 +2997,13 @@ Not verified in a real game (static analysis of clients 26430625, 27054636, 2706
 - the screen's hints (the NPC screen's own prompts), and the game's back closing the screen (`Closed`);
 - the look of a `SwitchTo` between survivors, and between an NPC's screen and a station's.
 
+## Floating damage numbers
+
+Client mods can change text and colour on floating damage numbers before they draw (`Ui.DamageNumbers.Subscribe`), hide
+the game's numbers globally (`Ui.DamageNumbers.Hidden`) or per hit (`DamageNumberEvent.Hide`), and read live per-frame
+positions, ages, scale, alpha and hit metadata (`Ui.DamageNumbers.Live` / `CopyLive`). Requires capability
+`ui.damage_numbers` (`kiln.ui.damagenumbers` v1). See [services/damage-numbers.md](services/damage-numbers.md).
+
 ## Game-look foundation (experimental)
 
 Since 0.2.0-dev.32.2, experimental (`KILNX033`, opt in with `<NoWarn>$(NoWarn);KILNX033</NoWarn>`). The foundation of

@@ -204,6 +204,20 @@ Kiln.Ui, client only; not yet seen in a running game. Page: `docs/kiln/services/
   next value or tooltip the screen lacks, value plus action, a label empty or over 128 UTF-8 bytes, a ninth row of a kind).
   `Remove(id)`, `Clear()`, unload removes all. Rows show one frame after their screen opens. Native: `kiln.ui.screenrows` v1.
 
+## Floating damage numbers
+Kiln.Ui, client only; not yet seen in a running game. Page: `docs/kiln/services/damage-numbers.md`.
+- **Change text/colour or hide per hit.** Check `Ui.DamageNumbers.Available` (capability `ui.damage_numbers`), then
+  `Ui.DamageNumbers.Subscribe(ev => { ev.Text = ...; ev.Color = ...; ev.Hide = ...; }, order: 0)`. Runs once on the UI
+  thread on a number's first draw with `HitEvent` metadata (`Target`, `Part`, `Attacker`, `Source`, `ImpactId`, `Amount`,
+  `HealthChange`, `Flags`, `DamageTypes`, `HasDamageType`, `WeaponCategory`, `AttackCategory`, `Reaction`, `WorldPosition`,
+  `OriginalText`, `IsImmune`, `IsResourceChange`, `IsCritical`, `IsWeakspot`, etc.). Five consecutive faults isolate the
+  handler; dispose or unload to unregister.
+- **Hide globally.** `Ui.DamageNumbers.Hidden = true` suppresses all game-drawn numbers while still firing `Subscribe`
+  handlers and tracking `Live` snapshots (reverts automatically on mod unload).
+- **Read live numbers.** `Ui.DamageNumbers.Live` and `Ui.DamageNumbers.CopyLive(dest)` return per-frame double-buffered
+  `DamageNumberSnapshot` entries (`ScreenPosition`, `CanvasPosition`, `AgeSeconds`, `DurationSeconds`, `Alpha`, `Scale`,
+  `Text`, `Color`, `Hidden`, `WorldPosition`, and hit metadata). Native: `kiln.ui.damagenumbers` v1.
+
 ## The game's inventory slots, item detail and outlines (dev.30+)
 Kiln.Ui, client only. Everything here happens in one player's game: the server and other players see nothing unless your mod
 sends a message (`Network`). A click is a wish, never authority: send the item's id to your server half and check there. Page
