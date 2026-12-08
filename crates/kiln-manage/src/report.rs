@@ -1886,6 +1886,7 @@ pub fn profile_view(file: &ProfileFile) -> crate::profile::Profile {
         server: file.server.clone(),
         late: Vec::new(),
         mod_sets: Vec::new(),
+        isolated_saves: false,
     }
 }
 

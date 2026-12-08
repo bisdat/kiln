@@ -399,6 +399,9 @@ pub struct Profile {
     /// read (another launcher's form) is dropped, never a reason the profile does not read.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_mod_sets")]
     pub mod_sets: Vec<ModSet>,
+    /// Opt-in per-profile worlds and characters (default false: shared saves across profiles).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub isolated_saves: bool,
 }
 
 /// How many [`ModSet`]s a profile keeps (`save` drops the oldest beyond it).
@@ -515,6 +518,9 @@ pub struct ProfileSummary {
     pub server: Option<BoundServer>,
     /// Game install ids this profile is active on.
     pub active: Vec<String>,
+    /// True when this profile keeps its own isolated worlds and characters.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub isolated_saves: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -838,6 +844,7 @@ pub fn list(dirs: &DataDirs) -> Result<Vec<ProfileSummary>> {
         out.push(ProfileSummary {
             counts: counts(&p),
             active: active.iter().filter(|(pid, _)| *pid == p.id).map(|(_, g)| g.clone()).collect(),
+            isolated_saves: p.isolated_saves,
             id: p.id,
             name: p.name,
             updated: p.updated,
@@ -891,6 +898,8 @@ pub fn create(dirs: &DataDirs, name: &str, copy_from: Option<&str>) -> Result<Pr
         late: src.as_ref().map(|s| s.late.clone()).unwrap_or_default(),
         // the copy's own history starts now: "Restore the mod set from before …" never names the original's switches
         mod_sets: Vec::new(),
+        // opt-in per profile, always off by default so players explicitly choose how to seed isolated saves
+        isolated_saves: false,
     };
     check_profile(&p)?;
     let dir = dirs.profile(&id);
@@ -996,6 +1005,12 @@ pub fn delete(dirs: &DataDirs, id: &str) -> Result<()> {
     let _one = one_at_a_time();
     let _references = references_lock(dirs)?;
     get(dirs, id)?;
+    if crate::saves::profile_saves::is_live_owner(dirs, id)? {
+        return Err(Error::new(
+            ErrorCode::Conflict,
+            "This profile's isolated worlds and characters are currently active in the game. Activate another profile first so its saves can be stashed safely.",
+        ));
+    }
     let base = format!("{id}-{}", ts_compact(crate::util::now_unix()));
     let mut to = dirs.backups().join("profiles").join(&base);
     // the same profile id deleted twice in one second (Pack Studio's test instance): a free name
@@ -2362,10 +2377,12 @@ fn activate_inner(dirs: &DataDirs, profile_id: &str, install: &GameInstall) -> R
         // Greeneye and Flame mods run from the copies place() just made in <game>/greeneye/ and <game>/mods/
         // (engine_mods::game_path_of)
         file.mods = render_routed(dirs, &profile, install, mode, &sfi.route, false)?.mods;
+        // Opt-in per-profile worlds & characters: swap save sets safely before committing profile.json.
+        let save_notes = crate::saves::profile_saves::sync_for_profile_activation(dirs, install, &profile)?;
         crate::durable::json(&pj, &file, &[])?;
-        Ok((game_files, order_notes, placed))
+        Ok((game_files, order_notes, placed, save_notes))
     })();
-    let (game_files, order_notes, placed) = match changes {
+    let (game_files, order_notes, placed, save_notes) = match changes {
         Ok(done) => done,
         Err(mut error) => {
             // profile.json still names the old activation. Restore the packages that were actually placed,
@@ -2400,6 +2417,7 @@ fn activate_inner(dirs: &DataDirs, profile_id: &str, install: &GameInstall) -> R
         warnings: skipped_native_loaders(dirs, &profile).into_iter().chain(copy_warnings).chain(placed.warnings).chain(placed.own_notes)
             .chain(game_files.notes).chain(order_notes).chain(xhl_twins(dirs, &profile, &install.path))
             .chain(settled)
+            .chain(save_notes)
             .collect(),
         retained: placed.retained.into_iter().chain(game_files.retained).collect(),
         safety_notes: placed.safety_notes,
@@ -2520,6 +2538,19 @@ pub fn write_once(dirs: &DataDirs, profile_id: &str, install: &GameInstall) -> R
     sfi::settle(dirs, install)?;
     let profile = get(dirs, profile_id)?;
     check_profile(&profile)?;
+    if install.kind == crate::game::GameKind::Client {
+        let live_owner = crate::saves::profile_saves::read_owner_state(dirs, &install.id)?.active;
+        let target_owner = crate::saves::profile_saves::owner_for_profile(Some(&profile));
+        if live_owner != target_owner {
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "Profile \"{}\" uses a different worlds and characters save set; activate it to switch saves before playing (play-once keeps the active save set).",
+                    profile.name
+                ),
+            ));
+        }
+    }
     // These engines consume fixed folders, not the profile's paths. Changing them for a single start would also
     // change the next Steam launch, which does not call refresh_active. Only a persistent activation may do that.
     // The active file as its profile listed it: render's own entries for EML packages that need ShroudForge's runtime
@@ -2646,6 +2677,9 @@ fn deactivate_inner(dirs: &DataDirs, install: &GameInstall) -> Result<crate::eng
     // (an unfinished kiln-mode activation is settled before a copy is removed)
     let sfi = sfi::Decision::of(install);
     sfi::settle(dirs, install)?;
+    if install.kind == crate::game::GameKind::Client {
+        crate::saves::profile_saves::sync_for_owner(dirs, install, &crate::saves::profile_saves::SaveOwner::Shared)?;
+    }
     let mut cleanup = crate::engine_mods::unplace(dirs, &install.path)?;
     let files = crate::game_files::unplace(&install.path)?;
     cleanup.removed.extend(files.removed);

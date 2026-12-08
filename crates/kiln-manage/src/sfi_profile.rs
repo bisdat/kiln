@@ -1021,6 +1021,10 @@ pub(crate) fn activate(
         Ok(s) => s,
         Err(e) => return Err(aborted(tx, e)),
     };
+    let save_notes = match crate::saves::profile_saves::sync_for_profile_activation(dirs, install, &profile) {
+        Ok(n) => n,
+        Err(e) => return Err(aborted(tx, e)),
+    };
     tx.commit(&staged.bytes)?;
     crate::kept::crash_point(crate::kept::Step::GameProfileWritten);
     remove_if_there(&install.path.join(crate::paths::game::CHAIN_ONCE))?;
@@ -1047,6 +1051,7 @@ pub(crate) fn activate(
             .chain(order_notes)
             .chain(xhl_twins(dirs, &profile, &install.path))
             .chain(recovered.iter().cloned())
+            .chain(save_notes)
             .collect(),
         retained: placed
             .retained
