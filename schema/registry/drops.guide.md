@@ -108,7 +108,7 @@ This is the edit `mods/tests/registry-stage-test` runs in a lab. It applies at t
 The game's gentian is a chain of templates: the seedling item places the plant (`T5_Plant_Growth_Yellow_Gentian`), whose
 `Upgrade.levels` grow it through `..._Seedling_0`, `..._Seedling_1` and `..._2_harvest`; each stage holds its own drop table.
 Plant harvests read only the root group's direct stacks (ignoring nested groups), ignore `chance` and `count.min`, and check
-bag space for `entries[0]` before dropping `count.max` — so a custom crop clears the copied gentian stack at `GameStart`
+bag space for `entries[0]` before dropping `count.max`: so a custom crop clears the copied gentian stack at `GameStart`
 rather than zeroing `chance`. A mod's crop clones the stage that is harvested, points it at the mod's table, and clones the
 
 ```json
@@ -127,7 +127,7 @@ rather than zeroing `chance`. A mod's crop clones the stage that is harvested, p
 (Or add `"nightcrops:lily_harvest"` without `"fields"`, then `"list": {"clear": true}` and `"list": {"append": [...]}` in
 `"alter"` at `GameStart`.)
 
-and the template clones (`content/crop.json`, kiln.gamedata's `templates` section — forward references between clones such as
+and the template clones (`content/crop.json`, kiln.gamedata's `templates` section; forward references between clones such as
 `Upgrade.levels[2].upgradeEntity` resolve automatically regardless of entry order):
 
 ```json

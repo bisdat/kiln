@@ -971,22 +971,36 @@ fn refs(out: &mut Out, m: &LMod, mi: usize, f: &LFile, cat: Option<&Catalog>, de
 fn check_drop_table_ref(out: &mut Out, m: &LMod, f: &LFile, node: &Node, pointer: &str, cat: Option<&Catalog>, defs: &Defs) -> usize {
     let val = node.get("set").unwrap_or(node);
     let Some(raw) = val.as_str() else { return 0 };
+    if raw == "none" {
+        return 0;
+    }
     if raw.eq_ignore_ascii_case("none") {
+        let mut d = Diagnostic::new(&f.display, codes::UNKNOWN_REF, val.span, &format!("drop table reference \"{raw}\" must be \"none\" in lowercase (or \"game:<name>\", \"<mod>:<name>\", a GUID)")).severity(Severity::Warning).pointer(pointer);
+        d.fixes.push(Fix::new("Replace with \"none\"", vec![TextEdit::new(&f.display, val.span, &quote("none"))]));
+        out.push(d);
         return 0;
     }
     if is_guid(raw) {
         let low = raw.to_ascii_lowercase();
-        let Some(c) = cat else { return 1 };
-        let known = c.section("drops").is_some_and(|s| s.guids.contains(&low)) || defs.resources.contains_key(&low);
-        if !known {
+        if low == "00000000-0000-0000-0000-000000000000" || defs.resources.contains_key(&low) {
+            return 0;
+        }
+        let Some(s) = cat.and_then(|c| c.section("drops")) else { return 1 };
+        if !s.guids.contains(&low) {
             out.push(Diagnostic::new(&f.display, codes::UNKNOWN_REF, val.span, &format!("no drop table with GUID {raw} in the game or the mods")).severity(Severity::Warning).pointer(pointer));
         }
         return 0;
     }
-    if let Some((ns, _)) = raw.split_once(':') {
+    if let Some((ns, rest)) = raw.split_once(':') {
+        if ns.is_empty() || rest.is_empty() {
+            out.push(Diagnostic::new(&f.display, codes::UNKNOWN_REF, val.span, &format!("drop table reference \"{raw}\" must be \"game:<name>\", \"<mod>:<name>\", a GUID, or \"none\"")).severity(Severity::Warning).pointer(pointer));
+            return 0;
+        }
         if !ns.eq_ignore_ascii_case("game") {
             let low = raw.to_ascii_lowercase();
-            if !defs.drop_adds.contains_key(&low) && (m.id.as_deref() == Some(ns) || defs.mod_ids.contains(ns)) {
+            let known_mod = m.id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(ns))
+                || defs.mod_ids.iter().any(|id| id.eq_ignore_ascii_case(ns));
+            if !defs.drop_adds.contains_key(&low) && known_mod {
                 let cands: Vec<&str> = defs.drop_adds.keys().map(String::as_str).collect();
                 let mut d = Diagnostic::new(&f.display, codes::UNKNOWN_REF, val.span, &format!("no drop table \"{raw}\" in the mods")).severity(Severity::Warning).pointer(pointer);
                 if let Some(best) = suggest::best(&low, &cands) {
@@ -1002,26 +1016,40 @@ fn check_drop_table_ref(out: &mut Out, m: &LMod, f: &LFile, node: &Node, pointer
     0
 }
 
+fn base_comp(k: &str) -> &str {
+    k.split('#').next().unwrap_or(k)
+}
+
 fn fields(out: &mut Out, m: &LMod, f: &LFile, cat: Option<&Catalog>, defs: &Defs) -> usize {
     let mut skipped = 0usize;
     for a in &f.annots {
         let Annot::FieldKey { section, key, span, pointer, value } = a else { continue };
+        let is_drop_comp = section == "templates"
+            && matches!(key.split_once('.'), Some((c, "defaultInventory")) if matches!(base_comp(c), "DefaultInventory" | "TransformToLoot"));
         if section == "templates" && let Some(v) = value && !pointer.contains("/@where/") {
-            if matches!(key.as_str(), "DefaultInventory.defaultInventory" | "TransformToLoot.defaultInventory") {
+            if is_drop_comp {
                 skipped += check_drop_table_ref(out, m, f, v, pointer, cat, defs);
-            } else if matches!(key.as_str(), "DefaultInventory" | "TransformToLoot")
-                && let Some(members) = v.as_object()
-                && let Some(sub) = members.iter().find(|mb| mb.key == "defaultInventory")
-            {
-                let sub_ptr = format!("{pointer}/defaultInventory");
-                skipped += check_drop_table_ref(out, m, f, &sub.value, &sub_ptr, cat, defs);
+            } else if !key.contains('.') && matches!(base_comp(key), "DefaultInventory" | "TransformToLoot") {
+                let obj = v.get("set").unwrap_or(v);
+                if let Some(members) = obj.as_object()
+                    && let Some(sub) = members.iter().find(|mb| mb.key == "defaultInventory")
+                {
+                    let sub_ptr = if v.get("set").is_some() { format!("{pointer}/set/defaultInventory") } else { format!("{pointer}/defaultInventory") };
+                    skipped += check_drop_table_ref(out, m, f, &sub.value, &sub_ptr, cat, defs);
+                }
             }
         }
         let Some(c) = cat else { continue };
         if let (Some(fd), Some(v)) = (c.field(section, key), value)
             && !pointer.contains("/@where/")
         {
-            field_value(out, f, fd, v, pointer);
+            if section == "templates" && !is_drop_comp
+                && matches!(fd.ty.as_str(), "keen::ecs::DefaultInventoryReference" | "keen::ObjectReference<keen::ecs::DefaultInventorySetup>")
+            {
+                skipped += check_drop_table_ref(out, m, f, v, pointer, cat, defs);
+            } else {
+                field_value(out, f, fd, v, pointer);
+            }
         }
         let first = key.split(['.', '[']).next().unwrap_or(key);
         // kiln.gamedata's paths on top of the reflection: config values by alias / 0x id, tooltip values, item lists

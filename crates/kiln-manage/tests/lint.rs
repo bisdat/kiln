@@ -1462,6 +1462,15 @@ fn template_clone_copy_components_and_grow_arrays_schema() {
                     "name": "Nightcrops_Lily_BadGuid",
                     "base": "Enemy_Fixture_Wolf",
                     "fields": { "DefaultInventory.defaultInventory": "0000c001-0000-4000-8000-0000000000ff" }
+                },
+                {
+                    "guid": "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d45",
+                    "name": "Nightcrops_Lily_BadNoneCaseAndIdx",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": {
+                        "DefaultInventory#0.defaultInventory": "None",
+                        "TransformToLoot": { "set": { "defaultInventory": "Nightcrops:no_such_table" } }
+                    }
                 }
             ]
         }
@@ -1475,6 +1484,10 @@ fn template_clone_copy_components_and_grow_arrays_schema() {
         "expected KL401 on missing own drops add id: {}", fields_bad.to_text());
     assert!(fields_bad.diagnostics.iter().any(|d| d.code == "KL401" && d.message.contains("0000c001-0000-4000-8000-0000000000ff")),
         "expected KL401 on unknown drops GUID: {}", fields_bad.to_text());
+    assert!(fields_bad.diagnostics.iter().any(|d| d.code == "KL401" && d.message.contains("None")),
+        "expected KL401 on wrong-case \"None\" (runtime checks exact \"none\"): {}", fields_bad.to_text());
+    assert!(fields_bad.diagnostics.iter().any(|d| d.code == "KL401" && d.message.contains("Nightcrops:no_such_table")),
+        "expected KL401 on mixed-case mod namespace missing drops add id: {}", fields_bad.to_text());
 
     let fields_ok_mod = dir.join("fields_check_ok");
     std::fs::create_dir_all(fields_ok_mod.join("content")).unwrap();
@@ -1492,7 +1505,7 @@ fn template_clone_copy_components_and_grow_arrays_schema() {
                     "guid": guid,
                     "name": "Nightcrops_Lily_ValidOwn",
                     "base": "Enemy_Fixture_Wolf",
-                    "fields": { "DefaultInventory.defaultInventory": "nightcrops:lily_seedling" }
+                    "fields": { "DefaultInventory#0.defaultInventory": "nightcrops:lily_seedling" }
                 },
                 {
                     "guid": "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d43",
@@ -1500,7 +1513,8 @@ fn template_clone_copy_components_and_grow_arrays_schema() {
                     "base": "Enemy_Fixture_Wolf",
                     "fields": {
                         "DefaultInventory.defaultInventory": "game:t5_plant_growth_yellow_gentian_seedling_0",
-                        "TransformToLoot.defaultInventory": "none"
+                        "TransformToLoot.defaultInventory": "none",
+                        "TransformToLoot#1": { "defaultInventory": "00000000-0000-0000-0000-000000000000" }
                     }
                 },
                 {
@@ -1512,7 +1526,16 @@ fn template_clone_copy_components_and_grow_arrays_schema() {
             ]
         }
     }).to_string()).unwrap();
-    let fields_ok = run(&[fields_ok_mod], &tmpl_cat_opts());
+    let fields_ok = run(&[fields_ok_mod.clone()], &tmpl_cat_opts());
     let unexpected: Vec<_> = fields_ok.diagnostics.iter().filter(|d| matches!(d.code.as_str(), "KL401" | "KL402")).collect();
     assert!(unexpected.is_empty(), "valid drop refs should not fail: {}", fields_ok.to_text());
+
+    // Partial catalog without a "drops" section must skip GUID checks rather than emitting false KL401 warnings.
+    let mut partial_cat = tmpl_cat.clone();
+    partial_cat["sections"].as_object_mut().unwrap().remove("drops");
+    let partial_cat_path = dir.join("partial_tmpl_catalog.json");
+    std::fs::write(&partial_cat_path, partial_cat.to_string()).unwrap();
+    let fields_partial = run(&[fields_ok_mod], &LintOptions { catalog: Some(partial_cat_path), no_catalog: false, ..Default::default() });
+    let partial_err: Vec<_> = fields_partial.diagnostics.iter().filter(|d| matches!(d.code.as_str(), "KL401" | "KL402")).collect();
+    assert!(partial_err.is_empty(), "missing drops section in catalog should skip GUID check: {}", fields_partial.to_text());
 }
