@@ -167,4 +167,18 @@ if [[ -n ${KILN_CLIENT_EXE:-} && -n ${KILN_SERVER_EXE:-} ]]; then
 else
   echo "SKIP GiveEquip instance-backed ammo signatures: supply KILN_CLIENT_EXE and KILN_SERVER_EXE static copies"
 fi
+echo "== gem_sources_sigdb_test.py"
+if [[ -n ${KILN_SERVER_NEW_EXE:-} || -n ${KILN_CLIENT_NEW_EXE:-} ]]; then
+  python3 -I "$here/gem_sources_sigdb_test.py" ${KILN_SERVER_NEW_EXE:+--server "$KILN_SERVER_NEW_EXE"} \
+    ${KILN_SERVER_EXE:+--server-old "$KILN_SERVER_EXE"} ${KILN_CLIENT_NEW_EXE:+--client "$KILN_CLIENT_NEW_EXE"} || fail=1
+else
+  echo "SKIP gem sources signatures: supply KILN_SERVER_NEW_EXE and/or KILN_CLIENT_NEW_EXE static copies"
+fi
+echo "== altar_sources_sigdb_test.py"
+if [[ -n ${KILN_SERVER_EXE:-} || -n ${KILN_SERVER_NEW_EXE:-} || -n ${KILN_CLIENT_NEW_EXE:-} ]]; then
+  python3 -I "$here/altar_sources_sigdb_test.py" ${KILN_SERVER_EXE:+--server "$KILN_SERVER_EXE"} \
+    ${KILN_SERVER_NEW_EXE:+--server "$KILN_SERVER_NEW_EXE"} ${KILN_CLIENT_NEW_EXE:+--client "$KILN_CLIENT_NEW_EXE"} || fail=1
+else
+  echo "SKIP altar sources signatures: supply KILN_SERVER_EXE, KILN_SERVER_NEW_EXE and/or KILN_CLIENT_NEW_EXE static copies"
+fi
 exit $fail

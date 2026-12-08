@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "side": "client",
+  "extends": "server.d/altar-sources.json",
+  "comment": "GitHub #211 on the client: extends server.d/altar-sources.json with the client dry-run preview and ingredient count sites shared by AltarUpgrade and FlameUpgrade (stations/client.CraftPreviewReturn, rules/RecipePayAlt, stations/client.UiAvailableCount, stations/client.AvailableListRet). Both screens call rules/client.CraftableAmount (dry-run items/RecipeApply) for their Upgrade button and the shared recipe detail widget (AvailableListRet) for their ingredient rows.",
+  "symbols": {},
+  "constants": {},
+  "features": {
+    "crafting.altar_sources": {
+      "symbols": [
+        "altar/WorkshopCheck",
+        "items/RecipeApply",
+        "rules/RecipePaid",
+        "rules/InventoryPay",
+        "stations/client.CraftPreviewReturn",
+        "rules/RecipePayAlt",
+        "stations/client.UiAvailableCount",
+        "stations/client.AvailableListRet"
+      ],
+      "constants": [
+        "altar/recipe.workshop",
+        "altar/workshop.altar",
+        "altar/workshop.flame",
+        "crafting/bases.players",
+        "crafting/player.stride",
+        "crafting/player.permissions",
+        "players/info.handle"
+      ]
+    }
+  }
+}
