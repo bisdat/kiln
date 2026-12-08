@@ -1,1 +1,8 @@
 #nullable enable
+[KILNX034]Kiln.PreviewValue.HasBounds.get -> bool
+[KILNX034]Kiln.PreviewValue.Max.get -> double?
+[KILNX034]Kiln.PreviewValue.Max.init -> void
+[KILNX034]Kiln.PreviewValue.Min.get -> double?
+[KILNX034]Kiln.PreviewValue.Min.init -> void
+[KILNX034]Kiln.SpellPreviewStatus.StaleSpell = 7 -> Kiln.SpellPreviewStatus
+[KILNX034]static Kiln.CombatPreview.PreviewSpellInstance(Kiln.EntityId actor, Kiln.ItemInstanceRef staff, Kiln.ItemInstanceRef spell, Kiln.SpellTargetProfile! target, ulong expectedContextRevision) -> Kiln.SpellCombatPreview!

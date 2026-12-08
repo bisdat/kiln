@@ -1007,15 +1007,16 @@ behind the id.
 
 <a id="kilnx034"></a>
 ## KILNX034: the spell combat preview's numbers
-**What.** The code uses what the spell combat preview (`CombatPreview.PreviewSpell`, GitHub issue 166) works out past the
+**What.** The code uses what the spell combat preview (`CombatPreview.PreviewSpell` and `CombatPreview.PreviewSpellInstance`, GitHub issue 166) works out past the
 hit's damage config: `SpellCombatPreview.Hit`, `HitMax`, `CritDamageMax`, `HitsPerCast`, `ChargeTime`, `FireTime`,
-`DamagePerSecond` and `Applied`, with `SpellAppliedEffect` and `SpellAppliedEffectKind`
+`DamagePerSecond` and `Applied`, with `CombatPreview.PreviewSpellInstance`, `SpellPreviewStatus.StaleSpell`,
+`PreviewValue.Min`, `PreviewValue.Max`, `PreviewValue.HasBounds`, `SpellAppliedEffect` and `SpellAppliedEffectKind`
 ([abilities.md](../services/abilities.md#spell-combat-preview-since-020-dev321)). They are `[Experimental("KILNX034")]`
-for their first release: a lab has not yet compared them with real hits, and a later release adds numbers that are gaps
+for their first releases: a lab has not yet compared them with real hits, and a later release adds numbers that are gaps
 today (zones, channels, ticks of periodic damage), which can change what a member holds. The preview's older members
 (`BaseHitDamage`, `CritProbability` and the rest) are not behind the id.
 
-**Since when.** 0.2.0-dev.32.25.
+**Since when.** 0.2.0-dev.32.25 (`PreviewSpellInstance`, `StaleSpell` and `PreviewValue` bounds since 0.2.0-dev.32.26).
 
 **Fix.** Opt in once in the mod's project file:
 

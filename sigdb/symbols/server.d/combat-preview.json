@@ -59,6 +59,22 @@
     }
    ]
   },
+  "preview/DamageWriterWhole": {
+   "comment": "The damage writer's whole-number tail (server 27094742 0x1956dd; kiln#209): adds the ammunition's 4 signed int32 kinds (wood, stone, metal, explosion) onto the weapon's without scaling, then calls DamageSetup scale (0x9478d0).",
+   "find": [
+    {
+     "pattern": "8B 81 ?? ?? ?? ?? 01 45 BB 8B 81 ?? ?? ?? ?? 01 45 BF 8B 81 ?? ?? ?? ?? 01 45 C3 8B 81 ?? ?? ?? ?? 01 45 C7 4C 8D 45 97 41 8B D5 48 8D 4D E7 E8 ?? ?? ?? ??"
+    }
+   ]
+  },
+  "preview/DamageScaleTail": {
+   "comment": "DamageSetup scale tail (server 27094742 0x947980; kiln#209): multiplies poison (+0x20) by total power, then copies wood (+0x24), stone (+0x28), metal (+0x2c) and explosion (+0x30) verbatim as unscaled int32s.",
+   "find": [
+    {
+     "pattern": "F3 41 0F 59 40 20 F3 0F 11 41 20 41 8B 40 24 89 41 24 41 8B 40 28 89 41 28 41 8B 40 2C 89 41 2C 41 8B 40 30 89 41 30 C3"
+    }
+   ]
+  },
   "preview/CastSpellMods": {
    "comment": "The cast builder (server 27054986 0x212cfe) from cmp byte [rdi+0xcd], 1 (ammunitionType Arrow): the arrow attributes (0xe1b922f1, 0xb5ac0bae) or else the spell ones, RangedCombat_Spell_ChargeDurationMod (0x4ecf6f15) and _FireDurationMod (0x4cb92eb8); a failed read keeps 1.0.",
    "find": [
@@ -82,6 +98,14 @@
      "pattern": "48 8B EA 48 8B F1 4C 8D 05 ?? ?? ?? ?? 33 DB 48 8D 4C 24 30 48 8B D7 48 89 5C 24 30 E8 ?? ?? ?? ?? 84 C0 74 4C 48 63 07 8B D3 85 C0 74 04 48 8D 14 07 48 8B 44 24 30 48 8D 0C 40 48 8D 0C 8A 48 85 C9 74 2D 48 63 41 04 48 83 C1 04 85 C0 75 05 48 8B C3 EB 03 48 03 C1 F3 0F 10 40 4C 0F 5A C0 F2 0F 59 05 ?? ?? ?? ?? F2 48 0F 2C C0 48 89 46 08 4C 8D 05 ?? ?? ?? ?? 48 89 5C 24 30 48 8B D7 48 8D 4C 24 30 E8 ?? ?? ?? ?? 84 C0 74 4D 48 63 07 48 8B D3 85 C0 74 04 48 8D 14 07 48 8B 44 24 30 48 8D 0C 40 48 8D 0C 8A 48 85 C9 74 2D 48 63 41 04 48 83 C1 04 85 C0 75 05 48 8B C3 EB 03 48 03 C1 F3 0F 10 40 4C 0F 5A C0 F2 0F 59 05 ?? ?? ?? ?? F2 48 0F 2C C0 48 89 46 10"
     }
    ]
+  },
+  "preview/CastReentry": {
+   "comment": "ranged_weapon::StateMachine::update Fire->AimAndCharge re-entry (server 27094742 0x214924; kiln#209): when Fire (3) finishes (isStateDone), only isChanneling != 0 enters FireEaseOut (4); non-channelled spells skip FireEaseOut and re-enter AimAndCharge (2) directly, so ChargeTime + FireTime is the cast interval's lower bound.",
+   "find": [
+    {
+     "pattern": "48 8B CE E8 ?? ?? ?? ?? 84 C0 75 04 B0 03 EB ?? 80 7E 30 00 74 04 B0 04 EB ?? 80 7F 01 00 75 18 80 7E 39 00 74 ?? 0F B6 4E 18 85 C9 74 0A 83 E9 01 74 ?? 83 F9 01 75 ?? B0 02 EB ??"
+    }
+   ]
   }
  },
  "constants": {},
@@ -97,14 +121,17 @@
     "preview/AttrRevert",
     "preview/AttrRecalc",
     "preview/AttrInterp",
-    "preview/DamageWriter"
+    "preview/DamageWriter",
+    "preview/DamageWriterWhole",
+    "preview/DamageScaleTail"
    ]
   },
   "combat.preview_cast": {
    "symbols": [
     "preview/CastSpellMods",
     "preview/CastScale",
-    "preview/ItemTime"
+    "preview/ItemTime",
+    "preview/CastReentry"
    ]
   }
  }

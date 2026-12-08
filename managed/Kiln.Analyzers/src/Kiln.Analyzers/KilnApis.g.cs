@@ -232,6 +232,7 @@ internal static partial class KilnApis
         "M:Kiln.Combat.TryGetHealth(Kiln.EntityId,Kiln.Health@)", // Combat.TryGetHealth(EntityId, out Health): Services.RequireTickThread
         "M:Kiln.CombatPreview.Context(Kiln.EntityId)", // CombatPreview.Context(EntityId): Services.RequireTickThread
         "M:Kiln.CombatPreview.PreviewSpell(Kiln.EntityId,Kiln.ItemInstanceRef,Kiln.ItemId,System.Int32,Kiln.SpellTargetProfile,System.UInt64)", // CombatPreview.PreviewSpell(EntityId, ItemInstanceRef, ItemId, int, SpellTargetProfile, ulong): Services.RequireTickThread
+        "M:Kiln.CombatPreview.PreviewSpellInstance(Kiln.EntityId,Kiln.ItemInstanceRef,Kiln.ItemInstanceRef,Kiln.SpellTargetProfile,System.UInt64)", // CombatPreview.PreviewSpellInstance(EntityId, ItemInstanceRef, ItemInstanceRef, SpellTargetProfile, ulong): Services.RequireTickThread
         "M:Kiln.CommandContext.Reply(System.String)", // CommandContext.Reply(string): via Chat.Tell(EntityId, string)
         "M:Kiln.CommandContext.ReplyRich(Kiln.ChatText)", // CommandContext.ReplyRich(ChatText): via Chat.TellReply(EntityId, ChatText)
         "M:Kiln.Commands.Execute(Kiln.CommandSource,System.String)", // Commands.Execute(CommandSource, string): Services.RequireTickThread
