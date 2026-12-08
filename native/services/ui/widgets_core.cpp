@@ -64,6 +64,10 @@ struct Place {
     ImGuiWindow* window = nullptr;
 };
 Place g_place;
+bool place_active() {
+    return g_place.on && ImGui::GetCurrentContext() && g_place.frame == ImGui::GetFrameCount() &&
+           g_place.window == ImGui::GetCurrentWindowRead();
+}
 Specimen g_specimen = Specimen::None;
 bool g_specimen_open = false;
 KilnUiWidgetState g_last{};
@@ -459,7 +463,7 @@ uint32_t slider_impl(KilnStr id, KilnStr label, float* value, float lo, float hi
     zstr(id, idz);
     // while its value is typed the number field has the item (ImGui's button behaviour would end the edit)
     const bool typing = ImGui::TempInputIsActive(ImGui::GetID(idz.c_str()));
-    const bool placed = g_place.on;  // (begin() takes it)
+    const bool placed = place_active();  // (begin() takes it)
     w::Item it;
     if (!w::begin(it, e, id, total, hpx, flags, error, typing ? w::kNoBehaviour : ImGuiButtonFlags_PressedOnClick)) return 0;
     ws::Anim& a = *it.anim;
@@ -896,7 +900,7 @@ uint32_t KILN_CALL t_text_field(KilnStr id, KilnStr label, char* buf, size_t cap
     const float wpx = next_width(geo::kFieldW * s);
     const float hpx = ((flags & KILN_UI_W_COMPACT) ? geo::kCompactControlH : e.t.metrics[KILN_UI_METRIC_CONTROL_HEIGHT]) * s;
     const std::string lab = field_label(id);
-    const bool placed = g_place.on;
+    const bool placed = place_active();
     w::Item it;
     if (!w::begin(it, e, KilnStr{lab.data(), lab.size()}, wpx, hpx, flags, error, w::kCallerLays)) return 0;
     ImDrawList* d = ImGui::GetWindowDrawList();
@@ -928,7 +932,7 @@ uint32_t KILN_CALL t_search(KilnStr id, char* buf, size_t cap, KilnStr placehold
     const float wpx = next_width(geo::kFieldW * s);
     const float hpx = ((flags & KILN_UI_W_COMPACT) ? geo::kCompactControlH : e.t.metrics[KILN_UI_METRIC_CONTROL_HEIGHT]) * s;
     const std::string lab = field_label(id);
-    const bool placed = g_place.on;
+    const bool placed = place_active();
     w::Item it;
     if (!w::begin(it, e, KilnStr{lab.data(), lab.size()}, wpx, hpx, flags, error, w::kCallerLays)) return 0;
     ImDrawList* d = ImGui::GetWindowDrawList();
@@ -1167,8 +1171,8 @@ uint32_t KILN_CALL t_info_tip(KilnStr text, uint32_t flags, KilnStr error) {
         w::end(it, e);
         return it.result;
     }
-    // over the widget drawn last, while it is hovered (after ImGui's tooltip delay) or has the visible focus
-    if (!g.CurrentWindow || g.CurrentWindow->SkipItems) return 0;
+    // over the widget drawn last, while it is visible and hovered (after ImGui's tooltip delay) or has the visible focus
+    if (!g.CurrentWindow || g.CurrentWindow->SkipItems || !(g.LastItemData.StatusFlags & ImGuiItemStatusFlags_Visible)) return 0;
     const bool shown = ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) ||
                        (g.LastItemData.ID && g.NavId == g.LastItemData.ID && g.NavCursorVisible);
     if (!shown || !text.len) return 0;

@@ -441,7 +441,8 @@ bool KILN_CALL w_list_begin(KilnStr id, uint32_t count, float row_units, KilnUiL
     const bool placed = w::take_place(&x0, &y0, &x1, &y1);
     drop_stale_lists(g);
     if (!win || win->SkipItems || g_depth >= kMaxDepth) {
-        if (!win || win->SkipItems) w::clear_state();
+        w::clear_state();
+        if (win && !win->SkipItems) g.LastItemData = ImGuiLastItemData{};
         fill_empty(st, count);
         return false;
     }
@@ -457,18 +458,19 @@ bool KILN_CALL w_list_begin(KilnStr id, uint32_t count, float row_units, KilnUiL
     const ImRect view(frame.Min, ImVec2(std::max(frame.Min.x, frame.Max.x - rail_w - std::round(w::px(e, geo::kRailGap))), frame.Max.y));
     const ImRect rail(ImVec2(frame.Max.x - rail_w, frame.Min.y + std::round(w::px(e, geo::kRailMarginY))),
                       ImVec2(frame.Max.x, frame.Max.y - std::round(w::px(e, geo::kRailMarginY))));
+    // an empty id hashes a fixed name (ImGui hashes a zero length up to a NUL: never past the KilnStr's bytes)
+    static constexpr char kNoId[] = "##kiln.list";
+    const ImGuiID lid = len_of(id) ? win->GetID(id.ptr, id.ptr + id.len) : win->GetID(kNoId, kNoId + sizeof kNoId - 1);
     if (view.GetWidth() < 1 || view.GetHeight() < 1) {  // no room: nothing to draw (and no child the size of "the rest")
         w::Item it;
+        it.id = lid;
         it.x0 = frame.Min.x, it.y0 = frame.Min.y, it.x1 = frame.Max.x, it.y1 = frame.Max.y;
         w::record_state(it);
+        g.LastItemData = ImGuiLastItemData{};
         fill_empty(st, count);
         return false;
     }
     const L::Geometry geom{count, row, view.GetHeight(), std::round(w::px(e, geo::kListPadY))};
-
-    // an empty id hashes a fixed name (ImGui hashes a zero length up to a NUL: never past the KilnStr's bytes)
-    static constexpr char kNoId[] = "##kiln.list";
-    const ImGuiID lid = len_of(id) ? win->GetID(id.ptr, id.ptr + id.len) : win->GetID(kNoId, kNoId + sizeof kNoId - 1);
     L::Position& mem = g_positions.use(lid, static_cast<uint64_t>(g.FrameCount));
     const float prev = mem.fresh ? 0.0f : mem.scroll_units * s;
     float scroll = prev;
@@ -514,7 +516,7 @@ bool KILN_CALL w_list_begin(KilnStr id, uint32_t count, float row_units, KilnUiL
 
     // the right stick: while the list has focus, or the pointer when no other list has the focus (a pad player's
     // resting pointer over one list does not scroll it along with the focused one)
-    const bool pointer_in = ImGui::IsMouseHoveringRect(frame.Min, frame.Max, false) && g.HoveredWindow &&
+    const bool pointer_in = ImGui::IsMouseHoveringRect(frame.Min, frame.Max, true) && g.HoveredWindow &&
                             g.HoveredWindow->RootWindow == win->RootWindow;
     const bool other_focused = g_focus_owner.list != lid && g_focus_owner.row != 0 && g.NavId == g_focus_owner.row &&
                                g_focus_owner.frame >= g.FrameCount - 1;
@@ -637,14 +639,16 @@ void end_top_list(ImGuiContext& g, bool report) {
     ListCtx& c = g_lists[g_depth - 1];
     const w::Env e = w::env();
     // over the rows: a focused row's outline, then the fades at the cut edges
-    if (c.focus_drawn)
-        w::focus_outline(ImGui::GetWindowDrawList(), e, c.focus_rect.Min.x, c.focus_rect.Min.y, c.focus_rect.Max.x,
-                         c.focus_rect.Max.y, c.focus_alpha);
-    draw_fades(c, e);
+    if (c.open) {
+        if (c.focus_drawn)
+            w::focus_outline(ImGui::GetWindowDrawList(), e, c.focus_rect.Min.x, c.focus_rect.Min.y, c.focus_rect.Max.x,
+                             c.focus_rect.Max.y, c.focus_alpha);
+        draw_fades(c, e);
+    }
     c.child->DC.IsSetPos = false;  // rows placed by hand do not grow the child: its content size is the list's
     ImGui::EndChild();
     ImGuiWindow* win = g.CurrentWindow;
-    draw_rail(c, e);
+    if (c.open) draw_rail(c, e);
     if (c.placed) {  // place(): the cursor does not move
         win->DC.CursorPos = c.cursor, win->DC.CursorPosPrevLine = c.cursor_prev_line, win->DC.CursorMaxPos = c.cursor_max;
         win->DC.CurrLineSize = c.curr_line, win->DC.PrevLineSize = c.prev_line;
@@ -661,17 +665,19 @@ void end_top_list(ImGuiContext& g, bool report) {
     mem.focus_id = c.focus_id;
     mem.count = c.g.count;
     mem.fresh = false;
-    if (report && c.st) {
+    if (report && c.st && c.open) {
         c.st->selected = c.sel;
         if (c.sel != c.sel_in) c.st->flags |= KILN_UI_LIST_SELECTION_MOVED;
         if (c.focus_row >= 0) c.st->flags |= KILN_UI_LIST_FOCUSED;
         else c.st->flags &= ~static_cast<uint32_t>(KILN_UI_LIST_FOCUSED);
     }
-    const bool hovered = c.open && ImGui::IsMouseHoveringRect(c.frame.Min, c.frame.Max, false) && g.HoveredWindow &&
+    const bool hovered = c.open && ImGui::IsMouseHoveringRect(c.frame.Min, c.frame.Max, true) && g.HoveredWindow &&
                          g.HoveredWindow->RootWindow == win->RootWindow;
-    record_list(c, e, w::on(hovered, KILN_UI_W_HOVERED) | w::on(c.focus_row >= 0, KILN_UI_W_FOCUSED) | w::on(c.rail_held, KILN_UI_W_ACTIVE) |
-                          w::on(c.sel != c.sel_in, KILN_UI_W_CHANGED));
-    if (c.focus_row >= 0) g_focus_owner = FocusOwner{c.id, c.focus_id, g.FrameCount};
+    const uint32_t res = c.open ? (w::on(hovered, KILN_UI_W_HOVERED) | w::on(c.focus_row >= 0, KILN_UI_W_FOCUSED) |
+                                   w::on(c.rail_held, KILN_UI_W_ACTIVE) | w::on(c.sel != c.sel_in, KILN_UI_W_CHANGED))
+                                : 0u;
+    record_list(c, e, res);
+    if (c.open && c.focus_row >= 0) g_focus_owner = FocusOwner{c.id, c.focus_id, g.FrameCount};
     g_lists[--g_depth] = ListCtx{};
 }
 }  // namespace
@@ -722,7 +728,13 @@ uint32_t caption_row(ListCtx* c, const w::Env& e, const KilnUiRow& row) {
     const float pad = std::round(w::px(e, geo::kListPadX));
     const float line = w::divider_line_height(e, row.title, row.trailing);
     const float cy = y + c->g.row - std::round(w::px(e, ws::geo::kDividerBottom)) - line * 0.5f;
-    w::divider_line(ImGui::GetWindowDrawList(), e, c->view.Min.x + pad, c->view.Max.x - pad, cy, row.title, row.trailing, e.alpha);
+    const float x0 = c->view.Min.x + pad;
+    const ImRect bb(ImVec2(x0, y), ImVec2(std::max(x0, c->view.Max.x - pad), y + c->g.row));
+    w::Item it;
+    it.x0 = bb.Min.x, it.y0 = bb.Min.y, it.x1 = bb.Max.x, it.y1 = bb.Max.y;
+    w::record_state(it);
+    if (!ImGui::ItemAdd(bb, 0)) return 0;
+    w::divider_line(ImGui::GetWindowDrawList(), e, bb.Min.x, bb.Max.x, cy, row.title, row.trailing, e.alpha);
     return 0;
 }
 }  // namespace

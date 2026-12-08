@@ -823,7 +823,7 @@ void widgets_check(Req&& req) {
                       skip_bad.empty() ? (skip_col_tip_suppressed ? "ok" : "hidden table column leaked InfoTip or state") : skip_bad.c_str());
         req(skip_btn_zero && skip_tip_suppressed && skip_other_zero && skip_col_tip_suppressed, what);
 
-        // 5. A scroll list scrolled outside a parent child records its frame rect and does not report HOVERED.
+        // 5. A scroll list scrolled outside a parent child records its frame rect, id, and result 0 (even if selected clamps).
         bool clipped_list_ok = false;
         io.AddMousePosEvent(220, 60);
         for (int f = 0; f < 3; ++f) {
@@ -835,6 +835,7 @@ void widgets_check(Req&& req) {
                 if (ImGui::BeginChild("##list_host", ImVec2(460, 220), ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
                     KilnUiListState ls{};
                     ls.size = sizeof ls;
+                    ls.selected = 99;
                     w->place(120, 20, 420, 100);
                     const bool open = w->list_begin(ks("##clipped_list"), 20, 40, &ls);
                     if (open) w->list_end(&ls);
@@ -842,7 +843,7 @@ void widgets_check(Req&& req) {
                     s.size = sizeof s;
                     w->state(&s);
                     clipped_list_ok = !open && s.x0 == 120 && s.y0 == 20 && s.x1 == 420 && s.y1 == 100 &&
-                                      (s.result & KILN_UI_W_HOVERED) == 0;
+                                      s.id != 0 && s.result == 0 && (ls.flags & KILN_UI_LIST_SELECTION_MOVED) == 0;
                 }
                 ImGui::EndChild();
                 ImGui::End();
@@ -851,7 +852,186 @@ void widgets_check(Req&& req) {
         io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
         frame([] {});
         (void)u;
-        req(clipped_list_ok, "list_begin: a scroll list clipped outside a parent child records its rect with HOVERED clear");
+        req(clipped_list_ok, "list_begin: a scroll list clipped outside a parent child records its rect with result 0");
+
+        // 6. Clipped focused widget shows no ghost InfoTip; zero-room list_begin, depth-overflow list_begin, caption_row,
+        //    nested clipped list, and partially-clipped list hover clamping all behave cleanly.
+        bool nav_vis_tip_shown = false, nav_clipped_tip_suppressed = false;
+        for (int f = 0; f < 6; ++f) {
+            frame([&] {
+                check_window("last.nav.clip", 0, 0, 600, 400);
+                ImGui::SetCursorScreenPos(ImVec2(50, 50));
+                ImGui::SetNextWindowContentSize(ImVec2(0, 400));
+                ImGui::SetNextWindowScroll(ImVec2(0, f < 3 ? 0.0f : 200.0f));
+                if (ImGui::BeginChild("##nav_clip_child", ImVec2(400, 160), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_None)) {
+                    w->place(70, f < 3 ? 60.0f : -140.0f, 220, f < 3 ? 100.0f : -100.0f);
+                    const uint32_t bres = w->button(ks("##nav_btn"), ks("Nav"), KILN_UI_BUTTON_SECONDARY, 0,
+                                                    static_cast<uint32_t>(f == 0 ? KILN_UI_W_DEFAULT_FOCUS : 0), KilnStr{});
+                    if (f == 1) {
+                        KilnUiWidgetState bs{};
+                        bs.size = sizeof bs;
+                        w->state(&bs);
+                        ImGui::SetFocusID(bs.id, ImGui::GetCurrentWindow());
+                        w->show_focus();
+                    }
+                    const uint32_t tip = w->info_tip(ks("Offscreen nav tip"), 0, KilnStr{});
+                    if (f == 2 && (bres & KILN_UI_W_FOCUSED) && tip != 0) nav_vis_tip_shown = true;
+                    if (f >= 4) nav_clipped_tip_suppressed = tip == 0;
+                }
+                ImGui::EndChild();
+                ImGui::End();
+            });
+        }
+        req(nav_vis_tip_shown && nav_clipped_tip_suppressed,
+            "info_tip: a focused widget scrolled off-screen shows no ghost tooltip");
+
+        bool partial_hover_clipped_clear = false, partial_hover_visible_set = false;
+        auto partial_list_scene = [&] {
+            check_window("last.part.list", 0, 0, 600, 400);
+            ImGui::SetCursorScreenPos(ImVec2(80, 150));
+            ImGui::SetNextWindowContentSize(ImVec2(0, 600));
+            ImGui::SetNextWindowScroll(ImVec2(0, 130));
+            KilnUiWidgetState ps{};
+            ps.size = sizeof ps;
+            bool popen = false;
+            if (ImGui::BeginChild("##part_host", ImVec2(400, 200), ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
+                KilnUiListState pls{};
+                pls.size = sizeof pls;
+                w->place(100, 20, 380, 260);
+                popen = w->list_begin(ks("##part_list"), 10, 40, &pls);
+                if (popen) w->list_end(&pls);
+                w->state(&ps);
+            }
+            ImGui::EndChild();
+            ImGui::End();
+            return std::pair<bool, KilnUiWidgetState>{popen, ps};
+        };
+        io.AddMousePosEvent(180, 60);  // inside ##part_list's clipped top half (20..150), above ##part_host (150..350)
+        for (int f = 0; f < 3; ++f) {
+            auto [popen, ps] = [&] {
+                std::pair<bool, KilnUiWidgetState> res{};
+                frame([&] { res = partial_list_scene(); });
+                return res;
+            }();
+            partial_hover_clipped_clear = popen && (ps.result & KILN_UI_W_HOVERED) == 0;
+        }
+        io.AddMousePosEvent(180, 200);  // inside ##part_list's visible lower half (150..260)
+        for (int f = 0; f < 3; ++f) {
+            auto [popen, ps] = [&] {
+                std::pair<bool, KilnUiWidgetState> res{};
+                frame([&] { res = partial_list_scene(); });
+                return res;
+            }();
+            partial_hover_visible_set = popen && (ps.result & KILN_UI_W_HOVERED) != 0;
+        }
+        req(partial_hover_clipped_clear && partial_hover_visible_set,
+            "list_begin: partially clipped scroll list does not report HOVERED over its clipped region");
+
+        bool zero_room_ok = false;
+        io.AddMousePosEvent(180, 60);
+        for (int f = 0; f < 40; ++f) {
+            frame([&] {
+                // zero-room list_begin after hovered visible button: must record frame/id/0 and suppress InfoTip on prior button
+                check_window("last.zero.list", 0, 0, 600, 400);
+                w->place(120, 40, 260, 80);
+                w->button(ks("##vis_before_zero"), ks("Hover"), KILN_UI_BUTTON_SECONDARY, 0, 0, KilnStr{});
+                KilnUiListState zls{};
+                zls.size = sizeof zls;
+                w->place(120, 120, 125, 160);  // narrower than rail + gap -> view width 0
+                const bool zopen = w->list_begin(ks("##zero_list"), 10, 40, &zls);
+                KilnUiWidgetState zs{};
+                zs.size = sizeof zs;
+                w->state(&zs);
+                const uint32_t ztip = w->info_tip(ks("Zero list tip"), 0, KilnStr{});
+                zero_room_ok = !zopen && zs.x0 == 120 && zs.y0 == 120 && zs.x1 == 125 && zs.y1 == 160 &&
+                               zs.id != 0 && zs.result == 0 && ztip == 0;
+                ImGui::End();
+            });
+        }
+
+        bool max_depth_ok = false;
+        io.AddMousePosEvent(180, 60);
+        for (int f = 0; f < 40; ++f) {
+            frame([&] {
+                // nested lists: max depth overflow clears state & suppresses tip; clipped inner list preserves outer list
+                check_window("last.nest.list", 0, 0, 800, 600);
+                KilnUiListState nls[5]{};
+                for (auto& s : nls) s.size = sizeof s;
+                int opened = 0;
+                for (int d = 0; d < 4; ++d) {
+                    char lid[24];
+                    std::snprintf(lid, sizeof lid, "##nest%d", d);
+                    w->place(40, 40, 600, 400);
+                    if (!w->list_begin(ks(lid), 4, 40, &nls[d])) break;
+                    ++opened;
+                }
+                if (opened == 4) {
+                    w->place(120, 40, 260, 80);
+                    w->button(ks("##vis_in_d4"), ks("D4"), KILN_UI_BUTTON_SECONDARY, 0, 0, KilnStr{});
+                    w->place(60, 100, 500, 300);
+                    const bool open5 = w->list_begin(ks("##nest4"), 4, 40, &nls[4]);
+                    KilnUiWidgetState ms{};
+                    ms.size = sizeof ms;
+                    w->state(&ms);
+                    const uint32_t mtip = w->info_tip(ks("Depth 5 tip"), 0, KilnStr{});
+                    max_depth_ok = !open5 && is_zero_state(ms) && mtip == 0;
+                }
+                for (int d = opened - 1; d >= 0; --d) w->list_end(&nls[d]);
+                ImGui::End();
+            });
+        }
+
+        bool caption_in_list_ok = false, nested_clip_ok = false;
+        io.AddMousePosEvent(920, 60);  // inside ##outer_cap row 0 (865..1400, 42..92)
+        for (int f = 0; f < 40; ++f) {
+            frame([&] {
+                // clipped inner list + caption_row inside open outer list
+                check_window("last.outer.cap", 820, 0, 700, 500);
+                KilnUiListState outer{}, inner{};
+                outer.size = sizeof outer;
+                inner.size = sizeof inner;
+                inner.selected = 99;
+                const uint32_t caps[] = {1};
+                outer.captions = caps;
+                outer.caption_count = 1;
+                w->place(860, 40, 1420, 400);
+                if (w->list_begin(ks("##outer_cap"), 4, 50, &outer)) {
+                    KilnUiRow r{};
+                    r.size = sizeof r;
+                    r.title = ks("First");
+                    w->list_row(ks("##r0"), &r, 0);
+                    KilnUiRow cap{};
+                    cap.size = sizeof cap;
+                    cap.title = ks("Section");
+                    cap.row_flags = KILN_UI_ROW_CAPTION;
+                    w->list_row(KilnStr{}, &cap, 0);
+                    KilnUiWidgetState cs{};
+                    cs.size = sizeof cs;
+                    w->state(&cs);
+                    const uint32_t ctip = w->info_tip(ks("Caption tip"), 0, KilnStr{});
+                    caption_in_list_ok = cs.id == 0 && cs.result == 0 && cs.x1 > cs.x0 && cs.y1 > cs.y0 && ctip == 0;
+
+                    w->place(880, -200, 1120, -100);  // clipped above outer list viewport
+                    const bool iopen = w->list_begin(ks("##inner_clip"), 4, 40, &inner);
+                    KilnUiWidgetState is{};
+                    is.size = sizeof is;
+                    w->state(&is);
+                    w->list_end(&outer);
+                    KilnUiWidgetState os{};
+                    os.size = sizeof os;
+                    w->state(&os);
+                    nested_clip_ok = !iopen && is.x0 == 880 && is.y0 == -200 && is.x1 == 1120 && is.y1 == -100 &&
+                                     is.id != 0 && is.result == 0 && os.x0 == 860 && os.y0 == 40 && os.x1 == 1420 && os.y1 == 400;
+                }
+                ImGui::End();
+            });
+        }
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        frame([] {});
+        req(zero_room_ok, "list_begin: zero-room list records frame/id/0 and suppresses InfoTip on prior widget");
+        req(max_depth_ok, "list_begin: nesting beyond kMaxDepth clears state() and suppresses InfoTip");
+        req(caption_in_list_ok, "list_row(CAPTION): inside a list updates state() to caption bounds and prevents stale InfoTip");
+        req(nested_clip_ok, "list_begin: clipped inner list records its bounds and keeps outer list balanced");
     }
 
     // what a page costs: 300 widgets on screen (60 lines of a button, a toggle, a check box, a slider and a value row), per
