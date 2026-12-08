@@ -371,6 +371,18 @@ void logic_entity_types() {
     check(!encode_logic_type("3c69cf61-bf54-434c-8484-a59e96cf945e", out),
           "a build whose LogicEntityTypeResource has no typeId field: refused, no offset guessed");
     logic_entry.fields = {{"typeId", rec(logic_type_id), 0}};
+    {
+        kc::gd::ResourceReadScope outer(shape_model.data(), shape_model.size());
+        check(encode_logic_type("3c69cf61-bf54-434c-8484-a59e96cf945e", out),
+              "valid logic entity type succeeds even when an unrelated ResourceReadScope is active");
+    }
+    {
+        const int32_t oob_rel = 4096;
+        std::memcpy(logic_resource.data() + 0, &oob_rel, 4);
+        check(!encode_logic_type("3c69cf61-bf54-434c-8484-a59e96cf945e", out),
+              "out-of-bounds entityTypes array in LogicSystemResource is refused");
+        lay_out_logic(3);
+    }
 }
 }  // namespace
 

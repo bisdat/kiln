@@ -132,7 +132,8 @@ TType t_comp_base, t_comp_var, t_comp_arr, t_template;
 TType t_current_transform, t_actor;
 TType t_template_ref;
 TType t_destructible;
-TType t_logic_type_def, t_logic_type_ref, t_logic_type_id, t_logic_entry, t_logic_entry_arr, t_logic_sys, t_logic_comp;
+TType t_logic_type_def, t_logic_type_ref, t_logic_type_ref_td, t_logic_type_id, t_logic_type_id_wrap, t_logic_entry, t_logic_entry_arr, t_logic_sys, t_logic_comp;
+TType t_logic_no_id_comp, t_logic_float_id_comp, t_logic_td_comp;
 TType t_box_shape, t_collider_data, t_box_collider, t_sphere_collider, t_unrelated;
 TType t_collider_var, t_collider_arr_raw, t_collider_arr_td;
 TType t_jolt_setup, t_jolt_arr, t_collider_res_data, t_collider_res_arr, t_collider_comp;
@@ -186,8 +187,12 @@ void init_types() {
     t_logic_type_def.name = "keen::LogicEntityTypeDefinition", t_logic_type_def.brief = "LogicEntityTypeDefinition", t_logic_type_def.kind = K_STRUCT, t_logic_type_def.size = 16;
     t_logic_type_ref.name = "keen::ObjectReference<keen::LogicEntityTypeDefinition>", t_logic_type_ref.brief = "ObjectReference<LogicEntityTypeDefinition>", t_logic_type_ref.kind = K_REF,
     t_logic_type_ref.size = 16, t_logic_type_ref.inner_rec = rec(t_logic_type_def);
+    t_logic_type_ref_td.name = "keen::LogicEntityTypeReference", t_logic_type_ref_td.brief = "LogicEntityTypeReference", t_logic_type_ref_td.kind = K_TYPEDEF,
+    t_logic_type_ref_td.size = 16, t_logic_type_ref_td.inner_rec = rec(t_logic_type_ref);
     t_logic_type_id.name = "keen::LogicEntityTypeId", t_logic_type_id.brief = "LogicEntityTypeId", t_logic_type_id.kind = K_STRUCT, t_logic_type_id.size = 4;
     t_logic_type_id.fields = {{"id", rec(t_hash32), 0}};
+    t_logic_type_id_wrap.name = "keen::LogicEntityTypeWrap", t_logic_type_id_wrap.brief = "LogicEntityTypeWrap", t_logic_type_id_wrap.kind = K_STRUCT, t_logic_type_id_wrap.size = 4;
+    t_logic_type_id_wrap.fields = {{"wrapped", rec(t_logic_type_id), 0}};
     t_logic_entry.name = "keen::LogicEntityTypeResource", t_logic_entry.brief = "LogicEntityTypeResource", t_logic_entry.kind = K_STRUCT, t_logic_entry.size = 20;
     t_logic_entry.fields = {{"typeId", rec(t_logic_type_id), 0}};
     t_logic_entry_arr.name = "keen::BlobArray<keen::LogicEntityTypeResource>", t_logic_entry_arr.kind = K_BLOBARRAY, t_logic_entry_arr.size = 8, t_logic_entry_arr.inner_rec = rec(t_logic_entry);
@@ -196,6 +201,15 @@ void init_types() {
     t_logic_comp.name = "keen::ecs::LogicGraphNodeComponent", t_logic_comp.brief = "LogicGraphNodeComponent", t_logic_comp.kind = K_STRUCT, t_logic_comp.size = 20,
     t_logic_comp.hash = kc::fnv1a(t_logic_comp.name), t_logic_comp.inner_rec = rec(t_comp_base);
     t_logic_comp.fields = {{"type", rec(t_logic_type_ref), 0}, {"typeId", rec(t_logic_type_id), 16}};
+    t_logic_no_id_comp.name = "keen::ecs::LogicNoIdComponent", t_logic_no_id_comp.brief = "LogicNoIdComponent", t_logic_no_id_comp.kind = K_STRUCT, t_logic_no_id_comp.size = 16,
+    t_logic_no_id_comp.hash = kc::fnv1a(t_logic_no_id_comp.name), t_logic_no_id_comp.inner_rec = rec(t_comp_base);
+    t_logic_no_id_comp.fields = {{"type", rec(t_logic_type_ref), 0}};
+    t_logic_float_id_comp.name = "keen::ecs::LogicFloatIdComponent", t_logic_float_id_comp.brief = "LogicFloatIdComponent", t_logic_float_id_comp.kind = K_STRUCT, t_logic_float_id_comp.size = 20,
+    t_logic_float_id_comp.hash = kc::fnv1a(t_logic_float_id_comp.name), t_logic_float_id_comp.inner_rec = rec(t_comp_base);
+    t_logic_float_id_comp.fields = {{"type", rec(t_logic_type_ref), 0}, {"typeId", rec(t_f32), 16}};
+    t_logic_td_comp.name = "keen::ecs::LogicTypedefComponent", t_logic_td_comp.brief = "LogicTypedefComponent", t_logic_td_comp.kind = K_STRUCT, t_logic_td_comp.size = 20,
+    t_logic_td_comp.hash = kc::fnv1a(t_logic_td_comp.name), t_logic_td_comp.inner_rec = rec(t_comp_base);
+    t_logic_td_comp.fields = {{"type", rec(t_logic_type_ref_td), 0}, {"typeId", rec(t_logic_type_id_wrap), 16}};
 
     t_box_shape.name = "keen::BoxShape", t_box_shape.brief = "BoxShape", t_box_shape.kind = K_STRUCT, t_box_shape.size = 12, t_box_shape.hash = kc::fnv1a(t_box_shape.name);
     t_box_shape.fields = {{"halfSize", rec(t_vec3), 0}};
@@ -244,7 +258,8 @@ void init_types() {
     for (TType* t : {&t_u8, &t_u32, &t_f32, &t_bool, &t_guid, &t_blob_str, &t_hash32, &t_vec3, &t_quat,
                      &t_u8_arr, &t_u32_arr, &t_comp_base, &t_comp_var, &t_comp_arr, &t_template, &t_template_ref,
                      &t_current_transform, &t_actor, &t_destructible,
-                     &t_logic_type_def, &t_logic_type_ref, &t_logic_type_id, &t_logic_entry, &t_logic_entry_arr, &t_logic_sys, &t_logic_comp,
+                     &t_logic_type_def, &t_logic_type_ref, &t_logic_type_ref_td, &t_logic_type_id, &t_logic_type_id_wrap, &t_logic_entry, &t_logic_entry_arr, &t_logic_sys, &t_logic_comp,
+                     &t_logic_no_id_comp, &t_logic_float_id_comp, &t_logic_td_comp,
                      &t_box_shape, &t_collider_data, &t_box_collider, &t_sphere_collider, &t_unrelated,
                      &t_collider_var, &t_collider_arr_raw, &t_collider_arr_td, &t_jolt_setup, &t_jolt_arr,
                      &t_collider_res_data, &t_collider_res_arr, &t_collider_comp,
@@ -715,6 +730,8 @@ const char* kBaseWithDestrGuid = "10000000-0000-4000-8000-000000000003";
 const char* kBaseActorGuid = "10000000-0000-4000-8000-000000000004";
 const char* kBaseWithBoxGuid = "10000000-0000-4000-8000-000000000005";
 const char* kBaseInertListGuid = "10000000-0000-4000-8000-000000000006";
+const char* kBaseZeroRelGuid = "10000000-0000-4000-8000-000000000007";
+const char* kBootPatchedDonorGuid = "10000000-0000-4000-8000-000000000008";
 
 void setup_world() {
     fake::init_types();
@@ -852,6 +869,44 @@ void setup_world() {
             std::memcpy(b.data() + at + 4, &zero_cnt, 4);
         }},
     }));
+
+    // Base_ZeroRel: CurrentTransform + TagListComponent where ids has rel == 0 and stale non-zero count == 5
+    add_game_template("Base_ZeroRel", kBaseZeroRelGuid, fake::make_template("Base_ZeroRel", {
+        {&fake::t_current_transform, {}, nullptr},
+        {&fake::t_tag_list_comp, {}, [](std::vector<uint8_t>& b, size_t at) {
+            const int32_t zero_rel = 0;
+            const uint32_t stale_cnt = 5;
+            std::memcpy(b.data() + at, &zero_rel, 4);
+            std::memcpy(b.data() + at + 4, &stale_cnt, 4);
+        }},
+    }));
+
+    // BootPatched_Donor: vanilla has maxHealth=100, boot patch in served_res has maxHealth=777 (and runtime store tweak adds 888)
+    add_game_template("BootPatched_Donor", kBootPatchedDonorGuid, fake::make_template("BootPatched_Donor", {
+        {&fake::t_current_transform, {}, nullptr},
+        {&fake::t_destructible, {}, [](std::vector<uint8_t>& b, size_t at) {
+            const uint32_t hp = 100;
+            std::memcpy(b.data() + at, &hp, 4);
+        }},
+    }));
+    {
+        auto patched = std::make_unique<std::vector<uint8_t>>(fake::make_template("BootPatched_Donor", {
+            {&fake::t_current_transform, {}, nullptr},
+            {&fake::t_destructible, {}, [](std::vector<uint8_t>& b, size_t at) {
+                const uint32_t hp = 777;
+                std::memcpy(b.data() + at, &hp, 4);
+            }},
+        }));
+        std::array<uint8_t, 16> g{};
+        kc::guid_parse(kBootPatchedDonorGuid, g.data());
+        // Re-point the template registry entry to the boot-patched resource as kiln.assets + gamedata_res do at world load.
+        const uint32_t id = kc::fnv1a(g.data(), 16);
+        auto it = greg(KILN_GD_TEMPLATES).by_id.find(id);
+        if (it != greg(KILN_GD_TEMPLATES).by_id.end()) {
+            greg(KILN_GD_TEMPLATES).entries[it->second].addr = reinterpret_cast<uintptr_t>(patched->data());
+        }
+        fake::served_res[{g, fake::t_template.hash}] = std::move(patched);
+    }
 }
 
 void test_copy_components() {
@@ -914,8 +969,10 @@ void test_copy_components() {
     }
 
     // 3. Copy by 0x id
+    donor = greg(KILN_GD_TEMPLATES).lookup("Donor_Door");
+    check(donor != nullptr, "Donor_Door still in registry");
     char hex_donor[16];
-    std::snprintf(hex_donor, sizeof hex_donor, "0x%08x", donor->id);
+    std::snprintf(hex_donor, sizeof hex_donor, "0x%08x", donor ? donor->id : 0u);
     const auto r3 = define_tmpl({
         {"guid", "20000000-0000-4000-8000-000000000003"}, {"name", "Clone_Copied_ByHex"}, {"base", "Base_Bare"},
         {"copyComponents", {{"Destructible", std::string(hex_donor)}}},
@@ -930,8 +987,34 @@ void test_copy_components() {
     }, &rc);
     check(rc == KILN_OK && r4_wait.value("state", "") == "waiting",
           "copyComponents with item:<name> enters waiting state before items registry loads");
-    // Populate items registry with Item_DonorDoor placing Donor_Door
+    // Redefining the waiting clone updates its copyComponents (remains "waiting" while item registry is absent),
+    // whereas pending/registered redefinitions changing copyComponents report "redefined" (not "unchanged").
+    const auto r4_redef = define_tmpl({
+        {"guid", g4}, {"name", "Clone_Copied_ByItem"}, {"base", "Base_Bare"},
+        {"copyComponents", {{"Destructible", "item:Item_DonorDoor"}, {"LogicGraphNodeComponent", "Donor_Door"}}},
+    }, &rc);
+    check(rc == KILN_OK && r4_redef.value("state", "") == "waiting",
+          "redefining waiting clone keeps waiting state while item registry is still absent");
+    {
+        const uintptr_t saved_world = fake::world_ptr;
+        fake::world_ptr = 0;
+        const char* g_pend = "20000000-0000-4000-8000-000000000018";
+        (void)define_tmpl({
+            {"guid", g_pend}, {"name", "Clone_Pending_Redef"}, {"base", "Base_Bare"},
+            {"copyComponents", {{"Destructible", "Donor_Door"}}},
+        }, &rc);
+        check(rc == KILN_OK, "pending clone defines cleanly before world load");
+        const auto p_redef = define_tmpl({
+            {"guid", g_pend}, {"name", "Clone_Pending_Redef"}, {"base", "Base_Bare"},
+            {"copyComponents", {{"Destructible", "Donor_Door"}, {"LogicGraphNodeComponent", "Donor_Door"}}},
+        }, &rc);
+        check(rc == KILN_OK && p_redef.value("state", "") == "redefined",
+              "redefining pending clone with changed copyComponents reports redefined (not unchanged)");
+        fake::world_ptr = saved_world;
+    }
+    // Populate items registry with Item_DonorDoor placing Donor_Door, plus Item_NoPlaced placing zero GUID
     static uint8_t item_mem[32]{};
+    static uint8_t empty_item_mem[32]{};
     kc::guid_parse(kDonorDoorGuid, item_mem);
     kc::Registry& items = kc::reg(KILN_CONTENT_ITEMS);
     kc::Field pf{};
@@ -940,11 +1023,42 @@ void test_copy_components() {
     kc::Entry ie{};
     ie.id = 42, ie.name = "Item_DonorDoor", ie.addr = reinterpret_cast<uintptr_t>(item_mem);
     items.entries.push_back(ie);
+    kc::Entry ie_empty{};
+    ie_empty.id = 43, ie_empty.name = "Item_NoPlaced", ie_empty.addr = reinterpret_cast<uintptr_t>(empty_item_mem);
+    items.entries.push_back(ie_empty);
     clones_tick(3);  // step % 25 == 3 retries waiting clones
     const GEntry* e4 = greg(KILN_GD_TEMPLATES).lookup("Clone_Copied_ByItem");
     check(e4 != nullptr, "copyComponents with item:<name> registers on clones_tick once item exists");
     if (e4) {
+        uint32_t tid = 0;
         check(read_str_field(*e4, "Destructible.tag") == "wood_wall", "item:<name> donor component deep-copied");
+        check(read_field(*e4, "LogicGraphNodeComponent.typeId.id", &tid) && tid == 0x176ac5deu,
+              "redefined waiting clone kept updated copyComponents");
+    }
+
+    // 4b. item:<name> placing all-zero GUID is refused immediately (not left waiting)
+    const auto bad_zero_item = define_tmpl({
+        {"guid", "20000000-0000-4000-8000-000000000017"}, {"name", "Bad_ItemNoPlaced"}, {"base", "Base_Bare"},
+        {"copyComponents", {{"Destructible", "item:Item_NoPlaced"}}},
+    }, &rc);
+    check(rc != KILN_OK && bad_zero_item.value("state", "") == "error",
+          "copyComponents with item:<name> placing zero GUID fails immediately instead of waiting");
+
+    // 4c. Boot-patched donor (served_res) + runtime store override: copyComponents gets boot-patched bytes (777), not runtime (888)
+    if (const GEntry* bp_donor = greg(KILN_GD_TEMPLATES).lookup("BootPatched_Donor")) {
+        std::vector<std::string> errs;
+        apply_value(11, 1, KILN_GD_TEMPLATES, *bp_donor, "Destructible.maxHealth", 888, "runtime mod", &errs);
+        after_changes();
+        const auto r_bp = define_tmpl({
+            {"guid", "20000000-0000-4000-8000-000000000018"}, {"name", "Clone_BootPatchedDonor"}, {"base", "Base_Bare"},
+            {"copyComponents", {{"Destructible", "BootPatched_Donor"}}},
+        }, &rc);
+        check(rc == KILN_OK && r_bp.value("ok", false), "copyComponents from boot-patched donor registers");
+        if (const GEntry* e_bp = greg(KILN_GD_TEMPLATES).lookup("Clone_BootPatchedDonor")) {
+            uint32_t hp = 0;
+            check(read_field(*e_bp, "Destructible.maxHealth", &hp) && hp == 777,
+                  "copyComponents preserves boot-patched donor value (777) while isolating runtime override (888)");
+        }
     }
 
     // 5. Replacing an existing component + copyComponents runs BEFORE growArrays and fields
@@ -1109,6 +1223,61 @@ void test_logic_entity_type_clone() {
         check(!errs.empty() && errs[0].find("LogicSystemResource.entityTypes") != std::string::npos &&
               read_field(*e, "LogicGraphNodeComponent.typeId.id", &tid) && tid == 0x176ac5deu,
               "unknown LogicEntityTypeDefinition GUID refused with LogicSystemResource.entityTypes message");
+
+        // {"reset": true} via apply_value drops both type and typeId.id
+        errs.clear();
+        apply_value(11, 4, KILN_GD_TEMPLATES, *e, "LogicGraphNodeComponent.type", "none", "set none", &errs);
+        after_changes();
+        apply_value(11, 5, KILN_GD_TEMPLATES, *e, "LogicGraphNodeComponent.type", kc::gjson({{"reset", true}}), "reset json", &errs);
+        after_changes();
+        check(errs.empty() && read_field(*e, "LogicGraphNodeComponent.type", &got) && std::memcmp(got, want, 16) == 0 &&
+              read_field(*e, "LogicGraphNodeComponent.typeId.id", &tid) && tid == 0x176ac5deu,
+              "apply_value {\"reset\": true} on LogicGraphNodeComponent.type reverts both type and typeId.id");
+    }
+
+    // Non-LogicGraphNodeComponent struct with no sibling typeId succeeds safely on set and reset_path
+    const auto r_noid = define_tmpl({
+        {"guid", "30000000-0000-4000-8000-000000000002"}, {"name", "Clone_Logic_NoId"}, {"base", "Base_Bare"},
+        {"addComponents", {"LogicNoIdComponent"}},
+        {"fields", {{"LogicNoIdComponent.type", kDoorLogicTypeGuid}}},
+    }, &rc);
+    check(rc == KILN_OK && r_noid.value("ok", false), "struct with ObjectReference<LogicEntityTypeDefinition> type and no typeId succeeds");
+    if (const GEntry* en = greg(KILN_GD_TEMPLATES).lookup("Clone_Logic_NoId")) {
+        uint8_t got[16]{}, want[16]{};
+        kc::guid_parse(kDoorLogicTypeGuid, want);
+        check(read_field(*en, "LogicNoIdComponent.type", &got) && std::memcmp(got, want, 16) == 0,
+              "LogicNoIdComponent.type written without crashing");
+        reset_path(2, KILN_GD_TEMPLATES, *en, "LogicNoIdComponent.type");
+        after_changes();
+        const uint8_t zero16[16]{};
+        check(read_field(*en, "LogicNoIdComponent.type", &got) && std::memcmp(got, zero16, 16) == 0,
+              "reset_path on LogicNoIdComponent.type succeeds safely without sibling typeId");
+    }
+
+    // Non-LogicGraphNodeComponent struct with unrelated float typeId must NOT overwrite the float
+    const auto r_fltid = define_tmpl({
+        {"guid", "30000000-0000-4000-8000-000000000003"}, {"name", "Clone_Logic_FloatId"}, {"base", "Base_Bare"},
+        {"addComponents", {"LogicFloatIdComponent"}},
+        {"fields", {{"LogicFloatIdComponent.typeId", 3.5}, {"LogicFloatIdComponent.type", kDoorLogicTypeGuid}}},
+    }, &rc);
+    check(rc == KILN_OK && r_fltid.value("ok", false), "struct with float typeId succeeds");
+    if (const GEntry* ef = greg(KILN_GD_TEMPLATES).lookup("Clone_Logic_FloatId")) {
+        float tid_f = 0.0f;
+        check(read_field(*ef, "LogicFloatIdComponent.typeId", &tid_f) && std::fabs(tid_f - 3.5f) < 1e-5f,
+              "syncing LogicFloatIdComponent.type does NOT overwrite unrelated float sibling typeId");
+    }
+
+    // Typedef'd ObjectReference<LogicEntityTypeDefinition> + 3-deep wrapped typeId auto-syncs
+    const auto r_td = define_tmpl({
+        {"guid", "30000000-0000-4000-8000-000000000004"}, {"name", "Clone_Logic_Typedef"}, {"base", "Base_Bare"},
+        {"addComponents", {"LogicTypedefComponent"}},
+        {"fields", {{"LogicTypedefComponent.type", kDoorLogicTypeGuid}}},
+    }, &rc);
+    check(rc == KILN_OK && r_td.value("ok", false), "typedef LogicEntityTypeReference clone succeeds");
+    if (const GEntry* et = greg(KILN_GD_TEMPLATES).lookup("Clone_Logic_Typedef")) {
+        uint32_t tid = 0;
+        check(read_field(*et, "LogicTypedefComponent.typeId.wrapped.id", &tid) && tid == 0x176ac5deu,
+              "typedef LogicEntityTypeReference auto-syncs 3-deep wrapped sibling typeId");
     }
 }
 
@@ -1277,6 +1446,64 @@ void test_empty_grow_arrays() {
     }, &rc);
     check(rc != KILN_OK && bad_extra_key.value("error", "").find("extra") != std::string::npos,
           "unknown key in growArrays object refused");
+
+    // 7. Empty list with rel == 0 and stale non-zero count is seeded cleanly (matching blob_array semantics)
+    const auto r_zrel = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000017"}, {"name", "Clone_ZeroRelNonZeroCount"}, {"base", "Base_ZeroRel"},
+        {"growArrays", {{"TagListComponent.ids", 2}}},
+        {"fields", {{"TagListComponent.ids[0]", 41}, {"TagListComponent.ids[1]", 42}}},
+    }, &rc);
+    check(rc == KILN_OK && r_zrel.value("ok", false), "rel == 0 with non-zero count is seeded cleanly");
+    if (const GEntry* ez = greg(KILN_GD_TEMPLATES).lookup("Clone_ZeroRelNonZeroCount")) {
+        uint32_t a = 0, b = 0;
+        check(read_field(*ez, "TagListComponent.ids[0]", &a) && a == 41 &&
+              read_field(*ez, "TagListComponent.ids[1]", &b) && b == 42,
+              "rel == 0 list seeded holds [41, 42]");
+    }
+
+    // 8. Nested growArrays after shallow parent array duplication
+    const auto r_nested = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000018"}, {"name", "Clone_NestedAfterParentGrow"}, {"base", "Base_WithBox"},
+        {"growArrays", {
+            {"ColliderResourceComponent.colliders", 2},
+            {"ColliderResourceComponent.colliders[1].dataArray", {{"count", 2}, {"type", "SphereColliderData"}}},
+        }},
+        {"fields", {{"ColliderResourceComponent.colliders[1].dataArray[1].radius", 3.25}}},
+    }, &rc);
+    check(rc == KILN_OK && r_nested.value("ok", false), "nested growArrays after shallow parent growth succeeds");
+    if (const GEntry* en = greg(KILN_GD_TEMPLATES).lookup("Clone_NestedAfterParentGrow")) {
+        float hx0 = 0, rad11 = 0;
+        check(read_field(*en, "ColliderResourceComponent.colliders[0].dataArray[0].shape.halfSize.x", &hx0) && std::fabs(hx0 - 2.5f) < 1e-5f &&
+              read_field(*en, "ColliderResourceComponent.colliders[1].dataArray[1].radius", &rad11) && std::fabs(rad11 - 3.25f) < 1e-5f,
+              "colliders[0] keeps Box(2.5) and colliders[1].dataArray[1] gets independent Sphere(3.25)");
+    }
+
+    // 9. parse_definition rejects empty path key in growArrays immediately (even with no world loaded)
+    {
+        const uintptr_t saved_world = fake::world_ptr;
+        fake::world_ptr = 0;
+        const auto bad_empty_key = define_tmpl({
+            {"guid", "40000000-0000-4000-8000-000000000019"}, {"name", "Bad_EmptyGrowKey"}, {"base", "Base_Bare"},
+            {"growArrays", {{"", 2}}},
+        }, &rc);
+        fake::world_ptr = saved_world;
+        check(rc != KILN_OK, "parse_definition refuses empty key in growArrays before world load");
+    }
+
+    // 10. clones_export preserves typed growArrays object verbatim
+    {
+        const auto exported = clones_export(KILN_GD_TEMPLATES);
+        bool ok_typed = false;
+        for (const auto& entry : exported) {
+            if (entry.value("name", "") == "Clone_Authored_Collider" && entry.contains("growArrays")) {
+                const auto& ga = entry["growArrays"];
+                ok_typed = ga.contains("ColliderResourceComponent.colliders[0].dataArray") &&
+                           ga["ColliderResourceComponent.colliders[0].dataArray"].value("count", 0) == 2 &&
+                           ga["ColliderResourceComponent.colliders[0].dataArray"].value("type", "") == "BoxColliderData";
+            }
+        }
+        check(ok_typed, "clones_export preserves typed growArrays {\"count\", \"type\"} for content sync");
+    }
 }
 
 }  // namespace

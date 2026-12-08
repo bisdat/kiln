@@ -50,6 +50,7 @@
 
 #include "gamedata.h"
 #include "registry_entries.h"
+#include "resource_read.h"
 #include "services/kiln_capacity.h"
 #include "services/kiln_capacity_util.hpp"
 #include "services/kiln_caps.h"
@@ -678,6 +679,12 @@ const GEntry* template_of_item(const std::string& item, bool* ready, std::string
         *err = "the item " + item + " is not readable";
         return nullptr;
     }
+    bool zero = true;
+    for (int i = 0; i < 16; ++i) zero = zero && !g[i];
+    if (zero) {
+        *err = "the item " + item + " places no template";
+        return nullptr;
+    }
     const GEntry* t = greg(KILN_GD_TEMPLATES).get(fnv1a(g, 16));
     if (!t) *err = "the item " + item + " places no template";
     return t;
@@ -931,8 +938,11 @@ void shift_blobs(const TType* decl, uint8_t* at, int64_t delta, int depth = 0) {
             for (const TField& f : t->fields) shift_blobs(f.type(), at + f.offset, delta, depth + 1);
             break;
         case K_ARRAY:
-            if (const TType* el = t->inner())
-                for (uint32_t i = 0; i < t->count && i < 1024; ++i) shift_blobs(el, at + size_t{i} * el->size, delta, depth + 1);
+            if (const TType* el = t->inner() ? t->inner()->resolved() : nullptr) {
+                const size_t step = el->size ? el->size : (t->count ? t->size / t->count : 0);
+                if (step)
+                    for (uint32_t i = 0; i < t->count && i < 1024; ++i) shift_blobs(el, at + size_t{i} * step, delta, depth + 1);
+            }
             break;
         default: break;
     }
@@ -968,7 +978,11 @@ const TType* resolve_variant_type(const std::string& name, const TType* base, co
         *err = label + ": unknown or unsupported variant element type \"" + name + "\"";
         return nullptr;
     }
-    if (base && base->kind == K_STRUCT) {
+    if (!base || base->kind != K_STRUCT) {
+        *err = label + ": the variant list has no base struct type";
+        return nullptr;
+    }
+    {
         bool derives = false;
         int depth = 0;
         for (const TType* cur = vt; cur && depth < 32; cur = cur->inner(), ++depth) {
@@ -991,6 +1005,10 @@ const TType* resolve_variant_type(const std::string& name, const TType* base, co
 
 bool parse_grow_spec(const std::string& path, const gjson& v, uint32_t* want, std::string* vtype, std::string* err) {
     vtype->clear();
+    if (path.empty()) {
+        *err = "\"growArrays\": path cannot be empty";
+        return false;
+    }
     if (v.is_number_integer()) {
         const int64_t n = v.get<int64_t>();
         if (n < 1 || n > 64) {
@@ -1032,11 +1050,19 @@ bool parse_grow_spec(const std::string& path, const gjson& v, uint32_t* want, st
 
 bool grow_one(const std::string& path, uint32_t want, const std::string& vtype_name, const TType* type, std::vector<uint8_t>* bytes, std::string* err) {
     const std::string label = "\"growArrays\": " + path;
+    if (bytes->size() <= kCloneRoom) {
+        *err = label + ": the clone bytes are incomplete";
+        return false;
+    }
+    const size_t head = bytes->size() - kCloneRoom;
     std::vector<Resolved> rs;
     std::string why;
-    if (!resolve(Root::Template, Node{type, reinterpret_cast<uintptr_t>(bytes->data())}, path, &rs, &why) || rs.size() != 1 || !rs[0].node.t) {
-        *err = label + ": " + (why.empty() ? "it is not one list of the base" : why);
-        return false;
+    {
+        ResourceReadScope scope(bytes->data(), head);
+        if (!resolve(Root::Template, Node{type, reinterpret_cast<uintptr_t>(bytes->data())}, path, &rs, &why) || rs.size() != 1 || !rs[0].node.t) {
+            *err = label + ": " + (why.empty() ? "it is not one list of the base" : why);
+            return false;
+        }
     }
     const TType* list = rs[0].node.t;
     const TType* el = list->kind == K_BLOBARRAY && list->inner() ? list->inner()->resolved() : nullptr;
@@ -1054,7 +1080,6 @@ bool grow_one(const std::string& path, uint32_t want, const std::string& vtype_n
         explicit_vt = resolve_variant_type(vtype_name, base, label, err);
         if (!explicit_vt) return false;
     }
-    const size_t head = bytes->size() - kCloneRoom;
     const uintptr_t where = rs[0].node.addr - reinterpret_cast<uintptr_t>(bytes->data());
     if (rs[0].node.addr < reinterpret_cast<uintptr_t>(bytes->data()) || where + 8 > head) {
         *err = label + ": the list is not in the base's data";
@@ -1064,6 +1089,7 @@ bool grow_one(const std::string& path, uint32_t want, const std::string& vtype_n
     uint32_t count = 0;
     std::memcpy(&rel, bytes->data() + where, 4);
     std::memcpy(&count, bytes->data() + where + 4, 4);
+    if (!rel) count = 0;
     if (count >= want) return true;
     const size_t list_at = (head + 15) & ~size_t(15);
     size_t next = list_at + size_t{want} * el->size;
@@ -2556,10 +2582,27 @@ KilnResult define_parsed(KilnOwner owner, uint32_t section, const gjson& j, Def 
             LOGI("gamedata: %s %s is back (%s): it takes its GUID %s back from the placeholder", section_name(section), d.name.c_str(),
                  owner_label(owner).c_str(), guid_text(d.guid).c_str());
         } else if (!d.placeholder || it->placeholder) {
-            state = same_definition_json(it->fields, d.fields) && it->texts == d.texts ? (it->owner == owner ? "unchanged" : "adopted") : "redefined";
+            const auto part = [](const gjson& body, const char* k) -> const gjson& {
+                static const gjson kNull;
+                auto f = body.find(k);
+                return f == body.end() ? kNull : *f;
+            };
+            const bool same_struct =
+                it->base == d.base && it->name == d.name &&
+                same_definition_json(part(it->body, "removeComponents"), part(j, "removeComponents")) &&
+                same_definition_json(part(it->body, "addComponents"), part(j, "addComponents")) &&
+                same_definition_json(part(it->body, "copyComponents"), part(j, "copyComponents")) &&
+                same_definition_json(part(it->body, "growArrays"), part(j, "growArrays"));
+            state = same_definition_json(it->fields, d.fields) && it->texts == d.texts && same_struct
+                        ? (it->owner == owner ? "unchanged" : "adopted")
+                        : "redefined";
         }
         const bool same_body = same_definition_json(it->body, j);
         if (!same_body || it->owner != owner || it->orphan || it->placeholder != d.placeholder) ++g_export_changes;
+        if (!it->data) {
+            it->base = d.base;
+            it->name = d.name;
+        }
         it->owner = owner, it->source = source, it->fields = d.fields, it->body = j, it->orphan = false;
         it->texts = d.texts, it->placeholder = d.placeholder, it->mod = d.mod;
         if (state == "redefined" || state == "restored") it->reg_id = {};  // a receipt for the old content no longer names it

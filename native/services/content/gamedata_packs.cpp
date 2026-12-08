@@ -502,6 +502,37 @@ void reorder_all() {
     for (auto& [h, id] : g_touched) reorder(h, id);
 }
 
+bool is_logic_entity_type_field(const Field& f, const Resolved& r) {
+    if (!f.ref || last_name(r.path) != "type") return false;
+    if (r.path.size() != 4 && (r.path.size() < 6 || r.path[r.path.size() - 5] != '.')) return false;
+    const TType* rt = r.node.t ? r.node.t->resolved() : nullptr;
+    return rt && rt->name == "keen::ObjectReference<keen::LogicEntityTypeDefinition>";
+}
+
+bool resolve_logic_type_id(const GRegistry& R, uint32_t section, const GEntry& e, const std::string& type_path,
+                           std::string* out_path, Field* out_field, uintptr_t* out_addr) {
+    std::string id_path = type_path.substr(0, type_path.size() - 4) + "typeId";
+    std::vector<Resolved> ir;
+    std::string ierr;
+    if (!resolve(R.root, root_of(section, e), id_path, &ir, &ierr) || ir.size() != 1 || !ir[0].node.t) return false;
+    const TType* cur = ir[0].node.t->resolved();
+    for (int depth = 0; depth < 8 && cur && cur->kind == K_STRUCT && cur->fields.size() == 1; ++depth) {
+        id_path = ir[0].path + "." + cur->fields[0].name;
+        ir.clear();
+        ierr.clear();
+        if (!resolve(R.root, root_of(section, e), id_path, &ir, &ierr) || ir.size() != 1 || !ir[0].node.t) return false;
+        cur = ir[0].node.t->resolved();
+    }
+    Field idf;
+    if (!cur || cur->kind == K_STRUCT || !leaf_of(cur, &idf) ||
+        idf.vt != KILN_CV_INT || idf.enum_kind != KILN_CONTENT_PLAIN || idf.bytes != 4)
+        return false;
+    *out_path = std::move(id_path);
+    *out_field = idf;
+    *out_addr = ir[0].node.addr + idf.offset;
+    return true;
+}
+
 }  // namespace
 
 void forget_added(KilnOwner owner, uintptr_t header) { g_added.erase({owner, header}); }
@@ -674,22 +705,11 @@ uint32_t apply_value(KilnOwner owner, uint64_t seq, uint32_t section, const GEnt
         }
         // a logic entity type reference next to its id (LogicGraphNodeComponent {type, typeId}): the game's runtime reads
         // typeId (FNV-1a of the GUID, 0 when cleared) against LogicSystemResource.typeMap / entityTypes.
-        if (f.ref && f.type_name == "keen::ObjectReference<keen::LogicEntityTypeDefinition>" && last_name(r.path) == "type" &&
-            r.path.size() > 4) {
-            const std::string base_p = r.path.substr(0, r.path.size() - 4) + "typeId";
-            std::vector<Resolved> ir;
-            std::string ierr;
+        if (is_logic_entity_type_field(f, r)) {
+            std::string id_path;
             Field idf;
-            bool found = resolve(R.root, root_of(section, e), base_p, &ir, &ierr) && ir.size() == 1 && ir[0].node.t &&
-                         leaf_of(ir[0].node.t, &idf) && idf.bytes == 4;
-            if (!found) {
-                ir.clear();
-                ierr.clear();
-                found = resolve(R.root, root_of(section, e), base_p + ".id", &ir, &ierr) && ir.size() == 1 && ir[0].node.t &&
-                        leaf_of(ir[0].node.t, &idf) && idf.bytes == 4;
-            }
-            if (found) {
-                const uintptr_t ia = ir[0].node.addr + idf.offset;
+            uintptr_t ia = 0;
+            if (resolve_logic_type_id(R, section, e, r.path, &id_path, &idf, &ia)) {
                 if (reset) store_drop(owner, ia);
                 else {
                     bool none = true;
@@ -697,7 +717,7 @@ uint32_t apply_value(KilnOwner owner, uint64_t seq, uint32_t section, const GEnt
                     uint8_t ib[16] = {};
                     const uint32_t tid = none ? 0u : fnv1a(b, 16);
                     std::memcpy(ib, &tid, 4);
-                    if (put(owner, seq, section, e, ir[0].path, idf, ia, ib, source)) g_info[ia].follow = true;
+                    if (put(owner, seq, section, e, id_path, idf, ia, ib, source)) g_info[ia].follow = true;
                 }
             }
         }
@@ -722,21 +742,12 @@ bool reset_path(KilnOwner owner, uint32_t section, const GEntry& e, const std::s
             if (leaf_of(r.node.t, &f)) {
                 any = store_drop(owner, r.node.addr + f.offset) || any;
                 pair_tooltip(owner, 0, section, e, r, f, nullptr, true, "");
-                if (f.ref && f.type_name == "keen::ObjectReference<keen::LogicEntityTypeDefinition>" && last_name(r.path) == "type" &&
-                    r.path.size() > 4) {
-                    const std::string base_p = r.path.substr(0, r.path.size() - 4) + "typeId";
-                    std::vector<Resolved> ir;
-                    std::string ierr;
+                if (is_logic_entity_type_field(f, r)) {
+                    std::string id_path;
                     Field idf;
-                    bool found = resolve(R.root, root_of(section, e), base_p, &ir, &ierr) && ir.size() == 1 && ir[0].node.t &&
-                                 leaf_of(ir[0].node.t, &idf) && idf.bytes == 4;
-                    if (!found) {
-                        ir.clear();
-                        ierr.clear();
-                        found = resolve(R.root, root_of(section, e), base_p + ".id", &ir, &ierr) && ir.size() == 1 && ir[0].node.t &&
-                                leaf_of(ir[0].node.t, &idf) && idf.bytes == 4;
-                    }
-                    if (found) any = store_drop(owner, ir[0].node.addr + idf.offset) || any;
+                    uintptr_t ia = 0;
+                    if (resolve_logic_type_id(R, section, e, r.path, &id_path, &idf, &ia))
+                        any = store_drop(owner, ia) || any;
                 }
                 continue;
             }

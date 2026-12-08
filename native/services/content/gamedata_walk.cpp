@@ -1039,7 +1039,8 @@ bool item_tag_known(const uint8_t g[16]) {
 // keen::LogicSystemResource.entityTypes list (LogicEntityTypeResource {typeId, ...}; 18 on client 27093864, 17 on server
 // 27094742), where typeId == FNV-1a(type GUID bytes). Read through the reflection, no hardcoded offsets.
 bool logic_entity_type_known(const uint8_t g[16]) {
-    const TType* sys = type_named("keen::LogicSystemResource");
+    const TType* sys_decl = type_named("keen::LogicSystemResource");
+    const TType* sys = sys_decl ? sys_decl->resolved() : nullptr;
     const TField* list_f = sys ? sys->field("entityTypes") : nullptr;
     const TType* list = list_f && list_f->type() ? list_f->type()->resolved() : nullptr;
     const TType* entry = list && list->kind == K_BLOBARRAY && list->inner() ? list->inner()->resolved() : nullptr;
@@ -1059,13 +1060,15 @@ bool logic_entity_type_known(const uint8_t g[16]) {
     for (const auto& k : keys) {
         uint64_t size = 0;
         const uintptr_t base = res_data(k.data(), sys->hash, &size);
+        if (!base || size > SIZE_MAX || size < uint64_t(list_f->offset) + 8) continue;
+        ResourceReadScope scope(reinterpret_cast<const void*>(base), static_cast<size_t>(size));
         uintptr_t data = 0;
         uint32_t count = 0;
-        if (!base || size < uint64_t(list_f->offset) + 8 || !blob_array(base + list_f->offset, &data, &count)) continue;
+        if (!blob_array(base + list_f->offset, &data, &count)) continue;
         if (!data || count > 65536 || data < base || data - base + uint64_t(count) * entry->size > size) continue;
         for (uint32_t i = 0; i < count; ++i) {
             uint32_t have = 0;
-            if (rd(data + uintptr_t(i) * entry->size + id_off, &have, 4) && have == want) return true;
+            if (read_resource_bytes(data + uintptr_t(i) * entry->size + id_off, &have, 4) && have == want) return true;
         }
     }
     return false;

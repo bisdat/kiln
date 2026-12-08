@@ -212,7 +212,7 @@ struct Copier {
                 int32_t rel = 0;
                 uint32_t count = 0;
                 if (!rd(from, &rel) || !rd(from + 4, &count)) return fail(r->name + " lies outside the source template's bytes");
-                if (!rel || !count) return wr<int32_t>(to, 0, end);  // empty: nothing to point at
+                if (!rel || !count) return wr<int32_t>(to, 0, end) && wr<uint32_t>(to + 4, 0, end);  // empty: nothing to point at
                 const TType* el = r->inner() ? r->inner()->resolved() : nullptr;
                 if (!el) return fail(r->name + ": its element type is not known");
                 if (!el->size) return fail(r->name + ": the size of its elements is not known");
@@ -230,7 +230,7 @@ struct Copier {
                 int32_t rel = 0;
                 uint32_t len = 0;
                 if (!rd(from, &rel) || !rd(from + 4, &len)) return fail(r->name + " lies outside the source template's bytes");
-                if (!rel || !len) return wr<int32_t>(to, 0, end);
+                if (!rel || !len) return wr<int32_t>(to, 0, end) && wr<uint32_t>(to + 4, 0, end);
                 if (len > (1u << 20)) return fail("a string of " + std::to_string(len) + " bytes is too long to copy");
                 size_t at = 0;
                 if (!place(from + rel, len, &at, "a string")) return false;
@@ -252,6 +252,8 @@ struct Copier {
                 int32_t rel = 0;
                 if (!rd(from, &hash) || !rd(from + 4, &rel) || !rd(from + 8, &size)) return fail(r->name + " lies outside the source template's bytes");
                 if (!hash) return true;
+                if (!size) return wr<int32_t>(to + 4, 0, end);
+                if (!rel) return fail(r->name + " has no payload offset");
                 const TType* vt = type_hash(hash);
                 if (!vt && size) return fail(r->name + " holds a type the game's reflection does not name");
                 if (size > (16u << 20)) return fail(r->name + " is too large to copy");
