@@ -1,0 +1,1291 @@
+// SPDX-License-Identifier: MIT
+// End-to-end host test over the real gamedata_clones.cpp, gamedata_bootstruct.cpp, gamedata_walk.cpp and gamedata_packs.cpp:
+//  1. Clone-side copyComponents in templates.add (reusing boot_copy_components before growArrays and fields; donor lookup by
+//     name, GUID, 0x id and item:<name> with waiting; deep copy of lists/strings/refs; replacing an existing component;
+//     store_originals isolation from donor runtime overrides; kCloneRoom invariant; refusals; export preservation).
+//  2. ObjectReference<keen::LogicEntityTypeDefinition> on clones (addComponents + fields: LogicSystemResource.entityTypes
+//     validation, sibling typeId.id auto-sync to FNV-1a(GUID), content-sync follow flag, "none" clearing both, reset
+//     dropping both, unknown GUID refusal).
+//  3. Authoring empty struct, scalar and variant lists in growArrays (full ColliderResourceComponent authored from scratch
+//     on an addComponents clone in ordered growArrays; qualified and short derived type names; existing non-empty integer
+//     growArrays still copies the last element; non-empty variant list with explicit {"count", "type"} preserves existing
+//     elements and appends zeroed typed elements; count==0 with non-zero rel; refusals for empty variant without type,
+//     unrelated type, unknown type, type on non-variant list, non-zero-init-safe struct, bad counts/keys).
+#include <windows.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "../gamedata.h"
+#include "services/kiln_capacity_util.hpp"
+#undef __try
+#define __try if (true)
+#define __except(x) else if (false)
+inline long long _InterlockedOr64(volatile long long* p, long long v) {
+    auto old = *p;
+    *p = old | v;
+    return old;
+}
+inline long long _InterlockedExchange64(volatile long long* p, long long v) {
+    auto old = *p;
+    *p = v;
+    return old;
+}
+#include "../gamedata_clones.cpp"
+
+// ============================================================================================= fake game & store ==
+namespace fake {
+using namespace kc::gd;
+
+uintptr_t world_ptr = 0;
+struct TemplateStorage {
+    uint64_t count = 10;
+    uint64_t cap = 1000;
+} tstorage;
+uintptr_t tstorage_ptr = reinterpret_cast<uintptr_t>(&tstorage);
+
+uintptr_t last_near_room_addr = 0;
+size_t last_near_room_size = 0;
+
+struct AssetKeyCmp {
+    bool operator()(const std::pair<std::array<uint8_t, 16>, uint32_t>& a,
+                    const std::pair<std::array<uint8_t, 16>, uint32_t>& b) const {
+        if (a.second != b.second) return a.second < b.second;
+        return a.first < b.first;
+    }
+};
+std::map<std::pair<std::array<uint8_t, 16>, uint32_t>, std::vector<uint8_t>, AssetKeyCmp> game_res;
+std::map<std::pair<std::array<uint8_t, 16>, uint32_t>, std::unique_ptr<std::vector<uint8_t>>, AssetKeyCmp> served_res;
+
+// Simple in-memory store that writes effective bytes to live memory and preserves originals.
+std::map<uintptr_t, kc::Slot> slots;
+
+std::map<KilnOwner, std::string> owner_labels = {
+    {1, "kiln"},
+    {2, "gamedata definitions"},
+    {10, "pack mod_a"},
+    {11, "mod mod_a"},
+};
+
+uintptr_t __fastcall fake_register(uintptr_t, const void* data, const uint8_t*, uint8_t) {
+    ++tstorage.count;
+    return reinterpret_cast<uintptr_t>(data);
+}
+
+KilnResult KILN_CALL assets_put(KilnOwner, const KilnAssetKey* key, const void* data, size_t size, uint32_t) {
+    if (!key || !data || !size) return KILN_ERR_INVALID_ARGUMENT;
+    std::array<uint8_t, 16> g{};
+    std::memcpy(g.data(), key->guid, 16);
+    auto buf = std::make_unique<std::vector<uint8_t>>(size);
+    std::memcpy(buf->data(), data, size);
+    served_res[{g, key->type}] = std::move(buf);
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL assets_data(const KilnAssetKey* key, const void** data, size_t* size) {
+    if (!key) return KILN_ERR_INVALID_ARGUMENT;
+    std::array<uint8_t, 16> g{};
+    std::memcpy(g.data(), key->guid, 16);
+    auto it = served_res.find({g, key->type});
+    if (it == served_res.end()) return KILN_ERR_NOT_FOUND;
+    if (data) *data = it->second->data();
+    if (size) *size = it->second->size();
+    return KILN_OK;
+}
+
+KilnAssetsApi assets = [] {
+    KilnAssetsApi a{};
+    a.header.size = sizeof a;
+    a.resource_put = &assets_put;
+    a.resource_data = &assets_data;
+    return a;
+}();
+
+uintptr_t KILN_CALL api_world(uint32_t kind) { return kind == KILN_WORLD_SERVER ? world_ptr : 0; }
+bool KILN_CALL api_on_world_thread(uint32_t) { return true; }
+uint32_t KILN_CALL api_side() { return KILN_SIDE_SERVER; }
+const void* KILN_CALL api_service(KilnStr, uint32_t) { return nullptr; }
+
+// ---- reflected type graph ---------------------------------------------------------------------------------------
+uintptr_t rec(const TType& t) { return reinterpret_cast<uintptr_t>(&t); }
+std::vector<const TType*> all_types;
+
+TType t_u8, t_u32, t_f32, t_bool, t_guid, t_blob_str, t_hash32, t_vec3, t_quat;
+TType t_u8_arr, t_u32_arr;
+TType t_comp_base, t_comp_var, t_comp_arr, t_template;
+TType t_current_transform, t_actor;
+TType t_template_ref;
+TType t_destructible;
+TType t_logic_type_def, t_logic_type_ref, t_logic_type_id, t_logic_entry, t_logic_entry_arr, t_logic_sys, t_logic_comp;
+TType t_box_shape, t_collider_data, t_box_collider, t_sphere_collider, t_unrelated;
+TType t_collider_var, t_collider_arr_raw, t_collider_arr_td;
+TType t_jolt_setup, t_jolt_arr, t_collider_res_data, t_collider_res_arr, t_collider_comp;
+TType t_unsafe_kind, t_unsafe_struct, t_unsafe_arr, t_tag_list_comp;
+
+void reg_type(TType& t) { all_types.push_back(&t); }
+
+void init_types() {
+    all_types.clear();
+    t_u8.name = "keen::uint8", t_u8.brief = "uint8", t_u8.kind = K_U8, t_u8.size = 1, t_u8.hash = kc::fnv1a(t_u8.name);
+    t_u32.name = "keen::uint32", t_u32.brief = "uint32", t_u32.kind = K_U32, t_u32.size = 4, t_u32.hash = kc::fnv1a(t_u32.name);
+    t_f32.name = "keen::float", t_f32.brief = "float", t_f32.kind = K_F32, t_f32.size = 4, t_f32.hash = kc::fnv1a(t_f32.name);
+    t_bool.name = "keen::bool", t_bool.brief = "bool", t_bool.kind = K_BOOL, t_bool.size = 1, t_bool.hash = kc::fnv1a(t_bool.name);
+    t_guid.name = "keen::Guid", t_guid.brief = "Guid", t_guid.kind = K_GUID, t_guid.size = 16, t_guid.hash = kc::fnv1a(t_guid.name);
+    t_blob_str.name = "keen::BlobString", t_blob_str.brief = "BlobString", t_blob_str.kind = K_BLOBSTRING, t_blob_str.size = 8, t_blob_str.hash = kc::fnv1a(t_blob_str.name);
+    t_hash32.name = "keen::HashKey32", t_hash32.brief = "HashKey32", t_hash32.kind = K_STRUCT, t_hash32.size = 4, t_hash32.hash = kc::fnv1a(t_hash32.name);
+    t_hash32.fields = {{"value", rec(t_u32), 0}};
+    t_vec3.name = "keen::Vector3", t_vec3.brief = "Vector3", t_vec3.kind = K_STRUCT, t_vec3.size = 12, t_vec3.hash = kc::fnv1a(t_vec3.name);
+    t_vec3.fields = {{"x", rec(t_f32), 0}, {"y", rec(t_f32), 4}, {"z", rec(t_f32), 8}};
+    t_quat.name = "keen::Quaternion", t_quat.brief = "Quaternion", t_quat.kind = K_STRUCT, t_quat.size = 16, t_quat.hash = kc::fnv1a(t_quat.name);
+    t_quat.fields = {{"x", rec(t_f32), 0}, {"y", rec(t_f32), 4}, {"z", rec(t_f32), 8}, {"w", rec(t_f32), 12}};
+
+    t_u8_arr.name = "keen::BlobArray<keen::uint8>", t_u8_arr.brief = "BlobArray<uint8>", t_u8_arr.kind = K_BLOBARRAY, t_u8_arr.size = 8, t_u8_arr.inner_rec = rec(t_u8);
+    t_u32_arr.name = "keen::BlobArray<keen::uint32>", t_u32_arr.brief = "BlobArray<uint32>", t_u32_arr.kind = K_BLOBARRAY, t_u32_arr.size = 8, t_u32_arr.inner_rec = rec(t_u32);
+
+    t_comp_base.name = "keen::ecs::Component", t_comp_base.brief = "Component", t_comp_base.kind = K_STRUCT, t_comp_base.size = 0, t_comp_base.hash = kc::fnv1a(t_comp_base.name);
+    t_comp_var.name = "keen::BlobVariant<keen::ecs::Component>", t_comp_var.brief = "BlobVariant<Component>", t_comp_var.kind = K_BLOBVAR, t_comp_var.size = 12, t_comp_var.inner_rec = rec(t_comp_base);
+    t_comp_arr.name = "keen::BlobArray<keen::BlobVariant<keen::ecs::Component>>", t_comp_arr.brief = "BlobArray", t_comp_arr.kind = K_BLOBARRAY, t_comp_arr.size = 8, t_comp_arr.inner_rec = rec(t_comp_var);
+
+    t_template.name = "keen::ecs::TemplateResource", t_template.brief = "TemplateResource", t_template.kind = K_STRUCT, t_template.size = 24, t_template.hash = kc::fnv1a(t_template.name);
+    t_template.fields = {{"name", rec(t_blob_str), 0}, {"components", rec(t_comp_arr), 8}};
+    t_template_ref.name = "keen::ObjectReference<keen::ecs::Template>", t_template_ref.brief = "TemplateRef", t_template_ref.kind = K_REF, t_template_ref.size = 16, t_template_ref.inner_rec = rec(t_template);
+
+    t_current_transform.name = "keen::ecs::CurrentTransform", t_current_transform.brief = "CurrentTransform", t_current_transform.kind = K_STRUCT, t_current_transform.size = 16,
+    t_current_transform.hash = kc::fnv1a(t_current_transform.name), t_current_transform.inner_rec = rec(t_comp_base);
+    t_current_transform.fields = {{"pos", rec(t_vec3), 0}};
+
+    t_actor.name = "keen::ecs::Actor", t_actor.brief = "Actor", t_actor.kind = K_STRUCT, t_actor.size = 8,
+    t_actor.hash = kc::fnv1a(t_actor.name), t_actor.inner_rec = rec(t_comp_base);
+    t_actor.fields = {{"flags", rec(t_u32), 0}};
+
+    t_destructible.name = "keen::ecs::Destructible", t_destructible.brief = "Destructible", t_destructible.kind = K_STRUCT, t_destructible.size = 40,
+    t_destructible.hash = kc::fnv1a(t_destructible.name), t_destructible.inner_rec = rec(t_comp_base);
+    t_destructible.fields = {
+        {"maxHealth", rec(t_u32), 0},
+        {"tag", rec(t_blob_str), 4},
+        {"stages", rec(t_u32_arr), 12},
+        {"debrisRef", rec(t_template_ref), 20},
+    };
+
+    t_logic_type_def.name = "keen::LogicEntityTypeDefinition", t_logic_type_def.brief = "LogicEntityTypeDefinition", t_logic_type_def.kind = K_STRUCT, t_logic_type_def.size = 16;
+    t_logic_type_ref.name = "keen::ObjectReference<keen::LogicEntityTypeDefinition>", t_logic_type_ref.brief = "ObjectReference<LogicEntityTypeDefinition>", t_logic_type_ref.kind = K_REF,
+    t_logic_type_ref.size = 16, t_logic_type_ref.inner_rec = rec(t_logic_type_def);
+    t_logic_type_id.name = "keen::LogicEntityTypeId", t_logic_type_id.brief = "LogicEntityTypeId", t_logic_type_id.kind = K_STRUCT, t_logic_type_id.size = 4;
+    t_logic_type_id.fields = {{"id", rec(t_hash32), 0}};
+    t_logic_entry.name = "keen::LogicEntityTypeResource", t_logic_entry.brief = "LogicEntityTypeResource", t_logic_entry.kind = K_STRUCT, t_logic_entry.size = 20;
+    t_logic_entry.fields = {{"typeId", rec(t_logic_type_id), 0}};
+    t_logic_entry_arr.name = "keen::BlobArray<keen::LogicEntityTypeResource>", t_logic_entry_arr.kind = K_BLOBARRAY, t_logic_entry_arr.size = 8, t_logic_entry_arr.inner_rec = rec(t_logic_entry);
+    t_logic_sys.name = "keen::LogicSystemResource", t_logic_sys.brief = "LogicSystemResource", t_logic_sys.kind = K_STRUCT, t_logic_sys.size = 96, t_logic_sys.hash = kc::fnv1a(t_logic_sys.name);
+    t_logic_sys.fields = {{"entityTypes", rec(t_logic_entry_arr), 0}};
+    t_logic_comp.name = "keen::ecs::LogicGraphNodeComponent", t_logic_comp.brief = "LogicGraphNodeComponent", t_logic_comp.kind = K_STRUCT, t_logic_comp.size = 20,
+    t_logic_comp.hash = kc::fnv1a(t_logic_comp.name), t_logic_comp.inner_rec = rec(t_comp_base);
+    t_logic_comp.fields = {{"type", rec(t_logic_type_ref), 0}, {"typeId", rec(t_logic_type_id), 16}};
+
+    t_box_shape.name = "keen::BoxShape", t_box_shape.brief = "BoxShape", t_box_shape.kind = K_STRUCT, t_box_shape.size = 12, t_box_shape.hash = kc::fnv1a(t_box_shape.name);
+    t_box_shape.fields = {{"halfSize", rec(t_vec3), 0}};
+    t_collider_data.name = "keen::ecs::ColliderData", t_collider_data.brief = "ColliderData", t_collider_data.kind = K_STRUCT, t_collider_data.size = 28, t_collider_data.hash = kc::fnv1a(t_collider_data.name);
+    t_collider_data.fields = {{"offset", rec(t_vec3), 0}, {"orientation", rec(t_quat), 12}};
+    t_box_collider.name = "keen::ecs::BoxColliderData", t_box_collider.brief = "BoxColliderData", t_box_collider.kind = K_STRUCT, t_box_collider.size = 40,
+    t_box_collider.hash = kc::fnv1a(t_box_collider.name), t_box_collider.inner_rec = rec(t_collider_data);
+    t_box_collider.fields = {{"offset", rec(t_vec3), 0}, {"orientation", rec(t_quat), 12}, {"shape", rec(t_box_shape), 28}};
+    t_sphere_collider.name = "keen::ecs::SphereColliderData", t_sphere_collider.brief = "SphereColliderData", t_sphere_collider.kind = K_STRUCT, t_sphere_collider.size = 32,
+    t_sphere_collider.hash = kc::fnv1a(t_sphere_collider.name), t_sphere_collider.inner_rec = rec(t_collider_data);
+    t_sphere_collider.fields = {{"offset", rec(t_vec3), 0}, {"orientation", rec(t_quat), 12}, {"radius", rec(t_f32), 28}};
+    t_unrelated.name = "keen::ecs::UnrelatedStruct", t_unrelated.brief = "UnrelatedStruct", t_unrelated.kind = K_STRUCT, t_unrelated.size = 8, t_unrelated.hash = kc::fnv1a(t_unrelated.name);
+    t_unrelated.fields = {{"x", rec(t_u32), 0}};
+
+    t_collider_var.name = "keen::BlobVariant<keen::ecs::ColliderData>", t_collider_var.brief = "BlobVariant<ColliderData>", t_collider_var.kind = K_BLOBVAR, t_collider_var.size = 12,
+    t_collider_var.inner_rec = rec(t_collider_data);
+    t_collider_arr_raw.name = "keen::BlobArray<keen::BlobVariant<keen::ecs::ColliderData>>", t_collider_arr_raw.brief = "BlobArray<BlobVariant<ColliderData>>",
+    t_collider_arr_raw.kind = K_BLOBARRAY, t_collider_arr_raw.size = 8, t_collider_arr_raw.inner_rec = rec(t_collider_var);
+    t_collider_arr_td.name = "keen::ecs::ColliderDataArray", t_collider_arr_td.brief = "ColliderDataArray", t_collider_arr_td.kind = K_TYPEDEF, t_collider_arr_td.size = 8,
+    t_collider_arr_td.inner_rec = rec(t_collider_arr_raw);
+
+    t_jolt_setup.name = "keen::ecs::JoltObjectSetup", t_jolt_setup.brief = "JoltObjectSetup", t_jolt_setup.kind = K_STRUCT, t_jolt_setup.size = 16, t_jolt_setup.hash = kc::fnv1a(t_jolt_setup.name);
+    t_jolt_setup.fields = {{"shapeIndexList", rec(t_u8_arr), 0}, {"hash", rec(t_u32), 8}};
+    t_jolt_arr.name = "keen::BlobArray<keen::ecs::JoltObjectSetup>", t_jolt_arr.brief = "BlobArray<JoltObjectSetup>", t_jolt_arr.kind = K_BLOBARRAY, t_jolt_arr.size = 8,
+    t_jolt_arr.inner_rec = rec(t_jolt_setup);
+
+    t_collider_res_data.name = "keen::ecs::ColliderResourceData", t_collider_res_data.brief = "ColliderResourceData", t_collider_res_data.kind = K_STRUCT, t_collider_res_data.size = 24,
+    t_collider_res_data.hash = kc::fnv1a(t_collider_res_data.name);
+    t_collider_res_data.fields = {{"dataArray", rec(t_collider_arr_td), 0}, {"joltObjects", rec(t_jolt_arr), 8}, {"flags", rec(t_u32), 16}};
+    t_collider_res_arr.name = "keen::BlobArray<keen::ecs::ColliderResourceData>", t_collider_res_arr.brief = "BlobArray<ColliderResourceData>",
+    t_collider_res_arr.kind = K_BLOBARRAY, t_collider_res_arr.size = 8, t_collider_res_arr.inner_rec = rec(t_collider_res_data);
+
+    t_collider_comp.name = "keen::ecs::ColliderResourceComponent", t_collider_comp.brief = "ColliderResourceComponent", t_collider_comp.kind = K_STRUCT, t_collider_comp.size = 8,
+    t_collider_comp.hash = kc::fnv1a(t_collider_comp.name), t_collider_comp.inner_rec = rec(t_comp_base);
+    t_collider_comp.fields = {{"colliders", rec(t_collider_res_arr), 0}};
+
+    t_unsafe_kind.name = "keen::DsDynamicArray", t_unsafe_kind.brief = "DsDynamicArray", t_unsafe_kind.kind = 0x16, t_unsafe_kind.size = 16;
+    t_unsafe_struct.name = "keen::ecs::UnsafeDsStruct", t_unsafe_struct.brief = "UnsafeDsStruct", t_unsafe_struct.kind = K_STRUCT, t_unsafe_struct.size = 16,
+    t_unsafe_struct.hash = kc::fnv1a(t_unsafe_struct.name);
+    t_unsafe_struct.fields = {{"dyn", rec(t_unsafe_kind), 0}};
+    t_unsafe_arr.name = "keen::BlobArray<keen::ecs::UnsafeDsStruct>", t_unsafe_arr.kind = K_BLOBARRAY, t_unsafe_arr.size = 8, t_unsafe_arr.inner_rec = rec(t_unsafe_struct);
+    t_tag_list_comp.name = "keen::ecs::TagListComponent", t_tag_list_comp.brief = "TagListComponent", t_tag_list_comp.kind = K_STRUCT, t_tag_list_comp.size = 16,
+    t_tag_list_comp.hash = kc::fnv1a(t_tag_list_comp.name), t_tag_list_comp.inner_rec = rec(t_comp_base);
+    t_tag_list_comp.fields = {{"ids", rec(t_u32_arr), 0}, {"unsafeItems", rec(t_unsafe_arr), 8}};
+
+    for (TType* t : {&t_u8, &t_u32, &t_f32, &t_bool, &t_guid, &t_blob_str, &t_hash32, &t_vec3, &t_quat,
+                     &t_u8_arr, &t_u32_arr, &t_comp_base, &t_comp_var, &t_comp_arr, &t_template, &t_template_ref,
+                     &t_current_transform, &t_actor, &t_destructible,
+                     &t_logic_type_def, &t_logic_type_ref, &t_logic_type_id, &t_logic_entry, &t_logic_entry_arr, &t_logic_sys, &t_logic_comp,
+                     &t_box_shape, &t_collider_data, &t_box_collider, &t_sphere_collider, &t_unrelated,
+                     &t_collider_var, &t_collider_arr_raw, &t_collider_arr_td, &t_jolt_setup, &t_jolt_arr,
+                     &t_collider_res_data, &t_collider_res_arr, &t_collider_comp,
+                     &t_unsafe_kind, &t_unsafe_struct, &t_unsafe_arr, &t_tag_list_comp})
+        reg_type(*t);
+}
+
+// ---- synthetic template / resource builders --------------------------------------------------------------------
+size_t align16(size_t n) { return (n + 15) & ~size_t(15); }
+
+struct BuiltComp {
+    const TType* type;
+    std::vector<uint8_t> data;  // component bytes; internal offsets must be relative to offset 0 of `data`? No, filled after placement.
+    std::function<void(std::vector<uint8_t>& buf, size_t comp_at)> populate;
+};
+
+std::vector<uint8_t> make_template(const std::string& name, const std::vector<BuiltComp>& comps) {
+    std::vector<uint8_t> b(align16(t_template.size), 0);
+    // name BlobString at +0
+    const size_t name_at = b.size();
+    b.resize(align16(name_at + name.size() + 1), 0);
+    std::memcpy(b.data() + name_at, name.data(), name.size());
+    const int32_t name_rel = static_cast<int32_t>(name_at);
+    const uint32_t name_len = static_cast<uint32_t>(name.size());
+    std::memcpy(b.data() + 0, &name_rel, 4);
+    std::memcpy(b.data() + 4, &name_len, 4);
+
+    // component BlobVariant list
+    const size_t list_at = align16(b.size());
+    b.resize(align16(list_at + comps.size() * 12), 0);
+    const int32_t list_rel = static_cast<int32_t>(list_at - 8);
+    const uint32_t list_cnt = static_cast<uint32_t>(comps.size());
+    std::memcpy(b.data() + 8, &list_rel, 4);
+    std::memcpy(b.data() + 12, &list_cnt, 4);
+
+    for (size_t i = 0; i < comps.size(); ++i) {
+        const size_t comp_at = align16(b.size());
+        b.resize(align16(comp_at + comps[i].type->size), 0);
+        const size_t var_at = list_at + i * 12;
+        const uint32_t h = comps[i].type->hash, sz = comps[i].type->size;
+        const int32_t vrel = static_cast<int32_t>(comp_at - (var_at + 4));
+        std::memcpy(b.data() + var_at, &h, 4);
+        std::memcpy(b.data() + var_at + 4, &vrel, 4);
+        std::memcpy(b.data() + var_at + 8, &sz, 4);
+        if (comps[i].populate) comps[i].populate(b, comp_at);
+    }
+    return b;
+}
+
+std::vector<uint8_t> make_logic_system(const std::vector<const char*>& guids) {
+    std::vector<uint8_t> b(align16(t_logic_sys.size), 0);
+    const size_t arr_at = b.size();
+    b.resize(align16(arr_at + guids.size() * t_logic_entry.size), 0);
+    const int32_t rel = static_cast<int32_t>(arr_at);
+    const uint32_t cnt = static_cast<uint32_t>(guids.size());
+    std::memcpy(b.data() + 0, &rel, 4);
+    std::memcpy(b.data() + 4, &cnt, 4);
+    for (size_t i = 0; i < guids.size(); ++i) {
+        uint8_t g[16]{};
+        kc::guid_parse(guids[i], g);
+        const uint32_t id = kc::fnv1a(g, 16);
+        std::memcpy(b.data() + arr_at + i * t_logic_entry.size, &id, 4);
+    }
+    return b;
+}
+
+}  // namespace fake
+
+// ============================================================================================= kc:: & kc::gd:: ===
+namespace kc {
+KilnApi g_fake_api = [] {
+    KilnApi a{};
+    a.size = sizeof a;
+    a.world = &fake::api_world;
+    a.on_world_thread = &fake::api_on_world_thread;
+    a.side = &fake::api_side;
+    a.service = &fake::api_service;
+    return a;
+}();
+const KilnApi* g_api = &g_fake_api;
+KilnOwner g_owner = 1;
+Engine E{};
+StoreMutex g_mu_store;
+StoreMutex& store_mutex() { return g_mu_store; }
+void StoreMutex::lock() { m_.lock(); }
+void StoreMutex::unlock() { m_.unlock(); }
+bool StoreMutex::try_lock() { return m_.try_lock(); }
+PhaseTimer::PhaseTimer(Phase) {}
+PhaseTimer::~PhaseTimer() {}
+LayerModScope::LayerModScope(const std::string&) {}
+LayerModScope::~LayerModScope() {}
+StoreLeafPuts::StoreLeafPuts() {}
+StoreLeafPuts::~StoreLeafPuts() {}
+
+bool rd(uintptr_t p, void* out, size_t n) {
+    if (!p) return false;
+    std::memcpy(out, reinterpret_cast<const void*>(p), n);
+    return true;
+}
+std::string read_blob_string(uintptr_t addr) {
+    int32_t rel = 0;
+    uint32_t len = 0;
+    if (!rd(addr, &rel, 4) || !rd(addr + 4, &len, 4) || !rel || !len || len > 4096) return {};
+    std::string s(len, '\0');
+    if (!rd(addr + rel, s.data(), len)) return {};
+    return s;
+}
+std::string data_dir() { return "/nonexistent/kiln/data"; }
+bool path_exists(const std::string&) { return false; }
+std::string lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+bool guid_parse(const std::string& s, uint8_t out[16]) {
+    unsigned a, b, c, d[8];
+    if (s.size() != 36 || std::sscanf(s.c_str(), "%8x-%4x-%4x-%2x%2x-%2x%2x%2x%2x%2x%2x",
+                                      &a, &b, &c, &d[0], &d[1], &d[2], &d[3], &d[4], &d[5], &d[6], &d[7]) != 11)
+        return false;
+    const uint32_t aa = a;
+    const uint16_t bb = static_cast<uint16_t>(b), cc = static_cast<uint16_t>(c);
+    std::memcpy(out, &aa, 4);
+    std::memcpy(out + 4, &bb, 2);
+    std::memcpy(out + 6, &cc, 2);
+    for (int i = 0; i < 8; ++i) out[8 + i] = static_cast<uint8_t>(d[i]);
+    return true;
+}
+std::string guid_text(const uint8_t g[16]) {
+    uint32_t a = 0;
+    uint16_t b = 0, c = 0;
+    std::memcpy(&a, g, 4);
+    std::memcpy(&b, g + 4, 2);
+    std::memcpy(&c, g + 6, 2);
+    char t[40];
+    std::snprintf(t, sizeof t, "%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+                  a, b, c, g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
+    return t;
+}
+std::string ref_text(const uint8_t g[16]) { return guid_text(g); }
+uint32_t fnv1a(const void* data, size_t n) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; ++i) h = (h ^ static_cast<const uint8_t*>(data)[i]) * 16777619u;
+    return h;
+}
+void logf(int, const char* fmt, ...) {
+    if (!std::getenv("CLONE_TEST_LOG")) return;
+    va_list ap;
+    va_start(ap, fmt);
+    std::vfprintf(stderr, fmt, ap);
+    std::fputc('\n', stderr);
+    va_end(ap);
+}
+std::string owner_label(KilnOwner o) {
+    auto it = fake::owner_labels.find(o);
+    return it == fake::owner_labels.end() ? "kiln" : it->second;
+}
+const KilnAssetsApi* assets_api() { return &fake::assets; }
+uintptr_t active_world() { return fake::world_ptr; }
+uint32_t active_kind() { return KILN_WORLD_SERVER; }
+bool map_read(uintptr_t, std::vector<uint32_t>*, std::vector<uint64_t>*) { return false; }
+void* near_alloc(uintptr_t, size_t) { return nullptr; }
+void near_alloc_add(uintptr_t addr, size_t n) {
+    fake::last_near_room_addr = addr;
+    fake::last_near_room_size = n;
+}
+uint64_t next_code_seq() { static uint64_t s = 100; return ++s; }
+uint64_t store_failed_flush_revision() { return 0; }
+bool store_layout_pending() { return false; }
+bool nc_is_new(uint32_t, uint32_t) { return false; }
+
+bool store_put(KilnOwner owner, uint64_t seq, uint32_t kind, uint32_t id, int32_t field, int32_t sub,
+               uintptr_t addr, uint8_t bytes, const uint8_t* data, const std::string& source) {
+    auto& slot = fake::slots[addr];
+    if (!slot.n) {
+        slot.n = bytes, slot.kind = kind, slot.id = id, slot.field = field, slot.sub = sub;
+        std::memcpy(slot.original, reinterpret_cast<const void*>(addr), bytes);
+        std::memcpy(slot.current, slot.original, bytes);
+    }
+    auto it = std::find_if(slot.layers.begin(), slot.layers.end(), [&](const Layer& l) { return l.owner == owner; });
+    Layer l{};
+    l.owner = owner, l.seq = seq, l.source = source;
+    std::memcpy(l.bytes, data, bytes);
+    if (it != slot.layers.end()) *it = l;
+    else slot.layers.push_back(l);
+    return true;
+}
+bool store_drop(KilnOwner owner, uintptr_t addr) {
+    auto it = fake::slots.find(addr);
+    if (it == fake::slots.end()) return false;
+    auto& ls = it->second.layers;
+    const size_t before = ls.size();
+    std::erase_if(ls, [&](const Layer& l) { return l.owner == owner; });
+    return ls.size() != before;
+}
+bool store_original(uintptr_t addr, uint8_t n, uint8_t* out) {
+    auto it = fake::slots.find(addr);
+    if (it == fake::slots.end()) return false;
+    std::memcpy(out, it->second.original, std::min(n, it->second.n));
+    return true;
+}
+void store_originals(uintptr_t addr, size_t size, uint8_t* out) {
+    for (const auto& [sa, slot] : fake::slots) {
+        if (sa >= addr && sa + slot.n <= addr + size) {
+            std::memcpy(out + (sa - addr), slot.original, slot.n);
+        }
+    }
+}
+size_t store_flush(std::string*) {
+    size_t n = 0;
+    for (auto it = fake::slots.begin(); it != fake::slots.end();) {
+        const uintptr_t addr = it->first;
+        Slot& s = it->second;
+        const uint8_t* eff = s.layers.empty() ? s.original : s.layers.back().bytes;
+        std::memcpy(reinterpret_cast<void*>(addr), eff, s.n);
+        std::memcpy(s.current, eff, s.n);
+        ++n;
+        if (s.layers.empty()) it = fake::slots.erase(it);
+        else ++it;
+    }
+    return n;
+}
+void store_for_each(const std::function<void(uintptr_t, const Slot&)>& fn) {
+    for (const auto& [a, s] : fake::slots) fn(a, s);
+}
+
+// Minimal scalar decode / encode for tests
+KilnContentValue decode(const Field& f, const uint8_t* p) {
+    KilnContentValue v{};
+    v.type = f.vt;
+    if (f.vt == KILN_CV_BOOL) { v.i = p[0] ? 1 : 0; v.f = static_cast<double>(v.i); }
+    else if (f.vt == KILN_CV_FLOAT) {
+        if (f.bytes == 4) { float x; std::memcpy(&x, p, 4); v.f = x; }
+        else { double x; std::memcpy(&x, p, 8); v.f = x; }
+    } else if (f.vt == KILN_CV_INT) {
+        if (f.bytes == 1) { v.i = f.is_signed ? int8_t(p[0]) : p[0]; }
+        else if (f.bytes == 4) {
+            if (f.is_signed) { int32_t x; std::memcpy(&x, p, 4); v.i = x; }
+            else { uint32_t x; std::memcpy(&x, p, 4); v.i = x; }
+        }
+        v.f = static_cast<double>(v.i);
+    }
+    return v;
+}
+bool encode(const Field& f, const KilnContentValue& v, uint8_t* out, std::string* why) {
+    if (f.vt == KILN_CV_BOOL) { out[0] = v.i ? 1 : 0; return true; }
+    if (f.vt == KILN_CV_FLOAT) {
+        if (f.bytes == 4) { float x = static_cast<float>(v.f); std::memcpy(out, &x, 4); return true; }
+        if (f.bytes == 8) { double x = v.f; std::memcpy(out, &x, 8); return true; }
+    }
+    if (f.vt == KILN_CV_INT) {
+        if (f.bytes == 1) { out[0] = static_cast<uint8_t>(v.i); return true; }
+        if (f.bytes == 4) { uint32_t x = static_cast<uint32_t>(v.i); std::memcpy(out, &x, 4); return true; }
+    }
+    if (why) *why = "unsupported scalar in test";
+    return false;
+}
+double as_double(const KilnContentValue& v) { return v.type == KILN_CV_FLOAT ? v.f : static_cast<double>(v.i); }
+
+const Field* Schema::find(const std::string& name) const {
+    for (const Field& f : fields)
+        if (f.path == name) return &f;
+    return nullptr;
+}
+const Entry* Registry::lookup(const std::string& key) const {
+    for (const Entry& e : entries)
+        if (e.name == key) return &e;
+    return nullptr;
+}
+Registry& reg(uint32_t kind) {
+    static std::map<uint32_t, Registry> regs;
+    return regs[kind];
+}
+
+extern "C" void kc_nc_set_texts(uint32_t, const char*, size_t) {}
+
+namespace gd {
+const TType* TType::inner() const { return reinterpret_cast<const TType*>(inner_rec); }
+const TType* TType::resolved() const {
+    const TType* t = this;
+    for (int i = 0; i < 16 && t && t->kind == K_TYPEDEF; ++i) t = t->inner();
+    return t;
+}
+const TType* TField::type() const { return reinterpret_cast<const TType*>(type_rec); }
+const TField* TType::field(const std::string& n) const {
+    for (const TField& f : fields)
+        if (f.name == n) return &f;
+    const std::string ln = lower(n);
+    for (const TField& f : fields)
+        if (lower(f.name) == ln) return &f;
+    return nullptr;
+}
+const TType* type_at(uintptr_t r) { return reinterpret_cast<const TType*>(r); }
+const TType* type_hash(uint32_t h) {
+    for (const TType* t : fake::all_types)
+        if (t->hash && t->hash == h) return t;
+    return nullptr;
+}
+const TType* type_named(const std::string& qname) {
+    for (const TType* t : fake::all_types)
+        if (t->name == qname) return t;
+    return nullptr;
+}
+
+bool res_ready() { return true; }
+bool res_list(uint32_t type, std::vector<std::array<uint8_t, 16>>* out) {
+    out->clear();
+    for (const auto& [k, _] : fake::game_res)
+        if (k.second == type) out->push_back(k.first);
+    for (const auto& [k, _] : fake::served_res)
+        if (k.second == type) out->push_back(k.first);
+    return true;
+}
+uintptr_t res_data(const uint8_t g[16], uint32_t type, uint64_t* size) {
+    std::array<uint8_t, 16> k{};
+    std::memcpy(k.data(), g, 16);
+    if (auto it = fake::served_res.find({k, type}); it != fake::served_res.end()) {
+        if (size) *size = it->second->size();
+        return reinterpret_cast<uintptr_t>(it->second->data());
+    }
+    if (auto it = fake::game_res.find({k, type}); it != fake::game_res.end()) {
+        if (size) *size = it->second.size();
+        return reinterpret_cast<uintptr_t>(it->second.data());
+    }
+    return 0;
+}
+
+void GRegistry::clear() { entries.clear(); by_id.clear(); by_name.clear(); by_lower.clear(); }
+void GRegistry::add(GEntry e) {
+    const uint32_t idx = static_cast<uint32_t>(entries.size());
+    by_id[e.id] = idx;
+    by_name.emplace(e.name, idx);
+    by_lower.emplace(lower(e.name), idx);
+    entries.push_back(std::move(e));
+}
+const GEntry* GRegistry::get(uint32_t id) const {
+    auto it = by_id.find(id);
+    return it == by_id.end() ? nullptr : &entries[it->second];
+}
+const GEntry* GRegistry::lookup(const std::string& key) const {
+    if (auto it = by_name.find(key); it != by_name.end()) return &entries[it->second];
+    if (auto it = by_lower.find(lower(key)); it != by_lower.end()) return &entries[it->second];
+    uint8_t g[16]{};
+    if (key.size() == 36 && guid_parse(key, g)) return get(fnv1a(g, 16));
+    if (key.size() > 2 && key[0] == '0' && (key[1] == 'x' || key[1] == 'X')) {
+        uint32_t id = static_cast<uint32_t>(std::strtoul(key.c_str() + 2, nullptr, 16));
+        return get(id);
+    }
+    return nullptr;
+}
+std::vector<const GEntry*> GRegistry::select(const std::string& sel) const {
+    if (const GEntry* e = lookup(sel)) return {e};
+    return {};
+}
+
+GRegistry& greg(uint32_t sec) {
+    static std::map<uint32_t, GRegistry> rs;
+    return rs[sec];
+}
+bool valid_section(uint32_t s) { return s >= KILN_GD_TEMPLATES && s <= KILN_GD_ITEMS; }
+const char* section_name(uint32_t s) {
+    switch (s) {
+        case KILN_GD_TEMPLATES: return "templates";
+        case KILN_GD_SEQUENCES: return "sequences";
+        case KILN_GD_PERKS: return "perks";
+        case KILN_GD_BUFFS: return "buffs";
+        default: return "other";
+    }
+}
+uint32_t section_of(const std::string& n) {
+    if (n == "templates") return KILN_GD_TEMPLATES;
+    if (n == "perks") return KILN_GD_PERKS;
+    return 0;
+}
+Node root_of(uint32_t section, const GEntry& e) { return Node{greg(section).type, e.addr}; }
+std::string entry_key(uint32_t, const GEntry& e) { return guid_text(e.guid); }
+uint64_t generation() { return 1; }
+void sequence_clone_entries(GRegistry&, const uint8_t[16], const std::string&, uintptr_t, uint32_t, size_t) {}
+}  // namespace gd
+}  // namespace kc
+
+// ============================================================================================= test helpers ======
+namespace {
+using namespace kc::gd;
+
+int checks = 0;
+int failed = 0;
+void check(bool ok, const std::string& what) {
+    ++checks;
+    if (!ok) {
+        ++failed;
+        std::fprintf(stderr, "  FAIL: %s\n", what.c_str());
+    }
+}
+
+void add_game_template(const char* name, const char* guid_str, std::vector<uint8_t> bytes) {
+    std::array<uint8_t, 16> g{};
+    if (!kc::guid_parse(guid_str, g.data())) throw std::runtime_error("bad guid");
+    auto [it, _] = fake::game_res.insert_or_assign({g, fake::t_template.hash}, std::move(bytes));
+    GEntry e;
+    e.id = kc::fnv1a(g.data(), 16);
+    e.name = name;
+    e.addr = reinterpret_cast<uintptr_t>(it->second.data());
+    std::memcpy(e.guid, g.data(), 16);
+    e.clone = false;
+    greg(KILN_GD_TEMPLATES).add(std::move(e));
+}
+
+template <class T>
+bool read_field(const GEntry& e, const std::string& path, T* out) {
+    std::vector<Resolved> rs;
+    std::string err;
+    if (!resolve(Root::Template, Node{&fake::t_template, e.addr}, path, &rs, &err) || rs.size() != 1 || !rs[0].node.t) return false;
+    kc::Field f;
+    if (!leaf_of(rs[0].node.t, &f) || f.bytes != sizeof(T)) return false;
+    return kc::rd(rs[0].node.addr + f.offset, out, sizeof(T));
+}
+
+std::string read_str_field(const GEntry& e, const std::string& path) {
+    std::vector<Resolved> rs;
+    std::string err;
+    if (!resolve(Root::Template, Node{&fake::t_template, e.addr}, path, &rs, &err) || rs.size() != 1 || !rs[0].node.t) return {};
+    return blob_string(rs[0].node.addr);
+}
+
+kc::gjson define_tmpl(const kc::gjson& def, KilnResult* out_rc = nullptr) {
+    std::string rep;
+    const KilnResult rc = clones_define(10, KILN_GD_TEMPLATES, def.dump(), true, "content/test.json", &rep);
+    if (out_rc) *out_rc = rc;
+    return kc::gjson::parse(rep, nullptr, false);
+}
+
+bool check_clone_room_zero(const GEntry& e) {
+    std::array<uint8_t, 16> g{};
+    std::memcpy(g.data(), e.guid, 16);
+    auto it = fake::served_res.find({g, fake::t_template.hash});
+    if (it == fake::served_res.end() || it->second->size() < kCloneRoom) return false;
+    const auto& v = *it->second;
+    for (size_t i = v.size() - kCloneRoom; i < v.size(); ++i)
+        if (v[i] != 0) return false;
+    return fake::last_near_room_size == kCloneRoom &&
+           fake::last_near_room_addr == reinterpret_cast<uintptr_t>(v.data()) + v.size() - kCloneRoom;
+}
+
+bool components_sorted(const GEntry& e) {
+    uintptr_t data = 0;
+    uint32_t count = 0;
+    if (!blob_array(e.addr + 8, &data, &count)) return false;
+    std::string prev;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t h = 0, sz = 0;
+        uintptr_t p = 0;
+        if (!blob_variant(data + i * 12, &h, &p, &sz)) return false;
+        const TType* t = type_hash(h);
+        if (!t) return false;
+        if (!prev.empty() && t->brief < prev) return false;
+        prev = t->brief;
+    }
+    return true;
+}
+
+// ============================================================================================= test suites =======
+const char* kDoorLogicTypeGuid = "3c69cf61-bf54-434c-8484-a59e96cf945e";  // FNV-1a == 0x176ac5de
+const char* kLeverLogicTypeGuid = "e45d428e-01d2-4d62-b57e-c257920ef92b";
+const char* kUnknownLogicGuid = "c585cd2f-1111-4222-8333-444455556666";
+
+const char* kBaseBareGuid = "10000000-0000-4000-8000-000000000001";
+const char* kDonorDoorGuid = "10000000-0000-4000-8000-000000000002";
+const char* kBaseWithDestrGuid = "10000000-0000-4000-8000-000000000003";
+const char* kBaseActorGuid = "10000000-0000-4000-8000-000000000004";
+const char* kBaseWithBoxGuid = "10000000-0000-4000-8000-000000000005";
+const char* kBaseInertListGuid = "10000000-0000-4000-8000-000000000006";
+
+void setup_world() {
+    fake::init_types();
+    fake::world_ptr = reinterpret_cast<uintptr_t>(&fake::tstorage_ptr);
+    g_templates = true;
+    g_storage = 0, g_tarr = 0, g_tcount = 0, g_tcap = 8;
+    g_register = &fake::fake_register;
+    g_defs_owner = 2;
+
+    GRegistry& T = greg(KILN_GD_TEMPLATES);
+    T.section = KILN_GD_TEMPLATES;
+    T.label = "templates";
+    T.type = &fake::t_template;
+    T.root = Root::Template;
+    T.available = true;
+
+    // LogicSystemResource with two known types
+    std::array<uint8_t, 16> logic_key{};
+    kc::guid_parse("9cc902b0-def2-414f-a1f9-7f7a9e799198", logic_key.data());
+    fake::game_res[{logic_key, fake::t_logic_sys.hash}] = fake::make_logic_system({kLeverLogicTypeGuid, kDoorLogicTypeGuid});
+
+    // Base_Bare: only CurrentTransform
+    add_game_template("Base_Bare", kBaseBareGuid, fake::make_template("Base_Bare", {{&fake::t_current_transform, {}, nullptr}}));
+
+    // Donor_Door: CurrentTransform + Destructible (health=250, tag="wood_wall", stages=[10,20,30], debrisRef=Base_Bare)
+    //             + LogicGraphNodeComponent (type=kDoorLogicTypeGuid, typeId=0x176ac5de)
+    add_game_template("Donor_Door", kDonorDoorGuid, fake::make_template("Donor_Door", {
+        {&fake::t_current_transform, {}, nullptr},
+        {&fake::t_destructible, {}, [](std::vector<uint8_t>& b, size_t at) {
+            const uint32_t hp = 250;
+            std::memcpy(b.data() + at + 0, &hp, 4);
+            // tag BlobString at +4
+            const std::string tag = "wood_wall";
+            const size_t str_at = fake::align16(b.size());
+            b.resize(fake::align16(str_at + tag.size() + 1), 0);
+            std::memcpy(b.data() + str_at, tag.data(), tag.size());
+            const int32_t srel = static_cast<int32_t>(str_at - (at + 4));
+            const uint32_t slen = static_cast<uint32_t>(tag.size());
+            std::memcpy(b.data() + at + 4, &srel, 4);
+            std::memcpy(b.data() + at + 8, &slen, 4);
+            // stages BlobArray<uint32> at +12 -> [10, 20, 30]
+            const size_t arr_at = fake::align16(b.size());
+            b.resize(fake::align16(arr_at + 3 * 4), 0);
+            const uint32_t vals[3] = {10, 20, 30};
+            std::memcpy(b.data() + arr_at, vals, sizeof vals);
+            const int32_t arel = static_cast<int32_t>(arr_at - (at + 12));
+            const uint32_t acnt = 3;
+            std::memcpy(b.data() + at + 12, &arel, 4);
+            std::memcpy(b.data() + at + 16, &acnt, 4);
+            // debrisRef at +20 -> kBaseBareGuid
+            uint8_t ref[16]{};
+            kc::guid_parse(kBaseBareGuid, ref);
+            std::memcpy(b.data() + at + 20, ref, 16);
+        }},
+        {&fake::t_logic_comp, {}, [](std::vector<uint8_t>& b, size_t at) {
+            uint8_t g[16]{};
+            kc::guid_parse(kDoorLogicTypeGuid, g);
+            const uint32_t id = kc::fnv1a(g, 16);
+            std::memcpy(b.data() + at + 0, g, 16);
+            std::memcpy(b.data() + at + 16, &id, 4);
+        }},
+    }));
+
+    // Base_WithDestr: CurrentTransform + Destructible(health=100, tag="old", stages=[1])
+    add_game_template("Base_WithDestr", kBaseWithDestrGuid, fake::make_template("Base_WithDestr", {
+        {&fake::t_current_transform, {}, nullptr},
+        {&fake::t_destructible, {}, [](std::vector<uint8_t>& b, size_t at) {
+            const uint32_t hp = 100;
+            std::memcpy(b.data() + at + 0, &hp, 4);
+            const std::string tag = "old";
+            const size_t str_at = fake::align16(b.size());
+            b.resize(fake::align16(str_at + tag.size() + 1), 0);
+            std::memcpy(b.data() + str_at, tag.data(), tag.size());
+            const int32_t srel = static_cast<int32_t>(str_at - (at + 4));
+            const uint32_t slen = static_cast<uint32_t>(tag.size());
+            std::memcpy(b.data() + at + 4, &srel, 4);
+            std::memcpy(b.data() + at + 8, &slen, 4);
+            const size_t arr_at = fake::align16(b.size());
+            b.resize(fake::align16(arr_at + 4), 0);
+            const uint32_t v = 1;
+            std::memcpy(b.data() + arr_at, &v, 4);
+            const int32_t arel = static_cast<int32_t>(arr_at - (at + 12));
+            const uint32_t acnt = 1;
+            std::memcpy(b.data() + at + 12, &arel, 4);
+            std::memcpy(b.data() + at + 16, &acnt, 4);
+        }},
+    }));
+
+    // Base_Actor: Actor + CurrentTransform
+    add_game_template("Base_Actor", kBaseActorGuid, fake::make_template("Base_Actor", {
+        {&fake::t_actor, {}, nullptr},
+        {&fake::t_current_transform, {}, nullptr},
+    }));
+
+    // Base_WithBox: CurrentTransform + ColliderResourceComponent with 1 collider -> 1 BoxColliderData(halfSize=(2.5, 1.0, 0.5))
+    add_game_template("Base_WithBox", kBaseWithBoxGuid, fake::make_template("Base_WithBox", {
+        {&fake::t_collider_comp, {}, [](std::vector<uint8_t>& b, size_t at) {
+            const size_t col_at = fake::align16(b.size());
+            b.resize(fake::align16(col_at + fake::t_collider_res_data.size), 0);
+            const int32_t crel = static_cast<int32_t>(col_at - at);
+            const uint32_t ccnt = 1;
+            std::memcpy(b.data() + at, &crel, 4);
+            std::memcpy(b.data() + at + 4, &ccnt, 4);
+
+            const size_t da_at = fake::align16(b.size());
+            b.resize(fake::align16(da_at + 12), 0);
+            const int32_t drel = static_cast<int32_t>(da_at - col_at);
+            const uint32_t dcnt = 1;
+            std::memcpy(b.data() + col_at, &drel, 4);
+            std::memcpy(b.data() + col_at + 4, &dcnt, 4);
+
+            const size_t box_at = fake::align16(b.size());
+            b.resize(fake::align16(box_at + fake::t_box_collider.size), 0);
+            const uint32_t bh = fake::t_box_collider.hash, bsz = fake::t_box_collider.size;
+            const int32_t brel = static_cast<int32_t>(box_at - (da_at + 4));
+            std::memcpy(b.data() + da_at, &bh, 4);
+            std::memcpy(b.data() + da_at + 4, &brel, 4);
+            std::memcpy(b.data() + da_at + 8, &bsz, 4);
+            const float qw = 1.0f, hx = 2.5f, hy = 1.0f, hz = 0.5f;
+            std::memcpy(b.data() + box_at + 24, &qw, 4);
+            std::memcpy(b.data() + box_at + 28, &hx, 4);
+            std::memcpy(b.data() + box_at + 32, &hy, 4);
+            std::memcpy(b.data() + box_at + 36, &hz, 4);
+        }},
+        {&fake::t_current_transform, {}, nullptr},
+    }));
+
+    // Base_InertList: CurrentTransform + TagListComponent where ids has non-zero rel but count == 0
+    add_game_template("Base_InertList", kBaseInertListGuid, fake::make_template("Base_InertList", {
+        {&fake::t_current_transform, {}, nullptr},
+        {&fake::t_tag_list_comp, {}, [](std::vector<uint8_t>& b, size_t at) {
+            const int32_t stale_rel = 64;
+            const uint32_t zero_cnt = 0;
+            std::memcpy(b.data() + at, &stale_rel, 4);
+            std::memcpy(b.data() + at + 4, &zero_cnt, 4);
+        }},
+    }));
+}
+
+void test_copy_components() {
+    // Mutate Donor_Door.Destructible.maxHealth in live memory via store to prove store_originals isolates donor copy
+    const GEntry* donor = greg(KILN_GD_TEMPLATES).lookup("Donor_Door");
+    check(donor != nullptr, "setup: Donor_Door exists");
+    {
+        std::vector<std::string> errs;
+        apply_value(11, 1, KILN_GD_TEMPLATES, *donor, "Destructible.maxHealth", 999, "mod tweak", &errs);
+        after_changes();
+        uint32_t live_hp = 0;
+        check(errs.empty() && read_field(*donor, "Destructible.maxHealth", &live_hp) && live_hp == 999,
+              "setup: live Donor_Door.Destructible.maxHealth tweaked to 999");
+    }
+
+    // 1. Copy Destructible + LogicGraphNodeComponent by donor name, override Destructible.maxHealth in fields
+    const char* g1 = "20000000-0000-4000-8000-000000000001";
+    KilnResult rc = KILN_ERR_INVALID_ARGUMENT;
+    const auto r1 = define_tmpl({
+        {"guid", g1}, {"name", "Clone_Copied_Door"}, {"base", "Base_Bare"},
+        {"copyComponents", {{"Destructible", "Donor_Door"}, {"LogicGraphNodeComponent", "Donor_Door"}}},
+        {"fields", {{"Destructible.maxHealth", 500}}},
+    }, &rc);
+    check(rc == KILN_OK && r1.value("ok", false), "copyComponents by donor name registers clone");
+    const GEntry* e1 = greg(KILN_GD_TEMPLATES).lookup("Clone_Copied_Door");
+    check(e1 != nullptr, "Clone_Copied_Door is in template registry");
+    if (e1) {
+        check(check_clone_room_zero(*e1), "Clone_Copied_Door preserves kCloneRoom zero tail and near_alloc_add");
+        check(components_sorted(*e1), "Clone_Copied_Door component list is sorted by brief name");
+        uint32_t hp = 0, s0 = 0, s1 = 0, s2 = 0, tid = 0;
+        uint8_t dref[16]{}, ltype[16]{}, want_bare[16]{}, want_door_logic[16]{};
+        kc::guid_parse(kBaseBareGuid, want_bare);
+        kc::guid_parse(kDoorLogicTypeGuid, want_door_logic);
+        check(read_field(*e1, "Destructible.maxHealth", &hp) && hp == 500,
+              "fields override Destructible.maxHealth (500) applied AFTER copyComponents");
+        check(read_str_field(*e1, "Destructible.tag") == "wood_wall",
+              "copyComponents deep-copied Destructible.tag BlobString");
+        check(read_field(*e1, "Destructible.stages[0]", &s0) && s0 == 10 &&
+              read_field(*e1, "Destructible.stages[1]", &s1) && s1 == 20 &&
+              read_field(*e1, "Destructible.stages[2]", &s2) && s2 == 30,
+              "copyComponents deep-copied Destructible.stages BlobArray [10,20,30]");
+        check(read_field(*e1, "Destructible.debrisRef", &dref) && std::memcmp(dref, want_bare, 16) == 0,
+              "copyComponents copied Destructible.debrisRef GUID");
+        check(read_field(*e1, "LogicGraphNodeComponent.type", &ltype) && std::memcmp(ltype, want_door_logic, 16) == 0 &&
+              read_field(*e1, "LogicGraphNodeComponent.typeId.id", &tid) && tid == 0x176ac5deu,
+              "copyComponents copied LogicGraphNodeComponent type + typeId");
+    }
+
+    // 2. Verify store_originals isolation (without field override, clone gets donor's original 250, not live tweaked 999)
+    const char* g2 = "20000000-0000-4000-8000-000000000002";
+    const auto r2 = define_tmpl({
+        {"guid", g2}, {"name", "Clone_Copied_ByGuid"}, {"base", "Base_Bare"},
+        {"copyComponents", {{"Destructible", kDonorDoorGuid}}},
+    }, &rc);
+    check(rc == KILN_OK && r2.value("ok", false), "copyComponents by donor GUID registers clone");
+    if (const GEntry* e2 = greg(KILN_GD_TEMPLATES).lookup("Clone_Copied_ByGuid")) {
+        uint32_t hp = 0;
+        check(read_field(*e2, "Destructible.maxHealth", &hp) && hp == 250,
+              "copyComponents reads donor's original bytes (250), not another mod's live tweak (999)");
+    }
+
+    // 3. Copy by 0x id
+    char hex_donor[16];
+    std::snprintf(hex_donor, sizeof hex_donor, "0x%08x", donor->id);
+    const auto r3 = define_tmpl({
+        {"guid", "20000000-0000-4000-8000-000000000003"}, {"name", "Clone_Copied_ByHex"}, {"base", "Base_Bare"},
+        {"copyComponents", {{"Destructible", std::string(hex_donor)}}},
+    }, &rc);
+    check(rc == KILN_OK && r3.value("ok", false), "copyComponents by donor 0x id registers clone");
+
+    // 4. Copy by item:<name>: waits while items registry is empty, registers once populated
+    const char* g4 = "20000000-0000-4000-8000-000000000004";
+    const auto r4_wait = define_tmpl({
+        {"guid", g4}, {"name", "Clone_Copied_ByItem"}, {"base", "Base_Bare"},
+        {"copyComponents", {{"Destructible", "item:Item_DonorDoor"}}},
+    }, &rc);
+    check(rc == KILN_OK && r4_wait.value("state", "") == "waiting",
+          "copyComponents with item:<name> enters waiting state before items registry loads");
+    // Populate items registry with Item_DonorDoor placing Donor_Door
+    static uint8_t item_mem[32]{};
+    kc::guid_parse(kDonorDoorGuid, item_mem);
+    kc::Registry& items = kc::reg(KILN_CONTENT_ITEMS);
+    kc::Field pf{};
+    pf.path = "equipment.placedEntity", pf.offset = 0, pf.bytes = 16, pf.vt = KILN_CV_GUID;
+    items.schema.fields.push_back(pf);
+    kc::Entry ie{};
+    ie.id = 42, ie.name = "Item_DonorDoor", ie.addr = reinterpret_cast<uintptr_t>(item_mem);
+    items.entries.push_back(ie);
+    clones_tick(3);  // step % 25 == 3 retries waiting clones
+    const GEntry* e4 = greg(KILN_GD_TEMPLATES).lookup("Clone_Copied_ByItem");
+    check(e4 != nullptr, "copyComponents with item:<name> registers on clones_tick once item exists");
+    if (e4) {
+        check(read_str_field(*e4, "Destructible.tag") == "wood_wall", "item:<name> donor component deep-copied");
+    }
+
+    // 5. Replacing an existing component + copyComponents runs BEFORE growArrays and fields
+    const auto r5 = define_tmpl({
+        {"guid", "20000000-0000-4000-8000-000000000005"}, {"name", "Clone_Replace_And_Grow"}, {"base", "Base_WithDestr"},
+        {"copyComponents", {{"Destructible", "Donor_Door"}}},
+        {"growArrays", {{"Destructible.stages", 5}}},
+        {"fields", {{"Destructible.stages[4]", 99}}},
+    }, &rc);
+    check(rc == KILN_OK && r5.value("ok", false), "copyComponents replaces existing Destructible and feeds growArrays + fields");
+    if (const GEntry* e5 = greg(KILN_GD_TEMPLATES).lookup("Clone_Replace_And_Grow")) {
+        uint32_t s2 = 0, s3 = 0, s4 = 0;
+        check(read_str_field(*e5, "Destructible.tag") == "wood_wall", "existing Destructible replaced by donor's");
+        check(read_field(*e5, "Destructible.stages[2]", &s2) && s2 == 30 &&
+              read_field(*e5, "Destructible.stages[3]", &s3) && s3 == 30 &&
+              read_field(*e5, "Destructible.stages[4]", &s4) && s4 == 99,
+              "growArrays extended copied stages (3 -> 5, last element 30 copied to [3]) and fields set [4]=99");
+    }
+
+    // 6. Full pipeline order: removeComponents -> addComponents -> copyComponents -> growArrays -> fields
+    const auto r6 = define_tmpl({
+        {"guid", "20000000-0000-4000-8000-000000000006"}, {"name", "Clone_Full_Order"}, {"base", "Base_WithDestr"},
+        {"removeComponents", {"Destructible"}},
+        {"addComponents", {"TagListComponent"}},
+        {"copyComponents", {{"LogicGraphNodeComponent", "Donor_Door"}}},
+        {"growArrays", {{"TagListComponent.ids", 2}}},
+        {"fields", {{"TagListComponent.ids[0]", 7}, {"TagListComponent.ids[1]", 8}}},
+    }, &rc);
+    check(rc == KILN_OK && r6.value("ok", false), "remove -> add -> copy -> growArrays -> fields order works together");
+    if (const GEntry* e6 = greg(KILN_GD_TEMPLATES).lookup("Clone_Full_Order")) {
+        uint32_t id0 = 0, id1 = 0, hp = 0, tid = 0;
+        check(!read_field(*e6, "Destructible.maxHealth", &hp), "removed Destructible is gone");
+        check(read_field(*e6, "TagListComponent.ids[0]", &id0) && id0 == 7 &&
+              read_field(*e6, "TagListComponent.ids[1]", &id1) && id1 == 8, "added TagListComponent grown and populated");
+        check(read_field(*e6, "LogicGraphNodeComponent.typeId.id", &tid) && tid == 0x176ac5deu, "copied LogicGraphNodeComponent present");
+    }
+
+    // 7. Refusals
+    const auto bad_donor = define_tmpl({
+        {"guid", "20000000-0000-4000-8000-000000000010"}, {"name", "Bad_Donor"}, {"base", "Base_Bare"},
+        {"copyComponents", {{"Destructible", "No_Such_Template"}}},
+    }, &rc);
+    check(rc != KILN_OK && bad_donor.value("error", "").find("No_Such_Template") != std::string::npos,
+          "copyComponents refuses unknown donor template");
+
+    const auto bad_missing = define_tmpl({
+        {"guid", "20000000-0000-4000-8000-000000000011"}, {"name", "Bad_MissingComp"}, {"base", "Base_Bare"},
+        {"copyComponents", {{"Destructible", "Base_Bare"}}},
+    }, &rc);
+    check(rc != KILN_OK && bad_missing.value("error", "").find("has no Destructible") != std::string::npos,
+          "copyComponents refuses when donor lacks component");
+
+    const auto bad_ct = define_tmpl({
+        {"guid", "20000000-0000-4000-8000-000000000012"}, {"name", "Bad_CurrentTransform"}, {"base", "Base_Bare"},
+        {"copyComponents", {{"CurrentTransform", "Donor_Door"}}},
+    }, &rc);
+    check(rc != KILN_OK && bad_ct.value("error", "").find("CurrentTransform") != std::string::npos,
+          "copyComponents refuses CurrentTransform");
+
+    const auto bad_actor = define_tmpl({
+        {"guid", "20000000-0000-4000-8000-000000000013"}, {"name", "Bad_ActorEssential"}, {"base", "Base_Actor"},
+        {"copyComponents", {{"Actor", "Base_Actor"}}},
+    }, &rc);
+    check(rc != KILN_OK && bad_actor.value("error", "").find("actor") != std::string::npos,
+          "copyComponents refuses actor essential component on an actor clone");
+
+    const char* self_guid = "20000000-0000-4000-8000-000000000014";
+    const auto bad_self = define_tmpl({
+        {"guid", self_guid}, {"name", "Bad_SelfCopy"}, {"base", "Base_WithDestr"},
+        {"copyComponents", {{"Destructible", self_guid}}},
+    }, &rc);
+    check(rc != KILN_OK, "copyComponents refuses copying from clone's own GUID");
+
+    const auto bad_shape = define_tmpl({
+        {"guid", "20000000-0000-4000-8000-000000000015"}, {"name", "Bad_Shape"}, {"base", "Base_Bare"},
+        {"copyComponents", {"Destructible"}},
+    }, &rc);
+    check(rc != KILN_OK && bad_shape.value("error", "").find("copyComponents") != std::string::npos,
+          "copyComponents refuses non-object JSON");
+
+    // Non-template section warns (ignored)
+    {
+        std::string rep;
+        const KilnResult prc = clones_define(10, KILN_GD_PERKS,
+            kc::gjson({{"guid", "20000000-0000-4000-8000-000000000016"}, {"name", "Perk_IgnoredCC"}, {"base", "Base_Perk"},
+                       {"copyComponents", {{"Destructible", "Donor_Door"}}}}).dump(),
+            false, "content/test.json", &rep);
+        const auto pj = kc::gjson::parse(rep, nullptr, false);
+        bool warned = false;
+        if (pj.contains("warnings") && pj["warnings"].is_array())
+            for (const auto& w : pj["warnings"])
+                if (w.is_string() && w.get<std::string>().find("copyComponents is for templates") != std::string::npos) warned = true;
+        (void)prc;
+        check(warned, "copyComponents on non-template section emits warning note");
+    }
+
+    // 8. clones_export preserves copyComponents and growArrays verbatim
+    const auto exported = clones_export(KILN_GD_TEMPLATES);
+    bool found_export = false;
+    for (const auto& entry : exported) {
+        if (entry.value("name", "") == "Clone_Replace_And_Grow") {
+            found_export = entry.contains("copyComponents") && entry["copyComponents"].value("Destructible", "") == "Donor_Door" &&
+                           entry.contains("growArrays") && entry["growArrays"].value("Destructible.stages", 0) == 5;
+        }
+    }
+    check(found_export, "clones_export preserves copyComponents and growArrays for content sync");
+}
+
+void test_logic_entity_type_clone() {
+    KilnResult rc = KILN_ERR_INVALID_ARGUMENT;
+    const char* g = "30000000-0000-4000-8000-000000000001";
+    const auto r = define_tmpl({
+        {"guid", g}, {"name", "Clone_Logic_Added"}, {"base", "Base_Bare"},
+        {"addComponents", {"LogicGraphNodeComponent"}},
+        {"fields", {{"LogicGraphNodeComponent.type", kDoorLogicTypeGuid}}},
+    }, &rc);
+    check(rc == KILN_OK && r.value("ok", false) && (!r.contains("warnings") || r["warnings"].empty()),
+          "addComponents LogicGraphNodeComponent + fields.type succeeds with 0 warnings");
+    const GEntry* e = greg(KILN_GD_TEMPLATES).lookup("Clone_Logic_Added");
+    check(e != nullptr, "Clone_Logic_Added registered");
+    if (e) {
+        uint8_t got[16]{}, want[16]{};
+        kc::guid_parse(kDoorLogicTypeGuid, want);
+        uint32_t tid = 0;
+        check(read_field(*e, "LogicGraphNodeComponent.type", &got) && std::memcmp(got, want, 16) == 0,
+              "LogicGraphNodeComponent.type GUID written");
+        check(read_field(*e, "LogicGraphNodeComponent.typeId.id", &tid) && tid == 0x176ac5deu,
+              "LogicGraphNodeComponent.typeId.id auto-synced to FNV-1a(type GUID) == 0x176ac5de");
+
+        // Content sync export: type exported, followed typeId.id NOT redundantly exported
+        kc::gjson doc = kc::gjson::object();
+        kc::gd_export(doc, KILN_CONTENT_EXPORT_GAMEDATA);
+        bool exported_type = false, exported_tid = false;
+        if (doc.contains("templates") && doc["templates"].contains(g)) {
+            const auto& entry_doc = doc["templates"][g];
+            exported_type = entry_doc.contains("LogicGraphNodeComponent.type");
+            exported_tid = entry_doc.contains("LogicGraphNodeComponent.typeId.id") || entry_doc.contains("LogicGraphNodeComponent.typeId");
+        }
+        check(exported_type && !exported_tid,
+              "gd_export exports LogicGraphNodeComponent.type and skips followed typeId (follow=true)");
+
+        // Setting "none" clears BOTH type and typeId.id
+        std::vector<std::string> errs;
+        apply_value(11, 2, KILN_GD_TEMPLATES, *e, "LogicGraphNodeComponent.type", "none", "clear test", &errs);
+        after_changes();
+        const uint8_t zero16[16]{};
+        check(errs.empty() && read_field(*e, "LogicGraphNodeComponent.type", &got) && std::memcmp(got, zero16, 16) == 0 &&
+              read_field(*e, "LogicGraphNodeComponent.typeId.id", &tid) && tid == 0,
+              "setting LogicGraphNodeComponent.type to \"none\" clears both type and typeId.id");
+
+        // Resetting owner 11's layer drops BOTH type and typeId.id back to clone definition's values
+        reset_path(11, KILN_GD_TEMPLATES, *e, "LogicGraphNodeComponent.type");
+        after_changes();
+        check(read_field(*e, "LogicGraphNodeComponent.type", &got) && std::memcmp(got, want, 16) == 0 &&
+              read_field(*e, "LogicGraphNodeComponent.typeId.id", &tid) && tid == 0x176ac5deu,
+              "reset_path on LogicGraphNodeComponent.type drops both type and followed typeId.id");
+
+        // Unknown GUID is refused and leaves type & typeId untouched
+        errs.clear();
+        apply_value(11, 3, KILN_GD_TEMPLATES, *e, "LogicGraphNodeComponent.type", kUnknownLogicGuid, "bad logic", &errs);
+        after_changes();
+        check(!errs.empty() && errs[0].find("LogicSystemResource.entityTypes") != std::string::npos &&
+              read_field(*e, "LogicGraphNodeComponent.typeId.id", &tid) && tid == 0x176ac5deu,
+              "unknown LogicEntityTypeDefinition GUID refused with LogicSystemResource.entityTypes message");
+    }
+}
+
+void test_empty_grow_arrays() {
+    KilnResult rc = KILN_ERR_INVALID_ARGUMENT;
+
+    // 1. Author a complete ColliderResourceComponent from scratch on an addComponents clone
+    const auto r1 = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000001"}, {"name", "Clone_Authored_Collider"}, {"base", "Base_Bare"},
+        {"addComponents", {"ColliderResourceComponent"}},
+        {"growArrays", {
+            {"ColliderResourceComponent.colliders", 1},
+            {"ColliderResourceComponent.colliders[0].dataArray", {{"count", 2}, {"type", "BoxColliderData"}}},
+            {"ColliderResourceComponent.colliders[0].joltObjects", 1},
+            {"ColliderResourceComponent.colliders[0].joltObjects[0].shapeIndexList", 2},
+        }},
+        {"fields", {
+            {"ColliderResourceComponent.colliders[0].flags", 3},
+            {"ColliderResourceComponent.colliders[0].dataArray[0].offset.y", 0.5},
+            {"ColliderResourceComponent.colliders[0].dataArray[0].orientation.w", 1.0},
+            {"ColliderResourceComponent.colliders[0].dataArray[0].shape.halfSize.x", 1.25},
+            {"ColliderResourceComponent.colliders[0].dataArray[0].shape.halfSize.y", 0.5},
+            {"ColliderResourceComponent.colliders[0].dataArray[0].shape.halfSize.z", 0.25},
+            {"ColliderResourceComponent.colliders[0].dataArray[1].offset.y", 1.5},
+            {"ColliderResourceComponent.colliders[0].dataArray[1].orientation.w", 1.0},
+            {"ColliderResourceComponent.colliders[0].dataArray[1].shape.halfSize.x", 0.75},
+            {"ColliderResourceComponent.colliders[0].joltObjects[0].hash", 305419896},
+            {"ColliderResourceComponent.colliders[0].joltObjects[0].shapeIndexList[0]", 0},
+            {"ColliderResourceComponent.colliders[0].joltObjects[0].shapeIndexList[1]", 1},
+        }},
+    }, &rc);
+    check(rc == KILN_OK && r1.value("ok", false) && (!r1.contains("warnings") || r1["warnings"].empty()),
+          "empty ColliderResourceComponent authored from scratch via ordered growArrays + fields with 0 warnings");
+    if (const GEntry* e = greg(KILN_GD_TEMPLATES).lookup("Clone_Authored_Collider")) {
+        check(check_clone_room_zero(*e), "Clone_Authored_Collider preserves kCloneRoom zero tail");
+        uint32_t flags = 0, hash = 0;
+        float y0 = 0, w0 = 0, hx0 = 0, y1 = 0, hx1 = 0;
+        uint8_t idx0 = 99, idx1 = 99;
+        check(read_field(*e, "ColliderResourceComponent.colliders[0].flags", &flags) && flags == 3, "colliders[0].flags == 3");
+        check(read_field(*e, "ColliderResourceComponent.colliders[0].dataArray[0].offset.y", &y0) && std::fabs(y0 - 0.5f) < 1e-5f &&
+              read_field(*e, "ColliderResourceComponent.colliders[0].dataArray[0].orientation.w", &w0) && std::fabs(w0 - 1.0f) < 1e-5f &&
+              read_field(*e, "ColliderResourceComponent.colliders[0].dataArray[0].shape.halfSize.x", &hx0) && std::fabs(hx0 - 1.25f) < 1e-5f,
+              "BoxColliderData[0] fields read back accurately");
+        check(read_field(*e, "ColliderResourceComponent.colliders[0].dataArray[1].offset.y", &y1) && std::fabs(y1 - 1.5f) < 1e-5f &&
+              read_field(*e, "ColliderResourceComponent.colliders[0].dataArray[1].shape.halfSize.x", &hx1) && std::fabs(hx1 - 0.75f) < 1e-5f,
+              "BoxColliderData[1] independent payload fields read back accurately");
+        check(read_field(*e, "ColliderResourceComponent.colliders[0].joltObjects[0].hash", &hash) && hash == 305419896u &&
+              read_field(*e, "ColliderResourceComponent.colliders[0].joltObjects[0].shapeIndexList[0]", &idx0) && idx0 == 0 &&
+              read_field(*e, "ColliderResourceComponent.colliders[0].joltObjects[0].shapeIndexList[1]", &idx1) && idx1 == 1,
+              "joltObjects[0].hash and shapeIndexList[0..1] read back accurately");
+    }
+
+    // 2. Qualified variant type name ("keen::ecs::BoxColliderData") works
+    const auto r2 = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000002"}, {"name", "Clone_Qualified_Variant"}, {"base", "Base_Bare"},
+        {"addComponents", {"ColliderResourceComponent"}},
+        {"growArrays", {
+            {"ColliderResourceComponent.colliders", 1},
+            {"ColliderResourceComponent.colliders[0].dataArray", {{"count", 1}, {"type", "keen::ecs::BoxColliderData"}}},
+        }},
+    }, &rc);
+    check(rc == KILN_OK && r2.value("ok", false), "qualified variant type name keen::ecs::BoxColliderData accepted");
+
+    // 3. Existing non-empty integer growArrays still copies the last element (including variant payload)
+    const auto r3 = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000003"}, {"name", "Clone_NonEmpty_CopyLast"}, {"base", "Base_WithBox"},
+        {"growArrays", {{"ColliderResourceComponent.colliders[0].dataArray", 3}}},
+        {"fields", {{"ColliderResourceComponent.colliders[0].dataArray[2].shape.halfSize.x", 9.0}}},
+    }, &rc);
+    check(rc == KILN_OK && r3.value("ok", false), "non-empty variant list integer growArrays succeeds");
+    if (const GEntry* e3 = greg(KILN_GD_TEMPLATES).lookup("Clone_NonEmpty_CopyLast")) {
+        float hx0 = 0, hx1 = 0, hx2 = 0;
+        check(read_field(*e3, "ColliderResourceComponent.colliders[0].dataArray[0].shape.halfSize.x", &hx0) && std::fabs(hx0 - 2.5f) < 1e-5f &&
+              read_field(*e3, "ColliderResourceComponent.colliders[0].dataArray[1].shape.halfSize.x", &hx1) && std::fabs(hx1 - 2.5f) < 1e-5f &&
+              read_field(*e3, "ColliderResourceComponent.colliders[0].dataArray[2].shape.halfSize.x", &hx2) && std::fabs(hx2 - 9.0f) < 1e-5f,
+              "non-empty integer growArrays copies last element (2.5 -> [1]) with independent payload ([2] = 9.0)");
+    }
+
+    // 4. Non-empty variant list grown with {"count": 2, "type": "SphereColliderData"} preserves [0] and appends zeroed Sphere
+    const auto r4 = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000004"}, {"name", "Clone_Mixed_Variants"}, {"base", "Base_WithBox"},
+        {"growArrays", {{"ColliderResourceComponent.colliders[0].dataArray", {{"count", 2}, {"type", "SphereColliderData"}}}}},
+        {"fields", {{"ColliderResourceComponent.colliders[0].dataArray[1].radius", 1.75}}},
+    }, &rc);
+    check(rc == KILN_OK && r4.value("ok", false), "non-empty variant list with explicit type appends zeroed derived type");
+    if (const GEntry* e4 = greg(KILN_GD_TEMPLATES).lookup("Clone_Mixed_Variants")) {
+        float hx0 = 0, rad1 = 0;
+        check(read_field(*e4, "ColliderResourceComponent.colliders[0].dataArray[0].shape.halfSize.x", &hx0) && std::fabs(hx0 - 2.5f) < 1e-5f &&
+              read_field(*e4, "ColliderResourceComponent.colliders[0].dataArray[1].radius", &rad1) && std::fabs(rad1 - 1.75f) < 1e-5f,
+              "mixed variant list preserves Box[0] (2.5) and appends Sphere[1] (1.75)");
+    }
+
+    // 5. Empty list with non-zero rel and count==0 is seeded cleanly
+    const auto r5 = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000005"}, {"name", "Clone_InertList"}, {"base", "Base_InertList"},
+        {"growArrays", {{"TagListComponent.ids", 2}}},
+        {"fields", {{"TagListComponent.ids[0]", 11}, {"TagListComponent.ids[1]", 22}}},
+    }, &rc);
+    check(rc == KILN_OK && r5.value("ok", false), "empty list with stale non-zero rel and count==0 is seeded cleanly");
+    if (const GEntry* e5 = greg(KILN_GD_TEMPLATES).lookup("Clone_InertList")) {
+        uint32_t a = 0, b = 0;
+        check(read_field(*e5, "TagListComponent.ids[0]", &a) && a == 11 &&
+              read_field(*e5, "TagListComponent.ids[1]", &b) && b == 22, "seeded inert list holds [11, 22]");
+    }
+
+    // 6. Refusals
+    const auto bad_empty_var = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000010"}, {"name", "Bad_EmptyVar_Int"}, {"base", "Base_Bare"},
+        {"addComponents", {"ColliderResourceComponent"}},
+        {"growArrays", {
+            {"ColliderResourceComponent.colliders", 1},
+            {"ColliderResourceComponent.colliders[0].dataArray", 1},
+        }},
+    }, &rc);
+    check(rc != KILN_OK && bad_empty_var.value("error", "").find("type") != std::string::npos,
+          "empty variant list with plain integer refused, asking for {\"count\", \"type\"}");
+
+    const auto bad_unknown_type = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000011"}, {"name", "Bad_UnknownType"}, {"base", "Base_Bare"},
+        {"addComponents", {"ColliderResourceComponent"}},
+        {"growArrays", {
+            {"ColliderResourceComponent.colliders", 1},
+            {"ColliderResourceComponent.colliders[0].dataArray", {{"count", 1}, {"type", "NoSuchShape"}}},
+        }},
+    }, &rc);
+    check(rc != KILN_OK && bad_unknown_type.value("error", "").find("NoSuchShape") != std::string::npos,
+          "unknown variant type refused");
+
+    const auto bad_unrelated = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000012"}, {"name", "Bad_UnrelatedType"}, {"base", "Base_Bare"},
+        {"addComponents", {"ColliderResourceComponent"}},
+        {"growArrays", {
+            {"ColliderResourceComponent.colliders", 1},
+            {"ColliderResourceComponent.colliders[0].dataArray", {{"count", 1}, {"type", "UnrelatedStruct"}}},
+        }},
+    }, &rc);
+    check(rc != KILN_OK && bad_unrelated.value("error", "").find("does not derive") != std::string::npos,
+          "unrelated struct not deriving from ColliderData refused");
+
+    const auto bad_type_on_struct = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000013"}, {"name", "Bad_TypeOnStruct"}, {"base", "Base_Bare"},
+        {"addComponents", {"ColliderResourceComponent"}},
+        {"growArrays", {
+            {"ColliderResourceComponent.colliders", {{"count", 1}, {"type", "ColliderResourceData"}}},
+        }},
+    }, &rc);
+    check(rc != KILN_OK && bad_type_on_struct.value("error", "").find("variant") != std::string::npos,
+          "\"type\" on non-variant list refused");
+
+    const auto bad_unsafe = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000014"}, {"name", "Bad_UnsafeZeroInit"}, {"base", "Base_InertList"},
+        {"growArrays", {{"TagListComponent.unsafeItems", 1}}},
+    }, &rc);
+    check(rc != KILN_OK && bad_unsafe.value("error", "").find("zero-initialize") != std::string::npos,
+          "empty list of non-zero-init-safe struct refused");
+
+    const auto bad_count = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000015"}, {"name", "Bad_Count"}, {"base", "Base_InertList"},
+        {"growArrays", {{"TagListComponent.ids", 65}}},
+    }, &rc);
+    check(rc != KILN_OK, "count > 64 refused");
+
+    const auto bad_extra_key = define_tmpl({
+        {"guid", "40000000-0000-4000-8000-000000000016"}, {"name", "Bad_ExtraKey"}, {"base", "Base_InertList"},
+        {"growArrays", {{"TagListComponent.ids", {{"count", 1}, {"extra", 2}}}}},
+    }, &rc);
+    check(rc != KILN_OK && bad_extra_key.value("error", "").find("extra") != std::string::npos,
+          "unknown key in growArrays object refused");
+}
+
+}  // namespace
+
+int main() {
+    setup_world();
+    test_copy_components();
+    test_logic_entity_type_clone();
+    test_empty_grow_arrays();
+    std::printf("clone-components-test: %d checks passed, %d failed\n", checks - failed, failed);
+    return failed ? 1 : 0;
+}

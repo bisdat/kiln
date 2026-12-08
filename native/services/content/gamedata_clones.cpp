@@ -830,11 +830,90 @@ bool add_components(const Def& d, const TType* type, std::vector<uint8_t>* bytes
     return true;
 }
 
-// "growArrays": {"ColliderResourceComponent.colliders[0].dataArray": 3}: lists of the base's data that a clone needs longer, as a prop with three boxes needs a collider's list of
-// shapes three long. The list moves behind the clone's data with its elements, and each new element is a copy of the list's last: the clone's "fields" then set the values of every
-// element, by index. A copy of a plain struct shares what the original points to (strings, lists: read-only data); a copy of a variant gets an object of its own (its shape's values
-// are what the fields set). Every offset in the data is self-relative, so each moved or copied record has its offsets turned by how far it moved. A list that is long enough stays.
-// The path is the one the clone's fields use (a component's name first, then fields and [i]); it has to name one list the base has, with at least one element.
+// "copyComponents": {"Destructible": "Prop_Door_Large_Iron_02"}: deep-copies whole components (with all lists,
+// strings, optionals, variants and refs) from donor templates into the clone, after addComponents and before
+// growArrays and fields. Reuses gamedata_bootstruct.cpp's boot_copy_components; trims and restores kCloneRoom around
+// it so the near-allocation spare room stays last. Donor selectors match "base": name, GUID, 0x id, or "item:<name>".
+bool copy_components(const Def& d, const TType* type, std::vector<uint8_t>* bytes, bool* wait, std::string* err) {
+    *wait = false;
+    if (!d.body.contains("copyComponents")) return true;
+    const gjson& cc = d.body["copyComponents"];
+    if (!cc.is_object()) {
+        *err = "\"copyComponents\" must be {\"<ComponentType>\": \"<template>\"}";
+        return false;
+    }
+    if (cc.empty()) return true;
+    if (bytes->size() < kCloneRoom) {
+        *err = "the clone's bytes are not readable";
+        return false;
+    }
+    struct Spec {
+        std::string brief, from;
+        std::vector<uint8_t> buf;
+    };
+    const GRegistry& T = greg(KILN_GD_TEMPLATES);
+    std::vector<Spec> specs;
+    specs.reserve(cc.size());
+    for (auto it = cc.begin(); it != cc.end(); ++it) {
+        const std::string brief = it.key();
+        if (brief.empty() || !it.value().is_string() || it.value().get<std::string>().empty()) {
+            *err = "\"copyComponents\": each entry must be \"<ComponentType>\": \"<template>\"";
+            return false;
+        }
+        const std::string from = it.value().get<std::string>();
+        const bool by_item = from.rfind("item:", 0) == 0;
+        bool item_ready = false;
+        std::string donor_err = "unknown template " + from;
+        const GEntry* donor = by_item ? template_of_item(from.substr(5), &item_ready, &donor_err) : T.lookup(from);
+        if (!donor) {
+            if (by_item && !item_ready && reg(KILN_CONTENT_ITEMS).entries.empty()) *wait = true;
+            *err = "\"copyComponents\": " + brief + ": " + donor_err;
+            return false;
+        }
+        if (std::memcmp(donor->guid, d.guid, 16) == 0) {
+            *err = "\"copyComponents\": " + brief + ": cannot copy a component from the clone itself";
+            return false;
+        }
+        uint64_t size = 0;
+        const uintptr_t src = res_data(donor->guid, type->hash, &size);
+        if (!src || size < type->size || size > (64u << 20)) {
+            *err = "\"copyComponents\": " + brief + ": the template " + from + " is not readable";
+            return false;
+        }
+        std::vector<uint8_t> buf(static_cast<size_t>(size));
+        if (!rd(src, buf.data(), buf.size())) {
+            *err = "\"copyComponents\": " + brief + ": the template " + from + " is not readable";
+            return false;
+        }
+        store_originals(src, buf.size(), buf.data());  // what other mods changed on the donor does not leak into the clone
+        specs.push_back({brief, from, std::move(buf)});
+    }
+    std::vector<CopySource> copies;
+    copies.reserve(specs.size());
+    for (const Spec& s : specs) {
+        CopySource c;
+        c.brief = s.brief, c.from = s.from, c.data = s.buf.data(), c.len = s.buf.size();
+        copies.push_back(std::move(c));
+    }
+    const size_t head = bytes->size() - kCloneRoom;
+    bytes->resize(head);
+    size_t copied = 0;
+    const bool ok = boot_copy_components(type, copies, bytes, &copied, err, (64u << 20) - kCloneRoom);
+    if (ok && bytes->size() + kCloneRoom > (64u << 20)) {
+        bytes->resize(head + kCloneRoom, 0);
+        *err = "\"copyComponents\": the clone would exceed its size cap";
+        return false;
+    }
+    bytes->resize(bytes->size() + kCloneRoom, 0);
+    return ok;
+}
+
+// "growArrays": {"ColliderResourceComponent.colliders[0].dataArray": 3} or {"...": {"count": 2, "type": "BoxColliderData"}}:
+// lists of the clone's data that need to be longer, or seeded when empty (e.g. a collider added with addComponents).
+// For a non-empty list with an integer count, each new element is a copy of the last (variants get independent payload
+// copies) and every moved/copied self-relative offset is shifted. For an empty non-variant list, elements are zero-
+// initialized (checked safe via reflection). For a BlobVariant list with {"count": N, "type": "<TypeName>"}, new
+// elements are zero-initialized instances of that derived struct type, preserving any existing elements.
 void shift_blobs(const TType* decl, uint8_t* at, int64_t delta, int depth = 0) {
     const TType* t = decl ? decl->resolved() : nullptr;
     if (!t || depth > 10) return;
@@ -859,7 +938,99 @@ void shift_blobs(const TType* decl, uint8_t* at, int64_t delta, int depth = 0) {
     }
 }
 
-bool grow_one(const std::string& path, uint32_t want, const TType* type, std::vector<uint8_t>* bytes, std::string* err) {
+bool zero_init_safe(const TType* decl, int depth = 0) {
+    const TType* t = decl ? decl->resolved() : nullptr;
+    if (!t || depth > 16) return false;
+    if ((t->kind >= K_BOOL && t->kind <= K_F64) || t->kind == K_ENUM ||
+        (t->kind >= K_BM8 && t->kind <= K_BM64) || t->kind == K_REF || t->kind == K_GUID ||
+        t->kind == K_BLOBARRAY || t->kind == K_BLOBSTRING || t->kind == K_BLOBOPT || t->kind == K_BLOBVAR)
+        return true;
+    if (t->kind == K_ARRAY) return zero_init_safe(t->inner(), depth + 1);
+    if (t->kind == K_STRUCT) {
+        for (const TField& f : t->fields)
+            if (!zero_init_safe(f.type(), depth + 1)) return false;
+        return true;
+    }
+    return false;
+}
+
+const TType* resolve_variant_type(const std::string& name, const TType* base, const std::string& label, std::string* err) {
+    const TType* vt = type_named(name);
+    if (!vt && name.find("::") == std::string::npos) {
+        if (base) {
+            const size_t sep = base->name.rfind("::");
+            if (sep != std::string::npos) vt = type_named(base->name.substr(0, sep + 2) + name);
+        }
+        if (!vt) vt = type_named("keen::" + name);
+    }
+    vt = vt ? vt->resolved() : nullptr;
+    if (!vt || vt->kind != K_STRUCT || !vt->size || vt->size > 4096 || !vt->hash) {
+        *err = label + ": unknown or unsupported variant element type \"" + name + "\"";
+        return nullptr;
+    }
+    if (base && base->kind == K_STRUCT) {
+        bool derives = false;
+        int depth = 0;
+        for (const TType* cur = vt; cur && depth < 32; cur = cur->inner(), ++depth) {
+            if (cur == base || (cur->hash && cur->hash == base->hash) || cur->name == base->name) {
+                derives = true;
+                break;
+            }
+        }
+        if (!derives) {
+            *err = label + ": \"" + vt->name + "\" does not derive from " + base->name;
+            return nullptr;
+        }
+    }
+    if (!zero_init_safe(vt)) {
+        *err = label + ": \"" + vt->name + "\" contains a non-blob member that Kiln cannot zero-initialize";
+        return nullptr;
+    }
+    return vt;
+}
+
+bool parse_grow_spec(const std::string& path, const gjson& v, uint32_t* want, std::string* vtype, std::string* err) {
+    vtype->clear();
+    if (v.is_number_integer()) {
+        const int64_t n = v.get<int64_t>();
+        if (n < 1 || n > 64) {
+            *err = "\"growArrays\": " + path + ": a count of 1 to 64";
+            return false;
+        }
+        *want = static_cast<uint32_t>(n);
+        return true;
+    }
+    if (v.is_object()) {
+        for (auto it = v.begin(); it != v.end(); ++it) {
+            if (it.key() != "count" && it.key() != "type") {
+                *err = "\"growArrays\": " + path + ": unknown key \"" + it.key() + "\" (expected \"count\" and optional \"type\")";
+                return false;
+            }
+        }
+        if (!v.contains("count") || !v["count"].is_number_integer()) {
+            *err = "\"growArrays\": " + path + ": \"count\" must be an integer from 1 to 64";
+            return false;
+        }
+        const int64_t n = v["count"].get<int64_t>();
+        if (n < 1 || n > 64) {
+            *err = "\"growArrays\": " + path + ": a count of 1 to 64";
+            return false;
+        }
+        if (v.contains("type")) {
+            if (!v["type"].is_string() || v["type"].get<std::string>().empty()) {
+                *err = "\"growArrays\": " + path + ": \"type\" must be a non-empty type name";
+                return false;
+            }
+            *vtype = v["type"].get<std::string>();
+        }
+        *want = static_cast<uint32_t>(n);
+        return true;
+    }
+    *err = "\"growArrays\": " + path + ": a count of 1 to 64, or {\"count\": 1..64, \"type\": \"<TypeName>\"}";
+    return false;
+}
+
+bool grow_one(const std::string& path, uint32_t want, const std::string& vtype_name, const TType* type, std::vector<uint8_t>* bytes, std::string* err) {
     const std::string label = "\"growArrays\": " + path;
     std::vector<Resolved> rs;
     std::string why;
@@ -873,6 +1044,16 @@ bool grow_one(const std::string& path, uint32_t want, const TType* type, std::ve
         *err = label + ": it is not a list of the base's data";
         return false;
     }
+    const TType* explicit_vt = nullptr;
+    if (!vtype_name.empty()) {
+        if (el->kind != K_BLOBVAR) {
+            *err = label + ": \"type\" is only for variant lists (this list holds " + el->brief + ")";
+            return false;
+        }
+        const TType* base = el->inner() ? el->inner()->resolved() : nullptr;
+        explicit_vt = resolve_variant_type(vtype_name, base, label, err);
+        if (!explicit_vt) return false;
+    }
     const size_t head = bytes->size() - kCloneRoom;
     const uintptr_t where = rs[0].node.addr - reinterpret_cast<uintptr_t>(bytes->data());
     if (rs[0].node.addr < reinterpret_cast<uintptr_t>(bytes->data()) || where + 8 > head) {
@@ -884,16 +1065,103 @@ bool grow_one(const std::string& path, uint32_t want, const TType* type, std::ve
     std::memcpy(&rel, bytes->data() + where, 4);
     std::memcpy(&count, bytes->data() + where + 4, 4);
     if (count >= want) return true;
-    const int64_t old_at = static_cast<int64_t>(where) + rel;
-    if (!count || !rel || old_at < 0 || static_cast<uint64_t>(old_at) + size_t{count} * el->size > head) {
-        *err = label + ": the base's list is " + (count ? "not readable" : "empty: there is no element to copy");
-        return false;
-    }
-    // the objects the new variants own, after the list
-    struct Own { size_t at, size; const TType* type; int64_t from; };
-    std::vector<Own> owned;
     const size_t list_at = (head + 15) & ~size_t(15);
     size_t next = list_at + size_t{want} * el->size;
+
+    // Empty list: seed zero-initialized elements (plain structs/scalars/blobs directly; variants with explicit_vt).
+    if (!count) {
+        if (el->kind == K_BLOBVAR) {
+            if (!explicit_vt) {
+                *err = label + ": the list is empty; for a variant list, give {\"count\": N, \"type\": \"<TypeName>\"}";
+                return false;
+            }
+            std::vector<size_t> payload_at;
+            payload_at.reserve(want);
+            for (uint32_t i = 0; i < want; ++i) {
+                next = (next + 15) & ~size_t(15);
+                payload_at.push_back(next);
+                next += explicit_vt->size;
+            }
+            if (next + kCloneRoom > (64u << 20)) {
+                *err = label + ": the clone would exceed its size cap";
+                return false;
+            }
+            std::vector<uint8_t> out(next + kCloneRoom, 0);
+            std::memcpy(out.data(), bytes->data(), head);
+            for (uint32_t i = 0; i < want; ++i) {
+                uint8_t* e = out.data() + list_at + size_t{i} * el->size;
+                const int32_t vrel = static_cast<int32_t>(static_cast<int64_t>(payload_at[i]) - static_cast<int64_t>(list_at + size_t{i} * el->size + 4));
+                std::memcpy(e, &explicit_vt->hash, 4);
+                std::memcpy(e + 4, &vrel, 4);
+                std::memcpy(e + 8, &explicit_vt->size, 4);
+            }
+            const int32_t new_rel = static_cast<int32_t>(static_cast<int64_t>(list_at) - static_cast<int64_t>(where));
+            std::memcpy(out.data() + where, &new_rel, 4);
+            std::memcpy(out.data() + where + 4, &want, 4);
+            *bytes = std::move(out);
+            return true;
+        }
+        if (!zero_init_safe(el)) {
+            *err = label + ": \"" + el->name + "\" contains a non-blob member that Kiln cannot zero-initialize";
+            return false;
+        }
+        if (next + kCloneRoom > (64u << 20)) {
+            *err = label + ": the clone would exceed its size cap";
+            return false;
+        }
+        std::vector<uint8_t> out(next + kCloneRoom, 0);
+        std::memcpy(out.data(), bytes->data(), head);
+        const int32_t new_rel = static_cast<int32_t>(static_cast<int64_t>(list_at) - static_cast<int64_t>(where));
+        std::memcpy(out.data() + where, &new_rel, 4);
+        std::memcpy(out.data() + where + 4, &want, 4);
+        *bytes = std::move(out);
+        return true;
+    }
+
+    const int64_t old_at = static_cast<int64_t>(where) + rel;
+    if (!rel || old_at < 0 || static_cast<uint64_t>(old_at) + size_t{count} * el->size > head) {
+        *err = label + ": the base's list is not readable";
+        return false;
+    }
+    // Non-empty variant list with an explicit type: preserve [0..count-1], append zeroed instances of explicit_vt.
+    if (el->kind == K_BLOBVAR && explicit_vt) {
+        std::vector<size_t> payload_at;
+        payload_at.reserve(want - count);
+        for (uint32_t i = count; i < want; ++i) {
+            next = (next + 15) & ~size_t(15);
+            payload_at.push_back(next);
+            next += explicit_vt->size;
+        }
+        if (next + kCloneRoom > (64u << 20)) {
+            *err = label + ": the clone would exceed its size cap";
+            return false;
+        }
+        std::vector<uint8_t> out(next + kCloneRoom, 0);
+        std::memcpy(out.data(), bytes->data(), head);
+        for (uint32_t i = 0; i < count; ++i) {
+            uint8_t* e = out.data() + list_at + size_t{i} * el->size;
+            const uint8_t* src = bytes->data() + old_at + size_t{i} * el->size;
+            std::memcpy(e, src, el->size);
+            const int64_t delta = static_cast<int64_t>(list_at + size_t{i} * el->size) - (old_at + int64_t{i} * int64_t(el->size));
+            shift_blobs(el, e, delta);
+        }
+        for (uint32_t i = count; i < want; ++i) {
+            uint8_t* e = out.data() + list_at + size_t{i} * el->size;
+            const int32_t vrel = static_cast<int32_t>(static_cast<int64_t>(payload_at[i - count]) - static_cast<int64_t>(list_at + size_t{i} * el->size + 4));
+            std::memcpy(e, &explicit_vt->hash, 4);
+            std::memcpy(e + 4, &vrel, 4);
+            std::memcpy(e + 8, &explicit_vt->size, 4);
+        }
+        const int32_t new_rel = static_cast<int32_t>(static_cast<int64_t>(list_at) - static_cast<int64_t>(where));
+        std::memcpy(out.data() + where, &new_rel, 4);
+        std::memcpy(out.data() + where + 4, &want, 4);
+        *bytes = std::move(out);
+        return true;
+    }
+
+    // the objects the new variants own, after the list (duplicating the last element)
+    struct Own { size_t at, size; const TType* type; int64_t from; };
+    std::vector<Own> owned;
     const uint8_t* last = bytes->data() + old_at + size_t{count - 1} * el->size;
     if (el->kind == K_BLOBVAR) {
         uint32_t hash = 0, size = 0;
@@ -912,6 +1180,10 @@ bool grow_one(const std::string& path, uint32_t want, const TType* type, std::ve
             owned.push_back({next, size, vt, from});
             next += size;
         }
+    }
+    if (next + kCloneRoom > (64u << 20)) {
+        *err = label + ": the clone would exceed its size cap";
+        return false;
     }
     std::vector<uint8_t> out(next + kCloneRoom, 0);
     std::memcpy(out.data(), bytes->data(), head);
@@ -941,15 +1213,14 @@ bool grow_arrays(const Def& d, const TType* type, std::vector<uint8_t>* bytes, s
     if (!d.body.contains("growArrays")) return true;
     const gjson& want = d.body["growArrays"];
     if (!want.is_object()) {
-        *err = "\"growArrays\" must be {\"<path>\": count}";
+        *err = "\"growArrays\" must be {\"<path>\": count | {\"count\": count, \"type\": \"<TypeName>\"}}";
         return false;
     }
     for (auto it = want.begin(); it != want.end(); ++it) {
-        if (!it.value().is_number_integer() || it.value().get<int64_t>() < 1 || it.value().get<int64_t>() > 64) {
-            *err = "\"growArrays\": " + it.key() + ": a count of 1 to 64";
-            return false;
-        }
-        if (!grow_one(it.key(), static_cast<uint32_t>(it.value().get<int64_t>()), type, bytes, err)) return false;
+        uint32_t n = 0;
+        std::string vtype;
+        if (!parse_grow_spec(it.key(), it.value(), &n, &vtype, err)) return false;
+        if (!grow_one(it.key(), n, vtype, type, bytes, err)) return false;
     }
     return true;
 }
@@ -1002,14 +1273,17 @@ void register_template(Def& d, uintptr_t world) {
         } else {
             std::vector<uint8_t> bytes;
             std::string err;
-            bool built = false;
+            bool built = false, copy_wait = false;
             {
                 PhaseTimer bt(PH_BUILD_BYTES);
-                built = build_bytes(d, *base, T.type, "name", &bytes, &err) && remove_components(d, T.type, &bytes, &err) && add_components(d, T.type, &bytes, &err) &&
+                built = build_bytes(d, *base, T.type, "name", &bytes, &err) &&
+                        remove_components(d, T.type, &bytes, &err) &&
+                        add_components(d, T.type, &bytes, &err) &&
+                        copy_components(d, T.type, &bytes, &copy_wait, &err) &&
                         grow_arrays(d, T.type, &bytes, &err);
             }
             if (!built) {
-                d.state = "error", d.problem = err;
+                d.state = copy_wait ? "waiting" : "error", d.problem = err;
                 return;
             }
             if (put_new(A, &key, bytes) != KILN_OK ||
@@ -2197,6 +2471,27 @@ bool parse_definition(KilnOwner owner, uint32_t section, const gjson& j, const s
     if (!d.texts.empty() && section == KILN_GD_SEQUENCES) {
         notes.push_back("texts are for perks, buffs and templates (ignored)");
         d.texts = gjson::object();
+    }
+    if (j.contains("copyComponents")) {
+        if (!j["copyComponents"].is_object()) return fail("\"copyComponents\" must be {\"<ComponentType>\": \"<template>\"}");
+        for (auto it = j["copyComponents"].begin(); it != j["copyComponents"].end(); ++it) {
+            if (it.key().empty() || !it.value().is_string() || it.value().get<std::string>().empty())
+                return fail("\"copyComponents\": each entry must be \"<ComponentType>\": \"<template>\"");
+        }
+        if (section != KILN_GD_TEMPLATES) notes.push_back("copyComponents is for templates (ignored)");
+    }
+    if (j.contains("growArrays")) {
+        if (section != KILN_GD_TEMPLATES) {
+            notes.push_back("growArrays is for templates (ignored)");
+        } else {
+            if (!j["growArrays"].is_object())
+                return fail("\"growArrays\" must be {\"<path>\": count | {\"count\": count, \"type\": \"<TypeName>\"}}");
+            for (auto it = j["growArrays"].begin(); it != j["growArrays"].end(); ++it) {
+                uint32_t n = 0;
+                std::string vt, gerr;
+                if (!parse_grow_spec(it.key(), it.value(), &n, &vt, &gerr)) return fail(gerr);
+            }
+        }
     }
     if (j.contains("placeholder")) {
         if (!j["placeholder"].is_object()) return fail("\"placeholder\" is Kiln's (missing content)");
