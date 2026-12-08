@@ -1010,6 +1010,24 @@ public static class GameDataItemExtensions
 public sealed record GameDataTexts(string? Name = null, string? Description = null);
 
 /// <summary>
+/// A length request for <see cref="GameDataClone.GrowArrays"/>: at least <see cref="Count"/> elements (1..64), and for
+/// a variant list (<c>BlobArray&lt;BlobVariant&lt;T&gt;&gt;</c>, required when the list is empty) the concrete element
+/// <see cref="Type"/> name (such as <c>"BoxColliderData"</c>). Implicitly convertible from <see cref="int"/>.
+/// </summary>
+/// <param name="Count">Minimum number of elements (1 to 64).</param>
+/// <param name="Type">Concrete variant element type name when seeding or appending to a variant list; null to duplicate the last element.</param>
+public readonly record struct GameDataArrayGrow(int Count, string? Type = null)
+{
+    /// <summary>Shorthand for <c>new GameDataArrayGrow(count)</c>.</summary>
+    public static implicit operator GameDataArrayGrow(int count) => new(count);
+
+    internal JsonNode ToJsonNode() =>
+        string.IsNullOrEmpty(Type)
+            ? JsonValue.Create(Count)
+            : new JsonObject { ["count"] = Count, ["type"] = Type };
+}
+
+/// <summary>
 /// A clone definition for <see cref="GameDataRegistry.Define(GameDataClone)"/>: the data-pack <c>"add"</c> entry as an
 /// object. <see cref="Fields"/> takes any pack value per path (numbers, names, <c>{"mul": 2}</c> as JSON nodes).
 /// </summary>
@@ -1031,6 +1049,19 @@ public sealed class GameDataClone
     /// <summary><see cref="Fields"/> by typed path: <c>Values = { { GameFields.Templates.LifeTime.LifeTime, TimeSpan.FromSeconds(5) } }</c>.</summary>
     public FieldValues Values { get; } = new();
 
+    /// <summary>Templates: components of the base the clone leaves out.</summary>
+    public List<string> RemoveComponents { get; init; } = new();
+
+    /// <summary>Templates: components of the game's types the clone gets zeroed when its base lacks them.</summary>
+    public List<string> AddComponents { get; init; } = new();
+
+    /// <summary>Templates: component type name to donor template (name, GUID, <c>0x</c> id, or <c>item:&lt;name&gt;</c>)
+    /// whose component is deep-copied whole after <see cref="AddComponents"/> and before <see cref="GrowArrays"/> and <see cref="Fields"/>.</summary>
+    public Dictionary<string, string> CopyComponents { get; init; } = new();
+
+    /// <summary>Templates: BlobArray paths to extend (or seed when empty) before <see cref="Fields"/>, in insertion order.</summary>
+    public Dictionary<string, GameDataArrayGrow> GrowArrays { get; init; } = new();
+
     /// <summary>Perks, buffs: the shown name / description in every language (<see cref="Texts"/> per language win).</summary>
     public string? DisplayName { get; init; }
     /// <summary>Perks, buffs: the shown description in every language.</summary>
@@ -1049,6 +1080,22 @@ public sealed class GameDataClone
             foreach (var (k, v) in Fields) f[k] = v?.DeepClone();
             foreach (var (k, v) in Values.Json) f[k] = v.DeepClone();
             o["fields"] = f;
+        }
+        if (RemoveComponents.Count > 0)
+            o["removeComponents"] = new JsonArray(RemoveComponents.Select(c => (JsonNode)JsonValue.Create(c)).ToArray());
+        if (AddComponents.Count > 0)
+            o["addComponents"] = new JsonArray(AddComponents.Select(c => (JsonNode)JsonValue.Create(c)).ToArray());
+        if (CopyComponents.Count > 0)
+        {
+            var cc = new JsonObject();
+            foreach (var (comp, from) in CopyComponents) cc[comp] = from;
+            o["copyComponents"] = cc;
+        }
+        if (GrowArrays.Count > 0)
+        {
+            var ga = new JsonObject();
+            foreach (var (path, spec) in GrowArrays) ga[path] = spec.ToJsonNode();
+            o["growArrays"] = ga;
         }
         if (!string.IsNullOrEmpty(DisplayName)) o["displayName"] = DisplayName;
         if (!string.IsNullOrEmpty(Description)) o["description"] = Description;
