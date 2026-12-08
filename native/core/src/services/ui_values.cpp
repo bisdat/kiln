@@ -478,6 +478,7 @@ void owner_retired(KilnOwner owner) {
     entity_nav_owner_retired(owner);      // kiln.ui.entityscreens v3: its navigation session ends without a call
     map_owner_retired(owner);             // kiln.map v2: its requests go without a call
     screenrows_owner_retired(owner);      // kiln.ui.screenrows: its rows and presses go
+    damagenumbers_owner_retired(owner);   // kiln.ui.damagenumbers: its handlers and hide clear
 }
 
 size_t active(std::string_view mod) {
