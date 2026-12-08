@@ -29,6 +29,7 @@ available is generated from a boot's `capabilities.json`: [../status.generated.m
 | [chat.md](chat.md) | kiln.chat: chat lines and commands |
 | [combat.md](combat.md) | kiln.combat: health, damage, healing, kills, god mode and combat events; action speed per weapon category (`kiln.combat.speed`) and damage calculation (`kiln.combat.damage`, since 0.2.0-dev.32.9) |
 | [content.md](content.md) | kiln.content: registries and data packs |
+| [damage-numbers.md](damage-numbers.md) | kiln.ui.damagenumbers / `Ui.DamageNumbers` (Kiln.Ui, client): change text and colour of floating damage numbers per hit, hide game damage numbers globally or per hit, and read live numbers (`ScreenPosition`, `AgeSeconds`, metadata) |
 | [creatures.md](creatures.md) | kiln.creatures: one creature's values, variants, AI events, commands and arsenal rules |
 | [engine.md](engine.md) | kiln.engine: which exact game build runs (`identity`, `gate_stats`) against per-build engine profiles (`sigdb/engine/`); the Kiln-internal kiln.internal.engine table (engine reads and the engine's own write gate) for Kiln's own services |
 | [gamedata.md](gamedata.md) | kiln.gamedata: spells, abilities, creatures and their attacks as data |

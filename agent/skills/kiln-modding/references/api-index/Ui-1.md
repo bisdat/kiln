@@ -113,6 +113,69 @@ enum: Right, Left, Bottom
 - `Station { get; init; } -> EntityId` `0.2.7` — On a factory screen, the station's entity: the entity the game's screen is about (play data +0x2c50).
 - `Workshop { get; init; } -> uint` — keen::WorkshopId of the menu (the station's kind, e.g. the Workbench 0x4da88f73; 0 = the player's own crafting).
 
+## DamageNumberEvent `upcoming` — One floating damage number (or health resource-change number) about to be laid out and drawn on this client (`DamageNumbers.Subscribe`).
+- `Amount { get; } -> uint` — Absolute displayed magnitude (`|HealthChange|`).
+- `AttackCategory { get; } -> byte` — The engine's `keen::impact::AttackCategoryMask`.
+- `Attacker { get; } -> EntityId` — Root attacker entity (`EntityId.None` if unknown or resource change).
+- `Color { get; set; } -> Color?` — Replacement RGBA colour (`null` keeps the game's own colour).
+- `DamageTypes { get; } -> ushort` — Bitmask of `DamageType` bits (`1 << (int)type`).
+- `DisplayName { get; } -> string` — The current text (or formatted `DamageNumberEvent.Amount` if empty); never null.
+- `Flags { get; } -> HitFlags` — Hit flags (`keen::ecs::HitEventFlags`).
+- `GameInstanceId { get; } -> ulong` — The game's monotonic hit-number identifier, or 0 when `DamageNumberEvent.IsResourceChange` is true.
+- `HasDamageType(DamageType type) -> bool` — Whether `type` is set in `DamageNumberEvent.DamageTypes`.
+- `HealthChange { get; } -> int` — Signed health delta from the game's hit event (negative for damage, positive for healing).
+- `Hide { get; set; } -> bool` — Set to `true` to suppress drawing the game's damage number (and Crit!/Weakspot tags) for this hit.
+- `Id { get; } -> ulong` — Stable per-number identifier across frames of this number's lifetime (never 0).
+- `ImpactId { get; } -> uint` — The engine's `keen::impact::ImpactId` (0 when unknown or resource change).
+- `IsBackstab { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Backstab`.
+- `IsBlocked { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Blocked`.
+- `IsCritical { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Crit`.
+- `IsHealing { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Healing`.
+- `IsImmune { get; } -> bool` — True on the game's Immune / Ineffective draw path.
+- `IsIneffective { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Ineffective`.
+- `IsKillingBlow { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.KillingBlow`.
+- `IsParried { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Parried`.
+- `IsResourceChange { get; } -> bool` — True when this number came from a passive `ResourceChangeEvent` rather than a `HitEvent`.
+- `IsWeakspot { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Weakspot`.
+- `OriginalText { get; } -> string` — Text formatted by the game before any handler edited it (for example `"142"` or `"Immune"`).
+- `Part { get; } -> EntityId` — Entity hit directly (weakspot or body part; equals `DamageNumberEvent.Target` otherwise).
+- `Reaction { get; } -> HitReaction` — Hit reaction strength from the hit event.
+- `Source { get; } -> EntityId` — Direct source entity: weapon, projectile, spell or attacker.
+- `Target { get; } -> EntityId` — Root target entity whose health changed (or hit target when no root target exists).
+- `Text { get; set; } -> string` — Text to display (starts as `DamageNumberEvent.OriginalText`; at most 128 UTF-8 bytes, no NUL).
+- `WeaponCategory { get; } -> uint` — The engine's `keen::WeaponCategoryId` (0 when unknown or resource change).
+- `WorldPosition { get; } -> WorldPosition` — World position of the hit in metres (`default` when `DamageNumberEvent.IsResourceChange` is true).
+
+## DamageNumberSnapshot `upcoming` — One live floating damage number from the last completed UI frame (`DamageNumbers.Live`).
+- `AgeSeconds { get; } -> float` — Elapsed animation age in seconds, clamped to `[0, DurationSeconds]`.
+- `Alpha { get; } -> float` — Game animation opacity in `[0, 1]` (before any custom `DamageNumberSnapshot.Color` alpha scaling).
+- `Amount { get; } -> uint` — Absolute displayed magnitude (`|HealthChange|`).
+- `AttackCategory { get; } -> byte` — The engine's `keen::impact::AttackCategoryMask`.
+- `Attacker { get; } -> EntityId` — Root attacker entity.
+- `CanvasPosition { get; } -> Vector2` — Current centre position in game UI canvas units (`1920x1080` baseline).
+- `Color { get; } -> Color?` — Custom colour set by a handler, or `null` when using the game's colour.
+- `DamageTypes { get; } -> ushort` — Bitmask of `DamageType` bits.
+- `DisplayName { get; } -> string` — Displayed text, or `DamageNumberSnapshot.Amount` formatted as decimal if empty; never null.
+- `DurationSeconds { get; } -> float` — Total animation lifetime in seconds (normally `1.1` s, or `0.65` s on Immune/Ineffective).
+- `Flags { get; } -> HitFlags` — Hit flags (`keen::ecs::HitEventFlags`).
+- `GameInstanceId { get; } -> ulong` — The game's monotonic hit-number identifier, or 0 for `DamageNumberSnapshot.IsResourceChange`.
+- `HasDamageType(DamageType type) -> bool` — Whether `type` is set in `DamageNumberSnapshot.DamageTypes`.
+- `HealthChange { get; } -> int` — Signed health delta.
+- `Hidden { get; } -> bool` — True when suppressed by `DamageNumbers.Hidden` or a handler's `Hide`.
+- `Id { get; } -> ulong` — Stable per-number identifier matching `DamageNumberEvent.Id`.
+- `ImpactId { get; } -> uint` — The engine's `keen::impact::ImpactId`.
+- `IsImmune { get; } -> bool` — True on the game's Immune / Ineffective draw path.
+- `IsResourceChange { get; } -> bool` — True when from a passive `ResourceChangeEvent`.
+- `Part { get; } -> EntityId` — Entity hit directly (weakspot or body part).
+- `Reaction { get; } -> HitReaction` — Hit reaction strength.
+- `Scale { get; } -> float` — Game animation scale multiplier.
+- `ScreenPosition { get; } -> Vector2` — Current centre position in swapchain pixels (`0,0` if UI metrics were unavailable).
+- `Source { get; } -> EntityId` — Direct source entity.
+- `Target { get; } -> EntityId` — Root target entity.
+- `Text { get; } -> string` — Displayed text (custom text if edited by a handler, else the game's formatted text).
+- `WeaponCategory { get; } -> uint` — The engine's `keen::WeaponCategoryId`.
+- `WorldPosition { get; } -> WorldPosition` — World position of the hit in metres.
+
 ## DockSide `0.2.23` — Which side of the other window a docked window sits on (`UiWindow.DockTo`).
 enum: Left, Right, Top, Bottom
 
@@ -549,36 +612,3 @@ enum: None, Up, Down, Left, Right, Start, Back, LeftStick, RightStick, LB, RB, A
 - `ToCameraSpace(WorldPosition p) -> (double X, double Y, double Z)` — A world point in camera space (x right, y up, z forward; metres).
 - `Up { get; } -> Vector3` — The camera's up direction (unit vector, world space).
 - `Valid { get; } -> bool` — A camera was written in the last half second (in game).
-
-## RenderCaptureArea `0.2.42` — The part of the game's presented picture a capture copies, in 0..1 of its width and height (top left is 0, 0), stretched over the whole texture.
-- `RenderCaptureArea()`
-- `RenderCaptureArea(float X0, float Y0, float X1, float Y1)`
-- `static Centered(float pictureWidth, float pictureHeight, int textureWidth, int textureHeight) -> RenderCaptureArea` — The largest part of a `pictureWidth` x `pictureHeight` picture with the texture's aspect ratio (`textureWidth` x...
-- `static Whole { get; } -> RenderCaptureArea` — The whole picture.
-- `X0 { get; init; } -> float` — Left edge, 0..1.
-- `X1 { get; init; } -> float` — Right edge, 0..1, more than `X0`.
-- `Y0 { get; init; } -> float` — Top edge, 0..1.
-- `Y1 { get; init; } -> float` — Bottom edge, 0..1, more than `Y0`.
-
-## RenderDraw — Immediate-mode drawing in pixels (origin top left, y down) for a `RenderFrameEvent` handler.
-- `Arrow(Vector2 tip, float angle, float size, Color color) -> void` — A filled arrow head at `tip` pointing along `angle` (radians, 0 = right, pi/2 = down), `size` pixels long.
-- `CharacterPreview(UiCharacterPreview preview, float x0, float y0, float x1, float y1, Color? tint = null) -> void` `0.2.35` — A character preview stretched over the rectangle through its kiln.ui image handle, or nothing before a completed...
-- `Circle(float x, float y, float radius, Color color, float thickness = 1, int segments = 0) -> void` — A circle outline; `segments` 0 = automatic.
-- `FillCircle(float x, float y, float radius, Color color, int segments = 0) -> void` — A filled circle; `segments` 0 = automatic.
-- `FillPolygon(ReadOnlySpan<Vector2> points, Color color) -> void` — A filled convex polygon (3..4096 points, clockwise on screen).
-- `FillRect(float x0, float y0, float x1, float y1, Color color, float rounding = 0) -> void` — A filled rectangle from (x0, y0) to (x1, y1).
-- `FillTriangle(Vector2 a, Vector2 b, Vector2 c, Color color) -> void` — A filled triangle through three points.
-- `GameText(float x, float y, string text, GameTextStyle style, float size = 0, TextAlign align = TextAlign.Left) -> void` `0.2.35` — Text at (x, y) in a named game style.
-- `Image(UiImage image, float x0, float y0, float x1, float y1, Color? tint = null) -> void` — An image (`Ui.LoadImage`, a PNG in your mod, or an item's icon from `Ui.ItemImage`) stretched over the rectangle.
-- `ImageCentered(UiImage image, float x, float y, float width = 0, float height = 0, Color? tint = null) -> void` — An image centred on (x, y), `width` x `height` pixels (0 = its own size).
-- `ImagePart(UiImage image, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, Color? tint = null) -> void` `0.2.8` — Part of an image over the rectangle (since 0.2.0-dev.29.16): (`u0`, `v0`) to (`u1`, `v1`) in texture coordinates...
-- `ImageQuad(UiImage image, Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color? tint = null) -> void` `0.2.42` — An image over any four-cornered area (since 0.2.0-dev.32.14): its top left, top right, bottom right and bottom left...
-- `ImageQuad(UiImage image, Vector2 a, Vector2 b, Vector2 c, Vector2 d, Vector2 uvA, Vector2 uvB, Vector2 uvC, Vector2 uvD, Color? tint = null) -> void` `0.2.42` — `RenderDraw.ImageQuad` with each corner's texture coordinates (0..1 across the image): part of an image on the quad.
-- `ImageTrimmed(UiImage image, float x0, float y0, float x1, float y1, Color? tint = null) -> void` `0.2.8` — An image over the rectangle like `RenderDraw.Image`, but only its art (since 0.2.0-dev.29.16): the transparent...
-- `Line(Vector2 a, Vector2 b, Color color, float thickness = 1) -> void` — A line from `a` to `b` in pixels.
-- `Line(float x0, float y0, float x1, float y1, Color color, float thickness = 1) -> void` — A line from (x0, y0) to (x1, y1) in pixels.
-- `MeasureText(string text, float size = 0) -> (float Width, float Height)` — The size in pixels of `text` at `size` (0 = the overlay's font size); (0, 0) outside the handler.
-- `Polyline(ReadOnlySpan<Vector2> points, Color color, float thickness = 1, bool closed = false) -> void` — Connected lines through `points` (2..4096).
-- `Rect(float x0, float y0, float x1, float y1, Color color, float thickness = 1, float rounding = 0) -> void` — A rectangle outline from (x0, y0) to (x1, y1).
-- `Text(float x, float y, string text, Color? color = null, float size = 0, TextAlign align = TextAlign.Left, TextStyle style = TextStyle.Shadow, bool middle = false) -> void` — Text at (x, y): the top left corner, the top centre (`TextAlign.Center`) or the top right.
-- `Triangle(Vector2 a, Vector2 b, Vector2 c, Color color, float thickness = 1) -> void` — A triangle outline through three points.

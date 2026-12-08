@@ -191,6 +191,15 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_ui_confirm.h `KilnUiConfirmApi.request` @16 `0.2.35` — Queues a question for the player.
 - kiln_ui_confirm.h `KilnUiConfirmApi.cancel` @24 `0.2.35` — OK: the owner's question 'id' was waiting or showing; it is not drawn again and done() gets CANCELLED...
 
+## services/kiln_ui_damagenumbers.h — service `kiln.ui.damagenumbers`
+### KilnUiDamageNumbersApi — 56 bytes
+- kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.prepare` @8 `upcoming` — Resolves sigdb symbols/types, installs the damage-number hooks if not yet attempted, and writes *status.
+- kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.set_hidden` @16 `upcoming` — Enables (hidden != 0) or disables (hidden == 0) global hiding of game-drawn damage numbers.
+- kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.get_hidden` @24 `upcoming` — Reads the current global-hide state (1 = hidden, 0 = shown) into *hidden.
+- kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.subscribe` @32 `upcoming` — Registers a per-number handler (ascending 'order', ties in registration order).
+- kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.unsubscribe` @40 `upcoming` — Removes a subscription registered by subscribe.
+- kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.copy_live` @48 `upcoming` — Copies up to 'capacity' snapshots of live floating damage numbers from the last completed frame into...
+
 ## services/kiln_ui_entity_check.h — service `kiln.ui.entitycheck`
 ### KilnUiEntityCheckApi — 24 bytes
 - kiln_ui_entity_check.h `KilnUiEntityCheckApi.status` @8 `0.2.36` — Fills *out (out->size set first).

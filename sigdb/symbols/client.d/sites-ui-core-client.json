@@ -57,6 +57,67 @@
         ]
       }
     },
+    "ui/DmgImmuneDrawCall": {
+      "reads": {
+        "rbp": [
+          "lea rbp, [rsp-?]"
+        ]
+      }
+    },
+    "ui/DmgImmuneTextCall": {
+      "reads": {
+        "[rsp+{ui/dmg.imm_view}]": [
+          "movaps xmmword [rsp+{ui/dmg.imm_view}], xmm7"
+        ]
+      }
+    },
+    "ui/DmgNumberAfterAnim": {
+      "reads": {
+        "rax": [
+          "call rel"
+        ],
+        "rbp": [
+          "lea rbp, [rsp-?]"
+        ],
+        "r14": [
+          "mov r14, rcx"
+        ],
+        "xmm7": [
+          "xorps xmm7, xmm7",
+          "movups xmm7, xmmword [rbp-?]"
+        ],
+        "[rsp+{ui/dmg.parent_pos}]": [
+          "mov rdx, qword [rsp+{ui/dmg.parent_pos}]"
+        ]
+      },
+      "writes": {
+        "rax": [
+          "use: test al, al"
+        ]
+      }
+    },
+    "ui/DmgValAfterFormat": {
+      "reads": {
+        "rbp": [
+          "lea rbp, [rax-?]"
+        ],
+        "[rbp+{ui/dmgval.text_buf:s8}]": [
+          "lea rcx, [rbp+{ui/dmgval.text_buf}]"
+        ]
+      },
+      "writes": {
+        "[rbp+{ui/dmgval.text_buf:s8}]": [
+          "use: movups xmm0, xmmword [rbp+{ui/dmgval.text_buf}]"
+        ]
+      }
+    },
+    "ui/DmgValAfterTextLine": {
+      "reads": {
+        "rbp": [
+          "lea rbp, [rax-?]"
+        ]
+      }
+    },
     "ui/EntityNpcGate": {
       "reads": {
         "r15": [

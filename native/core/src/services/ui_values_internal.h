@@ -42,6 +42,7 @@
 #include "services/kiln_ui_gamehud.h"
 #include "services/kiln_ui_screenrows.h"
 #include "services/kiln_ui_confirm.h"
+#include "services/kiln_ui_damagenumbers.h"
 #include "services/kiln_ui_entity_screens.h"
 #include "services/kiln_ui_values.h"
 
@@ -228,6 +229,9 @@ struct Env {
     const KilnNativeImageApi* (*native_image)() = nullptr;
     // kiln.map v4's draw-pass trace is switched on (KILN_MAP_LAYERS_TRACE or kiln.json "mapLayersTrace"); null: off.
     bool (*map_trace)() = nullptr;
+    // kiln.ui.damagenumbers v1: calls a mod's per-number handler under SEH (false = faulted).
+    bool (*call_damage_handler)(KilnUiDamageNumberFn fn, const KilnUiDamageNumberEvent* ev,
+                                KilnUiDamageNumberEdit* edit, void* user) = nullptr;
 };
 const KilnUiTintsApi* tints_table();
 const KilnUiChestApi* chest_table();
@@ -320,6 +324,11 @@ const KilnUiGameHudApi* gamehud_table();
 const KilnUiScreenRowsApi* screenrows_table();
 void screenrows_owner_retired(KilnOwner owner);  // its rows and presses go
 void screenrows_reset_for_tests();
+// kiln.ui.damagenumbers v1 (ui_native_damagenumbers.cpp): intercept/reword/recolour/hide and read live damage numbers
+const KilnUiDamageNumbersApi* damagenumbers_table();
+void damagenumbers_owner_retired(KilnOwner owner);
+void KILN_CALL damagenumbers_world_event(const KilnWorldEvent* event, void*);
+void damagenumbers_reset_for_tests();
 // kiln.ui.confirm v1 (ui_native_confirm.cpp, 0.2.0-dev.32.2): the game's confirmation dialog for a mod's question
 const KilnUiConfirmApi* confirm_table();
 void confirm_boot();                         // init: the row off where the dialog cannot be (a build not measured)

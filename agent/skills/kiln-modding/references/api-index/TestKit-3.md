@@ -46,6 +46,11 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `Buttons { get; } -> IReadOnlyList<string>` — Captions shown for the open storage chest, in registration order.
 - `Press(int index) -> bool` — Activates one visible button by its zero-based registration order.
 
+## TestKit.HarnessUiDamageNumbers `upcoming` — Offline driver for `DamageNumbers` on `KilnHarness`; no game client required.
+- `HarnessUiDamageNumbers(TestKit.KilnHarness harness)`
+- `Clear() -> void` — Clears cached per-instance handler decisions, live snapshots, and global hide state.
+- `Frame(params TestKit.FakeDamageNumber[] numbers) -> IReadOnlyList<TestKit.FakeDrawnDamageNumber>` — Simulates one `doAllDamagePoints` frame over `numbers`, running `DamageNumbers.Subscribe` handlers on each new...
+
 ## TestKit.HarnessUiInventory `0.2.12` — The fake kiln.ui.inventory of a harness (`KilnHarness.UiInventory`): Ui.Inventory's own code runs on it.
 - `Click(int index, SlotButton button = SlotButton.Left, SlotModifiers modifiers = SlotModifiers.None) -> TestKit.FakeSlotClickResult` — The player presses `button` with `modifiers` on drawn slot `index`.
 - `ClickSubscriptions { get; } -> int` — OnClick subscriptions held now.
@@ -223,6 +228,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `Terrain { get; } -> TestKit.HarnessTerrain` `0.2.3` — The fake world behind Kiln.Terrain in this harness: its cells, bases and what overlays wrote.
 - `Time { get; } -> TestKit.HarnessTime` `0.2.2` — The server's day/night clock as the kit's fake of kiln.time runs it on the harness's virtual time.
 - `UiChest { get; } -> TestKit.HarnessUiChest` `0.2.17` — Offline native chest-button registrations and activations.
+- `UiDamageNumbers { get; } -> TestKit.HarnessUiDamageNumbers` `upcoming` — Drives fake game floating damage-number frames against `DamageNumbers` offline.
 - `UiInventory { get; } -> TestKit.HarnessUiInventory` `0.2.12` — The fake kiln.ui.inventory of this harness: draw a screen's slots, hover and click one, and ask what mark a drawn...
 - `UiItemDetail { get; } -> TestKit.HarnessUiItemDetail` `0.2.14` — Recordings of the game's item-detail text and values (no game renderer is simulated).
 - `UiNativeTints { get; } -> TestKit.HarnessUiNativeTints` `0.2.17` — Offline native-background tint rules; no game drawing.
