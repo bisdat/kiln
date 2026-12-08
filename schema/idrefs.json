@@ -1435,9 +1435,24 @@
       "forms": [
         "name",
         "id",
-        "guid"
+        "guid",
+        "item:"
       ],
       "pointer": "/templates/add/*/base",
+      "schema": "content-pack.schema.json",
+      "section": "templates"
+    },
+    {
+      "files": [
+        "**/content/*.json"
+      ],
+      "forms": [
+        "name",
+        "id",
+        "guid",
+        "item:"
+      ],
+      "pointer": "/templates/add/*/copyComponents/*",
       "schema": "content-pack.schema.json",
       "section": "templates"
     },

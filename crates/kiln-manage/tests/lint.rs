@@ -1236,3 +1236,118 @@ fn block_shapes_and_relational_bounds_match_compiler_contract() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// Template clones accept copyComponents (donor by name, GUID, 0x id, or item:<name>) and growArrays (integer 1..64 or
+/// {"count": 1..64, "type": "<TypeName>"}) with no unknown-key warnings, and refuse malformed shapes; AJV agrees.
+#[test]
+fn template_clone_copy_components_and_grow_arrays_schema() {
+    let root = repo();
+    let dir = tmp("template-clone-schema");
+    let guid = "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d40";
+    let donor_guid = "82706b40-61b1-4b8f-8b23-dcec6971bda1";
+    let valid_cases = [
+        ("copy_and_grow_full", serde_json::json!({
+            "format": 1,
+            "templates": {
+                "add": [{
+                    "guid": guid,
+                    "name": "Charos_Door_Clone",
+                    "base": "Prop_Door_Base",
+                    "removeComponents": ["SubEntities"],
+                    "addComponents": ["ColliderResourceComponent", "LogicGraphNodeComponent"],
+                    "copyComponents": {
+                        "Destructible": "Prop_Door_Large_Iron_02",
+                        "Interactable": donor_guid,
+                        "Sound": "0x12345678",
+                        "Light": "item:Prop_Door_Large_Iron_02"
+                    },
+                    "growArrays": {
+                        "ColliderResourceComponent.colliders": 1,
+                        "ColliderResourceComponent.colliders[0].dataArray": { "count": 2, "type": "BoxColliderData" },
+                        "ColliderResourceComponent.colliders[0].joltObjects": 1,
+                        "ColliderResourceComponent.colliders[0].joltObjects[0].shapeIndexList": 2
+                    },
+                    "fields": { "LogicGraphNodeComponent.type": "3c69cf61-bf54-434c-8484-a59e96cf945e" }
+                }]
+            }
+        })),
+        ("grow_object_without_type", serde_json::json!({
+            "format": 1,
+            "templates": {
+                "add": [{
+                    "guid": guid,
+                    "name": "Grow_Obj_Count",
+                    "base": "Prop_Door_Base",
+                    "growArrays": { "ColliderResourceComponent.colliders": { "count": 4 } }
+                }]
+            }
+        })),
+    ];
+    let invalid_cases = [
+        ("copy_array", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Copy_Arr", "base": "Base", "copyComponents": ["Destructible"] }] }
+        })),
+        ("copy_empty_donor", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Copy_Empty", "base": "Base", "copyComponents": { "Destructible": "" } }] }
+        })),
+        ("copy_bad_comp_name", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Copy_Comp", "base": "Base", "copyComponents": { "keen::ecs::Destructible": "Donor" } }] }
+        })),
+        ("grow_zero", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_Zero", "base": "Base", "growArrays": { "a.b": 0 } }] }
+        })),
+        ("grow_over_64", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_65", "base": "Base", "growArrays": { "a.b": 65 } }] }
+        })),
+        ("grow_float", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_Float", "base": "Base", "growArrays": { "a.b": 1.5 } }] }
+        })),
+        ("grow_extra_key", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_Extra", "base": "Base", "growArrays": { "a.b": { "count": 2, "extra": 1 } } }] }
+        })),
+        ("grow_empty_type", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_EmptyType", "base": "Base", "growArrays": { "a.b": { "count": 2, "type": "" } } }] }
+        })),
+    ];
+
+    let mut files = Vec::new();
+    let mut expected = Vec::new();
+    for (name, doc) in &valid_cases {
+        let text = doc.to_string();
+        let path = dir.join(name).join("content/a.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        let r = lint::lint_text(&path, &text, &opts());
+        let errs = refuses(&r, &[]);
+        assert!(errs.is_empty(), "{name}: unexpected errors {errs:?}");
+        let unknown_keys: Vec<_> = r.diagnostics.iter().filter(|d| d.code == "KL103").map(|d| d.message.clone()).collect();
+        assert!(unknown_keys.is_empty(), "{name}: unexpected unknown-key warnings {unknown_keys:?}");
+        files.push(path);
+        expected.push(true);
+    }
+    for (name, doc) in &invalid_cases {
+        let text = doc.to_string();
+        let path = dir.join(name).join("content/a.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        let r = lint::lint_text(&path, &text, &opts());
+        assert!(!refuses(&r, &[]).is_empty(), "{name}: expected refusal, got {}", r.to_text());
+        files.push(path);
+        expected.push(false);
+    }
+    if let Some(modules) = ajv_modules(&root) {
+        let rows = ajv_check(&root, &modules, "content-pack.schema.json", &files);
+        assert_eq!(rows.len(), expected.len());
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row["valid"].as_bool(), Some(expected[i]), "AJV mismatch on {}: {row}", files[i].display());
+        }
+    }
+}
