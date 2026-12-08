@@ -41,6 +41,8 @@ fi
 bash "$here/vk_oom_test.sh"
 # Vulkan present, swapchain recreation, bounded waits, and VK_SUBOPTIMAL_KHR: production vk.cpp paths over a fake driver.
 bash "$here/vk_vsync_test.sh"
+# Async multi-buffered ImGui texture uploads: slow fences (~3 FPS), full-ring deferral, VUID-00040 pool safety, and teardown drain.
+bash "$here/vk_upload_test.sh"
 # the overlay's image budget: the descriptor pool holds every image Kiln lets exist, uploads spread over frames (image_budget.h)
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$here/image_budget_test.cpp" -o "$out/image_budget_test"
 "$out/image_budget_test" "$here/../vk.cpp"

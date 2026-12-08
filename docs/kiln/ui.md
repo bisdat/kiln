@@ -2036,9 +2036,11 @@ token of an ended scope or of another frame does nothing; a scope never ended is
 - Something to draw: one ImGui frame and one command buffer (one render pass over the swapchain image) per present.
   `Ui.Status.FrameMs` is the CPU cost of the last overlay frame.
 - Resize, minimise, V-sync and SDR↔HDR swapchain changes are handled, including colour-space changes at the same format.
-  Cached mod images and world-face handles survive normal recreation without reloading them. Frame, upload and
-  recreation waits are bounded to 100 ms each: a slow frame skips its overlay draw; a stuck upload or old-swapchain
-  teardown turns overlay drawing off for the session while the game's presents continue. A swapchain reporting a present error (such as `OUT_OF_DATE` or `SURFACE_LOST`) is left
+  Cached mod images and world-face handles survive normal recreation without reloading them. Texture uploads use an
+  async 16-slot ring (`vkGetFenceStatus` polling without blocking presents, deferring new uploads under backpressure
+  and draining up to 5 s at teardown); frame and recreation waits are bounded to 100 ms each, so a slow frame skips its
+  overlay draw and a stuck old-swapchain teardown turns overlay drawing off for the session while the game's presents
+  continue. A swapchain reporting a present error (such as `OUT_OF_DATE` or `SURFACE_LOST`) is left
   alone until recreated, without reusing its presentation semaphore; `VK_SUBOPTIMAL_KHR` is a Vulkan success result (the present succeeded and image ownership returns on reacquire) so the overlay keeps drawing without waiting for recreation (needed on Wine/Proton when `winevulkan` reports it continuously). When the game actually destroys a swapchain,
   Kiln gives its submitted draws up to five seconds to finish before forwarding the destroy. If rapid recreations
   exhaust its semaphore reserve before it can prove the older pictures finished, it stops drawing rather than blocking the game.

@@ -258,7 +258,6 @@ struct Device {
     static constexpr size_t max_signals = 128; // includes active reservations: never evict an unproven wait
     std::vector<RetiredSignal> retired_signals;
     bool final_wait_said = false;
-    VkFence upload_wait = VK_NULL_HANDLE;        // a timed-out upload's completion fence, likewise retained
 };
 
 struct Swap {
@@ -450,37 +449,10 @@ struct DeviceOps final : vkext::Ops {
     }
 };
 
-// ImGui uploads used vkQueueWaitIdle from inside present. A stuck earlier queue wait must not freeze the game here.
-// An empty submit's fence covers earlier submissions, without waiting for the presentation engine to become idle.
-VkResult VKAPI_CALL bounded_upload_wait(VkQueue queue) {
-    if (!g_dev || g_failed.load(std::memory_order_acquire)) return VK_ERROR_UNKNOWN;
-    Device& d = *g_dev;
-    VkFenceCreateInfo ci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    VkFence fence = VK_NULL_HANDLE;
-    VkResult r = d.fn.vkCreateFence(d.device, &ci, nullptr, &fence);
-    if (r != VK_SUCCESS) return r;
-    const VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    r = d.fn.vkQueueSubmit(queue, 1, &si, fence);
-    if (r != VK_SUCCESS) {
-        d.fn.vkDestroyFence(d.device, fence, nullptr);
-        return r;
-    }
-    r = d.fn.vkWaitForFences(d.device, 1, &fence, VK_TRUE, 100000000ull);
-    if (r == VK_SUCCESS) d.fn.vkDestroyFence(d.device, fence, nullptr);
-    else {
-        d.upload_wait = fence;
-        fail(KILN_LOG_WARN, "its Vulkan texture upload did not finish",
-             "the overlay's texture upload wait returned %d (%s) after at most 100 ms; drawing is off and submitted upload resources are retained until device teardown",
-             static_cast<int>(r), vk_name(r));
-    }
-    // The backend's failure boundary throws only negative results, retaining its submitted staging resources.
-    return r == VK_SUCCESS || r < 0 ? r : VK_ERROR_UNKNOWN;
-}
-
 // ImGui's function loader: instance functions through the real vkGetInstanceProcAddr, the rest through the device,
-// last the module's exports (on Wine every function is exported by winevulkan).
+// last the module's exports (on Wine every function is exported by winevulkan). Texture uploads use the async
+// multi-buffered upload ring in imgui_impl_vulkan.cpp and never invoke vkQueueWaitIdle.
 PFN_vkVoidFunction imgui_loader(const char* name, void*) {
-    if (std::strcmp(name, "vkQueueWaitIdle") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&bounded_upload_wait);
     PFN_vkVoidFunction f = nullptr;
     if (g_dev && g_dev->gdpa) f = g_dev->gdpa(g_dev->device, name);
     if (HMODULE m = g_vulkan.load(); !f && m) f = reinterpret_cast<PFN_vkVoidFunction>(GetProcAddress(m, name));
@@ -1285,11 +1257,12 @@ void VKAPI_CALL hk_destroy_device(VkDevice dev, const VkAllocationCallbacks* a) 
                     } else ++it;
                 }
                 if (d.imgui_vk) {
+                    if (!ImGui_ImplVulkan_KilnDrainUploads(5000000000ull))
+                        logf(KILN_LOG_WARN, "ui: ImGui texture upload drain at device teardown did not finish within five seconds; retaining in-flight upload resources");
                     ImGui_ImplVulkan_Shutdown();
                     d.imgui_vk = false;
                 }
                 for (auto signal : d.retired_signals) d.fn.vkDestroySemaphore(dev, signal.sem, nullptr);
-                if (d.upload_wait) d.fn.vkDestroyFence(dev, d.upload_wait, nullptr);
                 if (d.imgui_pass) d.fn.vkDestroyRenderPass(dev, d.imgui_pass, nullptr);
                 if (d.pool) d.fn.vkDestroyCommandPool(dev, d.pool, nullptr);
             }

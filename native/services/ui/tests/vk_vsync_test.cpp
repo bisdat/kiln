@@ -163,9 +163,9 @@ uint64_t g_frame_serial = 0;
 bool g_frame_covered = false, g_logged_draw = false;
 uint32_t g_fault_code = 0;
 void* g_fault_addr = nullptr;
-uint32_t wait_calls = 0, idle_calls = 0, present_calls = 0, overlay_submits = 0, timeout_call = 1;
+uint32_t wait_calls = 0, upload_wait_calls = 0, idle_calls = 0, present_calls = 0, overlay_submits = 0, fence_status_polls = 0, timeout_call = 1;
 uint64_t max_timeout = 0;
-bool timeout_wait = false, result_only = false, window_visible = true, defer_present_waits = false;
+bool timeout_wait = false, hold_async_upload_fence = false, result_only = false, window_visible = true, defer_present_waits = false;
 bool custom_results = false, leave_presults_untouched = false;
 VkResult next_present = VK_SUCCESS, next_present_first = VK_SUCCESS, next_present_second = VK_SUCCESS, create_result = VK_SUCCESS;
 std::map<VkSemaphore, bool> signalled;
@@ -176,6 +176,10 @@ VkSwapchainKHR next_swap = VK_NULL_HANDLE, stalled_swap = VK_NULL_HANDLE;
 VkFence stalled_fence = VK_NULL_HANDLE, lost_submit_fence = VK_NULL_HANDLE;
 VkSemaphore promised_signal = VK_NULL_HANDLE; // submitted signal; the GPU hasn't executed it yet
 std::map<VkFence, bool> submitted_fences;
+std::map<VkFence, bool> upload_fences;
+bool any_upload_fence() {
+    return std::any_of(upload_fences.begin(), upload_fences.end(), [](const auto& kv) { return kv.second; });
+}
 std::map<VkSemaphore, bool> restore_pending; // queued signal, not necessarily executed when the hook returns
 bool in_destroy = false, pre_only = false, reject_recovery = false;
 VkResult draw_error = VK_SUCCESS;
@@ -269,7 +273,13 @@ VkResult VKAPI_CALL wait(VkDevice, uint32_t count, const VkFence* fences, VkBool
     ++wait_calls;
     max_timeout = std::max(max_timeout, timeout);
     check(timeout <= (in_destroy ? 10000000000ull : 100000000ull), "every wait has the deadline for its path");
-    for (uint32_t i = 0; i < count; ++i) check(submitted_fences[fences[i]], "never wait on an unsubmitted or already completed fence");
+    for (uint32_t i = 0; i < count; ++i) {
+        check(submitted_fences[fences[i]], "never wait on an unsubmitted or already completed fence");
+        if (upload_fences[fences[i]]) {
+            ++upload_wait_calls;
+            check(in_destroy, "async upload never calls vkWaitForFences during present");
+        }
+    }
     if (lost_submit_fence && std::find(fences, fences + count, lost_submit_fence) != fences + count) {
         lost_submit_fence = VK_NULL_HANDLE; return VK_ERROR_DEVICE_LOST;
     }
@@ -278,10 +288,25 @@ VkResult VKAPI_CALL wait(VkDevice, uint32_t count, const VkFence* fences, VkBool
         stalled_fence = VK_NULL_HANDLE; // completes on the longer destroy wait (also lets the base's infinite wait terminate)
     }
     if (timeout_wait && wait_calls == timeout_call) return VK_TIMEOUT;
-    for (uint32_t i = 0; i < count; ++i) submitted_fences[fences[i]] = false;
-    upload_in_flight = false; return VK_SUCCESS; // eventual completion lets broken base finish instead of hanging the test
+    for (uint32_t i = 0; i < count; ++i) {
+        submitted_fences[fences[i]] = false;
+        upload_fences[fences[i]] = false;
+    }
+    return VK_SUCCESS; // eventual completion lets broken base finish instead of hanging the test
 }
-VkResult VKAPI_CALL idle_driver(VkQueue) { ++idle_calls; upload_in_flight = false; return VK_SUCCESS; }
+VkResult VKAPI_CALL fence_status_driver(VkDevice, VkFence fence) {
+    ++fence_status_polls;
+    if (!upload_fences[fence]) return VK_SUCCESS;
+    if (hold_async_upload_fence) return VK_NOT_READY;
+    upload_fences[fence] = false;
+    submitted_fences[fence] = false;
+    return VK_SUCCESS;
+}
+VkResult VKAPI_CALL idle_driver(VkQueue) {
+    ++idle_calls;
+    upload_fences.clear();
+    return VK_SUCCESS;
+}
 VkResult VKAPI_CALL submit_driver(VkQueue q, uint32_t count, const VkSubmitInfo* infos, VkFence fence) {
     for (uint32_t j = 0; j < count; ++j) {
         const auto& i = infos[j];
@@ -291,12 +316,15 @@ VkResult VKAPI_CALL submit_driver(VkQueue q, uint32_t count, const VkSubmitInfo*
             check(q == info().Queue && i.waitSemaphoreCount == 1 && i.pWaitDstStageMask && !fence, "recovery is one unfenced empty submit on the presenting queue");
             if (reject_recovery) return VK_ERROR_OUT_OF_HOST_MEMORY;
         }
-        if (draw_error != VK_SUCCESS && i.commandBufferCount && fence) {
+        if (draw_error != VK_SUCCESS && i.commandBufferCount && fence && i.signalSemaphoreCount) {
             if (draw_error == VK_ERROR_DEVICE_LOST) { submitted_fences[fence] = true; lost_submit_fence = fence; }
             return draw_error;
         }
         if (fence) submitted_fences[fence] = true;
-        if (i.commandBufferCount && !fence) upload_in_flight = true;
+        if (i.commandBufferCount && !i.signalSemaphoreCount) {
+            check(fence != VK_NULL_HANDLE, "async texture upload always submits with a slot fence");
+            upload_fences[fence] = true;
+        }
         for (uint32_t n = 0; n < i.waitSemaphoreCount; ++n) {
             check(signalled[i.pWaitSemaphores[n]] || i.pWaitSemaphores[n] == promised_signal, "a wait references a submitted signal");
             if (i.pWaitSemaphores[n] == promised_signal) promised_signal = VK_NULL_HANDLE;
@@ -357,7 +385,7 @@ void VKAPI_CALL destroy_swap(VkDevice, VkSwapchainKHR sc, const VkAllocationCall
 }
 PFN_vkVoidFunction VKAPI_CALL gdpa(VkDevice, const char* name) {
 #define RETURN(n, f) if (std::strcmp(name, #n) == 0) return reinterpret_cast<PFN_vkVoidFunction>(f);
-    RETURN(vkQueueWaitIdle, idle_driver) RETURN(vkQueueSubmit, submit_driver) RETURN(vkWaitForFences, wait)
+    RETURN(vkQueueWaitIdle, idle_driver) RETURN(vkQueueSubmit, submit_driver) RETURN(vkWaitForFences, wait) RETURN(vkGetFenceStatus, fence_status_driver)
     RETURN(vkCreateSwapchainKHR, create_swap) RETURN(vkDestroySwapchainKHR, destroy_swap) RETURN(vkQueuePresentKHR, present_driver)
 #define BACKEND(n) RETURN(n, driver.pfn_##n)
     IMGUI_VULKAN_FUNC_MAP(BACKEND)
@@ -373,9 +401,15 @@ void game_destroy(Device& d, VkSwapchainKHR sc) {
     in_destroy = true; hk_destroy_swapchain(d.device, sc, nullptr); in_destroy = false;
 }
 void initialize(Device& d) {
-    submitted_fences.clear(); restore_pending.clear(); recoveries = 0; promised_signal = VK_NULL_HANDLE;
+    submitted_fences.clear(); upload_fences.clear(); fence_in_flight.clear(); restore_pending.clear(); recoveries = 0; promised_signal = VK_NULL_HANDLE;
+    hold_async_upload_fence = false; upload_in_flight = false; fence_status_polls = 0;
     ImGui::CreateContext(); functions(); driver = ImGuiImplVulkanFuncs; reset(0);
     driver.pfn_vkGetBufferMemoryRequirements = +[](VkDevice, VkBuffer, VkMemoryRequirements* r) { *r = {4 * 1024 * 1024, 64, 3}; };
+    driver.pfn_vkDestroyFence = +[](VkDevice dev, VkFence f, const VkAllocationCallbacks* a) {
+        check(!f || !upload_fences[f], "never destroy an in-flight upload fence");
+        upload_fences.erase(f);
+        destroy<VkFence>(dev, f, a);
+    };
     driver.pfn_vkAllocateDescriptorSets = +[](VkDevice, const VkDescriptorSetAllocateInfo*, VkDescriptorSet* out) {
         *out = reinterpret_cast<VkDescriptorSet>(++next_handle); return VK_SUCCESS; // pool-owned, distinct atlas/image IDs
     };
@@ -408,7 +442,7 @@ void initialize(Device& d) {
     d.fn.vkDestroyFramebuffer = destroy<VkFramebuffer>; d.fn.vkDestroyCommandPool = destroy<VkCommandPool>;
     d.fn.vkDestroyFence = destroy<VkFence>; d.fn.vkDestroySemaphore = destroy_semaphore;
     d.fn.vkGetSwapchainImagesKHR = images; d.fn.vkAllocateCommandBuffers = command_buffers; d.fn.vkFreeCommandBuffers = free_buffers;
-    d.fn.vkQueueSubmit = submit_driver; d.fn.vkWaitForFences = wait;
+    d.fn.vkQueueSubmit = submit_driver; d.fn.vkWaitForFences = wait; d.fn.vkGetFenceStatus = fence_status_driver;
     g_devices[d.device] = &d;
     R.gdpa = gdpa; R.gipa = gipa; R.create_swapchain = create_swap; R.destroy_swapchain = destroy_swap; R.present = present_driver;
     auto device_resolver = reinterpret_cast<PFN_vkGetDeviceProcAddr>(hk_gipa(d.instance, "vkGetDeviceProcAddr"));
@@ -418,7 +452,7 @@ void initialize(Device& d) {
     check(ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_0, imgui_loader), "production ImGui loader loads fake device functions");
     cached_image.Create(ImTextureFormat_RGBA32, 16, 16); cached_image.SetStatus(ImTextureStatus_WantCreate);
     ImGui::RegisterUserTexture(&cached_image);
-    cached_id = ImTextureID_Invalid; window_frames = present_calls = overlay_submits = idle_calls = wait_calls = 0;
+    cached_id = ImTextureID_Invalid; window_frames = present_calls = overlay_submits = idle_calls = wait_calls = upload_wait_calls = 0;
     timeout_call = 1; max_timeout = 0; window_visible = true; result_only = false; defer_present_waits = false;
     pre_only = false; custom_results = false; leave_presults_untouched = false;
     next_present_first = VK_SUCCESS; next_present_second = VK_SUCCESS; create_result = VK_SUCCESS;
@@ -463,14 +497,18 @@ template<class D> void free_retained_semaphores(D& d) {
     if constexpr (requires { d.upload_wait; }) if (d.upload_wait) destroy(d.device, d.upload_wait, nullptr);
 }
 void cleanup(Device& d) {
-    timeout_wait = false; upload_in_flight = false; signalled.clear();
+    timeout_wait = false; hold_async_upload_fence = false;
+    in_destroy = true;
+    ImGui_ImplVulkan_DestroyTexture(&cached_image); ImGui::UnregisterUserTexture(&cached_image); cached_image.DestroyPixels();
+    if (d.imgui_vk) ImGui_ImplVulkan_Shutdown();
+    in_destroy = false;
+    check(!any_upload_fence(), "teardown drains all in-flight upload fences before freeing slots");
+    upload_fences.clear(); fence_in_flight.clear(); upload_in_flight = false; signalled.clear();
     for (auto& [key, swap] : g_swaps) destroy_swap_resources(d, swap, true);
     for (auto& swap : g_retired_swaps) destroy_swap_resources(d, swap, true);
     free_retained_semaphores(d);
     g_swaps.clear(); g_retired_swaps.clear(); g_devices.clear();
     mesh::cleanup();
-    ImGui_ImplVulkan_DestroyTexture(&cached_image); ImGui::UnregisterUserTexture(&cached_image); cached_image.DestroyPixels();
-    if (d.imgui_vk) ImGui_ImplVulkan_Shutdown();
     if (d.imgui_pass) destroy(d.device, d.imgui_pass, nullptr);
     if (d.pool) destroy(d.device, d.pool, nullptr);
     ImGui::DestroyContext(); g_dev = nullptr; failed = false;
@@ -478,14 +516,20 @@ void cleanup(Device& d) {
 }
 void additional_scenarios() {
     {
-        Device d; initialize(d); next_present = VK_SUCCESS; timeout_wait = true; timeout_call = 1;
-        auto swap = recreate(d, VK_NULL_HANDLE); present(swap);
-        check(idle_calls == 0, "font/image upload never invokes an unbounded queue-idle wait");
-        check(g_failed && upload_in_flight, "upload timeout reaches failure boundary with staging resources still owned");
-        check(max_timeout <= 100000000ull && wait_calls == 1, "upload gives up on its first 100 ms wait");
-        check(last_present_waits == std::vector<VkSemaphore>{reinterpret_cast<VkSemaphore>(uintptr_t{7})}, "timed-out upload fails open before consuming the game's present semaphore");
-        const auto retained = live.size(); present(swap);
-        check(live.size() == retained && present_calls == 2, "later presents neither poll nor overwrite the timed-out upload");
+        Device d; initialize(d); next_present = VK_SUCCESS; hold_async_upload_fence = true;
+        auto swap = recreate(d, VK_NULL_HANDLE);
+        present(swap);
+        check(!g_failed && any_upload_fence(), "async upload keeps running without disabling the overlay while fence is unsignalled");
+        check(idle_calls == 0 && upload_wait_calls == 0, "async upload never calls vkQueueWaitIdle or vkWaitForFences during present");
+        present(swap); present(swap);
+        const auto in_flight_live = live.size();
+        check(!g_failed && any_upload_fence() && fence_status_polls > 0 && present_calls == 3 && overlay_submits == 3,
+              "backgrounded slow upload fence across frames keeps overlay alive and polls fence status");
+        hold_async_upload_fence = false;
+        present(swap);
+        check(!g_failed && !any_upload_fence() && live.size() < in_flight_live && present_calls == 4 && overlay_submits == 4,
+              "slow upload retires staging resources cleanly once its fence signals");
+        check(idle_calls == 0 && upload_wait_calls == 0, "full slow-then-signalled upload lifecycle never blocks on idle or upload wait");
         cleanup(d);
     }
     {
