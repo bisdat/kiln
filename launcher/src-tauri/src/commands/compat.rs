@@ -6,7 +6,7 @@
 use crate::state::{blocking, dirs};
 use kiln_manage::Error;
 use kiln_manage::compat::{self, ChainView};
-use kiln_manage::foreign_overlap::{self, ForeignClashes};
+use kiln_manage::foreign_overlap::{self, AcknowledgedClash, ForeignClashes};
 use kiln_manage::mod_age::{self as age, FoundRef, ModAgeView};
 use kiln_manage::profile;
 use tauri::AppHandle;
@@ -63,6 +63,30 @@ pub async fn foreign_clashes(profile_id: String, game_id: String) -> Result<Fore
         foreign_overlap::view(&d, &profile::get(&d, &profile_id)?, &g)
     })
     .await
+}
+
+/// Marks a foreign-mod clash pair as OK for these exact versions in `profile_id` (re-shows when either version changes).
+#[tauri::command]
+pub async fn foreign_clash_ack(
+    profile_id: String,
+    a_id: String,
+    a_version: String,
+    b_id: String,
+    b_version: String,
+) -> Result<Vec<AcknowledgedClash>, Error> {
+    blocking(move || foreign_overlap::acknowledge_pair(&dirs()?, &profile_id, &a_id, &a_version, &b_id, &b_version)).await
+}
+
+/// Removes one acknowledged foreign-mod clash pair (by normalized `key`) for `profile_id`.
+#[tauri::command]
+pub async fn foreign_clash_unack(profile_id: String, key: String) -> Result<Vec<AcknowledgedClash>, Error> {
+    blocking(move || foreign_overlap::unacknowledge_pair(&dirs()?, &profile_id, &key)).await
+}
+
+/// Clears all acknowledged foreign-mod clash pairs for `profile_id`.
+#[tauri::command]
+pub async fn foreign_clash_ack_clear(profile_id: String) -> Result<(), Error> {
+    blocking(move || foreign_overlap::clear_acknowledged(&dirs()?, &profile_id)).await
 }
 
 /// (0.2.0-dev.32.17) The Library versions made before the game's current update, and the mods `found` in its folder

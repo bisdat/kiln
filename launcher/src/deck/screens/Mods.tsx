@@ -6,7 +6,7 @@
 import { SfSelfHostedNotice } from "../../components/SfSelfHostedNotice";
 import { EmlRNotice } from "../../components/EmlRNotice";
 import { ShroudlinkNotice } from "../../components/ShroudlinkNotice";
-import { ForeignClashNotice } from "../../components/ForeignClashNotice";
+import { AcknowledgedClashesModal, ForeignClashNotice, useForeignClashes } from "../../components/ForeignClashNotice";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
@@ -40,6 +40,9 @@ export default function Mods() {
   const [focus, setFocus] = useState<ModRow | null>(null);
   const [removing, setRemoving] = useState<RemoveTarget | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [ackedClashesOpen, setAckedClashesOpen] = useState(false);
+  const foreignClashesQuery = useForeignClashes(game, mods);
+  const ackedClashes = foreignClashesQuery.data?.acknowledged ?? [];
   const check = useRemoveCheck(removing, mods.profileId);
   const running = !!status.data?.running;
   // the confirm's Remove waits for the check of what else uses the mod; once it can be pressed, it has the focus (A)
@@ -100,7 +103,7 @@ export default function Mods() {
       onClick={() => setRmSettings((on) => !on)} />
   );
   useLayoutEffect(() => {
-    setFocus(null); setSelMenu(false); setRemoving(null); setRemovingMany(null);
+    setFocus(null); setSelMenu(false); setRemoving(null); setRemovingMany(null); setAckedClashesOpen(false);
   }, [gid, mods.profileId]);
   const live = useRef(mods);
   live.current = mods;
@@ -165,7 +168,16 @@ export default function Mods() {
       <EmlRNotice found={mods.found.data} />
       <ShroudlinkNotice game={game} mods={mods} deck />
       <ForeignClashNotice game={game} mods={mods} deck />
-      {params.has("filter") && <DeckButton id="clear-filter" onClick={() => nav("/deck/mods")}>{t("deck.mods.showAll")}</DeckButton>}
+      {(params.has("filter") || ackedClashes.length > 0) && (
+        <div className="deck-places">
+          {params.has("filter") && <DeckButton id="clear-filter" onClick={() => nav("/deck/mods")}>{t("deck.mods.showAll")}</DeckButton>}
+          {ackedClashes.length > 0 && (
+            <DeckButton id="foreign-clash-manage" onClick={() => setAckedClashesOpen(true)}>
+              {t("foreignClashNotice.manageMenu", { count: ackedClashes.length })}
+            </DeckButton>
+          )}
+        </div>
+      )}
       {!game ? (
         <DeckButton id="go-home" onClick={() => nav("/deck")}>{t("deck.shared.home")}</DeckButton>
       ) : status.data && !installed ? (
@@ -246,6 +258,7 @@ export default function Mods() {
           {wholeMod(removing) && settingsRow(false)}
         </Dialog>
       )}
+      <AcknowledgedClashesModal open={ackedClashesOpen} onClose={() => setAckedClashesOpen(false)} game={game} mods={mods} deck />
     </Screen>
   );
 }

@@ -2450,6 +2450,16 @@ export interface ClashMod {
   modulePath?: string;
   /** In the profile: on or off; null: the profile does not list it (no switch for it here). */
   on: boolean | null;
+  /** The version in the profile (else the Library's newest when known; absent for an unmanaged DLL). */
+  version?: string | null;
+}
+export interface AcknowledgedClash {
+  /** Order-independent normalized pair key ("<aId>|<bId>", sorted), matching ForeignClash.key. */
+  key: string;
+  aId: string;
+  aVersion: string;
+  bId: string;
+  bVersion: string;
 }
 export interface ClashPlace {
   how: ClashHow;
@@ -2469,8 +2479,16 @@ export interface ForeignClashes {
   curated: { rule: string; key: string }[];
   /** Tests that did not run on this start's data, and why. */
   off: string[];
+  /** Pairs the player marked OK for this profile (each pinned to both mods' versions). */
+  acknowledged?: AcknowledgedClash[];
 }
 export const foreignClashes = (profileId: ProfileId, gameId: GameId) => call<ForeignClashes>("foreign_clashes", { profileId, gameId });
+export const foreignClashAck = (profileId: ProfileId, aId: string, aVersion: string, bId: string, bVersion: string) =>
+  call<AcknowledgedClash[]>("foreign_clash_ack", { profileId, aId, aVersion, bId, bVersion });
+export const foreignClashUnack = (profileId: ProfileId, key: string) =>
+  call<AcknowledgedClash[]>("foreign_clash_unack", { profileId, key });
+export const foreignClashAckClear = (profileId: ProfileId) =>
+  call<null>("foreign_clash_ack_clear", { profileId });
 
 // mod_age.rs (kiln_manage::mod_age, 0.2.0-dev.32.17): mods made before the current game update (a note, never a block)
 /** Explicit older native build lists or Flame keys. Artifact-date signals (`built`, `files`) are reserved,
@@ -3184,7 +3202,7 @@ export const COMMANDS = [
   "deck_browse", "deck_gamepad", "deck_fullscreen", "deck_quit",
   "nexus_account", "nexus_sign_in", "nexus_sign_out", "nexus_search", "nexus_mod", "nexus_installed", "nexus_download", "nexus_links", "nexus_link_install", "nexus_link_dismiss", "nexus_handler_status", "nexus_handler_set",
   "engine_settings_get", "engine_settings_set", "engine_status", "engine_own_folders", "engine_adopt_folder", "engine_config_default", "engine_config_restore", "eml_backup", "eml_restore", "eml_data_plan", "eml_data_apply", "eml_data_undo", "eml_data_latest",
-  "chain_view", "chain_set_late", "shroudlink_notice", "foreign_clashes", "mod_age",
+  "chain_view", "chain_set_late", "shroudlink_notice", "foreign_clashes", "foreign_clash_ack", "foreign_clash_unack", "foreign_clash_ack_clear", "mod_age",
   "found_scan", "found_add",
   "cook_plan", "cook_run", "boot_snapshot_run",
   "report_save", "report_summary", "report_preview", "report_note",

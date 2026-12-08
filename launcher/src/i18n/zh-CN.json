@@ -1852,7 +1852,15 @@
       "loadsServer": {
         "other": "服务端将加载 {count} 个模组。"
       },
-      "notLoadingCount": "{count} 项已启用但不会加载。"
+      "notLoadingCount": "{count} 项已启用但不会加载。",
+      "copyModList": "复制模组列表",
+      "copied": "已复制",
+      "copiedTitle": "已复制模组列表",
+      "copiedDetail": {
+        "other": "已将 {count} 个模组复制到剪贴板。"
+      },
+      "copyFailed": "无法复制模组列表",
+      "noClipboard": "此处无法使用剪贴板。"
     },
     "list": {
       "inGameFolder": "位于游戏目录",
@@ -4401,6 +4409,25 @@
   "shroudlinkNotice": {
     "title": "shroudlink 客户端插件",
     "switchOn": "启用插件"
+  },
+  "foreignClashNotice": {
+    "title": {
+      "other": "有 {count} 组模组修改了相同的游戏代码"
+    },
+    "lastStart": "上次启动游戏时检测到（{when}）。",
+    "fix": "Kiln 不会阻止其中任何一个运行。为确保正常，请关闭其中一个。",
+    "switchOff": "关闭 {name}",
+    "markOk": "运行正常，不再显示",
+    "showAgain": "重新显示",
+    "hiddenCount": {
+      "other": "已将 {count} 组标记为正常。"
+    },
+    "manageMenu": "已隐藏的冲突警告（{count}）",
+    "manageTitle": "已隐藏的冲突警告",
+    "manageHint": "这些模组组合的警告将保持隐藏，直到其中任一模组的版本发生变化。",
+    "manageEmpty": "当前没有标记为正常的模组组合。",
+    "clearAll": "全部重新显示",
+    "pairItem": "{a} + {b}"
   },
   "reportContents": {
     "title": "报告里有什么",

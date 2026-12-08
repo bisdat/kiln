@@ -2568,7 +2568,18 @@
         "many": "Na serwerze wczytuje się {count} modów.",
         "other": "Na serwerze wczytuje się {count} modów."
       },
-      "notLoadingCount": "Włączone, ale się nie wczytują: {count}."
+      "notLoadingCount": "Włączone, ale się nie wczytują: {count}.",
+      "copyModList": "Kopiuj listę modów",
+      "copied": "Skopiowano",
+      "copiedTitle": "Skopiowano listę modów",
+      "copiedDetail": {
+        "one": "Skopiowano {count} mod do schowka.",
+        "few": "Skopiowano {count} mody do schowka.",
+        "many": "Skopiowano {count} modów do schowka.",
+        "other": "Skopiowano {count} modów do schowka."
+      },
+      "copyFailed": "Nie udało się skopiować listy modów",
+      "noClipboard": "Schowek nie jest tutaj dostępny."
     },
     "list": {
       "inGameFolder": "W folderze gry",
@@ -5415,7 +5426,21 @@
     },
     "lastStart": "Wykryto przy ostatnim starcie gry ({when}).",
     "fix": "Kiln nie zatrzymuje żadnego z nich. Aby mieć pewność, że oba działają, wyłącz jeden z nich.",
-    "switchOff": "Wyłącz {name}"
+    "switchOff": "Wyłącz {name}",
+    "markOk": "U mnie działa, nie pokazuj ponownie",
+    "showAgain": "Pokaż ponownie",
+    "hiddenCount": {
+      "one": "{count} para oznaczona jako OK.",
+      "few": "{count} pary oznaczone jako OK.",
+      "many": "{count} par oznaczonych jako OK.",
+      "other": "{count} pary oznaczone jako OK."
+    },
+    "manageMenu": "Ukryte ostrzeżenia o konfliktach ({count})",
+    "manageTitle": "Ukryte ostrzeżenia o konfliktach",
+    "manageHint": "Ostrzeżenia dla tych par pozostają ukryte, dopóki nie zmieni się wersja któregokolwiek z modów.",
+    "manageEmpty": "Żadne pary nie są obecnie oznaczone jako OK.",
+    "clearAll": "Pokaż wszystkie ponownie",
+    "pairItem": "{a} + {b}"
   },
   "reportContents": {
     "title": "Co jest w tym raporcie",

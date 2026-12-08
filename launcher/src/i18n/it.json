@@ -2506,7 +2506,16 @@
         "one": "{count} mod si carica su un server.",
         "other": "{count} mod si caricano su un server."
       },
-      "notLoadingCount": "{count} accese ma non si caricano."
+      "notLoadingCount": "{count} accese ma non si caricano.",
+      "copyModList": "Copia elenco mod",
+      "copied": "Copiato",
+      "copiedTitle": "Elenco mod copiato",
+      "copiedDetail": {
+        "one": "{count} mod copiata negli appunti.",
+        "other": "{count} mod copiate negli appunti."
+      },
+      "copyFailed": "Impossibile copiare l'elenco delle mod",
+      "noClipboard": "Gli appunti non sono disponibili qui."
     },
     "list": {
       "inGameFolder": "Nella cartella del gioco",
@@ -5233,7 +5242,19 @@
     "title.other": "{count} coppie di mod modificano lo stesso codice del gioco",
     "lastStart": "Rilevato all'ultimo avvio del gioco ({when}).",
     "fix": "Kiln non ferma nessuna delle due. Per essere sicuro che funzionino entrambe, spegnine una.",
-    "switchOff": "Spegni {name}"
+    "switchOff": "Spegni {name}",
+    "markOk": "Per me funziona, non mostrarlo più",
+    "showAgain": "Mostra di nuovo",
+    "hiddenCount": {
+      "one": "{count} coppia segnata come OK.",
+      "other": "{count} coppie segnate come OK."
+    },
+    "manageMenu": "Avvisi di conflitto nascosti ({count})",
+    "manageTitle": "Avvisi di conflitto nascosti",
+    "manageHint": "Gli avvisi per queste coppie restano nascosti finché non cambia la versione di una delle due mod.",
+    "manageEmpty": "Nessuna coppia è attualmente segnata come OK.",
+    "clearAll": "Mostra tutto di nuovo",
+    "pairItem": "{a} + {b}"
   },
   "reportContents": {
     "title": "Cosa c'è in questo report",

@@ -1875,7 +1875,16 @@
         "one": "{count} mod se carga en un servidor.",
         "other": "{count} mods se cargan en un servidor."
       },
-      "notLoadingCount": "{count} activados pero sin cargar."
+      "notLoadingCount": "{count} activados pero sin cargar.",
+      "copyModList": "Copiar lista de mods",
+      "copied": "Copiado",
+      "copiedTitle": "Lista de mods copiada",
+      "copiedDetail": {
+        "one": "{count} mod copiado al portapapeles.",
+        "other": "{count} mods copiados al portapapeles."
+      },
+      "copyFailed": "No se pudo copiar la lista de mods",
+      "noClipboard": "No hay portapapeles disponible aquí."
     },
     "list": {
       "inGameFolder": "En la carpeta del juego",
@@ -4020,6 +4029,27 @@
   "shroudlinkNotice": {
     "title": "Complemento de cliente de Shroudlink",
     "switchOn": "Activar complemento"
+  },
+  "foreignClashNotice": {
+    "title": {
+      "one": "Dos mods cambian el mismo código del juego",
+      "other": "{count} pares de mods cambian el mismo código del juego"
+    },
+    "lastStart": "Visto en el último inicio del juego ({when}).",
+    "fix": "Kiln no detiene ninguno de los dos. Para asegurarte de que ambos funcionen, desactiva uno.",
+    "switchOff": "Desactivar {name}",
+    "markOk": "Me funciona, no volver a mostrar",
+    "showAgain": "Mostrar de nuevo",
+    "hiddenCount": {
+      "one": "{count} par marcado como correcto.",
+      "other": "{count} pares marcados como correctos."
+    },
+    "manageMenu": "Avisos de conflicto ocultos ({count})",
+    "manageTitle": "Avisos de conflicto ocultos",
+    "manageHint": "Los avisos para estos pares permanecen ocultos hasta que cambie la versión de alguno de los dos mods.",
+    "manageEmpty": "No hay pares marcados como correctos actualmente.",
+    "clearAll": "Mostrar todos de nuevo",
+    "pairItem": "{a} + {b}"
   },
   "reportContents": {
     "title": "Qué hay en este informe",

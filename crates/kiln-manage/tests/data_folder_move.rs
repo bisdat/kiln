@@ -2854,3 +2854,25 @@ fn a_short_form_look_alike_is_never_touched() {
     assert!(why.starts_with(dfm::guard_reason::LEFT_SET_ASIDE), "{c:?}");
     assert!(!c.done);
 }
+
+#[test]
+fn profile_acknowledged_foreign_clashes_survive_data_folder_move() {
+    let fx = Fixture::build("foreign-clash-ack-move");
+    let acked = kiln_manage::foreign_overlap::acknowledge_pair(
+        &fx.dirs,
+        &fx.active,
+        "shroudforge:building-tools",
+        "0.35.3",
+        "eml:unified-tweaks",
+        "2.4.1",
+    )
+    .unwrap();
+    let to = fx.base.join("moved-ack");
+    let _ = dfm::move_to(&located(&fx.env), &fx.env, &to, &Facts::all_clear(), None, &MoveOptions::default(), &mut NoProgress).unwrap();
+    let new_dirs = located(&fx.env).dirs;
+    assert_eq!(new_dirs.root, to);
+    assert_eq!(kiln_manage::foreign_overlap::list_acknowledged(&new_dirs, &fx.active).unwrap(), acked);
+    let c = dfm::remove_old_copy(&fx.env, &mut NoProgress).unwrap();
+    assert!(c.done, "{c:?}");
+    assert!(!fx.dirs.profile(&fx.active).join(kiln_manage::foreign_overlap::ACK_FILE).exists());
+}

@@ -1851,7 +1851,15 @@
       "loadsServer": {
         "other": "サーバーで {count} 個のモッドが読み込まれます。"
       },
-      "notLoadingCount": "{count} 個がオンですが読み込まれません。"
+      "notLoadingCount": "{count} 個がオンですが読み込まれません。",
+      "copyModList": "モッド一覧をコピー",
+      "copied": "コピーしました",
+      "copiedTitle": "モッド一覧をコピーしました",
+      "copiedDetail": {
+        "other": "{count} 個のモッドをクリップボードにコピーしました。"
+      },
+      "copyFailed": "モッド一覧をコピーできませんでした",
+      "noClipboard": "ここではクリップボードを利用できません。"
     },
     "list": {
       "inGameFolder": "ゲームフォルダー内",
@@ -3950,6 +3958,25 @@
   "shroudlinkNotice": {
     "title": "Shroudlink クライアントアドオン",
     "switchOn": "アドオンをオン"
+  },
+  "foreignClashNotice": {
+    "title": {
+      "other": "{count} 組のモッドが同じゲームコードを変更しています"
+    },
+    "lastStart": "前回のゲーム起動時に検出 ({when})。",
+    "fix": "Kiln はどちらも停止しません。確実に動作させるには、どちらか一方をオフにしてください。",
+    "switchOff": "{name} をオフにする",
+    "markOk": "問題なく動作するので今後表示しない",
+    "showAgain": "再表示",
+    "hiddenCount": {
+      "other": "{count} 組を問題なしとしてマーク済み。"
+    },
+    "manageMenu": "非表示の競合警告 ({count})",
+    "manageTitle": "非表示の競合警告",
+    "manageHint": "これらの組み合わせの警告は、どちらかのモッドのバージョンが変わるまで非表示になります。",
+    "manageEmpty": "現在問題なしとしてマークされている組み合わせはありません。",
+    "clearAll": "すべて再表示",
+    "pairItem": "{a} + {b}"
   },
   "reportContents": {
     "title": "このレポートの中身",
