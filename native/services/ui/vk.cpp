@@ -281,6 +281,7 @@ struct Swap {
     uint32_t submitted_images = 0; // at most 16 swapchain images
     bool mixed_queues = false, reacquired = false;
     bool wait_said = false; // at most one frame-timeout diagnostic per swapchain
+    bool suboptimal_said = false; // at most one VK_SUBOPTIMAL_KHR diagnostic per swapchain
     VkRenderPass pass = VK_NULL_HANDLE;
     std::vector<VkImage> images;
     std::vector<VkImageView> views;
@@ -1605,17 +1606,23 @@ void guarded_collect_external() {
     g_mu.unlock();
 }
 
-// Present waits may still be pending when it returns (OUT_OF_DATE still enqueues them). Leave changed targets
-// alone until recreation; a fresh swapchain gets fresh per-image semaphores and resumes drawing.
+// Present waits may still be pending when it returns (OUT_OF_DATE still enqueues them). Leave error targets
+// alone until recreation; a fresh swapchain gets fresh per-image semaphores and resumes drawing. VK_SUBOPTIMAL_KHR
+// is a success code (presentation succeeded and image ownership returns on reacquire), so the overlay keeps drawing.
 void present_result(const VkPresentInfoKHR* info, VkResult result, VkQueue queue, VkSemaphore replacement) {
+    static_assert(vk_present::kVkSuccess == VK_SUCCESS &&
+                  vk_present::kVkSuboptimalKhr == VK_SUBOPTIMAL_KHR &&
+                  vk_present::kVkErrorOutOfHostMemory == VK_ERROR_OUT_OF_HOST_MEMORY &&
+                  vk_present::kVkErrorOutOfDeviceMemory == VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+                  vk_present::kVkErrorDeviceLost == VK_ERROR_DEVICE_LOST &&
+                  vk_present::kVkErrorSurfaceLostKhr == VK_ERROR_SURFACE_LOST_KHR &&
+                  vk_present::kVkErrorOutOfDateKhr == VK_ERROR_OUT_OF_DATE_KHR &&
+                  vk_present::kVkErrorPresentTimingQueueFullExt == VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT &&
+                  vk_present::kVkErrorFullScreenExclusiveModeLostExt == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT);
     if (!info || result == VK_SUCCESS) return; // aggregate success means every swapchain succeeded
-    const bool per_swap = info->pResults && (result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR ||
-        result == VK_ERROR_SURFACE_LOST_KHR || result == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT ||
-        result == VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT);
+    const bool per_swap = vk_present::uses_per_swap_results(static_cast<int32_t>(result), info->pResults != nullptr);
     std::lock_guard<std::mutex> lk(g_mu);
-    // Only the two OOM results guarantee nothing was enqueued. DEVICE_LOST makes no such promise;
-    // OUT_OF_DATE, SURFACE_LOST, fullscreen loss and presentation-timing queue-full still enqueue waits.
-    if (replacement && (result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY)) {
+    if (replacement && vk_present::should_restore_present_waits(static_cast<int32_t>(result))) {
         VkResult restored = VK_ERROR_INITIALIZATION_FAILED;
         for (uint32_t i = 0; i < info->swapchainCount; ++i) {
             auto s = g_swaps.find(info->pSwapchains[i]);
@@ -1640,7 +1647,15 @@ void present_result(const VkPresentInfoKHR* info, VkResult result, VkQueue queue
         if (r == VK_SUCCESS) continue;
         auto it = g_swaps.find(info->pSwapchains[i]);
         if (it == g_swaps.end() || !it->second.drawable) continue;
-        it->second.drawable = false;
+        const auto outcome = vk_present::apply_present_result(it->second.drawable, static_cast<int32_t>(r));
+        if (outcome == vk_present::PresentOutcome::suboptimal) {
+            if (!it->second.suboptimal_said) {
+                it->second.suboptimal_said = true;
+                logf(KILN_LOG_INFO, "ui: present of swapchain %p returned %d (%s); overlay continues drawing",
+                     reinterpret_cast<void*>(it->first), static_cast<int>(r), vk_name(r));
+            }
+            continue;
+        }
         logf(KILN_LOG_WARN, "ui: present of swapchain %p returned %d (%s); overlay skips it until recreation and retains its semaphores", reinterpret_cast<void*>(it->first), static_cast<int>(r), vk_name(r));
     }
 }

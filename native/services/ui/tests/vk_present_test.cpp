@@ -183,5 +183,42 @@ int main() {
         check(faulted_after_submit.errors.empty() && all_unsignalled(faulted_after_submit),
               "a fault after the submit: the present waits on Kiln's semaphore");
     }
+
+    // present_result state machine (kiln#216): VK_SUCCESS and VK_SUBOPTIMAL_KHR keep drawing; negative errors pause until recreate.
+    {
+        check(classify_present(kVkSuccess) == PresentOutcome::ok, "VK_SUCCESS classifies as ok");
+        check(classify_present(kVkSuboptimalKhr) == PresentOutcome::suboptimal, "VK_SUBOPTIMAL_KHR classifies as suboptimal");
+        for (int32_t err : {kVkErrorOutOfDateKhr, kVkErrorSurfaceLostKhr, kVkErrorDeviceLost,
+                            kVkErrorOutOfHostMemory, kVkErrorOutOfDeviceMemory,
+                            kVkErrorFullScreenExclusiveModeLostExt, kVkErrorPresentTimingQueueFullExt}) {
+            check(classify_present(err) == PresentOutcome::pause, "negative present result pauses swapchain");
+        }
+
+        bool drawable = true;
+        check(apply_present_result(drawable, kVkSuccess) == PresentOutcome::ok && drawable, "VK_SUCCESS keeps drawable true");
+        for (int frame = 0; frame < 300; ++frame) {
+            check(apply_present_result(drawable, kVkSuboptimalKhr) == PresentOutcome::suboptimal && drawable,
+                  "sustained VK_SUBOPTIMAL_KHR without recreation keeps swapchain drawable");
+        }
+        check(apply_present_result(drawable, kVkErrorOutOfDateKhr) == PresentOutcome::pause && !drawable,
+              "VK_ERROR_OUT_OF_DATE_KHR pauses swapchain until recreation");
+        // Recreation makes a fresh swapchain with drawable = true.
+        drawable = true;
+        check(apply_present_result(drawable, kVkSuccess) == PresentOutcome::ok && drawable,
+              "swapchain recreation restores drawable state");
+        check(apply_present_result(drawable, kVkErrorDeviceLost) == PresentOutcome::pause && !drawable,
+              "VK_ERROR_DEVICE_LOST pauses swapchain");
+
+        check(uses_per_swap_results(kVkSuboptimalKhr, true), "VK_SUBOPTIMAL_KHR uses pResults when provided");
+        check(!uses_per_swap_results(kVkSuboptimalKhr, false), "null pResults falls back to aggregate result");
+        check(uses_per_swap_results(kVkErrorOutOfDateKhr, true), "VK_ERROR_OUT_OF_DATE_KHR uses pResults when provided");
+        check(!uses_per_swap_results(kVkErrorDeviceLost, true), "VK_ERROR_DEVICE_LOST applies to all swapchains");
+        check(!uses_per_swap_results(kVkSuccess, true), "aggregate VK_SUCCESS skips per-swapchain loop");
+        check(should_restore_present_waits(kVkErrorOutOfHostMemory) && should_restore_present_waits(kVkErrorOutOfDeviceMemory),
+              "only OOM results restore game present waits");
+        check(!should_restore_present_waits(kVkSuboptimalKhr) && !should_restore_present_waits(kVkErrorOutOfDateKhr) &&
+                  !should_restore_present_waits(kVkErrorDeviceLost),
+              "non-OOM results never re-submit wait restoration");
+    }
     std::printf("vk_present: %u checks passed\n", checks);
 }

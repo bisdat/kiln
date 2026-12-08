@@ -65,7 +65,7 @@ Service: `native/services/ui` (`kiln.ui`), managed `Kiln.Ui`; usage `docs/kiln/u
    generations after a fenced draw on a reacquired successor image in the same swapchain chain and on the same queue
    (the [Khronos recreation pattern](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html)).
    Without that proof it keeps the semaphores until device teardown. Active and retired semaphores are bounded to 128
-   per device; if no reservation fits, drawing stops rather than recycling a pending wait. OUT_OF_DATE/SUBOPTIMAL targets are skipped until recreated. Cached mod images and
+   per device; if no reservation fits, drawing stops rather than recycling a pending wait. Present-error targets (`OUT_OF_DATE`/`SURFACE_LOST`) are skipped until recreated, while `VK_SUBOPTIMAL_KHR` (a Vulkan success result) keeps drawing. Cached mod images and
    face batches survive normal recreation. A format or output-transfer
    change rebuilds ImGui's pipeline (`ImGui_ImplVulkan_CreateMainPipeline`). HDR10 and floating-point scRGB select
    200-nit fragment variants for ImGui and world faces (`shaders/overlay_color.glsl`); SDR keeps the original shaders.

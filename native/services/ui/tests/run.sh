@@ -39,6 +39,8 @@ if [[ -f $here/xess_test.cpp ]]; then  # the XeSS backend's test (dev29/upscale-
 fi
 # Vulkan OOM: real ImGui backend over a fake driver, budget preflight and clean failure; no game or GPU.
 bash "$here/vk_oom_test.sh"
+# Vulkan present, swapchain recreation, bounded waits, and VK_SUBOPTIMAL_KHR: production vk.cpp paths over a fake driver.
+bash "$here/vk_vsync_test.sh"
 # the overlay's image budget: the descriptor pool holds every image Kiln lets exist, uploads spread over frames (image_budget.h)
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$here/image_budget_test.cpp" -o "$out/image_budget_test"
 "$out/image_budget_test" "$here/../vk.cpp"
