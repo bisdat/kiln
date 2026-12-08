@@ -373,11 +373,57 @@ int main() {
     fake_caller_ret = 0x7001;
     CHECK(hk_avail(ESSENCE, nullptr, nullptr) == 3);
 
+    // Trailing count-0 row for duplicate item clears rather than keeping earlier count
+    {
+        const KilnStationStack dup_zero[] = {{ESSENCE, 25}, {ESSENCE, 0}};
+        CHECK(t_set_gem_stock(1, dup_zero, 2) == KILN_OK && !g_gem_on.load());
+    }
+
+    // Active g_gem_on takes precedence over stale g_craft_on on AvailableListRet and shields other sites
+    CHECK(t_set_gem_stock(1, snap, 1) == KILN_OK && g_gem_on.load());
+    {
+        std::lock_guard lk(g_craft_mu);
+        g_craft_have[ESSENCE] = 99;
+        g_craft_have[OTHER] = 50;
+        g_craft_on.store(true);
+    }
+    fake_caller_ret = 0x7001;
+    CHECK(hk_avail(ESSENCE, nullptr, nullptr) == 28 && hk_avail(OTHER, nullptr, nullptr) == 3);
+    fake_caller_ret = 0x7002;
+    CHECK(hk_avail(ESSENCE, nullptr, nullptr) == 3);
+    {
+        std::lock_guard lk(g_craft_mu);
+        g_craft_have.clear();
+        g_craft_on.store(false);
+    }
+    CHECK(t_set_gem_stock(0, nullptr, 0) == KILN_OK && !g_gem_on.load());
+
+    // If kiln.ui.values refuses linked hooks, set_gem_stock returns the error, disables g_gem_on, and warns once
+    logs.clear();
+    fixture::uv_result = KILN_ERR_UNAVAILABLE;
+    CHECK(t_set_gem_stock(1, snap, 1) == KILN_ERR_UNAVAILABLE && !g_gem_on.load());
+    fake_caller_ret = 0x7001;
+    CHECK(hk_avail(ESSENCE, nullptr, nullptr) == 3);
+    CHECK(t_set_gem_stock(1, snap, 1) == KILN_ERR_UNAVAILABLE && !g_gem_on.load());
+    {
+        int warns = 0;
+        for (const auto& l : logs)
+            if (l.find("could not be installed") != std::string::npos) ++warns;
+        CHECK(warns == 1);
+    }
+    fixture::uv_result = KILN_OK;
+
     // ---- 10. Stand-down on foreign code over gems/PayLines ----
     g_gems_ready.store(false); g_gems_hooked.store(false); g_gems_off.store(false);
     foreign = {pay_lines + 0x10};
     gems_server_pre();
     CHECK(g_gems_off.load() && !g_gems_ready.load() && lowered["crafting.gem_sources"] == KILN_CAP_REASON_FAULTED);
+
+    // ---- 11. World teardown clears client gem stock and notifies ui.values ----
+    CHECK(t_set_gem_stock(1, snap, 1) == KILN_OK && g_gem_on.load());
+    const size_t before_close_uv = fixture::uv_calls.size();
+    stations_world_closed();
+    CHECK(!g_gem_on.load() && fixture::uv_calls.size() == before_close_uv + 1 && fixture::uv_calls.back().on == 0);
 
     std::printf("gem_sources_test: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;

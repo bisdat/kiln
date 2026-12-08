@@ -2168,24 +2168,29 @@ uint32_t __fastcall hk_avail(uint32_t item, const void* view, const void* stock)
     const uint32_t game = h_avail.call<uint32_t>(item, view, stock);
     const uint32_t site = stock_ui_site(ret, g_avail_sites);
     if (site == kAvailOther) return game;
+    if (g_gem_on.load(std::memory_order_acquire)) {
+        if (site == kAvailMenuList) {
+            if (const uint32_t extra = avail_gem_extra(item))
+                return static_cast<uint32_t>(std::min<uint64_t>(uint64_t{game} + extra, 0x7fffffffu));
+        }
+        return game;
+    }
+    if (g_altar_on.load(std::memory_order_acquire)) {
+        if (site == kAvailMenuList || site == kAvailMenuOption) {
+            uint64_t have = 0;
+            const bool named = avail_altar_snapshot(item, &have);
+            uint32_t fixed = 0;
+            if (stock_ui_needs_fixed(site, named, have, game) && (!g_avail_fixed || !fixed_slots(item, view, &fixed))) {
+                g_avail_faults.fetch_add(1, std::memory_order_relaxed);
+                return game;
+            }
+            return avail_shown(item, game, site, named, have, fixed);
+        }
+        return game;
+    }
     if (g_craft_on.load(std::memory_order_acquire)) {
         uint64_t have = 0;
         const bool named = avail_snapshot(item, &have);
-        uint32_t fixed = 0;
-        if (stock_ui_needs_fixed(site, named, have, game) && (!g_avail_fixed || !fixed_slots(item, view, &fixed))) {
-            g_avail_faults.fetch_add(1, std::memory_order_relaxed);
-            return game;
-        }
-        return avail_shown(item, game, site, named, have, fixed);
-    }
-    if (g_gem_on.load(std::memory_order_acquire) && site == kAvailMenuList) {
-        if (const uint32_t extra = avail_gem_extra(item))
-            return static_cast<uint32_t>(std::min<uint64_t>(uint64_t{game} + extra, 0x7fffffffu));
-        return game;
-    }
-    if (g_altar_on.load(std::memory_order_acquire) && (site == kAvailMenuList || site == kAvailMenuOption)) {
-        uint64_t have = 0;
-        const bool named = avail_altar_snapshot(item, &have);
         uint32_t fixed = 0;
         if (stock_ui_needs_fixed(site, named, have, game) && (!g_avail_fixed || !fixed_slots(item, view, &fixed))) {
             g_avail_faults.fetch_add(1, std::memory_order_relaxed);
@@ -2209,12 +2214,14 @@ uintptr_t g_avail_option_at = 0;           // the join; 0: this build calls UiAv
 int64_t g_avail_option_slot = 0, g_avail_option_flag = 0;  // set once by avail_resolve, before the hook can go in
 
 void avail_option_impl(KilnRegisters& r) {
+    if (g_gem_on.load(std::memory_order_acquire)) return;
+    const bool use_altar = g_altar_on.load(std::memory_order_acquire);
+    if (!use_altar && !g_craft_on.load(std::memory_order_acquire)) return;
     const auto* menu = rd<const uint8_t*>(reinterpret_cast<const void*>(r.rbp), g_avail_option_slot);
     if (!menu || !rd<uint8_t>(menu, g_avail_option_flag)) return;  // the bag alone: the game's own count
     const uint32_t item = rd<uint32_t>(reinterpret_cast<const void*>(r.rsi), 0), game = static_cast<uint32_t>(r.rdi);
     uint64_t have = 0;
-    const bool named = g_craft_on.load(std::memory_order_acquire) ? avail_snapshot(item, &have)
-                                                                  : avail_altar_snapshot(item, &have);
+    const bool named = use_altar ? avail_altar_snapshot(item, &have) : avail_snapshot(item, &have);
     const uint32_t out = avail_shown(item, game, kAvailMenuOption, named, have, 0);
     if (out != game) r.rdi = out;  // a 32-bit register: the upper half is zero
 }
@@ -5277,23 +5284,24 @@ KilnResult KILN_CALL t_set_gem_stock(uint32_t on, const KilnStationStack* rows, 
     if (on > 1 || (on && (count > KILN_STATIONS_MAX_GEM_STOCK || (count && !rows)))) return KILN_ERR_INVALID_ARGUMENT;
     for (uint32_t i = 0; on && i < count; ++i)
         if (!rows[i].item) return KILN_ERR_INVALID_ARGUMENT;
+    static std::mutex uv_mu;
+    std::lock_guard uv_lock(uv_mu);
     bool was = false;
-    size_t kept = 0;
     std::vector<KilnUiGemForgeStock> uv_rows;
-    if (on && count) {
-        uv_rows.reserve(count);
-        for (uint32_t i = 0; i < count; ++i)
-            if (rows[i].count) uv_rows.push_back({rows[i].item, rows[i].count});
-    }
     {
         std::lock_guard lock(g_gem_snap_mu);
         was = g_gem_on.load(std::memory_order_relaxed);
         g_gem_have.clear();
-        if (on)
-            for (const auto& r : uv_rows) g_gem_have[r.item] = r.count;
-        kept = g_gem_have.size();
-        g_gem_on.store(on != 0 && kept != 0, std::memory_order_release);
+        if (on && count) {
+            for (uint32_t i = 0; i < count; ++i)
+                if (rows[i].count) g_gem_have[rows[i].item] = rows[i].count;
+                else g_gem_have.erase(rows[i].item);
+            uv_rows.reserve(g_gem_have.size());
+            for (const auto& [item, c] : g_gem_have) uv_rows.push_back({item, c});
+        }
+        g_gem_on.store(on != 0 && !g_gem_have.empty(), std::memory_order_release);
     }
+    const size_t kept = uv_rows.size();
     const bool now_on = on != 0 && kept != 0;
     if ((now_on || was) && g_api && g_api->service) {
         const auto* uv = static_cast<const KilnUiValuesApi*>(g_api->service(str(KILN_UI_VALUES_SERVICE), KILN_UI_VALUES_VERSION));
@@ -5302,9 +5310,19 @@ KilnResult KILN_CALL t_set_gem_stock(uint32_t on, const KilnStationStack* rows, 
             uv->gemforge_linked_stock) {
             const KilnResult rc = uv->gemforge_linked_stock(now_on ? 1u : 0u, uv_rows.empty() ? nullptr : uv_rows.data(),
                                                             static_cast<uint32_t>(uv_rows.size()));
-            if (now_on && rc == KILN_ERR_UNAVAILABLE && g_gems_feat && !g_gems_off.load(std::memory_order_relaxed)) {
-                LOGW("gems: client Gem Forge price-test hooks for linked sources could not be installed (kiln.ui.values returned %d)",
-                     static_cast<int>(rc));
+            if (now_on && rc != KILN_OK) {
+                {
+                    std::lock_guard lock(g_gem_snap_mu);
+                    g_gem_have.clear();
+                    g_gem_on.store(false, std::memory_order_release);
+                }
+                static std::atomic<bool> logged_uv_refusal{false};
+                if (rc == KILN_ERR_UNAVAILABLE && g_gems_feat && !g_gems_off.load(std::memory_order_relaxed) &&
+                    !logged_uv_refusal.exchange(true, std::memory_order_relaxed)) {
+                    LOGW("gems: client Gem Forge price-test hooks for linked sources could not be installed (kiln.ui.values returned %d)",
+                         static_cast<int>(rc));
+                }
+                return rc;
             }
         }
     }
@@ -6680,8 +6698,24 @@ void altar_resolve() {
 
 void altar_server_pre() {
     if (!g_altar_feat || !G.registered_ok || g_altar_off.load()) return;
+    if (g_altar_hooked.load() && (g_altar_ready.load() || !g_registered.any_altar())) return;
     const bool any_sources = !g_registered.empty() || [&] { std::lock_guard lk(g_mu); return !g_sources.empty(); }();
     if (!any_sources) return;
+    LockCodeRefusal why;
+    if (!lock_dep_ok(g_altar.apply_fn, 0x40, "items/RecipeApply", &why) ||
+        !lock_dep_ok(g_altar.paid - 5, 16, "items/RecipeApply's payment call (rules/RecipePaid)", &why)) {
+        g_altar_off.store(true);
+        g_altar_ready.store(false);
+        if (g_altar_hooked.exchange(false)) h_altar_apply.revoke();
+        PreviewCodeRefusal p{why.name, why.at, why.size, why.state, why.rc};
+        char note[512]{};
+        preview_code_note(p, note, sizeof note);
+        LOGW("altar: Flame Altar / Flame upgrades from linked sources stand down%s (the game's own upgrade payment is used)",
+             note);
+        lower("crafting.altar_sources", KILN_CAP_REASON_FAULTED,
+              "another module patched items/RecipeApply (see kiln.log)");
+        return;
+    }
     if (!g_altar_hooked.load()) {
         if (!h_altar_apply.install(g_api, g_owner, g_altar.apply_fn, reinterpret_cast<void*>(&hk_altar_apply),
                                    "altar/RecipeApply")) {
@@ -7249,6 +7283,8 @@ void stations_world_closed() {
         g_craft_have.clear();
         g_craft_on.store(false, std::memory_order_release);
     }
+    t_set_gem_stock(0, nullptr, 0);
+    t_set_altar_stock(0, nullptr, 0);
     fill_clear();
     g_known.clear();
     g_stations.clear();

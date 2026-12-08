@@ -114,6 +114,7 @@ KilnResult KILN_CALL session(KilnSessionInfo* info) { info->state = KILN_SESSION
 KilnResult KILN_CALL position(KilnEntity e, KilnVec3* out) { *out = {}; return e == 1 && fixture::in_base ? KILN_OK : KILN_ERR_NOT_FOUND; }
 
 std::map<uintptr_t, int> raw_links;
+std::vector<uintptr_t> foreign, managed;
 uintptr_t fake_caller_ret = 0;
 uint32_t fake_avail_game = 0, fake_fixed_game = 0;
 uint32_t __fastcall fake_avail_orig(uint32_t, const void*, const void*) { return fake_avail_game; }
@@ -132,8 +133,11 @@ KilnResult KILN_CALL raw_hook(KilnOwner, uintptr_t target, const KilnHookOrder*,
 }
 uintptr_t KILN_CALL hook_caller(KilnHandle) { return fake_caller_ret; }
 KilnResult KILN_CALL revoke(KilnHandle) { return KILN_OK; }
-KilnResult KILN_CALL code_state(uintptr_t, size_t, uint32_t* state, uint64_t* generation) {
-    *state = KILN_CODE_ORIGINAL; *generation = 0; return KILN_OK;
+KilnResult KILN_CALL code_state(uintptr_t at, size_t n, uint32_t* state, uint64_t* generation) {
+    *state = KILN_CODE_ORIGINAL; *generation = 0;
+    for (uintptr_t m : managed) if (m >= at && m - at < n) *state = KILN_CODE_MANAGED;
+    for (uintptr_t f : foreign) if (f >= at && f - at < n) *state = KILN_CODE_FOREIGN;
+    return KILN_OK;
 }
 KilnHooksApi hooks = [] {
     KilnHooksApi t{};
@@ -371,6 +375,57 @@ int main() {
     t_preview.altar = false;
     CHECK(craft_preview_impl(tx, &costs, PLAYER, 1, nullptr, recipe_paid, 4) == 0);
     { std::lock_guard lk(g_craft_mu); g_craft_have.clear(); g_craft_on.store(false); }
+
+    // ---- 8. Active g_altar_on takes precedence over stale g_craft_on in hk_avail AND avail_option_impl ----
+    CHECK(t_set_altar_stock(1, asnap, 2) == KILN_OK && g_altar_on.load());
+    {
+        std::lock_guard lk(g_craft_mu);
+        g_craft_have[SHROUD_CORE] = 50;
+        g_craft_have[WOOD] = 40;
+        g_craft_on.store(true);
+    }
+    fake_avail_game = 3; fake_fixed_game = 0; fake_caller_ret = 0x8001;
+    CHECK(hk_avail(SHROUD_CORE, nullptr, nullptr) == 8);
+    CHECK(hk_avail(WOOD, nullptr, nullptr) == 3);
+    fake_caller_ret = 0x8002;
+    CHECK(hk_avail(SHROUD_CORE, nullptr, nullptr) == 3);
+
+    g_avail_option_slot = 0x10;
+    g_avail_option_flag = 4;
+    uint8_t opt_frame[0x40] = {}, opt_menu[0x20] = {};
+    opt_menu[4] = 1;
+    wr(opt_frame, 0x10, opt_menu);
+    uint32_t opt_item = SHROUD_CORE;
+    KilnRegisters opt_r{};
+    opt_r.rbp = reinterpret_cast<uintptr_t>(opt_frame);
+    opt_r.rsi = reinterpret_cast<uintptr_t>(&opt_item);
+    opt_r.rdi = 3;
+    avail_option_impl(opt_r);
+    CHECK(opt_r.rdi == 8);
+    opt_item = WOOD; opt_r.rdi = 3;
+    avail_option_impl(opt_r);
+    CHECK(opt_r.rdi == 3);
+    { std::lock_guard lk(g_craft_mu); g_craft_have.clear(); g_craft_on.store(false); }
+
+    // ---- 9. altar_server_pre coexists with KILN_CODE_MANAGED (hk_preview_apply) and stands down on KILN_CODE_FOREIGN ----
+    g_altar_ready.store(false); g_altar_hooked.store(false); g_altar_off.store(false);
+    managed = {apply_fn};
+    foreign.clear();
+    altar_server_pre();
+    CHECK(!g_altar_off.load() && g_altar_hooked.load() && g_altar_ready.load());
+    managed.clear();
+
+    g_altar_ready.store(false); g_altar_hooked.store(false); g_altar_off.store(false); lowered.clear();
+    foreign = {recipe_paid - 5};
+    altar_server_pre();
+    CHECK(g_altar_off.load() && !g_altar_ready.load() && !g_altar_hooked.load() &&
+          lowered["crafting.altar_sources"] == KILN_CAP_REASON_FAULTED);
+    foreign.clear();
+
+    // ---- 10. World teardown clears client altar stock ----
+    CHECK(t_set_altar_stock(1, asnap, 2) == KILN_OK && g_altar_on.load());
+    stations_world_closed();
+    CHECK(!g_altar_on.load());
 
     std::printf("altar_sources_test: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;
