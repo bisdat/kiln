@@ -142,6 +142,8 @@ struct Engine {
     // place. Needs give_equip_ok, the game's EquipLocationKind and the in-place equip/unequip/commit probes.
     EquipLocationKindFn equip_location_kind = nullptr;
     bool give_equip_instance_ammo_ok = false;
+    // #186: Equip(..., KILN_ITEMS_EQUIP_IN_PLACE) selects kind-4 items in place using SelectEquipment and EquipLocationKind.
+    bool equip_in_place_ok = false;
     // feature items.equip_sets (v6): the commit's own rollback conditions, captured from InventoryCommit's first bytes
     // (sigdb @items/CommitGuards): flags byte (bit 0x40 = roll back), the InventoryEmptyState accessor's slot, the touched
     // inventories' count. A set refuses before the commit when either would make the commit roll back by itself.

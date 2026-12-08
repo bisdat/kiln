@@ -1611,6 +1611,7 @@ KilnResult KILN_CALL t_status2(KilnItemsStatus2* out) {
     if (instances_on()) out->reserved |= KILN_ITEMS_HAS_REPLACE_LINKED;  // 0.2.0-dev.32.11: give takes the declared replacement
     out->reserved |= KILN_ITEMS_HAS_CHECKED_TAKE;  // 0.2.0-dev.32.11: take takes KILN_ITEMS_TAKE_CHECKED (gear needs the gem accessor)
     if (history_available()) out->reserved |= KILN_ITEMS_HAS_MOVE_MARKS;  // 0.2.0-dev.32.12: read_marked, KILN_ITEMS_TAKE_UNMOVED
+    if (E.equip_in_place_ok) out->reserved |= KILN_ITEMS_HAS_EQUIP_IN_PLACE;  // #186: KILN_ITEMS_EQUIP_IN_PLACE
     out->moves_done = g_moves_done.load();
     out->names_found = names_found();
     if (!out->detail[0]) {
@@ -2520,6 +2521,7 @@ void resolve() {
         sym("items/EquipLocationKind",&E.equip_location_kind) &&
         qualified_code(kiln::hooks_v2(g_api), reinterpret_cast<uintptr_t>(E.equip_location_kind), kEquipLocationKindCode);
     if (!E.give_equip_instance_ammo_ok) E.equip_location_kind=nullptr;
+    E.equip_in_place_ok = E.equip_ok && E.give_equip_instance_ammo_ok;
     if (E.give_equip_ok)
         LOGI("give-and-equip: instance-backed ammo (eternal spells) %s", E.give_equip_instance_ammo_ok ? "on" : "OFF");
     if (E.tx_ok) {

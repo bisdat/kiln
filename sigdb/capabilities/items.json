@@ -1198,7 +1198,7 @@
         "Items.Catalog"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2360"
+        "native/services/items/items.cpp:2361"
       ],
       "confidence": "checked",
       "note": "the item registry walked for the catalog (max stack, flags)"
@@ -1234,9 +1234,9 @@
             "items/setup.operator"
           ],
           "literals": [
-            "native/services/items/engine.h:207 kSetupBlock 0xF0 (InventoryTx setup block)",
-            "native/services/items/equip.cpp:315 setup flags 0x04",
-            "native/services/items/equip.cpp:318 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
+            "native/services/items/engine.h:209 kSetupBlock 0xF0 (InventoryTx setup block)",
+            "native/services/items/equip.cpp:327 setup flags 0x04",
+            "native/services/items/equip.cpp:330 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
             "native/services/items/engine.h:23 Result12 {u8 error; pad; u32 zero; u32 value}"
           ],
           "at": "native/services/items/gear.cpp:744"
@@ -1324,10 +1324,12 @@
       },
       "writes": [
         {
-          "what": "a player's equip or unequip: the game's EquipItem / UnequipItem on Kiln's own InventoryTx (set up as equipment_actions does), committed or rolled back, in the program kiln_items_equip",
+          "what": "a player's equip or unequip: the game's EquipItem / UnequipItem (or with InPlace on EquipLocationKind 4 items, SelectEquipment directly on owned player storage and Generic cells without moving stacks) on Kiln's own InventoryTx, committed or rolled back, in kiln_items_equip",
           "via": [
             "items/EquipItem",
             "items/UnequipItem",
+            "items/SelectEquipment",
+            "items/EquipLocationKind",
             "items/ReadOther",
             "items/ItemRegistryFind",
             "items/InventoryTxCtor",
@@ -1347,29 +1349,31 @@
             "keen::actor::StateFlag.Dead"
           ],
           "literals": [
-            "native/services/items/engine.h:207 kSetupBlock 0xF0 (InventoryTx setup block)",
-            "native/services/items/equip.cpp:315 setup flags 0x04",
-            "native/services/items/equip.cpp:318 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
+            "native/services/items/engine.h:209 kSetupBlock 0xF0 (InventoryTx setup block)",
+            "native/services/items/equip.cpp:327 setup flags 0x04",
+            "native/services/items/equip.cpp:330 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
             "native/services/items/engine.h:23 Result12 {u8 error; pad; u32 zero; u32 value}",
             "native/services/items/equip.cpp:50 kSelectionSize 216 (SlotSelection, 20 x InventorySlotId at +0)",
             "native/services/items/equip_logic.h:17 kEquipSlotChoose 24 (EquipmentSlot::Invalid)",
-            "native/services/items/equip_logic.h:21 selection_index: EquipmentSlot 0-16 and 21-23 to SlotSelection entries",
-            "native/services/items/engine.h:208 kInventorySize 96, kSetupSize 84",
-            "native/services/items/equip.cpp:389 ItemInfo +0x104 EquipmentSlotType (only picks the refusal text)"
+            "native/services/items/equip_logic.h:22 selection_index: EquipmentSlot 0-16 and 21-23 to SlotSelection entries",
+            "native/services/items/equip_logic.h:47 in_place_slot_of: EquipmentSlot 12, 14, 15, 16 for InPlace ANY",
+            "native/services/items/engine.h:210 kInventorySize 96, kSetupSize 84",
+            "native/services/items/equip.cpp:425 ItemInfo +0x104 EquipmentSlotType"
           ],
-          "at": "native/services/items/equip.cpp:393-428"
+          "at": "native/services/items/equip.cpp:428-501"
         }
       ],
       "api": [
         "Items.Equip",
-        "Items.Unequip"
+        "Items.Unequip",
+        "Items.InPlaceEquipsAvailable"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2494-2495",
+        "native/services/items/items.cpp:2502-2526",
         "native/services/items/equip.cpp:196-231",
-        "native/services/items/equip.cpp:313-330",
-        "native/services/items/equip.cpp:349-454",
-        "native/services/items/equip.cpp:1025-1084"
+        "native/services/items/equip.cpp:325-342",
+        "native/services/items/equip.cpp:367-567",
+        "native/services/items/equip.cpp:1137-1196"
       ],
       "confidence": "checked"
     },
@@ -1408,9 +1412,9 @@
             "items/setup.operator"
           ],
           "literals": [
-            "native/services/items/engine.h:207 kSetupBlock 0xF0 (InventoryTx setup block)",
-            "native/services/items/equip.cpp:315 setup flags 0x04",
-            "native/services/items/equip.cpp:318 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
+            "native/services/items/engine.h:209 kSetupBlock 0xF0 (InventoryTx setup block)",
+            "native/services/items/equip.cpp:327 setup flags 0x04",
+            "native/services/items/equip.cpp:330 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
             "native/services/items/engine.h:23 Result12 {u8 error; pad; u32 zero; u32 value}",
             "native/services/items/setexec.cpp:305 ItemInfo +0x104 EquipmentSlotType",
             "native/services/items/engine.cpp:852 ItemInfo +0x104 into the catalog's equip_slot"
@@ -1424,7 +1428,7 @@
       ],
       "evidence": [
         "managed/services/Kiln.Items/EquipLayouts.cs:700-730",
-        "native/services/items/equip.cpp:1433-1438",
+        "native/services/items/equip.cpp:1547-1552",
         "native/services/items/setexec.cpp:190-230"
       ],
       "confidence": "checked"
@@ -1462,9 +1466,9 @@
             "items/setup.operator"
           ],
           "literals": [
-            "native/services/items/engine.h:207 kSetupBlock 0xF0 (InventoryTx setup block)",
-            "native/services/items/equip.cpp:315 setup flags 0x04",
-            "native/services/items/equip.cpp:318 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
+            "native/services/items/engine.h:209 kSetupBlock 0xF0 (InventoryTx setup block)",
+            "native/services/items/equip.cpp:327 setup flags 0x04",
+            "native/services/items/equip.cpp:330 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
             "native/services/items/engine.h:23 Result12 {u8 error; pad; u32 zero; u32 value}",
             "native/services/items/setexec.cpp:305 ItemInfo +0x104 EquipmentSlotType",
             "native/services/items/engine.cpp:852 ItemInfo +0x104 into the catalog's equip_slot"
@@ -1477,7 +1481,7 @@
       ],
       "evidence": [
         "managed/services/Kiln.Items/EquipLayouts.cs:721-729",
-        "native/services/items/equip.cpp:1419-1421"
+        "native/services/items/equip.cpp:1533-1535"
       ],
       "confidence": "checked"
     },
@@ -1520,9 +1524,9 @@
             "items/setup.operator"
           ],
           "literals": [
-            "native/services/items/engine.h:207 kSetupBlock 0xF0 (InventoryTx setup block)",
-            "native/services/items/equip.cpp:315 setup flags 0x04",
-            "native/services/items/equip.cpp:318 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
+            "native/services/items/engine.h:209 kSetupBlock 0xF0 (InventoryTx setup block)",
+            "native/services/items/equip.cpp:327 setup flags 0x04",
+            "native/services/items/equip.cpp:330 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
             "native/services/items/engine.h:23 Result12 {u8 error; pad; u32 zero; u32 value}",
             "native/services/items/setexec.cpp:107 the commit's rollback bit 0x40",
             "native/services/items/setexec.cpp:305 ItemInfo +0x104 EquipmentSlotType (plans where each entry goes)",
@@ -1537,7 +1541,7 @@
         "Items.EquipSet"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2499-2510",
+        "native/services/items/items.cpp:2500-2511",
         "native/services/items/setexec.cpp:73-127",
         "native/services/items/setexec.cpp:302-306",
         "native/services/items/sets.cpp:480-484",
@@ -1571,7 +1575,7 @@
           "literals": [
             "native/services/items/engine.cpp:907-927 the Fuel component's attribute block {u32 group; u16 values offset at +4; u8 flags at +6 (bit 0: has values); u8 count at +7; s32 values[]}",
             "native/services/items/engine.cpp:918 an attribute descriptor's value index (u16) at +0xC",
-            "native/services/items/engine.h:221-222 attribute ids Fuel 0x05b0bf75 and FuelMax 0xa00e2601 (FNV-1a of the attributes' GUIDs)",
+            "native/services/items/engine.h:223-224 attribute ids Fuel 0x05b0bf75 and FuelMax 0xa00e2601 (FNV-1a of the attributes' GUIDs)",
             "native/services/items/engine.cpp:994-997 an Inventory component's 8 slots of 12 bytes {u32 item; u32 count; u32 item entity} (the container walk)"
           ],
           "at": "native/services/items/engine.cpp:943-964"
@@ -1581,9 +1585,9 @@
         "Items.Fuel"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2471-2473",
+        "native/services/items/items.cpp:2472-2474",
         "native/services/items/engine.cpp:907-1004",
-        "native/services/items/engine.h:215-222"
+        "native/services/items/engine.h:217-224"
       ],
       "confidence": "checked",
       "note": "run_fuel_impl walks the target's inventories (or one entity) and changes each matched container's current water within its max. The attribute ids and the attribute block layout are compiled in; items/attr.fuel (the constant items.instances reads) is not used on this path."
@@ -2002,9 +2006,9 @@
             "items/op.stride"
           ],
           "literals": [
-            "native/services/items/engine.h:207 kSetupBlock 0xF0 (InventoryTx setup block)",
-            "native/services/items/equip.cpp:315 setup flags 0x04",
-            "native/services/items/equip.cpp:318 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
+            "native/services/items/engine.h:209 kSetupBlock 0xF0 (InventoryTx setup block)",
+            "native/services/items/equip.cpp:327 setup flags 0x04",
+            "native/services/items/equip.cpp:330 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
             "native/services/items/engine.h:23 Result12 {u8 error; pad; u32 zero; u32 value}",
             "native/services/items/gear.cpp:508 InventorySetup flags bits 0x03 (player/NPC) refuse a payer"
           ],
@@ -2175,9 +2179,9 @@
             "items/op.stride"
           ],
           "literals": [
-            "native/services/items/engine.h:207 kSetupBlock 0xF0 (InventoryTx setup block)",
-            "native/services/items/equip.cpp:315 setup flags 0x04",
-            "native/services/items/equip.cpp:318 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
+            "native/services/items/engine.h:209 kSetupBlock 0xF0 (InventoryTx setup block)",
+            "native/services/items/equip.cpp:327 setup flags 0x04",
+            "native/services/items/equip.cpp:330 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
             "native/services/items/engine.h:23 Result12 {u8 error; pad; u32 zero; u32 value}",
             "native/services/items/engine.cpp:2063 SlotSelection 216 bytes",
             "native/services/items/engine.cpp:2068 ItemInfo +0x104 EquipmentSlotType",
@@ -2193,7 +2197,7 @@
         "Items.GiveEquip"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2511-2512",
+        "native/services/items/items.cpp:2512-2513",
         "native/services/items/qualified_code.h:10-28",
         "native/services/items/engine.cpp:2048-2150",
         "managed/services/Kiln.Items/GiveEquip.cs:95-121"
@@ -2231,12 +2235,15 @@
         }
       ],
       "api": [
-        "Items.GiveEquip"
+        "Items.GiveEquip",
+        "Items.Equip",
+        "Items.InPlaceEquipsAvailable"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2519-2524",
+        "native/services/items/items.cpp:2519-2526",
         "native/services/items/qualified_code.h:14-16",
-        "native/services/items/engine.cpp:2077-2083"
+        "native/services/items/engine.cpp:2077-2083",
+        "native/services/items/equip.cpp:428-491"
       ],
       "confidence": "checked"
     },
@@ -2276,7 +2283,7 @@
             "items/attr.fuel_max",
             "items/attr.level"
           ],
-          "at": "native/services/items/items.cpp:2484-2503"
+          "at": "native/services/items/items.cpp:2485-2504"
         }
       ],
       "api": [
@@ -2284,7 +2291,7 @@
         "ItemInstanceRef"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2484-2503"
+        "native/services/items/items.cpp:2485-2504"
       ],
       "confidence": "guess",
       "note": "whether stamping writes game memory or only reads the id counter was not settled from the resolve lines; class 4 until traced"
@@ -2449,7 +2456,7 @@
             "items/MoveAll",
             "items/SlotTransfer"
           ],
-          "at": "native/services/items/items.cpp:2371-2379"
+          "at": "native/services/items/items.cpp:2372-2380"
         }
       ],
       "api": [
@@ -2458,7 +2465,7 @@
         "Items.MoveAll"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2371-2379",
+        "native/services/items/items.cpp:2372-2380",
         "native/services/items/xfer.cpp:636-637"
       ],
       "confidence": "checked"
@@ -2483,7 +2490,7 @@
         "Items.ContainerName"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2430-2446"
+        "native/services/items/items.cpp:2431-2447"
       ],
       "confidence": "checked",
       "note": "container names read from the string table (its map must have the item registry's layout); writes are items.rename"
@@ -2568,7 +2575,7 @@
         "Items (program-thread work)"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2362-2364",
+        "native/services/items/items.cpp:2363-2365",
         "native/services/items/items.cpp:804"
       ],
       "confidence": "guess",
@@ -2604,7 +2611,7 @@
         "Items.Read"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2351-2360"
+        "native/services/items/items.cpp:2352-2361"
       ],
       "confidence": "checked",
       "note": "inventory components and item infos read through GetComponent and the registry maps"
@@ -2631,7 +2638,7 @@
           ],
           "literals": [
             "native/services/items/engine.cpp:577 transaction flags 0x10 no inputs, 0x01 notify, 0x80 no merge",
-            "native/services/items/engine.h:207 setup block 0xF0",
+            "native/services/items/engine.h:209 setup block 0xF0",
             "native/services/items/recipe_layout.h:25 synthesized station's existing 3 x {u32 value; u32 has} prefix (NPC offsets captured; prefix shape still fixed)"
           ],
           "at": "native/services/items/engine.cpp:565-603",
@@ -2655,7 +2662,7 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/items.json:562",
-        "native/services/items/items.cpp:2345",
+        "native/services/items/items.cpp:2346",
         "native/services/items/engine.cpp:563-603",
         "managed/services/Kiln.Items/Items.cs:319"
       ],
@@ -2692,14 +2699,14 @@
             "items/strings.pool_used",
             "items/strings.bitmap"
           ],
-          "at": "native/services/items/items.cpp:2448-2472"
+          "at": "native/services/items/items.cpp:2449-2473"
         }
       ],
       "api": [
         "Items.Rename"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2448-2476"
+        "native/services/items/items.cpp:2449-2477"
       ],
       "confidence": "checked"
     },
@@ -2742,7 +2749,7 @@
         "Items.Scan"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2361"
+        "native/services/items/items.cpp:2362"
       ],
       "confidence": "checked",
       "note": "entities' inventories found through the storage's entity map (ReadOtherImpl, HashMapFindEntity: reads)"
@@ -3030,10 +3037,10 @@
             "items/tx.empty_state"
           ],
           "literals": [
-            "native/services/items/engine.h:207 kSetupBlock 0xF0 (InventoryTx setup block size, compiled in)",
-            "native/services/items/items.cpp:2330-2331 tx.result must be 0x7000..0x10000, tx.ops below 0x200 (the tx size is derived from tx.result)"
+            "native/services/items/engine.h:209 kSetupBlock 0xF0 (InventoryTx setup block size, compiled in)",
+            "native/services/items/items.cpp:2331-2332 tx.result must be 0x7000..0x10000, tx.ops below 0x200 (the tx size is derived from tx.result)"
           ],
-          "at": "native/services/items/items.cpp:2316-2345"
+          "at": "native/services/items/items.cpp:2317-2346"
         }
       ],
       "api": [
@@ -3042,8 +3049,8 @@
         "Items.Transaction"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2316-2345",
-        "native/services/items/engine.h:207",
+        "native/services/items/items.cpp:2317-2346",
+        "native/services/items/engine.h:209",
         "native/services/items/transaction_layout.h:14-23"
       ],
       "confidence": "checked"
@@ -3069,14 +3076,14 @@
             "items/QuickStack",
             "items/MoveAll"
           ],
-          "at": "native/services/items/items.cpp:2377-2380"
+          "at": "native/services/items/items.cpp:2378-2381"
         }
       ],
       "api": [
         "Items.AreaDeposit"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2371-2380"
+        "native/services/items/items.cpp:2372-2381"
       ],
       "confidence": "checked"
     },
@@ -3129,7 +3136,7 @@
             "gameplay/pi.sort.target"
           ],
           "literals": [
-            "native/services/items/items.cpp:2422-2424 frame layout bounds: sort.tx 8-aligned below 0x8000, pages a negative disp8, input below 0x200, target below 0x5C0"
+            "native/services/items/items.cpp:2423-2425 frame layout bounds: sort.tx 8-aligned below 0x8000, pages a negative disp8, input below 0x200, target below 0x5C0"
           ],
           "at": "native/services/items/xfer.cpp:599-601"
         }
@@ -3138,7 +3145,7 @@
         "Items.KeepRules"
       ],
       "evidence": [
-        "native/services/items/items.cpp:2409-2429",
+        "native/services/items/items.cpp:2410-2430",
         "native/services/items/xfer.cpp:595-605"
       ],
       "confidence": "checked"
@@ -3257,7 +3264,7 @@
           "constants": [
             "items/tx.result"
           ],
-          "at": "native/services/items/items.cpp:2316-2345"
+          "at": "native/services/items/items.cpp:2317-2346"
         }
       ],
       "evidence": [
@@ -3336,9 +3343,9 @@
             "items/setup.operator"
           ],
           "literals": [
-            "native/services/items/engine.h:207 kSetupBlock 0xF0 (InventoryTx setup block)",
-            "native/services/items/equip.cpp:315 setup flags 0x04",
-            "native/services/items/equip.cpp:318 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
+            "native/services/items/engine.h:209 kSetupBlock 0xF0 (InventoryTx setup block)",
+            "native/services/items/equip.cpp:327 setup flags 0x04",
+            "native/services/items/equip.cpp:330 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
             "native/services/items/engine.h:23 Result12 {u8 error; pad; u32 zero; u32 value}",
             "native/services/items/gear.cpp:261 attribute block header offsets"
           ],
@@ -3391,9 +3398,9 @@
             "items/op.stride"
           ],
           "literals": [
-            "native/services/items/engine.h:207 kSetupBlock 0xF0 (InventoryTx setup block size, compiled in)"
+            "native/services/items/engine.h:209 kSetupBlock 0xF0 (InventoryTx setup block size, compiled in)"
           ],
-          "at": "native/services/items/items.cpp:2316-2345"
+          "at": "native/services/items/items.cpp:2317-2346"
         }
       ],
       "api": [
@@ -3401,7 +3408,7 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_items.h:36",
-        "native/services/items/items.cpp:2316-2506",
+        "native/services/items/items.cpp:2317-2507",
         "native/services/items/transaction_layout.h:25-39"
       ],
       "confidence": "checked"
@@ -3461,9 +3468,9 @@
             "items/setup.operator"
           ],
           "literals": [
-            "native/services/items/engine.h:207 kSetupBlock 0xF0 (InventoryTx setup block)",
-            "native/services/items/equip.cpp:315 setup flags 0x04",
-            "native/services/items/equip.cpp:318 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
+            "native/services/items/engine.h:209 kSetupBlock 0xF0 (InventoryTx setup block)",
+            "native/services/items/equip.cpp:327 setup flags 0x04",
+            "native/services/items/equip.cpp:330 setup block offsets 0x08 ctx, 0x10 items, 0x18 balancing, 0x28-0x58 accessors, 0xA8 InventoryFull sender",
             "native/services/items/engine.h:23 Result12 {u8 error; pad; u32 zero; u32 value}",
             "native/services/items/setexec.cpp:305 ItemInfo +0x104 EquipmentSlotType",
             "native/services/items/engine.cpp:852 ItemInfo +0x104 into the catalog's equip_slot"
@@ -3475,9 +3482,9 @@
         "Items.EquipLayout"
       ],
       "evidence": [
-        "native/services/items/items.cpp:1981",
-        "native/services/items/items.cpp:2665",
-        "native/services/items/equip.cpp:1433-1526"
+        "native/services/items/items.cpp:1982",
+        "native/services/items/items.cpp:2667",
+        "native/services/items/equip.cpp:1547-1640"
       ],
       "confidence": "checked"
     },
@@ -3539,7 +3546,7 @@
           ],
           "literals": [
             "native/services/items/stations.cpp:3331 selections block 32 bytes",
-            "native/services/items/engine.h:207 setup block 0xF0",
+            "native/services/items/engine.h:209 setup block 0xF0",
             "native/services/items/stations.cpp:211 setup bases 0xD8, position 0xE0"
           ],
           "at": "native/services/items/stations.cpp:3323-3337"
@@ -3648,7 +3655,7 @@
       "evidence": [
         "native/services/items/toolwear_table.cpp:351-361",
         "native/core/abi/services/kiln_toolwear.h:28",
-        "native/services/items/items.cpp:2652"
+        "native/services/items/items.cpp:2654"
       ],
       "confidence": "checked"
     },
@@ -4269,7 +4276,7 @@
             "stations/stack.size"
           ],
           "literals": [
-            "native/services/items/engine.h:207 InventoryTx setup block 0xF0",
+            "native/services/items/engine.h:209 InventoryTx setup block 0xF0",
             "native/services/items/stations.cpp:2772 setup block slots 0x08 ctx, 0x10 items, 0x18 balancing, 0x20 attributes",
             "native/services/items/stations.cpp:2776 setup accessor slots 0x28 Setup, 0x30 Inventory, 0x38 SlotSelection, 0x40 ItemState, 0x48 Owner, 0x58 Empty, 0x70 Fuel",
             "native/services/items/stations.cpp:2784 setup events 0xA0 PickupEvent, 0xA8 InventoryFull, 0xC0 knowledge",
@@ -4324,7 +4331,7 @@
             "stations/setup.network_fuel"
           ],
           "literals": [
-            "native/services/items/engine.h:207 InventoryTx setup block 0xF0",
+            "native/services/items/engine.h:209 InventoryTx setup block 0xF0",
             "native/services/items/stations.cpp:2772 setup block slots 0x08 ctx, 0x10 items, 0x18 balancing, 0x20 attributes",
             "native/services/items/stations.cpp:2776 setup accessor slots 0x28 Setup, 0x30 Inventory, 0x38 SlotSelection, 0x40 ItemState, 0x48 Owner, 0x58 Empty, 0x70 Fuel",
             "native/services/items/stations.cpp:2784 setup events 0xA0 PickupEvent, 0xA8 InventoryFull, 0xC0 knowledge"
@@ -4749,7 +4756,7 @@
       ],
       "evidence": [
         "native/services/items/engine.cpp:1234",
-        "native/services/items/items.cpp:2404"
+        "native/services/items/items.cpp:2405"
       ],
       "confidence": "checked"
     },

@@ -116,10 +116,14 @@ Log.Info(_ammo.ToString());   // "... shown", or why not here (a dedicated serve
   the game's own rows (`new PlayerStorageAmmoOptions { Replace = true }` shows only the storage's).
 - On the server it takes the player's pick of such a row: Kiln checks that the storage is the sender's, the item is in
   it and is ammunition of that list, at most 4 picks a second per player, then equips the first slot holding the item
-  with `Items.Equip`. That does not equip in place: the game selects ammunition where it lies only in the player's own
-  inventories, so it moves the stack out of the storage into the backpack (the cell that slot's selection names, or the
-  first free one) and selects it there. Nothing moves it back.
-- `PlayerStorageAmmoOptions.Activate` uses `PlayerStorage.Activate` instead: Kiln moves the stack into the backpack and
+  with `Items.Equip`. By default (`InPlace = false`, `Activate = false`), the game's `EquipItem` moves the stack out
+  of the storage into the backpack (the cell that slot's selection names, or the first free one) and selects it there;
+  nothing moves it back.
+- `PlayerStorageAmmoOptions.InPlace` calls `Items.Equip` with `EquipOptions.InPlace` instead (when
+  `Items.InPlaceEquipsAvailable` is true): Kiln selects the storage slot directly without moving any stack or consuming
+  backpack space (`Items.Unequip` also clears storage-selected slots). Live client HUD highlighting and projectile
+  debit from unlinked storage cells still need in-game verification.
+- `PlayerStorageAmmoOptions.Activate` (mutually exclusive with `InPlace`) uses `PlayerStorage.Activate` instead: Kiln moves the stack into the backpack and
   equips it there, then tries to return the different stack this storage last activated for that ammunition slot, if
   the remembered backpack cell still holds that item. If the equip fails, Kiln instead tries to return what it
   moved. Items that cannot go back (storage full or filter) stay in the backpack. Use it to keep the backpack tidy.
@@ -171,4 +175,5 @@ The sample `mods/samples/QuiverSample` puts it all together: an 18-slot quiver f
 `StorageDeath.FollowGame`, an 8-slot satchel for anything, `/quiver` commands, and `ProvideAmmo`.
 
 Real-game unverified: holder snapshot/restart exclusion; record rebuild/capture and travel; live return metadata;
-death transfers; external-cell firing/debit/cycling; the client copy over a real connection; HUD rows and picks.
+death transfers; external-cell firing/debit/cycling and client HUD slot mapping (`EquipOptions.InPlace`); the client
+copy over a real connection; HUD rows and picks.
