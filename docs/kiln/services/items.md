@@ -1048,9 +1048,11 @@ if (!on.Ok) Log.Info($"not equipped: {on.Reason}");                          // 
 
 | Member | Side, thread | What |
 |---|---|---|
-| `Items.Equip(player, from, slot = null, options = None, itemEntity = default)` → `Task<EquipResult>` | `[ServerOnly][TickThreadOnly]` | the stack in `from` (a slot of the player's own inventories) goes into `slot`, or into the item's own slot; what the slot held comes off as the game swaps it. `itemEntity`: the item entity the slot must still hold |
-| `Items.Unequip(player, slot, options = None)` → `Task<EquipResult>` | `[ServerOnly][TickThreadOnly]` | what the slot holds goes into a free Generic (backpack) slot |
+| `Items.Equip(player, from, slot = null, options = None, itemEntity = default)` → `Task<EquipResult>` | `[ServerOnly][TickThreadOnly]` | the stack in `from` (a slot of the player's own inventories, or with `EquipOptions.InPlace` an owned player-storage slot or Generic player slot) goes into `slot`, or into the item's own slot; what the slot held comes off as the game swaps it (unless `InPlace`). `itemEntity`: the item entity the slot must still hold |
+| `Items.Unequip(player, slot, options = None)` → `Task<EquipResult>` | `[ServerOnly][TickThreadOnly]` | what the slot holds goes into a free Generic (backpack) slot, or clears a Generic-kind (`EquipLocationKind == 4`) selection in place (including storage-selected slots) without moving stacks |
+| `Items.InPlaceEquipsAvailable` | `bool` | live check: `items.equip` is running and `kiln.items` resolved `SelectEquipment` and `EquipLocationKind` (`KILN_ITEMS_HAS_EQUIP_IN_PLACE`) |
 | `EquipOptions.DryRun` | value | run the game's call and roll it back: the result says what would happen |
+| `EquipOptions.InPlace` | value | for `Items.Equip` only: select a Generic-kind item (`Arrow`, `Spell`, `FishingBait`, `RangedWeapon`) directly in its current owned player-storage or Generic player slot without moving stacks (zero backpack slots consumed) |
 | `EquipChangedEvent` (`Result`, `Player`, `Slot`, `Before`, `After`, `BeforeItem`, `AfterItem`) | `[ServerOnly]`, tick thread | once per committed change of `Equip` / `Unequip`, when its result arrives; also for two instances of one item type, and when the mod that asked unloaded before the change completed; none for a refusal or a dry run |
 | `EquipResult` (`IKilnResult`) | value | `Ok`, `Reason`, `Status`, `Player`, `Slot` (for the item's own slot: where it went), `Unequipped`, `Item`, `ItemEntity`, `Ref`, `From`, `To`, `Replaced`, `ReplacedEntity`, `ReplacedRef`, `ReplacedTo`, `Message`, `GameError`, `Steps`, `DryRun` |
 
@@ -1059,12 +1061,14 @@ The one error rule:
   holds another item entity; an unequip of an empty slot), `NoInventory` (no player character with that id in the
   world), `NoRoom` (an unequip with no free backpack slot: the game also shows the player its "inventory full" notice, as
   for their own unequip), `Refused` (the game refused: the item's EquipmentSlotType is not the slot's, `GameError` 0x11;
+  or `InPlace` on worn equipment `EquipLocationKind != 4`, non-Generic player page, or another player's storage;
   or Kiln refused: the player is dead right before the transaction, or 1024 requests are waiting), `Unavailable` /
-  `Dropped` (equip went off, or the server world closed, after the call); a request whose player left before it ran comes
-  back `NoInventory` (the next player in the slot gets the same entity id: a request runs only for the session it was
-  made for);
+  `Dropped` (equip went off, or `InPlace` unsupported on this runtime/build, or the server world closed, after the call);
+  a request whose player left before it ran comes back `NoInventory` (the next player in the slot gets the same entity id:
+  a request runs only for the session it was made for);
 - **bad argument** (`ArgumentException`): player or slot none, a value outside `EquipmentSlot`;
-- **bad argument** also: option bits other than `DryRun`;
+- **bad argument** also: option bits other than `DryRun` and `InPlace` on `Equip`, or `InPlace` on `Unequip`, `EquipSet`,
+  or `EquipLayout`;
 - **capability off** (`KilnUnavailableException("items.equip")`): an older Kiln, a game build without the two functions,
   no kiln.world or kiln.players, no death check on this build (`Actor.currentState` and `StateFlag.Dead` by the game's
   reflection), equip switched off after a fault, or a game client with no server world (its menu, or joined to another
@@ -1083,6 +1087,12 @@ How it runs:
   happen, the player's first; a request whose slot the player just emptied comes back `SlotChanged`. Kiln never writes
   the player's input (`PlayerInput`, `ServerConsumedPlayerInput`), so no action of the player is held, skipped or run
   twice.
+- **In-place selection (`EquipOptions.InPlace`, GitHub #186)**: instead of calling `EquipItem` (which requires `EquipInPlaceOwned`
+  through the player's `InventorySetup` and otherwise moves storage stacks into the backpack), `kiln.items` checks
+  ownership (`storage_actor`), storage mutability, `EquipLocationKind == 4`, and slot compatibility (`EquipmentSlotType`),
+  then queues `SelectEquipment` directly on `SlotSelection` (and clears `IsEquipped` via `remove = 1` on any replaced
+  instance-backed item first). `From` and `To` are the same slot (also on `DryRun`), `ReplacedTo` stays the previous
+  slot, and `Unequip` reads storage-selected slots so storage-selected arrows/spells can be deselected without moving.
 - A refusal rolls the whole transaction back: the inventory is as it was.
 - The change reaches players through the game's own replication; equipment is not predicted by a client
   (`equipment_actions` is host only), so a player's game shows the server's equipment. `EquipChangedEvent` reports each
@@ -1104,18 +1114,22 @@ How it runs:
 
 C (v5, header size >= `sizeof(KilnItemsApi)` with `equip`): `equip(owner, KilnItemsEquipRequest*, done, user, &ticket)`
 (`equipment_slot` is the game's `keen::EquipmentSlot`: 0-16, 21 HookShot, 22 Glider, 23 Backpack, or
-`KILN_ITEMS_EQUIP_ANY`; flags `KILN_ITEMS_EQUIP_UNEQUIP`, `KILN_ITEMS_EQUIP_DRY_RUN`), the callback gets a
-`KilnItemsEquipResult` on the tick thread in Pre; `equip_status` says whether it runs and why not. `cancel(ticket)` and
+`KILN_ITEMS_EQUIP_ANY`; flags `KILN_ITEMS_EQUIP_UNEQUIP`, `KILN_ITEMS_EQUIP_DRY_RUN`, `KILN_ITEMS_EQUIP_IN_PLACE`),
+the callback gets a `KilnItemsEquipResult` on the tick thread in Pre; `equip_status` says whether it runs and why not,
+and `Status2.reserved & KILN_ITEMS_HAS_EQUIP_IN_PLACE` advertises in-place support. `cancel(ticket)` and
 `cancel_owner` drop the callback.
 
-Lab: `mods/tests/items-test` (`EquipTest.cs`, on a spawned `1_Player` character; `kiln/data/items-test/equip-only` runs it
+Lab and host checks: `mods/tests/items-test` (`EquipTest.cs`, on a spawned `1_Player` character; `kiln/data/items-test/equip-only` runs it
 alone): unequip, equip into a named slot, a swap, the item's own slot, a dry run, `PlayerEquipmentChangedEvent` after each,
 and every refusal above leaving the inventory as it was, counts and item entities included; `EquipChangedEvent` once per
 change (two rings of one type, an equip and an unequip of one slot in one step, both run in order) and never for a
 refusal or a dry run; a full queue; a player killed after the call and before the transaction, refused: 41 PASS on server
-26430253 (lines in docs/re/items.md section 16). Not checked in a lab: a slot reused by a new connection (no second client
-there; the host test checks the rule), a remote client, a request queued when the core's tick delivery faults.
-A dry run into the item's own slot cannot name the slot (`Slot` null): the game writes the selection only at its commit.
+26430253 (lines in docs/re/items.md section 16). Host tests (`equip_in_place_test.cpp` under ASAN+UBSAN, `equip_test.cpp`,
+`EquipTests.cs`) verify `InPlace` selection, `IsEquipped` replacement cleanup, zero backpack slot consumption, and storage
+`Unequip` against fake ECS/transaction guards. Not checked in a live running game: firing/debit/projectile behavior and
+client HUD highlighting for storage-selected slots (client HUD selection list lookup statically skips unlinked pages).
+Not checked in a lab: a slot reused by a new connection (no second client there; the host test checks the rule), a remote client, a request queued when the core's tick delivery faults.
+A dry run into the item's own slot cannot name the slot (`Slot` null) unless `EquipOptions.InPlace` is set (which computes the target slot from `EquipmentSlotType`).
 What a player sees is the guided checks `items.equip` and `items.unequip` (mods/tests/client-pass, session 1).
 
 ## Equipment sets (v6, since 0.2.0-dev.29)
