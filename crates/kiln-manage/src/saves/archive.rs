@@ -493,6 +493,12 @@ fn collect_kiln_sidecars(
                         }
                         let path = e.path();
                         let ft = std::fs::symlink_metadata(&path)?.file_type();
+                        if ft.is_symlink() {
+                            return Err(Error::new(
+                                ErrorCode::Refused,
+                                format!("refusing symlinked Kiln data: {}", path.display()),
+                            ));
+                        }
                         if ft.is_file() {
                             out.push(("kiln-characters".into(), name, path));
                         }
@@ -625,10 +631,22 @@ fn check_archive_id(id: &str) -> Result<()> {
 }
 
 pub fn archive_dir(dirs: &DataDirs, install: &GameInstall, archive_id: &str) -> Result<PathBuf> {
+    crate::game::check_install_id(&install.id)?;
     check_archive_id(archive_id)?;
     let dir = archives_root(dirs, install).join(archive_id);
-    if !dir.join(ARCHIVE_JSON).is_file() {
+    crate::engine_mods::refuse_symlink_path(&dirs.backups(), &dir)?;
+    if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        || !std::fs::symlink_metadata(dir.join(ARCHIVE_JSON))
+            .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+    {
         return Err(Error::not_found(format!("no save archive {archive_id} for {}", install.id)));
+    }
+    let m = read_manifest_from(&dir)?;
+    if m.archive.game_id != install.id || m.archive.id != archive_id {
+        return Err(Error::new(
+            ErrorCode::Schema,
+            format!("archive {archive_id} manifest identity mismatch"),
+        ));
     }
     Ok(dir)
 }
@@ -691,7 +709,16 @@ fn read_manifest_from(dir: &Path) -> Result<ArchiveManifest> {
 /// Independently reads `archive.json` and verifies EVERY archived entry is a regular file on disk whose byte length and
 /// SHA-256 match the manifest, and whose overall `manifest_sha256` digest matches.
 fn verify_archive_dir(dir: &Path) -> Result<ArchiveManifest> {
+    let dir_md = std::fs::symlink_metadata(dir)?;
+    if !dir_md.file_type().is_dir() {
+        return Err(Error::new(ErrorCode::Refused, format!("archive root is not a real folder: {}", dir.display())));
+    }
     let m = read_manifest_from(dir)?;
+    crate::game::check_install_id(&m.archive.game_id)?;
+    check_archive_id(&m.archive.id)?;
+    if !m.archive.source_subdir.is_empty() {
+        backup_relative(&m.archive.source_subdir)?;
+    }
     let expected_digest = compute_manifest_sha256(&m.entries);
     if !m.archive.manifest_sha256.eq_ignore_ascii_case(&expected_digest) {
         return Err(Error::new(
@@ -708,6 +735,20 @@ fn verify_archive_dir(dir: &Path) -> Result<ArchiveManifest> {
             return Err(Error::new(ErrorCode::Schema, "bad archive folder label"));
         }
         backup_relative(&e.rel)?;
+        if e.role == "slot" {
+            let (_, file) = split_rel(&e.rel);
+            let valid_slot = classify_save_file(file).is_some_and(|id| {
+                id.format == m.archive.slot_format && id.slot_key.eq_ignore_ascii_case(&m.archive.original_slot)
+            });
+            if !valid_slot {
+                return Err(Error::new(
+                    ErrorCode::Schema,
+                    format!("archive entry {:?} does not match slot {:?}", e.rel, m.archive.original_slot),
+                ));
+            }
+        } else if kiln_restore_folder(&e.role).is_none() || e.role != e.dir {
+            return Err(Error::new(ErrorCode::Schema, format!("bad archive entry role {:?}", e.role)));
+        }
         let p = restore_path(dir, &format!("{}/{}", e.dir, e.rel))?;
         let md = std::fs::symlink_metadata(&p)?;
         if !md.file_type().is_file() {
@@ -730,6 +771,7 @@ pub fn verify_archive(dirs: &DataDirs, install: &GameInstall, archive_id: &str) 
 }
 
 pub fn list_archives(dirs: &DataDirs, install: &GameInstall) -> Result<Vec<SaveArchive>> {
+    crate::game::check_install_id(&install.id)?;
     let root = archives_root(dirs, install);
     let mut out = Vec::new();
     for e in std::fs::read_dir(&root).into_iter().flatten().flatten() {
@@ -792,6 +834,11 @@ pub fn archive_slot_in(
     if name.is_empty() || name.chars().count() > 128 {
         return Err(Error::invalid("Give the archive a name (1-128 characters)."));
     }
+    crate::game::check_install_id(&install.id)?;
+    let req_path = Path::new(path);
+    if std::fs::symlink_metadata(req_path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(Error::new(ErrorCode::Refused, format!("refusing symlinked save path: {}", req_path.display())));
+    }
     let _lock = backup_lock(dirs, install)?;
     let _core = new_build_lock(&install.path)?;
     if free_slot && running()? {
@@ -801,7 +848,6 @@ pub fn archive_slot_in(
         ));
     }
 
-    let req_path = Path::new(path);
     let groups = scan_grouped_slots(saves)?;
     let group = groups
         .into_iter()
@@ -809,6 +855,9 @@ pub fn archive_slot_in(
         .ok_or_else(|| Error::not_found(format!("no archivable world or character save at {path}")))?;
 
     // Reject symlinks anywhere along the target save directory or its slot files.
+    if std::fs::symlink_metadata(&group.dir.path)?.file_type().is_symlink() {
+        return Err(Error::new(ErrorCode::Refused, format!("refusing symlinked save folder: {}", group.dir.path.display())));
+    }
     for (_, _, abs, _, _) in &group.files {
         crate::engine_mods::refuse_symlink_path(&group.dir.path, abs)?;
     }
@@ -828,6 +877,7 @@ pub fn archive_slot_in(
     let id = next_archive_id(&root, now, name);
     let partial = root.join(format!(".{id}.partial"));
     let final_dir = root.join(&id);
+    crate::engine_mods::refuse_symlink_path(&dirs.backups(), &final_dir)?;
     let _ = std::fs::remove_dir_all(&partial);
     std::fs::create_dir_all(&partial)?;
 
@@ -880,7 +930,7 @@ pub fn archive_slot_in(
 
     let manifest_sha256 = compute_manifest_sha256(&entries);
     let note = note.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let archive = SaveArchive {
+    let mut archive = SaveArchive {
         id: id.clone(),
         game_id: install.id.clone(),
         name: name.to_string(),
@@ -894,13 +944,14 @@ pub fn archive_slot_in(
         entity_guid,
         created: rfc3339(now),
         note,
-        freed_slot: free_slot,
+        // Record `freed_slot = false` until active slot files are actually verified & removed.
+        freed_slot: false,
         has_kiln_data: !sidecars.is_empty(),
         files: entries.len() as u32,
         bytes: entries.iter().map(|e| e.size).sum(),
         manifest_sha256,
     };
-    let manifest = ArchiveManifest { format: 1, archive: archive.clone(), entries };
+    let mut manifest = ArchiveManifest { format: 1, archive: archive.clone(), entries };
     let mut json = serde_json::to_vec_pretty(&manifest)?;
     json.push(b'\n');
 
@@ -963,6 +1014,12 @@ pub fn archive_slot_in(
         }
         for p in parents {
             let _ = crate::durable::flush_dir(&p);
+        }
+        archive.freed_slot = true;
+        manifest.archive.freed_slot = true;
+        if let Ok(mut updated_json) = serde_json::to_vec_pretty(&manifest) {
+            updated_json.push(b'\n');
+            let _ = crate::durable::replace(&final_dir.join(ARCHIVE_JSON), &updated_json);
         }
     }
 
@@ -1053,6 +1110,14 @@ fn validate_target_slot(kind: ArchiveKind, format: SlotFormat, slot: &str) -> Re
     }
 }
 
+fn effective_subdir<'a>(target_dir: &SaveDir, archive: &'a SaveArchive) -> &'a str {
+    if target_dir.recursive {
+        archive.source_subdir.as_str()
+    } else {
+        ""
+    }
+}
+
 fn existing_files_in_slot(dir: &SaveDir, subdir: &str, slot_key: &str) -> Result<Vec<(String, PathBuf)>> {
     let mut out = Vec::new();
     for (rel, abs) in files_of(dir)? {
@@ -1076,10 +1141,12 @@ pub fn slot_options_in(
     let dir = archive_dir(dirs, install, archive_id)?;
     let m = read_manifest_from(&dir)?;
     let target_dir = resolve_target_dir(saves, &m.archive)?;
-    let subdir = &m.archive.source_subdir;
+    let subdir = effective_subdir(target_dir, &m.archive);
     let mut cands = candidate_slots(m.archive.kind, m.archive.slot_format);
-    // Include the archive's original slot if it was a custom 8-hex id outside the standard 10.
-    if !cands.iter().any(|(k, _, _)| k.eq_ignore_ascii_case(&m.archive.original_slot)) {
+    // Include the archive's original slot only if it was a custom legacy 8-hex id outside the standard 10.
+    if m.archive.slot_format == SlotFormat::LegacyHex
+        && !cands.iter().any(|(k, _, _)| k.eq_ignore_ascii_case(&m.archive.original_slot))
+    {
         cands.insert(0, (m.archive.original_slot.clone(), m.archive.original_slot_index, m.archive.original_slot.clone()));
     }
 
@@ -1118,11 +1185,20 @@ fn remap_slot_rel(
     format: SlotFormat,
     original_slot: &str,
     target_slot: &str,
+    target_sub: &str,
     rel: &str,
 ) -> Result<String> {
-    let (sub, file) = split_rel(rel);
+    let (_, file) = split_rel(rel);
+    let valid = classify_save_file(file)
+        .is_some_and(|id| id.format == format && id.slot_key.eq_ignore_ascii_case(original_slot));
+    if !valid {
+        return Err(Error::new(
+            ErrorCode::Schema,
+            format!("archived file {file:?} does not match original slot {original_slot:?}"),
+        ));
+    }
     if original_slot.eq_ignore_ascii_case(target_slot) {
-        return Ok(rel.to_string());
+        return Ok(join_rel(target_sub, file));
     }
     let remapped = match format {
         SlotFormat::Ksd => format!("{target_slot}.ksd"),
@@ -1138,7 +1214,7 @@ fn remap_slot_rel(
         }
         SlotFormat::LegacyCharacters => file.to_string(),
     };
-    Ok(join_rel(sub, &remapped))
+    Ok(join_rel(target_sub, &remapped))
 }
 
 fn remap_legacy_kiln_rel(
@@ -1220,7 +1296,13 @@ pub fn restore_archive_in(
     // Verify EVERY archived file before touching any live file.
     let m = verify_archive_dir(&dir)?;
     let target_dir = resolve_target_dir(saves, &m.archive)?;
-    let subdir = &m.archive.source_subdir;
+    if std::fs::symlink_metadata(&target_dir.path)?.file_type().is_symlink() {
+        return Err(Error::new(
+            ErrorCode::Refused,
+            format!("refusing symlinked target save folder: {}", target_dir.path.display()),
+        ));
+    }
+    let subdir = effective_subdir(target_dir, &m.archive);
 
     let chosen_slot = match target_slot {
         Some(s) => validate_target_slot(m.archive.kind, m.archive.slot_format, s)?,
@@ -1257,7 +1339,13 @@ pub fn restore_archive_in(
     for e in &m.entries {
         let src = restore_path(&dir, &format!("{}/{}", e.dir, e.rel))?;
         let target = if e.role == "slot" {
-            let remapped_rel = remap_slot_rel(m.archive.slot_format, &m.archive.original_slot, &chosen_slot, &e.rel)?;
+            let remapped_rel = remap_slot_rel(
+                m.archive.slot_format,
+                &m.archive.original_slot,
+                &chosen_slot,
+                subdir,
+                &e.rel,
+            )?;
             let target = restore_path(&target_dir.path, &remapped_rel)?;
             restored_files.push(split_rel(&remapped_rel).1.to_string());
             planned_slot_targets.insert(target.clone());
@@ -1268,7 +1356,7 @@ pub fn restore_archive_in(
         } else {
             return Err(Error::new(ErrorCode::Schema, format!("unknown archive entry role {:?}", e.role)));
         };
-        if target.exists() {
+        if std::fs::symlink_metadata(&target).is_ok() {
             will_overwrite_any = true;
         }
         let key = if cfg!(windows) {
@@ -1294,6 +1382,13 @@ pub fn restore_archive_in(
         None
     };
 
+    if running()? {
+        return Err(Error::new(
+            ErrorCode::GameRunning,
+            "Enshrouded started before restoring; active saves were not changed.",
+        ));
+    }
+
     restore_files(&plan).map_err(|e| match &backup_id {
         Some(bid) => Error::new(e.code, format!("{}; pre-restore backup: {bid}", e.message)),
         None => e,
@@ -1301,10 +1396,18 @@ pub fn restore_archive_in(
 
     // If replacing a multi-file legacy slot that had extra stale rolling files, clean them up AFTER commit.
     if allow_overwrite {
+        let mut flushed_parents = BTreeSet::new();
         for (_, old_abs) in &existing_in_slot {
             if !planned_slot_targets.iter().any(|t| same_host_path(t, old_abs)) {
-                let _ = std::fs::remove_file(old_abs);
+                if std::fs::remove_file(old_abs).is_ok()
+                    && let Some(p) = old_abs.parent()
+                {
+                    flushed_parents.insert(p.to_path_buf());
+                }
             }
+        }
+        for p in flushed_parents {
+            let _ = crate::durable::flush_dir(&p);
         }
     }
 
@@ -1432,6 +1535,28 @@ mod tests {
             b"steam-cloud-or-user-changed-this-save",
             "newer active save must NEVER be deleted"
         );
+        let archives = list_archives(&dirs, &install).unwrap();
+        assert_eq!(archives.len(), 1);
+        assert!(!archives[0].freed_slot, "archive must not claim freedSlot when active save was kept");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn legacy_characters_archive_refuses_symlinked_kiln_sidecar() {
+        let (root, dirs, install, remote, saves) = temp_fixture("legacy-char-symlink");
+        let chars = remote.join("characters");
+        std::fs::write(&chars, b"legacy-chars").unwrap();
+        let kiln_chars = install.path.join("kiln/data/characters");
+        std::fs::create_dir_all(&kiln_chars).unwrap();
+        let secret = root.join("secret.txt");
+        std::fs::write(&secret, b"do-not-read").unwrap();
+        std::os::unix::fs::symlink(&secret, kiln_chars.join("evil.json")).unwrap();
+
+        let err = archive_slot_in(
+            &dirs, &install, &saves, chars.to_str().unwrap(), "Legacy", None, false, &|| Ok(false),
+        ).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Refused);
         std::fs::remove_dir_all(root).unwrap();
     }
 

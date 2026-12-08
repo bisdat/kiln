@@ -594,3 +594,196 @@ fn copy_current_isolation_forks_shared_saves_and_committed_journal_recovers_clea
     assert!(!jp.exists());
     assert_eq!(std::fs::read(f.remote.join("world0.ksd")).unwrap(), orig_w);
 }
+
+#[test]
+fn profile_save_preserves_isolated_saves_and_no_game_copy_refuses() {
+    let f = Fixture::new("save-preserve-and-nogame-copy");
+    let creative = profile::create(&f.dirs, "Creative", None).unwrap();
+
+    // CopyCurrent without a game install must refuse rather than silently skipping the copy.
+    let no_game_copy = profile_saves::set_profile_isolation(
+        &f.dirs, &creative.id, None, true, Some(SeedMode::CopyCurrent),
+    ).unwrap_err();
+    assert_eq!(no_game_copy.code, ErrorCode::InvalidArgument);
+
+    profile_saves::set_profile_isolation_in(
+        &f.dirs, &creative.id, Some((&f.install, &f.save_dirs())), true, Some(SeedMode::Empty), &|| Ok(false),
+    ).unwrap();
+
+    // Verify profile::save preserves stored isolated_saves if caller passes false (e.g. partial client).
+    let mut creative_loaded = profile::get(&f.dirs, &creative.id).unwrap();
+    assert!(creative_loaded.isolated_saves);
+    creative_loaded.isolated_saves = false;
+    creative_loaded.notes = "updated notes".into();
+    let saved_back = profile::save(&f.dirs, &creative_loaded).unwrap();
+    assert!(saved_back.isolated_saves, "profile::save must preserve isolated_saves flag");
+}
+
+#[test]
+fn cross_dir_restore_from_local_subdir_to_flat_steam_dir_detects_occupancy() {
+    let f = Fixture::new("cross-dir-subdir");
+    let (c0_local, _, _) = sv2c_bytes(0x41, b"local-character-0");
+    let (c0_steam, _, _) = sv2c_bytes(0x42, b"steam-character-0");
+    let local_c0 = f.local.join("0/character0.ksd");
+    f.put(&local_c0, &c0_local);
+    f.put(&f.remote.join("character0.ksd"), &c0_steam);
+
+    let local_only = vec![SaveDir {
+        label: "local".into(),
+        path: f.local.clone(),
+        steam_id: None,
+        recursive: true,
+    }];
+    let arch = archive::archive_slot_in(
+        &f.dirs, &f.install, &local_only, local_c0.to_str().unwrap(), "Local Char", None, false, &|| Ok(false),
+    ).unwrap();
+
+    // Now restore when only flat steam-12345678 exists: character0 MUST show occupied and auto-pick character1 at top level!
+    let steam_only = vec![SaveDir {
+        label: "steam-12345678".into(),
+        path: f.remote.clone(),
+        steam_id: Some("12345678".into()),
+        recursive: false,
+    }];
+    let opts = archive::slot_options_in(&f.dirs, &f.install, &steam_only, &arch.archive.id).unwrap();
+    assert!(opts[0].occupied, "character0 in flat steam dir MUST be marked occupied");
+    assert!(!opts[1].occupied && opts[1].recommended, "character1 must be recommended");
+
+    let restored = archive::restore_archive_in(
+        &f.dirs, &f.install, &steam_only, &arch.archive.id, None, false, &|| Ok(false),
+    ).unwrap();
+    assert_eq!(restored.restored_slot, "character1");
+    assert_eq!(std::fs::read(f.remote.join("character1.ksd")).unwrap(), c0_local);
+    assert!(!f.remote.join("0").exists(), "flat non-recursive steam dir must not get a 0/ subdir");
+    assert_eq!(std::fs::read(f.remote.join("character0.ksd")).unwrap(), c0_steam);
+}
+
+#[test]
+fn pending_journal_blocks_delete_and_recovers_after_data_folder_move_and_tampered_manifests_fail() {
+    let f = Fixture::new("sec-move-delete");
+    let creative = profile::create(&f.dirs, "Creative", None).unwrap();
+    let regular = profile::create(&f.dirs, "Regular", None).unwrap();
+    profile::activate(&f.dirs, &regular.id, &f.install).unwrap();
+
+    let (shared_w, _, _) = sv2c_bytes(0x51, b"shared-safe-world");
+    f.put(&f.remote.join("world0.ksd"), &shared_w);
+    f.put(&f.remote.join("user_settings.json"), b"{\"keep\":\"settings\"}");
+
+    // Seed creative stash & regular archive
+    profile_saves::set_profile_isolation_in(
+        &f.dirs, &creative.id, Some((&f.install, &f.save_dirs())), true, Some(SeedMode::Empty), &|| Ok(false),
+    ).unwrap();
+    let arch = archive::archive_slot_in(
+        &f.dirs, &f.install, &f.save_dirs(), f.remote.join("world0.ksd").to_str().unwrap(),
+        "Safe World", None, false, &|| Ok(false),
+    ).unwrap();
+
+    // 1. Tampered archive trying to overwrite user_settings.json under role="slot" when originalSlot==targetSlot must fail!
+    let arch_dir = archive::archive_dir(&f.dirs, &f.install, &arch.archive.id).unwrap();
+    let mut m: archive::ArchiveManifest = serde_json::from_str(&std::fs::read_to_string(arch_dir.join("archive.json")).unwrap()).unwrap();
+    f.put(&arch_dir.join("steam-12345678/user_settings.json"), b"EVIL");
+    m.entries[0].rel = "user_settings.json".into();
+    m.entries[0].size = 4;
+    m.entries[0].sha256 = kiln_manage::hash::sha256_hex(b"EVIL");
+    let row = format!("{}|{}|{}|{}|{}\n", m.entries[0].role, m.entries[0].dir, m.entries[0].rel, m.entries[0].size, m.entries[0].sha256);
+    m.archive.manifest_sha256 = kiln_manage::hash::sha256_hex(row.as_bytes());
+    f.put(&arch_dir.join("archive.json"), serde_json::to_string_pretty(&m).unwrap().as_bytes());
+    let tamper_err = archive::restore_archive_in(
+        &f.dirs, &f.install, &f.save_dirs(), &arch.archive.id, Some("world0"), true, &|| Ok(false),
+    ).unwrap_err();
+    assert_eq!(tamper_err.code, ErrorCode::Schema);
+    assert_eq!(std::fs::read(f.remote.join("user_settings.json")).unwrap(), b"{\"keep\":\"settings\"}");
+
+    // 2. Deleting inactive isolated profile moves its saves stash to backups/profiles/, and recreating is clean
+    let inactive = profile::create(&f.dirs, "TempIso", None).unwrap();
+    profile_saves::set_profile_isolation_in(
+        &f.dirs, &inactive.id, Some((&f.install, &f.save_dirs())), true, Some(SeedMode::CopyCurrent), &|| Ok(false),
+    ).unwrap();
+    assert!(f.dirs.profile(&inactive.id).join("saves").join(&f.install.id).join("set.json").is_file());
+    profile::delete(&f.dirs, &inactive.id).unwrap();
+    assert!(!f.dirs.profile(&inactive.id).exists());
+    let backed_profiles: Vec<_> = std::fs::read_dir(f.dirs.backups().join("profiles")).unwrap().flatten().collect();
+    assert!(backed_profiles.iter().any(|e| e.path().join("saves").join(&f.install.id).join("set.json").is_file()));
+
+    // 3. Pending swap journal blocks profile::delete for referenced profiles AND recovers using current data root after move
+    // First populate shared stash on disk via a round-trip swap.
+    profile_saves::sync_for_owner_in(
+        &f.dirs, &f.install, &f.save_dirs(), &SaveOwner::Profile { profile_id: creative.id.clone() }, &|| Ok(false),
+    ).unwrap();
+    profile_saves::sync_for_owner_in(
+        &f.dirs, &f.install, &f.save_dirs(), &SaveOwner::Shared, &|| Ok(false),
+    ).unwrap();
+    let jp = profile_saves::journal_path(&f.dirs, &f.install.id);
+    let evil_journal = SwapJournal {
+        format: 1,
+        game_id: f.install.id.clone(),
+        from: SaveOwner::Shared,
+        to: SaveOwner::Profile { profile_id: creative.id.clone() },
+        from_stash_dir: "/nonexistent/old-data-root/backups/save-sets/shared".into(),
+        to_stash_dir: "/nonexistent/old-data-root/profiles/creative/saves".into(),
+        backup_id: "moved-bk".into(),
+        phase: SwapPhase::Swapping,
+        started: "2026-12-08T00:00:00Z".into(),
+    };
+    f.put(&jp, serde_json::to_string_pretty(&evil_journal).unwrap().as_bytes());
+    let del_blocked = profile::delete(&f.dirs, &creative.id).unwrap_err();
+    assert_eq!(del_blocked.code, ErrorCode::Conflict, "pending journal referencing creative must block profile::delete");
+
+    // Simulate moved data folder recovery: even though journal's stored stash paths point to /nonexistent/old-data-root,
+    // recover_pending_in must resolve stashes from f.dirs!
+    std::fs::remove_file(f.remote.join("world0.ksd")).unwrap();
+    let rec = profile_saves::recover_pending_in(&f.dirs, &f.install, &f.save_dirs(), &|| Ok(false)).unwrap();
+    assert!(rec.is_some());
+    assert_eq!(std::fs::read(f.remote.join("world0.ksd")).unwrap(), shared_w);
+}
+
+#[test]
+fn data_folder_move_preserves_save_archives_and_profile_saves() {
+    use kiln_manage::data_folder::{self as df, Facts};
+    use kiln_manage::data_folder_move::{self as dfm, MoveOptions};
+    use kiln_manage::paths::DataEnv;
+    use kiln_manage::task::NoProgress;
+
+    let f = Fixture::new("df-move");
+    let default_root = f.root.join("default-data");
+    let moved_root = f.root.join("moved-data");
+    let env = DataEnv {
+        windows: cfg!(windows),
+        home: Some(f.root.join("home").into_os_string()),
+        xdg_data_home: Some(f.root.join("xdg").into_os_string()),
+        local_app_data: Some(f.root.join("localappdata").into_os_string()),
+        ..Default::default()
+    };
+    // Put data in default_root ($XDG_DATA_HOME/kiln)
+    let def_dirs = DataDirs::at(env.default_root().unwrap());
+    std::fs::create_dir_all(&def_dirs.root).unwrap();
+    let creative = profile::create(&def_dirs, "Creative", None).unwrap();
+    let (shared_w, _, _) = sv2c_bytes(0x61, b"df-move-world");
+    let w0 = f.local.join("0/world0.ksd");
+    f.put(&w0, &shared_w);
+    let saves = vec![SaveDir { label: "local".into(), path: f.local.clone(), steam_id: None, recursive: true }];
+    let arch = archive::archive_slot_in(
+        &def_dirs, &f.install, &saves, w0.to_str().unwrap(), "Moved Archive", None, false, &|| Ok(false),
+    ).unwrap();
+    profile_saves::set_profile_isolation_in(
+        &def_dirs, &creative.id, Some((&f.install, &saves)), true, Some(SeedMode::CopyCurrent), &|| Ok(false),
+    ).unwrap();
+    // Create a settings.json so data_folder_move counts() sees settings
+    f.put(&def_dirs.settings(), b"{\"savesKeep\":10}\n");
+    let _ = default_root;
+
+    let located = env.locate().unwrap();
+    let inv = df::inventory(&located.dirs.root, &env).unwrap();
+    assert!(inv.known.iter().any(|k| k.name == "backups") && inv.known.iter().any(|k| k.name == "profiles"));
+    let facts = Facts { same_volume: Some(true), hard_links: false, ..Facts::all_clear() };
+    let res = dfm::move_to(&located, &env, &moved_root, &facts, None, &MoveOptions::default(), &mut NoProgress).unwrap();
+    assert!(res.cleanup.as_ref().is_some_and(|c| c.done));
+
+    let new_dirs = env.locate().unwrap().dirs;
+    assert_eq!(new_dirs.root, moved_root);
+    let archives = archive::list_archives(&new_dirs, &f.install).unwrap();
+    assert_eq!(archives.len(), 1);
+    assert_eq!(archives[0].id, arch.archive.id);
+    assert!(archive::verify_archive(&new_dirs, &f.install, &arch.archive.id).is_ok());
+    assert!(profile_saves::stash_dir(&new_dirs, &f.install.id, &SaveOwner::Profile { profile_id: creative.id }).join("set.json").is_file());
+}

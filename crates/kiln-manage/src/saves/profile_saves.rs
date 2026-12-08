@@ -13,7 +13,8 @@ use super::{
     BackupReason, SaveDir, active_profile, backup_into, backup_lock, backup_relative, client_store, copy_verified,
     files_of, kiln_restore_folder, new_build_lock, prune_in, restore_path, rfc3339, with_kiln_world_dirs,
 };
-use crate::game::{GameInstall, GameKind};
+use crate::engine_mods::refuse_symlink_path;
+use crate::game::{GameInstall, GameKind, check_install_id};
 use crate::hash;
 use crate::paths::DataDirs;
 use crate::profile::{self, Profile};
@@ -173,6 +174,22 @@ pub fn stash_dir(dirs: &DataDirs, game_id: &str, owner: &SaveOwner) -> PathBuf {
     }
 }
 
+fn validate_owner(owner: &SaveOwner) -> Result<()> {
+    match owner {
+        SaveOwner::Shared => Ok(()),
+        SaveOwner::Profile { profile_id } => {
+            if profile::is_profile_id(profile_id) {
+                Ok(())
+            } else {
+                Err(Error::new(
+                    ErrorCode::Schema,
+                    format!("invalid save owner profile id: {profile_id:?}"),
+                ))
+            }
+        }
+    }
+}
+
 pub fn owner_for_profile(profile: Option<&Profile>) -> SaveOwner {
     match profile {
         Some(p) if p.isolated_saves => SaveOwner::Profile { profile_id: p.id.clone() },
@@ -181,9 +198,20 @@ pub fn owner_for_profile(profile: Option<&Profile>) -> SaveOwner {
 }
 
 pub fn read_owner_state(dirs: &DataDirs, game_id: &str) -> Result<SavesOwnerState> {
+    check_install_id(game_id)?;
     let p = owner_state_path(dirs, game_id);
+    refuse_symlink_path(&dirs.root, &p)?;
     match crate::util::read_json::<SavesOwnerState>(&p)? {
-        Some(st) if st.format == 1 => Ok(st),
+        Some(st) if st.format == 1 => {
+            if st.game_id != game_id {
+                return Err(Error::new(
+                    ErrorCode::Schema,
+                    format!("saves-owner gameId {} does not match {game_id}", st.game_id),
+                ));
+            }
+            validate_owner(&st.active)?;
+            Ok(st)
+        }
         Some(st) => Err(Error::new(
             ErrorCode::Unsupported,
             format!("saves-owner format {} (this Kiln reads format 1)", st.format),
@@ -199,7 +227,10 @@ pub fn read_owner_state(dirs: &DataDirs, game_id: &str) -> Result<SavesOwnerStat
 }
 
 fn write_owner_state(dirs: &DataDirs, state: &SavesOwnerState) -> Result<()> {
+    check_install_id(&state.game_id)?;
+    validate_owner(&state.active)?;
     let p = owner_state_path(dirs, &state.game_id);
+    refuse_symlink_path(&dirs.root, &p)?;
     if let Some(parent) = p.parent() {
         crate::durable::ensure_dir(parent)?;
     }
@@ -209,9 +240,21 @@ fn write_owner_state(dirs: &DataDirs, state: &SavesOwnerState) -> Result<()> {
 }
 
 fn read_journal(dirs: &DataDirs, game_id: &str) -> Result<Option<SwapJournal>> {
+    check_install_id(game_id)?;
     let p = journal_path(dirs, game_id);
+    refuse_symlink_path(&dirs.root, &p)?;
     match crate::util::read_json::<SwapJournal>(&p)? {
-        Some(j) if j.format == 1 => Ok(Some(j)),
+        Some(j) if j.format == 1 => {
+            if j.game_id != game_id {
+                return Err(Error::new(
+                    ErrorCode::Schema,
+                    format!("saves-swap journal gameId {} does not match {game_id}", j.game_id),
+                ));
+            }
+            validate_owner(&j.from)?;
+            validate_owner(&j.to)?;
+            Ok(Some(j))
+        }
         Some(j) => Err(Error::new(
             ErrorCode::Unsupported,
             format!("saves-swap journal format {} (this Kiln reads format 1)", j.format),
@@ -221,7 +264,11 @@ fn read_journal(dirs: &DataDirs, game_id: &str) -> Result<Option<SwapJournal>> {
 }
 
 fn write_journal(dirs: &DataDirs, journal: &SwapJournal) -> Result<()> {
+    check_install_id(&journal.game_id)?;
+    validate_owner(&journal.from)?;
+    validate_owner(&journal.to)?;
     let p = journal_path(dirs, &journal.game_id);
+    refuse_symlink_path(&dirs.root, &p)?;
     if let Some(parent) = p.parent() {
         crate::durable::ensure_dir(parent)?;
     }
@@ -231,7 +278,9 @@ fn write_journal(dirs: &DataDirs, journal: &SwapJournal) -> Result<()> {
 }
 
 fn remove_journal(dirs: &DataDirs, game_id: &str) -> Result<()> {
+    check_install_id(game_id)?;
     let p = journal_path(dirs, game_id);
+    refuse_symlink_path(&dirs.root, &p)?;
     match std::fs::remove_file(&p) {
         Ok(()) => {
             if let Some(parent) = p.parent() {
@@ -279,13 +328,33 @@ fn collect_managed_files(install: &GameInstall, saves: &[SaveDir]) -> Result<Vec
     Ok(out)
 }
 
+fn refuse_symlink_leaf(path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        refuse_symlink_path(parent, path)?;
+    }
+    Ok(())
+}
+
 fn verify_set_dir(dir: &Path) -> Result<SaveSetManifest> {
-    let text = std::fs::read_to_string(dir.join(SET_JSON))?;
+    refuse_symlink_leaf(dir)?;
+    let set_json = dir.join(SET_JSON);
+    refuse_symlink_path(dir, &set_json)?;
+    let text = std::fs::read_to_string(&set_json)?;
     let m: SaveSetManifest = serde_json::from_str(&text)?;
     if m.format != 1 {
         return Err(Error::new(
             ErrorCode::Unsupported,
             format!("save set format {} (this Kiln reads format 1)", m.format),
+        ));
+    }
+    check_install_id(&m.game_id)?;
+    validate_owner(&m.owner)?;
+    if m.files as usize != m.entries.len()
+        || m.bytes != m.entries.iter().map(|e| e.size).sum::<u64>()
+    {
+        return Err(Error::new(
+            ErrorCode::Schema,
+            format!("stashed save set at {} has mismatched summary counts", dir.display()),
         ));
     }
     let want = compute_set_sha256(&m.entries);
@@ -301,7 +370,16 @@ fn verify_set_dir(dir: &Path) -> Result<SaveSetManifest> {
             return Err(Error::new(ErrorCode::Schema, "bad save set folder label"));
         }
         backup_relative(&e.rel)?;
+        let is_kiln = kiln_restore_folder(&e.dir).is_some();
+        let basename = e.rel.rsplit('/').next().unwrap_or(&e.rel);
+        if !is_kiln && !is_managed_save_file(basename) {
+            return Err(Error::new(
+                ErrorCode::Schema,
+                format!("unmanaged save set entry: {}/{}", e.dir, e.rel),
+            ));
+        }
         let p = restore_path(dir, &format!("{}/{}", e.dir, e.rel))?;
+        refuse_symlink_path(dir, &p)?;
         let md = std::fs::symlink_metadata(&p)?;
         if !md.file_type().is_file() {
             return Err(Error::new(ErrorCode::Refused, format!("stashed entry is not a regular file: {}", e.rel)));
@@ -317,12 +395,55 @@ fn verify_set_dir(dir: &Path) -> Result<SaveSetManifest> {
     Ok(m)
 }
 
+fn verify_set_dir_for(
+    dirs: &DataDirs,
+    install: &GameInstall,
+    owner: &SaveOwner,
+    dir: &Path,
+) -> Result<SaveSetManifest> {
+    check_install_id(&install.id)?;
+    validate_owner(owner)?;
+    refuse_symlink_path(&dirs.root, dir)?;
+    let m = verify_set_dir(dir)?;
+    if m.game_id != install.id || m.owner != *owner {
+        return Err(Error::new(
+            ErrorCode::Schema,
+            format!(
+                "stashed save set at {} does not belong to {} / {}",
+                dir.display(),
+                install.id,
+                owner.label()
+            ),
+        ));
+    }
+    Ok(m)
+}
+
 fn publish_staged_dir(staging: &Path, dst: &Path) -> Result<()> {
     let parent = dst.parent().ok_or_else(|| Error::invalid("stash dir has no parent"))?;
     let leaf = dst.file_name().ok_or_else(|| Error::invalid("stash dir has no name"))?.to_string_lossy();
     let tag = hash::hex(&crate::util::random_bytes::<8>()?);
     let old = parent.join(format!(".{leaf}.old.{tag}"));
-    let had_old = dst.exists();
+    let had_old = match std::fs::symlink_metadata(dst) {
+        Ok(md) => {
+            #[cfg(windows)]
+            let reparse = {
+                use std::os::windows::fs::MetadataExt;
+                md.file_attributes() & 0x400 != 0
+            };
+            #[cfg(not(windows))]
+            let reparse = false;
+            if md.file_type().is_symlink() || reparse {
+                return Err(Error::new(
+                    ErrorCode::Refused,
+                    format!("{}: symlinks are not allowed", dst.display()),
+                ));
+            }
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e.into()),
+    };
     if had_old {
         crate::durable::rename_dir(dst, &old)?;
     }
@@ -335,6 +456,7 @@ fn publish_staged_dir(staging: &Path, dst: &Path) -> Result<()> {
     if had_old {
         let _ = std::fs::remove_dir_all(&old);
     }
+    let _ = crate::durable::flush_dir(parent);
     Ok(())
 }
 
@@ -345,9 +467,12 @@ fn stash_live_saves(
     owner: &SaveOwner,
     dst: &Path,
 ) -> Result<SaveSetManifest> {
+    check_install_id(&install.id)?;
+    validate_owner(owner)?;
     let parent = dst.parent().ok_or_else(|| Error::invalid("stash dir has no parent"))?;
     let leaf = dst.file_name().ok_or_else(|| Error::invalid("stash dir has no name"))?.to_string_lossy();
     crate::durable::ensure_dir(parent)?;
+    refuse_symlink_path(parent, dst)?;
     let tag = hash::hex(&crate::util::random_bytes::<8>()?);
     let staging = parent.join(format!(".{leaf}.staging.{tag}"));
     std::fs::create_dir_all(&staging)?;
@@ -396,9 +521,12 @@ fn stash_live_saves(
 }
 
 fn write_empty_stash(game_id: &str, owner: &SaveOwner, dst: &Path) -> Result<SaveSetManifest> {
+    check_install_id(game_id)?;
+    validate_owner(owner)?;
     let parent = dst.parent().ok_or_else(|| Error::invalid("stash dir has no parent"))?;
     let leaf = dst.file_name().ok_or_else(|| Error::invalid("stash dir has no name"))?.to_string_lossy();
     crate::durable::ensure_dir(parent)?;
+    refuse_symlink_path(parent, dst)?;
     let tag = hash::hex(&crate::util::random_bytes::<8>()?);
     let staging = parent.join(format!(".{leaf}.staging.{tag}"));
     std::fs::create_dir_all(&staging)?;
@@ -487,8 +615,11 @@ fn apply_set_to_live(
     if let (Some(stash), Some(m)) = (to_stash_dir, to_manifest) {
         for e in &m.entries {
             let src = restore_path(stash, &format!("{}/{}", e.dir, e.rel))?;
+            refuse_symlink_path(stash, &src)?;
             let target = if let Some(kiln_rel) = kiln_restore_folder(&e.dir) {
-                restore_path(&install.path, &format!("{kiln_rel}/{}", e.rel))?
+                let target = restore_path(&install.path, &format!("{kiln_rel}/{}", e.rel))?;
+                refuse_symlink_path(&install.path, &target)?;
+                target
             } else {
                 let d = saves
                     .iter()
@@ -499,7 +630,16 @@ fn apply_set_to_live(
                             format!("stashed save folder {} has no current save folder", e.dir),
                         )
                     })?;
-                restore_path(&d.path, &e.rel)?
+                if !d.recursive && e.rel.contains('/') {
+                    return Err(Error::new(
+                        ErrorCode::Schema,
+                        format!("unexpected nested save path in {}: {}", e.dir, e.rel),
+                    ));
+                }
+                refuse_symlink_leaf(&d.path)?;
+                let target = restore_path(&d.path, &e.rel)?;
+                refuse_symlink_path(&d.path, &target)?;
+                target
             };
             let key = path_key(&target);
             if !target_keys.insert(key) {
@@ -639,6 +779,11 @@ fn apply_set_to_live(
                 let _ = std::fs::remove_file(&r.backup);
             }
         }
+        for d in &created_dirs {
+            if let Some(p) = d.parent() {
+                touched_parents.insert(p.to_path_buf());
+            }
+        }
         for p in touched_parents {
             let _ = crate::durable::flush_dir(&p);
         }
@@ -717,18 +862,20 @@ fn recover_pending_locked(
         .map(|p| owner_for_profile(Some(&p)))
         .unwrap_or(SaveOwner::Shared);
 
-    let to_path = PathBuf::from(&journal.to_stash_dir);
-    let from_path = PathBuf::from(&journal.from_stash_dir);
+    let to_path = stash_dir(dirs, &install.id, &journal.to);
+    let from_path = stash_dir(dirs, &install.id, &journal.from);
+    refuse_symlink_path(&dirs.root, &to_path)?;
+    refuse_symlink_path(&dirs.root, &from_path)?;
 
     let (chosen_owner, chosen_dir, chosen_manifest, direction) = if active_game_owner == journal.to {
         if to_path.join(SET_JSON).is_file() {
-            let m = verify_set_dir(&to_path)?;
+            let m = verify_set_dir_for(dirs, install, &journal.to, &to_path)?;
             (journal.to.clone(), Some(to_path), Some(m), "completed")
         } else {
             (journal.to.clone(), None, None, "completed")
         }
     } else {
-        let m = verify_set_dir(&from_path)?;
+        let m = verify_set_dir_for(dirs, install, &journal.from, &from_path)?;
         (journal.from.clone(), Some(from_path), Some(m), "restored")
     };
 
@@ -756,7 +903,13 @@ pub fn recover_pending_in(
     saves: &[SaveDir],
     running: &dyn Fn() -> Result<bool>,
 ) -> Result<Option<String>> {
-    if install.kind != GameKind::Client || !journal_path(dirs, &install.id).is_file() {
+    if install.kind != GameKind::Client {
+        return Ok(None);
+    }
+    check_install_id(&install.id)?;
+    let jp = journal_path(dirs, &install.id);
+    refuse_symlink_path(&dirs.root, &jp)?;
+    if !jp.is_file() {
         return Ok(None);
     }
     let _lock = backup_lock(dirs, install)?;
@@ -765,7 +918,13 @@ pub fn recover_pending_in(
 }
 
 pub fn recover_pending(dirs: &DataDirs, install: &GameInstall) -> Result<Option<String>> {
-    if install.kind != GameKind::Client || !journal_path(dirs, &install.id).is_file() {
+    if install.kind != GameKind::Client {
+        return Ok(None);
+    }
+    check_install_id(&install.id)?;
+    let jp = journal_path(dirs, &install.id);
+    refuse_symlink_path(&dirs.root, &jp)?;
+    if !jp.is_file() {
         return Ok(None);
     }
     let saves = super::save_dirs(install)?;
@@ -788,6 +947,61 @@ pub fn recover_all(dirs: &DataDirs) -> Vec<String> {
     notes
 }
 
+fn canonical_save_key(p: &Path) -> String {
+    let resolved = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    path_key(&resolved)
+}
+
+fn check_no_conflicting_install(
+    dirs: &DataDirs,
+    install: &GameInstall,
+    saves: &[SaveDir],
+    check_dormant_stashes: bool,
+) -> Result<()> {
+    let mine: BTreeSet<String> = saves.iter().map(|d| canonical_save_key(&d.path)).collect();
+    if mine.is_empty() {
+        return Ok(());
+    }
+    for other in crate::game::known(dirs).unwrap_or_default() {
+        if other.id == install.id || other.kind != GameKind::Client {
+            continue;
+        }
+        let Ok(other_saves) = super::save_dirs(&other) else {
+            continue;
+        };
+        if !other_saves
+            .iter()
+            .any(|d| mine.contains(&canonical_save_key(&d.path)))
+        {
+            continue;
+        }
+        let other_owner = read_owner_state(dirs, &other.id)?.active;
+        let other_pending = journal_path(dirs, &other.id).is_file();
+        let conflict = if check_dormant_stashes {
+            let other_isolated_active = active_profile(dirs, &other)
+                .and_then(|pid| profile::get(dirs, &pid).ok())
+                .is_some_and(|p| p.isolated_saves);
+            other_owner != SaveOwner::Shared
+                || other_pending
+                || other_isolated_active
+                || !list_stashed_profiles(dirs, &other.id).is_empty()
+                || stash_dir(dirs, &other.id, &SaveOwner::Shared).join(SET_JSON).is_file()
+        } else {
+            other_owner != SaveOwner::Shared || other_pending
+        };
+        if conflict {
+            return Err(Error::new(
+                ErrorCode::Conflict,
+                format!(
+                    "Install \"{}\" shares a save folder with \"{}\" which already uses isolated profile saves.",
+                    install.id, other.id
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 // ---- core journaled swap ----
 
 fn execute_swap_locked(
@@ -798,19 +1012,25 @@ fn execute_swap_locked(
     to: &SaveOwner,
     running: &dyn Fn() -> Result<bool>,
 ) -> Result<SwapReport> {
+    check_install_id(&install.id)?;
+    validate_owner(from)?;
+    validate_owner(to)?;
     if running()? {
         return Err(Error::new(
             ErrorCode::GameRunning,
             "Quit Enshrouded before switching to a profile with its own worlds and characters.",
         ));
     }
+    check_no_conflicting_install(dirs, install, saves, *to != SaveOwner::Shared)?;
 
     let from_stash = stash_dir(dirs, &install.id, from);
     let to_stash = stash_dir(dirs, &install.id, to);
+    refuse_symlink_path(&dirs.root, &from_stash)?;
+    refuse_symlink_path(&dirs.root, &to_stash)?;
 
     // Verify incoming stash BEFORE touching anything!
     let to_manifest = if to_stash.join(SET_JSON).is_file() {
-        Some(verify_set_dir(&to_stash)?)
+        Some(verify_set_dir_for(dirs, install, to, &to_stash)?)
     } else {
         None
     };
@@ -907,11 +1127,15 @@ pub fn sync_for_owner_in(
             recovery_note: None,
         });
     }
+    check_install_id(&install.id)?;
+    validate_owner(target)?;
+    let jp = journal_path(dirs, &install.id);
+    refuse_symlink_path(&dirs.root, &jp)?;
 
     // Fast path for default shared profiles: when no journal exists, live owner is Shared, and target is Shared,
     // do zero save I/O.
     if *target == SaveOwner::Shared
-        && !journal_path(dirs, &install.id).is_file()
+        && !jp.is_file()
         && read_owner_state(dirs, &install.id)?.active == SaveOwner::Shared
     {
         return Ok(SwapReport {
@@ -954,8 +1178,12 @@ pub fn sync_for_owner(dirs: &DataDirs, install: &GameInstall, target: &SaveOwner
             recovery_note: None,
         });
     }
+    check_install_id(&install.id)?;
+    validate_owner(target)?;
+    let jp = journal_path(dirs, &install.id);
+    refuse_symlink_path(&dirs.root, &jp)?;
     if *target == SaveOwner::Shared
-        && !journal_path(dirs, &install.id).is_file()
+        && !jp.is_file()
         && read_owner_state(dirs, &install.id)?.active == SaveOwner::Shared
     {
         return Ok(SwapReport {
@@ -971,14 +1199,32 @@ pub fn sync_for_owner(dirs: &DataDirs, install: &GameInstall, target: &SaveOwner
     sync_for_owner_in(dirs, install, &saves, target, &|| game_is_running(install))
 }
 
+pub(crate) fn needs_sync(
+    dirs: &DataDirs,
+    install: &GameInstall,
+    profile: Option<&Profile>,
+) -> Result<bool> {
+    if install.kind != GameKind::Client {
+        return Ok(false);
+    }
+    check_install_id(&install.id)?;
+    let jp = journal_path(dirs, &install.id);
+    refuse_symlink_path(&dirs.root, &jp)?;
+    if jp.is_file() {
+        return Ok(true);
+    }
+    let target = owner_for_profile(profile);
+    Ok(read_owner_state(dirs, &install.id)?.active != target)
+}
+
 /// Called from `profile::activate_inner` / `sfi::activate` right before committing `profile.json`.
 pub(crate) fn sync_for_profile_activation(
     dirs: &DataDirs,
     install: &GameInstall,
     profile: &Profile,
-) -> Result<Vec<String>> {
+) -> Result<(Vec<String>, bool)> {
     if install.kind != GameKind::Client {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let target = owner_for_profile(Some(profile));
     let report = sync_for_owner(dirs, install, &target)?;
@@ -992,22 +1238,38 @@ pub(crate) fn sync_for_profile_activation(
                 .into(),
         );
     }
-    Ok(notes)
+    Ok((notes, report.swapped))
 }
 
-/// True if `profile_id` currently owns live saves on any known install (blocks `profile::delete`).
+/// True if `profile_id` currently owns live saves or is referenced by a pending swap journal on any install (blocks `profile::delete`).
 pub fn is_live_owner(dirs: &DataDirs, profile_id: &str) -> Result<bool> {
+    if !profile::is_profile_id(profile_id) {
+        return Ok(false);
+    }
     let want = SaveOwner::Profile { profile_id: profile_id.to_string() };
     for g in crate::game::known(dirs).unwrap_or_default() {
-        if g.kind == GameKind::Client && read_owner_state(dirs, &g.id)?.active == want {
+        if g.kind != GameKind::Client {
+            continue;
+        }
+        if read_owner_state(dirs, &g.id)?.active == want {
+            return Ok(true);
+        }
+        if read_journal(dirs, &g.id)?.is_some_and(|j| j.from == want || j.to == want) {
             return Ok(true);
         }
     }
-    // Also inspect any `*.saves-owner.json` files directly (in case an install isn't registered in `known()`).
+    // Also inspect any `*.saves-owner.json` / `*.saves-swap.journal.json` files directly (in case an install isn't in `known()`).
     for e in std::fs::read_dir(dirs.installs()).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         if let Some(gid) = name.strip_suffix(".saves-owner.json")
+            && check_install_id(gid).is_ok()
             && read_owner_state(dirs, gid).is_ok_and(|st| st.active == want)
+        {
+            return Ok(true);
+        }
+        if let Some(gid) = name.strip_suffix(".saves-swap.journal.json")
+            && check_install_id(gid).is_ok()
+            && read_journal(dirs, gid).is_ok_and(|j| j.is_some_and(|j| j.from == want || j.to == want))
         {
             return Ok(true);
         }
@@ -1018,13 +1280,27 @@ pub fn is_live_owner(dirs: &DataDirs, profile_id: &str) -> Result<bool> {
 // ---- status & toggling isolation ----
 
 fn list_stashed_profiles(dirs: &DataDirs, game_id: &str) -> Vec<StashedProfileInfo> {
+    if check_install_id(game_id).is_err() {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for e in std::fs::read_dir(dirs.profiles()).into_iter().flatten().flatten() {
         let pid = e.file_name().to_string_lossy().into_owned();
+        if !profile::is_profile_id(&pid) {
+            continue;
+        }
         let Ok(p) = profile::get(dirs, &pid) else { continue };
-        let set_file = stash_dir(dirs, game_id, &SaveOwner::Profile { profile_id: pid.clone() }).join(SET_JSON);
+        let owner = SaveOwner::Profile { profile_id: pid.clone() };
+        let set_dir = stash_dir(dirs, game_id, &owner);
+        let set_file = set_dir.join(SET_JSON);
+        if refuse_symlink_path(&dirs.root, &set_file).is_err() {
+            continue;
+        }
         let Ok(text) = std::fs::read_to_string(&set_file) else { continue };
         let Ok(m) = serde_json::from_str::<SaveSetManifest>(&text) else { continue };
+        if m.format != 1 || m.game_id != game_id || m.owner != owner {
+            continue;
+        }
         out.push(StashedProfileInfo {
             profile_id: p.id,
             profile_name: p.name,
@@ -1104,15 +1380,26 @@ pub fn set_profile_isolation_in(
     seed_mode: Option<SeedMode>,
     running: &dyn Fn() -> Result<bool>,
 ) -> Result<SetIsolationResult> {
+    let _quick = crate::quick::hold(dirs)?;
+    let _one = profile::one_at_a_time();
+    let _references = profile::references_lock(dirs)?;
+
     let mut prof = profile::get(dirs, profile_id)?;
     let prof_owner = SaveOwner::Profile { profile_id: prof.id.clone() };
     let mut backup_id = None;
-    let mut steam_cloud_warning = false;
+    let mut live_modified = false;
+    let mut has_steam_cloud = false;
 
-    if let Some((inst, saves)) = install
-        && inst.kind == GameKind::Client
-    {
-        steam_cloud_warning = saves.iter().any(|d| d.steam_id.is_some());
+    let client_install = install.filter(|(i, _)| i.kind == GameKind::Client);
+    if isolated && seed_mode == Some(SeedMode::CopyCurrent) && client_install.is_none() {
+        return Err(Error::invalid(
+            "Copying current worlds and characters requires selecting a game installation.",
+        ));
+    }
+
+    let passed_id = client_install.map(|(inst, _)| inst.id.as_str());
+    if let Some((inst, saves)) = client_install {
+        check_install_id(&inst.id)?;
         let _lock = backup_lock(dirs, inst)?;
         let _core = new_build_lock(&inst.path)?;
         let _ = recover_pending_locked(dirs, inst, saves, running)?;
@@ -1120,8 +1407,10 @@ pub fn set_profile_isolation_in(
         let active_here = active_profile(dirs, inst).as_deref() == Some(prof.id.as_str());
         let live = read_owner_state(dirs, &inst.id)?.active;
         let p_stash = stash_dir(dirs, &inst.id, &prof_owner);
+        refuse_symlink_path(&dirs.root, &p_stash)?;
 
-        if isolated && !prof.isolated_saves {
+        if isolated && (!prof.isolated_saves || (active_here && live != prof_owner)) {
+            check_no_conflicting_install(dirs, inst, saves, true)?;
             let seed = seed_mode.unwrap_or_else(|| {
                 if p_stash.join(SET_JSON).is_file() {
                     SeedMode::KeepExisting
@@ -1131,51 +1420,60 @@ pub fn set_profile_isolation_in(
             });
 
             if active_here {
-                if running()? {
-                    return Err(Error::new(
-                        ErrorCode::GameRunning,
-                        "Quit Enshrouded before enabling isolated saves on the active profile.",
-                    ));
-                }
-                match seed {
-                    SeedMode::CopyCurrent => {
-                        // Safety backup + stash Shared (so switching back to shared keeps a verified copy),
-                        // while current live saves remain in place and become owned by this profile!
-                        let store = client_store(dirs, inst, Some(prof.id.clone()));
-                        let all_dirs = with_kiln_world_dirs(inst, saves);
-                        let note = format!("before isolating saves for profile \"{}\"", prof.name);
-                        let bk = backup_into(&store, &all_dirs, BackupReason::ProfileSwap, Some(&note), None, None)?;
-                        let _ = prune_in(&store, Some(&bk.id));
-                        backup_id = Some(bk.id.clone());
+                if live != prof_owner {
+                    if running()? {
+                        return Err(Error::new(
+                            ErrorCode::GameRunning,
+                            "Quit Enshrouded before enabling isolated saves on the active profile.",
+                        ));
+                    }
+                    match seed {
+                        SeedMode::CopyCurrent => {
+                            // Safety backup + stash Shared (so switching back to shared keeps a verified copy),
+                            // while current live saves remain in place and become owned by this profile!
+                            let store = client_store(dirs, inst, Some(prof.id.clone()));
+                            let all_dirs = with_kiln_world_dirs(inst, saves);
+                            let note = format!("before isolating saves for profile \"{}\"", prof.name);
+                            let bk = backup_into(&store, &all_dirs, BackupReason::ProfileSwap, Some(&note), None, None)?;
+                            let _ = prune_in(&store, Some(&bk.id));
+                            backup_id = Some(bk.id.clone());
 
-                        let prev_stash = stash_dir(dirs, &inst.id, &live);
-                        stash_live_saves(inst, saves, &live, &prev_stash)?;
-                        stash_live_saves(inst, saves, &prof_owner, &p_stash)?;
-                        write_owner_state(
-                            dirs,
-                            &SavesOwnerState {
-                                format: 1,
-                                game_id: inst.id.clone(),
-                                active: prof_owner.clone(),
-                                updated: rfc3339(SystemTime::now()),
-                                last_backup_id: Some(bk.id),
-                            },
-                        )?;
-                    }
-                    SeedMode::Empty => {
-                        write_empty_stash(&inst.id, &prof_owner, &p_stash)?;
-                        let rep = execute_swap_locked(dirs, inst, saves, &live, &prof_owner, running)?;
-                        backup_id = rep.backup_id;
-                    }
-                    SeedMode::KeepExisting => {
-                        if !p_stash.join(SET_JSON).is_file() {
-                            write_empty_stash(&inst.id, &prof_owner, &p_stash)?;
+                            let prev_stash = stash_dir(dirs, &inst.id, &live);
+                            refuse_symlink_path(&dirs.root, &prev_stash)?;
+                            stash_live_saves(inst, saves, &live, &prev_stash)?;
+                            stash_live_saves(inst, saves, &prof_owner, &p_stash)?;
+                            write_owner_state(
+                                dirs,
+                                &SavesOwnerState {
+                                    format: 1,
+                                    game_id: inst.id.clone(),
+                                    active: prof_owner.clone(),
+                                    updated: rfc3339(SystemTime::now()),
+                                    last_backup_id: Some(bk.id),
+                                },
+                            )?;
                         }
-                        let rep = execute_swap_locked(dirs, inst, saves, &live, &prof_owner, running)?;
-                        backup_id = rep.backup_id;
+                        SeedMode::Empty => {
+                            write_empty_stash(&inst.id, &prof_owner, &p_stash)?;
+                            let rep = execute_swap_locked(dirs, inst, saves, &live, &prof_owner, running)?;
+                            backup_id = rep.backup_id;
+                            live_modified |= rep.swapped;
+                            has_steam_cloud |= rep.steam_cloud_warning;
+                        }
+                        SeedMode::KeepExisting => {
+                            if p_stash.join(SET_JSON).is_file() {
+                                verify_set_dir_for(dirs, inst, &prof_owner, &p_stash)?;
+                            } else {
+                                write_empty_stash(&inst.id, &prof_owner, &p_stash)?;
+                            }
+                            let rep = execute_swap_locked(dirs, inst, saves, &live, &prof_owner, running)?;
+                            backup_id = rep.backup_id;
+                            live_modified |= rep.swapped;
+                            has_steam_cloud |= rep.steam_cloud_warning;
+                        }
                     }
                 }
-            } else {
+            } else if !prof.isolated_saves {
                 // Inactive profile: prepare its stash without touching live saves.
                 match seed {
                     SeedMode::CopyCurrent => {
@@ -1192,14 +1490,14 @@ pub fn set_profile_isolation_in(
                     }
                     SeedMode::KeepExisting => {
                         if p_stash.join(SET_JSON).is_file() {
-                            verify_set_dir(&p_stash)?;
+                            verify_set_dir_for(dirs, inst, &prof_owner, &p_stash)?;
                         } else {
                             write_empty_stash(&inst.id, &prof_owner, &p_stash)?;
                         }
                     }
                 }
             }
-        } else if !isolated && prof.isolated_saves && live == prof_owner {
+        } else if !isolated && (prof.isolated_saves || live == prof_owner) && live == prof_owner {
             if running()? {
                 return Err(Error::new(
                     ErrorCode::GameRunning,
@@ -1209,12 +1507,59 @@ pub fn set_profile_isolation_in(
             // Stashes this profile's live saves (never deletes them!) and restores Shared.
             let rep = execute_swap_locked(dirs, inst, saves, &prof_owner, &SaveOwner::Shared, running)?;
             backup_id = rep.backup_id;
+            live_modified |= rep.swapped;
+            has_steam_cloud |= rep.steam_cloud_warning;
+        }
+    }
+
+    if !isolated {
+        let known = crate::game::known(dirs).unwrap_or_default();
+        let known_ids: BTreeSet<&str> = known.iter().map(|g| g.id.as_str()).collect();
+        for other in &known {
+            if other.kind != GameKind::Client || Some(other.id.as_str()) == passed_id {
+                continue;
+            }
+            if journal_path(dirs, &other.id).is_file() {
+                let _ = recover_pending(dirs, other)?;
+            }
+            if read_owner_state(dirs, &other.id)?.active == prof_owner {
+                let rep = sync_for_owner(dirs, other, &SaveOwner::Shared)?;
+                if backup_id.is_none() {
+                    backup_id = rep.backup_id;
+                }
+                live_modified |= rep.swapped;
+                has_steam_cloud |= rep.steam_cloud_warning;
+            }
+        }
+        for e in std::fs::read_dir(dirs.installs()).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if let Some(gid) = name.strip_suffix(".saves-owner.json")
+                && Some(gid) != passed_id
+                && !known_ids.contains(gid)
+                && check_install_id(gid).is_ok()
+                && read_owner_state(dirs, gid)?.active == prof_owner
+            {
+                return Err(Error::new(
+                    ErrorCode::Conflict,
+                    format!("Install \"{gid}\" still uses live saves for this profile; reconnect that install before disabling isolation."),
+                ));
+            }
+            if let Some(gid) = name.strip_suffix(".saves-swap.journal.json")
+                && Some(gid) != passed_id
+                && !known_ids.contains(gid)
+                && check_install_id(gid).is_ok()
+                && read_journal(dirs, gid)?.is_some_and(|j| j.from == prof_owner || j.to == prof_owner)
+            {
+                return Err(Error::new(
+                    ErrorCode::Conflict,
+                    format!("Install \"{gid}\" has an interrupted save switch for this profile; reconnect that install before disabling isolation."),
+                ));
+            }
         }
     }
 
     if prof.isolated_saves != isolated {
-        prof.isolated_saves = isolated;
-        prof = profile::save(dirs, &prof)?;
+        prof = profile::set_isolated_saves_locked(dirs, &prof.id, isolated)?;
     }
 
     let status = match install {
@@ -1226,7 +1571,7 @@ pub fn set_profile_isolation_in(
         profile: prof,
         status,
         backup_id,
-        steam_cloud_warning,
+        steam_cloud_warning: live_modified && has_steam_cloud,
     })
 }
 
@@ -1399,5 +1744,153 @@ mod tests {
         profile::deactivate(&env.dirs, &env.install).unwrap();
         assert_eq!(read_owner_state(&env.dirs, &env.install.id).unwrap().active, SaveOwner::Shared);
         assert_eq!(std::fs::read(env.remote.join("world0.ksd")).unwrap(), b"SV2C-regular-world");
+    }
+
+    #[test]
+    fn conflicting_install_sharing_save_dir_and_tampered_set_manifest_are_refused() {
+        let env = TempEnv::new("conflict-shared-dir");
+        crate::saves::set_test_save_dirs(Some(env.saves.clone()));
+        let creative = profile::create(&env.dirs, "Creative", None).unwrap();
+        let other_prof = profile::create(&env.dirs, "Other", None).unwrap();
+
+        let mut install_b = env.install.clone();
+        install_b.id = "ps-second-install".into();
+        install_b.path = env.root.join("game-b");
+        std::fs::create_dir_all(install_b.path.join("kiln")).unwrap();
+        std::fs::write(install_b.path.join("enshrouded.exe"), b"MZ").unwrap();
+
+        crate::game::write_record(&env.dirs, &env.install, None).unwrap();
+        crate::game::write_record(&env.dirs, &install_b, None).unwrap();
+        std::fs::write(env.remote.join("world0.ksd"), b"SV2C-shared").unwrap();
+
+        // Install A isolates Creative on the shared Steam remote/ directory.
+        set_profile_isolation_in(
+            &env.dirs, &creative.id, Some((&env.install, &env.saves)), true, Some(SeedMode::Empty), &|| Ok(false),
+        ).unwrap();
+
+        // Install B (pointing at the SAME steam-12345 save directory) must REFUSE to swap/isolate!
+        let err = set_profile_isolation_in(
+            &env.dirs, &other_prof.id, Some((&install_b, &env.saves)), true, Some(SeedMode::Empty), &|| Ok(false),
+        ).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Conflict);
+
+        // Tampered set.json trying to write non-managed file user_settings.json must be refused by verify_set_dir!
+        let stash = stash_dir(&env.dirs, &env.install.id, &SaveOwner::Profile { profile_id: creative.id });
+        std::fs::create_dir_all(stash.join("steam-12345")).unwrap();
+        std::fs::write(stash.join("steam-12345/user_settings.json"), b"EVIL").unwrap();
+        let entry = SaveSetEntry {
+            dir: "steam-12345".into(),
+            rel: "user_settings.json".into(),
+            size: 4,
+            sha256: hash::sha256_hex(b"EVIL"),
+        };
+        let manifest = SaveSetManifest {
+            format: 1,
+            game_id: env.install.id.clone(),
+            owner: SaveOwner::Profile { profile_id: "creative".into() },
+            updated: "2026-12-08T00:00:00Z".into(),
+            files: 1,
+            bytes: 4,
+            manifest_sha256: compute_set_sha256(std::slice::from_ref(&entry)),
+            entries: vec![entry],
+        };
+        std::fs::write(stash.join(SET_JSON), serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+        let tamper_err = verify_set_dir(&stash).unwrap_err();
+        assert_eq!(tamper_err.code, ErrorCode::Schema);
+    }
+
+    #[test]
+    fn failed_profile_activation_rolls_back_save_swap_and_profile_save_preserves_isolated_saves() {
+        let env = TempEnv::new("rollback-save-preserve");
+        crate::saves::set_test_save_dirs(Some(env.saves.clone()));
+
+        let regular = profile::create(&env.dirs, "Regular", None).unwrap();
+        let creative = profile::create(&env.dirs, "Creative", None).unwrap();
+        profile::activate(&env.dirs, &regular.id, &env.install).unwrap();
+
+        std::fs::write(env.remote.join("world0.ksd"), b"SV2C-regular-survival").unwrap();
+
+        set_profile_isolation_in(
+            &env.dirs, &creative.id, Some((&env.install, &env.saves)), true, Some(SeedMode::Empty), &|| Ok(false),
+        ).unwrap();
+
+        // Verify profile::save preserves stored isolated_saves if caller passes false (e.g. partial client).
+        let mut creative_loaded = profile::get(&env.dirs, &creative.id).unwrap();
+        assert!(creative_loaded.isolated_saves);
+        creative_loaded.isolated_saves = false;
+        creative_loaded.notes = "updated notes".into();
+        let saved_back = profile::save(&env.dirs, &creative_loaded).unwrap();
+        assert!(saved_back.isolated_saves, "profile::save must preserve isolated_saves flag");
+
+        // Force durable::json(&pj, ...) to fail after sync_for_profile_activation by putting a directory at kiln/profile.json.
+        std::fs::remove_file(env.install.path.join("kiln/profile.json")).unwrap();
+        std::fs::create_dir_all(env.install.path.join("kiln/profile.json")).unwrap();
+
+        let err = profile::activate(&env.dirs, &creative.id, &env.install).unwrap_err();
+        assert_ne!(err.code, ErrorCode::GameRunning);
+        assert_eq!(
+            read_owner_state(&env.dirs, &env.install.id).unwrap().active,
+            SaveOwner::Shared,
+            "failed profile activation MUST roll back saves-owner.json to previous owner"
+        );
+        assert_eq!(
+            std::fs::read(env.remote.join("world0.ksd")).unwrap(),
+            b"SV2C-regular-survival",
+            "failed profile activation MUST roll back live save files"
+        );
+    }
+
+    #[test]
+    fn isolation_disable_without_game_restores_shared_and_refresh_active_syncs_out_of_sync_owner() {
+        let env = TempEnv::new("iso-nogame-refresh");
+        crate::saves::set_test_save_dirs(Some(env.saves.clone()));
+        crate::game::write_record(&env.dirs, &env.install, None).unwrap();
+
+        let creative = profile::create(&env.dirs, "Creative", None).unwrap();
+        profile::activate(&env.dirs, &creative.id, &env.install).unwrap();
+        std::fs::write(env.remote.join("world0.ksd"), b"SV2C-shared-world").unwrap();
+
+        // CopyCurrent without a game install must refuse rather than silently skipping the copy.
+        let no_game_copy = set_profile_isolation(&env.dirs, &creative.id, None, true, Some(SeedMode::CopyCurrent)).unwrap_err();
+        assert_eq!(no_game_copy.code, ErrorCode::InvalidArgument);
+
+        // Enable isolation with Empty on active Creative (with Kiln sidecar + Steam world).
+        let (shared_k_guid, creative_k_guid) = ("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222");
+        let shared_sidecar = env.install.path.join(format!("kiln/data/worlds/{shared_k_guid}/m.json"));
+        let creative_sidecar = env.install.path.join(format!("kiln/data/worlds/{creative_k_guid}/m.json"));
+        std::fs::create_dir_all(shared_sidecar.parent().unwrap()).unwrap();
+        std::fs::write(&shared_sidecar, b"{\"side\":\"shared\"}").unwrap();
+
+        set_profile_isolation(&env.dirs, &creative.id, Some(&env.install), true, Some(SeedMode::Empty)).unwrap();
+        assert!(!env.remote.join("world0.ksd").exists());
+        assert!(!shared_sidecar.exists());
+        std::fs::write(env.remote.join("world0.ksd"), b"SV2C-creative-world").unwrap();
+        std::fs::create_dir_all(creative_sidecar.parent().unwrap()).unwrap();
+        std::fs::write(&creative_sidecar, b"{\"side\":\"creative\"}").unwrap();
+
+        // Disable isolation with install = None: must still stash Creative's world & sidecar and restore Shared on known installs!
+        let res = set_profile_isolation(&env.dirs, &creative.id, None, false, None).unwrap();
+        assert!(!res.profile.isolated_saves);
+        assert_eq!(
+            read_owner_state(&env.dirs, &env.install.id).unwrap().active,
+            SaveOwner::Shared,
+            "disabling isolation without passing game_id must still swap known live installs back to Shared"
+        );
+        assert_eq!(std::fs::read(env.remote.join("world0.ksd")).unwrap(), b"SV2C-shared-world");
+        assert_eq!(std::fs::read(&shared_sidecar).unwrap(), b"{\"side\":\"shared\"}");
+        assert!(!creative_sidecar.exists());
+
+        // Re-enable isolation on Creative without passing an install (so live_owner stays Shared while profile.isolated_saves = true),
+        // then verify profile::refresh_active detects and syncs the save ownership!
+        set_profile_isolation(&env.dirs, &creative.id, None, true, Some(SeedMode::Empty)).unwrap();
+        assert_eq!(read_owner_state(&env.dirs, &env.install.id).unwrap().active, SaveOwner::Shared);
+        let refreshed = profile::refresh_active(&env.dirs, &env.install).unwrap();
+        assert!(refreshed.is_some());
+        assert_eq!(
+            read_owner_state(&env.dirs, &env.install.id).unwrap().active,
+            SaveOwner::Profile { profile_id: creative.id }
+        );
+        assert_eq!(std::fs::read(env.remote.join("world0.ksd")).unwrap(), b"SV2C-creative-world");
+        assert_eq!(std::fs::read(&creative_sidecar).unwrap(), b"{\"side\":\"creative\"}");
     }
 }
