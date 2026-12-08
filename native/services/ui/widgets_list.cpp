@@ -180,6 +180,7 @@ struct ListCtx {
     ImVec2 cursor, cursor_prev_line, cursor_max, curr_line, prev_line;
     float curr_base = 0, prev_base = 0;
     bool same_line = false, set_pos = false;
+    bool open = false;
     int frame_no = -1;              // the ImGui frame list_begin ran in
 };
 ListCtx g_lists[kMaxDepth];
@@ -440,6 +441,7 @@ bool KILN_CALL w_list_begin(KilnStr id, uint32_t count, float row_units, KilnUiL
     const bool placed = w::take_place(&x0, &y0, &x1, &y1);
     drop_stale_lists(g);
     if (!win || win->SkipItems || g_depth >= kMaxDepth) {
+        if (!win || win->SkipItems) w::clear_state();
         fill_empty(st, count);
         return false;
     }
@@ -456,6 +458,9 @@ bool KILN_CALL w_list_begin(KilnStr id, uint32_t count, float row_units, KilnUiL
     const ImRect rail(ImVec2(frame.Max.x - rail_w, frame.Min.y + std::round(w::px(e, geo::kRailMarginY))),
                       ImVec2(frame.Max.x, frame.Max.y - std::round(w::px(e, geo::kRailMarginY))));
     if (view.GetWidth() < 1 || view.GetHeight() < 1) {  // no room: nothing to draw (and no child the size of "the rest")
+        w::Item it;
+        it.x0 = frame.Min.x, it.y0 = frame.Min.y, it.x1 = frame.Max.x, it.y1 = frame.Max.y;
+        w::record_state(it);
         fill_empty(st, count);
         return false;
     }
@@ -585,6 +590,7 @@ bool KILN_CALL w_list_begin(KilnStr id, uint32_t count, float row_units, KilnUiL
     c.rail_hovered = rail_hov, c.rail_held = rail_held;
     c.had_focus = had_focus, c.key_focus = key_focus;
     c.sel = sel, c.sel_in = sel_in, c.pending_focus = pending;
+    c.open = open;
     c.frame_no = g.FrameCount;
     ++g_depth;
     if (!open) {  // clipped away: nothing to draw (the child still ends, and the position is kept)
@@ -661,7 +667,7 @@ void end_top_list(ImGuiContext& g, bool report) {
         if (c.focus_row >= 0) c.st->flags |= KILN_UI_LIST_FOCUSED;
         else c.st->flags &= ~static_cast<uint32_t>(KILN_UI_LIST_FOCUSED);
     }
-    const bool hovered = ImGui::IsMouseHoveringRect(c.frame.Min, c.frame.Max, false) && g.HoveredWindow &&
+    const bool hovered = c.open && ImGui::IsMouseHoveringRect(c.frame.Min, c.frame.Max, false) && g.HoveredWindow &&
                          g.HoveredWindow->RootWindow == win->RootWindow;
     record_list(c, e, w::on(hovered, KILN_UI_W_HOVERED) | w::on(c.focus_row >= 0, KILN_UI_W_FOCUSED) | w::on(c.rail_held, KILN_UI_W_ACTIVE) |
                           w::on(c.sel != c.sel_in, KILN_UI_W_CHANGED));
@@ -1167,7 +1173,10 @@ int32_t KILN_CALL w_hint_bar(const KilnUiHint* hints, uint32_t count) {
     const w::Env e = w::env();
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     const bool placed = w::take_place(&x0, &y0, &x1, &y1);
-    if (!win || win->SkipItems || !count) return -1;
+    if (!win || win->SkipItems || !count) {
+        if (!win || win->SkipItems) w::clear_state();
+        return -1;
+    }
     count = std::min<uint32_t>(count, kMaxHints);
     KilnUiWidgetsInput in{};
     in.size = sizeof in;
@@ -1226,7 +1235,10 @@ void KILN_CALL w_hint_bar_size(const KilnUiHint* hints, uint32_t count, float* w
 uint32_t list_hint_one(const KilnUiHint& h) {
     if (!in_frame() || !ImGui::GetCurrentContext() || !str_ok(h.label) || !str_ok(h.key)) return 0;
     ImGuiWindow* win = GImGui->CurrentWindow;
-    if (!win || win->SkipItems) return 0;
+    if (!win || win->SkipItems) {
+        w::clear_state();
+        return 0;
+    }
     const w::Env e = w::env();
     KilnUiWidgetsInput in{};
     in.size = sizeof in;

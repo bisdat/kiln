@@ -124,13 +124,19 @@ inline constexpr int kCallerLays = -2;   // nothing laid out or added: the calle
 inline constexpr int kNoBehaviour = -3;  // laid out and added with its id (navigation, hover): the caller handles input
 // begin: id (ImGui id rules), the control's size in pixels (the layout keeps the error message's line under it), flags
 // (KILN_UI_W_*), a mode (ImGuiButtonFlags, or kPassive / kCallerLays / kNoBehaviour), nav (false: not a keyboard / pad
-// stop). False: clipped or skipped (call nothing else; kCallerLays is false only for a skipped window).
+// stop). False: clipped or skipped (call nothing else; kCallerLays is false only for a skipped window). When clipped
+// (ImGui::ItemAdd false), state() still records this widget's screen rectangle, id and flags with result 0; when the
+// window skips items (SkipItems), state() is cleared.
 bool begin(Item& it, const Env& e, KilnStr id, float w, float h, uint32_t flags, KilnStr error, int button_flags = 0,
            bool nav = true);
 void end(Item& it, const Env& e);
 // end()'s drawing without recording the widget as the one drawn last (state()): for a look drawn only (item_slot_look),
 // whose Item the caller filled (visible, its rectangle, hover, press, focus_shown, alpha, disabled, travel, vtx0).
 void finish(const Item& it, const Env& e);
+// state() (LastWidget) without drawing: record a widget's bounds/id/flags (e.g. a clipped or zero-room widget), or clear
+// it when the current window skips items (SkipItems).
+void record_state(const Item& it);
+void clear_state();
 // The rectangle place() set for the next widget (consumed), else false.
 bool take_place(float* x0, float* y0, float* x1, float* y1);
 

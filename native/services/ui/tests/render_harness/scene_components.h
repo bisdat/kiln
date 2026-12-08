@@ -503,6 +503,357 @@ void widgets_check(Req&& req) {
     req(w->set_glyphs(9) == KILN_ERR_INVALID_ARGUMENT && pad(KILN_UI_PAD_CURRENT, KILN_UI_PAD_FACE_BOTTOM).image == xb.image,
         "set_glyphs: a family that is not one changes nothing");
 
+    // state() (ui.LastWidget) for scrolled-away / clipped widgets, SkipItems windows, and InfoTip:
+    // a clipped widget still records its real screen-space rect with result 0 (never leaving the previous widget stale,
+    // which pushed Busy Hands' LastWidget.MaxY layouts down on scroll and drew UiKit's stepper +/- bars over earlier
+    // widgets); a SkipItems window clears state() and suppresses InfoTip.
+    {
+        const float u = S();
+        // 1. Every widget kind scrolled above the child viewport (and one placed below it) records its own bounds & result 0.
+        bool all_clipped_ok = true;
+        int checked_kinds = 0;
+        std::string first_bad;
+        frame([&] {
+            check_window("last.scroll", 0, 0, 800, 900);
+            ImGui::SetCursorScreenPos(ImVec2(100, 20));
+            w->button(ks("##hdr"), ks("Header"), KILN_UI_BUTTON_SECONDARY, 0, 0, KilnStr{});
+            KilnUiWidgetState hdr{};
+            hdr.size = sizeof hdr;
+            w->state(&hdr);
+
+            ImGui::SetCursorScreenPos(ImVec2(100, 200));
+            ImGui::SetNextWindowContentSize(ImVec2(0, 2400));
+            ImGui::SetNextWindowScroll(ImVec2(0, 1200));
+            if (ImGui::BeginChild("##clip_child", ImVec2(500, 180), ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
+                auto expect = [&](const char* name, float y_before, bool expect_id, uint32_t want_flags, bool above) {
+                    ++checked_kinds;
+                    KilnUiWidgetState cur{};
+                    cur.size = sizeof cur;
+                    const bool ok = w->state(&cur) == KILN_OK && std::fabs(cur.y0 - y_before) < 1.0f && cur.y1 > cur.y0 &&
+                                    cur.x1 > cur.x0 && cur.result == 0 && (above ? cur.y1 < 200.0f : cur.y0 > 380.0f) &&
+                                    (!expect_id || (cur.id != 0 && cur.id != hdr.id)) && cur.flags == want_flags;
+                    if (!ok && first_bad.empty()) {
+                        char msg[240];
+                        std::snprintf(msg, sizeof msg, "%s: got (%.1f,%.1f)-(%.1f,%.1f) id=%u res=%u flags=%u (want y0=%.1f)",
+                                      name, cur.x0, cur.y0, cur.x1, cur.y1, cur.id, cur.result, cur.flags, y_before);
+                        first_bad = msg;
+                    }
+                    all_clipped_ok = all_clipped_ok && ok;
+                };
+                bool bv = false;
+                float fv = 25.0f;
+                int32_t iv = 0;
+                char fbuf[32] = "abc", qbuf[32] = "xyz";
+                const KilnStr ch[] = {ks("One"), ks("Two")};
+                const KilnStr tb[] = {ks("A"), ks("B")};
+                KilnUiRow row{};
+                row.size = sizeof row;
+                row.title = ks("Row");
+                KilnUiCard card{};
+                card.size = sizeof card;
+                card.title = ks("Card");
+
+                float y0 = ImGui::GetCursorScreenPos().y;
+                w->button(ks("##b"), ks("Btn"), KILN_UI_BUTTON_SECONDARY, 0, KILN_UI_W_COMPACT, KilnStr{});
+                expect("button", y0, true, KILN_UI_W_COMPACT, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->toggle(ks("##t"), KilnStr{}, &bv, 0, KilnStr{});
+                expect("toggle", y0, true, 0, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->check(ks("##c"), ks("Check"), &bv, 0, KilnStr{});
+                expect("check", y0, true, 0, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->slider(ks("##s"), KilnStr{}, &fv, 0, 100, 1, ks("%.0f"), 0, KilnStr{});
+                expect("slider", y0, true, 0, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->dropdown(ks("##d"), KilnStr{}, &iv, ch, 2, 0, KilnStr{});
+                expect("dropdown", y0, true, 0, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->text_field(ks("##f"), KilnStr{}, fbuf, sizeof fbuf, ks("Hint"), 0, KilnStr{});
+                expect("text_field", y0, true, 0, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->search(ks("##q"), qbuf, sizeof qbuf, ks("Find"), KILN_UI_W_NO_FIND_KEYS, KilnStr{});
+                expect("search", y0, true, KILN_UI_W_NO_FIND_KEYS, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->tabs(ks("##tabs"), tb, 2, &iv, 0, KilnStr{});
+                expect("tabs", y0, true, 0, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->divider(ks("Sec"), ks("2"));
+                expect("divider", y0, false, 0, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->value_row(ks("Key"), ks("Val"), 0);
+                expect("value_row", y0, false, 0, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->badge(ks("Ready"), KILN_UI_TONE_OK, 0);
+                expect("badge", y0, false, 0, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->info_tip(ks("Line"), KILN_UI_W_INLINE, KilnStr{});
+                expect("info_line", y0, false, KILN_UI_W_INLINE, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->list_row(ks("##r"), &row, 0);
+                expect("list_row", y0, true, 0, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->card(ks("##card"), &card, 0);
+                expect("card", y0, true, 0, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->item_slot(ks("##slot"), 0, 0, 0, KilnStr{});
+                expect("item_slot", y0, true, 0, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->meter(ks("##m"), 0.5f, ks("50%"), 0, KilnStr{});
+                expect("meter", y0, true, 0, true);
+
+                y0 = ImGui::GetCursorScreenPos().y;
+                w->hint(KILN_UI_HINT_CONFIRM, ks("Use"));
+                expect("hint", y0, true, 0, true);
+
+                // also scrolled below the viewport
+                w->place(120, 620, 320, 660);
+                w->button(ks("##below"), ks("Below"), KILN_UI_BUTTON_SECONDARY, 0, 0, KilnStr{});
+                expect("button.below", 620.0f, true, 0, false);
+            }
+            ImGui::EndChild();
+            ImGui::End();
+        });
+        std::snprintf(what, sizeof what, "state(): all %d clipped widgets record their own screen bounds and result 0 (%s)",
+                      checked_kinds, first_bad.empty() ? "ok" : first_bad.c_str());
+        req(all_clipped_ok && checked_kinds == 18, what);
+
+        // 2. Layout chained from LastWidget.MaxY (Busy Hands 0.2.12 pattern) stays anchored to scroll across scroll steps.
+        bool chain_ok = true;
+        std::string chain_bad;
+        for (float scroll : {0.0f, 100.0f, 200.0f}) {
+            frame([&] {
+                check_window("last.chain", 0, 0, 800, 900);
+                // anchor button far below the scroll child: a stale LastWidget would jump rows down to y=740
+                w->place(100, 700, 300, 740);
+                w->button(ks("##anchor"), ks("Anchor"), KILN_UI_BUTTON_SECONDARY, 0, 0, KilnStr{});
+
+                ImGui::SetCursorScreenPos(ImVec2(100, 100));
+                ImGui::SetNextWindowContentSize(ImVec2(0, 800));
+                ImGui::SetNextWindowScroll(ImVec2(0, scroll));
+                if (ImGui::BeginChild("##chain_child", ImVec2(400, 200), ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
+                    float y = 100.0f - scroll;
+                    for (int i = 0; i < 10; ++i) {
+                        char id[24];
+                        std::snprintf(id, sizeof id, "##row%d", i);
+                        w->place(110, y, 310, y + 40.0f);
+                        w->button(ks(id), ks("Row"), KILN_UI_BUTTON_SECONDARY, 0, KILN_UI_W_COMPACT, KilnStr{});
+                        KilnUiWidgetState cur{};
+                        cur.size = sizeof cur;
+                        w->state(&cur);
+                        const float want0 = 100.0f - scroll + i * 50.0f, want1 = want0 + 40.0f;
+                        if (std::fabs(cur.y0 - want0) > 0.5f || std::fabs(cur.y1 - want1) > 0.5f) {
+                            if (chain_bad.empty()) {
+                                char msg[180];
+                                std::snprintf(msg, sizeof msg, "scroll=%.0f row %d: got %.1f..%.1f want %.1f..%.1f",
+                                              scroll, i, cur.y0, cur.y1, want0, want1);
+                                chain_bad = msg;
+                            }
+                            chain_ok = false;
+                        }
+                        y = cur.y1 + 10.0f;
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::End();
+            });
+        }
+        std::snprintf(what, sizeof what, "state(): layout from LastWidget.MaxY moves cleanly with scroll (%s)",
+                      chain_bad.empty() ? "ok" : chain_bad.c_str());
+        req(chain_ok, what);
+
+        // 3. Hover, hit-testing, and InfoTip: clipped widget overlapping pointer gets result 0 and no tip (stepper +/- case);
+        // visible hovered widget still shows InfoTip and keeps LastWidget on that widget after InfoTip.
+        uint32_t clipped_btn_res = 99, clipped_tip_res = 99, vis_btn_res = 0, vis_tip_res = 0;
+        KilnUiWidgetState clipped_st{}, clipped_st_after_tip{}, vis_st_before{}, vis_st_after{};
+        uint32_t top_btn_id = 0;
+        auto hover_scene = [&] {
+            check_window("last.hover", 0, 0, 700, 500);
+            w->place(140, 40, 260, 80);
+            w->button(ks("##top"), ks("Top"), KILN_UI_BUTTON_SECONDARY, 0, 0, KilnStr{});
+            KilnUiWidgetState top_st{};
+            top_st.size = sizeof top_st;
+            w->state(&top_st);
+            top_btn_id = top_st.id;
+
+            ImGui::SetCursorScreenPos(ImVec2(100, 140));
+            ImGui::SetNextWindowContentSize(ImVec2(0, 600));
+            ImGui::SetNextWindowScroll(ImVec2(0, 100));
+            if (ImGui::BeginChild("##hover_child", ImVec2(400, 220), ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
+                // clipped above the child (40..80), directly behind the mouse at (180, 60)
+                w->place(140, 40, 200, 80);
+                clipped_btn_res = w->button(ks("##step.down"), ks(""), KILN_UI_BUTTON_SECONDARY, 0, KILN_UI_W_COMPACT, KilnStr{});
+                clipped_st = KilnUiWidgetState{};
+                clipped_st.size = sizeof clipped_st;
+                w->state(&clipped_st);
+                clipped_tip_res = w->info_tip(ks("Step down"), 0, KilnStr{});
+                clipped_st_after_tip = KilnUiWidgetState{};
+                clipped_st_after_tip.size = sizeof clipped_st_after_tip;
+                w->state(&clipped_st_after_tip);
+
+                // visible inside the child (180..220)
+                w->place(140, 180, 260, 220);
+                vis_btn_res = w->button(ks("##vis"), ks("Visible"), KILN_UI_BUTTON_SECONDARY, 0, KILN_UI_W_COMPACT, KilnStr{});
+                vis_st_before = KilnUiWidgetState{};
+                vis_st_before.size = sizeof vis_st_before;
+                w->state(&vis_st_before);
+                vis_tip_res = w->info_tip(ks("Visible tip"), 0, KilnStr{});
+                vis_st_after = KilnUiWidgetState{};
+                vis_st_after.size = sizeof vis_st_after;
+                w->state(&vis_st_after);
+            }
+            ImGui::EndChild();
+            ImGui::End();
+        };
+        // pointer over (180, 60): on the parent's top button and the clipped child button's virtual rect
+        io.AddMousePosEvent(180, 60);
+        for (int f = 0; f < 40; ++f) frame(hover_scene);
+        req(clipped_btn_res == 0 && clipped_st.result == 0 && clipped_st.x0 == 140 && clipped_st.y0 == 40 &&
+                clipped_st.x1 == 200 && clipped_st.y1 == 80 && clipped_st.id != 0 && clipped_st.id != top_btn_id,
+            "state(): clipped stepper button records its own rect and result 0 even when pointer sits at its virtual coords");
+        req(clipped_tip_res == 0 && clipped_st_after_tip.x0 == clipped_st.x0 && clipped_st_after_tip.y0 == clipped_st.y0 &&
+                clipped_st_after_tip.x1 == clipped_st.x1 && clipped_st_after_tip.y1 == clipped_st.y1 &&
+                clipped_st_after_tip.id == clipped_st.id,
+            "info_tip: clipped widget shows no tip and keeps state() on the clipped widget");
+        // pointer over (180, 200): the visible button inside the child
+        io.AddMousePosEvent(180, 200);
+        for (int f = 0; f < 40; ++f) frame(hover_scene);
+        req((vis_btn_res & KILN_UI_W_HOVERED) != 0 && (vis_tip_res & KILN_UI_W_HOVERED) != 0 &&
+                vis_st_after.id == vis_st_before.id && vis_st_after.result == vis_st_before.result &&
+                vis_st_after.x0 == vis_st_before.x0 && vis_st_after.y0 == vis_st_before.y0 &&
+                vis_st_after.x1 == vis_st_before.x1 && vis_st_after.y1 == vis_st_before.y1,
+            "info_tip: visible hovered widget still shows its tip and leaves LastWidget on that widget");
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        frame(hover_scene);
+
+        // 4. SkipItems (collapsed window & hidden table column) clears state() and suppresses InfoTip (no stale rect or ghost tooltip).
+        auto is_zero_state = [](const KilnUiWidgetState& s) {
+            return s.result == 0 && s.id == 0 && s.flags == 0 && s.x0 == 0 && s.y0 == 0 && s.x1 == 0 && s.y1 == 0;
+        };
+        bool skip_btn_zero = false, skip_tip_suppressed = false, skip_other_zero = true, skip_col_tip_suppressed = false;
+        std::string skip_bad;
+        io.AddMousePosEvent(180, 60);
+        for (int f = 0; f < 40; ++f) {
+            frame([&] {
+                check_window("last.skip.vis", 0, 0, 400, 200);
+                w->place(140, 40, 260, 80);
+                w->button(ks("##vis"), ks("Visible"), KILN_UI_BUTTON_SECONDARY, 0, 0, KilnStr{});
+                ImGui::End();
+
+                // hidden table column: TableSetColumnIndex(1) sets window->SkipItems=true while ImGui's LastItemData
+                // stays on column 0's hovered button; a skipped button + InfoTip in column 1 must clear state() and show no tip
+                check_window("last.skip.tbl", 0, 0, 400, 200);
+                if (ImGui::BeginTable("##skip_tbl", 2, ImGuiTableFlags_Hideable)) {
+                    ImGui::TableSetupColumn("A");
+                    ImGui::TableSetupColumn("B", ImGuiTableColumnFlags_DefaultHide);
+                    ImGui::TableNextRow();
+                    if (ImGui::TableSetColumnIndex(0)) {
+                        w->place(140, 40, 260, 80);
+                        w->button(ks("##col0"), ks("Col0"), KILN_UI_BUTTON_SECONDARY, 0, 0, KilnStr{});
+                    }
+                    const bool col1_vis = ImGui::TableSetColumnIndex(1);  // returns false, sets window->SkipItems = true
+                    const bool col1_skip = ImGui::GetCurrentWindow()->SkipItems;
+                    w->button(ks("##col1"), ks("Col1"), KILN_UI_BUTTON_SECONDARY, 0, 0, KilnStr{});
+                    KilnUiWidgetState cs{};
+                    cs.size = sizeof cs;
+                    const uint32_t col_tip = w->info_tip(ks("Col1 ghost tip"), 0, KilnStr{});
+                    skip_col_tip_suppressed = !col1_vis && col1_skip && col_tip == 0 && w->state(&cs) == KILN_OK && is_zero_state(cs);
+                    ImGui::EndTable();
+                }
+                ImGui::End();
+
+                auto check_skip = [&](const char* name, auto&& fn) {
+                    // re-seed a non-zero hovered LastWidget before each skipped call
+                    check_window("last.skip.vis", 0, 0, 400, 200);
+                    w->place(140, 40, 260, 80);
+                    w->button(ks("##vis2"), ks("Visible"), KILN_UI_BUTTON_SECONDARY, 0, 0, KilnStr{});
+                    ImGui::End();
+
+                    ImGui::SetNextWindowPos(ImVec2(450, 0));
+                    ImGui::SetNextWindowSize(ImVec2(300, 200));
+                    ImGui::SetNextWindowCollapsed(true, ImGuiCond_Always);
+                    ImGui::Begin("last.skip.collapsed", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                    fn();
+                    KilnUiWidgetState s{};
+                    s.size = sizeof s;
+                    const bool ok = w->state(&s) == KILN_OK && is_zero_state(s);
+                    if (!ok && skip_bad.empty()) {
+                        char msg[160];
+                        std::snprintf(msg, sizeof msg, "%s: id=%u res=%u rect=(%.0f,%.0f)-(%.0f,%.0f)",
+                                      name, s.id, s.result, s.x0, s.y0, s.x1, s.y1);
+                        skip_bad = msg;
+                    }
+                    ImGui::End();
+                    return ok;
+                };
+
+                skip_btn_zero = check_skip("button", [&] {
+                    w->button(ks("##sk_b"), ks("Skipped"), KILN_UI_BUTTON_SECONDARY, 0, 0, KilnStr{});
+                    skip_tip_suppressed = w->info_tip(ks("Ghost tip"), 0, KilnStr{}) == 0;
+                });
+                char tbuf[16] = "hi";
+                KilnUiListState ls{};
+                ls.size = sizeof ls;
+                const KilnUiHint hb[] = {{KILN_UI_HINT_CONFIRM, 0, ks("OK"), {}}};
+                skip_other_zero = check_skip("text_field", [&] { w->text_field(ks("##sk_f"), KilnStr{}, tbuf, sizeof tbuf, KilnStr{}, 0, KilnStr{}); }) &&
+                                  check_skip("divider", [&] { w->divider(ks("Sec"), KilnStr{}); }) &&
+                                  check_skip("list_begin", [&] { w->list_begin(ks("##sk_l"), 10, 40, &ls); }) &&
+                                  check_skip("hint_bar", [&] { w->hint_bar(hb, 1); }) &&
+                                  check_skip("hint", [&] { w->hint(KILN_UI_HINT_CONFIRM, ks("OK")); });
+            });
+        }
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        frame([] {});
+        std::snprintf(what, sizeof what, "SkipItems: clears state() and suppresses InfoTip (%s)",
+                      skip_bad.empty() ? (skip_col_tip_suppressed ? "ok" : "hidden table column leaked InfoTip or state") : skip_bad.c_str());
+        req(skip_btn_zero && skip_tip_suppressed && skip_other_zero && skip_col_tip_suppressed, what);
+
+        // 5. A scroll list scrolled outside a parent child records its frame rect and does not report HOVERED.
+        bool clipped_list_ok = false;
+        io.AddMousePosEvent(220, 60);
+        for (int f = 0; f < 3; ++f) {
+            frame([&] {
+                check_window("last.list.clip", 0, 0, 700, 500);
+                ImGui::SetCursorScreenPos(ImVec2(100, 150));
+                ImGui::SetNextWindowContentSize(ImVec2(0, 600));
+                ImGui::SetNextWindowScroll(ImVec2(0, 150));
+                if (ImGui::BeginChild("##list_host", ImVec2(460, 220), ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
+                    KilnUiListState ls{};
+                    ls.size = sizeof ls;
+                    w->place(120, 20, 420, 100);
+                    const bool open = w->list_begin(ks("##clipped_list"), 20, 40, &ls);
+                    if (open) w->list_end(&ls);
+                    KilnUiWidgetState s{};
+                    s.size = sizeof s;
+                    w->state(&s);
+                    clipped_list_ok = !open && s.x0 == 120 && s.y0 == 20 && s.x1 == 420 && s.y1 == 100 &&
+                                      (s.result & KILN_UI_W_HOVERED) == 0;
+                }
+                ImGui::EndChild();
+                ImGui::End();
+            });
+        }
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        frame([] {});
+        (void)u;
+        req(clipped_list_ok, "list_begin: a scroll list clipped outside a parent child records its rect with HOVERED clear");
+    }
+
     // what a page costs: 300 widgets on screen (60 lines of a button, a toggle, a check box, a slider and a value row), per
     // widget and frame, next to plain ImGui widgets on the same page (a tall picture at UI scale 1 so none is clipped)
     static bool flags[300];
