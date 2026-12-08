@@ -3415,22 +3415,22 @@
         {
           "symbol": "ui/GemForgeGrid",
           "mode": "steer",
-          "at": "native/core/src/services/ui_values_sources.cpp:502"
+          "at": "native/core/src/services/ui_values_sources.cpp:509"
         },
         {
           "symbol": "ui/GemForgeSelectResolve",
           "mode": "steer",
-          "at": "native/core/src/services/ui_values_sources.cpp:505"
+          "at": "native/core/src/services/ui_values_sources.cpp:512"
         },
         {
           "symbol": "ui/GemForgeAffordSlot",
           "mode": "steer",
-          "at": "native/core/src/services/ui_values_sources.cpp:415"
+          "at": "native/core/src/services/ui_values_sources.cpp:422"
         },
         {
           "symbol": "ui/GemForgeAffordUpgrade",
           "mode": "steer",
-          "at": "native/core/src/services/ui_values_sources.cpp:416"
+          "at": "native/core/src/services/ui_values_sources.cpp:423"
         }
       ],
       "writes": [
@@ -3440,10 +3440,10 @@
             "ui/GemForgeGrid"
           ],
           "literals": [
-            "native/core/src/services/ui_values_sources.cpp:181 0 / 8 (array header data and count read at +0, +8)",
-            "native/core/src/services/ui_values_sources.cpp:197 data / count / capacity (Kiln's header layout)"
+            "native/core/src/services/ui_values_sources.cpp:186 0 / 8 (array header data and count read at +0, +8)",
+            "native/core/src/services/ui_values_sources.cpp:202 data / count / capacity (Kiln's header layout)"
           ],
-          "at": "native/core/src/services/ui_values_sources.cpp:214",
+          "at": "native/core/src/services/ui_values_sources.cpp:219",
           "constants": [
             "ui/view.inventoryPage",
             "ui/view.slotIndex",
@@ -3474,9 +3474,9 @@
             "ui/view.stride"
           ],
           "literals": [
-            "native/core/src/services/ui_values_sources.cpp:231 rcx (the item the next call looks up)"
+            "native/core/src/services/ui_values_sources.cpp:236 rcx (the item the next call looks up)"
           ],
-          "at": "native/core/src/services/ui_values_sources.cpp:230"
+          "at": "native/core/src/services/ui_values_sources.cpp:235"
         },
         {
           "what": "the price tests' 'have' (esi) raised by what the offer's payers hold",
@@ -3486,9 +3486,9 @@
           ],
           "literals": [
             "native/core/src/services/ui_values_sources.cpp:191 r10d (material)",
-            "native/core/src/services/ui_values_sources.cpp:197 esi (have), capped 0x7fffffff"
+            "native/core/src/services/ui_values_sources.cpp:202 esi (have), capped 0x7fffffff"
           ],
-          "at": "native/core/src/services/ui_values_sources.cpp:197",
+          "at": "native/core/src/services/ui_values_sources.cpp:202",
           "constants": [
             "ui/gemforge.selected",
             "ui/view.inventoryPage",
@@ -3502,9 +3502,9 @@
       "evidence": [
         "sigdb/symbols/client.d/gemforge.json:357",
         "native/core/src/services/ui_values_sources.cpp:5-26",
-        "native/core/src/services/ui_values_sources.cpp:178-253",
-        "native/core/src/services/ui_values_sources.cpp:279-286",
-        "native/core/src/services/ui_values_sources.cpp:449-530",
+        "native/core/src/services/ui_values_sources.cpp:183-258",
+        "native/core/src/services/ui_values_sources.cpp:286-293",
+        "native/core/src/services/ui_values_sources.cpp:456-537",
         "native/core/src/services/ui_values_service.cpp:701-754"
       ],
       "confidence": "checked",
