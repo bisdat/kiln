@@ -67,6 +67,7 @@
     "kiln.world.exchanges": "an owner label",
     "kiln.network": "Kiln.Network's log name",
     "kiln.taming.view": "a network handshake property",
+    "kiln.ui.backpack_scroll": "the name hashed for a UI state-block key",
     "kiln.ui.menu_scroll": "the name hashed for a UI state-block key",
     "knowledge.fail-build": "a lab control file name",
     "lab.test-refuse": "a boot collector document key (lab test)",

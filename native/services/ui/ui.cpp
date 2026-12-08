@@ -1056,7 +1056,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     // crash guard that the overlay's start did not end it (overlay_guard.cpp); chat history's last file write is done
     // (chat_input_probe.cpp); the rich chat lines' crash guard knows the game did not end in their drawing (chat_rich.cpp)
     if (info->size >= offsetof(KilnPluginInfo, on_unload) + sizeof(info->on_unload))
-        info->on_unload = [](void*) { input_cursor_release(); scroll_exit(); overlay_guard_exit(); chat_input_exit(); chat_rich_exit(); };
+        info->on_unload = [](void*) { input_cursor_release(); scroll_exit(); backpack_scroll_exit(); overlay_guard_exit(); chat_input_exit(); chat_rich_exit(); };
     // the cursor import slots are patched once vulkan-1.dll loads (vk_install), long after the exe's own start-up code
     if (!overlay_drawing_on()) {
         // No Vulkan load observer, exports, objects or pre-overlay callbacks in this mode.
