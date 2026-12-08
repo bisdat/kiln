@@ -101,7 +101,13 @@ int main() {
     assert(menu_key_is_insert("{}"));
     assert(menu_key_is_insert(R"({"bindings": {}})"));
     assert(menu_key_is_insert(R"({"bindings": {"kiln.menu": "Insert"}})"));
+    assert(menu_key_is_insert(R"({"bindings": {"kiln.menu": "None"}})"));
+    assert(menu_key_is_insert(R"({"bindings": {"kiln.menu": ""}})"));
+    assert(menu_key_is_insert(R"({"bindings": {"kiln.menu": "WheelUp"}})"));
+    assert(menu_key_is_insert(R"({"bindings": {"kiln.menu": "Pad:A"}})"));
+    assert(menu_key_is_insert(R"({"bindings": {"kiln.menu": "Key45"}})"));
     assert(!menu_key_is_insert(R"({"bindings": {"kiln.menu": "F8"}})"));
+    assert(!menu_key_is_insert(R"({"bindings": {"kiln.menu": "F8",}})"));
     assert(!menu_key_is_insert("// comment\n{\"bindings\": {\"kiln.menu\": \"Home\"}}"));
     std::printf("overlay_mode: %u combinations passed, %u kiln.json settings, %u chat settings, %u memory-check settings\n", count, settings, chats, memory);
 }

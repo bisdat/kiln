@@ -825,6 +825,13 @@ int main() {
             kui::overlay_guard_start();
             expect(!logged("both default to Insert (VK_INSERT)"), "Insert conflict clears when kiln.menu rebound");
         });
+        // Even if OptiScaler is also present as dxgi.dll, dbghelp.dll under Wine still warns
+        std::ofstream(g_root / "game/dxgi.dll", std::ios::binary) << "OptiScaler.ini";
+        start("OptiScaler dxgi.dll + dbghelp.dll under Wine still warns on dbghelp.dll", [&] {
+            kui::overlay_guard_start();
+            expect(logged("rename dbghelp.dll to dxgi.dll"), "warns on dbghelp.dll even alongside dxgi.dll");
+        });
+        std::filesystem::remove(g_root / "game/dxgi.dll");
         g_fake_wine = false;
         set_json(nullptr);
         std::filesystem::remove(g_root / "config/keybinds.json");

@@ -65,16 +65,19 @@ void log_optiscaler_dbghelp_hint(int32_t rc) {
     const bool under_wine = ntdll && GetProcAddress(ntdll, "wine_get_version") != nullptr;
     if (!under_wine) return;
     bool dbghelp_is_opti = false;
+    bool checked_loaded = false;
     if (const HMODULE mod = GetModuleHandleW(L"dbghelp.dll")) {
-        wchar_t path[MAX_PATH]{};
-        const DWORD len = GetModuleFileNameW(mod, path, MAX_PATH);
-        if (len > 0 && len < MAX_PATH) {
+        std::wstring path(32768, L'\0');
+        const DWORD len = GetModuleFileNameW(mod, path.data(), static_cast<DWORD>(path.size()));
+        if (len > 0 && len < path.size()) {
+            path.resize(len);
+            checked_loaded = true;
             const std::filesystem::path p(path);
             if (is_dbghelp_dll_name(to_utf8(p.filename().wstring())) && is_optiscaler_pe_file(p))
                 dbghelp_is_opti = true;
         }
     }
-    if (!dbghelp_is_opti) {
+    if (!dbghelp_is_opti && !checked_loaded) {
         const auto p = paths().game / L"dbghelp.dll";
         if (is_optiscaler_pe_file(p)) dbghelp_is_opti = true;
     }

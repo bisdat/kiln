@@ -378,13 +378,37 @@ bool kiln_menu_key_insert() {
         const auto cfg = api_path(KILN_PATH_CONFIG);
         const auto dir = cfg.empty() ? (api_path(KILN_PATH_KILN) / L"config") : cfg;
         if (dir.empty()) return true;
-        std::ifstream in(dir / L"keybinds.json", std::ios::binary);
+        const auto file = dir / L"keybinds.json";
+        std::error_code ec;
+        const auto sz = std::filesystem::file_size(file, ec);
+        if (ec || sz > 1024 * 1024) return true;
+        std::ifstream in(file, std::ios::binary);
         if (!in) return true;
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         return menu_key_is_insert(text);
     } catch (...) {
         return true;
     }
+}
+
+bool dbghelp_is_optiscaler(const overlay_guard::OptiScaler& optiscaler) {
+    if (!optiscaler.found()) return false;
+    if (overlay_guard::is_dbghelp_name(utf8(optiscaler.file.filename()))) return true;
+    auto is_opti_file = [](const std::filesystem::path& p) {
+        std::error_code ec;
+        if (p.empty() || !std::filesystem::is_regular_file(p, ec)) return false;
+        const auto sz = std::filesystem::file_size(p, ec);
+        if (ec) return false;
+        std::ifstream in(p, std::ios::binary);
+        return overlay_guard::optiscaler_contents(in, sz);
+    };
+    if (const HMODULE h = GetModuleHandleW(L"dbghelp.dll")) {
+        const auto loaded = module_file(h);
+        if (!loaded.empty() && overlay_guard::is_dbghelp_name(utf8(loaded.filename())) && is_opti_file(loaded))
+            return true;
+    }
+    const auto game = api_path(KILN_PATH_GAME);
+    return !game.empty() && is_opti_file(game / L"dbghelp.dll");
 }
 
 }
@@ -449,7 +473,7 @@ bool overlay_guard_start() noexcept {
         } else if (optiscaler.ini_only) {
             logf(KILN_LOG_INFO, "ui: OptiScaler.ini is in the game folder, but no OptiScaler DLL next to it; Kiln's overlay is not changed by it");
         }
-        if (optiscaler.found() && under_wine() && overlay_guard::is_dbghelp_name(utf8(optiscaler.file.filename()))) {
+        if (under_wine() && dbghelp_is_optiscaler(optiscaler)) {
             logf(KILN_LOG_WARN,
                  "ui: OptiScaler is installed as dbghelp.dll under Wine/Proton, which breaks .NET host startup (error 0x8007013d); "
                  "rename dbghelp.dll to dxgi.dll and change WINEDLLOVERRIDES from dbghelp=n,b to dxgi=n,b");
