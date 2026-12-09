@@ -102,7 +102,6 @@ EXPECTED_BUILDS = [
         "sha256": "12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33",
         "paths": [
             Path("/mnt/Dongus/kiln-wave/sfi/out/binaries/client-27093864/enshrouded.exe"),
-            Path.home() / ".local/share/Steam/steamapps/common/Enshrouded/enshrouded.exe",
         ],
         "rvas": {
             "visuals/ResolveEquipmentVisuals": 0x388CD0,
@@ -110,6 +109,24 @@ EXPECTED_BUILDS = [
             "visuals/ResolveSpawnEntityMid": 0x2254F0,
             "items/ItemRegistryFind": 0xEB4FC0,
             "world/CurrentEntityId": 0x9C63D0,
+        },
+        "placed_entity": 0x3C4,
+    },
+    {
+        "name": "client-27234833",
+        "side": "client",
+        "defs": ROOT / "sigdb/symbols/client.json",
+        "sha256": "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6",
+        "paths": [
+            Path("/mnt/Dongus/kiln-wave/sfi/out/binaries/client-27234833/enshrouded.exe"),
+            Path.home() / ".local/share/Steam/steamapps/common/Enshrouded/enshrouded.exe",
+        ],
+        "rvas": {
+            "visuals/ResolveEquipmentVisuals": 0x388DC0,
+            "visuals/ResolveSpawnEntity": 0x224970,
+            "visuals/ResolveSpawnEntityMid": 0x225540,
+            "items/ItemRegistryFind": 0xEB52F0,
+            "world/CurrentEntityId": 0x9C6640,
         },
         "placed_entity": 0x3C4,
     },
@@ -360,7 +377,7 @@ def main() -> int:
     assert tested >= 2, "expected at least client and server real binaries on disk"
 
     # Mutation check against latest server and latest client
-    for exp in (EXPECTED_BUILDS[3], EXPECTED_BUILDS[6]):
+    for exp in (EXPECTED_BUILDS[4], EXPECTED_BUILDS[7]):
         exe = next((p for p in exp["paths"] if p.is_file()), None)
         if exe is not None:
             run_mutations(exe, exp["defs"], fptool, exp)

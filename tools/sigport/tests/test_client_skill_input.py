@@ -9,7 +9,7 @@ ClientPlayerInput.data.unlockSkillAction, stamped by client/WorldStepOf. kiln.cl
 there at its observation of the local input writer, before the message: the fragment pins the game's two stores, captures
 the record's offsets and the stamp's getter; the core checks both against the reflection and client/WorldStepOf.
 
-    KILN_SKILL_INPUT_CLIENT_EXES=<26430625 copy>:<27054636 copy>:<27063612 copy>:<27093864 copy> \\
+    KILN_SKILL_INPUT_CLIENT_EXES=<26430625 copy>:...:<27093864 copy>:<27234833 copy> \\
         python3 -I -m unittest tools/sigport/tests/test_client_skill_input.py
 (any subset of the three, in any order; each is matched to its build by its sha256)
 """
@@ -43,6 +43,8 @@ BUILDS = {
                (0x880B41, 0x880BDA, 0x880D1B)),
     27093864: ("12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33", 0x3B40A0, (0x3B5CFB, 0x3B5DCD),
                (0x880C41, 0x880CDA, 0x880E1B)),
+    27234833: ("598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6", 0x3B4200, (0x3B5E5B, 0x3B5F2D),
+               (0x881031, 0x8810CA, 0x88120B)),
 }
 NAMES = {"client/cpi.unlock_skill": "skillId", "client/cpi.unlock_unlearn": "unlearnSkill",
          "client/cpi.unlock_reset": "resetAllSkills", "client/cpi.unlock_version": "versionData"}
@@ -120,7 +122,7 @@ class SkillInputSignatures(unittest.TestCase):
     def setUpClass(cls):
         paths = [p for p in os.environ.get(ENV, "").split(":") if p]
         if not paths:
-            raise unittest.SkipTest(f"set {ENV} to read-only copies of enshrouded.exe 26430625 / 27054636 / 27063612 / 27093864")
+            raise unittest.SkipTest(f"set {ENV} to read-only copies of enshrouded.exe 26430625 / 27054636 / 27063612 / 27093864 / 27234833")
         cls.exes = {}
         for p in paths:
             sha = hashlib.sha256(Path(p).read_bytes()).hexdigest()

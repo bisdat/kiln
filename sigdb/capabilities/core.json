@@ -444,7 +444,7 @@
       "evidence": [
         "sigdb/symbols/client.d/client-actionbar.json:1",
         "native/core/src/services/client_game_input_service.cpp:348-366",
-        "tools/sigport/tests/test_client_actionbar_input.py:135"
+        "tools/sigport/tests/test_client_actionbar_input.py:137"
       ],
       "confidence": "checked",
       "note": "read only: locates the action bar's selection input and its two captures; the write that uses it is client.actionbar_hold's"
@@ -2758,7 +2758,7 @@
         "Ui.CanConfirm"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/ui-confirm.json:836",
+        "sigdb/symbols/client.d/ui-confirm.json:937",
         "native/core/src/services/ui_native_confirm.cpp:154-209",
         "native/core/src/services/ui_native_confirm.cpp:232-264",
         "native/core/src/services/ui_native_confirm.cpp:266-302",
@@ -2876,7 +2876,7 @@
         "Ui.CanOpenEntityScreen"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/ui-entity-screens.json:75",
+        "sigdb/symbols/client.d/ui-entity-screens.json:83",
         "native/core/src/services/ui_native_entity_screens.cpp:26-35",
         "native/core/src/services/ui_native_entity_screens.cpp:107-142",
         "native/core/src/services/ui_native_entity_screens.cpp:410-419",
@@ -2926,7 +2926,7 @@
         "Ui.OpenEntityScreen"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/ui-entity-screens.json:921",
+        "sigdb/symbols/client.d/ui-entity-screens.json:985",
         "native/core/src/services/ui_native_entity_screens.cpp:443-444",
         "native/core/src/services/ui_native_entity_screens.cpp:463-470",
         "native/core/src/services/ui_native_entity_screens.cpp:942-945",
@@ -2987,8 +2987,8 @@
         "Ui.OpenEntityScreen"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/ui-entity-screens.json:450",
-        "sigdb/symbols/client.d/ui-entity-screens.json:978",
+        "sigdb/symbols/client.d/ui-entity-screens.json:473",
+        "sigdb/symbols/client.d/ui-entity-screens.json:1051",
         "native/core/src/services/ui_native_entity_screens.cpp:111-118",
         "native/core/src/services/ui_native_entity_screens.cpp:152-156",
         "native/core/src/services/ui_native_entity_screens.cpp:274-278",
@@ -3040,7 +3040,7 @@
         "Ui.OpenEntityScreen"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/ui-entity-screens.json:800",
+        "sigdb/symbols/client.d/ui-entity-screens.json:845",
         "native/core/src/services/ui_native_entity_screens.cpp:427-440",
         "native/core/src/services/ui_native_entity_screens.cpp:452-461",
         "native/core/src/services/ui_native_entity_screens.cpp:904-937",
@@ -3093,7 +3093,7 @@
         "Ui.OpenEntityScreen"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/ui-entity-screens.json:869",
+        "sigdb/symbols/client.d/ui-entity-screens.json:925",
         "native/core/src/services/ui_native_entity_screens.cpp:441-442",
         "native/core/src/services/ui_native_entity_screens.cpp:457-461",
         "native/core/src/services/ui_native_entity_screens.cpp:602-607",
@@ -3237,7 +3237,7 @@
         "Ui.CanOpenEntityScreen"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/ui-entity-screens.json:482",
+        "sigdb/symbols/client.d/ui-entity-screens.json:505",
         "native/core/src/services/ui_native_entity_screens.cpp:36-46",
         "native/core/src/services/ui_native_entity_screens.cpp:124-142",
         "native/core/src/services/ui_native_entity_screens.cpp:683-726",
@@ -3288,7 +3288,7 @@
         "Ui.OpenEntityScreen"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/ui-entity-screens.json:1027",
+        "sigdb/symbols/client.d/ui-entity-screens.json:1108",
         "native/core/src/services/ui_native_entity_screens.cpp:166-180",
         "native/core/src/services/ui_native_entity_screens.cpp:475-506",
         "native/core/src/services/ui_native_entity_screens.cpp:539-545",
@@ -3336,7 +3336,7 @@
         "native/core/src/services/ui_native_entity_screens.cpp:535-545",
         "native/core/src/services/ui_native_entity_screens.cpp:608-614",
         "native/core/src/services/ui_native_entity_screens.cpp:979-989",
-        "sigdb/symbols/client.d/ui-entity-screens.json:1058-1070"
+        "sigdb/symbols/client.d/ui-entity-screens.json:1143-1155"
       ],
       "confidence": "checked",
       "note": "Its only use is client_view's lock rule: with the row on, a lock that needs an item lets the screen open when the read item-used byte is nonzero, so a misread opens a screen the game refuses. That is a read choosing a write path (class 3), and the type hash and offset are compiled in. The code also asks the feature's measured-build qualification (sigdb::qualified; client 26430625 only), so it stays off on an unmeasured build."
@@ -4649,7 +4649,7 @@
         "Map.State"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/map-control.json:152",
+        "sigdb/symbols/client.d/map-control.json:156",
         "native/core/src/services/ui_map.cpp:571-619",
         "native/core/src/services/ui_map.cpp:1007-1070"
       ],
@@ -4700,7 +4700,7 @@
         "Map.Open"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/map-control.json:238",
+        "sigdb/symbols/client.d/map-control.json:257",
         "native/core/src/services/ui_map.cpp:803-856",
         "native/core/src/services/ui_values_service.cpp:893-899"
       ],
@@ -4747,11 +4747,11 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/map-control.json:32",
-        "sigdb/symbols/client.d/map-control.json:271",
+        "sigdb/symbols/client.d/map-control.json:294",
         "native/core/src/services/ui_map.cpp:672-763",
         "native/core/src/services/ui_map.cpp:1071-1092",
         "native/core/src/services/ui_values_service.cpp:531-543",
-        "native/core/tests/map_control_sigdb_test.py:235-287"
+        "native/core/tests/map_control_sigdb_test.py:236-288"
       ],
       "confidence": "checked",
       "note": "map-178-center. No hook of its own (kiln.map's MapCanvasDraw link, map.view's). Qualified for clients 26430625, 27054636, 27063612, 27093864 with their measured map/view.focus_time and map/view.size; static analysis only. A fault in the focus turns it off for the session."
@@ -4820,10 +4820,10 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/map-control.json:52",
-        "sigdb/symbols/client.d/map-control.json:342",
+        "sigdb/symbols/client.d/map-control.json:377",
         "native/core/src/services/ui_map.cpp:633-668",
         "native/core/src/services/ui_map.cpp:1093-1125",
-        "native/core/tests/map_control_sigdb_test.py:278-311",
+        "native/core/tests/map_control_sigdb_test.py:279-312",
         "native/core/src/services/ui_map_native.cpp:475-530"
       ],
       "confidence": "checked",
@@ -4862,7 +4862,7 @@
         "sigdb/symbols/client.d/map-native.json:126",
         "native/core/src/services/ui_map_native.cpp:173-201",
         "native/core/src/services/ui_map_native.cpp:632-658",
-        "native/core/tests/map_native_sigdb_test.py:118-136"
+        "native/core/tests/map_native_sigdb_test.py:119-137"
       ],
       "confidence": "checked",
       "note": "The client world's FogOfWar (ECS system data, found by name through the worldinfo singleton): its header (width, depth, tile counts, texel block) read per build from FogDiscover's own code, the tiles read under guards on the main thread. Read only. Guided by Worst Map (GreeneyeDS, worst-map-mod-enshrouded, MIT). Qualified for clients 26430625, 27054636, 27063612, 27093864 with their measured values."
@@ -4934,7 +4934,7 @@
         "native/core/src/services/ui_map_layers.cpp:308-348",
         "native/core/src/services/ui_map_layers.cpp:372-389",
         "native/core/src/services/ui_map_layers_core.cpp:540-568",
-        "native/core/tests/map_layers_sigdb_test.py:106"
+        "native/core/tests/map_layers_sigdb_test.py:107"
       ],
       "confidence": "checked",
       "note": "kiln#184 lane b: a mod's tiles drawn inside the game's world map, from kiln.map's link on ui/MapCanvasDraw after the game's draw returned (map.view, the visible map's clip: map.view.clip). The game's own calls under structured-exception guards; a fault turns the row off for the session. The tiles' images are Kiln's native images (kiln-ui's internal kiln.ui.native_image, lane a; its row ui.native_images is an input). Qualified static for clients 26430625, 27054636, 27063612, 27093864 with their measured sub-layers and offsets."
@@ -4977,8 +4977,8 @@
         "MapFog.CanReveal"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/map-native.json:191",
-        "native/core/tests/map_native_sigdb_test.py:118-129",
+        "sigdb/symbols/client.d/map-native.json:202",
+        "native/core/tests/map_native_sigdb_test.py:119-130",
         "docs/re/creative-mode-146.md:1"
       ],
       "confidence": "checked",

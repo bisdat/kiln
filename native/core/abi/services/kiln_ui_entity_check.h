@@ -25,7 +25,7 @@
  * caller.
  *
  * Availability: a server or client build Kiln measured this on (servers 26430253, 27054986 and 27094742, clients 26430625,
- * 27054636, 27063612 and 27093864; each with its own measured values, the sigdb qualification of ui.entity_check), every ui.entity_check signature resolved, and the two hooks kiln-core puts in on the
+ * 27054636, 27063612, 27093864 and 27234833; each with its own measured values, the sigdb qualification of ui.entity_check), every ui.entity_check signature resolved, and the two hooks kiln-core puts in on the
  * server tick after the first check (one in the game's interaction query, one in its candidate test); on any other build
  * status() says why not and check() is KILN_ERR_UNAVAILABLE. A check runs in the next server step that queries the
  * player (bounded by KILN_UI_ENTITY_CHECK_STEPS) and is decided on the server tick after it. done() is called once per

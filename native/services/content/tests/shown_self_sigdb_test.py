@@ -35,6 +35,7 @@ CALLERS = {
     "9dc2f50d": [0xc05517, 0xc1bc76, 0xc304f4, 0xd32658],
     "20f1d447": [0xc054b7, 0xc1bc06, 0xc30484, 0xd32508],
     "12360f80": [0xc05a47, 0xc1c196, 0xc30a84, 0xd32b58],
+    "598f0973": [0xc05cc7, 0xc1c416, 0xc30d04, 0xd32dd8],
 }
 
 DEFS = ROOT / "sigdb/symbols/client.d/content.json"
@@ -44,6 +45,7 @@ KNOWN = {  # sha256 prefix -> (helper, tooltip site, presentation site), the add
     "9dc2f50d": (0xd56800, 0xb275d1, 0xb209a6),  # client 27054636
     "20f1d447": (0xd566b0, 0xb275a1, 0xb20976),  # client 27063612
     "12360f80": (0xd56d40, 0xb27af1, 0xb20ec6),  # client 27093864
+    "598f0973": (0xd56fc0, 0xb27d61, 0xb21136),  # client 27234833
 }
 
 

@@ -162,11 +162,11 @@
     "native/services/ui/upscale.cpp:1054": "const bool ok = feat",
     "sigdb/symbols/client.d/backpack-scroll.json:1": "{\n\"format\": 1,",
     "sigdb/symbols/client.d/sites-ui-core-client.json:1": "{\n\"format\": 1,",
-    "sigdb/symbols/client.d/tools-presentation.json:501-518": "\"ui.ammo.cursor\": {",
+    "sigdb/symbols/client.d/tools-presentation.json:527-544": "\"ui.ammo.cursor\": {",
     "sigdb/symbols/client.d/ui-damage-numbers.json:1": "{\n\"format\": 1,",
     "sigdb/symbols/client.d/ui-game-hud.json:1": "{\n\"format\": 1,",
     "sigdb/symbols/client.d/ui-screen-rows.json:1": "{\n\"format\": 1,",
     "sigdb/symbols/client.d/world-faces.json:154": "\"ui.world_faces.depth",
-    "tools/sigport/tests/test_world_faces_depth.py:150-180": "def test_resolves_on_every_measured_client"
+    "tools/sigport/tests/test_world_faces_depth.py:151-181": "def test_resolves_on_every_measured_client"
   }
 }
