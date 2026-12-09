@@ -667,7 +667,9 @@ void on_scroll_input_target(KilnRegisters& r) {
     if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken) return;
     if (!g_bp.active_chest_layout || r.rdi != g_bp.active_chest_layout) return;
     if (g_bp.frame.node != sizeof(void*)) return;
-    r.rbx = r.rdi;
+    void* outer = nullptr;
+    if (seh_read_ptr(r.rdi, g_bp.frame.node, &outer) && reinterpret_cast<uintptr_t>(outer) >= kMinUserAddr)
+        r.rbx = r.rdi;
 }
 
 void on_scroll_wheel_target(KilnRegisters& r) {

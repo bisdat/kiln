@@ -617,6 +617,21 @@ void test_screens_viewport_and_params() {
         CHECK(!v24.wrap);
         const Viewport v56 = compute_viewport(l, 0, 56, 8, root_1440, grid_vanilla);
         CHECK(!v56.wrap);
+        // Live 16:9 / 1080p UI-unit regression (HTR Large Backpack: 7 rows x 8 cols = 56 slots, ~885-unit root body,
+        // 731-unit grid width): NEVER clips row 7 or spawns a scrollbar, whereas modded 64+ slots wrap above action bars.
+        const float root_tab_1080[4] = {185.0f, 85.0f, 1550.0f, 885.0f};
+        const float grid_tab_1080_56[4] = {185.0f, 85.0f, 731.0f, 640.0f};
+        CHECK(!compute_viewport(l, 0, 48, 8, root_tab_1080, grid_tab_1080_56).wrap);
+        CHECK(!compute_viewport(l, 0, 56, 8, root_tab_1080, grid_tab_1080_56).wrap);
+        // Even with split-tab top offset or higher UI scale (slightly taller row pitch), vanilla <=56 stays unwrapped.
+        const float grid_tab_scaled[4] = {185.0f, 125.0f, 760.0f, 665.0f};
+        CHECK(!compute_viewport(l, 0, 56, 8, root_tab_1080, grid_tab_scaled).wrap);
+        // Modded 64+ and 152-slot backpacks exceed available action-bar headroom on 1080p tab and wrap cleanly.
+        const Viewport v64 = compute_viewport(l, 0, 64, 8, root_tab_1080, grid_tab_1080_56);
+        CHECK(v64.wrap && v64.rows == 8.0f && v64.height >= 7.0f * v64.row_pitch);
+        const Viewport v152_tab = compute_viewport(l, 0, 152, 8, root_tab_1080, grid_tab_1080_56);
+        CHECK(v152_tab.wrap && v152_tab.rows == 19.0f &&
+              v152_tab.height <= root_tab_1080[3] - v152_tab.row_pitch * kActionBarReserveRows + 0.01f);
     }
     // 128 slots overflowing a shorter viewport still wraps (no vector growth needed, scroll still applies),
     // and max bound 512 slots wraps cleanly.
@@ -643,8 +658,8 @@ void test_screens_viewport_and_params() {
     CHECK(v152.wrap);
     CHECK(v152.rows == 19.0f);
     CHECK(std::fabs(v152.row_pitch - 96.25f) < 0.01f);
-    // Viewport height respects both 0.7 * root_h and root_h - top - 2.5 * row_pitch.
-    CHECK(v152.height <= root_1440[3] * 0.7f + 0.01f);
+    // Viewport height respects both kMaxViewportFraction * root_h and root_h - top - 2.5 * row_pitch.
+    CHECK(v152.height <= root_1440[3] * kMaxViewportFraction + 0.01f);
     CHECK(v152.height <= root_1440[3] - (grid_152_frame1[1] - root_1440[1]) - v152.row_pitch * 2.5f + 0.01f);
     CHECK(v152.height >= v152.row_pitch * 2.0f);
 

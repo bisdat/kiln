@@ -667,6 +667,22 @@ int main() {
     {
         FakeFrameAndGroup fg;
         run_wrapped_frame(fg, 56, 0);
+        // Live 1080p / 1440p / 4K tab layout for 56-slot Large Backpack stays completely unwrapped across all tab screens.
+        g_root_node = {{185.0f, 85.0f, 1550.0f, 885.0f}, -1.0f, 0, 0};
+        g_grid_node = {{185.0f, 85.0f, 731.0f, 640.0f}, -1.0f, 0, 0};
+        for (uint8_t tab_hud : {uint8_t{9}, uint8_t{4}, uint8_t{27}, uint8_t{25}}) {
+            g_test_screen.hud_screen = tab_hud;
+            run_wrapped_frame(fg, 56, 0);
+        }
+        // Vanilla 56-slot Large Backpack and <=88-slot chests across all chest screens stay unwrapped & unisolated.
+        g_test_canvas_h = 1080.0f;
+        for (uint8_t chest_hud : {uint8_t{22}, uint8_t{41}, uint8_t{28}}) {
+            g_test_screen.hud_screen = chest_hud;
+            run_chest_frame(fg, 56, 1, true);
+        }
+        g_test_screen.hud_screen = 9;
+        g_root_node = {{100.0f, 50.0f, 1200.0f, 1936.0f}, -1.0f, 0, 0};
+        g_grid_node = {{120.0f, 220.0f, 770.0f, 1710.0f}, -1.0f, 0, 0};
         run_wrapped_frame(fg, 152, 5);
         run_wrapped_frame(fg, 152, 6);
         g_test_screen.hud_screen = 1;  // InGame
@@ -713,7 +729,7 @@ int main() {
         FakeFrameAndGroup fg;
         run_wrapped_frame(fg, 152, 0);
         CHECK(g_begin_calls == 1 && g_end_calls == 1 && g_frames.empty());
-        CHECK(g_view_node.fixed_h > 0.0f && g_view_node.fixed_h <= 1936.0f * 0.7f + 0.01f);
+        CHECK(g_view_node.fixed_h > 0.0f && g_view_node.fixed_h <= 1936.0f * backpack_scroll::kMaxViewportFraction + 0.01f);
         CHECK(g_inner_node.align == 0x0101);
         CHECK(g_last_params[0x30] == 0 && g_last_params[0x34] == 0);  // enableContentDrag=0, consumeInput=0
         CHECK(g_last_params[0x32] == 1);                               // useGlobalFocus=1
@@ -891,7 +907,7 @@ int main() {
         FakeFrameAndGroup fg;
         run_chest_frame(fg, 152, 1, true);
         CHECK(g_begin_calls == 1 && g_end_calls == 1 && g_frames.empty());
-        CHECK(g_view_node.fixed_h > 0.0f && g_view_node.fixed_h <= 1005.0f * 0.7f + 0.01f);
+        CHECK(g_view_node.fixed_h > 0.0f && g_view_node.fixed_h <= 1005.0f * backpack_scroll::kMaxViewportFraction + 0.01f);
     }
     for (uint8_t tab_hud : {uint8_t{27}, uint8_t{25}}) {
         reset_all();
@@ -985,6 +1001,16 @@ int main() {
         CHECK(s_left_end_checked);
         CHECK(g_bp.active_chest_layout == 0);
         CHECK(g_bp.chest_wrapped_frame);
+
+        // Null or low outer node in active_chest_layout fails closed without changing rbx.
+        KilnRegisters r_bad{};
+        alignas(16) uint8_t null_layout[0x100]{};
+        g_bp.active_chest_layout = reinterpret_cast<uintptr_t>(null_layout);
+        r_bad.rdi = g_bp.active_chest_layout;
+        r_bad.rbx = reinterpret_cast<uintptr_t>(s_layer_root_frame);
+        on_scroll_input_target(r_bad);
+        CHECK(r_bad.rbx == reinterpret_cast<uintptr_t>(s_layer_root_frame));
+        g_bp.active_chest_layout = 0;
 
         // Right pane ScrollLayoutEnd in the same frame: keeps rbx as layer root (InfoScroller), narrows rdx to right node!
         alignas(16) uint8_t right_layout[0x100]{};

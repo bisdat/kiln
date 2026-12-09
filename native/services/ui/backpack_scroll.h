@@ -36,7 +36,7 @@ inline constexpr size_t kMaxAllocAlign = 64;
 inline constexpr size_t kAllocTableSlots = 32;
 
 // Kiln's own layout margins (UI units / ratios): cap viewport height to leave room for header, both action bars and footer.
-inline constexpr float kMaxViewportFraction = 0.7f;    // kiln-game-value: not a game value: Kiln's own viewport cap ratio
+inline constexpr float kMaxViewportFraction = 0.8f;    // kiln-game-value: not a game value: Kiln's own viewport cap ratio
 inline constexpr float kActionBarReserveRows = 2.5f;   // kiln-game-value: not a game value: Kiln's own action-bar reserve in rows
 inline constexpr float kMinRowPitch = 12.0f;           // kiln-game-value: not a game value: Kiln's own minimum plausible row pitch
 inline constexpr float kMaxCellPitch = 300.0f;         // kiln-game-value: not a game value: Kiln's own maximum plausible cell pitch
@@ -44,7 +44,8 @@ inline constexpr float kMinViewportRows = 2.0f;        // kiln-game-value: not a
 inline constexpr float kChestOutsideRows = 2.0f;       // kiln-game-value: not a game value: DualInventory top/hint margin in rows
 inline constexpr float kChestPlayerReserveRows = 4.75f;// kiln-game-value: not a game value: ChestBackpackPane title/actionbars/footer reserve
 inline constexpr float kChestStorageReserveRows = 3.0f;// kiln-game-value: not a game value: ChestRightPane header/buttons/footer reserve
-inline constexpr uint64_t kVanillaChestPlayerRows = 7; // kiln-game-value: not a game value: 4 Large Backpack rows + 3 base rows (56 slots)
+inline constexpr uint64_t kVanillaPlayerRows = 7;      // kiln-game-value: not a game value: 4 Large Backpack rows + 3 base rows (56 slots)
+inline constexpr uint64_t kVanillaChestPlayerRows = kVanillaPlayerRows;  // kiln-game-value: not a game value: alias for chest player grid
 
 // Kiln's own state-block key on the grid container's node: FNV-1a 64 of "kiln.ui.backpack_scroll".
 inline constexpr uint64_t kStateHash = 0x30ca60efd8ea40d6ull;
@@ -504,6 +505,7 @@ inline Viewport compute_viewport(const Layout& l, uint8_t group_kind, uint64_t s
     Viewport v{};
     if (group_kind == l.actionbar_a || group_kind == l.actionbar_b) return v;
     if (slots == 0 || slots > kMaxUiItems || columns == 0 || columns != l.expected_columns) return v;
+    if (slots <= static_cast<uint64_t>(l.expected_columns) * kVanillaPlayerRows) return v;
     if (!menu_scroll::sane_rect(root_rect) || !menu_scroll::sane_rect(grid_rect)) return v;
 
     const float row = grid_rect[2] / static_cast<float>(columns);
