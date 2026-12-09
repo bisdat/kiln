@@ -771,4 +771,59 @@ public sealed class VisualsRuntimeTests : IDisposable
         Assert.Null(Visuals.Effective(p, VisualSlot.Head));
         Assert.Equal(0, _host.EntryCount);
     }
+
+    [Fact]
+    public void Second_world_join_retaining_previous_client_session_keeps_pre_world_snapshot()
+    {
+        var p = new EntityId(10);
+        var helmA = new ItemId(8101);
+        var helmB = new ItemId(8102);
+
+        var snapA = VisualsWire.EncodeSnapshotChunks([
+            new VisualsWireEntity(p.Value, 1 << (int)VisualSlot.Head,
+                [new VisualsWireSlot((byte)VisualSlot.Head, (byte)VisualsNative.ModeItem, 0, helmA.Value, 0)])
+        ])[0];
+        var snapB = VisualsWire.EncodeSnapshotChunks([
+            new VisualsWireEntity(p.Value, 1 << (int)VisualSlot.Head,
+                [new VisualsWireSlot((byte)VisualSlot.Head, (byte)VisualsNative.ModeItem, 0, helmB.Value, 0)])
+        ])[0];
+
+        var clientHost = new MockVisualsHost
+        {
+            IsClient = true,
+            IsHosting = false,
+            InGame = true,
+            ClientWorldSession = 1,
+        };
+        VisualsRuntime.Reset(clientHost);
+
+        // World 1 active
+        Assert.True(VisualsRuntime.OnWireMessage(toServer: false, VisualsWire.MsgSnapshot, snapA));
+        VisualsRuntime.ClientPump();
+        Assert.Equal(helmA, Visuals.Effective(p, VisualSlot.Head)!.Value.Item);
+
+        // Disconnect back to main menu: kiln.client retains ClientWorldSession == 1 while InGame == false
+        clientHost.InGame = false;
+        VisualsRuntime.OnClientDisconnected();
+        Assert.Null(Visuals.Effective(p, VisualSlot.Head));
+
+        // Join Server B: initial snapshot arrives during handshake while still InGame == false and ClientWorldSession == 1
+        Assert.True(VisualsRuntime.OnWireMessage(toServer: false, VisualsWire.MsgSnapshot, snapB));
+
+        // Pumping while loading must not wipe Server B's pre-world snapshot
+        VisualsRuntime.ClientPump();
+        Assert.Equal(helmB, Visuals.Effective(p, VisualSlot.Head)!.Value.Item);
+
+        // Entering World 2 (ClientWorldSession increments 1 -> 2) must keep Server B's snapshot and latch session 2
+        clientHost.InGame = true;
+        clientHost.ClientWorldSession = 2;
+        VisualsRuntime.ClientPump();
+        Assert.Equal(helmB, Visuals.Effective(p, VisualSlot.Head)!.Value.Item);
+
+        // Leaving World 2 without an explicit disconnect event clears the latched session 2 snapshot
+        clientHost.InGame = false;
+        VisualsRuntime.ClientPump();
+        Assert.Null(Visuals.Effective(p, VisualSlot.Head));
+        Assert.Equal(0, clientHost.EntryCount);
+    }
 }

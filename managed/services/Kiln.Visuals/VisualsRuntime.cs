@@ -1004,7 +1004,7 @@ internal static unsafe class VisualsRuntime
                         lock (StateLock)
                         {
                             SyncedClientEntities.Clear();
-                            _syncClientSession = _host.ClientWorldSession;
+                            _syncClientSession = _host.InGame ? _host.ClientWorldSession : 0u;
                         }
                     }
                     if (snapEntries is { Count: > 0 })
@@ -1012,7 +1012,7 @@ internal static unsafe class VisualsRuntime
                         _host.NativeSetBatch(syncOwner, CollectionsMarshal.AsSpan(snapEntries));
                         lock (StateLock)
                         {
-                            _syncClientSession = _host.ClientWorldSession;
+                            if (_host.InGame && _syncClientSession == 0) _syncClientSession = _host.ClientWorldSession;
                             for (var i = 0; i < snapEntries.Count; i++)
                                 SyncedClientEntities.Add(snapEntries[i].EntityId);
                         }
@@ -1030,7 +1030,7 @@ internal static unsafe class VisualsRuntime
                         _host.NativeSetBatch(syncOwner, CollectionsMarshal.AsSpan(deltaEntries));
                         lock (StateLock)
                         {
-                            _syncClientSession = _host.ClientWorldSession;
+                            if (_host.InGame && _syncClientSession == 0) _syncClientSession = _host.ClientWorldSession;
                             for (var i = 0; i < deltaEntries.Count; i++)
                             {
                                 if (deltaEntries[i].Mode != VisualsNative.ModeNone)
