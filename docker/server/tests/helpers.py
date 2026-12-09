@@ -32,11 +32,14 @@ def make_env_for_root(root: Path, **extra: str) -> dict[str, str]:
 
 
 def make_runtime_zip(path: Path, version: str, server_steam_builds: list[str]) -> Path:
+    core = version.split("+", 1)[0]
     manifest: dict[str, Any] = {
+        "format": 1,
+        "kiln": core,
         "version": version,
         "builds": {
             "server": [
-                {"steam_build": bid, "sha256": "0" * 64}
+                {"steamBuild": bid, "sha256": "0" * 64, "verified": True}
                 for bid in server_steam_builds
             ]
         },

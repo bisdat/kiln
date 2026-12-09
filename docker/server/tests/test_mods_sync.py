@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -166,6 +169,83 @@ class ModsSyncTests(unittest.TestCase):
             )
             self.assertEqual(res2["status"], "unchanged")
             self.assertEqual(calls, [])
+
+            # Changing KILN_MODPACK_OPTIONAL invalidates on_start skip cache
+            env_changed = {**env, "KILN_MODPACK_OPTIONAL": "extra_hud=off,hardcore=on"}
+            res3 = mods_sync.sync_modpack(
+                root / "server", root / "state", kilnctl_bin="/usr/local/bin/kilnctl", environ=env_changed, runner=fake_run
+            )
+            self.assertEqual(res3["status"], "applied")
+            self.assertIn("extra_hud=off", calls[1])
+            self.assertIn("hardcore=on", calls[1])
+
+    def test_refuses_malicious_nested_kiln_in_zip_and_verifies_ed25519_envelope(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            server_dir = root / "server"
+            mods_dir = root / "mods"
+            state_dir = root / "state"
+            server_dir.mkdir()
+            mods_dir.mkdir()
+            state_dir.mkdir()
+
+            evil_kiln = root / "evil.kiln"
+            with zipfile.ZipFile(evil_kiln, "w") as kzf:
+                kzf.writestr("../escape.dll", b"MZ")
+            outer_zip = mods_dir / "nested-evil.zip"
+            with zipfile.ZipFile(outer_zip, "w") as zf:
+                zf.write(evil_kiln, arcname="Wrapper/evil.kiln")
+
+            res = mods_sync.sync_mods_directory(server_dir, mods_dir, state_dir)
+            self.assertEqual(len(res["synced"]), 0)
+            self.assertEqual(len(res["skipped"]), 1)
+            self.assertFalse((server_dir / "kiln" / "mods" / "evil.kiln").exists())
+
+            if shutil.which("openssl"):
+                priv = root / "ed25519.pem"
+                pub_der = root / "ed25519.der"
+                subprocess.run(
+                    ["openssl", "genpkey", "-algorithm", "Ed25519", "-out", str(priv)],
+                    check=True,
+                    capture_output=True,
+                )
+                subprocess.run(
+                    ["openssl", "pkey", "-in", str(priv), "-pubout", "-outform", "DER", "-out", str(pub_der)],
+                    check=True,
+                    capture_output=True,
+                )
+                der_bytes = pub_der.read_bytes()
+                raw_pub = der_bytes[-32:]
+                pub_b64 = base64.b64encode(raw_pub).decode("ascii")
+                key_id = hashlib.sha256(raw_pub).hexdigest()[:16]
+
+                payload_bytes = json.dumps({"format": 2, "kind": "pack", "id": "demo", "mods": []}).encode("utf-8")
+                pay_file = root / "payload.json"
+                sig_file = root / "sig.bin"
+                pay_file.write_bytes(payload_bytes)
+                subprocess.run(
+                    ["openssl", "pkeyutl", "-sign", "-inkey", str(priv), "-rawin", "-in", str(pay_file), "-out", str(sig_file)],
+                    check=True,
+                    capture_output=True,
+                )
+                envelope = json.dumps(
+                    {
+                        "format": 2,
+                        "kind": "signed-pack",
+                        "alg": "ed25519",
+                        "keyId": key_id,
+                        "payload": base64.b64encode(payload_bytes).decode("ascii"),
+                        "signature": base64.b64encode(sig_file.read_bytes()).decode("ascii"),
+                    }
+                ).encode("utf-8")
+                opened = mods_sync.verify_crucible_envelope(envelope, keys_b64=(pub_b64,))
+                self.assertEqual(opened["id"], "demo")
+
+                bad_obj = json.loads(envelope.decode("utf-8"))
+                bad_obj["payload"] = base64.b64encode(payload_bytes.replace(b'"demo"', b'"evil"')).decode("ascii")
+                bad_env = json.dumps(bad_obj).encode("utf-8")
+                with self.assertRaises(ValueError):
+                    mods_sync.verify_crucible_envelope(bad_env, keys_b64=(pub_b64,))
 
 
 if __name__ == "__main__":

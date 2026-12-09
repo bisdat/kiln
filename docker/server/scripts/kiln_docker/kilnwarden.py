@@ -69,19 +69,20 @@ def _select_release_asset(release: dict[str, Any], edition: str) -> tuple[str, s
         raise ValueError("Kilnwarden release missing tag_name")
     assets = release.get("assets") or []
     wanted_names = (
-        [f"kilnwarden-{version}-nexus.zip", f"kilnwarden-{version}.zip"]
+        [f"kilnwarden-{version}-nexus.zip", f"kilnwarden-{version}.zip", f"kilnwarden-{version}-nexus.kiln", f"kilnwarden-{version}.kiln"]
         if edition == "nexus"
-        else [f"kilnwarden-{version}.zip"]
+        else [f"kilnwarden-{version}.zip", f"kilnwarden-{version}.kiln"]
     )
     for wanted in wanted_names:
         for asset in assets:
             if asset.get("name") == wanted and asset.get("browser_download_url"):
                 return version, wanted, str(asset["browser_download_url"])
-    for asset in assets:
-        name = str(asset.get("name") or "")
-        if name.endswith(".zip") and ((edition == "nexus") == ("-nexus" in name)):
-            return version, name, str(asset["browser_download_url"])
-    raise ValueError(f"No matching Kilnwarden {edition} release zip asset in tag {tag}")
+    for ext in (".zip", ".kiln"):
+        for asset in assets:
+            name = str(asset.get("name") or "")
+            if name.endswith(ext) and ((edition == "nexus") == ("-nexus" in name)) and asset.get("browser_download_url"):
+                return version, name, str(asset["browser_download_url"])
+    raise ValueError(f"No matching Kilnwarden {edition} release asset in tag {tag}")
 
 
 def resolve_kilnwarden_release(version_spec: str = "latest", edition: str = "github") -> tuple[str, str, str]:
@@ -160,6 +161,16 @@ def _configure_settings(data_dir: Path, query_port: int, env: dict[str, str]) ->
         if proxies_raw:
             rp["trustedProxies"] = [x.strip() for x in proxies_raw.split(",") if x.strip()]
         settings["reverseProxy"] = rp
+
+    if tls.get("mode") == "file" and (not tls.get("certFile") or not tls.get("keyFile")):
+        raise ValueError("KILNWARDEN_TLS_MODE=file requires KILNWARDEN_TLS_CERT and KILNWARDEN_TLS_KEY")
+
+    rp_enabled = isinstance(settings.get("reverseProxy"), dict) and bool(settings["reverseProxy"].get("enabled"))
+    if tls.get("mode") == "off" and bind not in ("127.0.0.1", "::1", "localhost") and not rp_enabled:
+        log_warn(
+            "KILNWARDEN_TLS_MODE=off with public bind requires KILNWARDEN_REVERSE_PROXY=true; "
+            "otherwise Kilnwarden falls back to 127.0.0.1"
+        )
 
     if existing != settings:
         write_json_atomic(settings_path, settings, mode=0o644)
@@ -347,21 +358,28 @@ def sync_kilnwarden(
     resolver = release_resolver or resolve_kilnwarden_release
     managed_rel = state.get("managedModRel")
     installed_ver = state.get("version")
+    installed_edition = state.get("edition")
 
     try:
         target_ver, asset_name, dl_url = resolver(version_spec, edition)
         need_download = (
             target_ver != installed_ver
+            or (installed_edition is not None and installed_edition != edition)
             or not managed_rel
             or not (server_dir / managed_rel).is_file()
         )
         if need_download:
             dl_dir = state_dir / "kilnwarden"
             dl_dir.mkdir(parents=True, exist_ok=True)
-            zip_path = dl_dir / asset_name
+            asset_path = dl_dir / asset_name
             log_info(f"Downloading Kilnwarden {target_ver} ({asset_name})...")
-            zip_sha, _ = http_download_file(dl_url, zip_path, max_bytes=128 * 1024 * 1024)
-            kiln_name, kiln_bytes = _extract_kiln_from_release_zip(zip_path)
+            asset_sha, _ = http_download_file(dl_url, asset_path, max_bytes=128 * 1024 * 1024)
+            if asset_name.lower().endswith(".kiln"):
+                inspect_zip_entries(asset_path)
+                kiln_name = asset_name
+                kiln_bytes = asset_path.read_bytes()
+            else:
+                kiln_name, kiln_bytes = _extract_kiln_from_release_zip(asset_path)
             new_rel = f"kiln/mods/{kiln_name}"
             if managed_rel and managed_rel != new_rel:
                 old_path = server_dir / managed_rel
@@ -370,7 +388,8 @@ def sync_kilnwarden(
             write_bytes_atomic(server_dir / new_rel, kiln_bytes, mode=0o644)
             managed_rel = new_rel
             state["version"] = target_ver
-            state["zipSha256"] = zip_sha
+            state["edition"] = edition
+            state["zipSha256"] = asset_sha
             state["managedModRel"] = managed_rel
             log_info(f"Installed Kilnwarden {target_ver} -> {new_rel}")
         else:

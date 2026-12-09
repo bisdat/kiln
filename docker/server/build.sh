@@ -100,6 +100,13 @@ if [[ -n $release_dir ]]; then
   staged_version=${staged_version#kiln-runtime-}
   staged_version=${staged_version#kiln-server-}
 
+  if [[ $channel == "beta" && -f $release_dir/updates/github/latest.json ]]; then
+    beta_num=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("kiln",{}).get("beta") or "")' "$release_dir/updates/github/latest.json" 2>/dev/null || true)
+    if [[ -n $beta_num && $staged_version != *-beta.* ]]; then
+      staged_version="${staged_version}-beta.${beta_num}"
+    fi
+  fi
+
   if (( ! dry_run )); then
     cp -f "$kctl_src" "$artifacts_dir/kilnctl"
     cp -f "$bundle_src" "$artifacts_dir/$(basename "$bundle_src")"
@@ -136,7 +143,8 @@ if [[ -z $version ]]; then
   if [[ -n $staged_version ]]; then
     version=$staged_version
   elif (( from_source )) && [[ -x $repo_dir/tools/release/version.sh ]]; then
-    version=$("$repo_dir/tools/release/version.sh" --channel "$channel" --print 2>/dev/null || echo "latest")
+    ver_cmd=dev
+    version=$("$repo_dir/tools/release/version.sh" "$ver_cmd" 2>/dev/null || echo "latest")
   else
     version="latest"
   fi

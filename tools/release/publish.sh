@@ -346,7 +346,7 @@ fi
 if ((docker_img)); then
   echo "== Docker server image"
   docker_channel=dev
-  if (( ! dev_channel && beta_channel )); then
+  if [[ $channel == beta ]] || (( ! dev_channel && beta_channel )); then
     docker_channel=beta
   fi
   docker_build_args=(--release-dir "$dir" --channel "$docker_channel")

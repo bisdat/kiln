@@ -122,6 +122,58 @@ class KilnwardenTests(unittest.TestCase):
                 kilnwarden.verify_pbkdf2_password("CustomStrongPassword!23", accounts_pw["accounts"][0]["passwordHash"])
             )
 
+    def test_edition_switch_direct_kiln_asset_and_tls_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            env = make_env_for_root(
+                root,
+                KILNWARDEN_ENABLED="true",
+                KILNWARDEN_EDITION="github",
+                KILNWARDEN_PASSWORD="StrongPassword123!",
+            )
+            src_zip = root / "kw-github.zip"
+            sha_gh, size_gh = self._make_kw_zip(src_zip, "0.3.1")
+            nexus_kiln = root / "kw-nexus.kiln"
+            with zipfile.ZipFile(nexus_kiln, "w") as zf:
+                zf.writestr("kiln.mod.json", json.dumps({"id": "kilnwarden", "version": "0.3.1"}))
+            sha_nx = kilnwarden.sha256_file(nexus_kiln)
+            size_nx = nexus_kiln.stat().st_size
+
+            downloads: list[str] = []
+
+            def fake_dl(url: str, dest: Path, **_kw: object) -> tuple[str, int]:
+                downloads.append(url)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if "nexus" in url:
+                    dest.write_bytes(nexus_kiln.read_bytes())
+                    return sha_nx, size_nx
+                dest.write_bytes(src_zip.read_bytes())
+                return sha_gh, size_gh
+
+            def resolver(_v: str, ed: str) -> tuple[str, str, str]:
+                if ed == "nexus":
+                    return ("0.3.1", "kilnwarden-0.3.1-nexus.kiln", "https://example.invalid/kw-nexus.kiln")
+                return ("0.3.1", "kilnwarden-0.3.1.zip", "https://example.invalid/kw-github.zip")
+
+            with mock.patch.object(kilnwarden, "http_download_file", side_effect=fake_dl):
+                res1 = kilnwarden.sync_kilnwarden(root / "server", root / "state", environ=env, release_resolver=resolver)
+                self.assertEqual(res1["managedModRel"], "kiln/mods/kilnwarden-0.3.1.kiln")
+
+                # Switching edition on same version must re-download the new edition artifact
+                env_nexus = {**env, "KILNWARDEN_EDITION": "nexus"}
+                res2 = kilnwarden.sync_kilnwarden(
+                    root / "server", root / "state", environ=env_nexus, release_resolver=resolver
+                )
+                self.assertEqual(res2["managedModRel"], "kiln/mods/kilnwarden-0.3.1-nexus.kiln")
+                self.assertFalse((root / "server" / "kiln" / "mods" / "kilnwarden-0.3.1.kiln").exists())
+                self.assertTrue((root / "server" / "kiln" / "mods" / "kilnwarden-0.3.1-nexus.kiln").is_file())
+                self.assertEqual(len(downloads), 2)
+
+            # TLS mode=file without cert/key fails cleanly instead of silently triggering SettingsRules fallback
+            bad_tls_env = {**env, "KILNWARDEN_TLS_MODE": "file"}
+            with self.assertRaises(ValueError):
+                kilnwarden.sync_kilnwarden(root / "server", root / "state", environ=bad_tls_env, release_resolver=resolver)
+
 
 if __name__ == "__main__":
     unittest.main()

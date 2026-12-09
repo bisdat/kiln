@@ -63,6 +63,12 @@ if [[ -z $version && -n $release_dir ]]; then
     break
   done
   shopt -u nullglob
+  if [[ $channel == "beta" && -f $release_dir/updates/github/latest.json ]]; then
+    beta_num=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("kiln",{}).get("beta") or "")' "$release_dir/updates/github/latest.json" 2>/dev/null || true)
+    if [[ -n $beta_num && -n $version && $version != *-beta.* ]]; then
+      version="${version}-beta.${beta_num}"
+    fi
+  fi
 fi
 
 tags=("$channel")

@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from .backup import create_backup, main as backup_main
+from .backup import create_backup, main as backup_main, resolve_save_dir
 from .common import (
     data_dirs,
     env_bool,
@@ -73,9 +73,37 @@ def find_wine_bin(environ: dict[str, str] | None = None) -> tuple[str | None, st
     return None, shutil.which("wineserver")
 
 
+def _prefix_has_graphics_null(user_reg: Path) -> bool:
+    """Return True if user.reg configures [Software\\Wine\\Drivers] \"Graphics\"=\"null\"."""
+    if not user_reg.is_file():
+        return False
+    try:
+        text = user_reg.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    in_drivers = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            in_drivers = line.lower().startswith("[software\\\\wine\\\\drivers]")
+        elif in_drivers and line.lower() == '"graphics"="null"':
+            return True
+    return False
+
+
+def is_prefix_ready(prefix_dir: Path) -> bool:
+    """Match kilnctl preflight::prefix_check: registry hives, system32, and Graphics=null."""
+    if not prefix_dir.is_dir():
+        return False
+    for rel in ("system.reg", "user.reg", "drive_c/windows/system32"):
+        if not (prefix_dir / rel).exists():
+            return False
+    return _prefix_has_graphics_null(prefix_dir / "user.reg")
+
+
 def default_ensure_prefix(prefix_dir: Path, environ: dict[str, str]) -> None:
-    """Initialize a fresh Wine prefix cleanly via wineboot --init if system.reg does not exist."""
-    if (prefix_dir / "system.reg").is_file():
+    """Initialize or repair a headless Wine prefix with Graphics=null so kilnctl preflight passes."""
+    if is_prefix_ready(prefix_dir):
         return
     wine_bin, wineserver_bin = find_wine_bin(environ)
     if not wine_bin:
@@ -84,17 +112,37 @@ def default_ensure_prefix(prefix_dir: Path, environ: dict[str, str]) -> None:
     prefix_dir.mkdir(parents=True, exist_ok=True)
     wine_env = dict(environ)
     wine_env["WINEPREFIX"] = str(prefix_dir)
-    wine_env["WINEDLLOVERRIDES"] = "mshtml=;dinput8=n,b"
+    wine_env["WINEDLLOVERRIDES"] = "mshtml=;mscoree=b,n;dinput8=n,b"
     wine_env.setdefault("WINEDEBUG", "-all")
     wine_env.pop("DISPLAY", None)
+    wine_env["WAYLAND_DISPLAY"] = "kiln-no-display"
 
-    wineboot_bin = str(Path(wine_bin).parent / "wineboot")
-    cmd = [wineboot_bin, "--init"] if Path(wineboot_bin).is_file() else [wine_bin, "wineboot", "--init"]
-    log_info(f"Initializing fresh Wine prefix at {prefix_dir} (headless)...")
-    res = subprocess.run(cmd, env=wine_env, capture_output=True, text=True, timeout=180, check=False)
-    if res.returncode != 0:
-        detail = (res.stderr or res.stdout or "").strip()
-        log_warn(f"wineboot --init exited {res.returncode}: {detail}")
+    need_boot = not all(
+        (prefix_dir / rel).exists() for rel in ("system.reg", "user.reg", "drive_c/windows/system32")
+    )
+    if need_boot:
+        wineboot_bin = str(Path(wine_bin).parent / "wineboot")
+        cmd = [wineboot_bin, "--init"] if Path(wineboot_bin).is_file() else [wine_bin, "wineboot", "--init"]
+        log_info(f"Initializing fresh Wine prefix at {prefix_dir} (headless)...")
+        res = subprocess.run(cmd, env=wine_env, capture_output=True, text=True, timeout=180, check=False)
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout or "").strip()
+            log_warn(f"wineboot --init exited {res.returncode}: {detail}")
+
+    if not _prefix_has_graphics_null(prefix_dir / "user.reg"):
+        log_info(f"Setting Wine Graphics=null driver in {prefix_dir}...")
+        reg_res = subprocess.run(
+            [wine_bin, "reg", "add", r"HKCU\Software\Wine\Drivers", "/v", "Graphics", "/d", "null", "/f"],
+            env=wine_env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        if reg_res.returncode != 0:
+            detail = (reg_res.stderr or reg_res.stdout or "").strip()
+            log_warn(f"wine reg add Graphics=null exited {reg_res.returncode}: {detail}")
+
     if wineserver_bin:
         subprocess.run([wineserver_bin, "-w"], env=wine_env, capture_output=True, timeout=60, check=False)
 
@@ -116,16 +164,31 @@ def default_run_preflight(kilnctl_bin: str, instance: str, environ: dict[str, st
             log_info(f"[preflight] {line}")
 
 
-def _reap_zombies() -> None:
+def _waitstatus_to_exitcode(status: int) -> int:
+    if hasattr(os, "waitstatus_to_exitcode"):
+        return os.waitstatus_to_exitcode(status)
+    if os.WIFSIGNALED(status):
+        return -os.WTERMSIG(status)
+    if os.WIFEXITED(status):
+        return os.WEXITSTATUS(status)
+    return 1
+
+
+def _reap_zombies(protected_pid: int | None = None) -> int | None:
+    """Reap orphaned child processes (PID 1 duties), preserving protected_pid's exit status if caught."""
+    protected_rc: int | None = None
     while True:
         try:
-            pid, _ = os.waitpid(-1, os.WNOHANG)
+            pid, status = os.waitpid(-1, os.WNOHANG)
             if pid == 0:
                 break
+            if protected_pid is not None and pid == protected_pid:
+                protected_rc = _waitstatus_to_exitcode(status)
         except ChildProcessError:
             break
         except OSError:
             break
+    return protected_rc
 
 
 class _ControlSocketServer(threading.Thread):
@@ -224,6 +287,7 @@ class ServerManager:
         self.enable_socket = enable_socket
 
         self.proc: Any | None = None
+        self._reaped_proc_rc: int | None = None
         self._stop_event = threading.Event()
         self._wake_cond = threading.Condition()
         self._cmd_queue: queue.Queue[tuple[dict[str, Any], threading.Event, dict[str, Any]]] = queue.Queue()
@@ -259,8 +323,17 @@ class ServerManager:
         except OSError:
             pass
 
+    def _poll_proc(self) -> int | None:
+        if self.proc is None:
+            return None
+        if self._reaped_proc_rc is not None:
+            rc = self._reaped_proc_rc
+            self._reaped_proc_rc = None
+            return rc
+        return self.proc.poll()
+
     def is_running(self) -> bool:
-        return self.proc is not None and self.proc.poll() is None
+        return self.proc is not None and self._reaped_proc_rc is None and self.proc.poll() is None
 
     def request_stop(self) -> None:
         self._stop_event.set()
@@ -291,10 +364,10 @@ class ServerManager:
 
         assert self.proc is not None
         deadline = time.monotonic() + max(15, stop_timeout)
-        while self.proc.poll() is None and time.monotonic() < deadline:
+        while self._poll_proc() is None and time.monotonic() < deadline:
             time.sleep(0.2)
 
-        if self.proc.poll() is None:
+        if self._reaped_proc_rc is None and self.proc.poll() is None:
             log_warn("kilnctl run supervisor still alive after stop; sending SIGTERM")
             try:
                 self.proc.terminate()
@@ -306,6 +379,7 @@ class ServerManager:
                     self.proc.wait(timeout=5)
                 except Exception:
                     pass
+        self._reaped_proc_rc = None
         self.proc = None
 
     def sync_all(self, skip_modpack: bool = False) -> int:
@@ -361,6 +435,7 @@ class ServerManager:
         launch_env.pop("SYSTEMD_EXEC_PID", None)
 
         log_info(f"Starting Enshrouded server via `{kilnctl} run {self.instance}`...")
+        self._reaped_proc_rc = None
         self.proc = self.popen_fn([kilnctl, "run", self.instance], env=launch_env)
 
     def run_update_cycle(self, dry_run: bool = False) -> Any:
@@ -468,12 +543,22 @@ class ServerManager:
                     log_error(f"Periodic update check failed: {exc}")
                     self._last_update_check_mono = time.monotonic()
 
+    def _has_backup_sources(self) -> bool:
+        return (
+            resolve_save_dir(self.dirs["server"], self.dirs["prefix"]).is_dir()
+            or (self.dirs["server"] / "kiln" / "data").is_dir()
+        )
+
     def _bootstrap_initial(self) -> None:
         self.ensure_layout()
+        cfg = sync_enshrouded_server_json(
+            self.dirs["server"], self.dirs["config"], self.dirs["state"], self.environ
+        )
+        write_kilnctl_instance(query_port=int(cfg["queryPort"]), environ=self.environ)
         has_game = (self.dirs["server"] / "enshrouded_server.exe").is_file()
         if env_bool("UPDATE_ON_START", True, self.environ) or not has_game:
             self.run_update_cycle()
-        if env_bool("BACKUP_ON_START", False, self.environ) and (self.dirs["server"] / "savegame").is_dir():
+        if env_bool("BACKUP_ON_START", False, self.environ) and self._has_backup_sources():
             self.acquire_maintenance("startup-backup")
             try:
                 self.run_backup(reason="startup")
@@ -498,14 +583,17 @@ class ServerManager:
             self.start_server()
 
             while not self._stop_event.is_set():
-                _reap_zombies()
                 self._drain_commands()
                 self._tick_schedule()
 
                 if self.proc is not None:
-                    rc = self.proc.poll()
+                    rc = self._poll_proc()
+                    reaped_rc = _reap_zombies(getattr(self.proc, "pid", None) if rc is None else None)
+                    if rc is None and reaped_rc is not None:
+                        rc = reaped_rc
                     if rc is not None:
                         self.proc = None
+                        self._reaped_proc_rc = None
                         if self._stop_event.is_set():
                             break
                         if rc == RESTART_EXIT_CODE:
@@ -544,6 +632,8 @@ class ServerManager:
                         if not self._stop_event.is_set():
                             self.start_server()
                         continue
+                else:
+                    _reap_zombies()
 
                 with self._wake_cond:
                     self._wake_cond.wait(timeout=0.5)
@@ -552,7 +642,7 @@ class ServerManager:
                 self.acquire_maintenance("shutdown")
                 try:
                     self.stop_server()
-                    if env_bool("BACKUP_ON_STOP", True, self.environ) and (self.dirs["server"] / "savegame").is_dir():
+                    if env_bool("BACKUP_ON_STOP", True, self.environ) and self._has_backup_sources():
                         log_info("Creating shutdown backup (BACKUP_ON_STOP=true)...")
                         try:
                             self.run_backup(reason="shutdown")

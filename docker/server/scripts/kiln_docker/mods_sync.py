@@ -386,6 +386,11 @@ def sync_mods_directory(
                             continue
                         with zipfile.ZipFile(src_path, "r") as zf:
                             data = zf.read(strip_prefix)
+                        dst_path.parent.mkdir(parents=True, exist_ok=True)
+                        with tempfile.NamedTemporaryFile(suffix=".kiln", dir=str(dst_path.parent)) as tmp_kiln:
+                            tmp_kiln.write(data)
+                            tmp_kiln.flush()
+                            inspect_zip_entries(Path(tmp_kiln.name))
                         write_bytes_atomic(dst_path, data, mode=0o644)
                         new_entries[rel_src] = {"fingerprint": fp, "destRel": rel_dst}
                         synced.append(rel_dst)
@@ -605,10 +610,13 @@ def fetch_crucible_pack_to_file(
         raise ValueError("Crucible index version mismatch")
 
     choices = optional_choices or {}
+    choices_sig = sha256_bytes(
+        json.dumps(sorted(choices.items()), separators=(",", ":")).encode("utf-8")
+    )[:12]
     archives_dir = cache_dir / "crucible"
     archives_dir.mkdir(parents=True, exist_ok=True)
-    out_pack = archives_dir / f"{version_id}.kilnpack"
-    tmp_pack = archives_dir / f".{version_id}.kilnpack.tmp"
+    out_pack = archives_dir / f"{version_id}-{choices_sig}.kilnpack"
+    tmp_pack = archives_dir / f".{version_id}-{choices_sig}.kilnpack.tmp"
 
     parts_to_pack: list[tuple[str, str, Path]] = []
     for mod in index.get("mods") or []:
@@ -641,12 +649,13 @@ def fetch_crucible_pack_to_file(
     override_blobs: list[tuple[str, bytes]] = []
     for ov in index.get("overrides") or []:
         sha = ov["sha256"]
-        size = int(ov["size"])
+        raw_size = ov.get("size")
+        size = int(raw_size) if raw_size is not None else 64 * 1024 * 1024
         url = ov.get("url") or f"{CRUCIBLE_CDN}/b/{sha}"
         blob_path = archives_dir / "b" / sha
         if not blob_path.is_file() or sha256_file(blob_path) != sha:
             _, dl_size = http_download_file(url, blob_path, max_bytes=size, expected_sha256=sha)
-            if dl_size != size:
+            if raw_size is not None and dl_size != size:
                 raise ValueError(f"size mismatch for override {ov.get('path')}: expected {size}, got {dl_size}")
         side = str(ov.get("side") or "both")
         ov_dir = "overrides" if side == "both" else ("client-overrides" if side == "client" else "server-overrides")
@@ -658,6 +667,8 @@ def fetch_crucible_pack_to_file(
         out_zf.writestr("kiln-modpack.json", index_bytes)
         for mod_kind, zip_prefix, arc_path in parts_to_pack:
             arc_entries = inspect_zip_entries(arc_path)
+            if mod_kind == "plugin" and len(arc_entries) != 1:
+                raise ValueError(f"plugin archive {arc_path.name} must hold exactly one file")
             with zipfile.ZipFile(arc_path, "r") as in_zf:
                 for info, rel in arc_entries:
                     dst_name = zip_prefix if mod_kind == "plugin" else f"{zip_prefix}/{rel}"
@@ -723,7 +734,16 @@ def sync_modpack(
         pack_sha = sha256_file(pack_path)
         pack_id_key = f"file:{pack_sha}"
 
-    if sync_mode == "on_start" and state.get("appliedKey") == pack_id_key and state.get("appliedUrl") == url:
+    options_sig = {
+        "optional": dict(sorted(optional_map.items())),
+        "noSettings": no_settings,
+    }
+    if (
+        sync_mode == "on_start"
+        and state.get("appliedKey") == pack_id_key
+        and state.get("appliedUrl") == url
+        and state.get("appliedOptions") == options_sig
+    ):
         log_info(f"Modpack already synced ({pack_id_key}); skipping")
         return {"status": "unchanged", "key": pack_id_key}
 
@@ -749,6 +769,7 @@ def sync_modpack(
             "format": 1,
             "appliedUrl": url,
             "appliedKey": pack_id_key,
+            "appliedOptions": options_sig,
             "sha256": pack_sha,
         },
     )

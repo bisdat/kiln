@@ -3,17 +3,22 @@
 
 from __future__ import annotations
 
+import hashlib
+import http.server
 import json
+import os
 import subprocess
 import tempfile
+import threading
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
 import helpers  # noqa: F401
 from helpers import make_env_for_root, make_runtime_zip
 
-from kiln_docker import updater
+from kiln_docker import config_sync, updater
 
 
 SAMPLE_APPINFO = """
@@ -258,6 +263,156 @@ class UpdaterTests(unittest.TestCase):
             self.assertEqual(events, ["steam_update", "deploy", "build_packs"])
             state_doc = json.loads((state_dir / "update-state.json").read_text())
             self.assertEqual(state_doc["gameUpdateAction"], "update")
+
+    def test_supported_builds_respects_verified_flag_and_serverpack_sigdb_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            rt_zip = root / "kiln-runtime-0.2.0-dev.33.zip"
+            with zipfile.ZipFile(rt_zip, "w") as zf:
+                zf.writestr(
+                    "kiln-runtime.json",
+                    json.dumps(
+                        {
+                            "format": 1,
+                            "kiln": "0.2.0-dev.33",
+                            "version": "0.2.0-dev.33+20261209.abc1234",
+                            "builds": {
+                                "server": [
+                                    {"steamBuild": "26430253", "sha256": "1" * 64, "verified": True},
+                                    {"steamBuild": "99999999", "sha256": "2" * 64, "verified": False},
+                                ]
+                            },
+                        }
+                    ),
+                )
+            self.assertEqual(updater.supported_builds_from_runtime_zip(rt_zip), {"26430253"})
+
+            sp_zip = root / "kiln-server-0.2.0-dev.33.zip"
+            with zipfile.ZipFile(sp_zip, "w") as zf:
+                zf.writestr(
+                    "kiln/sigdb/builds/server/a.json",
+                    json.dumps({"sha256": "a" * 64, "steam_build": 26430253, "verified": True}),
+                )
+                zf.writestr(
+                    "kiln/sigdb/builds/server/b.json",
+                    json.dumps({"sha256": "b" * 64, "steam_build": 88888888, "verified": False}),
+                )
+            self.assertEqual(updater.supported_builds_from_runtime_zip(sp_zip), {"26430253"})
+
+    def test_beta_to_beta_upgrade_creates_toml_and_detects_new_bundle_sha(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            env = make_env_for_root(root, KILN_CHANNEL="beta", KILN_VERSION="latest")
+            server_dir = root / "server"
+            state_dir = root / "state"
+            (server_dir / "enshrouded_server.exe").write_bytes(b"MZ-111")
+            (server_dir / "dinput8.dll").write_bytes(b"dll")
+            (server_dir / "steamapps").mkdir(parents=True, exist_ok=True)
+            (server_dir / "steamapps" / "appmanifest_2278520.acf").write_text('"buildid" "11111111"\n')
+
+            bundle_b1 = make_runtime_zip(root / "b1.zip", "0.2.0-dev.33+20261208.1111111", ["11111111"])
+            b1_sha = hashlib.sha256(bundle_b1.read_bytes()).hexdigest()
+            (server_dir / "kiln").mkdir(parents=True, exist_ok=True)
+            (server_dir / "kiln" / ".install.json").write_text(
+                json.dumps({"runtime": {"version": "0.2.0-dev.33+20261208.1111111", "sha256": b1_sha}})
+            )
+
+            # Existing staged state from beta.1
+            staged_bundle = state_dir / "kiln" / "bundles" / "kiln-runtime-0.2.0-dev.33.zip"
+            staged_bundle.parent.mkdir(parents=True, exist_ok=True)
+            staged_bundle.write_bytes(bundle_b1.read_bytes())
+            fake_kctl = state_dir / "kiln" / "bin" / "kilnctl"
+            fake_kctl.parent.mkdir(parents=True, exist_ok=True)
+            fake_kctl.write_text("#!/bin/sh\nexit 0\n")
+            fake_kctl.chmod(0o755)
+            (state_dir / "kiln" / "staged-release.json").write_text(
+                json.dumps({"format": 1, "folder": "0.2.0-dev.33-beta.1"})
+            )
+
+            bundle_b2 = make_runtime_zip(root / "b2.zip", "0.2.0-dev.33+20261209.2222222", ["11111111"])
+            fetched_folders: list[str] = []
+
+            def fake_fetch(folder: str, sdir: Path, **_kw: object) -> tuple[Path, Path]:
+                fetched_folders.append(folder)
+                staged_bundle.write_bytes(bundle_b2.read_bytes())
+                return fake_kctl, staged_bundle
+
+            toml_seen: list[bool] = []
+
+            def fake_deploy(**_kw: object) -> None:
+                toml_seen.append(config_sync.instance_toml_path(env).is_file())
+
+            with mock.patch.object(updater, "resolve_target_kiln_release", return_value=("0.2.0-dev.33+beta.2", "0.2.0-dev.33-beta.2")), \
+                 mock.patch.object(updater, "fetch_and_stage_kiln_release", side_effect=fake_fetch), \
+                 mock.patch.object(updater, "fetch_packs_index", return_value={"format": 1, "packs": []}), \
+                 mock.patch.object(updater, "query_remote_steam_buildid", return_value="11111111"), \
+                 mock.patch.object(updater, "deploy_kiln_bundle", side_effect=fake_deploy), \
+                 mock.patch.object(updater, "sync_build_packs"):
+                plan = updater.apply_coordinated_update(environ=env)
+
+            self.assertEqual(fetched_folders, ["0.2.0-dev.33-beta.2"])
+            self.assertTrue(plan.kiln_needs_update)
+            self.assertEqual(toml_seen, [True])
+
+    def test_fetch_artifacts_resolves_beta_folder_and_runtime_zip(self) -> None:
+        script = Path(__file__).resolve().parent.parent / "scripts" / "fetch-artifacts.sh"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            srv_root = root / "web"
+            dl_dir = srv_root / "downloads" / "0.2.0-dev.33-beta.1" / "runtime"
+            dl_dir.mkdir(parents=True)
+            rt_zip = make_runtime_zip(dl_dir / "kiln-runtime-0.2.0-dev.33.zip", "0.2.0-dev.33", ["26430253"])
+            kctl_bin = dl_dir / "kilnctl"
+            kctl_bin.write_text("#!/bin/sh\necho kilnctl\n")
+            rt_sha = hashlib.sha256(rt_zip.read_bytes()).hexdigest()
+            kctl_sha = hashlib.sha256(kctl_bin.read_bytes()).hexdigest()
+            (srv_root / "downloads" / "0.2.0-dev.33-beta.1" / "SHA256SUMS").write_text(
+                f"{kctl_sha}  runtime/kilnctl\n{rt_sha}  runtime/kiln-runtime-0.2.0-dev.33.zip\n"
+            )
+            (srv_root / "feed.json").write_text(
+                json.dumps({"format": 1, "latest": {"beta": {"version": "0.2.0-dev.33+beta.1"}}})
+            )
+
+            class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+                def __init__(self, *args: object, **kwargs: object) -> None:
+                    super().__init__(*args, directory=str(srv_root), **kwargs)
+
+                def log_message(self, format: str, *args: object) -> None:
+                    _ = format, args
+
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _QuietHandler)
+            th = threading.Thread(target=server.serve_forever, daemon=True)
+            th.start()
+            try:
+                port = server.server_address[1]
+                out_kiln = root / "opt-kiln"
+                dest_kctl = root / "bin" / "kilnctl"
+                empty_artifacts = root / "empty-artifacts"
+                empty_artifacts.mkdir()
+                res = subprocess.run(
+                    [str(script)],
+                    env={
+                        **os.environ,
+                        "KILN_CHANNEL": "beta",
+                        "KILN_VERSION": "latest",
+                        "KILN_FEED_URL": f"http://127.0.0.1:{port}/feed.json",
+                        "KILN_DOWNLOADS_BASE": f"http://127.0.0.1:{port}/downloads",
+                        "ARTIFACTS_DIR": str(empty_artifacts),
+                        "KILN_ROOT": str(out_kiln),
+                        "KILNCTL_DEST": str(dest_kctl),
+                    },
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            finally:
+                server.shutdown()
+                server.server_close()
+
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertTrue(dest_kctl.is_file())
+            self.assertTrue((out_kiln / "bundle" / "kiln-runtime-0.2.0-dev.33.zip").is_file())
+            self.assertEqual((out_kiln / "version").read_text().strip(), "0.2.0-dev.33+beta.1")
 
 
 if __name__ == "__main__":

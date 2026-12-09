@@ -11,11 +11,12 @@ import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import helpers  # noqa: F401
 from helpers import make_env_for_root
 
-from kiln_docker import manager
+from kiln_docker import config_sync, manager
 from kiln_docker.cron import CronSchedule
 
 
@@ -185,6 +186,114 @@ class CronAndManagerTests(unittest.TestCase):
             rc = mgr.run_forever()
             self.assertEqual(rc, 2)
             self.assertEqual(launch_count, 1)
+
+    def test_bootstrap_writes_instance_toml_before_update_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            env = make_env_for_root(
+                root,
+                UPDATE_ON_START="true",
+                BACKUP_ON_STOP="false",
+                BACKUP_CRON="off",
+                REQUIRE_NTSYNC="false",
+                QUERY_PORT="16000",
+            )
+            (root / "server" / "enshrouded_server.exe").write_bytes(b"MZ-stub")
+            seen: dict[str, Any] = {}
+
+            def fake_update(**_kw: object) -> None:
+                toml_p = config_sync.instance_toml_path(env)
+                seen["toml_exists"] = toml_p.is_file()
+                seen["toml_text"] = toml_p.read_text() if toml_p.is_file() else ""
+                seen["server_json_exists"] = (root / "server" / "enshrouded_server.json").is_file()
+
+            mgr = manager.ServerManager(
+                environ=env,
+                popen_fn=lambda *_a, **_kw: _FakePopenProc(exit_after_rc=2),
+                run_fn=lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, "", ""),
+                ensure_prefix_fn=lambda *_: None,
+                preflight_fn=lambda *_: None,
+                update_fn=fake_update,
+                enable_socket=False,
+            )
+            rc = mgr.run_forever()
+            self.assertEqual(rc, 2)
+            self.assertTrue(seen["toml_exists"])
+            self.assertTrue(seen["server_json_exists"])
+            self.assertIn("query_port = 16000", seen["toml_text"])
+
+    def test_reap_zombies_preserves_protected_child_exit_status(self) -> None:
+        # Ensure waiting for other children with waitpid(-1) never steals self.proc's refusal exit code
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            env = make_env_for_root(
+                root,
+                UPDATE_ON_START="false",
+                BACKUP_ON_STOP="false",
+                BACKUP_CRON="off",
+                REQUIRE_NTSYNC="false",
+                RESTART_ON_EXIT="true",
+            )
+            (root / "server" / "enshrouded_server.exe").write_bytes(b"MZ-stub")
+            orphan = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
+            orphan.wait(timeout=5)
+            # Trigger real child exit code 2 and verify _reap_zombies captures it without turning into 0
+            target = subprocess.Popen(["/bin/sh", "-c", "exit 2"])
+            stat_path = Path(f"/proc/{target.pid}/stat")
+            wait_dl = time.monotonic() + 5.0
+            while time.monotonic() < wait_dl:
+                if stat_path.is_file() and ") Z " in stat_path.read_text(encoding="utf-8", errors="replace"):
+                    break
+                time.sleep(0.02)
+            reaped_rc = manager._reap_zombies(target.pid)
+            target.returncode = reaped_rc
+            self.assertEqual(reaped_rc, 2)
+
+            mgr = manager.ServerManager(
+                environ=env,
+                popen_fn=lambda *_a, **_kw: subprocess.Popen(["/bin/sh", "-c", "exit 2"]),
+                run_fn=lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, "", ""),
+                ensure_prefix_fn=lambda *_: None,
+                preflight_fn=lambda *_: None,
+                update_fn=lambda **_: None,
+                enable_socket=False,
+            )
+            self.assertEqual(mgr.run_forever(), 2)
+
+    def test_default_ensure_prefix_sets_graphics_null(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            prefix = root / "prefix"
+            prefix.mkdir(parents=True)
+            (prefix / "drive_c" / "windows" / "system32").mkdir(parents=True)
+            (prefix / "system.reg").write_text("WINE REGISTRY Version 2\n")
+            (prefix / "user.reg").write_text("WINE REGISTRY Version 2\n")
+
+            fake_bin = root / "wine-bin"
+            fake_bin.mkdir()
+            calls_log = root / "wine_calls.log"
+            fake_wine = fake_bin / "wine"
+            fake_wine.write_text(
+                f"#!/bin/sh\n"
+                f"printf '%s|%s|%s\\n' \"$DISPLAY\" \"$WAYLAND_DISPLAY\" \"$*\" >> {json.dumps(str(calls_log))}\n"
+                f"if [ \"$1\" = \"reg\" ]; then\n"
+                f"  printf '\\n[Software\\\\\\\\Wine\\\\\\\\Drivers]\\n\"Graphics\"=\"null\"\\n' >> {json.dumps(str(prefix / 'user.reg'))}\n"
+                f"fi\n"
+            )
+            fake_wine.chmod(0o755)
+            fake_srv = fake_bin / "wineserver"
+            fake_srv.write_text("#!/bin/sh\nexit 0\n")
+            fake_srv.chmod(0o755)
+
+            self.assertFalse(manager.is_prefix_ready(prefix))
+            manager.default_ensure_prefix(
+                prefix,
+                {"WINE_SPEC": str(fake_wine), "DISPLAY": ":99", "WAYLAND_DISPLAY": "wayland-0"},
+            )
+            self.assertTrue(manager.is_prefix_ready(prefix))
+            logged = calls_log.read_text()
+            self.assertIn("reg add HKCU\\Software\\Wine\\Drivers /v Graphics /d null /f", logged)
+            self.assertIn("|kiln-no-display|", logged)
 
 
 if __name__ == "__main__":

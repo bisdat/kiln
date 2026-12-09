@@ -68,7 +68,7 @@ if [[ -n $local_kilnctl && -n $local_bundle ]]; then
 fi
 
 # Case 2: Fetch verified artifacts from frostdev.io
-resolved_ver="$KILN_VERSION"
+resolved_ver="${KILN_VERSION#v}"
 if [[ -z $resolved_ver || $resolved_ver == "latest" ]]; then
   echo "Resolving latest Kiln version for channel '$KILN_CHANNEL' from $FEED_URL..."
   feed_json=$(curl -fsSL "$FEED_URL")
@@ -79,25 +79,45 @@ if [[ -z $resolved_ver || $resolved_ver == "latest" ]]; then
   fi
 fi
 
-folder="$resolved_ver"
-if [[ $resolved_ver == 0.2.0-dev.* ]]; then
-  folder="${resolved_ver#0.2.0-}"
+# Normalize -beta.N vs +beta.N between download folder names and semver metadata
+base_ver="${resolved_ver%%+*}"
+base_ver=$(sed -E 's/-beta\.[0-9]+$//' <<<"$base_ver")
+if [[ $resolved_ver == *+beta.* ]]; then
+  beta_folder="${base_ver}-beta.${resolved_ver#*+beta.}"
+elif [[ $resolved_ver =~ -beta\.[0-9]+$ ]]; then
+  beta_folder="$resolved_ver"
+  resolved_ver="${base_ver}+beta.${resolved_ver##*-beta.}"
+else
+  beta_folder="$resolved_ver"
 fi
 
-base_url="$DOWNLOADS_BASE/$folder"
 sums_tmp=$(mktemp)
 trap 'rm -f "$sums_tmp"' EXIT
 
-if ! curl -fsSL "$base_url/SHA256SUMS" -o "$sums_tmp" 2>/dev/null; then
-  base_url="$DOWNLOADS_BASE/$resolved_ver"
-  curl -fsSL "$base_url/SHA256SUMS" -o "$sums_tmp"
+base_url=""
+for cand_folder in "$beta_folder" "${beta_folder#0.2.0-}" "$resolved_ver" "${resolved_ver#0.2.0-}"; do
+  [[ -n $cand_folder ]] || continue
+  cand_url="$DOWNLOADS_BASE/$cand_folder"
+  if curl -fsSL "$cand_url/SHA256SUMS" -o "$sums_tmp" 2>/dev/null; then
+    base_url="$cand_url"
+    break
+  fi
+done
+if [[ -z $base_url ]]; then
+  echo "Could not fetch SHA256SUMS for Kiln $resolved_ver under $DOWNLOADS_BASE" >&2
+  exit 1
 fi
 
 echo "Resolved Kiln $resolved_ver ($base_url)"
 
-runtime_rel="runtime/kiln-runtime-${resolved_ver}.zip"
-if ! awk -v f="$runtime_rel" '$2 == f {found=1} END{exit !found}' "$sums_tmp"; then
-  runtime_rel="runtime/kiln-server-${resolved_ver}.zip"
+runtime_rel="runtime/kiln-runtime-${base_ver}.zip"
+if ! awk -v f="$runtime_rel" '$2 == f || $2 == ("*" f) {found=1} END{exit !found}' "$sums_tmp"; then
+  detected_runtime=$(awk '$2 ~ /^(\*)?runtime\/kiln-runtime-[^/]+\.zip$/ {sub(/^\*/, "", $2); print $2; exit}' "$sums_tmp")
+  if [[ -n $detected_runtime ]]; then
+    runtime_rel="$detected_runtime"
+  else
+    runtime_rel="runtime/kiln-server-${base_ver}.zip"
+  fi
 fi
 
 kilnctl_rel="runtime/kilnctl"

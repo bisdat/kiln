@@ -33,7 +33,12 @@ from .common import (
     version_in_range,
     write_json_atomic,
 )
-from .config_sync import get_instance_name
+from .config_sync import (
+    get_instance_name,
+    instance_toml_path,
+    sync_enshrouded_server_json,
+    write_kilnctl_instance,
+)
 from .mods_sync import inspect_zip_entries
 
 FEED_URL = "https://frostdev.io/kiln/status/feed.json"
@@ -185,6 +190,14 @@ def query_remote_steam_buildid(steamcmd_bin: str = "/opt/steamcmd/steamcmd.sh", 
     return bid
 
 
+def _normalize_release_version(version: str) -> str:
+    ver = version.strip().lstrip("v")
+    m = re.fullmatch(r"(.+?)-beta\.(\d+)", ver)
+    if m:
+        return f"{m.group(1)}+beta.{m.group(2)}"
+    return ver
+
+
 def _download_folder_for_version(version: str, manifest: dict[str, Any] | None = None) -> str:
     if manifest and isinstance(manifest.get("platforms"), dict):
         for pdata in manifest["platforms"].values():
@@ -208,7 +221,7 @@ def resolve_target_kiln_release(
     fetcher = fetch_json or http_get_json
     req = (requested_version or "latest").strip()
     if req.lower() != "latest":
-        ver = req.lstrip("v")
+        ver = _normalize_release_version(req)
         return ver, _download_folder_for_version(ver)
 
     manifest: dict[str, Any] | None = None
@@ -315,6 +328,15 @@ def fetch_and_stage_kiln_release(
         dest_bundle.unlink(missing_ok=True)
         raise RuntimeError(f"kilnctl bundle verify failed: {(vres.stderr or vres.stdout).strip()}")
 
+    write_json_atomic(
+        stage_root / "staged-release.json",
+        {
+            "format": 1,
+            "folder": folder,
+            "bundleName": dest_bundle.name,
+            "bundleSha256": sha256_file(dest_bundle),
+        },
+    )
     return dest_kilnctl, dest_bundle
 
 
@@ -339,7 +361,7 @@ def find_local_bundle(
     if not candidates:
         return None
     if target_version:
-        core = target_version.split("+", 1)[0]
+        core = re.sub(r"-beta\.\d+$", "", target_version.split("+", 1)[0])
         for c in candidates:
             if core in c.name:
                 return c
@@ -347,7 +369,8 @@ def find_local_bundle(
                 try:
                     with zipfile.ZipFile(c, "r") as zf:
                         manifest = json.loads(zf.read("kiln-runtime.json").decode("utf-8"))
-                        mver = str(manifest.get("version") or "").split("+", 1)[0]
+                        raw_mver = str(manifest.get("version") or manifest.get("kiln") or "")
+                        mver = re.sub(r"-beta\.\d+$", "", raw_mver.split("+", 1)[0])
                         if mver == core:
                             return c
                 except Exception:
@@ -361,14 +384,25 @@ def supported_builds_from_runtime_zip(zip_path: Path) -> set[str]:
         return builds
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
-            if "kiln-runtime.json" not in zf.namelist():
+            names = zf.namelist()
+            if "kiln-runtime.json" in names:
+                doc = json.loads(zf.read("kiln-runtime.json").decode("utf-8"))
+                for item in (doc.get("builds") or {}).get("server") or []:
+                    if not isinstance(item, dict) or item.get("verified", True) is not True:
+                        continue
+                    sb = item.get("steamBuild") if item.get("steamBuild") is not None else item.get("steam_build")
+                    if sb is not None:
+                        builds.add(str(sb))
                 return builds
-            doc = json.loads(zf.read("kiln-runtime.json").decode("utf-8"))
+            for name in names:
+                if name.startswith("kiln/sigdb/builds/server/") and name.endswith(".json"):
+                    rec = json.loads(zf.read(name).decode("utf-8"))
+                    if isinstance(rec, dict) and rec.get("verified") is True:
+                        sb = rec.get("steam_build") if rec.get("steam_build") is not None else rec.get("steamBuild")
+                        if sb is not None:
+                            builds.add(str(sb))
     except Exception:
         return builds
-    for item in (doc.get("builds") or {}).get("server") or []:
-        if isinstance(item, dict) and item.get("steam_build") is not None:
-            builds.add(str(item["steam_build"]))
     return builds
 
 
@@ -379,8 +413,10 @@ def supported_builds_from_deployed_sigdb(server_dir: Path) -> set[str]:
         return builds
     for entry in sig_dir.glob("*.json"):
         doc = read_json_optional(entry)
-        if isinstance(doc, dict) and doc.get("verified") is True and doc.get("steam_build") is not None:
-            builds.add(str(doc["steam_build"]))
+        if isinstance(doc, dict) and doc.get("verified") is True:
+            sb = doc.get("steam_build") if doc.get("steam_build") is not None else doc.get("steamBuild")
+            if sb is not None:
+                builds.add(str(sb))
     return builds
 
 
@@ -404,8 +440,10 @@ def supported_builds_from_packs_index(packs_index: dict[str, Any] | None, kiln_v
         if not version_in_range(norm_kiln, kmin, kmax):
             continue
         for b in entry.get("builds") or []:
-            if isinstance(b, dict) and b.get("side") == "server" and b.get("steam_build") is not None:
-                builds.add(str(b["steam_build"]))
+            if isinstance(b, dict) and b.get("side") == "server":
+                sb = b.get("steam_build") if b.get("steam_build") is not None else b.get("steamBuild")
+                if sb is not None:
+                    builds.add(str(sb))
     return builds
 
 
@@ -460,6 +498,13 @@ def evaluate_update_plan(
     installed_kiln = read_installed_kiln_version(server_dir)
     installed_core = installed_kiln.split("+", 1)[0] if installed_kiln else None
 
+    receipt = read_json_optional(server_dir / "kiln" / ".install.json")
+    receipt_sha = None
+    if isinstance(receipt, dict) and isinstance(receipt.get("runtime"), dict):
+        raw_sha = receipt["runtime"].get("sha256")
+        if isinstance(raw_sha, str) and raw_sha.strip():
+            receipt_sha = raw_sha.strip().lower()
+
     effective_kiln = target_kiln_version or installed_core
     kiln_needs_update = False
     if target_kiln_version:
@@ -467,16 +512,25 @@ def evaluate_update_plan(
         if installed_core is None:
             kiln_needs_update = True
         elif pinned_ver.lower() != "latest":
-            kiln_needs_update = (installed_core != target_core)
+            kiln_needs_update = (installed_core != target_core) or (
+                receipt_sha is not None
+                and target_runtime_zip is not None
+                and target_runtime_zip.is_file()
+                and sha256_file(target_runtime_zip) != receipt_sha
+            )
         else:
-            kiln_needs_update = compare_semver(target_core, installed_core) > 0
+            cmp_ver = compare_semver(target_core, installed_core)
+            if cmp_ver > 0:
+                kiln_needs_update = True
+            elif cmp_ver == 0 and receipt_sha is not None and target_runtime_zip is not None and target_runtime_zip.is_file():
+                kiln_needs_update = sha256_file(target_runtime_zip) != receipt_sha
     elif not (server_dir / "dinput8.dll").is_file() or not (server_dir / "kiln" / ".install.json").is_file():
         kiln_needs_update = True
 
     supported: set[str] = set()
     if target_runtime_zip and target_runtime_zip.is_file():
         supported.update(supported_builds_from_runtime_zip(target_runtime_zip))
-    elif installed_core == effective_kiln:
+    elif installed_core and effective_kiln and installed_core == effective_kiln.split("+", 1)[0]:
         supported.update(supported_builds_from_deployed_sigdb(server_dir))
     supported.update(supported_builds_from_packs_index(packs_index, effective_kiln))
 
@@ -707,12 +761,31 @@ def apply_coordinated_update(
     if target_folder:
         installed_kiln = read_installed_kiln_version(server_dir)
         installed_core = installed_kiln.split("+", 1)[0] if installed_kiln else None
-        target_core = target_ver.split("+", 1)[0] if target_ver else None
+        target_core = re.sub(r"-beta\.\d+$", "", target_ver.split("+", 1)[0]) if target_ver else None
         existing_staged = find_local_bundle(target_ver, state_dir)
+        staged_meta = read_json_optional(state_dir / "kiln" / "staged-release.json")
+        baked_matches = (
+            BAKED_VERSION_FILE.is_file()
+            and _normalize_release_version(BAKED_VERSION_FILE.read_text(encoding="utf-8", errors="replace")) == target_ver
+            and existing_staged is not None
+            and existing_staged.parent == BAKED_BUNDLE_DIR
+            and BAKED_KILNCTL.is_file()
+            and os.access(BAKED_KILNCTL, os.X_OK)
+        )
+        folder_changed = (
+            isinstance(staged_meta, dict)
+            and bool(staged_meta.get("folder"))
+            and staged_meta.get("folder") != target_folder
+        )
+        has_state_kctl = (state_dir / "kiln" / "bin" / "kilnctl").is_file()
+        has_state_bundle = (state_dir / "kiln" / "bundles" / f"kiln-runtime-{target_core}.zip").is_file()
         need_fetch = (
             existing_staged is None
-            or not (state_dir / "kiln" / "bin" / "kilnctl").is_file()
-            or (installed_core != target_core and not (state_dir / "kiln" / "bundles" / f"kiln-runtime-{target_core}.zip").is_file())
+            or folder_changed
+            or (
+                not baked_matches
+                and (not has_state_kctl or (installed_core != target_core and not has_state_bundle))
+            )
         )
         if need_fetch and not dry_run:
             try:
@@ -755,6 +828,9 @@ def apply_coordinated_update(
     if not do_game_update and not do_kiln_deploy:
         # Still refresh build packs if game exists & Kiln installed (e.g. new pack published for current exe)
         if plan.has_game and (server_dir / "kiln" / ".install.json").is_file():
+            if not instance_toml_path(env).is_file():
+                cfg = sync_enshrouded_server_json(server_dir, dirs["config"], state_dir, env)
+                write_kilnctl_instance(query_port=int(cfg["queryPort"]), environ=env)
             sync_build_packs(instance_name, kilnctl_bin)
         _save_update_state(state_dir, plan)
         return plan
@@ -763,6 +839,10 @@ def apply_coordinated_update(
     if was_running and stop_server_cb:
         log_info("Stopping server cleanly before applying update...")
         stop_server_cb()
+
+    if not instance_toml_path(env).is_file():
+        cfg = sync_enshrouded_server_json(server_dir, dirs["config"], state_dir, env)
+        write_kilnctl_instance(query_port=int(cfg["queryPort"]), environ=env)
 
     if plan.has_game and env_bool("BACKUP_BEFORE_UPDATE", True, env):
         keep = env_int("BACKUP_KEEP", env_int("BACKUP_MAX_COUNT", 20, env), env, minimum=0)
