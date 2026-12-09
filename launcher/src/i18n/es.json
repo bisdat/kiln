@@ -7603,5 +7603,59 @@
     "saveAction": "Aplicar ajuste de partidas",
     "enabledToast": "{name} ahora usa sus propios mundos y personajes",
     "disabledToast": "{name} ahora usa mundos y personajes compartidos"
+  },
+  "saveTransfer": {
+    "title": "Exportación e importación portátil",
+    "sub": "Mueve datos de mods de Kiln o partidas completas entre Windows, Linux y Steam Deck.",
+    "exportAction": "Exportar...",
+    "importAction": "Importar...",
+    "summaryLine": "{chars} datos de personaje · {worlds} datos de mundo · {saves} partidas base",
+    "activeProfileBadge": "Perfil: {name}",
+    "cloudHint": "Solo datos de mods de Kiln es la opción predeterminada cuando Steam Cloud ya sincroniza tus partidas.",
+    "exportTitle": "Exportar paquete portátil",
+    "exportDialogTitle": "Exportar paquete de transferencia de Kiln",
+    "exportSubmit": "Elegir archivo y exportar...",
+    "scopeLabel": "Contenido a exportar",
+    "scopeKiln": "Solo datos de mods de Kiln",
+    "scopeFull": "Partidas completas + datos de mods de Kiln",
+    "scopeKilnHint": "Exporta datos de mods de personajes y mundos de Kiln (kiln/data/characters, worlds, terrain y build regions). Ideal con Steam Cloud activo.",
+    "scopeFullHint": "Exporta partidas de personajes y mundos de Enshrouded junto con los datos de Kiln. Ideal para recuperación tras formateo o sin Steam Cloud.",
+    "charDataLabel": "Datos de personaje (mods)",
+    "worldDataLabel": "Datos de mundo (mods)",
+    "vanillaSavesLabel": "Partidas base",
+    "profileLabel": "Perfil",
+    "totalLabel": "Total",
+    "nothingToExport": "No se encontraron archivos para el alcance seleccionado.",
+    "exportedToast": {
+      "one": "Se exportó {count} archivo",
+      "other": "Se exportaron {count} archivos"
+    },
+    "importTitle": "Importar paquete portátil",
+    "importDialogTitle": "Seleccionar paquete de transferencia de Kiln",
+    "importSubmit": "Importar",
+    "chooseAnother": "Elegir otro...",
+    "dropTitle": "Suelta aquí un .zip de transferencia",
+    "dropHint": "Kiln inspecciona y verifica cada ruta y suma de comprobación antes de modificar archivos.",
+    "archivePathLabel": "Archivo comprimido",
+    "inspectAction": "Inspeccionar",
+    "inspectRefusedTitle": "Archivo de transferencia rechazado",
+    "crossPlatformHint": "Exportado en {os}. Las rutas se normalizan automáticamente para este sistema.",
+    "formatLabel": "Formato",
+    "sourceOsLabel": "Sistema de origen",
+    "exportedAtLabel": "Exportado",
+    "contentsLabel": "Contenido",
+    "previewContents": "{chars} datos de personaje · {worlds} datos de mundo · {saves} partidas base ({total} en total, {size})",
+    "overwriteTitle": {
+      "one": "Se sobrescribirá {count} archivo existente",
+      "other": "Se sobrescribirán {count} archivos existentes"
+    },
+    "overwriteHint": "Kiln crea automáticamente una copia de seguridad antes de reemplazar archivos existentes.",
+    "overwriteConfirm": "Hacer copia de seguridad y sobrescribir archivos existentes al importar",
+    "cleanImportHint": "No se sobrescribirá ningún archivo existente en este equipo.",
+    "importedToast": {
+      "one": "Se importó {count} archivo",
+      "other": "Se importaron {count} archivos"
+    },
+    "importedBackupDetail": "Copia de seguridad previa: {backupId}"
   }
 }

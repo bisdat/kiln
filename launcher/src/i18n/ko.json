@@ -7688,5 +7688,56 @@
     "saveAction": "세이브 설정 적용",
     "enabledToast": "{name}이(가) 이제 전용 월드 및 캐릭터를 사용합니다",
     "disabledToast": "{name}이(가) 이제 공유 월드 및 캐릭터를 사용합니다"
+  },
+  "saveTransfer": {
+    "title": "이동식 내보내기 및 가져오기",
+    "sub": "Windows, Linux, Steam Deck 간에 Kiln 모드 데이터 또는 전체 세이브를 옮깁니다.",
+    "exportAction": "내보내기...",
+    "importAction": "가져오기...",
+    "summaryLine": "캐릭터 데이터 {chars}개 · 월드 데이터 {worlds}개 · 바닐라 세이브 {saves}개",
+    "activeProfileBadge": "프로필: {name}",
+    "cloudHint": "Steam 클라우드가 기본 세이브를 이미 동기화하는 경우 기본값인 Kiln 모드 데이터만 사용하세요.",
+    "exportTitle": "이동식 세이브 번들 내보내기",
+    "exportDialogTitle": "Kiln 세이브 전송 번들 내보내기",
+    "exportSubmit": "파일 선택 및 내보내기...",
+    "scopeLabel": "내보내기 범위",
+    "scopeKiln": "Kiln 모드 데이터만",
+    "scopeFull": "전체 세이브 + Kiln 모드 데이터",
+    "scopeKilnHint": "Kiln 캐릭터 및 월드 모드 데이터(kiln/data/characters, worlds, terrain, build regions)를 내보냅니다. Steam 클라우드 사용 시 적합합니다.",
+    "scopeFullHint": "Enshrouded 바닐라 캐릭터 및 월드 세이브를 Kiln 모드 데이터와 함께 내보냅니다. 초기화 복구나 오프라인 기기 이전에 적합합니다.",
+    "charDataLabel": "캐릭터 모드 데이터",
+    "worldDataLabel": "월드 모드 데이터",
+    "vanillaSavesLabel": "바닐라 세이브",
+    "profileLabel": "프로필",
+    "totalLabel": "합계",
+    "nothingToExport": "선택한 내보내기 범위에서 파일을 찾지 못했습니다.",
+    "exportedToast": {
+      "other": "{count}개 파일을 내보냈습니다"
+    },
+    "importTitle": "이동식 세이브 번들 가져오기",
+    "importDialogTitle": "Kiln 세이브 전송 번들 선택",
+    "importSubmit": "가져오기",
+    "chooseAnother": "다른 파일 선택...",
+    "dropTitle": "전송용 .zip 파일을 여기에 놓으세요",
+    "dropHint": "파일을 변경하기 전에 Kiln이 모든 경로와 체크섬을 검사하고 검증합니다.",
+    "archivePathLabel": "아카이브 파일",
+    "inspectAction": "검사",
+    "inspectRefusedTitle": "전송 아카이브가 거부되었습니다",
+    "crossPlatformHint": "{os}에서 내보낸 파일입니다. 이 시스템에 맞게 경로가 자동으로 정규화됩니다.",
+    "formatLabel": "형식",
+    "sourceOsLabel": "원본 시스템",
+    "exportedAtLabel": "내보낸 날짜",
+    "contentsLabel": "내용",
+    "previewContents": "캐릭터 {chars} · 월드 {worlds} · 바닐라 세이브 {saves} (총 {total}개, {size})",
+    "overwriteTitle": {
+      "other": "기존 파일 {count}개를 덮어씁니다"
+    },
+    "overwriteHint": "기존 파일을 교체하기 전에 Kiln이 자동으로 안전 백업을 생성합니다.",
+    "overwriteConfirm": "기존 파일을 백업하고 가져오기 시 덮어쓰기",
+    "cleanImportHint": "이 기기의 기존 파일은 덮어쓰지 않습니다.",
+    "importedToast": {
+      "other": "{count}개 파일을 가져왔습니다"
+    },
+    "importedBackupDetail": "가져오기 전 안전 백업: {backupId}"
   }
 }

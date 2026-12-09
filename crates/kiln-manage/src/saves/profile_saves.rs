@@ -820,7 +820,7 @@ fn path_key(p: &Path) -> String {
 
 // ---- crash recovery ----
 
-fn recover_pending_locked(
+pub(super) fn recover_pending_locked(
     dirs: &DataDirs,
     install: &GameInstall,
     saves: &[SaveDir],

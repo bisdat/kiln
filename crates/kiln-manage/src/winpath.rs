@@ -88,7 +88,7 @@ pub fn plain(path: PathBuf) -> PathBuf {
 /// A file name Win32 reads as a DOS device in any folder without the verbatim prefix: `NUL` on Windows 11; also `CON`,
 /// `PRN`, `AUX`, `COM0`-`COM9`, `LPT0`-`LPT9` (and `COM¹`...) and the console names, with any extension (`aux.txt`), on
 /// Windows 10. Case and spaces before the extension do not matter.
-fn dos_device_name(name: &str) -> bool {
+pub(crate) fn dos_device_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ').to_ascii_uppercase();
     match stem.as_str() {
         "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" => true,

@@ -8980,5 +8980,59 @@
     "close": "Close",
     "installFailed": "Could not start the launcher update.",
     "restartFailed": "Could not restart into the update."
+  },
+  "saveTransfer": {
+    "title": "Portable export & import",
+    "sub": "Move Kiln mod data or full saves between Windows, Linux, and Steam Deck.",
+    "exportAction": "Export...",
+    "importAction": "Import...",
+    "summaryLine": "{chars} character data · {worlds} world data · {saves} vanilla saves",
+    "activeProfileBadge": "Profile: {name}",
+    "cloudHint": "Kiln mod data only is the default when Steam Cloud already syncs your vanilla saves across machines.",
+    "exportTitle": "Export portable save bundle",
+    "exportDialogTitle": "Export Kiln save transfer bundle",
+    "exportSubmit": "Choose file & export...",
+    "scopeLabel": "Export scope",
+    "scopeKiln": "Kiln mod data only",
+    "scopeFull": "Full saves + Kiln mod data",
+    "scopeKilnHint": "Exports Kiln character and world mod data (kiln/data/characters, worlds, terrain, and build regions). Ideal when Steam Cloud syncs your vanilla saves.",
+    "scopeFullHint": "Exports vanilla Enshrouded character and world saves alongside Kiln mod data. Ideal for wipe recovery or moving without Steam Cloud.",
+    "charDataLabel": "Character mod data",
+    "worldDataLabel": "World mod data",
+    "vanillaSavesLabel": "Vanilla saves",
+    "profileLabel": "Profile",
+    "totalLabel": "Total",
+    "nothingToExport": "No files were found for the selected export scope.",
+    "exportedToast": {
+      "one": "Exported {count} file",
+      "other": "Exported {count} files"
+    },
+    "importTitle": "Import portable save bundle",
+    "importDialogTitle": "Select Kiln save transfer bundle",
+    "importSubmit": "Import",
+    "chooseAnother": "Choose another...",
+    "dropTitle": "Drop a transfer .zip here",
+    "dropHint": "Kiln inspects and verifies every path and checksum before changing any files.",
+    "archivePathLabel": "Archive file",
+    "inspectAction": "Inspect",
+    "inspectRefusedTitle": "Transfer archive refused",
+    "crossPlatformHint": "Exported on {os}. Paths are normalized automatically for this system.",
+    "formatLabel": "Format",
+    "sourceOsLabel": "Source system",
+    "exportedAtLabel": "Exported",
+    "contentsLabel": "Contents",
+    "previewContents": "{chars} character data · {worlds} world data · {saves} vanilla saves ({total} total, {size})",
+    "overwriteTitle": {
+      "one": "{count} existing file will be overwritten",
+      "other": "{count} existing files will be overwritten"
+    },
+    "overwriteHint": "Kiln creates an automatic safety backup before replacing any existing files.",
+    "overwriteConfirm": "Back up existing files and overwrite them during import",
+    "cleanImportHint": "No existing files on this machine will be overwritten.",
+    "importedToast": {
+      "one": "Imported {count} file",
+      "other": "Imported {count} files"
+    },
+    "importedBackupDetail": "Pre-import safety backup: {backupId}"
   }
 }
