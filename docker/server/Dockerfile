@@ -33,6 +33,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     XDG_CONFIG_HOME=/data/state/xdg/config \
     XDG_DATA_HOME=/data/state/xdg/data \
     XDG_CACHE_HOME=/data/state/xdg/cache \
+    XDG_STATE_HOME=/data/state/xdg/state \
     PYTHONPATH=/opt/kiln/docker \
     KILN_CHANNEL=${KILN_CHANNEL} \
     KILN_VERSION=${KILN_VERSION} \
@@ -88,7 +89,8 @@ RUN set -eux; \
     curl -fsSL --retry 3 --retry-delay 2 "$STEAMCMD_URL" -o /tmp/steamcmd.tar.gz; \
     tar -xzf /tmp/steamcmd.tar.gz -C /opt/steamcmd; \
     rm -f /tmp/steamcmd.tar.gz; \
-    chmod 0755 /opt/steamcmd/steamcmd.sh
+    chmod 0755 /opt/steamcmd/steamcmd.sh; \
+    chown -R 1000:1000 /opt/steamcmd
 
 # Pinned GE-Proton bundled Wine for headless Enshrouded + .NET 10 Kiln runtime.
 # Enshrouded server runs headless with Graphics=null, so prune graphics-only DXVK/vkd3d-proton/NVAPI

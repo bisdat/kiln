@@ -1034,6 +1034,240 @@ class OciPushTests(unittest.TestCase):
         self.assertNotIn("files/share/wine/mono", dockerfile)
         self.assertNotIn("files/lib/wine/x86_64-windows", dockerfile.split("rm -rf", 1)[1].split(";", 1)[0])
 
+    def test_sparse_multi_arch_index_prunes_missing_platforms_and_attestations(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tar_path = root / "sparse-u24.tar"
+            layer = b"amd64-layer-bytes" * 300
+            cfg_bytes = json.dumps({"architecture": "amd64", "os": "linux"}).encode("utf-8")
+            cfg_dig = _sha256_digest(cfg_bytes)
+            layer_dig = _sha256_digest(layer)
+            amd64_manifest = json.dumps(
+                {
+                    "schemaVersion": 2,
+                    "mediaType": oci_push.OCI_IMAGE_MANIFEST_MEDIA_TYPE,
+                    "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": cfg_dig, "size": len(cfg_bytes)},
+                    "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": layer_dig, "size": len(layer)}],
+                }
+            ).encode("utf-8")
+            amd64_dig = _sha256_digest(amd64_manifest)
+
+            att_payload = b'{"_type":"https://in-toto.io/Statement/v1"}'
+            att_payload_dig = _sha256_digest(att_payload)
+            amd64_att = json.dumps(
+                {
+                    "schemaVersion": 2,
+                    "mediaType": oci_push.OCI_IMAGE_MANIFEST_MEDIA_TYPE,
+                    "config": {"mediaType": oci_push.EMPTY_JSON_MEDIA_TYPE, "digest": oci_push.EMPTY_JSON_DIGEST, "size": 2},
+                    "layers": [{"mediaType": "application/vnd.in-toto+json", "digest": att_payload_dig, "size": len(att_payload)}],
+                }
+            ).encode("utf-8")
+            amd64_att_dig = _sha256_digest(amd64_att)
+
+            missing_arm64_dig = "sha256:" + ("1" * 64)
+            missing_arm64_att_dig = "sha256:" + ("2" * 64)
+            sparse_index = {
+                "schemaVersion": 2,
+                "mediaType": oci_push.OCI_IMAGE_INDEX_MEDIA_TYPE,
+                "manifests": [
+                    {
+                        "mediaType": oci_push.OCI_IMAGE_MANIFEST_MEDIA_TYPE,
+                        "digest": amd64_dig,
+                        "size": len(amd64_manifest),
+                        "platform": {"architecture": "amd64", "os": "linux"},
+                    },
+                    {
+                        "mediaType": oci_push.OCI_IMAGE_MANIFEST_MEDIA_TYPE,
+                        "digest": amd64_att_dig,
+                        "size": len(amd64_att),
+                        "annotations": {
+                            "vnd.docker.reference.digest": amd64_dig,
+                            "vnd.docker.reference.type": "attestation-manifest",
+                        },
+                        "platform": {"architecture": "unknown", "os": "unknown"},
+                    },
+                    {
+                        "mediaType": oci_push.OCI_IMAGE_MANIFEST_MEDIA_TYPE,
+                        "digest": missing_arm64_dig,
+                        "size": 424,
+                        "platform": {"architecture": "arm64", "os": "linux"},
+                    },
+                    {
+                        "mediaType": oci_push.OCI_IMAGE_MANIFEST_MEDIA_TYPE,
+                        "digest": missing_arm64_att_dig,
+                        "size": 500,
+                        "annotations": {
+                            "vnd.docker.reference.digest": missing_arm64_dig,
+                            "vnd.docker.reference.type": "attestation-manifest",
+                        },
+                        "platform": {"architecture": "unknown", "os": "unknown"},
+                    },
+                ],
+            }
+            sparse_bytes = json.dumps(sparse_index).encode("utf-8")
+            sparse_dig = _sha256_digest(sparse_bytes)
+            top_index = {
+                "schemaVersion": 2,
+                "mediaType": oci_push.OCI_IMAGE_INDEX_MEDIA_TYPE,
+                "manifests": [
+                    {
+                        "mediaType": oci_push.OCI_IMAGE_INDEX_MEDIA_TYPE,
+                        "digest": sparse_dig,
+                        "size": len(sparse_bytes),
+                        "annotations": {"io.containerd.image.name": "ubuntu:24.04", "org.opencontainers.image.ref.name": "24.04"},
+                    }
+                ],
+            }
+            with tarfile.open(tar_path, "w") as tf:
+                _add_tar_bytes(tf, "oci-layout", b'{"imageLayoutVersion":"1.0.0"}')
+                _add_tar_bytes(tf, "index.json", json.dumps(top_index).encode("utf-8"))
+                for dig, raw in (
+                    (cfg_dig, cfg_bytes),
+                    (layer_dig, layer),
+                    (amd64_dig, amd64_manifest),
+                    (att_payload_dig, att_payload),
+                    (amd64_att_dig, amd64_att),
+                    (sparse_dig, sparse_bytes),
+                ):
+                    _add_tar_bytes(tf, f"blobs/sha256/{dig.split(':', 1)[1]}", raw)
+
+            state = MockRegistryState(auth_mode="bearer")
+            with MockRegistryServer(state) as srv:
+                tgt = oci_push.parse_target_ref("kiln/server:sparse", registry_override=srv.base_url)
+                oci_push.push_image(
+                    [tgt],
+                    oci_tar=tar_path,
+                    source_image="ubuntu:24.04",
+                    username=state.expected_user,
+                    password=state.expected_password,
+                    chunk_size=2048,
+                    retry_delay=0.01,
+                    quiet=True,
+                )
+            mt, pushed_root = state.manifests[("kiln/server", "sparse")]
+            self.assertEqual(mt, oci_push.OCI_IMAGE_INDEX_MEDIA_TYPE)
+            pushed_doc = json.loads(pushed_root.decode("utf-8"))
+            self.assertEqual([m["digest"] for m in pushed_doc["manifests"]], [amd64_dig, amd64_att_dig])
+
+    def test_multi_entry_index_prefers_exact_repo_over_shared_tag_and_untagged_index(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # 1. Multi-entry index.json with other/repo:latest BEFORE kiln/server:latest
+            entries = [
+                {"digest": "sha256:" + ("a" * 64), "annotations": {"io.containerd.image.name": "docker.io/other/repo:latest"}},
+                {"digest": "sha256:" + ("b" * 64), "annotations": {"io.containerd.image.name": "registry.frostdev.io/kiln/server:latest"}},
+            ]
+            selected = oci_push._select_oci_index_entry(entries, "registry.frostdev.io/kiln/server:latest")
+            self.assertIsNotNone(selected)
+            assert selected is not None
+            self.assertEqual(selected["digest"], "sha256:" + ("b" * 64))
+
+            # 2. Untagged multi-entry OCI layout treats index.json itself as root index
+            layout_dir = root / "untagged-oci"
+            (layout_dir / "blobs" / "sha256").mkdir(parents=True)
+            cfg = b'{"architecture":"amd64","os":"linux"}'
+            cfg_dig = _sha256_digest(cfg)
+            m1 = json.dumps(
+                {
+                    "schemaVersion": 2,
+                    "mediaType": oci_push.OCI_IMAGE_MANIFEST_MEDIA_TYPE,
+                    "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": cfg_dig, "size": len(cfg)},
+                    "layers": [],
+                }
+            ).encode("utf-8")
+            m1_dig = _sha256_digest(m1)
+            for dig, raw in ((cfg_dig, cfg), (m1_dig, m1)):
+                (layout_dir / "blobs" / "sha256" / dig.split(":", 1)[1]).write_bytes(raw)
+            (layout_dir / "oci-layout").write_text('{"imageLayoutVersion":"1.0.0"}', encoding="utf-8")
+            (layout_dir / "index.json").write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": 2,
+                        "mediaType": oci_push.OCI_IMAGE_INDEX_MEDIA_TYPE,
+                        "manifests": [
+                            {"mediaType": oci_push.OCI_IMAGE_MANIFEST_MEDIA_TYPE, "digest": m1_dig, "size": len(m1)},
+                            {"mediaType": oci_push.OCI_IMAGE_MANIFEST_MEDIA_TYPE, "digest": m1_dig, "size": len(m1)},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            plan = oci_push.build_upload_plan(layout_dir, root / "work", "registry.frostdev.io/kiln/server:latest")
+            self.assertEqual(plan.root_media_type, oci_push.OCI_IMAGE_INDEX_MEDIA_TYPE)
+            self.assertEqual(len(plan.manifests), 2)
+
+    def test_security_rejects_https_to_http_auth_downgrade_and_cross_origin_location(self) -> None:
+        client = oci_push.RegistryClient(
+            "https://registry.frostdev.io", "kiln/server", "ci", "top-secret"
+        )
+        with self.assertRaises(oci_push.OciPushError):
+            client._exchange_auth('Bearer realm="http://registry.frostdev.io/_registry/token",service="registry.frostdev.io"')
+        with self.assertRaises(oci_push.OciPushError):
+            client._resolve_upload_url("https://registry.frostdev.io/v2/kiln/server/blobs/uploads/", "https://evil.example/steal")
+        with self.assertRaises(oci_push.OciPushError):
+            client._resolve_upload_url("https://registry.frostdev.io/v2/kiln/server/blobs/uploads/", "http://registry.frostdev.io/v2/x")
+
+    def test_put_finalize_recovers_if_blob_already_committed_on_404(self) -> None:
+        client = oci_push.RegistryClient(
+            "https://registry.frostdev.io", "kiln/server", "ci", "tok", chunk_size=4096, retries=0, quiet=True
+        )
+        blob_bytes = b"A" * 4096
+        dig = _sha256_digest(blob_bytes)
+        blob = oci_push.BlobItem(digest=dig, size=len(blob_bytes), path=None, inline_bytes=blob_bytes, media_type="application/octet-stream")
+
+        def fake_request(method: str, url: str, **_kw: object) -> tuple[int, dict[str, str], bytes]:
+            if method == "POST":
+                return 202, {"Location": "/v2/kiln/server/blobs/uploads/1234"}, b""
+            if method == "PUT":
+                raise oci_push.OciPushError("PUT returned unexpected HTTP 404: BLOB_UPLOAD_UNKNOWN")
+            if method == "HEAD":
+                return 200, {"Docker-Content-Digest": dig}, b""
+            raise AssertionError(f"unexpected method {method}")
+
+        client._request = fake_request  # type: ignore[method-assign]
+        client._raw_http = lambda *_a, **_kw: (202, {}, b"")  # type: ignore[method-assign]
+        client._upload_blob_chunked(blob)
+        self.assertIn(dig, client._checked_blobs)
+
+    def test_push_sh_safe_env_parser_does_not_execute_shell_syntax(self) -> None:
+        push_sh = Path(__file__).resolve().parent.parent / "push.sh"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pwn_marker = root / "pwned"
+            env_file = root / "registry.env"
+            token_val = f"literal$(touch {pwn_marker})token"
+            env_file.write_text(
+                "\n".join(
+                    [
+                        "# comment line",
+                        "export REGISTRY_HOST=registry.frostdev.io",
+                        "REGISTRY_REPO=kiln/server",
+                        'REGISTRY_PUSH_USER="ci-user"',
+                        f"REGISTRY_PUSH_TOKEN='{token_val}'",
+                        f"EVIL=$(touch {pwn_marker})",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            dry = subprocess.run(
+                ["bash", str(push_sh), "--version", "0.2.0-dev.32.34", "--dry-run"],
+                env={
+                    "PATH": os.environ["PATH"],
+                    "HOME": str(root),
+                    "TMPDIR": str(root),
+                    "KILN_REGISTRY_ENV": str(env_file),
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(dry.returncode, 0, dry.stderr)
+            self.assertFalse(pwn_marker.exists(), "push.sh must never execute shell syntax in registry.env")
+            self.assertIn("--user ci-user", dry.stdout)
+            self.assertIn("--password-env REGISTRY_PUSH_TOKEN", dry.stdout)
+            self.assertNotIn(token_val, dry.stdout + dry.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

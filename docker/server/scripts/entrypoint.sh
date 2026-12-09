@@ -31,9 +31,26 @@ export PREFIX_DIR="${PREFIX_DIR:-$DATA_DIR/prefix}"
 export STATE_DIR="${STATE_DIR:-$DATA_DIR/state}"
 
 export HOME="$STATE_DIR/home"
-export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$STATE_DIR/xdg/config}"
-export XDG_DATA_HOME="${XDG_DATA_HOME:-$STATE_DIR/xdg/data}"
-export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$STATE_DIR/xdg/cache}"
+if [[ -z ${XDG_CONFIG_HOME:-} || ( ${XDG_CONFIG_HOME} == "/data/state/xdg/config" && $STATE_DIR != "/data/state" ) ]]; then
+  export XDG_CONFIG_HOME="$STATE_DIR/xdg/config"
+else
+  export XDG_CONFIG_HOME
+fi
+if [[ -z ${XDG_DATA_HOME:-} || ( ${XDG_DATA_HOME} == "/data/state/xdg/data" && $STATE_DIR != "/data/state" ) ]]; then
+  export XDG_DATA_HOME="$STATE_DIR/xdg/data"
+else
+  export XDG_DATA_HOME
+fi
+if [[ -z ${XDG_CACHE_HOME:-} || ( ${XDG_CACHE_HOME} == "/data/state/xdg/cache" && $STATE_DIR != "/data/state" ) ]]; then
+  export XDG_CACHE_HOME="$STATE_DIR/xdg/cache"
+else
+  export XDG_CACHE_HOME
+fi
+if [[ -z ${XDG_STATE_HOME:-} || ( ${XDG_STATE_HOME} == "/data/state/xdg/state" && $STATE_DIR != "/data/state" ) ]]; then
+  export XDG_STATE_HOME="$STATE_DIR/xdg/state"
+else
+  export XDG_STATE_HOME
+fi
 export PYTHONPATH="/opt/kiln/docker${PYTHONPATH:+:$PYTHONPATH}"
 
 if [[ $(id -u) -eq 0 ]]; then
@@ -66,7 +83,7 @@ if [[ $(id -u) -eq 0 ]]; then
   mkdir -p \
     "$DATA_DIR" "$SERVER_DIR" "$MODS_DIR" "$CONFIG_DIR" \
     "$BACKUP_DIR" "$PREFIX_DIR" "$STATE_DIR" \
-    "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+    "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
 
   owner_file="$STATE_DIR/.owner"
   desired_owner="${PUID}:${PGID}"
@@ -77,6 +94,7 @@ if [[ $(id -u) -eq 0 ]]; then
 
   if [[ $prev_owner != "$desired_owner" ]]; then
     log "Adjusting data ownership to $desired_owner..."
+    chown "$desired_owner" "$DATA_DIR" 2>/dev/null || true
     for d in "$SERVER_DIR" "$BACKUP_DIR" "$PREFIX_DIR" "$STATE_DIR"; do
       chown -R "$desired_owner" "$d"
     done
@@ -90,7 +108,7 @@ if [[ $(id -u) -eq 0 ]]; then
     chown "$desired_owner" "$owner_file"
   else
     # Ensure top-level working dirs remain owned even on new empty mounts
-    for d in "$DATA_DIR" "$SERVER_DIR" "$BACKUP_DIR" "$PREFIX_DIR" "$STATE_DIR" "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"; do
+    for d in "$DATA_DIR" "$SERVER_DIR" "$BACKUP_DIR" "$PREFIX_DIR" "$STATE_DIR" "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"; do
       cur_uid=$(stat -c '%u:%g' "$d" 2>/dev/null || echo "")
       if [[ $cur_uid != "$desired_owner" ]]; then
         chown "$desired_owner" "$d"
@@ -118,7 +136,7 @@ else
   log "Container started non-root as $(id -u):$(id -g); skipping gosu privilege drop"
   mkdir -p \
     "$SERVER_DIR" "$BACKUP_DIR" "$PREFIX_DIR" "$STATE_DIR" \
-    "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+    "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
   if [[ $# -gt 0 ]]; then
     exec "$@"
   fi

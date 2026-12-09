@@ -111,10 +111,11 @@ def default_ensure_prefix(prefix_dir: Path, environ: dict[str, str]) -> None:
         return
     prefix_dir.mkdir(parents=True, exist_ok=True)
     wine_env = dict(environ)
+    for k in ("DISPLAY", "WINESERVER", "WINELOADER", "WINEDLLPATH", "WINEARCH"):
+        wine_env.pop(k, None)
     wine_env["WINEPREFIX"] = str(prefix_dir)
     wine_env["WINEDLLOVERRIDES"] = "mshtml=;mscoree=b,n;dinput8=n,b"
     wine_env.setdefault("WINEDEBUG", "-all")
-    wine_env.pop("DISPLAY", None)
     wine_env["WAYLAND_DISPLAY"] = "kiln-no-display"
 
     need_boot = not all(
@@ -122,7 +123,7 @@ def default_ensure_prefix(prefix_dir: Path, environ: dict[str, str]) -> None:
     )
     if need_boot:
         wineboot_bin = str(Path(wine_bin).parent / "wineboot")
-        cmd = [wineboot_bin, "--init"] if Path(wineboot_bin).is_file() else [wine_bin, "wineboot", "--init"]
+        cmd = [wineboot_bin, "-i"] if Path(wineboot_bin).is_file() else [wine_bin, "wineboot", "-i"]
         log_info(f"Initializing fresh Wine prefix at {prefix_dir} (headless)...")
         res = subprocess.run(cmd, env=wine_env, capture_output=True, text=True, timeout=180, check=False)
         if res.returncode != 0:
@@ -308,8 +309,15 @@ class ServerManager:
     def ensure_layout(self) -> None:
         for key in ("root", "server", "mods", "config", "backups", "prefix", "state"):
             self.dirs[key].mkdir(parents=True, exist_ok=True)
-        (self.dirs["state"] / "xdg" / "config").mkdir(parents=True, exist_ok=True)
-        self.environ.setdefault("XDG_CONFIG_HOME", str(self.dirs["state"] / "xdg" / "config"))
+        for sub, env_key in (
+            ("config", "XDG_CONFIG_HOME"),
+            ("data", "XDG_DATA_HOME"),
+            ("cache", "XDG_CACHE_HOME"),
+            ("state", "XDG_STATE_HOME"),
+        ):
+            p = self.dirs["state"] / "xdg" / sub
+            p.mkdir(parents=True, exist_ok=True)
+            self.environ.setdefault(env_key, str(p))
 
     def acquire_maintenance(self, reason: str) -> None:
         write_json_atomic(

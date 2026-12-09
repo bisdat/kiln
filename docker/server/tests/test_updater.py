@@ -414,6 +414,79 @@ class UpdaterTests(unittest.TestCase):
             self.assertTrue((out_kiln / "bundle" / "kiln-runtime-0.2.0-dev.33.zip").is_file())
             self.assertEqual((out_kiln / "version").read_text().strip(), "0.2.0-dev.33+beta.1")
 
+    def test_apply_coordinated_update_does_not_redeploy_older_bundle_when_new_fetch_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            env = make_env_for_root(root, KILN_CHANNEL="dev", KILN_VERSION="latest")
+            server_dir = root / "server"
+            state_dir = root / "state"
+            baked_dir = root / "baked"
+            baked_dir.mkdir(parents=True)
+            (server_dir / "enshrouded_server.exe").write_bytes(b"MZ-111")
+            (server_dir / "dinput8.dll").write_bytes(b"dll")
+            (server_dir / "steamapps").mkdir(parents=True, exist_ok=True)
+            (server_dir / "steamapps" / "appmanifest_2278520.acf").write_text('"buildid" "11111111"\n')
+
+            old_bundle = make_runtime_zip(baked_dir / "kiln-runtime-0.2.0-dev.32.33.zip", "0.2.0-dev.32.33", ["11111111"])
+            old_sha = hashlib.sha256(old_bundle.read_bytes()).hexdigest()
+            (server_dir / "kiln").mkdir(parents=True, exist_ok=True)
+            (server_dir / "kiln" / ".install.json").write_text(
+                json.dumps({"runtime": {"version": "0.2.0-dev.32.33", "sha256": old_sha}})
+            )
+
+            events: list[str] = []
+            with mock.patch.object(updater, "BAKED_BUNDLE_DIR", baked_dir), \
+                 mock.patch.object(updater, "resolve_target_kiln_release", return_value=("0.2.0-dev.32.34", "0.2.0-dev.32.34")), \
+                 mock.patch.object(updater, "fetch_and_stage_kiln_release", side_effect=RuntimeError("network timeout")), \
+                 mock.patch.object(updater, "fetch_packs_index", return_value={"format": 1, "packs": []}), \
+                 mock.patch.object(updater, "query_remote_steam_buildid", return_value="11111111"), \
+                 mock.patch.object(updater, "deploy_kiln_bundle", side_effect=lambda **_: events.append("deploy")), \
+                 mock.patch.object(updater, "sync_build_packs", side_effect=lambda *_: events.append("build_packs")):
+                plan = updater.apply_coordinated_update(
+                    environ=env,
+                    is_running_cb=lambda: True,
+                    stop_server_cb=lambda: events.append("stop"),
+                    start_server_cb=lambda: events.append("start"),
+                )
+
+            self.assertTrue(plan.kiln_needs_update)
+            self.assertNotIn("stop", events)
+            self.assertNotIn("deploy", events)
+            self.assertEqual(events, ["build_packs"])
+
+    def test_fetch_artifacts_local_sha_with_plus_and_beta_version_recording(self) -> None:
+        script = Path(__file__).resolve().parent.parent / "scripts" / "fetch-artifacts.sh"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            art_dir = root / "artifacts"
+            art_dir.mkdir()
+            kctl = art_dir / "kilnctl"
+            kctl.write_text("#!/bin/sh\necho kilnctl\n")
+            rt = make_runtime_zip(art_dir / "kiln-runtime-0.2.0-dev.32+test.1.zip", "0.2.0-dev.32+test.1", ["11111111"])
+            kctl_sha = hashlib.sha256(kctl.read_bytes()).hexdigest()
+            rt_sha = hashlib.sha256(rt.read_bytes()).hexdigest()
+            (art_dir / "SHA256SUMS").write_text(
+                f"{kctl_sha}  runtime/kilnctl\n{rt_sha}  runtime/kiln-runtime-0.2.0-dev.32+test.1.zip\n"
+            )
+            out_kiln = root / "opt-kiln"
+            dest_kctl = root / "bin" / "kilnctl"
+            res = subprocess.run(
+                [str(script)],
+                env={
+                    **os.environ,
+                    "KILN_CHANNEL": "beta",
+                    "KILN_VERSION": "0.2.0-dev.32.33-beta.1",
+                    "ARTIFACTS_DIR": str(art_dir),
+                    "KILN_ROOT": str(out_kiln),
+                    "KILNCTL_DEST": str(dest_kctl),
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertEqual((out_kiln / "version").read_text().strip(), "0.2.0-dev.32.33+beta.1")
+
 
 if __name__ == "__main__":
     unittest.main()

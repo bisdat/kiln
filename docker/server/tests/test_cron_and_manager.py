@@ -295,6 +295,34 @@ class CronAndManagerTests(unittest.TestCase):
             self.assertIn("reg add HKCU\\Software\\Wine\\Drivers /v Graphics /d null /f", logged)
             self.assertIn("|kiln-no-display|", logged)
 
+    def test_cli_env_rebases_xdg_dirs_when_state_dir_overridden(self) -> None:
+        cli_env = Path(__file__).resolve().parent.parent / "scripts" / "_cli_env.sh"
+        with tempfile.TemporaryDirectory() as td:
+            custom_data = str(Path(td) / "custom-data")
+            res = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'source {json.dumps(str(cli_env))}; printf "%s|%s|%s|%s\\n" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"',
+                ],
+                env={
+                    "PATH": "/usr/bin:/bin",
+                    "DATA_DIR": custom_data,
+                    "XDG_CONFIG_HOME": "/data/state/xdg/config",
+                    "XDG_DATA_HOME": "/data/state/xdg/data",
+                    "XDG_CACHE_HOME": "/data/state/xdg/cache",
+                    "XDG_STATE_HOME": "/data/state/xdg/state",
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(
+                res.stdout.strip(),
+                f"{custom_data}/state/xdg/config|{custom_data}/state/xdg/data|{custom_data}/state/xdg/cache|{custom_data}/state/xdg/state",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

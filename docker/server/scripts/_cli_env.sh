@@ -12,9 +12,26 @@ export PREFIX_DIR="${PREFIX_DIR:-$DATA_DIR/prefix}"
 export STATE_DIR="${STATE_DIR:-$DATA_DIR/state}"
 
 export HOME="$STATE_DIR/home"
-export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$STATE_DIR/xdg/config}"
-export XDG_DATA_HOME="${XDG_DATA_HOME:-$STATE_DIR/xdg/data}"
-export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$STATE_DIR/xdg/cache}"
+if [[ -z ${XDG_CONFIG_HOME:-} || ( ${XDG_CONFIG_HOME} == "/data/state/xdg/config" && $STATE_DIR != "/data/state" ) ]]; then
+  export XDG_CONFIG_HOME="$STATE_DIR/xdg/config"
+else
+  export XDG_CONFIG_HOME
+fi
+if [[ -z ${XDG_DATA_HOME:-} || ( ${XDG_DATA_HOME} == "/data/state/xdg/data" && $STATE_DIR != "/data/state" ) ]]; then
+  export XDG_DATA_HOME="$STATE_DIR/xdg/data"
+else
+  export XDG_DATA_HOME
+fi
+if [[ -z ${XDG_CACHE_HOME:-} || ( ${XDG_CACHE_HOME} == "/data/state/xdg/cache" && $STATE_DIR != "/data/state" ) ]]; then
+  export XDG_CACHE_HOME="$STATE_DIR/xdg/cache"
+else
+  export XDG_CACHE_HOME
+fi
+if [[ -z ${XDG_STATE_HOME:-} || ( ${XDG_STATE_HOME} == "/data/state/xdg/state" && $STATE_DIR != "/data/state" ) ]]; then
+  export XDG_STATE_HOME="$STATE_DIR/xdg/state"
+else
+  export XDG_STATE_HOME
+fi
 export PYTHONPATH="/opt/kiln/docker${PYTHONPATH:+:$PYTHONPATH}"
 
 exec_as_kiln() {

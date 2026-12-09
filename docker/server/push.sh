@@ -62,19 +62,36 @@ esac
 load_registry_env() {
   local env_file=${KILN_REGISTRY_ENV:-${HOME:-}/.config/kiln-release/registry.env}
   [[ -f $env_file ]] || return 0
-  # Preserve caller-provided environment overrides without printing any secrets.
-  local had_host=${REGISTRY_HOST+x} prev_host=${REGISTRY_HOST-}
-  local had_repo=${REGISTRY_REPO+x} prev_repo=${REGISTRY_REPO-}
-  local had_user=${REGISTRY_PUSH_USER+x} prev_user=${REGISTRY_PUSH_USER-}
-  local had_token=${REGISTRY_PUSH_TOKEN+x} prev_token=${REGISTRY_PUSH_TOKEN-}
-  set -a
-  # shellcheck disable=SC1090
-  source "$env_file"
-  set +a
-  [[ -n $had_host ]] && export REGISTRY_HOST=$prev_host
-  [[ -n $had_repo ]] && export REGISTRY_REPO=$prev_repo
-  [[ -n $had_user ]] && export REGISTRY_PUSH_USER=$prev_user
-  [[ -n $had_token ]] && export REGISTRY_PUSH_TOKEN=$prev_token
+  # Parse allowlisted KEY=VALUE lines safely without executing shell syntax or printing secrets.
+  local line key val
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    line=${line#"${line%%[![:space:]]*}"}
+    [[ -z $line || $line == \#* ]] && continue
+    if [[ $line == export[[:space:]]* ]]; then
+      line=${line#export}
+      line=${line#"${line%%[![:space:]]*}"}
+    fi
+    [[ $line == *=* ]] || continue
+    key=${line%%=*}
+    val=${line#*=}
+    key=${key%"${key##*[![:space:]]}"}
+    case $key in
+      REGISTRY_HOST|REGISTRY_REPO|REGISTRY_PUSH_USER|REGISTRY_PUSH_TOKEN) ;;
+      *) continue ;;
+    esac
+    val=${val#"${val%%[![:space:]]*}"}
+    val=${val%"${val##*[![:space:]]}"}
+    if [[ $val == \"*\" && ${#val} -ge 2 ]]; then
+      val=${val:1:${#val}-2}
+    elif [[ $val == \'*\' && ${#val} -ge 2 ]]; then
+      val=${val:1:${#val}-2}
+    fi
+    if [[ -z ${!key+x} ]]; then
+      printf -v "$key" '%s' "$val"
+      export "${key?}"
+    fi
+  done < "$env_file"
   return 0
 }
 

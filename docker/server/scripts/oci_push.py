@@ -339,30 +339,41 @@ def export_docker_image_to_dir(source_image: str, dest_dir: Path) -> None:
         raise OciPushError(f"`docker save {source_image}` failed (exit {rc}): {err_text}")
 
 
-def _ref_candidates(ref: str) -> set[str]:
+def _ref_split_candidates(ref: str) -> tuple[set[str], str | None]:
     clean = ref.strip()
-    candidates = {clean}
+    full = {clean}
     if "/" not in clean:
-        candidates.add(f"docker.io/library/{clean}")
-        candidates.add(f"library/{clean}")
+        full.add(f"docker.io/library/{clean}")
+        full.add(f"library/{clean}")
     elif clean.count("/") == 1 and "." not in clean.split("/", 1)[0]:
-        candidates.add(f"docker.io/{clean}")
+        full.add(f"docker.io/{clean}")
     for prefix in ("docker.io/library/", "docker.io/"):
         if clean.startswith(prefix):
-            candidates.add(clean[len(prefix) :])
-    if ":" in clean and clean.rfind(":") > clean.rfind("/"):
-        candidates.add(clean[clean.rfind(":") + 1 :])
-    return candidates
+            full.add(clean[len(prefix) :])
+    tag_only: str | None = None
+    last_colon = clean.rfind(":")
+    last_slash = clean.rfind("/")
+    if last_colon > last_slash:
+        tag_only = clean[last_colon + 1 :]
+    return full, tag_only
 
 
-def _select_oci_index_entry(entries: list[dict[str, Any]], source_ref: str | None) -> dict[str, Any]:
+def _ref_candidates(ref: str) -> set[str]:
+    full, tag_only = _ref_split_candidates(ref)
+    if tag_only:
+        full.add(tag_only)
+    return full
+
+
+def _select_oci_index_entry(entries: list[dict[str, Any]], source_ref: str | None) -> dict[str, Any] | None:
     if not entries:
         raise OciPushError("OCI index.json contains no manifests")
     if len(entries) == 1 or not source_ref:
         return entries[0]
 
-    wanted = _ref_candidates(source_ref)
+    wanted_full, wanted_tag = _ref_split_candidates(source_ref)
     available: list[str] = []
+    annotated_entries: list[tuple[dict[str, Any], str]] = []
     for entry in entries:
         anns = entry.get("annotations") or {}
         if not isinstance(anns, dict):
@@ -371,8 +382,21 @@ def _select_oci_index_entry(entries: list[dict[str, Any]], source_ref: str | Non
             val = anns.get(key)
             if isinstance(val, str):
                 available.append(val)
-                if _ref_candidates(val) & wanted:
+                annotated_entries.append((entry, val))
+                entry_full, _ = _ref_split_candidates(val)
+                if entry_full & wanted_full:
                     return entry
+
+    # Only fall back to bare-tag annotation (no slash or colon, e.g. org.opencontainers.image.ref.name="latest")
+    # so another repository's ":latest" never falsely matches.
+    if wanted_tag:
+        for entry, val in annotated_entries:
+            clean_val = val.strip()
+            if "/" not in clean_val and ":" not in clean_val and clean_val == wanted_tag:
+                return entry
+
+    if not available:
+        return None
 
     raise OciPushError(
         f"could not match source image {source_ref!r} among {len(entries)} entries in index.json"
@@ -397,8 +421,9 @@ def _is_foreign_layer(layer: dict[str, Any]) -> bool:
 def _parse_oci_layout(archive_dir: Path, source_ref: str | None) -> UploadPlan:
     index_path = archive_dir / "index.json"
     try:
-        index_doc = json.loads(index_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        index_raw_bytes = index_path.read_bytes()
+        index_doc = json.loads(index_raw_bytes.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise OciPushError(f"failed to parse OCI index.json: {exc}") from exc
 
     entries = index_doc.get("manifests")
@@ -409,7 +434,7 @@ def _parse_oci_layout(archive_dir: Path, source_ref: str | None) -> UploadPlan:
 
     blobs_seen: dict[str, BlobItem] = {}
     blobs_ordered: list[BlobItem] = []
-    manifests_seen: set[str] = set()
+    manifests_seen: dict[str, tuple[str, str, int]] = {}
     manifests_ordered: list[ManifestItem] = []
 
     def add_blob(item: BlobItem) -> None:
@@ -421,14 +446,147 @@ def _parse_oci_layout(archive_dir: Path, source_ref: str | None) -> UploadPlan:
         algo, hex_val = parse_digest(digest)
         return _safe_rel_path(archive_dir, f"blobs/{algo}/{hex_val}")
 
-    def visit_manifest(desc: dict[str, Any], is_root: bool) -> tuple[str, str]:
+    def process_manifest_doc(
+        orig_digest: str,
+        raw_bytes: bytes,
+        doc: dict[str, Any],
+        media_type: str,
+        is_root: bool,
+    ) -> tuple[str, str, int]:
+        digest = orig_digest
+        if media_type in INDEX_MANIFEST_TYPES:
+            children = doc.get("manifests")
+            if not isinstance(children, list):
+                raise OciPushError(f"index manifest {orig_digest} missing manifests array")
+
+            present_children: list[dict[str, Any]] = []
+            missing_paths: list[Path] = []
+            present_target_digests: set[str] = set()
+            for child in children:
+                if not isinstance(child, dict):
+                    raise OciPushError(f"invalid child manifest entry in {orig_digest}")
+                c_digest = child.get("digest")
+                if not isinstance(c_digest, str):
+                    raise OciPushError(f"child manifest descriptor missing digest in {orig_digest}")
+                c_path = blob_path_for(c_digest)
+                if c_path.is_file():
+                    present_children.append(child)
+                    anns = child.get("annotations")
+                    if not (isinstance(anns, dict) and anns.get("vnd.docker.reference.type") == "attestation-manifest"):
+                        present_target_digests.add(c_digest)
+                else:
+                    missing_paths.append(c_path)
+
+            if missing_paths:
+                kept_children: list[dict[str, Any]] = []
+                for child in present_children:
+                    anns = child.get("annotations")
+                    if (
+                        isinstance(anns, dict)
+                        and anns.get("vnd.docker.reference.type") == "attestation-manifest"
+                        and isinstance(anns.get("vnd.docker.reference.digest"), str)
+                        and anns["vnd.docker.reference.digest"] not in present_target_digests
+                    ):
+                        continue
+                    kept_children.append(child)
+                if not kept_children or not present_target_digests:
+                    raise OciPushError(f"referenced manifest blob not found in archive: {missing_paths[0]}")
+            else:
+                kept_children = present_children
+
+            updated_children: list[dict[str, Any]] = []
+            rewritten = bool(missing_paths)
+            for child in kept_children:
+                c_digest_orig = str(child["digest"])
+                c_digest, _, c_size = visit_manifest(child, is_root=False)
+                if c_digest != c_digest_orig or child.get("size") != c_size:
+                    rewritten = True
+                    child_copy = dict(child)
+                    child_copy["digest"] = c_digest
+                    child_copy["size"] = c_size
+                    updated_children.append(child_copy)
+                else:
+                    updated_children.append(child)
+
+            if rewritten:
+                doc_copy = dict(doc)
+                doc_copy["manifests"] = updated_children
+                raw_bytes = json.dumps(doc_copy, separators=(",", ":")).encode("utf-8")
+                digest = sha256_bytes(raw_bytes)
+        elif media_type in IMAGE_MANIFEST_TYPES:
+            cfg = doc.get("config")
+            if not isinstance(cfg, dict) or not isinstance(cfg.get("digest"), str):
+                raise OciPushError(f"image manifest {orig_digest} missing config descriptor")
+            cfg_digest = cfg["digest"]
+            cfg_mt = str(cfg.get("mediaType") or "")
+            cfg_path = blob_path_for(cfg_digest)
+            if cfg_path.is_file():
+                add_blob(
+                    BlobItem(
+                        digest=cfg_digest,
+                        size=cfg_path.stat().st_size,
+                        path=cfg_path,
+                        inline_bytes=None,
+                        media_type=cfg_mt,
+                    )
+                )
+            elif cfg_mt == EMPTY_JSON_MEDIA_TYPE and cfg_digest == EMPTY_JSON_DIGEST:
+                add_blob(
+                    BlobItem(
+                        digest=cfg_digest,
+                        size=2,
+                        path=None,
+                        inline_bytes=b"{}",
+                        media_type=cfg_mt,
+                    )
+                )
+            else:
+                raise OciPushError(f"config blob {cfg_digest} missing from archive: {cfg_path}")
+
+            layers = doc.get("layers")
+            if not isinstance(layers, list):
+                raise OciPushError(f"image manifest {orig_digest} missing layers array")
+            for layer in layers:
+                if not isinstance(layer, dict) or not isinstance(layer.get("digest"), str):
+                    raise OciPushError(f"invalid layer descriptor in manifest {orig_digest}")
+                layer_digest = layer["digest"]
+                layer_mt = str(layer.get("mediaType") or "")
+                layer_path = blob_path_for(layer_digest)
+                if not layer_path.is_file():
+                    if _is_foreign_layer(layer):
+                        continue
+                    raise OciPushError(f"layer blob {layer_digest} missing from archive: {layer_path}")
+                add_blob(
+                    BlobItem(
+                        digest=layer_digest,
+                        size=layer_path.stat().st_size,
+                        path=layer_path,
+                        inline_bytes=None,
+                        media_type=layer_mt,
+                    )
+                )
+        else:
+            raise OciPushError(f"unsupported manifest mediaType {media_type!r} in {orig_digest}")
+
+        manifests_seen[orig_digest] = (digest, media_type, len(raw_bytes))
+        manifests_seen[digest] = (digest, media_type, len(raw_bytes))
+        manifests_ordered.append(
+            ManifestItem(
+                digest=digest,
+                media_type=media_type,
+                raw_bytes=raw_bytes,
+                is_root=is_root,
+            )
+        )
+        return digest, media_type, len(raw_bytes)
+
+    def visit_manifest(desc: dict[str, Any], is_root: bool) -> tuple[str, str, int]:
         digest = desc.get("digest")
         if not isinstance(digest, str):
             raise OciPushError("manifest descriptor missing digest")
         parse_digest(digest)
         if digest in manifests_seen:
-            mt = str(desc.get("mediaType") or OCI_IMAGE_MANIFEST_MEDIA_TYPE)
-            return digest, mt
+            return manifests_seen[digest]
 
         m_path = blob_path_for(digest)
         if not m_path.is_file():
@@ -458,81 +616,24 @@ def _parse_oci_layout(archive_dir: Path, source_ref: str | None) -> UploadPlan:
         else:
             media_type = OCI_IMAGE_MANIFEST_MEDIA_TYPE
 
-        if media_type in INDEX_MANIFEST_TYPES:
-            children = doc.get("manifests")
-            if not isinstance(children, list):
-                raise OciPushError(f"index manifest {digest} missing manifests array")
-            for child in children:
-                if not isinstance(child, dict):
-                    raise OciPushError(f"invalid child manifest entry in {digest}")
-                visit_manifest(child, is_root=False)
-        elif media_type in IMAGE_MANIFEST_TYPES:
-            cfg = doc.get("config")
-            if not isinstance(cfg, dict) or not isinstance(cfg.get("digest"), str):
-                raise OciPushError(f"image manifest {digest} missing config descriptor")
-            cfg_digest = cfg["digest"]
-            cfg_mt = str(cfg.get("mediaType") or "")
-            cfg_path = blob_path_for(cfg_digest)
-            if cfg_path.is_file():
-                add_blob(
-                    BlobItem(
-                        digest=cfg_digest,
-                        size=cfg_path.stat().st_size,
-                        path=cfg_path,
-                        inline_bytes=None,
-                        media_type=cfg_mt,
-                    )
-                )
-            elif cfg_mt == EMPTY_JSON_MEDIA_TYPE and cfg_digest == EMPTY_JSON_DIGEST:
-                add_blob(
-                    BlobItem(
-                        digest=cfg_digest,
-                        size=2,
-                        path=None,
-                        inline_bytes=b"{}",
-                        media_type=cfg_mt,
-                    )
-                )
-            else:
-                raise OciPushError(f"config blob {cfg_digest} missing from archive: {cfg_path}")
+        return process_manifest_doc(digest, raw_bytes, doc, media_type, is_root)
 
-            layers = doc.get("layers")
-            if not isinstance(layers, list):
-                raise OciPushError(f"image manifest {digest} missing layers array")
-            for layer in layers:
-                if not isinstance(layer, dict) or not isinstance(layer.get("digest"), str):
-                    raise OciPushError(f"invalid layer descriptor in manifest {digest}")
-                layer_digest = layer["digest"]
-                layer_mt = str(layer.get("mediaType") or "")
-                layer_path = blob_path_for(layer_digest)
-                if not layer_path.is_file():
-                    if _is_foreign_layer(layer):
-                        continue
-                    raise OciPushError(f"layer blob {layer_digest} missing from archive: {layer_path}")
-                add_blob(
-                    BlobItem(
-                        digest=layer_digest,
-                        size=layer_path.stat().st_size,
-                        path=layer_path,
-                        inline_bytes=None,
-                        media_type=layer_mt,
-                    )
-                )
-        else:
-            raise OciPushError(f"unsupported manifest mediaType {media_type!r} in {digest}")
-
-        manifests_seen.add(digest)
-        manifests_ordered.append(
-            ManifestItem(
-                digest=digest,
-                media_type=media_type,
-                raw_bytes=raw_bytes,
-                is_root=is_root,
-            )
+    if root_desc is not None:
+        root_digest, root_media_type, _ = visit_manifest(root_desc, is_root=True)
+    else:
+        index_mt = str(index_doc.get("mediaType") or OCI_IMAGE_INDEX_MEDIA_TYPE).split(";", 1)[0].strip()
+        if index_mt not in INDEX_MANIFEST_TYPES:
+            index_mt = OCI_IMAGE_INDEX_MEDIA_TYPE
+        if index_doc.get("schemaVersion") != 2 or not index_doc.get("mediaType"):
+            normalized_index = dict(index_doc)
+            normalized_index["schemaVersion"] = 2
+            normalized_index["mediaType"] = index_mt
+            index_raw_bytes = json.dumps(normalized_index, separators=(",", ":")).encode("utf-8")
+            index_doc = normalized_index
+        root_digest, root_media_type, _ = process_manifest_doc(
+            sha256_bytes(index_raw_bytes), index_raw_bytes, index_doc, index_mt, is_root=True
         )
-        return digest, media_type
 
-    root_digest, root_media_type = visit_manifest(root_desc, is_root=True)
     return UploadPlan(
         format_name="oci-layout",
         blobs=blobs_ordered,
@@ -866,6 +967,25 @@ class RegistryClient:
 
         raise OciPushError(f"{method} {url} failed: {last_err}")
 
+    def _resolve_upload_url(self, context_url: str, location: str) -> str:
+        resolved = urllib.parse.urljoin(context_url, location)
+        base_parts = urllib.parse.urlsplit(self.base_url)
+        target_parts = urllib.parse.urlsplit(resolved)
+        if target_parts.scheme != base_parts.scheme or target_parts.netloc != base_parts.netloc:
+            raise OciPushError(
+                f"refusing cross-origin or scheme-downgraded upload Location: {resolved!r}"
+            )
+        return resolved
+
+    def _scope_has_pull_push(self, scope: str) -> bool:
+        expected_prefix = f"repository:{self.repo}:"
+        for token in scope.split():
+            if token.startswith(expected_prefix):
+                actions = set(token[len(expected_prefix) :].split(","))
+                if "pull" in actions and "push" in actions:
+                    return True
+        return False
+
     def _exchange_auth(self, www_authenticate: str | None) -> None:
         if not www_authenticate:
             self._auth_header = self._basic_auth_header()
@@ -874,10 +994,15 @@ class RegistryClient:
         scheme, params = parse_www_authenticate(www_authenticate)
         if scheme == "bearer" and "realm" in params:
             token_url = params["realm"]
+            realm_scheme = urllib.parse.urlsplit(token_url).scheme.lower()
+            if self.base_url.startswith("https://") and realm_scheme != "https":
+                raise OciPushError(
+                    f"refusing non-HTTPS auth realm {params['realm']!r} for HTTPS registry"
+                )
             if "service" in params and params["service"]:
                 token_url = _append_query_param(token_url, "service", params["service"])
             scope = params.get("scope") or ""
-            if f"repository:{self.repo}:" not in scope or "push" not in scope:
+            if not self._scope_has_pull_push(scope):
                 scope = f"repository:{self.repo}:pull,push"
             token_url = _append_query_param(token_url, "scope", scope)
 
@@ -999,7 +1124,7 @@ class RegistryClient:
             location = _header_ci(start_headers, "Location")
             if not location:
                 raise OciPushError(f"POST {start_url} returned 202 without Location header")
-            upload_url = urllib.parse.urljoin(start_url, location)
+            upload_url = self._resolve_upload_url(start_url, location)
 
             offset = 0
             chunk_count = max(1, (blob.size + self.chunk_size - 1) // self.chunk_size) if blob.size > 0 else 0
@@ -1020,7 +1145,8 @@ class RegistryClient:
 
                 chunk_done = False
                 chunk_auth_retried = False
-                for attempt in range(self.retries + 1):
+                attempt = 0
+                while attempt <= self.retries:
                     try:
                         status, patch_resp_headers, body = self._raw_http(
                             "PATCH", upload_url, headers=patch_headers, data=chunk
@@ -1028,6 +1154,7 @@ class RegistryClient:
                     except (urllib.error.URLError, TimeoutError, http.client.HTTPException, OSError) as exc:
                         if attempt < self.retries:
                             time.sleep(self.retry_delay * (2**attempt))
+                            attempt += 1
                             probed_end = self._probe_upload_offset(upload_url)
                             if probed_end is not None and probed_end == end and end > 0:
                                 offset = end + 1
@@ -1056,7 +1183,7 @@ class RegistryClient:
                     if status in (202, 204):
                         next_loc = _header_ci(patch_resp_headers, "Location")
                         if next_loc:
-                            upload_url = urllib.parse.urljoin(upload_url, next_loc)
+                            upload_url = self._resolve_upload_url(upload_url, next_loc)
                         self._log(
                             f"  chunk {chunk_idx}/{chunk_count}: {offset}-{end} ({format_bytes(len(chunk))})"
                         )
@@ -1075,6 +1202,7 @@ class RegistryClient:
 
                     if status in RETRYABLE_HTTP_CODES and attempt < self.retries:
                         time.sleep(self.retry_delay * (2**attempt))
+                        attempt += 1
                         probed_end = self._probe_upload_offset(upload_url)
                         if probed_end is not None and probed_end == end and end > 0:
                             offset = end + 1
@@ -1108,13 +1236,20 @@ class RegistryClient:
                 raise OciPushError(f"chunked upload of {blob.digest} failed after {session_attempts} sessions")
 
             final_url = _append_query_param(upload_url, "digest", blob.digest)
-            self._request(
-                "PUT",
-                final_url,
-                data=b"",
-                headers={"Content-Length": "0"},
-                expected=(201, 202, 204),
-            )
+            try:
+                self._request(
+                    "PUT",
+                    final_url,
+                    data=b"",
+                    headers={"Content-Length": "0"},
+                    expected=(201, 202, 204),
+                )
+            except OciPushError:
+                # If a prior PUT finalized and deleted the upload session before a dropped response,
+                # a retry gets 404 BLOB_UPLOAD_UNKNOWN even though the blob is already committed.
+                if self.blob_exists(blob.digest):
+                    return
+                raise
             self._checked_blobs.add(blob.digest)
             return
 
@@ -1146,7 +1281,7 @@ class RegistryClient:
                 loc = _header_ci(resp_headers, "Location")
                 if not loc:
                     raise OciPushError("monolithic upload fallback returned 202 without Location")
-                upload_url = urllib.parse.urljoin(mono_url, loc)
+                upload_url = self._resolve_upload_url(mono_url, loc)
                 final_url = _append_query_param(upload_url, "digest", blob.digest)
                 self._request(
                     "PUT",

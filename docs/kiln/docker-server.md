@@ -2,7 +2,7 @@
 
 Run a Kiln-modded Enshrouded dedicated server in Docker with coordinated SteamCMD/Kiln updates, safe mod/config syncing, atomic backups, and opt-in Kilnwarden.
 
-- Image: `registry.frostdev.io/kiln/server:latest` (mirror: `ghcr.io/frostdev-ops/kiln-server:latest`)
+- Image: `registry.frostdev.io/kiln/server:latest`
 - Tags: `latest`, `dev`, `beta`, and pinned release tags such as `0.2.0-dev.32.33`
 - Base stack: Ubuntu 24.04, SteamCMD, pinned `GE-Proton11-11` Wine (`Graphics=null`), [`kilnctl`](kilnctl.md), and the Kiln server runtime
 
@@ -181,12 +181,12 @@ Run multiple independent modded servers on the same host by copying the Compose 
 ./docker/server/build.sh --channel dev
 
 # Build directly from a staged release directory or Cargo workspace build
-./docker/server/build.sh --release-dir /path/to/release --ghcr
+./docker/server/build.sh --release-dir /path/to/release
 ./docker/server/build.sh --from-source --bundle /path/to/kiln-runtime-*.zip
 
 # Push to registry.frostdev.io (16 MiB chunked uploads via scripts/oci_push.py;
 # auto-loads ~/.config/kiln-release/registry.env when env vars are unset)
-./docker/server/push.sh --release-dir /path/to/release --channel dev --ghcr
+./docker/server/push.sh --release-dir /path/to/release --channel dev
 ```
 
 ## See also

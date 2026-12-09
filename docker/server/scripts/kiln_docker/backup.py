@@ -258,7 +258,7 @@ def restore_backup(
                 raise RuntimeError(f"failed to extract backup archive: {res.stderr.strip()}")
             extracted_save = Path(td) / save_dir.name
             if extracted_save.is_dir():
-                save_dir.parent.mkdir(parents=True, exist_ok=True)
+                save_dir.mkdir(parents=True, exist_ok=True)
                 subprocess.run(["cp", "-a", str(extracted_save) + "/.", str(save_dir)], check=True)
             extracted_kiln_data = Path(td) / "kiln" / "data"
             if extracted_kiln_data.is_dir():

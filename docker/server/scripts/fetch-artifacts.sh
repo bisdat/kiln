@@ -21,7 +21,14 @@ verify_local_sha() {
     return 0
   fi
   local expected
-  expected=$(awk -v f="$rel_name" '$2 == f || $2 == ("*" f) || $2 ~ ("/" f "$") {print $1; exit}' "$sums_file")
+  expected=$(awk -v f="$rel_name" '{
+    p = $2
+    sub(/^\*/, "", p)
+    if (p == f || (length(p) > length(f) && substr(p, length(p) - length(f)) == "/" f)) {
+      print $1
+      exit
+    }
+  }' "$sums_file")
   if [[ -n $expected ]]; then
     local actual
     actual=$(sha256sum "$target_file" | awk '{print $1}')
@@ -62,6 +69,14 @@ if [[ -n $local_kilnctl && -n $local_bundle ]]; then
   detected_ver=$(basename "$local_bundle" .zip)
   detected_ver=${detected_ver#kiln-runtime-}
   detected_ver=${detected_ver#kiln-server-}
+  req_ver="${KILN_VERSION#v}"
+  if [[ -n $req_ver && $req_ver != "latest" ]]; then
+    if [[ $req_ver =~ ^(.+)-beta\.([0-9]+)$ ]]; then
+      detected_ver="${BASH_REMATCH[1]}+beta.${BASH_REMATCH[2]}"
+    else
+      detected_ver="$req_ver"
+    fi
+  fi
   printf '%s\n' "$detected_ver" > "$KILN_ROOT/version"
   printf '%s\n' "$KILN_CHANNEL" > "$KILN_ROOT/channel"
   exit 0

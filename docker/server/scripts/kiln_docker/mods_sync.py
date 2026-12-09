@@ -663,21 +663,25 @@ def fetch_crucible_pack_to_file(
         override_blobs.append((ov_rel, blob_path.read_bytes()))
 
     index_bytes = (json.dumps(index, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-    with zipfile.ZipFile(tmp_pack, "w", compression=zipfile.ZIP_STORED) as out_zf:
-        out_zf.writestr("kiln-modpack.json", index_bytes)
-        for mod_kind, zip_prefix, arc_path in parts_to_pack:
-            arc_entries = inspect_zip_entries(arc_path)
-            if mod_kind == "plugin" and len(arc_entries) != 1:
-                raise ValueError(f"plugin archive {arc_path.name} must hold exactly one file")
-            with zipfile.ZipFile(arc_path, "r") as in_zf:
-                for info, rel in arc_entries:
-                    dst_name = zip_prefix if mod_kind == "plugin" else f"{zip_prefix}/{rel}"
-                    dst_name = safe_rel_path(dst_name)
-                    out_zf.writestr(dst_name, in_zf.read(info))
-        for ov_rel, blob in override_blobs:
-            out_zf.writestr(ov_rel, blob)
-
-    os.replace(tmp_pack, out_pack)
+    try:
+        with zipfile.ZipFile(tmp_pack, "w", compression=zipfile.ZIP_STORED) as out_zf:
+            out_zf.writestr("kiln-modpack.json", index_bytes)
+            for mod_kind, zip_prefix, arc_path in parts_to_pack:
+                arc_entries = inspect_zip_entries(arc_path)
+                if mod_kind == "plugin" and len(arc_entries) != 1:
+                    raise ValueError(f"plugin archive {arc_path.name} must hold exactly one file")
+                with zipfile.ZipFile(arc_path, "r") as in_zf:
+                    for info, rel in arc_entries:
+                        dst_name = zip_prefix if mod_kind == "plugin" else f"{zip_prefix}/{rel}"
+                        dst_name = safe_rel_path(dst_name)
+                        with in_zf.open(info, "r") as src_entry, out_zf.open(dst_name, "w") as dst_entry:
+                            shutil.copyfileobj(src_entry, dst_entry, length=256 * 1024)
+            for ov_rel, blob in override_blobs:
+                out_zf.writestr(ov_rel, blob)
+        os.replace(tmp_pack, out_pack)
+    except Exception:
+        tmp_pack.unlink(missing_ok=True)
+        raise
     return str(version_id), out_pack
 
 

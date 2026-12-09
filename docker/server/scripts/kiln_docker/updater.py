@@ -237,13 +237,13 @@ def resolve_target_kiln_release(
         log_warn(f"Could not fetch Kiln channel manifest ({channel}): {exc}")
 
     if isinstance(manifest, dict) and isinstance(manifest.get("version"), str) and manifest["version"].strip():
-        ver = manifest["version"].strip()
+        ver = _normalize_release_version(manifest["version"].strip())
         return ver, _download_folder_for_version(ver, manifest)
 
     if isinstance(feed, dict) and isinstance(feed.get("latest"), dict):
         entry = feed["latest"].get(channel)
         if isinstance(entry, dict) and isinstance(entry.get("version"), str) and entry["version"].strip():
-            ver = entry["version"].strip()
+            ver = _normalize_release_version(entry["version"].strip())
             return ver, _download_folder_for_version(ver)
 
     return None, None
@@ -344,6 +344,7 @@ def find_local_bundle(
     target_version: str | None,
     state_dir: Path,
     baked_dir: Path = BAKED_BUNDLE_DIR,
+    allow_fallback: bool = True,
 ) -> Path | None:
     """Locate an already cached or baked runtime bundle matching target_version (or newest available)."""
     candidates: list[Path] = []
@@ -375,6 +376,8 @@ def find_local_bundle(
                             return c
                 except Exception:
                     pass
+        if not allow_fallback:
+            return None
     return candidates[0]
 
 
@@ -440,7 +443,7 @@ def supported_builds_from_packs_index(packs_index: dict[str, Any] | None, kiln_v
         if not version_in_range(norm_kiln, kmin, kmax):
             continue
         for b in entry.get("builds") or []:
-            if isinstance(b, dict) and b.get("side") == "server":
+            if isinstance(b, dict) and b.get("side") == "server" and b.get("verified", True) is True:
                 sb = b.get("steam_build") if b.get("steam_build") is not None else b.get("steamBuild")
                 if sb is not None:
                     builds.add(str(sb))
@@ -496,7 +499,7 @@ def evaluate_update_plan(
     has_game = (server_dir / "enshrouded_server.exe").is_file()
     local_build = read_steam_build_id(server_dir) if has_game else None
     installed_kiln = read_installed_kiln_version(server_dir)
-    installed_core = installed_kiln.split("+", 1)[0] if installed_kiln else None
+    installed_core = re.sub(r"-beta\.\d+$", "", installed_kiln.split("+", 1)[0]) if installed_kiln else None
 
     receipt = read_json_optional(server_dir / "kiln" / ".install.json")
     receipt_sha = None
@@ -508,7 +511,7 @@ def evaluate_update_plan(
     effective_kiln = target_kiln_version or installed_core
     kiln_needs_update = False
     if target_kiln_version:
-        target_core = target_kiln_version.split("+", 1)[0]
+        target_core = re.sub(r"-beta\.\d+$", "", target_kiln_version.split("+", 1)[0])
         if installed_core is None:
             kiln_needs_update = True
         elif pinned_ver.lower() != "latest":
@@ -760,9 +763,9 @@ def apply_coordinated_update(
     staged_bundle: Path | None = None
     if target_folder:
         installed_kiln = read_installed_kiln_version(server_dir)
-        installed_core = installed_kiln.split("+", 1)[0] if installed_kiln else None
+        installed_core = re.sub(r"-beta\.\d+$", "", installed_kiln.split("+", 1)[0]) if installed_kiln else None
         target_core = re.sub(r"-beta\.\d+$", "", target_ver.split("+", 1)[0]) if target_ver else None
-        existing_staged = find_local_bundle(target_ver, state_dir)
+        existing_staged = find_local_bundle(target_ver, state_dir, allow_fallback=False)
         staged_meta = read_json_optional(state_dir / "kiln" / "staged-release.json")
         baked_matches = (
             BAKED_VERSION_FILE.is_file()
@@ -851,6 +854,9 @@ def apply_coordinated_update(
 
     if do_game_update:
         run_steamcmd_app_update(server_dir, steamcmd_bin)
+
+    if staged_bundle is None and do_game_update and not (server_dir / "dinput8.dll").is_file():
+        staged_bundle = find_local_bundle(None, state_dir)
 
     if staged_bundle is not None and (do_kiln_deploy or do_game_update or not (server_dir / "dinput8.dll").is_file()):
         raw_policy = env_str("KILN_POLICY", "", env).strip().lower()
