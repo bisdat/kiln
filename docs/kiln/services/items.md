@@ -815,10 +815,10 @@ once: `ClientMoveResult` (`Ok` = queued, never "moved"; otherwise `Reason` and `
   DESTROY), `source_slot`/`target_slot` (KilnSlotId), `source`/`target` (entities), `count` (with AMOUNT_COUNT only),
   `flag` (`KILN_ITEMS_CLIENT_FLAG_*`: NONE, REFILL_STACKS, MOVE_ALL_STACKS, TO_ACTIONBAR, TO_BACKPACK, GIFTING). The C
   flags ToActionbar and ToBackpack have no C# shape (`ClientTransfer` has no field for them).
-- **Equips** (any thread, capability `items.client_equip`, since 0.2.0-dev.32.31). `ClientItems.Equip(from, slot)` queues one
+- **Equips** (any thread, capability `items.client_equip`, since 0.2.0-dev.32.33). `ClientItems.Equip(from, slot)` queues one
   equipment change of the local player (`SlotId` to `EquipmentSlot`, returning `ClientEquipResult` with `ClientEquip`) and
   hands it through the same paced UI command loop to `UiDispatch`'s unified equip case (`clientitems/UiEquipCase`,
-  `0x2f` on 26430625 and `0x33` on 27054636 through 27234833), which posts `keen::ecs::ChangeEquipmentEvent` into
+  `0x2f` on 26404966 and `0x33` on 27234833), which posts `keen::ecs::ChangeEquipmentEvent` into
   `ClientPlayerInput.changeEquipmentAction`. The server checks and performs it on any server (with or without Kiln):
   selecting spells, arrows, ranged weapons and fishing bait in place from the backpack/action bar when
   `EquipLocationKind == 4`, or equipping and swapping armour, rings, shields, hookshots, gliders and backpacks. Degrades
@@ -829,12 +829,13 @@ once: `ClientMoveResult` (`Ok` = queued, never "moved"; otherwise `Reason` and `
 - Tests: `native/services/items/tests/client_items_test.cpp` (command layout checks, command ids from the jump tables,
   move and equip rules, encoded command bytes, mixed FIFO queue, pacing, cancel, expiry, owners),
   `Kiln.Items.Tests/ClientItemsTests.cs` (the v1 and v2 mirrors, what each shape sends, refusals, independent degradation),
-  `tools/sigport/tests/test_client_item_moves.py` and `tools/sigport/tests/test_client_item_equip.py` (sigdb against client
-  builds 26430625, 27054636, 27063612, 27093864 and 27234833 and their reflection).
-- **Not seen in a game yet.** Everything above is checked statically (sigdb resolves across builds 26430625 through
-  27234833; the captured event offsets and hashes equal each build's reflection; the command ids come from the jump tables)
-  and offline. No move or equip has been sent from a real client, and no client-world read, name or position has been seen
-  in a game.
+  `tools/sigport/tests/test_client_item_moves.py` (sigdb against client EXEs 26430625, 27054636, 27063612, 27093864 and
+  27234833) and `tools/sigport/tests/test_client_item_equip.py` (sigdb/types reflection across 26430625 through 27234833
+  and EXE checks on 26404966 and 27234833).
+- **Not seen in a game yet.** Everything above is checked statically (sigdb resolves for moves across 26430625 through
+  27234833 and for equips on EXEs 26404966 and 27234833; the captured event offsets and hashes equal each build's
+  reflection across all five client builds; the command ids come from the jump tables) and offline. No move or equip has
+  been sent from a real client, and no client-world read, name or position has been seen in a game.
 
 ## Renaming a container (v9, since 0.2.0-dev.30.3)
 `Items.SetContainerName(entity, name)` renames a chest or other container the way a player's Rename button does: on the
