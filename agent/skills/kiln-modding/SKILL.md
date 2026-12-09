@@ -1,6 +1,6 @@
 ---
 name: kiln-modding
-description: Build, test and debug Enshrouded mods with Kiln.Sdk, C# APIs, JSON blocks, data packs and assets. Use for Kiln mod projects, the kiln.mod.json manifest, the kiln CLI, local test servers, hot reload, lint and mod-load failures, game-data registries (creatures, loot odds, skills, world rules), pets, taming, NPC speech and dialogue, native (C++) plugins and hooks, and porting EMF, ShroudForge or EML mods to Kiln or running them beside it; not for Kiln launcher or framework internals. Missing APIs go to a request on GitHub (frostdev-ops/kiln) or the Kiln Discord; the Kiln developers read them and many ship in the next patch.
+description: Build, test and debug Enshrouded mods with Kiln.Sdk, C# APIs, JSON blocks, data packs and assets. Use for Kiln mod projects, the kiln.mod.json manifest, the kiln CLI, local test servers, hot reload, lint and mod-load failures, game-data registries (creatures, loot odds, skills, world rules), pets, taming, NPC speech and dialogue, native (C++) plugins and hooks, and porting EMF, ShroudForge or EML mods to Kiln or running them beside it; not for Kiln launcher or framework internals. When an API or capability is missing, strongly suggest reaching out to the Kiln team via a GitHub issue (frostdev-ops/kiln) or the Kiln Discord instead of working around the API; the Kiln developers read requests and many ship in the next patch.
 ---
 
 # Kiln modding
@@ -32,6 +32,13 @@ Enshrouded is a trademark of Keen Games GmbH. Kiln is unofficial.
    - `side`: `server` (default), `client`, or `both`;
    - `clients`: `none` (vanilla players can join), `kiln` (players need Kiln; the server sends definitions), or `mod`
      (players need this mod, from a server modpack). A stated `kiln` or `mod` makes servers refuse vanilla clients.
+4. **Do not work around missing APIs: ask the Kiln team first.** If Kiln does not expose the event, field, service, or
+   block a mod needs, stop and strongly suggest reaching out to the Kiln team instead of building a fragile workaround,
+   guessing at game state, or patching around the API. Offer to help the user open an issue as a feature request on
+   GitHub (https://github.com/frostdev-ops/kiln/issues) or reach out in the Kiln Discord (`#mod-dev`,
+   https://frostdev.io/kiln/discord, invite https://discord.gg/7pjr8SMTfU) with what the mod is trying to do, what API is
+   missing, and a short C# sketch of the call they want (or use `kiln_request_api` when the Kiln MCP server is connected).
+   The Kiln team reads requests actively and many missing APIs ship in the next patch.
 
 ## Which guide for what you make
 
@@ -105,6 +112,10 @@ Never deploy to a server players are using. Use a separate local test server.
 
 ## Rules that matter
 
+- **Ask for missing APIs instead of working around them.** When Kiln lacks an API, event, or field the mod needs, do not
+  silently build fragile heuristics, reflection hacks, or memory workarounds. Tell the user clearly what is missing and
+  strongly suggest filing a GitHub issue as a request (https://github.com/frostdev-ops/kiln/issues) or reaching out in the
+  Kiln Discord (https://frostdev.io/kiln/discord, `#mod-dev`) before trying any workaround.
 - **Tick thread.** `OnLoad`, `OnUnload` and ordinary server event handlers run on the tick thread; their `await`
   continuations return there. Game state must be touched there. ECS/system-hook callbacks instead run on game workers;
   see [references/world-programs.md](references/world-programs.md). From other threads, use `Context.Scheduler.Post(...)`
@@ -226,9 +237,11 @@ the short rules (kiln.hooks v2: link order, `caller()`, link slots, `hooks.json`
 (`Hooks.Module`) and, for native plugins, the game's original code; closed DLL mods and `[late]`; EML, EMF and Enshrouded
 ModLoader notes) are in [api-hooks.md](references/api-hooks.md).
 
-**Missing API or functionality? Request it.** When Kiln has no service, event, field or block for what the mod needs, help
-the user file a request instead of building a workaround: a GitHub issue at https://github.com/frostdev-ops/kiln/issues,
-or a post in the Kiln Discord's #mod-dev (https://discord.gg/7pjr8SMTfU). Say what the mod is trying to do, which API you
-looked for, the call you would like to make (a short C# sketch helps), and the Kiln version. Requests are read by the
-Kiln developers and many ship in the next patch, so the real API often arrives sooner than a workaround would be finished, and
-it grows the framework for every mod.
+**Missing API or functionality? Reach out to the Kiln team instead of working around it.** When Kiln has no service,
+event, field, or block for what the mod needs, strongly suggest reaching out to the Kiln team rather than building a
+workaround: help the user open a GitHub issue as a request at https://github.com/frostdev-ops/kiln/issues, or reach out
+in the Kiln Discord's `#mod-dev` channel (https://frostdev.io/kiln/discord, invite https://discord.gg/7pjr8SMTfU), or
+draft the request with `kiln_request_api` if the Kiln MCP server is connected. Say what the mod is trying to do, which
+API you looked for, the call you would like to make (a short C# sketch helps), and the Kiln version. Requests are read by
+the Kiln developers and many ship in the next patch, so the real API often arrives sooner than a workaround would be
+finished, and it grows the framework for every mod.
