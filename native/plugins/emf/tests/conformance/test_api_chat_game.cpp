@@ -7,7 +7,7 @@
 // function pointer; here the name comes from kiln.chat (then kiln.players) and the save is a request to kiln.saves,
 // which owns the game's function, its instance and the session check. Those are the Kiln facts that stand for EMF's.
 //
-// Holds: player_name (2 cases, and one extra [differs?] case for the kiln.players fallback), request_save (2 cases).
+// Holds: player_name (2 cases, and one extra [differs] case for the kiln.players fallback), request_save (2 cases).
 // Left to other files: chat_tell / chat_broadcast (test_api_chat.cpp), on_chat (test_api_chat_on_chat.cpp),
 // player_character_name and player_permissions (test_api_chat_v40.cpp), the emf.hpp helpers
 // (test_api_chat_helpers.cpp).
@@ -158,9 +158,9 @@ TEST_CASE("player_name: a short buffer is cut between characters, never inside o
 }
 
 // EMF reads the name only from its connection records, which exist only while players' chat is on: without them it
-// answers false. kiln-emf asks kiln.players next when kiln.chat has no name for the player (api_game.cpp); the parity
-// table (docs/kiln/emf-parity.md) does not say that this is meant, so it is asserted as it is, not as a decision.
-TEST_CASE("player_name: with players' chat off the name still comes from kiln.players [differs?] (player_name: kiln.players fallback not in the parity row)") {
+// answers false. kiln-emf asks kiln.players next when kiln.chat has no name for the player (api_game.cpp); that is by
+// design (on_player names players the same way even when kiln.chat is off) and the parity table says so.
+TEST_CASE("player_name: with players' chat off the name still comes from kiln.players [differs] (player_name: by design)") {
     Fixture f;
     KilnPlayer p{};
     p.size = sizeof p, p.entity = 2, p.name_len = 5;

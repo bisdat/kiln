@@ -21,7 +21,9 @@
 #include <cstring>
 #include <map>
 
+#if defined(__SANITIZE_ADDRESS__)
 #include <sanitizer/lsan_interface.h>
+#endif
 
 #include "character_name.h"
 #include "emf/emf.hpp"
@@ -92,7 +94,10 @@ std::vector<std::function<void()>> g_posted;
 std::map<uint32_t, std::string> g_names;  // the game's custom strings: entity -> character name
 std::vector<uint32_t> g_requests;
 KilnChatReceiveFn g_receive = nullptr;
-std::vector<std::string> g_logged;
+// on_chat's registrations live in commands.cpp's statics for the rest of the run: what they hear goes to statics, and a
+// registration of an earlier case (another generation) ignores calls
+std::vector<std::string> g_said;
+int g_said_gen = 0;
 
 KilnResult KILN_CALL find_player(KilnEntity entity, KilnChatPlayer* out) {
     for (const auto& p : g_roster)
@@ -147,6 +152,7 @@ struct Fixture {
     Fixture() {
         g_sent.clear(), g_roster.clear(), g_posted.clear(), g_names.clear(), g_requests.clear(), g_lines.clear();
         g_receive = nullptr;
+        P.config = P.emf = std::filesystem::temp_directory_path() / "kiln-emf-conformance-chat-helpers";  // not the CWD
         g_on_tick = true;
         g_side = KILN_SIDE_SERVER;
         api.world = [](uint32_t kind) { return kind == KILN_WORLD_SERVER ? uintptr_t{0x1000} : uintptr_t{0}; };
@@ -224,12 +230,18 @@ TEST_CASE("emf.hpp v19 helpers: tell, broadcast, player_name, on_chat, request_s
     CHECK(texts_to(1) == std::vector<std::string>{"100% sure", "all"});
     CHECK_FALSE(emf::player_name(emf::World(f.w()), 2).has_value());  // no player here to name (EMF: no connection records)
     CHECK(emf::player_name(emf::World(f.w()), 1) == std::optional<std::string>("Ember"));
-    std::vector<std::string> said;
+    g_said.clear();
+    const int gen = ++g_said_gen;
     // emf.hpp keeps the callback's holder for as long as the mod lives (it has no way to take it back): not a leak here
+#if defined(__SANITIZE_ADDRESS__)
     __lsan_disable();
-    const bool registered =
-        emf::on_chat("test", [&said](emf::World, uint64_t, uint32_t, const std::string& t) { said.push_back(t); });
+#endif
+    const bool registered = emf::on_chat("test", [gen](emf::World, uint64_t, uint32_t, const std::string& t) {
+        if (gen == g_said_gen) g_said.push_back(t);  // a registration of an earlier case hears nothing
+    });
+#if defined(__SANITIZE_ADDRESS__)
     __lsan_enable();
+#endif
     CHECK(registered);
     REQUIRE(g_receive);
     KilnChatMessage m{};
@@ -240,7 +252,7 @@ TEST_CASE("emf.hpp v19 helpers: tell, broadcast, player_name, on_chat, request_s
     m.text = kstr("hi");
     CHECK_FALSE(g_receive(&m, nullptr));
     commands_after_step(f.w(), EMF_WORLD_SERVER);
-    CHECK(said == std::vector<std::string>{"hi"});
+    CHECK(g_said == std::vector<std::string>{"hi"});
     S.saves = nullptr;  // no kiln.saves: nothing to ask (EMF: no save function)
     CHECK_FALSE(emf::request_save());
     S.saves = &f.saves;
@@ -248,7 +260,7 @@ TEST_CASE("emf.hpp v19 helpers: tell, broadcast, player_name, on_chat, request_s
     CHECK(g_requests == std::vector<uint32_t>{KILN_SAVE_REASON_REQUEST});
 }
 
-TEST_CASE("emf.hpp v30 helpers: tell and broadcast with system, character_name, has_v30") {  // review Important 2
+TEST_CASE("emf.hpp v30 helpers: tell and broadcast with system, character_name, has_v30") {
     Fixture f;
     f.player(1, "Ember");
     f.player(2, "Runa");

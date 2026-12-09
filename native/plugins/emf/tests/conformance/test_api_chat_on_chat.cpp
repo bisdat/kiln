@@ -107,6 +107,7 @@ struct Fixture {
     explicit Fixture(bool chat_receives = true) {
         g_lines.clear(), g_heard.clear();
         g_receive = nullptr;
+        P.config = P.emf = std::filesystem::temp_directory_path() / "kiln-emf-conformance-chat-on-chat";  // not the CWD
         g_fault = false;
         g_fault_calls = 0;
         ++g_gen;
