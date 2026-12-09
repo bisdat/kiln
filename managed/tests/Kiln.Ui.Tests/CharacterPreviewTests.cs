@@ -266,20 +266,29 @@ public sealed unsafe class CharacterPreviewTests : IDisposable
     public void RotationRoundTripsAndUpdatesNative()
     {
         _installed = true;
-        _info.State = (uint)UiCharacterPreviewState.Ready;
+        _info.State = (uint)UiCharacterPreviewState.Waiting;
         _info.Reason = 0;
         using var p = Ui.CreateCharacterPreview(200, 300);
         Assert.Equal(0f, p.Rotation);
         Assert.Equal(0, _rotations);
 
-        foreach (var radians in new[] { 1.25f, -0.75f, 0f, 7.5f, -12.3f })
+        p.Rotation = 0.25f;
+        Assert.Equal(0.25f, p.Rotation);
+        Assert.Equal(1, _rotations);
+        Assert.Equal(0.25f, _lastRotation);
+        Assert.Equal(UiCharacterPreviewState.Waiting, p.State);
+
+        _info.State = (uint)UiCharacterPreviewState.Ready;
+        foreach (var radians in new[] { 1.25f, -0.75f, 0f, -0f, 7.5f, -12.3f, 1e6f, float.MaxValue, -float.MaxValue })
         {
             p.Rotation = radians;
             Assert.Equal(radians, p.Rotation);
+            Assert.Equal(BitConverter.SingleToInt32Bits(radians), BitConverter.SingleToInt32Bits(p.Rotation));
             Assert.Equal(17ul, _rotationHandle);
             Assert.Equal(radians, _lastRotation);
+            Assert.Equal(UiCharacterPreviewState.Ready, p.State);
         }
-        Assert.Equal(5, _rotations);
+        Assert.Equal(10, _rotations);
     }
 
     [Theory]
@@ -349,6 +358,20 @@ public sealed unsafe class CharacterPreviewTests : IDisposable
             Assert.Equal(0, _rotations);
         }
 
+        // Table reporting Version = 1 even with a 64-byte size and non-null slot: does not call SetRotation.
+        _info.State = (uint)UiCharacterPreviewState.Ready;
+        _table->Base.Header.Version = 1;
+        _table->Base.Header.Size = (uint)sizeof(PreviewNative.TableV2);
+        _table->SetRotation = &SetRotation;
+        try
+        {
+            using var p = Ui.CreateCharacterPreview(120, 180);
+            p.Rotation = -2.0f;
+            Assert.Equal(-2.0f, p.Rotation);
+            Assert.Equal(0, _rotations);
+        }
+        finally { _table->Base.Header.Version = 2; }
+
         // No kiln.preview service at all (Unavailable handle 0): still round-trips cleanly.
         FakeUi.FakeUiTable.Other.Remove(PreviewNative.Service);
         PreviewNative.ResetForTests();
@@ -377,8 +400,50 @@ public sealed unsafe class CharacterPreviewTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => p.Rotation = 1.0f);
         Assert.Equal(0.75f, p.Rotation);
 
+        _info.State = (uint)UiCharacterPreviewState.Failed;
+        Assert.Throws<InvalidOperationException>(() => p.Rotation = 1.0f);
+        Assert.Equal(0.75f, p.Rotation);
+
         p.Dispose();
         Assert.Equal(0.75f, p.Rotation);
         Assert.Throws<ObjectDisposedException>(() => p.Rotation = 2.0f);
+        Assert.Throws<ArgumentOutOfRangeException>(() => p.Rotation = float.NaN);
+    }
+
+    [Fact]
+    public void RotationIsThreadSafeAcrossConcurrentOperations()
+    {
+        _installed = true;
+        _info.State = (uint)UiCharacterPreviewState.Ready;
+        _info.Reason = 0;
+        var p = Ui.CreateCharacterPreview(200, 300);
+        using var start = new ManualResetEventSlim(false);
+        var tasks = Enumerable.Range(0, 4).Select(worker => Task.Run(() =>
+        {
+            start.Wait();
+            for (var i = 0; i < 200; ++i)
+            {
+                var angle = (worker * 200 + i) * 0.01f;
+                try
+                {
+                    p.Rotation = angle;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+                var read = p.Rotation;
+                Assert.True(float.IsFinite(read));
+                _ = p.State;
+            }
+        })).ToArray();
+        start.Set();
+        Thread.Sleep(5);
+        p.Dispose();
+        Task.WaitAll(tasks);
+        Assert.True(p.Disposed);
+        Assert.Equal(UiCharacterPreviewState.Ended, p.State);
+        Assert.True(float.IsFinite(p.Rotation));
+        Assert.Equal(1, _released);
     }
 }

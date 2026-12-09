@@ -416,6 +416,8 @@ static void backend_contract() {
     CHECK(info(core, rot).state == KILN_PREVIEW_READY);  // stays READY while dragging rotation
     run(core, b, frame_at(10, 22));
     CHECK(info(core, rot).state == KILN_PREVIEW_READY && e.rotation == -0.75f);
+    CHECK(b.set_rotation(999999, 1.0f) == KILN_ERR_NOT_FOUND);
+    CHECK(b.set_rotation(1, std::numeric_limits<float>::quiet_NaN()) == KILN_ERR_INVALID_ARGUMENT);
     CHECK(core.set_rotation(rot, std::numeric_limits<float>::quiet_NaN()) == KILN_ERR_INVALID_ARGUMENT);
     run(core, b, frame_at(11, 23));
     CHECK(e.rotation == -0.75f);
@@ -1261,6 +1263,14 @@ static void glue() {
     frame(a, r14, rbp);
     std::memcpy(o.data(), game::calls.options.data(), o.size());
     CHECK(at<float>(o, OptionsLayout::rotation) == -1.5f);
+    CHECK(api->set_rotation(h, -0.0f) == KILN_OK);
+    frame(a, r14, rbp);
+    std::memcpy(o.data(), game::calls.options.data(), o.size());
+    CHECK(at<float>(o, OptionsLayout::rotation) == 0.0f && std::signbit(at<float>(o, OptionsLayout::rotation)));
+    CHECK(api->set_rotation(h, 1e6f) == KILN_OK);
+    frame(a, r14, rbp);
+    std::memcpy(o.data(), game::calls.options.data(), o.size());
+    CHECK(at<float>(o, OptionsLayout::rotation) == 1e6f);
     // release: the hooks keep draining until the instance and its targets are gone, then do nothing again
     CHECK(api->release(h) == KILN_OK);
     CHECK(api->set_rotation(h, 0.5f) == KILN_ERR_UNAVAILABLE);
