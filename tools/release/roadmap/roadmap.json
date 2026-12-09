@@ -1,6 +1,21 @@
 {
   "released": [
     {
+      "version": "0.2.0-dev.32.31",
+      "date": "2026-12-09",
+      "title": "Enshrouded build 1321983 support",
+      "summary": "Adds verified support for the December 9 Enshrouded game update (dedicated server 27235125 and game client 27234833), including updated signatures, ShroudForge and kiln.engine exact profiles, registry maps, VFX bindings, and mod overrides. Mod API 0.2.51, unchanged.",
+      "patch": true,
+      "features": [
+        {
+          "title": "Verified support for Enshrouded build 1321983 (client 27234833 and server 27235125)",
+          "text": "Ports all 440 client features and 279 server features, ShroudForge/kiln.engine exact profiles, lab-verified server and server-mirrored client registry maps (464 server and 514 client proven rows), VFX bindings, Kiln.Game build variants, and mod overrides to the December 9 Enshrouded update.",
+          "area": "core",
+          "kind": "fix"
+        }
+      ]
+    },
+    {
       "version": "0.2.0-dev.32.30",
       "date": "2026-12-09",
       "title": "Visual overrides, combat attribution, Vulkan overlay and launcher fixes",
@@ -6029,23 +6044,8 @@
   ],
   "upcoming": [
     {
-      "version": "0.2.0-dev.32.31",
-      "status": "next",
-      "title": "Enshrouded build 1321983 support",
-      "summary": "Adds verified support for the December 9 Enshrouded game update (dedicated server 27235125 and game client 27234833), including updated signatures, ShroudForge and kiln.engine exact profiles, registry maps, VFX bindings, and mod overrides. Mod API 0.2.51, unchanged.",
-      "patch": true,
-      "features": [
-        {
-          "title": "Verified support for Enshrouded build 1321983 (client 27234833 and server 27235125)",
-          "text": "Ports all 440 client features and 279 server features, ShroudForge/kiln.engine exact profiles, lab-verified server and server-mirrored client registry maps (464 server and 514 client proven rows), VFX bindings, Kiln.Game build variants, and mod overrides to the December 9 Enshrouded update.",
-          "area": "core",
-          "kind": "fix"
-        }
-      ]
-    },
-    {
       "version": "0.2.0-dev.33",
-      "status": "planned",
+      "status": "next",
       "title": "Attach, drive and move anything",
       "summary": "The engine pieces that make mounts and vehicles possible: attachments, player-driven creatures, movement modes with flight, animations from code, bodies of any shape and cameras per entity. Mods decide how their mounts behave.",
       "features": [
