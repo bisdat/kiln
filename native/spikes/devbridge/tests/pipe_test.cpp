@@ -408,7 +408,7 @@ TEST_CASE("bridge pipe: a client exchanges hello and an error case; stop ends th
     CHECK(r.get("id")->s == "two");
     CHECK(r.get("code")->s == "unknown_command");
     CHECK(r.get("error")->s.find("unknown command") == 0);
-    REQUIRE(c.write("{\"id\":3,\"cmd\":\"screenshot\"}\n"));  // EMF's, not this bridge's
+    REQUIRE(c.write("{\"id\":3,\"cmd\":\"mod_key\"}\n"));  // EMF's, not this bridge's
     CHECK(parse(c.read_line()).get("code")->s == "unknown_command");
     CHECK(rig.pipe.client_count() == 1);
 

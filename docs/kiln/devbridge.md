@@ -1,12 +1,12 @@
 # kiln-devbridge (a developer tool, never shipped)
 
 `native/spikes/devbridge/`. A plugin that lets a script talk to a running game over a named pipe, in the line protocol of
-EMF's debug bridge (protocol 1): `hello`, `state`, `wait`, `log`, `mods`, `console`, `quit`. It is for people who build
+EMF's debug bridge (protocol 1): `hello`, `state`, `wait`, `log`, `mods`, `console`, `screenshot`, `quit`. It is for people who build
 and test Kiln and its mods. It is **not** part of any release, a player never gets it, and it is off unless two switches
 are set.
 
 It uses only what Kiln already offers: `KilnApi`, the any-thread calls of `kiln.client`, `kiln.players` and `kiln.time`,
-Kiln's own files under `kiln/`. It reads and writes no game memory and adds no service, no ABI slot and no hook.
+`kiln.render`'s render textures and `kiln.ui`'s status for `screenshot`, Kiln's own files under `kiln/`. It reads and writes no game memory and adds no service, no ABI slot and no hook.
 
 ## Build and place it
 Not built by default, not in `bin/plugins/`, so `tools/package/stage.sh`, `tools/deploy-server.sh` and
@@ -43,8 +43,8 @@ kiln.log says `dev bridge: on, pipe ...` as a warning, so a log never hides that
   `timeout`, `busy`, `unavailable`, `bad_request`, `unknown_command`, `refused`. Pushed events are `{"event": "log", ...}`.
 
 ## Commands
-`hello` lists exactly these; any other command (`screenshot`, `mod_key`, `events`, `load_world`, `join`) is
-`unknown_command`.
+`hello` lists exactly these (`screenshot` only where it can be taken, see below); any other command (`mod_key`, `events`,
+`load_world`, `join`) is `unknown_command`.
 
 | cmd | request | reply (besides `id`, `ok`) |
 |---|---|---|
@@ -54,6 +54,7 @@ kiln.log says `dev bridge: on, pipe ...` as a warning, so a log never hides that
 | `log` | `since` (line number), `max` (1-5000; 100, or 1000 with `since`), `follow` (true/false) | `lines[{seq, line}]`, `last`, `more`, `missed` (lines that fell out of the ring), `following`. With `follow`, `{"event":"log","seq":N,"line":"..."}` lines are pushed |
 | `mods` | | `mods[{id, name, version, status, enabled, reason, source, engine, side}]`, `sources{"mods.json", "emf.json"}` |
 | `console` | `text` (one line, up to 2000 bytes), `timeout_ms` (default 10000, up to 120000) | `status` (`ran`, `unknown`, `refused`, `needs_world`, `crashed`), `output[]`, `command_ok`, `error`, `running`, `truncated`, `log_seq`. Error `timeout` |
+| `screenshot` | `overlay` (true/false, default true), `max_width` (16-16384; default: the picture's own width) | `path` (absolute, UTF-8), `width`, `height`, `hdr`, `overlay` (always `false`), `note` (when `overlay` was true or left out). Errors `busy`, `timeout`, `unavailable`, `refused`, `bad_request` |
 | `quit` | | `quitting: true`; then `WM_CLOSE` to the game's window 300 ms later. Refused on a dedicated server |
 
 **state** comes from `KilnApi.session()` and from `kiln.client` (the local player), `kiln.players` (the position of the
@@ -89,6 +90,43 @@ the folder) or `#` (a directive) is refused with `bad_request`. Statuses, as far
 A line Kiln took but did not answer in time is a `timeout` error; its result file is deleted when it appears (for 10
 minutes). Files `devbridge-*` left by an earlier run are removed at start. Eight console lines per client may wait.
 
+**screenshot** is EMF's command with EMF's field names (`overlay`, `max_width`; `path`, `width`, `height`, `hdr`), taken from
+`kiln.render`'s render textures ([render-textures.md](services/render-textures.md)): the plugin makes a texture of the game's
+picture size (kiln.ui's swapchain extent), asks for one capture with read-back, reads the 8-bit sRGB RGBA pixels back, and
+writes a PNG itself. Everything `kiln.render` is called from is the plugin's own screenshot thread (its texture calls and
+`kiln.ui`'s status are any-thread calls); no game thread waits for a capture, the PNG or the disk.
+- Where the file goes: `<game>/kiln/state/devbridge-screens/shot-<UTC yyyymmdd>-<hhmmss>-<n>.png` (`n` counts from 1 in this
+  process and moves on when a name is taken; nothing is overwritten). The plugin keeps the newest 50 files of that exact name form
+  there and deletes older ones (and its own leftover `.tmp` files); a folder, a link or any other name in that folder is not
+  counted and not touched. `path` in the reply is the absolute path. The command takes no `path` (`bad_request`, as in EMF).
+- `overlay`: Kiln's capture never includes Kiln's overlay (windows, HUD lines, render-event drawings), so every picture is
+  what EMF calls `overlay: false`. With `overlay: true` (EMF's default) the plugin does not refuse: it takes the same picture
+  and says so with `"overlay": false` and a `"note"` in the reply. With `overlay: false` there is no note. The reply field
+  `overlay` is an addition to EMF's reply and says whether Kiln's overlay is in the picture.
+- `max_width`: when the capture is wider, the plugin's thread scales it down with a box filter (every output pixel is the
+  rounded mean of the source pixels it covers: exact block means where the sizes divide), keeps the aspect ratio (the height
+  rounds to the nearest pixel) and never scales up. Without it, the picture is the capture's size.
+- At most 4096 pixels a side (`kiln.render`'s limit): a game picture larger than that is captured at 4096 on its long side, scaled
+  by the GPU's blit, with the aspect kept. The pixels are 8-bit sRGB (alpha 255): `kiln.render` maps an HDR picture to SDR,
+  and `hdr` is `true` when the game's swapchain was HDR10 or scRGB at the time, so the 8-bit picture is such a mapping. `hdr`
+  is read from `kiln.ui`'s status; `kiln.render` itself does not say.
+- One at a time, whoever asks: a second request while one runs answers `busy`. Time budget (EMF's): the capture must be in
+  within 5 s (`timeout`, with kiln.render's own state in the words), the picture's work and the file's write within 25 s more;
+  the service answers `timeout` after 30 s at the latest. A timeout never leaves a file (the PNG is written to a `.tmp` and
+  renamed; one that finished too late is taken away again).
+- Only on a game client with `kiln.render` v6 (its texture calls, each slot checked against the table's `header.size`) and
+  `kiln.ui`'s status. Elsewhere (a dedicated server, no kiln-ui, an older kiln.render) `hello` does not list `screenshot` and the
+  command answers `unavailable` with the reason, after the request's arguments were checked.
+- Failures give a plain `error` and no file: kiln.render's refusals and texture reasons in words and with its numbers
+  (the overlay does not draw with Vulkan, the swapchain cannot be copied from, the format cannot be blitted, memory budget ...),
+  no picture yet (no swapchain), a size of 0, a size over 4096 or not the one asked for, a short read, pixels flagged ready but
+  not readable, and a client world that stopped or started during the capture (the world's generation is compared before the
+  capture and after the read, and kiln.render ends the texture). A texture is made per picture and always released.
+- What `kiln.render` does not do and so this command does not: Kiln's overlay in the picture; a picture without the game's HUD; a
+  second camera. While no client world runs (the main menu) the capture is whatever the game presents, if the overlay draws.
+- **Not yet seen in the game.** `render-textures.md` says the read-back has not been verified in a running client; this command is
+  its first real use. The host and Windows tests drive it against a fake `kiln.render`.
+
 ## Limits (EMF's, unchanged)
 A request line up to 64 KiB, a reply or event line up to 1 MiB, 8 clients, 8 requests waiting per client, 5 bad lines in a
 row (a line over the limit counts) or a line left unfinished for 30 s end the connection. A client that does not read is
@@ -107,14 +145,19 @@ dropped from events at 2 MiB waiting and disconnected at 8 MiB. 5000 log lines i
   `kiln/logs`), or names a relative path, the bridge stays off and kiln.log says so; it never falls back to the game's current
   directory. If this process's integrity level cannot be read, the pipe is not created (it would have no mandatory label) and
   a connecting client is refused. kiln.json, the state files, `kiln.log`, the console result files and the files the plugin
-  writes (`devbridge.txt` and the console `.cmd` files, with their `.tmp`) are opened without following links and refused
-  when what is open is a folder or a reparse point; the console folder itself must not be a link; the start-up sweep skips
-  folders and links named like stale files.
+  writes (`devbridge.txt`, the console `.cmd` files and the screenshots, with their `.tmp`) are opened without following links and
+  refused when what is open is a folder or a reparse point; the console folder itself must not be a link; the start-up sweep
+  skips folders and links named like stale files. The screens folder (`kiln/state/devbridge-screens`) is made only where
+  nothing is, refused when it (or `kiln/state`) is a link or not a folder (`refused`), and held open while a picture is written
+  and old ones are deleted, so it cannot be swapped for a link meanwhile; retention deletes only plain files in the exact name form.
 - It is a developer tool: it can run console commands and ask the game to close. Do not leave the marker file in a
   folder you give to anyone.
 
 ## What differs from EMF's bridge
-- No `screenshot`, `mod_key`, `events`, `load_world`, `join`; `events` in `hello` is empty.
+- No `mod_key`, `events`, `load_world`, `join`; `events` in `hello` is empty.
+- `screenshot` has no Kiln overlay in the picture (always `overlay: false`, with a note when it was asked for), is 8-bit sRGB
+  (an HDR game picture is mapped to SDR), is at most 4096 pixels a side, needs a game client with kiln.render v6 and kiln.ui,
+  and the files go to `kiln/state/devbridge-screens` (newest 50 kept), not to `emf\screens`.
 - `state` has no health, HUD, hooks or overlay; `character.storage` is `"unknown"`; `world.status` has no `loading`.
 - `console` has no `settle_ms` (a request that sends it is not refused, it is ignored) and answers only while a world steps.
 - `game_build` is a string (`sha256:<16 hex>`), not EMF's build number; `emf` carries Kiln's version.
@@ -137,23 +180,35 @@ assert ok and server.value == int(info["pid"]), "not served by the game"
 b = eb.Bridge.from_file(f, info["pipe"])
 print(b.hello(), b.state(), b.console("time"), b.log(since=0))
 ```
-`hello`, `state`, `console`, `mods`, `log`, `wait` and `quit` work as in EMF's client (`b.wait(...)`, `b.follow_log()`, ...);
-its `shot`, `key`, `events` and `load_world` get `unknown_command`. A client change to find `kiln-bridge-<pid>` (a
+`hello`, `state`, `console`, `mods`, `log`, `wait`, `screenshot` and `quit` work as in EMF's client (`b.wait(...)`,
+`b.follow_log()`, ...). The client's shot is `r = b.screenshot(overlay=False, max_width=1280)` (the CLI's `shot --no-overlay
+--max-width 1280` does the discovery EMF's way and so does not find this bridge); `r["path"]` is the PNG, `r["width"]` and
+`r["height"]` its size. `b.screenshot()` (overlay true) works too and adds `r["note"]`. Its `key`, `events` and `load_world` get
+`unknown_command`. A client change to find `kiln-bridge-<pid>` (a
 `--bridge kiln` switch that reads `devbridge.txt`) would be a small patch in the EMF repo; none is made here.
 
 ## Tests
 - `native/spikes/devbridge/tests/run.sh`: Linux host tests (g++, ASan and UBSan; doctest): JSON reader and writer, protocol
   framing and limits, log ring and the `kiln.log` tailer (rotation, partial last line, long lines, bad UTF-8), the console
-  file contract, the switch decision, state and mods shaping, and the service against fake sources.
+  file contract, the switch decision, state and mods shaping, the PNG writer against an independent reader (signature, chunk
+  CRCs, stored-deflate block lengths and Adler-32, the pixels back, sizes across the 65535-byte block limit), the screenshot
+  sizes, box filter, file names and retention, and the service against fake sources (including the `screenshot` request rules and the
+  busy rule).
 - `devbridge-pipe-test.exe` (`--target devbridge-pipe-test`, Windows): the pipe server with a stub service: hello, one
   owner per pipe name, over-long lines and five bad lines, 8 clients, the security descriptor as text and as read back from the
   live pipe, a low-integrity process kept out, no pipe without an integrity level and no client when ours cannot be read (a
   test seam, `set_own_integrity_for_tests`, replaces the lookup; the plugin never sets it).
 - `devbridge-plugin-test.exe` (`--target devbridge-plugin-test`, Windows, next to `kiln-devbridge.dll`): the DLL loaded
-  against a fake `KilnApi` in a scratch game folder: both switches, the info file, every command through the pipe, the console
+  against a fake `KilnApi` (and a fake `kiln.render` and `kiln.ui` for `screenshot`) in a scratch game folder: both switches, the info file, every command through the pipe, the console
   folder (played by the test), a rotated `kiln.log`, the unload, folders Kiln cannot name (the current directory is not
   touched), the marker, `kiln.json`, `kiln.log`, the info file and the console folder as folders and links (junctions;
   a reparse-point file; symlinks only where the account may create them, else the case says it was skipped), the sweep, and the
-  info file taken away at a normal exit (a child process of the test). `DEVBRIDGE_HOLD_MS=<ms>` keeps it up for a client.
+  info file taken away at a normal exit (a child process of the test), and `screenshot` end to end: the PNG on disk decodes to the
+  fake's pixels, `overlay` true and false, `max_width`, a picture over 4096, HDR, busy (two clients), every failure the
+  read-back can report (refused capture, failed texture, size 0, over the limit, wrong size, short read, ended by a world
+  change, a world change during the read, pixels not readable, no swapchain, textures off, a 5 s timeout), unload during a
+  capture, no `screenshot` in `hello` without kiln.render, kiln.ui, a v6 table or on the server side, a junction, a dangling
+  junction, a file or a linked `kiln/state` in place of the screens folder, and retention (50 kept, folders, links and other
+  names left alone). `DEVBRIDGE_HOLD_MS=<ms>` keeps it up for a client.
 
-Run in the game once (client 1317040, a build of `main`): `hello`, `state`, `mods`, `log` and `console` in the main menu and in a hosted world, and `quit`.
+Run in the game once (client 1317040, a build of `main`): `hello`, `state`, `mods`, `log` and `console` in the main menu and in a hosted world, and `quit`; and `screenshot` in a world (the first real use of kiln.render's read-back).
