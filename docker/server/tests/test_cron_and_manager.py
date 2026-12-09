@@ -358,6 +358,38 @@ class CronAndManagerTests(unittest.TestCase):
                 f"{custom_data}/state/xdg/config|{custom_data}/state/xdg/data|{custom_data}/state/xdg/cache|{custom_data}/state/xdg/state",
             )
 
+    def test_backup_cli_flags_offline_list_restore_and_reason(self) -> None:
+        from unittest import mock
+
+        seen_backup_args: list[list[str]] = []
+        seen_sock_cmds: list[dict[str, Any]] = []
+
+        def fake_backup_main(argv: list[str] | None = None) -> int:
+            seen_backup_args.append(list(argv or []))
+            return 0
+
+        def fake_send_sock(cmd: dict[str, Any]) -> dict[str, Any] | None:
+            seen_sock_cmds.append(dict(cmd))
+            return {"ok": True}
+
+        with mock.patch.object(manager, "backup_main", side_effect=fake_backup_main), mock.patch.object(
+            manager, "send_socket_command", side_effect=fake_send_sock
+        ):
+            self.assertEqual(manager.cli_main(["backup", "--offline", "restore", "/data/backups/a.tar.zst"]), 0)
+            self.assertEqual(manager.cli_main(["backup", "--list"]), 0)
+            self.assertEqual(manager.cli_main(["backup", "create", "--reason", "live-smoke"]), 0)
+            self.assertEqual(manager.cli_main(["backup", "--offline", "create", "--reason", "pre-edit"]), 0)
+
+        self.assertEqual(
+            seen_backup_args,
+            [
+                ["restore", "/data/backups/a.tar.zst"],
+                ["list"],
+                ["create", "--reason", "pre-edit"],
+            ],
+        )
+        self.assertEqual(seen_sock_cmds, [{"cmd": "backup", "reason": "live-smoke"}])
+
 
 if __name__ == "__main__":
     unittest.main()

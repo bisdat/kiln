@@ -284,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd")
 
     c = sub.add_parser("create", help="Create an immediate backup")
+    c.add_argument("--reason", dest="reason_flag", default=None, help="Backup reason label")
     c.add_argument("reason", nargs="?", default="manual")
 
     sub.add_parser("list", help="List backups")
@@ -304,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
             dirs["server"],
             dirs["prefix"],
             dirs["backups"],
-            reason=getattr(args, "reason", "manual"),
+            reason=getattr(args, "reason_flag", None) or getattr(args, "reason", "manual"),
             compression=comp,
             keep=keep_raw,
         )

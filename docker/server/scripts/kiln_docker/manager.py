@@ -753,6 +753,9 @@ def cli_main(argv: list[str] | None = None) -> int:
     sync_p.add_argument("--skip-modpack", action="store_true")
 
     bk_p = sub.add_parser("backup", help="Create or inspect backups")
+    bk_p.add_argument("--offline", action="store_true", help="Bypass live manager socket")
+    bk_p.add_argument("--list", dest="list_flag", action="store_true", help="List backups")
+    bk_p.add_argument("--restore", dest="restore_flag", action="store_true", help="Restore a backup")
     bk_p.add_argument("extra", nargs=argparse.REMAINDER)
 
     cmd_p = sub.add_parser("cmd", help="Control server (status|stop|restart|preflight)")
@@ -809,7 +812,11 @@ def cli_main(argv: list[str] | None = None) -> int:
     if args.command == "backup":
         raw_extra = list(args.extra or [])
         normalized: list[str] = []
-        offline = False
+        offline = bool(args.offline)
+        if args.list_flag:
+            normalized.append("list")
+        if args.restore_flag:
+            normalized.append("restore")
         for item in raw_extra:
             if item == "--offline":
                 offline = True
@@ -820,7 +827,14 @@ def cli_main(argv: list[str] | None = None) -> int:
             else:
                 normalized.append(item)
         if not offline and (not normalized or normalized[0] == "create"):
-            reason = normalized[1] if len(normalized) > 1 else "manual"
+            reason = "manual"
+            if len(normalized) > 1:
+                if normalized[1] == "--reason" and len(normalized) > 2:
+                    reason = normalized[2]
+                elif normalized[1].startswith("--reason="):
+                    reason = normalized[1].split("=", 1)[1] or "manual"
+                else:
+                    reason = normalized[1]
             resp = send_socket_command({"cmd": "backup", "reason": reason})
             if resp is not None:
                 print(json.dumps(resp, indent=2))
