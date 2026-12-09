@@ -8646,11 +8646,14 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.0",
+      "version": "0.1.1",
       "since": "0.1.0",
       "history": [
         {
           "version": "0.1.0"
+        },
+        {
+          "version": "0.1.1"
         }
       ],
       "fields": {
@@ -8745,6 +8748,7353 @@
             "damageQueued",
             "damageQueuedFallback"
           ]
+        },
+        "world.getComponent": {
+          "id": 7,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "advanced",
+          "symbol": "GetComponent",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "world.getTemplateComponent": {
+          "id": 8,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "advanced",
+          "symbol": "GetTemplateComponent",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "world.getEntityTransform": {
+          "id": 9,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "advanced",
+          "symbol": "GetEntityTransform",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.scrollLayoutBegin": {
+          "id": 10,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ScrollLayoutBegin",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.scrollLayoutEnd": {
+          "id": 11,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ScrollLayoutEnd",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.scrollLayoutSpeed": {
+          "id": 12,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ScrollLayoutSpeed",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.scrollLayoutSetSpeed": {
+          "id": 13,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ScrollLayoutSetSpeed",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.scrollParamsInit": {
+          "id": 14,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ScrollParamsInit",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.scrollbarParamsInit": {
+          "id": 15,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ScrollbarParamsInit",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.frameState": {
+          "id": 16,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiFrameState",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.stateNop": {
+          "id": 17,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiStateNop",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.stateIsNew": {
+          "id": 18,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiStateIsNew",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.vstack": {
+          "id": 19,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiVStack",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.childFrame": {
+          "id": 20,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiChildFrame",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.frameEnd": {
+          "id": 21,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/UiFrameEnd",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.plate": {
+          "id": 22,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiPlate",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.nodeAlign": {
+          "id": 23,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiNodeAlign",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.nodeSize": {
+          "id": 24,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiNodeSize",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.nodeMargins": {
+          "id": 25,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiNodeMargins",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.nodeRect": {
+          "id": 26,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiNodeRect",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.nodeFixedHeight": {
+          "id": 27,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/BackpackNodeFixedHeight",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.nodeFixedWidth": {
+          "id": 28,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/screen_rows.FlameAltar.ValueWidth",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.screenValueRow": {
+          "id": 29,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/screen_rows.FlameAltar.ValueRow",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.nativeTextLine": {
+          "id": 30,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/NativeTextLine",
+          "modes": [
+            "call"
+          ],
+          "taps": [
+            "body"
+          ]
+        },
+        "ui.nativeTextDraw": {
+          "id": 31,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/NativeTextDraw",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.mainMenuFooter": {
+          "id": 32,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/MainMenuFooter",
+          "modes": [
+            "override"
+          ],
+          "taps": []
+        },
+        "ui.preGameGoTo": {
+          "id": 33,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/PreGameGoTo",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.playSound": {
+          "id": 34,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiPlaySound",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.preGameCredits": {
+          "id": 35,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/PreGameCredits",
+          "modes": [
+            "override"
+          ],
+          "taps": []
+        },
+        "ui.popupWindowBegin": {
+          "id": 36,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/PopupWindowBegin",
+          "modes": [
+            "after"
+          ],
+          "taps": []
+        },
+        "ui.mainMenuEntry": {
+          "id": 37,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/MainMenuEntry",
+          "modes": [
+            "call",
+            "before"
+          ],
+          "taps": []
+        },
+        "ui.systemMenuEntry": {
+          "id": 38,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/SystemMenuEntry",
+          "modes": [
+            "call",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "ui.craftingMenu": {
+          "id": 39,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/CraftingMenu",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "chat.chatLogAdd": {
+          "id": 40,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "chat/ChatLogAdd",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "chat.textInputProcess": {
+          "id": 41,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "chatui/TextInputProcess",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "chat.textInputState": {
+          "id": 42,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "chatui/TextInputState",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "chat.editSetText": {
+          "id": 43,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "chatui/EditSetText",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "chat.textInputFocus": {
+          "id": 44,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "chatui/TextInputFocus",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "preview.factory": {
+          "id": 45,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/Factory",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "preview.destroy": {
+          "id": 46,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/Destroy",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "preview.update": {
+          "id": 47,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/Update",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "preview.render": {
+          "id": 48,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/Render",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "preview.imageAllocate": {
+          "id": 49,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/ImageAllocate",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "preview.imageRelease": {
+          "id": 50,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/ImageRelease",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "preview.renderGraphOwner": {
+          "id": 51,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/RenderGraphOwner",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "preview.imageFormat": {
+          "id": 52,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/ImageFormat",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "preview.imagePending": {
+          "id": 53,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/ImagePending",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "preview.imageSize": {
+          "id": 54,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/ImageSize",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "preview.imageFormatOf": {
+          "id": 55,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/ImageFormatOf",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.imageUpload": {
+          "id": 56,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ImageUpload",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.imageRegister": {
+          "id": 57,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiImageRegister",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.bindImage": {
+          "id": 58,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/BindImage",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.imageUnregister": {
+          "id": 59,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiImageUnregister",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "render.outlineSetGroups": {
+          "id": 60,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "outline/SetGroups",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "render.outlineInstance": {
+          "id": 61,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "outline/Instance",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "render.passDeclareUse": {
+          "id": 62,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "upscale/client.DeclareUse",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "render.passFlushBarriers": {
+          "id": 63,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "upscale/client.FlushBarriers",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "render.cmdChunkAlloc": {
+          "id": 64,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "upscale/client.CmdChunkAlloc",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "render.resolveHandle": {
+          "id": 65,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "upscale/client.ResolveHandle",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "render.passRecord": {
+          "id": 66,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "upscale/client.PassRecord",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "render.cmdExecute": {
+          "id": 67,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "upscale/client.CmdExecute",
+          "modes": [
+            "before",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "render.fsr3Dispatch": {
+          "id": 68,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "upscale/client.Fsr3Dispatch",
+          "modes": [
+            "before",
+            "override"
+          ],
+          "taps": []
+        },
+        "render.fsr3Create": {
+          "id": 69,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "upscale/client.Fsr3Create",
+          "modes": [
+            "after"
+          ],
+          "taps": []
+        },
+        "ui.entityCheckCandidate": {
+          "id": 70,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "ui/EntityCheckCandidate",
+          "modes": [
+            "call"
+          ],
+          "taps": [
+            "offered",
+            "geometry"
+          ]
+        },
+        "ui.entityCheckBuffLock": {
+          "id": 71,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "ui/EntityCheckBuffLock",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.entityCheckToggleLock": {
+          "id": 72,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "ui/EntityCheckToggleLock",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.entityCheckDaytimeLock": {
+          "id": 73,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "ui/EntityCheckDaytimeLock",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.entityCheckPermissions": {
+          "id": 74,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "ui/EntityCheckPermissions",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.guidToItemId": {
+          "id": 75,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/GuidToItemId",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.entityCheckSequence": {
+          "id": 76,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "ui/EntityCheckSequence",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.mapCanvasDraw": {
+          "id": 77,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/MapCanvasDraw",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "ui.entityScreenToggle": {
+          "id": 78,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/EntityScreenToggle",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.mapViewFocus": {
+          "id": 79,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/MapViewFocus",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.subLayerPush": {
+          "id": 80,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/SubLayerPush",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.subLayerPop": {
+          "id": 81,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/SubLayerPop",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.drawImageSubUv": {
+          "id": 82,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/DrawImageSubUv",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "rules.fogDiscover": {
+          "id": 83,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "rules/client.FogDiscover",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "ui.mapRebuildMarkers": {
+          "id": 84,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/MapRebuildMarkers",
+          "modes": [
+            "before"
+          ],
+          "taps": []
+        },
+        "ui.chestWindow": {
+          "id": 85,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ChestWindow",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "ui.chestFooter": {
+          "id": 86,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ChestFooter",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "ui.confirmRenderer": {
+          "id": 87,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/ConfirmRenderer",
+          "modes": [
+            "call",
+            "before"
+          ],
+          "taps": []
+        },
+        "ui.doAllDamagePoints": {
+          "id": 88,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/DoAllDamagePoints",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "ui.entityNavTabs": {
+          "id": 89,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/EntityNavTabs",
+          "modes": [
+            "after"
+          ],
+          "taps": []
+        },
+        "ui.entityNavPush": {
+          "id": 90,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/EntityNavPush",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.entityScreenSetter": {
+          "id": 91,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/EntityScreenSetter",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.xpLineUpdate": {
+          "id": 92,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/XpLineUpdate",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.xpLineDraw": {
+          "id": 93,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/XpLineDraw",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.centerMessagePush": {
+          "id": 94,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/CenterMessagePush",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.slotAppearance": {
+          "id": 95,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/SlotAppearance",
+          "modes": [
+            "before"
+          ],
+          "taps": []
+        },
+        "ui.itemDetail": {
+          "id": 96,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/ItemDetail",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": [
+            "headerModel",
+            "statsModel",
+            "statsBlockCall",
+            "afterStats",
+            "contentEnd",
+            "linesAppend"
+          ]
+        },
+        "ui.statValueDraw": {
+          "id": 97,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/StatValueDraw",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "ui.itemSlot": {
+          "id": 98,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/ItemSlot",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": [
+            "geometry",
+            "barDraw"
+          ]
+        },
+        "ui.playerUiUpdate": {
+          "id": 99,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/PlayerUiUpdate",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": [
+            "entityScreenMerge",
+            "playCapture",
+            "backpackLocalModelFill",
+            "heldItemCapture",
+            "playerNearDistance",
+            "playerNearDistanceExtra"
+          ]
+        },
+        "ui.gemForgeGrid": {
+          "id": 100,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/GemForgeGrid",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "items.inventoryTxCtor": {
+          "id": 101,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/InventoryTxCtor",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "items.inventoryTxInit": {
+          "id": 102,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/InventoryTxInit",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "items.inventoryAddItems": {
+          "id": 103,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/InventoryAddItems",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "items.inventoryRemoveItems": {
+          "id": 104,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/InventoryRemoveItems",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "items.inventoryCommit": {
+          "id": 105,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/InventoryCommit",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "items.inventoryRollback": {
+          "id": 106,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/InventoryRollback",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "items.inventoryFreeArrays": {
+          "id": 107,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/InventoryFreeArrays",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "items.inventoryPageFetch": {
+          "id": 108,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/InventoryPageFetch",
+          "modes": [
+            "observe",
+            "after"
+          ],
+          "taps": []
+        },
+        "world.readOther": {
+          "id": 109,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "world/ReadOther",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "items.writeOther": {
+          "id": 110,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/WriteOther",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.jobStorage": {
+          "id": 111,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/JobStorage",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.jobTracker": {
+          "id": 112,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/JobTracker",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.jobWriteFlag": {
+          "id": 113,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/JobWriteFlag",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "content.itemRegistryFind": {
+          "id": 114,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "content/ItemRegistryFind",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "override"
+          ],
+          "taps": []
+        },
+        "items.componentMapFind": {
+          "id": 115,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/ComponentMapFind",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "world.registerProgram": {
+          "id": 116,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "world/RegisterProgram",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "world.registerAllPrograms": {
+          "id": 117,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "world/RegisterAllPrograms",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "world.iterBegin": {
+          "id": 118,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "world/IterBegin",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "items.attrFind": {
+          "id": 119,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "advanced",
+          "symbol": "items/AttrFind",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "items.attrChanged": {
+          "id": 120,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/AttrChanged",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.attrChangedU32": {
+          "id": 121,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/AttrChangedU32",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.recipeApply": {
+          "id": 122,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/RecipeApply",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "items.slotTransfer": {
+          "id": 123,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/SlotTransfer",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.quickStack": {
+          "id": 124,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/QuickStack",
+          "modes": [
+            "call",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "items.moveAll": {
+          "id": 125,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/MoveAll",
+          "modes": [
+            "call",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "items.unequipItem": {
+          "id": 126,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/UnequipItem",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.selectEquipment": {
+          "id": 127,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/SelectEquipment",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.equipLocationKind": {
+          "id": 128,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/EquipLocationKind",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.setString": {
+          "id": 129,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/SetString",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.addComponent": {
+          "id": 130,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/AddComponent",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.writeComponentTick": {
+          "id": 131,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/WriteComponentTick",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.itemPower": {
+          "id": 132,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/ItemPower",
+          "modes": [
+            "after"
+          ],
+          "taps": []
+        },
+        "items.wearItem": {
+          "id": 133,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/WearItem",
+          "modes": [
+            "call",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "items.wearDelta": {
+          "id": 134,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "items/WearDelta",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "items.enableDurability": {
+          "id": 135,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/EnableDurability",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.recordFromStack": {
+          "id": 136,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/RecordFromStack",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.recordWrite": {
+          "id": 137,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/RecordWrite",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.recordRead": {
+          "id": 138,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/RecordRead",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.pideFromRecord": {
+          "id": 139,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/PideFromRecord",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.createEntity": {
+          "id": 140,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/CreateEntity",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "characters.capture": {
+          "id": 141,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "characters/Capture",
+          "modes": [
+            "observe",
+            "after"
+          ],
+          "taps": []
+        },
+        "characters.read": {
+          "id": 142,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "characters/Read",
+          "modes": [
+            "observe",
+            "after"
+          ],
+          "taps": []
+        },
+        "characters.joinApply": {
+          "id": 143,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "characters/JoinApply",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "saves.capturesDone": {
+          "id": 144,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "saves/CapturesDone",
+          "modes": [
+            "observe",
+            "after"
+          ],
+          "taps": []
+        },
+        "stations.baseAtPosition": {
+          "id": 145,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "stations/BaseAtPosition",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "stations.autoTransferRecipe": {
+          "id": 146,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "stations/AutoTransferRecipe",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "stations.autoTransferItem": {
+          "id": 147,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "stations/AutoTransferItem",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "stations.resolveRecipeInputs": {
+          "id": 148,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "stations/ResolveRecipeInputs",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "stations.factoryInfoInvalidate": {
+          "id": 149,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "stations/FactoryInfoInvalidate",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "stations.factorySpeed": {
+          "id": 150,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "stations/FactorySpeed",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "stations.baseStockForPlayer": {
+          "id": 151,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "stations/BaseStockForPlayer",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "stations.rebuildBaseStock": {
+          "id": 152,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "stations/RebuildBaseStock",
+          "modes": [
+            "after"
+          ],
+          "taps": []
+        },
+        "stations.addToBaseStock": {
+          "id": 153,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "stations/AddToBaseStock",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "stations.clientUiActionStatus": {
+          "id": 154,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "stations/client.UiActionStatus",
+          "modes": [
+            "after",
+            "override"
+          ],
+          "taps": []
+        },
+        "stations.clientUiAvailableCount": {
+          "id": 155,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "stations/client.UiAvailableCount",
+          "modes": [
+            "after",
+            "override"
+          ],
+          "taps": []
+        },
+        "stations.clientUiFixedSlotsCount": {
+          "id": 156,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "stations/client.UiFixedSlotsCount",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gems.gemAction": {
+          "id": 157,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gems/GemAction",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": [
+            "paySlot",
+            "payUnslot",
+            "payUpgrade",
+            "recycleGive",
+            "unslotMoveCall"
+          ]
+        },
+        "gems.readTemplate": {
+          "id": 158,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "gems/ReadTemplate",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gems.gemSlotCost": {
+          "id": 159,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gems/GemSlotCost",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gems.gemUnslotCost": {
+          "id": 160,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gems/GemUnslotCost",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gems.gemUpgradeCost": {
+          "id": 161,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gems/GemUpgradeCost",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gems.gemRecycleYield": {
+          "id": 162,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gems/GemRecycleYield",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gems.materialMultiplier": {
+          "id": 163,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gems/MaterialMultiplier",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gems.unslotMove": {
+          "id": 164,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "gems/UnslotMove",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gems.payMaterial": {
+          "id": 165,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gems/PayMaterial",
+          "modes": [
+            "call",
+            "observe",
+            "after"
+          ],
+          "taps": []
+        },
+        "gems.payLines": {
+          "id": 166,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "gems/PayLines",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "dyes.tintAction": {
+          "id": 167,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "dyes/TintAction",
+          "modes": [
+            "before",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "world.currentEntityId": {
+          "id": 168,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "world/CurrentEntityId",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "dyes.clientPaletteGrid": {
+          "id": 169,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "dyes/client.PaletteGrid",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": [
+            "rowCount",
+            "detailCount"
+          ]
+        },
+        "dyes.clientPaletteBuild": {
+          "id": 170,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "dyes/client.PaletteBuild",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.clientMaterialRowAdd": {
+          "id": 171,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "build/client.MaterialRowAdd",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "respec.freeSkills": {
+          "id": 172,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "respec/FreeSkills",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "content.recipeFind": {
+          "id": 173,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "content/RecipeFind",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gameplay.programTime": {
+          "id": 174,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gameplay/ProgramTime",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gameplay.deliverEvents": {
+          "id": 175,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gameplay/DeliverEvents",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "rules.applyMaterials": {
+          "id": 176,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "rules/ApplyMaterials",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "rules.recipePayAlt": {
+          "id": 177,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "rules/RecipePayAlt",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "spawn.destroyEntity": {
+          "id": 178,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "spawn/DestroyEntity",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "combat.attrAdd": {
+          "id": 179,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "combat/AttrAdd",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "combat.allocPendingHit": {
+          "id": 180,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/AllocPendingHit",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "combat.alreadyHit": {
+          "id": 181,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/AlreadyHit",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "combat.applyHit": {
+          "id": 182,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "combat/ApplyHit",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "combat.hitConclusion": {
+          "id": 183,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "combat/HitConclusion",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "combat.actorStateTest": {
+          "id": 184,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "combat/ActorStateTest",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "combat.slotToWorld": {
+          "id": 185,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "speed/SlotToWorld",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "combat.castShape": {
+          "id": 186,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "speed/CastShape",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "combat.collisionBackend": {
+          "id": 187,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "speed/CollisionBackend",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "combat.graphEval": {
+          "id": 188,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "speed/GraphEval",
+          "modes": [],
+          "taps": [
+            "entry"
+          ]
+        },
+        "combat.pvpFactionOf": {
+          "id": 189,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/pvp.FactionOf",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "combat.isEnemyFaction": {
+          "id": 190,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "combat/pvp.IsEnemyFaction",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "override"
+          ],
+          "taps": []
+        },
+        "combat.isFriendFaction": {
+          "id": 191,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "combat/pvp.IsFriendFaction",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "override"
+          ],
+          "taps": []
+        },
+        "combat.pvpListCount": {
+          "id": 192,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/pvp.ListCount",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "combat.pvpListElement": {
+          "id": 193,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/pvp.ListElement",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "combat.pvpListRemove": {
+          "id": 194,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/pvp.ListRemove",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "limits.altarLimit": {
+          "id": 195,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "limits/AltarLimit",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "override"
+          ],
+          "taps": []
+        },
+        "rules.inventoryPay": {
+          "id": 196,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "rules/InventoryPay",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "rules.terrainDamage": {
+          "id": 197,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "rules/TerrainDamage",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "override"
+          ],
+          "taps": []
+        },
+        "rules.glideStep": {
+          "id": 198,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "rules/GlideStep",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "rules.flightMover": {
+          "id": 199,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "rules/FlightMover",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "rules.resolveActorCollider": {
+          "id": 200,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "rules/ResolveActorCollider",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "rules.quatRotate": {
+          "id": 201,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "advanced",
+          "symbol": "rules/QuatRotate",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "rules.stepDelta": {
+          "id": 202,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "rules/StepDelta",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "decisions.pickupInRange": {
+          "id": 203,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "events/PickupInRange",
+          "modes": [],
+          "taps": [
+            "entry"
+          ]
+        },
+        "gameplay.terraformImpact": {
+          "id": 204,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gameplay/TerraformImpact",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "core.simStep": {
+          "id": 205,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "SimStep",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "spawn.spawnWrapper": {
+          "id": 206,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "SpawnWrapper",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "world.observerList": {
+          "id": 207,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "world/ObserverList",
+          "modes": [
+            "observe",
+            "before"
+          ],
+          "taps": []
+        },
+        "world.despawnGather": {
+          "id": 208,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "world/DespawnGather",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "world.sceneCellUnload": {
+          "id": 209,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "world/SceneCellUnload",
+          "modes": [
+            "observe",
+            "before",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "world.iterNext": {
+          "id": 210,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "world/IterNext",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "world.queuePush": {
+          "id": 211,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "world/QueuePush",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "world.markWritten": {
+          "id": 212,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "world/MarkWritten",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "items.commandCreateEntity": {
+          "id": 213,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/CommandCreateEntity",
+          "modes": [
+            "observe",
+            "after"
+          ],
+          "taps": []
+        },
+        "gameplay.emitEvent": {
+          "id": 214,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gameplay/EmitEvent",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gameplay.jobProgramId": {
+          "id": 215,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gameplay/JobProgramId",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gameplay.jobEventBuffer": {
+          "id": 216,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gameplay/JobEventBuffer",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "types.programRunner": {
+          "id": 217,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "types/ProgramRunner",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "abilities.spawnFromImpact": {
+          "id": 218,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "abilities/SpawnFromImpact",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "tools.terrainConfigLookup": {
+          "id": 219,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "tools/TerrainConfigLookup",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "creatures.handleCondition": {
+          "id": 220,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "creatures/HandleCondition",
+          "modes": [],
+          "taps": [
+            "entry"
+          ]
+        },
+        "creatures.setState": {
+          "id": 221,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "creatures/SetState",
+          "modes": [],
+          "taps": [
+            "entry"
+          ]
+        },
+        "creatures.behaviorUpdate": {
+          "id": 222,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "creatures/BehaviorUpdate",
+          "modes": [],
+          "taps": [
+            "entry"
+          ]
+        },
+        "creatures.entityMapFind": {
+          "id": 223,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "creatures/EntityMapFind",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "creatures.arsenalFind": {
+          "id": 224,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "creatures/ArsenalFind",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "content.typeByHash": {
+          "id": 225,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "content/TypeByHash",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "creatures.constraintEval": {
+          "id": 226,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "creatures/ConstraintEval",
+          "modes": [
+            "observe",
+            "before",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "creatures.actionExec": {
+          "id": 227,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "creatures/ActionExec",
+          "modes": [
+            "observe",
+            "before",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "creatures.selectAttack": {
+          "id": 228,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "creatures/SelectAttack",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "creatures.attackAvailable": {
+          "id": 229,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "creatures/AttackAvailable",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "creatures.findAttackBySequence": {
+          "id": 230,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "creatures/FindAttackBySequence",
+          "modes": [
+            "observe",
+            "after"
+          ],
+          "taps": []
+        },
+        "creatures.setCurrentAttack": {
+          "id": 231,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "creatures/SetCurrentAttack",
+          "modes": [],
+          "taps": [
+            "entry"
+          ]
+        },
+        "creatures.beginAttack": {
+          "id": 232,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "creatures/BeginAttack",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "creatures.currentTarget": {
+          "id": 233,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "creatures/CurrentTarget",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "spawn.actorSpawnEntity": {
+          "id": 234,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "spawn/ActorSpawnEntity",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "queries.resetBoundsSet": {
+          "id": 235,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "queries/ResetBoundsSet",
+          "modes": [
+            "observe",
+            "after"
+          ],
+          "taps": []
+        },
+        "queries.fogSample": {
+          "id": 236,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "queries/FogSample",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "queries.pathQueryDefaults": {
+          "id": 237,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "queries/PathQueryDefaults",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "queries.createPathQuery": {
+          "id": 238,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "queries/CreatePathQuery",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "queries.getPathQueryResult": {
+          "id": 239,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "queries/GetPathQueryResult",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "queries.destroyPathQuery": {
+          "id": 240,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "queries/DestroyPathQuery",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "queries.voxelRay": {
+          "id": 241,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "queries/VoxelRay",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "queries.waterServerUpdate": {
+          "id": 242,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "queries/WaterServerUpdate",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "queries.waterInside": {
+          "id": 243,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "queries/WaterInside",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "queries.waterInArea": {
+          "id": 244,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "queries/WaterInArea",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "queries.waterAdd": {
+          "id": 245,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "queries/WaterAdd",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "queries.waterRemove": {
+          "id": 246,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "queries/WaterRemove",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "queries.waterClearBox": {
+          "id": 247,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "queries/WaterClearBox",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.buildingConfigFind": {
+          "id": 248,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "build/BuildingConfigFind",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.baseColumnAcquire": {
+          "id": 249,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "build/BaseColumnAcquire",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.baseColumnSeekBrick": {
+          "id": 250,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "build/BaseColumnSeekBrick",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.baseBrickDecode": {
+          "id": 251,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "build/BaseBrickDecode",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.baseColumnRelease": {
+          "id": 252,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "build/BaseColumnRelease",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.voxelDamageGet": {
+          "id": 253,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "build/VoxelDamageGet",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.voxelDamageAdd": {
+          "id": 254,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "build/VoxelDamageAdd",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.voxelGridRead": {
+          "id": 255,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "build/VoxelGridRead",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.voxelGridReady": {
+          "id": 256,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "build/VoxelGridReady",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.voxelWrite": {
+          "id": 257,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "build/VoxelWrite",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.noBuildZoneQuery": {
+          "id": 258,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "build/NoBuildZoneQuery",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.playableAreaContains": {
+          "id": 259,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "build/PlayableAreaContains",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "build.saveRegions": {
+          "id": 260,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "build/SaveRegions",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "build.waterSaveRecord": {
+          "id": 261,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "build/WaterSaveRecord",
+          "modes": [
+            "observe",
+            "before"
+          ],
+          "taps": []
+        },
+        "core.registerSingleton": {
+          "id": 262,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "RegisterSingleton",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "core.waitWorldJobs": {
+          "id": 263,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "WaitWorldJobs",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "content.defaultInventoryAcquire": {
+          "id": 264,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "content/DefaultInventoryAcquire",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "content.itemRegistryUpdate": {
+          "id": 265,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "content/ItemRegistryUpdate",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "content.lootItems": {
+          "id": 266,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "content/LootItems",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "override"
+          ],
+          "taps": []
+        },
+        "content.locaLookup": {
+          "id": 267,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "content/LocaLookup",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "content.locaRecord": {
+          "id": 268,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "content/LocaRecord",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "content.locaSlotFind": {
+          "id": 269,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "content/LocaSlotFind",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "content.uiTextureGet": {
+          "id": 270,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "content/UiTextureGet",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "content.recipeAll": {
+          "id": 271,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "content/RecipeAll",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "override"
+          ],
+          "taps": []
+        },
+        "content.craftMenuCategories": {
+          "id": 272,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "content/CraftMenuCategories",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "content.itemShown": {
+          "id": 273,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "content/ItemShown",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "gamedata.registerTemplateInfo": {
+          "id": 274,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gamedata/RegisterTemplateInfo",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gamedata.getBuffType": {
+          "id": 275,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gamedata/GetBuffType",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "limits.giftRange": {
+          "id": 276,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "limits/GiftRange",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "assets.resourceInit": {
+          "id": 277,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "assets/ResourceInit",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "assets.resourceByKey": {
+          "id": 278,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "assets/ResourceByKey",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "assets.resourceData": {
+          "id": 279,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "assets/ResourceData",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "assets.resourceKeyOf": {
+          "id": 280,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "assets/ResourceKeyOf",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "assets.resourcesByType": {
+          "id": 281,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "assets/ResourcesByType",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "assets.kfcContentMap": {
+          "id": 282,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "assets/KfcContentMap",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "assets.asyncIoCreate": {
+          "id": 283,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "assets/AsyncIoCreate",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "assets.uiTexturePopulate": {
+          "id": 284,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "assets/UiTexturePopulate",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "net.sessionRead": {
+          "id": 285,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "net/SessionRead",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "net.sessionFree": {
+          "id": 286,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "net/SessionFree",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "net.sessionAlloc": {
+          "id": 287,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "net/SessionAlloc",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "net.sessionCommit": {
+          "id": 288,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "net/SessionCommit",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "net.sessionAbort": {
+          "id": 289,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "net/SessionAbort",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "net.sendLoginResult": {
+          "id": 290,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "net/SendLoginResult",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "net.sessionKickMachine": {
+          "id": 291,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "server",
+          "stability": "service",
+          "symbol": "net/SessionKickMachine",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "net.machineLogin": {
+          "id": 292,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "net/MachineLogin",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "net.replicationEnqueue": {
+          "id": 293,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "net/ReplicationEnqueue",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "net.serverReceive": {
+          "id": 294,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "net/ServerReceive",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": [
+            "syncReturn",
+            "machineRead",
+            "machineDispatch",
+            "playerDispatch"
+          ]
+        },
+        "net.clientReceive": {
+          "id": 295,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "net/ClientReceive",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": [
+            "machineRead",
+            "machineDispatch",
+            "playerDispatch"
+          ]
+        },
+        "net.clientGameplayReady": {
+          "id": 296,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "net/ClientGameplayReady",
+          "modes": [],
+          "taps": [
+            "entry"
+          ]
+        },
+        "net.createEntityReader": {
+          "id": 297,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "net/CreateEntityReader",
+          "modes": [
+            "call"
+          ],
+          "taps": [
+            "templateCall",
+            "templateMiss"
+          ]
+        },
+        "net.relevanceStep": {
+          "id": 298,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "server",
+          "stability": "internal",
+          "symbol": "net/RelevanceStep",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "repl.sendStep": {
+          "id": 299,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "repl/SendStep",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "repl.sendCallback": {
+          "id": 300,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "repl/SendCallback",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "repl.entityWriter": {
+          "id": 301,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "repl/EntityWriter",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "repl.deltaWriter": {
+          "id": 302,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "repl/DeltaWriter",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "repl.stateIndex": {
+          "id": 303,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "repl/StateIndex",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "repl.ackReceive": {
+          "id": 304,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "repl/AckReceive",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "repl.ecsReset": {
+          "id": 305,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "repl/EcsReset",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "repl.clientStore": {
+          "id": 306,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "repl/ClientStore",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "repl.decode": {
+          "id": 307,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "repl/Decode",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "repl.snapshot": {
+          "id": 308,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "repl/Snapshot",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "override"
+          ],
+          "taps": []
+        },
+        "repl.schemaEncode": {
+          "id": 309,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "repl/SchemaEncode",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "repl.schemaDecode": {
+          "id": 310,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "repl/SchemaDecode",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "repl.prepare": {
+          "id": 311,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "server",
+          "stability": "internal",
+          "symbol": "repl/Prepare",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "repl.resetMachine": {
+          "id": 312,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "server",
+          "stability": "internal",
+          "symbol": "repl/ResetMachine",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "repl.relevanceDriver": {
+          "id": 313,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "server",
+          "stability": "internal",
+          "symbol": "repl/RelevanceDriver",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "repl.ackProcess": {
+          "id": 314,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "server",
+          "stability": "internal",
+          "symbol": "repl/AckProcess",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "repl.recordSent": {
+          "id": 315,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "server",
+          "stability": "internal",
+          "symbol": "repl/RecordSent",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "repl.templateState": {
+          "id": 316,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "server",
+          "stability": "internal",
+          "symbol": "repl/TemplateState",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "saves.requestServerSave": {
+          "id": 317,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "saves/RequestServerSave",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "saves.save2WriteWorld": {
+          "id": 318,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "saves/Save2WriteWorld",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "saves.loadSavegameStep": {
+          "id": 319,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "saves/LoadSavegameStep",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "labbot.sessionPublish": {
+          "id": 320,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "server",
+          "stability": "internal",
+          "symbol": "labbot/SessionPublish",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "labbot.addPlayer": {
+          "id": 321,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "server",
+          "stability": "internal",
+          "symbol": "labbot/AddPlayer",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "labbot.save2Receive": {
+          "id": 322,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "server",
+          "stability": "internal",
+          "symbol": "labbot/Save2Receive",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "labbot.arrayReserve": {
+          "id": 323,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "server",
+          "stability": "internal",
+          "symbol": "labbot/ArrayReserve",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "abilities.registerNative": {
+          "id": 324,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "abilities/RegisterNative",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "abilities.getProgram": {
+          "id": 325,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "abilities/GetProgram",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "abilities.createInstance": {
+          "id": 326,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "abilities/CreateInstance",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "abilities.runImpact": {
+          "id": 327,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "abilities/RunImpact",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "abilities.instanceLookup": {
+          "id": 328,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "abilities/InstanceLookup",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "abilities.triggerSequence": {
+          "id": 329,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "abilities/TriggerSequence",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "abilities.scheduleEnd": {
+          "id": 330,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "impact/ScheduleEnd",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "audio.soundStart": {
+          "id": 331,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "audio/SoundStart",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "audio.soundStop": {
+          "id": 332,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "audio/SoundStop",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "audio.soundSetVolume": {
+          "id": 333,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "audio/SoundSetVolume",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "audio.soundSetPosition": {
+          "id": 334,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "audio/SoundSetPosition",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "audio.soundIsPlaying": {
+          "id": 335,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "audio/SoundIsPlaying",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "audio.soundScenesInit": {
+          "id": 336,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "audio/SoundScenesInit",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "audio.voiceoverRequest": {
+          "id": 337,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "audio/VoiceoverRequest",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "audio.voiceoverSetPosition": {
+          "id": 338,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "audio/VoiceoverSetPosition",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "audio.voiceoverUpdate": {
+          "id": 339,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "audio/VoiceoverUpdate",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "audio.voiceoverLorePush": {
+          "id": 340,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "audio/VoiceoverLorePush",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "chat.markSent": {
+          "id": 341,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "chat/MarkSent",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "gameplay.placeBlueprint": {
+          "id": 342,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gameplay/PlaceBlueprint",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": [
+            "placeBlueprintMaterial"
+          ]
+        },
+        "gameplay.placeProp": {
+          "id": 343,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gameplay/PlaceProp",
+          "modes": [],
+          "taps": [
+            "body",
+            "done",
+            "doneFalse"
+          ]
+        },
+        "gameplay.dismantleBlock": {
+          "id": 344,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gameplay/DismantleBlock",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "gameplay.dismantleBlock2": {
+          "id": 345,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gameplay/DismantleBlock2",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "gameplay.pickUpProp": {
+          "id": 346,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gameplay/PickUpProp",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "gameplay.craftRecipe": {
+          "id": 347,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gameplay/CraftRecipe",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "gameplay.queueSpawn": {
+          "id": 348,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "gameplay/QueueSpawn",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "pins.create": {
+          "id": 349,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "pins/Create",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "pins.remove": {
+          "id": 350,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "pins/Remove",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "pins.listHeader": {
+          "id": 351,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "pins/ListHeader",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "pins.generation": {
+          "id": 352,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "pins/Generation",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "pins.registry": {
+          "id": 353,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "pins/Registry",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "npcai.factionHostile": {
+          "id": 354,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "npcai/FactionHostile",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "npcai.factionFriend": {
+          "id": 355,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "npcai/FactionFriend",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "npcai.factionFriendOpt": {
+          "id": 356,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "npcai/FactionFriendOpt",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "npcspeech.npcBubble": {
+          "id": 357,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "npcspeech/NpcBubble",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "npcspeech.bubbleDraw": {
+          "id": 358,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "npcspeech/BubbleDraw",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "npcdialog.dialogUpdate": {
+          "id": 359,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "npcdialog/DialogUpdate",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "npcdialog.setLine": {
+          "id": 360,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "npcdialog/SetLine",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "npcdialog.buildTopics": {
+          "id": 361,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "npcdialog/BuildTopics",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "npcdialog.sayLine": {
+          "id": 362,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "npcdialog/SayLine",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "npcdialog.dialogWindow": {
+          "id": 363,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "npcdialog/DialogWindow",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "players.actionReset": {
+          "id": 364,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "players/ActionReset",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "players.subSequence": {
+          "id": 365,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "players/SubSequence",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "players.xpForLevel": {
+          "id": 366,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "players/XpForLevel",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "players.levelCap": {
+          "id": 367,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "players/LevelCap",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "players.skillPointsPerLevel": {
+          "id": 368,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "players/SkillPointsPerLevel",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "players.skillPointsTotal": {
+          "id": 369,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "players/SkillPointsTotal",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "players.knowledgePoints": {
+          "id": 370,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "players/KnowledgePoints",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "players.knowledgeIndex": {
+          "id": 371,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "players/KnowledgeIndex",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "players.knowledgePlayerContext": {
+          "id": 372,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "players/KnowledgePlayerContext",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "players.knowledgeQueuePush": {
+          "id": 373,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "players/KnowledgeQueuePush",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "skills.nodeById": {
+          "id": 374,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "skills/NodeById",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "skills.nodeSet": {
+          "id": 375,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "skills/NodeSet",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "skills.pointsSpent": {
+          "id": 376,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "skills/PointsSpent",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "skills.reachable": {
+          "id": 377,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "skills/Reachable",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "skills.treeConnected": {
+          "id": 378,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "skills/TreeConnected",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "skills.uiRebuild": {
+          "id": 379,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "skills/UiRebuild",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "players.updatePlayerLevelStats": {
+          "id": 380,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "players/UpdatePlayerLevelStats",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "quests.blockStore": {
+          "id": 381,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "quests/BlockStore",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "quests.changeListAppend": {
+          "id": 382,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "quests/ChangeListAppend",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "quests.knowledgeApplyOp": {
+          "id": 383,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "quests/KnowledgeApplyOp",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "quests.knowledgeApplyPlayer": {
+          "id": 384,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "quests/KnowledgeApplyPlayer",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "quests.knowledgeApplyQueue": {
+          "id": 385,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "quests/KnowledgeApplyQueue",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "quests.queryEval": {
+          "id": 386,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "quests/QueryEval",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "quests.questReward": {
+          "id": 387,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "quests/QuestReward",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": [
+            "rewardPaid"
+          ]
+        },
+        "quests.staticPlayerFind": {
+          "id": 388,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "quests/StaticPlayerFind",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "quests.staticWorldFind": {
+          "id": 389,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "quests/StaticWorldFind",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "quests.npcEvalUnlocks": {
+          "id": 390,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "quests/NpcEvalUnlocks",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "quests.npcRegistrySetUnlocks": {
+          "id": 391,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "quests/NpcRegistrySetUnlocks",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "quests.npcIsUnlocked": {
+          "id": 392,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "quests/NpcIsUnlocked",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "quests.npcFind": {
+          "id": 393,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "quests/NpcFind",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "routines.villagerWorker": {
+          "id": 394,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "routines/VillagerWorker",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "routines.decideTask": {
+          "id": 395,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "routines/DecideTask",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "routines.setDecision": {
+          "id": 396,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "routines/SetDecision",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "routines.setState": {
+          "id": 397,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "routines/SetState",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "routines.finishState": {
+          "id": 398,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "routines/FinishState",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "routines.sleepCheck": {
+          "id": 399,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "routines/SleepCheck",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "routines.processCommands": {
+          "id": 400,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "routines/ProcessCommands",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "routines.baseAdoption": {
+          "id": 401,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "routines/BaseAdoption",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "settings.sendServerInfo": {
+          "id": 402,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "settings/SendServerInfo",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "settings.worldSettingsStore": {
+          "id": 403,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "settings/WorldSettingsStore",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "skills.treeLoad": {
+          "id": 404,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "skills/TreeLoad",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "skills.loginCheck": {
+          "id": 405,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "skills/LoginCheck",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "skills.levelsValid": {
+          "id": 406,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "skills/LevelsValid",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "skills.writeAccess": {
+          "id": 407,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "skills/WriteAccess",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "skills.isUnlocked": {
+          "id": 408,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "skills/IsUnlocked",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "skills.reset": {
+          "id": 409,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "skills/Reset",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "skills.treeUi": {
+          "id": 410,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "skills/TreeUi",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "skills.treePage": {
+          "id": 411,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "skills/TreePage",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "skills.uiLayerBegin": {
+          "id": 412,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "skills/UiLayerBegin",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "skills.uiLayerEnd": {
+          "id": 413,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "skills/UiLayerEnd",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "steamguard.reportAchievements": {
+          "id": 414,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "steamguard/ReportAchievements",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "time.setTimeOfDay": {
+          "id": 415,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "time/SetTimeOfDay",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "time.todToGameTime": {
+          "id": 416,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "time/TodToGameTime",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "time.gameTimeToTod": {
+          "id": 417,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "time/GameTimeToTod",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "time.getGameTime": {
+          "id": 418,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "time/GetGameTime",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "time.setTimeScale": {
+          "id": 419,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "time/SetTimeScale",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "time.weatherUpdate": {
+          "id": 420,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "time/WeatherUpdate",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "time.weatherUpdateLayers": {
+          "id": 421,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "time/WeatherUpdateLayers",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "time.weatherRemoveInstance": {
+          "id": 422,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "time/WeatherRemoveInstance",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "time.weatherStartPhenomenon": {
+          "id": 423,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "time/WeatherStartPhenomenon",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "tools.historyBegin": {
+          "id": 424,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "tools/HistoryBegin",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "tools.historyDiscard": {
+          "id": 425,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "tools/HistoryDiscard",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "tools.materialSelector": {
+          "id": 426,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "tools/MaterialSelector",
+          "modes": [],
+          "taps": [
+            "body",
+            "done",
+            "stockRowsRet"
+          ]
+        },
+        "tools.materialPreview": {
+          "id": 427,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "tools/MaterialPreview",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "tools.terrainCarveKernel": {
+          "id": 428,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "tools/TerrainCarveKernel",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "tools.terrainCarveDispatch": {
+          "id": 429,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "tools/TerrainCarveDispatch",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "tools.removeBuildingVoxels": {
+          "id": 430,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "tools/RemoveBuildingVoxels",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "tools.terrainCostBuild": {
+          "id": 431,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "tools/TerrainCostBuild",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "tools.terrainCostScale": {
+          "id": 432,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "tools/TerrainCostScale",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "tools.materialListAppend": {
+          "id": 433,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "tools/MaterialListAppend",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.ammoFinalizer": {
+          "id": 434,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/AmmoFinalizer",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "ui.ammoPick": {
+          "id": 435,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/AmmoPick",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "ui.ammoSelectAction": {
+          "id": 436,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/AmmoSelectAction",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "ui.ammoListDraw": {
+          "id": 437,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/AmmoListDraw",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "vfx.createInstance": {
+          "id": 438,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "vfx/CreateInstance",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "vfx.fxStart": {
+          "id": 439,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "vfx/FxStart",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "vfx.fxUpdate": {
+          "id": 440,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "vfx/FxUpdate",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "vfx.fxPlayAt": {
+          "id": 441,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "vfx/FxPlayAt",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "vfx.fxPlayAttached": {
+          "id": 442,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "vfx/FxPlayAttached",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "vfx.fxStop": {
+          "id": 443,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "vfx/FxStop",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "vfx.fxLookup": {
+          "id": 444,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "vfx/FxLookup",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "vfx.setParameter": {
+          "id": 445,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "vfx/SetParameter",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "vfx.setTransform": {
+          "id": 446,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "vfx/SetTransform",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "vfx.renderCreateVfx": {
+          "id": 447,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "vfx/RenderCreateVfx",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "vfx.resolve": {
+          "id": 448,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "vfx/Resolve",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "visuals.resolveEquipmentVisuals": {
+          "id": 449,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "visuals/ResolveEquipmentVisuals",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "set.combatXp": {
+          "id": 450,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "set/CombatXp",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "emf.chatClientSend": {
+          "id": 451,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "emf/ChatClientSend",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "emf.clientOutboxFlush": {
+          "id": 452,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "emf/ClientOutboxFlush",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "emf.serverWorldSetup": {
+          "id": 453,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "emf/ServerWorldSetup",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "emf.writeOther": {
+          "id": 454,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "emf/WriteOther",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "emf.clientWorldSetup": {
+          "id": 455,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "emf/ClientWorldSetup",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "emf.queueChatMessage": {
+          "id": 456,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "emf/QueueChatMessage",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "emf.uiFrame": {
+          "id": 457,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "emf/UiFrame",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "emf.pregameState": {
+          "id": 458,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "emf/PregameState",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "emf.characterSelected": {
+          "id": 459,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "emf/CharacterSelected",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "spawn.createEntity": {
+          "id": 460,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "spawn/CreateEntity",
+          "modes": [
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "ui.uiScopeOpen": {
+          "id": 461,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/UiScopeOpen",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "world.getComponentByHash": {
+          "id": 462,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "world/GetComponentByHash",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "world.getComponentByHashWrite": {
+          "id": 463,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "world/GetComponentByHashWrite",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "core.addLogListener": {
+          "id": 464,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "AddLogListener",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "core.gameLog": {
+          "id": 465,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "GameLog",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "ui.actionHints": {
+          "id": 466,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ActionHints",
+          "modes": [],
+          "taps": [
+            "entry",
+            "actionRowEnd"
+          ]
+        },
+        "ui.actionHint": {
+          "id": 467,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ActionHint",
+          "modes": [],
+          "taps": [
+            "entry",
+            "copied"
+          ]
+        },
+        "ui.registryDestroy": {
+          "id": 468,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/UiRegistryDestroy",
+          "modes": [],
+          "taps": [
+            "entry"
+          ]
+        },
+        "ui.mapHoverCard": {
+          "id": 469,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/MapHoverRead",
+          "modes": [],
+          "taps": [
+            "entry"
+          ]
+        },
+        "ui.drawDamageNumber": {
+          "id": 470,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/DrawDamageNumber",
+          "modes": [],
+          "taps": [
+            "afterAnim",
+            "immuneTextCall",
+            "immuneDrawCall"
+          ]
+        },
+        "ui.drawDamageNumberValue": {
+          "id": 471,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/DrawDamageNumberValue",
+          "modes": [],
+          "taps": [
+            "afterFormat",
+            "afterTextLine"
+          ]
+        },
+        "ui.lootLogWindow": {
+          "id": 472,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/LootLogWindow",
+          "modes": [],
+          "taps": [
+            "xpUpdateCall",
+            "xpDrawCall"
+          ]
+        },
+        "ui.entityAltarUi": {
+          "id": 473,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/EntityAltarUi",
+          "modes": [],
+          "taps": [
+            "flameAltarValuesBefore",
+            "flameAltarValuesAfter",
+            "flameAltarActionsBefore",
+            "flameAltarActionsAfter",
+            "altarUpgradeActionsAfter"
+          ]
+        },
+        "ui.gemForgeMenu": {
+          "id": 474,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/GemForgeMenu",
+          "modes": [],
+          "taps": [
+            "selectResolve",
+            "end"
+          ]
+        },
+        "ui.gemForgeActions": {
+          "id": 475,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/GemForgeActions",
+          "modes": [],
+          "taps": [
+            "affordSlot",
+            "affordUpgrade"
+          ]
+        },
+        "ui.gemForgeLists": {
+          "id": 476,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/GemForgeLists",
+          "modes": [],
+          "taps": [
+            "weaponsMask"
+          ]
+        },
+        "ui.gemForgeCandidates": {
+          "id": 477,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/GemForgeCandidates",
+          "modes": [],
+          "taps": [
+            "carrierMask"
+          ]
+        },
+        "ui.entityCheckQuery": {
+          "id": 478,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "ui/EntityCheckQuery",
+          "modes": [],
+          "taps": [
+            "queryHook"
+          ]
+        },
+        "ui.entityNpcWindow": {
+          "id": 479,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/EntityNpcWindow",
+          "modes": [],
+          "taps": [
+            "npcGate"
+          ]
+        },
+        "chat.lineRender": {
+          "id": 480,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "chatui/LineRender",
+          "modes": [],
+          "taps": [
+            "textEscapeReturn",
+            "nameStyleReturn",
+            "textReturn"
+          ]
+        },
+        "chat.hudChatWindow": {
+          "id": 481,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "chatui/HudChatWindow",
+          "modes": [],
+          "taps": [
+            "hudSendCall"
+          ]
+        },
+        "client.inputWriter": {
+          "id": 482,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "client/InputWriter",
+          "modes": [],
+          "taps": [
+            "inputObserved",
+            "cameraWritten"
+          ]
+        },
+        "client.inputMessage": {
+          "id": 483,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "client/InputMessage",
+          "modes": [],
+          "taps": [
+            "copy"
+          ]
+        },
+        "preview.localProducer": {
+          "id": 484,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/LocalProducer",
+          "modes": [],
+          "taps": [
+            "predicateResult"
+          ]
+        },
+        "preview.clientTeardown": {
+          "id": 485,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/ClientTeardown",
+          "modes": [],
+          "taps": [
+            "teardownHook"
+          ]
+        },
+        "ui.itemDetailBar": {
+          "id": 486,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/DetailBarDraw",
+          "modes": [],
+          "taps": [
+            "barDraw"
+          ]
+        },
+        "ui.backpackScreen": {
+          "id": 487,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/BackpackCollectSlots",
+          "modes": [],
+          "taps": [
+            "collectSlots",
+            "gridDrawCall",
+            "gridAfterDraw"
+          ]
+        },
+        "ui.systemMenuColumn": {
+          "id": 488,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/SystemMenuColumnOpened",
+          "modes": [],
+          "taps": [
+            "opened",
+            "closing"
+          ]
+        },
+        "ui.hudMenuController": {
+          "id": 489,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/HudMenuTabRead",
+          "modes": [],
+          "taps": [
+            "tabRead",
+            "closeTest"
+          ]
+        },
+        "ui.mapCentering": {
+          "id": 490,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/MapCenteringOpen",
+          "modes": [],
+          "taps": [
+            "open"
+          ]
+        },
+        "chat.markupParser": {
+          "id": 491,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "chatui/MarkupTagMiss",
+          "modes": [],
+          "taps": [
+            "tagMiss",
+            "closeMiss"
+          ]
+        },
+        "chat.hudChatGate": {
+          "id": 492,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "chatui/HudChatGate",
+          "modes": [],
+          "taps": [
+            "gate"
+          ]
+        },
+        "chat.openGate": {
+          "id": 493,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "chatui/ChatOpenGate",
+          "modes": [],
+          "taps": [
+            "gate"
+          ]
+        },
+        "client.cursorTrace": {
+          "id": 494,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "client/CrosshairObserved",
+          "modes": [],
+          "taps": [
+            "crosshairObserved",
+            "cursorQueryObserved"
+          ]
+        },
+        "render.outlinePalette0": {
+          "id": 495,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "outline/Palette0.Group1",
+          "modes": [],
+          "taps": [
+            "group1",
+            "group2"
+          ]
+        },
+        "render.outlinePalette1": {
+          "id": 496,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "outline/Palette1.Group1",
+          "modes": [],
+          "taps": [
+            "group1",
+            "group2"
+          ]
+        },
+        "items.createPide": {
+          "id": 497,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/CreatePide",
+          "modes": [],
+          "taps": [
+            "pideSpawn",
+            "pideRarity"
+          ]
+        },
+        "items.armorSlot": {
+          "id": 498,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/ArmorSlot",
+          "modes": [],
+          "taps": [
+            "armorSlotBase",
+            "armorSlotEnd"
+          ]
+        },
+        "gameplay.inventorySort": {
+          "id": 499,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "gameplay/InventorySort",
+          "modes": [],
+          "taps": [
+            "sortTxReady",
+            "sortTake",
+            "sortPut"
+          ]
+        },
+        "items.actorSpawnUpdate": {
+          "id": 500,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/ActorSpawnUpdate",
+          "modes": [],
+          "taps": [
+            "spawnWearCall"
+          ]
+        },
+        "items.areaDeposit": {
+          "id": 501,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/AreaDeposit",
+          "modes": [],
+          "taps": [
+            "areaDepositStockRet"
+          ]
+        },
+        "stations.clientCraftingMenuOption": {
+          "id": 502,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "stations/client.AvailableOptionRet",
+          "modes": [],
+          "taps": [
+            "availableOptionRet"
+          ]
+        },
+        "locks.evalLock": {
+          "id": 503,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "locks/LockCountRet",
+          "modes": [],
+          "taps": [
+            "lockCountRet"
+          ]
+        },
+        "locks.interactionAttemptPay": {
+          "id": 504,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "locks/LockPaid",
+          "modes": [],
+          "taps": [
+            "lockPaid"
+          ]
+        },
+        "locks.clientLockedPrompt": {
+          "id": 505,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "locks/client.UiLockCountRet",
+          "modes": [],
+          "taps": [
+            "uiLockCountRet"
+          ]
+        },
+        "locks.clientPromptDraw": {
+          "id": 506,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "locks/client.LockRowCount",
+          "modes": [],
+          "taps": [
+            "lockRowCount"
+          ]
+        },
+        "respec.clientNodeDetails": {
+          "id": 507,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "respec/client.NodeCountRet",
+          "modes": [],
+          "taps": [
+            "nodeCountRet"
+          ]
+        },
+        "respec.clientAltarReskill": {
+          "id": 508,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "respec/client.AltarCountRet",
+          "modes": [],
+          "taps": [
+            "altarCountRet"
+          ]
+        },
+        "respec.clientTreeHeader": {
+          "id": 509,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "respec/client.HeaderCountRet",
+          "modes": [],
+          "taps": [
+            "headerCountRet"
+          ]
+        },
+        "build.cursorCheck": {
+          "id": 510,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "build/CursorStockRet",
+          "modes": [],
+          "taps": [
+            "cursorStockRet"
+          ]
+        },
+        "combat.seqAdvance": {
+          "id": 511,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "speed/SeqAdvance",
+          "modes": [],
+          "taps": [
+            "seqClock"
+          ]
+        },
+        "combat.graphWrap": {
+          "id": 512,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "speed/GraphWrap",
+          "modes": [],
+          "taps": [
+            "graphBind"
+          ]
+        },
+        "combat.rangedWeaponUpdate": {
+          "id": 513,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "speed/BowTiming",
+          "modes": [],
+          "taps": [
+            "bowTiming"
+          ]
+        },
+        "combat.animGraphSlotsUpdate": {
+          "id": 514,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "speed/HandSlots",
+          "modes": [],
+          "taps": [
+            "handSlots"
+          ]
+        },
+        "combat.sequenceEventCollider": {
+          "id": 515,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "speed/ColliderCreate",
+          "modes": [],
+          "taps": [
+            "colliderCreate",
+            "colliderMove"
+          ]
+        },
+        "combat.castShapeInner": {
+          "id": 516,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "speed/ContactWriter",
+          "modes": [],
+          "taps": [
+            "contactWriter"
+          ]
+        },
+        "combat.impactPrepareHelper": {
+          "id": 517,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "speed/ImpactContacts",
+          "modes": [],
+          "taps": [
+            "impactContacts"
+          ]
+        },
+        "combat.fallDamageInfliction": {
+          "id": 518,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/FallCheck",
+          "modes": [],
+          "taps": [
+            "fallCheck",
+            "fallStore"
+          ]
+        },
+        "combat.regenProgram": {
+          "id": 519,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "combat/RegenProgram",
+          "modes": [],
+          "taps": [
+            "regenAdd"
+          ]
+        },
+        "combat.changeAttributeValue": {
+          "id": 520,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/AttrChangeRecord",
+          "modes": [],
+          "taps": [
+            "attrChangeRecord"
+          ]
+        },
+        "rules.cursorFlags": {
+          "id": 521,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "rules/CursorFlags",
+          "modes": [],
+          "taps": [
+            "cursorFlagsStored",
+            "cursorFlagsOccupied",
+            "altarPlacementFinal"
+          ]
+        },
+        "rules.altarCursorMain": {
+          "id": 522,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "rules/AltarCursorMain",
+          "modes": [],
+          "taps": [
+            "altarPlacementCapture"
+          ]
+        },
+        "rules.altarRemovalCheck": {
+          "id": 523,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "rules/AltarRemovalLayout",
+          "modes": [],
+          "taps": [
+            "altarRemovalInhibitor"
+          ]
+        },
+        "rules.serverCursorNoPrediction": {
+          "id": 524,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "rules/CursorReported",
+          "modes": [],
+          "taps": [
+            "cursorReported",
+            "zoneFlag"
+          ]
+        },
+        "rules.playerCanTriggerGlider": {
+          "id": 525,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "rules/GliderAllowed",
+          "modes": [],
+          "taps": [
+            "gliderAllowed"
+          ]
+        },
+        "rules.gravityApplyVelocityActor": {
+          "id": 526,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "rules/GlideGravity",
+          "modes": [],
+          "taps": [
+            "glideGravity",
+            "flightGravity",
+            "fallLimit"
+          ]
+        },
+        "rules.locomotionState": {
+          "id": 527,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "rules/LocoStateWrite",
+          "modes": [],
+          "taps": [
+            "locoStateWrite"
+          ]
+        },
+        "rules.playerControlActionSequence": {
+          "id": 528,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "rules/FlyGate",
+          "modes": [],
+          "taps": [
+            "flyGate"
+          ]
+        },
+        "rules.fogResistanceUpdate": {
+          "id": 529,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "rules/ShroudDrain",
+          "modes": [],
+          "taps": [
+            "shroudDrain"
+          ]
+        },
+        "rules.staminaDepletionGlider": {
+          "id": 530,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "rules/GlideStamina",
+          "modes": [],
+          "taps": [
+            "glideStamina"
+          ]
+        },
+        "rules.actorRotation": {
+          "id": 531,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "rules/GlideSteerInput",
+          "modes": [],
+          "taps": [
+            "glideSteer"
+          ]
+        },
+        "rules.fillUiHealthbar": {
+          "id": 532,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "rules/client.Healthbar",
+          "modes": [],
+          "taps": [
+            "healthbarRay"
+          ]
+        },
+        "rules.hudCompass": {
+          "id": 533,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "rules/client.HudCompass",
+          "modes": [],
+          "taps": [
+            "playerCompassDistance"
+          ]
+        },
+        "rules.playerNameplates": {
+          "id": 534,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "rules/client.PlayerNameplates",
+          "modes": [],
+          "taps": [
+            "playerNameplateDistance"
+          ]
+        },
+        "combat.deathProgram": {
+          "id": 535,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "combat/DeathProgram",
+          "modes": [],
+          "taps": [
+            "deathBoundary"
+          ]
+        },
+        "worldtables.previewFill": {
+          "id": 536,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "worldtables/PreviewSizeCheck",
+          "modes": [],
+          "taps": [
+            "sizeCheck"
+          ]
+        },
+        "worldtables.previewRotate": {
+          "id": 537,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "worldtables/PreviewRotate",
+          "modes": [],
+          "taps": [
+            "rotateAllocator"
+          ]
+        },
+        "content.lootContainerGenerate": {
+          "id": 538,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "content/LootContainerGenerate",
+          "modes": [],
+          "taps": [
+            "contextBuilt"
+          ]
+        },
+        "content.itemTooltip": {
+          "id": 539,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "content/ItemShownTooltip",
+          "modes": [],
+          "taps": [
+            "shownTool"
+          ]
+        },
+        "content.itemPresentation": {
+          "id": 540,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "content/ItemShownPresentation",
+          "modes": [],
+          "taps": [
+            "shownTool"
+          ]
+        },
+        "limits.altarUiFill": {
+          "id": 541,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "limits/AltarUiFill",
+          "modes": [],
+          "taps": [
+            "fillGuard"
+          ]
+        },
+        "net.sessionReceiveLoop": {
+          "id": 542,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "server",
+          "stability": "internal",
+          "symbol": "net/SessionReceiveLoop",
+          "modes": [],
+          "taps": [
+            "entry",
+            "next"
+          ]
+        },
+        "camera.renderFovSelected": {
+          "id": 543,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "camera/RenderFovSelected",
+          "modes": [],
+          "taps": [
+            "fovSelected"
+          ]
+        },
+        "camera.visualFrameReady": {
+          "id": 544,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "camera/VisualFrameReady",
+          "modes": [],
+          "taps": [
+            "frameReady"
+          ]
+        },
+        "markers.replicateHiddenTest": {
+          "id": 545,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "markers/ReplicateHiddenTest",
+          "modes": [],
+          "taps": [
+            "hiddenTest"
+          ]
+        },
+        "markers.mapDeleteRead": {
+          "id": 546,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "markers/MapDeleteRead",
+          "modes": [],
+          "taps": [
+            "deleteRead"
+          ]
+        },
+        "pacing.loopWait": {
+          "id": 547,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "pacing/LoopWait",
+          "modes": [],
+          "taps": [
+            "loopWait"
+          ]
+        },
+        "pacing.messageWait": {
+          "id": 548,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "pacing/MessageWait",
+          "modes": [],
+          "taps": [
+            "messageWait"
+          ]
+        },
+        "pacing.serverWait": {
+          "id": 549,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "pacing/ServerWait",
+          "modes": [],
+          "taps": [
+            "serverWait"
+          ]
+        },
+        "pacing.defaultWorkers": {
+          "id": 550,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "pacing/DefaultWorkers",
+          "modes": [],
+          "taps": [
+            "defaultWorkers"
+          ]
+        },
+        "pacing.backgroundWorkers": {
+          "id": 551,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "pacing/BackgroundWorkers",
+          "modes": [],
+          "taps": [
+            "backgroundWorkers"
+          ]
+        },
+        "players.jumpTypeChooser": {
+          "id": 552,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "players/JumpTypeChooser",
+          "modes": [],
+          "taps": [
+            "jumpTypeChosen"
+          ]
+        },
+        "quests.knowledgeInputPush": {
+          "id": 553,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "quests/KnowledgeInputPush",
+          "modes": [],
+          "taps": [
+            "inputPush"
+          ]
+        },
+        "quests.dialogLineFound": {
+          "id": 554,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "quests/DialogLineFound",
+          "modes": [],
+          "taps": [
+            "lineFound"
+          ]
+        },
+        "tools.brushQueryFrame": {
+          "id": 555,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "tools/BrushQueryFrame",
+          "modes": [],
+          "taps": [
+            "queryFrame"
+          ]
+        },
+        "visuals.resolveSpawnEntity": {
+          "id": 556,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "visuals/ResolveSpawnEntity",
+          "modes": [],
+          "taps": [
+            "resolveMid"
+          ]
+        },
+        "items.getItemVolume": {
+          "id": 557,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "advanced",
+          "symbol": "items/GetItemVolume",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
+        },
+        "weather.sampleAt": {
+          "id": 558,
+          "since": "0.1.1",
+          "kind": "function",
+          "side": "both",
+          "stability": "advanced",
+          "symbol": "weather/SampleAt",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel",
+            "override"
+          ],
+          "taps": []
         }
       },
       "retired": {},

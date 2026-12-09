@@ -1629,4 +1629,99 @@ public sealed unsafe class GameFunctionsTests : IDisposable
             TestMods.Retire(mod);
         }
     }
+
+    [Fact]
+    public void GeneratedAdvancedDescriptorsWorkEndToEndWithObserveAndOverride()
+    {
+        var eqDesc = GameFunctions.Items.EquipItem;
+        var volDesc = GameFunctions.Items.GetItemVolume;
+        var weatherDesc = GameFunctions.Weather.SampleAt;
+        var compDesc = GameFunctions.World.GetComponent;
+
+        Assert.Equal("items.equipItem", eqDesc.Id);
+        Assert.Equal(0x00360005u, eqDesc.StableId);
+        Assert.Equal("items/EquipItem", eqDesc.Symbol);
+        Assert.Equal(GameFunctionStability.Advanced, eqDesc.Stability);
+        Assert.Equal("", eqDesc.Capability);
+
+        Assert.Equal("items.getItemVolume", volDesc.Id);
+        Assert.Equal("items/GetItemVolume", volDesc.Symbol);
+        Assert.Equal(GameFunctionStability.Advanced, volDesc.Stability);
+        Assert.True((volDesc.Modes & (GameFunctionModes.Observe | GameFunctionModes.Override)) ==
+                    (GameFunctionModes.Observe | GameFunctionModes.Override));
+
+        Assert.Equal("weather.sampleAt", weatherDesc.Id);
+        Assert.Equal(GameFunctionThread.ServerTick, weatherDesc.Thread);
+        Assert.Equal("weather.sample", weatherDesc.Capability);
+
+        Assert.Equal("world.getComponent", compDesc.Id);
+        Assert.Equal("", compDesc.Capability);
+
+        FakeGameFunctions.Add(new FakeGameFunctions.FuncEntry
+        {
+            StableId = volDesc.StableId,
+            Id = volDesc.Id,
+            Symbol = volDesc.Symbol,
+            DisplayName = volDesc.DisplayName,
+            Capability = volDesc.Capability,
+            Side = (uint)volDesc.Side,
+            Thread = (uint)volDesc.Thread,
+            Stability = (uint)volDesc.Stability,
+            Modes = (uint)volDesc.Modes,
+        });
+        FakeGameFunctions.Add(new FakeGameFunctions.FuncEntry
+        {
+            StableId = eqDesc.StableId,
+            Id = eqDesc.Id,
+            Symbol = eqDesc.Symbol,
+            DisplayName = eqDesc.DisplayName,
+            Capability = eqDesc.Capability,
+            Side = (uint)eqDesc.Side,
+            Thread = (uint)eqDesc.Thread,
+            Stability = (uint)eqDesc.Stability,
+            Modes = (uint)eqDesc.Modes,
+        });
+
+        var mod = MakeMod("gf-gen-desc");
+        try
+        {
+            long observedVol = 0;
+            bool overrideRan = false;
+            var rObs = TestMods.As(mod, () => GameFunctions.Observe(volDesc, (ref GameFunctionCall c) =>
+            {
+                observedVol = c.RetInt();
+            }));
+            Assert.True(rObs.Ok, rObs.Reason);
+
+            var rOv = TestMods.As(mod, () => GameFunctions.Override(volDesc, (ref GameFunctionCall c) =>
+            {
+                overrideRan = true;
+                c.CallOriginal();
+                c.SetRetInt(c.RetInt() + 10);
+            }));
+            Assert.True(rOv.Ok, rOv.Reason);
+
+            var frame = FakeGameFunctions.DispatchEntry(volDesc.Id, f => f->Rax = 42);
+            Assert.True(overrideRan);
+            Assert.Equal(52UL, frame.Rax);
+            Assert.Equal(52L, observedVol);
+
+            long eqObservedSlot = 0;
+            var rEqObs = TestMods.As(mod, () => GameFunctions.Observe(eqDesc, (ref GameFunctionCall c) =>
+            {
+                eqObservedSlot = c.ArgInt(2);
+            }));
+            Assert.True(rEqObs.Ok, rEqObs.Reason);
+            FakeGameFunctions.DispatchEntry(eqDesc.Id, null, setup: f => f->Gpr[2] = 77);
+            Assert.Equal(77L, eqObservedSlot);
+
+            rEqObs.Handle!.Remove();
+            rOv.Handle!.Remove();
+            rObs.Handle!.Remove();
+        }
+        finally
+        {
+            TestMods.Retire(mod);
+        }
+    }
 }

@@ -299,10 +299,12 @@ class GameFunctionsSigportTests(unittest.TestCase):
             rc2 = gf.main(["export-map", "--root", str(REPO), "--side", "both"])
         self.assertEqual(rc2, 0)
         doc = json.loads(ebuf.getvalue())
-        self.assertEqual(len(doc["functions"]), 6)
+        self.assertEqual(len(doc["functions"]), 558)
         by_id = {f["id"]: f for f in doc["functions"]}
         self.assertIn("server", by_id["items.equipItem"]["rva"])
         self.assertIn("client", by_id["items.equipItem"]["rva"])
+        self.assertIn("server", by_id["items.getItemVolume"]["rva"])
+        self.assertIn("client", by_id["weather.sampleAt"]["rva"])
         self.assertEqual(len(by_id["combat.applyDamage"]["taps"]), 6)
         for tap in by_id["combat.applyDamage"]["taps"]:
             self.assertIn("server", tap["rva"])

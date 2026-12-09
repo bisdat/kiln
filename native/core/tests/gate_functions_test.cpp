@@ -762,6 +762,7 @@ void test_call_and_validation() {
     MockHost host;
     host.side = KILN_SIDE_SERVER;
     host.symbols["items/EquipItem"] = host.image_base + 0x50000;
+    host.symbols["items/GetItemVolume"] = host.image_base + 0x51000;
     host.symbols["clientitems/UiDispatch"] = host.image_base + 0x60000;
     host.advanced_mod_owners.insert(50);
     host.revoked_owners.insert(99);
@@ -771,6 +772,8 @@ void test_call_and_validation() {
     if (!api) return;
 
     KilnCallFrame frame{};
+    KilnGameFuncInfo fi_shared{};
+    fi_shared.size = sizeof(fi_shared);
     // Wrong side (ui.dispatchCommand is CLIENT-only, host is SERVER)
     check(api->call(1, 0x00360003u, &frame) == KILN_GF_ERR_WRONG_SIDE, "call: wrong side -> KILN_GF_ERR_WRONG_SIDE");
     // Mode denied (combat.applyDamage has modes == 0, no CALL)
@@ -785,9 +788,15 @@ void test_call_and_validation() {
     host.threads[KILN_GF_THREAD_JOB_WORKER] = false;
     check(api->call(1, 0x00360005u, &frame) == KILN_ERR_WRONG_THREAD, "call: wrong thread -> KILN_ERR_WRONG_THREAD");
     host.threads[KILN_GF_THREAD_JOB_WORKER] = true;
-    // Capability off
+    // Capability off on 1:1 gated function (items.getItemVolume -> items.volume) returns UNAVAILABLE,
+    // while shared multi-feature items.equipItem stays ungated even when items.equip is off!
+    host.features["items.volume"] = false;
+    check(api->call(1, kiln::gate::functions::items::getItemVolume::kStableId, &frame) == KILN_ERR_UNAVAILABLE,
+          "call: capability off -> KILN_ERR_UNAVAILABLE");
+    host.features["items.volume"] = true;
     host.features["items.equip"] = false;
-    check(api->call(1, 0x00360005u, &frame) == KILN_ERR_UNAVAILABLE, "call: capability off -> KILN_ERR_UNAVAILABLE");
+    check(api->info(0x00360005u, &fi_shared) == KILN_OK && fi_shared.state == KILN_GF_STATE_RESOLVED,
+          "call: shared items.equipItem stays resolved when items.equip is off");
     host.features["items.equip"] = true;
 
     // Advanced mod allowed on items.equipItem (ADVANCED), denied on SERVICE/INTERNAL
@@ -1091,6 +1100,14 @@ void test_generated_bindings_e2e() {
     GameFunctionsCore core(host.make_env(true));
     gf::bind(core.table());
     check(gf::bound() == core.table(), "bindings: bind/bound");
+    check(gf::ui::gameUiFrame::is_resolved() && gf::ui::gameUiFrame::address() == host.image_base + 0x10000,
+          "bindings: ui::gameUiFrame::is_resolved/address");
+    check(gf::ui::gameUiFrame::tap_slotLoaded::is_resolved() &&
+              gf::ui::gameUiFrame::tap_slotLoaded::address() == host.image_base + 0x10047,
+          "bindings: tap_slotLoaded::is_resolved/address");
+    check(!gf::ui::gameUiFrame::tap_confirmInsert::is_resolved() &&
+              gf::ui::gameUiFrame::tap_confirmInsert::address() == 0,
+          "bindings: unresolved tap_confirmInsert::is_resolved/address");
 
     // 9a) ui::gameUiFrame before/after/observe + tap_slotLoaded
     int saw_before = 0, saw_after = 0, saw_obs = 0;
@@ -1112,8 +1129,18 @@ void test_generated_bindings_e2e() {
         auto so = gf::ui::gameUiFrame::observe(2, [&](const gf::ui::gameUiFrame::Event& ev) {
             ++saw_obs;
             check(ev.caller() == 0x7777 && !ev.cancelled(), "bindings: observe caller & !cancelled");
-        });
+        }, 0, 0, "ui.values/GemForgeFrame");
         check(fake && sb && sa && so, "bindings: all RAII handles OK");
+        const json rep_lbl = json::parse(core.report_json_string());
+        bool saw_custom_lbl = false;
+        for (const auto& f : rep_lbl["functions"]) {
+            if (f.value("id", "") == "ui.gameUiFrame") {
+                for (const auto& s : f["subscribers"]) {
+                    if (s.value("label", "") == "ui.values/GemForgeFrame") saw_custom_lbl = true;
+                }
+            }
+        }
+        check(saw_custom_lbl, "bindings: custom label propagated to report_json");
         const auto res = gf::ui::gameUiFrame::invoke_for_test(reinterpret_cast<void*>(0x100),
                                                               reinterpret_cast<void*>(0x200), 0x7777);
         check(res.ok() && saw_before == 1 && saw_after == 1 && saw_obs == 1 &&

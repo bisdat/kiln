@@ -299,10 +299,14 @@ inline void destroy_fake_box(void* p) {
     delete static_cast<Fn*>(p);
 }
 
+inline KilnStr resolve_label(const char* custom, const char* fallback, size_t fallback_len) noexcept {
+    if (custom && custom[0] != '\0') return KilnStr{custom, std::strlen(custom)};
+    return KilnStr{fallback, fallback_len};
+}
+
 template <typename EventT, bool PassApi, bool FlushAfter, typename Fn>
 inline Subscription subscribe_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,
-                                   uint32_t phase, int32_t priority, uint32_t flags, const char* label,
-                                   size_t label_len, Fn&& cb) {
+                                   uint32_t phase, int32_t priority, uint32_t flags, KilnStr label, Fn&& cb) {
     if (!api || !api->subscribe) return Subscription{nullptr, 0, KILN_ERR_UNAVAILABLE};
     using DecayFn = std::decay_t<Fn>;
     using Box = CallbackBox<DecayFn>;
@@ -325,7 +329,7 @@ inline Subscription subscribe_impl(const KilnGateFunctionsApi* api, KilnOwner ow
     desc.phase = phase;
     desc.priority = priority;
     desc.flags = flags;
-    desc.label = KilnStr{label, label_len};
+    desc.label = label;
     desc.destroy_user = &destroy_box<DecayFn>;
     KilnHandle h = 0;
     const KilnResult rc = api->subscribe(owner, &desc, +thunk, box, &h);
@@ -339,7 +343,7 @@ inline Subscription subscribe_impl(const KilnGateFunctionsApi* api, KilnOwner ow
 template <typename EventT, bool FlushAfter, typename Fn>
 inline Subscription subscribe_tap_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,
                                        uint32_t tap_index, uint32_t mode, bool checked, int32_t priority,
-                                       uint32_t flags, const char* label, size_t label_len, Fn&& cb) {
+                                       uint32_t flags, KilnStr label, Fn&& cb) {
     if (!api || !api->subscribe_tap) return Subscription{nullptr, 0, KILN_ERR_UNAVAILABLE};
     using DecayFn = std::decay_t<Fn>;
     using Box = CallbackBox<DecayFn>;
@@ -358,7 +362,7 @@ inline Subscription subscribe_tap_impl(const KilnGateFunctionsApi* api, KilnOwne
     desc.mode = mode;
     desc.priority = priority;
     desc.flags = flags | (checked ? KILN_GF_SUB_CHECKED : 0u);
-    desc.label = KilnStr{label, label_len};
+    desc.label = label;
     desc.destroy_user = &destroy_box<DecayFn>;
     KilnHandle h = 0;
     const KilnResult rc = api->subscribe_tap(owner, &desc, +thunk, box, &h);
@@ -474,6 +478,42 @@ inline const KilnGateFunctionsApi* bind_from(const KilnApi* api) noexcept {
     }
     bind(t);
     return t;
+}
+
+inline bool is_resolved(uint32_t stable_id, const KilnGateFunctionsApi* api = bound()) noexcept {
+    if (!api || !api->info) return false;
+    KilnGameFuncInfo info{};
+    info.size = sizeof(info);
+    if (api->info(stable_id, &info) != KILN_OK) return false;
+    return (info.state == KILN_GF_STATE_RESOLVED || info.state == KILN_GF_STATE_HOOKED) && info.address != 0;
+}
+
+inline bool is_tap_resolved(uint32_t stable_id, uint32_t tap_index,
+                            const KilnGateFunctionsApi* api = bound()) noexcept {
+    if (!api || !api->tap_info) return false;
+    KilnGameFuncTapInfo info{};
+    info.size = sizeof(info);
+    if (api->tap_info(stable_id, tap_index, &info) != KILN_OK) return false;
+    return (info.state == KILN_GF_STATE_RESOLVED || info.state == KILN_GF_STATE_HOOKED) && info.address != 0;
+}
+
+inline uintptr_t address_of(uint32_t stable_id, const KilnGateFunctionsApi* api = bound()) noexcept {
+    if (!api || !api->info) return 0;
+    KilnGameFuncInfo info{};
+    info.size = sizeof(info);
+    if (api->info(stable_id, &info) != KILN_OK) return 0;
+    if (info.state != KILN_GF_STATE_RESOLVED && info.state != KILN_GF_STATE_HOOKED) return 0;
+    return info.address;
+}
+
+inline uintptr_t tap_address_of(uint32_t stable_id, uint32_t tap_index,
+                                const KilnGateFunctionsApi* api = bound()) noexcept {
+    if (!api || !api->tap_info) return 0;
+    KilnGameFuncTapInfo info{};
+    info.size = sizeof(info);
+    if (api->tap_info(stable_id, tap_index, &info) != KILN_OK) return 0;
+    if (info.state != KILN_GF_STATE_RESOLVED && info.state != KILN_GF_STATE_HOOKED) return 0;
+    return info.address;
 }
 
 }  // namespace kiln::gate::functions

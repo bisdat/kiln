@@ -50,6 +50,7 @@ GATE_FUNCTIONS_NATIVE = "native/core/src/gate_functions_schema.g.h"
 GATE_FUNCTIONS_ABI = "native/core/abi/game_functions.g.h"
 GATE_FUNCTIONS_ABI_DIR = "native/core/abi/game_functions"
 GATE_FUNCTIONS_ABI_COMMON = f"{GATE_FUNCTIONS_ABI_DIR}/common.g.h"
+HOOKS_CS_DIR = "managed/services/Kiln.Hooks/Generated"
 HAND_PAGES = ("README.md", "views.md", "declared.md")  # pages of the registries' folder that no schema makes (declared.md: G13)
 # A registry page ends with the hand-written part of schema/registry/<registry>.guide.md. Every guide has these sections, in this
 # order, and no other "##" section: every registry page then has the same shape (what it holds, ids and fields from the schema,
@@ -2460,6 +2461,7 @@ def render(model, lock):
         out[GATE_FUNCTIONS_NATIVE] = render_gate_functions_native(funcs, lock, model.root)
         out.update(render_gate_functions_abi_files(funcs, lock, model.root))
         for reg in funcs:
+            out[f"{HOOKS_CS_DIR}/{reg.type_name}.gen.cs"] = render_hooks_game_functions_cs(reg, lock)
             out[f"{DOCS}/{reg.name}.md"] = render_gate_functions_doc(reg, lock)
     return out
 
@@ -3980,10 +3982,14 @@ def render_gate_functions_abi_common():
         "    delete static_cast<Fn*>(p);",
         "}",
         "",
+        "inline KilnStr resolve_label(const char* custom, const char* fallback, size_t fallback_len) noexcept {",
+        "    if (custom && custom[0] != '\\0') return KilnStr{custom, std::strlen(custom)};",
+        "    return KilnStr{fallback, fallback_len};",
+        "}",
+        "",
         "template <typename EventT, bool PassApi, bool FlushAfter, typename Fn>",
         "inline Subscription subscribe_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,",
-        "                                   uint32_t phase, int32_t priority, uint32_t flags, const char* label,",
-        "                                   size_t label_len, Fn&& cb) {",
+        "                                   uint32_t phase, int32_t priority, uint32_t flags, KilnStr label, Fn&& cb) {",
         "    if (!api || !api->subscribe) return Subscription{nullptr, 0, KILN_ERR_UNAVAILABLE};",
         "    using DecayFn = std::decay_t<Fn>;",
         "    using Box = CallbackBox<DecayFn>;",
@@ -4006,7 +4012,7 @@ def render_gate_functions_abi_common():
         "    desc.phase = phase;",
         "    desc.priority = priority;",
         "    desc.flags = flags;",
-        "    desc.label = KilnStr{label, label_len};",
+        "    desc.label = label;",
         "    desc.destroy_user = &destroy_box<DecayFn>;",
         "    KilnHandle h = 0;",
         "    const KilnResult rc = api->subscribe(owner, &desc, +thunk, box, &h);",
@@ -4020,7 +4026,7 @@ def render_gate_functions_abi_common():
         "template <typename EventT, bool FlushAfter, typename Fn>",
         "inline Subscription subscribe_tap_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,",
         "                                       uint32_t tap_index, uint32_t mode, bool checked, int32_t priority,",
-        "                                       uint32_t flags, const char* label, size_t label_len, Fn&& cb) {",
+        "                                       uint32_t flags, KilnStr label, Fn&& cb) {",
         "    if (!api || !api->subscribe_tap) return Subscription{nullptr, 0, KILN_ERR_UNAVAILABLE};",
         "    using DecayFn = std::decay_t<Fn>;",
         "    using Box = CallbackBox<DecayFn>;",
@@ -4039,7 +4045,7 @@ def render_gate_functions_abi_common():
         "    desc.mode = mode;",
         "    desc.priority = priority;",
         "    desc.flags = flags | (checked ? KILN_GF_SUB_CHECKED : 0u);",
-        "    desc.label = KilnStr{label, label_len};",
+        "    desc.label = label;",
         "    desc.destroy_user = &destroy_box<DecayFn>;",
         "    KilnHandle h = 0;",
         "    const KilnResult rc = api->subscribe_tap(owner, &desc, +thunk, box, &h);",
@@ -4157,6 +4163,42 @@ def render_gate_functions_abi_common():
         "    return t;",
         "}",
         "",
+        "inline bool is_resolved(uint32_t stable_id, const KilnGateFunctionsApi* api = bound()) noexcept {",
+        "    if (!api || !api->info) return false;",
+        "    KilnGameFuncInfo info{};",
+        "    info.size = sizeof(info);",
+        "    if (api->info(stable_id, &info) != KILN_OK) return false;",
+        "    return (info.state == KILN_GF_STATE_RESOLVED || info.state == KILN_GF_STATE_HOOKED) && info.address != 0;",
+        "}",
+        "",
+        "inline bool is_tap_resolved(uint32_t stable_id, uint32_t tap_index,",
+        "                            const KilnGateFunctionsApi* api = bound()) noexcept {",
+        "    if (!api || !api->tap_info) return false;",
+        "    KilnGameFuncTapInfo info{};",
+        "    info.size = sizeof(info);",
+        "    if (api->tap_info(stable_id, tap_index, &info) != KILN_OK) return false;",
+        "    return (info.state == KILN_GF_STATE_RESOLVED || info.state == KILN_GF_STATE_HOOKED) && info.address != 0;",
+        "}",
+        "",
+        "inline uintptr_t address_of(uint32_t stable_id, const KilnGateFunctionsApi* api = bound()) noexcept {",
+        "    if (!api || !api->info) return 0;",
+        "    KilnGameFuncInfo info{};",
+        "    info.size = sizeof(info);",
+        "    if (api->info(stable_id, &info) != KILN_OK) return 0;",
+        "    if (info.state != KILN_GF_STATE_RESOLVED && info.state != KILN_GF_STATE_HOOKED) return 0;",
+        "    return info.address;",
+        "}",
+        "",
+        "inline uintptr_t tap_address_of(uint32_t stable_id, uint32_t tap_index,",
+        "                                const KilnGateFunctionsApi* api = bound()) noexcept {",
+        "    if (!api || !api->tap_info) return 0;",
+        "    KilnGameFuncTapInfo info{};",
+        "    info.size = sizeof(info);",
+        "    if (api->tap_info(stable_id, tap_index, &info) != KILN_OK) return 0;",
+        "    if (info.state != KILN_GF_STATE_RESOLVED && info.state != KILN_GF_STATE_HOOKED) return 0;",
+        "    return info.address;",
+        "}",
+        "",
         "}  // namespace kiln::gate::functions",
         "",
         "#endif /* KILN_GAME_FUNCTIONS_COMMON_G_H */",
@@ -4225,6 +4267,13 @@ def _render_gate_functions_area_abi(area, items, reflected):
             f"inline constexpr uint32_t kModes = {modes_expr};",
             f"inline constexpr uint32_t kStability = {GF_STABILITIES[entry['stability']]};",
             "",
+            "inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {",
+            "    return kiln::gate::functions::is_resolved(kStableId, api);",
+            "}",
+            "inline uintptr_t address(const KilnGateFunctionsApi* api = bound()) noexcept {",
+            "    return kiln::gate::functions::address_of(kStableId, api);",
+            "}",
+            "",
         ]
 
         # Read-only Event struct
@@ -4239,14 +4288,14 @@ def _render_gate_functions_area_abi(area, items, reflected):
             out.append("    void* sret_out() const noexcept { return sret_out_; }")
         if not ret_void:
             out.append(f"    {ret_cpp} result() const noexcept {{ return result_; }}")
-        init_items = [f"{n}(detail::read_arg<{t}, {pos}>(call->frame))" for n, t, pos, _ in pinfo]
-        init_items += ["caller_(call->caller)", "flags_(call->flags)"]
+        init_items = [f"{n}(detail::read_arg<{t}, {pos}>(kiln_call_->frame))" for n, t, pos, _ in pinfo]
+        init_items += ["caller_(kiln_call_->caller)", "flags_(kiln_call_->flags)"]
         if sret:
-            init_items.append("sret_out_(detail::read_arg<void*, 0>(call->frame))")
+            init_items.append("sret_out_(detail::read_arg<void*, 0>(kiln_call_->frame))")
         if not ret_void:
-            init_items.append(f"result_(detail::read_ret<{ret_cpp}>(call->frame))")
+            init_items.append(f"result_(detail::read_ret<{ret_cpp}>(kiln_call_->frame))")
         out += [
-            "    explicit Event(const KilnGameFuncCall* call) noexcept",
+            "    explicit Event(const KilnGameFuncCall* kiln_call_) noexcept",
             f"        : {', '.join(init_items)} {{}}",
             "",
             "private:",
@@ -4276,9 +4325,9 @@ def _render_gate_functions_area_abi(area, items, reflected):
                 if not ret_void:
                     out.append(f"    void set_result({ret_cpp} value) noexcept {{ detail::write_ret(call_->frame, value); }}")
                     out.append(f"    void cancel({ret_cpp} value) noexcept {{ set_result(value); cancel(); }}")
-            binit = [f"{n}(detail::read_arg<{t}, {pos}>(call->frame))" for n, t, pos, _ in pinfo] + ["call_(call)"]
+            binit = [f"{n}(detail::read_arg<{t}, {pos}>(kiln_call_->frame))" for n, t, pos, _ in pinfo] + ["call_(kiln_call_)"]
             out += [
-                "    explicit BeforeEvent(KilnGameFuncCall* call) noexcept",
+                "    explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept",
                 f"        : {', '.join(binit)} {{}}",
                 "    void flush_() const noexcept {",
             ]
@@ -4301,9 +4350,9 @@ def _render_gate_functions_area_abi(area, items, reflected):
             if not ret_void:
                 out.append(f"    {ret_cpp} result() const noexcept {{ return detail::read_ret<{ret_cpp}>(call_->frame); }}")
                 out.append(f"    void set_result({ret_cpp} value) noexcept {{ detail::write_ret(call_->frame, value); }}")
-            ainit = [f"{n}(detail::read_arg<{t}, {pos}>(call->frame))" for n, t, pos, _ in pinfo] + ["call_(call)"]
+            ainit = [f"{n}(detail::read_arg<{t}, {pos}>(kiln_call_->frame))" for n, t, pos, _ in pinfo] + ["call_(kiln_call_)"]
             out += [
-                "    explicit AfterEvent(KilnGameFuncCall* call) noexcept",
+                "    explicit AfterEvent(KilnGameFuncCall* kiln_call_) noexcept",
                 f"        : {', '.join(ainit)} {{}}",
                 "",
                 "private:",
@@ -4332,9 +4381,9 @@ def _render_gate_functions_area_abi(area, items, reflected):
             if not ret_void:
                 out.append(f"    {ret_cpp} result() const noexcept {{ return detail::read_ret<{ret_cpp}>(call_->frame); }}")
                 out.append(f"    void set_result({ret_cpp} value) noexcept {{ detail::write_ret(call_->frame, value); }}")
-            oinit = [f"{n}(detail::read_arg<{t}, {pos}>(call->frame))" for n, t, pos, _ in pinfo] + ["api_(api)", "call_(call)"]
+            oinit = [f"{n}(detail::read_arg<{t}, {pos}>(kiln_call_->frame))" for n, t, pos, _ in pinfo] + ["api_(kiln_api_)", "call_(kiln_call_)"]
             out += [
-                "    OverrideEvent(const KilnGateFunctionsApi* api, KilnGameFuncCall* call) noexcept",
+                "    OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept",
                 f"        : {', '.join(oinit)} {{}}",
                 "    void flush_() const noexcept {",
             ]
@@ -4348,11 +4397,11 @@ def _render_gate_functions_area_abi(area, items, reflected):
             comma_sig = f", {call_sig}" if call_sig else ""
             comma_args = f", {call_names}" if call_names else ""
             out += [
-                f"inline CallResult<{ret_cpp}> call(const KilnGateFunctionsApi* api, KilnOwner owner{comma_sig}) noexcept {{",
-                f"    return detail::call_impl<{ret_cpp}, {nstack}>(api, owner, kStableId, std::index_sequence<{call_pos_seq}>{{}}{comma_args});",
+                f"inline CallResult<{ret_cpp}> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_{comma_sig}) noexcept {{",
+                f"    return detail::call_impl<{ret_cpp}, {nstack}>(kiln_api_, kiln_owner_, kStableId, std::index_sequence<{call_pos_seq}>{{}}{comma_args});",
                 "}",
-                f"inline CallResult<{ret_cpp}> call(KilnOwner owner{comma_sig}) noexcept {{",
-                f"    return call(bound(), owner{comma_args});",
+                f"inline CallResult<{ret_cpp}> call(KilnOwner kiln_owner_{comma_sig}) noexcept {{",
+                f"    return call(bound(), kiln_owner_{comma_args});",
                 "}",
                 "",
             ]
@@ -4362,12 +4411,12 @@ def _render_gate_functions_area_abi(area, items, reflected):
             pa = "true" if pass_api else "false"
             fa = "true" if flush_after else "false"
             out.append(f"template <typename Fn> requires std::invocable<Fn&, {ev_arg_type}>")
-            out.append(f"inline Subscription {fn_method}(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0) {{")
-            out.append(f"    return detail::subscribe_impl<{ev_type}, {pa}, {fa}>(api, owner, kStableId, {phase_macro}, priority, flags, kId, {eid_len}u, std::forward<Fn>(cb));")
+            out.append(f"inline Subscription {fn_method}(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {{")
+            out.append(f"    return detail::subscribe_impl<{ev_type}, {pa}, {fa}>(api, owner, kStableId, {phase_macro}, priority, flags, detail::resolve_label(label, kId, {eid_len}u), std::forward<Fn>(cb));")
             out.append("}")
             out.append(f"template <typename Fn> requires std::invocable<Fn&, {ev_arg_type}>")
-            out.append(f"inline Subscription {fn_method}(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0) {{")
-            out.append(f"    return {fn_method}(bound(), owner, std::forward<Fn>(cb), priority, flags);")
+            out.append(f"inline Subscription {fn_method}(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {{")
+            out.append(f"    return {fn_method}(bound(), owner, std::forward<Fn>(cb), priority, flags, label);")
             out.append("}")
             out.append("")
 
@@ -4395,12 +4444,12 @@ def _render_gate_functions_area_abi(area, items, reflected):
             ]
 
         # invoke_for_test (always emitted)
-        sig_with_caller = f"{call_sig}, uintptr_t caller = 0" if call_sig else "uintptr_t caller = 0"
-        args_with_caller = f"{call_names}, caller" if call_names else "caller"
+        sig_with_caller = f"{call_sig}, uintptr_t kiln_caller_ = 0" if call_sig else "uintptr_t kiln_caller_ = 0"
+        args_with_caller = f"{call_names}, kiln_caller_" if call_names else "kiln_caller_"
         comma_call_names = f", {call_names}" if call_names else ""
         out += [
-            f"inline CallResult<{ret_cpp}> invoke_for_test(const KilnGateFunctionsApi* api, {sig_with_caller}) noexcept {{",
-            f"    return detail::invoke_test_impl<{ret_cpp}, {nstack}>(api, kStableId, caller, std::index_sequence<{call_pos_seq}>{{}}{comma_call_names});",
+            f"inline CallResult<{ret_cpp}> invoke_for_test(const KilnGateFunctionsApi* kiln_api_, {sig_with_caller}) noexcept {{",
+            f"    return detail::invoke_test_impl<{ret_cpp}, {nstack}>(kiln_api_, kStableId, kiln_caller_, std::index_sequence<{call_pos_seq}>{{}}{comma_call_names});",
             "}",
             f"inline CallResult<{ret_cpp}> invoke_for_test({sig_with_caller}) noexcept {{",
             f"    return invoke_for_test(bound(), {args_with_caller});",
@@ -4432,6 +4481,13 @@ def _render_gate_functions_area_abi(area, items, reflected):
                 f"    static constexpr uint64_t kReadMask = {rmask};",
                 f"    static constexpr uint64_t kWriteMask = {wmask};",
                 "",
+                "    static bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {",
+                "        return kiln::gate::functions::is_tap_resolved(kStableId, kTapIndex, api);",
+                "    }",
+                "    static uintptr_t address(const KilnGateFunctionsApi* api = bound()) noexcept {",
+                "        return kiln::gate::functions::tap_address_of(kStableId, kTapIndex, api);",
+                "    }",
+                "",
                 "    struct Event {",
             ]
             ev_inits = []
@@ -4449,12 +4505,12 @@ def _render_gate_functions_area_abi(area, items, reflected):
                 "    };",
                 "",
                 "    template <typename Fn> requires std::invocable<Fn&, const Event&>",
-                "    static Subscription observe(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0) {",
-                f"        return detail::subscribe_tap_impl<const Event, false>(api, owner, kStableId, kTapIndex, KILN_GF_TAP_OBSERVE, kChecked, priority, flags, {cstr(tlabel)}, {tlabel_len}u, std::forward<Fn>(cb));",
+                "    static Subscription observe(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {",
+                f"        return detail::subscribe_tap_impl<const Event, false>(api, owner, kStableId, kTapIndex, KILN_GF_TAP_OBSERVE, kChecked, priority, flags, detail::resolve_label(label, {cstr(tlabel)}, {tlabel_len}u), std::forward<Fn>(cb));",
                 "    }",
                 "    template <typename Fn> requires std::invocable<Fn&, const Event&>",
-                "    static Subscription observe(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0) {",
-                "        return observe(bound(), owner, std::forward<Fn>(cb), priority, flags);",
+                "    static Subscription observe(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {",
+                "        return observe(bound(), owner, std::forward<Fn>(cb), priority, flags, label);",
                 "    }",
             ]
 
@@ -4488,12 +4544,12 @@ def _render_gate_functions_area_abi(area, items, reflected):
                     "    };",
                     "",
                     "    template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>",
-                    "    static Subscription modify(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0) {",
-                    f"        return detail::subscribe_tap_impl<ModifyEvent, true>(api, owner, kStableId, kTapIndex, KILN_GF_TAP_MODIFY, kChecked, priority, flags, {cstr(tlabel)}, {tlabel_len}u, std::forward<Fn>(cb));",
+                    "    static Subscription modify(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {",
+                    f"        return detail::subscribe_tap_impl<ModifyEvent, true>(api, owner, kStableId, kTapIndex, KILN_GF_TAP_MODIFY, kChecked, priority, flags, detail::resolve_label(label, {cstr(tlabel)}, {tlabel_len}u), std::forward<Fn>(cb));",
                     "    }",
                     "    template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>",
-                    "    static Subscription modify(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0) {",
-                    "        return modify(bound(), owner, std::forward<Fn>(cb), priority, flags);",
+                    "    static Subscription modify(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {",
+                    "        return modify(bound(), owner, std::forward<Fn>(cb), priority, flags, label);",
                     "    }",
                 ]
 
@@ -4549,6 +4605,111 @@ def render_gate_functions_abi_files(regs, lock, root):
     umbrella += ["", "#endif /* KILN_GAME_FUNCTIONS_G_H */"]
     files[GATE_FUNCTIONS_ABI] = "\n".join(umbrella) + "\n"
     return files
+
+
+GF_CS_SIDES = {"server": "Server", "client": "Client", "both": "Both"}
+GF_CS_THREADS = {
+    "any": "Any",
+    "serverTick": "ServerTick",
+    "clientMain": "ClientMain",
+    "render": "Render",
+    "jobWorker": "JobWorker",
+}
+GF_CS_MODES = {
+    "call": "Call",
+    "observe": "Observe",
+    "before": "Before",
+    "after": "After",
+    "cancel": "Cancel",
+    "override": "Override",
+}
+GF_CS_INTERNAL_PAREN = re.compile(
+    r"\s*\([^)]*(?:native/|server\.d/|client\.d/|sigdb|dev\d+|sret|rcx|rdx|r8|r9|0x[0-9a-fA-F]+)[^)]*\)",
+    re.IGNORECASE,
+)
+
+
+def _gf_humanize_type(m):
+    raw = m.group(1).split("::")[-1]
+    words = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", raw).replace("_", " ").lower()
+    return words
+
+
+def _gf_cs_summary(entry):
+    """Build a plain-English XML doc summary for an advanced C# GameFunctionDescriptor.
+    Never leaks raw sigdb symbols, hex RVAs, C++ source paths, keen:: types, or em dashes."""
+    dname = (entry.get("displayName") or entry["id"]).replace("\u2014", " - ").strip()
+    doc = (entry.get("doc") or "").replace("\u2014", " - ")
+    sym = entry.get("symbol") or ""
+    if doc:
+        doc = GF_CS_INTERNAL_PAREN.sub("", doc)
+        if sym and "/" in sym:
+            doc = doc.replace(sym, "")
+        doc = re.sub(r"\ba\s+keen::([A-Za-z0-9_:<>,]*)", lambda m: ("an " if _gf_humanize_type(m)[:1] in "aeiou" else "a ") + _gf_humanize_type(m), doc)
+        doc = re.sub(r"\bkeen::([A-Za-z0-9_:<>,]*)", _gf_humanize_type, doc)
+        doc = re.sub(r"\b0x[0-9a-fA-F]+\b", "", doc)
+        doc = re.sub(r"\bnative/[A-Za-z0-9_./-]+", "", doc)
+        doc = re.sub(r"\b(?:via|at)\s+(?=[.,;:]|\s*$)", "", doc)
+        doc = re.sub(r"\s{2,}", " ", doc).strip()
+        doc = re.sub(r"\s+([.,;:])", r"\1", doc)
+    modes = ", ".join(entry.get("modes") or []) or "none"
+    base = f"{dname} ({entry['id']})."
+    if doc:
+        if not doc.endswith("."):
+            doc += "."
+        base = f"{base} {doc}"
+    return f"{base} Side: {entry['side']}; thread: {entry['thread']}; modes: {modes}."
+
+
+def render_hooks_game_functions_cs(reg, lock):
+    """Emit managed/services/Kiln.Hooks/Generated/GameFunctions.gen.cs with descriptors for 'advanced' functions only."""
+    xid = reg.doc.get("experimentalId") or "KILNX035"
+    by_area = {}
+    for r in reg.rows:
+        entry = r.spec
+        if entry.get("stability") != "advanced":
+            continue
+        area, fn_name = entry["id"].split(".", 1)
+        by_area.setdefault(area, []).append((fn_name, entry, field_id(lock, r)))
+
+    lines = [
+        CS_HEADER.format(src=reg.src).rstrip("\n"),
+        "#nullable enable",
+        f"#pragma warning disable {xid}",
+        "namespace Kiln;",
+        "",
+        f"public static partial class {reg.type_name}",
+        "{",
+    ]
+    for area in sorted(by_area, key=lambda a: pascal(a)):
+        area_cls = pascal(area)
+        lines.append(f"    /// <summary>Advanced game-function descriptors in the <c>{xml(area)}</c> area.</summary>")
+        lines.append(f"    public static class {area_cls}")
+        lines.append("    {")
+        for fn_name, entry, sid in sorted(by_area[area], key=lambda item: pascal(item[0])):
+            member = pascal(fn_name)
+            modes_list = entry.get("modes") or []
+            modes_cs = (
+                " | ".join(f"global::Kiln.GameFunctionModes.{GF_CS_MODES[m]}" for m in modes_list)
+                if modes_list
+                else "global::Kiln.GameFunctionModes.None"
+            )
+            cap = entry.get("capability") or ""
+            dname = entry.get("displayName") or entry["id"]
+            lines.extend(summary(_gf_cs_summary(entry), "        "))
+            lines.append(f"        public static readonly global::Kiln.GameFunctionDescriptor {member} = new(")
+            lines.append(f"            {json.dumps(entry['id'])},")
+            lines.append(f"            0x{sid:08x}u,")
+            lines.append(f"            {json.dumps(entry['symbol'])},")
+            lines.append(f"            global::Kiln.GameFunctionSide.{GF_CS_SIDES[entry['side']]},")
+            lines.append(f"            global::Kiln.GameFunctionThread.{GF_CS_THREADS[entry['thread']]},")
+            lines.append("            global::Kiln.GameFunctionStability.Advanced,")
+            lines.append(f"            {modes_cs},")
+            lines.append(f"            {json.dumps(cap)},")
+            lines.append(f"            {json.dumps(dname)});")
+        lines.append("    }")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
 
 
 def render_gate_functions_doc(reg, lock):
@@ -4627,12 +4788,20 @@ def write_outputs(root, outputs):
                 rel = f"{GATE_FUNCTIONS_ABI_DIR}/{existing.name}"
                 if rel not in outputs:
                     existing.unlink()
+    if any(k.startswith(HOOKS_CS_DIR + "/") for k in outputs):
+        hooks_dir = Path(root) / HOOKS_CS_DIR
+        if hooks_dir.is_dir():
+            for existing in sorted(hooks_dir.glob("*.gen.cs")):
+                rel = f"{HOOKS_CS_DIR}/{existing.name}"
+                if rel not in outputs:
+                    existing.unlink()
 
 
 def stale(root, outputs):
     bad = [rel for rel, text in sorted(outputs.items())
            if not (Path(root) / rel).is_file() or (Path(root) / rel).read_text(encoding="utf-8") != text]
-    for d, pat in ((CS_DIR, "*.cs"), (DOCS, "*.md"), (GATE_CS_DIR, "*.gen.cs"), (GATE_FUNCTIONS_ABI_DIR, "*.g.h")):
+    for d, pat in ((CS_DIR, "*.cs"), (DOCS, "*.md"), (GATE_CS_DIR, "*.gen.cs"),
+                   (HOOKS_CS_DIR, "*.gen.cs"), (GATE_FUNCTIONS_ABI_DIR, "*.g.h")):
         folder = Path(root) / d
         for p in sorted(folder.glob(pat)) if folder.is_dir() else []:
             rel = f"{d}/{p.name}"
