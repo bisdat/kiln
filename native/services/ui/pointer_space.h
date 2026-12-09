@@ -57,8 +57,205 @@ inline int32_t size_w(uint64_t s) { return static_cast<int32_t>(static_cast<uint
 inline int32_t size_h(uint64_t s) { return static_cast<int32_t>(static_cast<uint32_t>(s)); }
 // A WM_SIZE's client size is kept unless the window was minimised (SIZE_MINIMIZED: 0x0) or a side is 0.
 inline bool usable_size(uint32_t wm_size_kind, int32_t w, int32_t h) { return wm_size_kind != 1 && w > 0 && h > 0; }
+// Whether client coordinates `(x, y)` lie inside a known non-zero client rectangle `[0, client_w) x [0, client_h)`.
+inline bool in_client_rect(int32_t x, int32_t y, int32_t client_w, int32_t client_h) {
+    return client_w > 0 && client_h > 0 && x >= 0 && y >= 0 && x < client_w && y < client_h;
+}
 
-constexpr uint64_t kRawWaitMs = 100;  // how long a raw left/right transition waits for its window message (wall time)
+constexpr uint64_t kRawWaitMs = 100;             // how long a raw left/right transition waits for its window message (wall time)
+constexpr uint64_t kRawFallbackStallMs = 250;    // sustained unanswered raw motion before raw deltas drive the cursor
+constexpr uint32_t kRawFallbackMinPackets = 2;   // avoid firing on a single early WM_INPUT packet after an idle pause
+constexpr int32_t kRawFallbackMinTravel = 16;    // ignore tiny sub-pixel micro-nudges across an idle gap
+constexpr int32_t kPinnedCursorRadiusPx = 2;     // native Windows raw fallback requires an actually pinned OS cursor when known
+
+struct CursorSample {
+    bool known = false;      // true when the window has a real client rect and GetCursorPos+ScreenToClient succeeded
+    bool in_client = false;  // true when the sampled cursor position is inside `[0, client_w) x [0, client_h)`
+    int32_t x = 0, y = 0;    // client coordinates when `known` is true
+};
+
+struct RawGateInput {
+    uint64_t now_ms = 0;
+    int32_t dx = 0;
+    int32_t dy = 0;
+    bool capturing = false;
+    bool focused = true;
+    bool batch_has_legacy_move = false;
+    bool rid_no_legacy = false;
+    bool under_wine = false;
+    bool set_cursor_pos_hooked = true;
+    CursorSample cursor{};
+};
+
+// Decides when relative WM_INPUT raw deltas may move Kiln's cursor while capturing.
+// Prevents unaccelerated raw counts from leaking in after idle pauses (>250 ms between moves), at screen edges, or while
+// the OS cursor is outside a windowed client rect, while still supporting RIDEV_NOLEGACY, Wine/XWayland pointer lock,
+// or an initially suppressed cursor where WM_MOUSEMOVE genuinely never delivers movement.
+class RawMotionGate {
+public:
+    void reset() {
+        cursor_outside_ = false;
+        legacy_seen_ = false;
+        clear_raw_stall();
+    }
+
+    void on_legacy_move() {
+        cursor_outside_ = false;
+        legacy_seen_ = true;
+        clear_raw_stall();
+    }
+
+    void on_leave_or_nonclient() {
+        cursor_outside_ = true;
+        clear_raw_stall();
+    }
+
+    void on_focus_lost() { clear_raw_stall(); }
+
+    bool allow_relative(const RawGateInput& in) {
+        if (!in.capturing || !in.focused) {
+            clear_raw_stall();
+            return false;
+        }
+        if (in.batch_has_legacy_move) {
+            legacy_seen_ = true;
+            clear_raw_stall();
+            return false;
+        }
+        if (in.cursor.known && !in.cursor.in_client) {
+            on_leave_or_nonclient();
+            return false;
+        }
+        if (in.dx == 0 && in.dy == 0) return false;
+        if (in.rid_no_legacy) {
+            cursor_outside_ = false;
+            raw_latched_ = true;
+            return true;
+        }
+        if (cursor_outside_) {
+            clear_raw_stall();
+            return false;
+        }
+        // On native Windows once WM_MOUSEMOVE is confirmed alive in this capture and SetCursorPos is hooked,
+        // WM_MOUSEMOVE is not suppressed (including at screen edges or after long pauses). Keep native pointer speed.
+        if (!in.under_wine && in.set_cursor_pos_hooked && legacy_seen_) {
+            clear_raw_stall();
+            return false;
+        }
+
+        if (!in.under_wine && in.set_cursor_pos_hooked && in.cursor.known && pin_known_ &&
+            !near_pin(in.cursor.x, in.cursor.y)) {
+            // The Windows OS cursor moved freely inside the client area: legacy input/cursor tracking is alive, never
+            // switch to unaccelerated raw hardware counts.
+            clear_raw_stall();
+            begin_stall(in.now_ms, abs_travel(in.dx, in.dy), in.cursor);
+            return false;
+        }
+
+        if (raw_latched_) return true;
+
+        const int32_t travel = abs_travel(in.dx, in.dy);
+        if (!unanswered_valid_ || in.now_ms < unanswered_start_ms_) {
+            begin_stall(in.now_ms, travel, in.cursor);
+            return false;
+        }
+        return advance_stall(in.now_ms, travel);
+    }
+
+    bool allow_absolute(uint64_t now_ms, bool capturing, bool focused, bool batch_has_legacy_move,
+                        bool rid_no_legacy, const CursorSample& cursor) {
+        if (!capturing || !focused) {
+            clear_raw_stall();
+            return false;
+        }
+        if (batch_has_legacy_move) {
+            legacy_seen_ = true;
+            clear_raw_stall();
+            return false;
+        }
+        if (cursor.known && !cursor.in_client) {
+            on_leave_or_nonclient();
+            return false;
+        }
+        if (rid_no_legacy) {
+            cursor_outside_ = false;
+            raw_latched_ = true;
+            return true;
+        }
+        if (cursor_outside_) {
+            clear_raw_stall();
+            return false;
+        }
+        if (raw_latched_) return true;
+        if (!unanswered_valid_ || now_ms < unanswered_start_ms_) {
+            begin_stall(now_ms, kRawFallbackMinTravel, cursor);
+            return false;
+        }
+        return advance_stall(now_ms, kRawFallbackMinTravel);
+    }
+
+    bool cursor_outside() const { return cursor_outside_; }
+    bool raw_latched() const { return raw_latched_; }
+    bool legacy_seen() const { return legacy_seen_; }
+
+private:
+    static int32_t abs_travel(int32_t dx, int32_t dy) {
+        const int64_t ax = dx < 0 ? -static_cast<int64_t>(dx) : static_cast<int64_t>(dx);
+        const int64_t ay = dy < 0 ? -static_cast<int64_t>(dy) : static_cast<int64_t>(dy);
+        return static_cast<int32_t>(std::min<int64_t>(ax + ay, 1000000));
+    }
+
+    void begin_stall(uint64_t now_ms, int32_t travel, const CursorSample& cursor) {
+        unanswered_valid_ = true;
+        unanswered_start_ms_ = now_ms;
+        unanswered_packets_ = 1;
+        unanswered_travel_ = travel;
+        if (cursor.known) {
+            pin_known_ = true;
+            pin_x_ = cursor.x;
+            pin_y_ = cursor.y;
+        }
+    }
+
+    bool advance_stall(uint64_t now_ms, int32_t travel) {
+        ++unanswered_packets_;
+        if (unanswered_travel_ < kRawFallbackMinTravel)
+            unanswered_travel_ += travel;
+        if (now_ms - unanswered_start_ms_ < kRawFallbackStallMs ||
+            unanswered_packets_ < kRawFallbackMinPackets ||
+            unanswered_travel_ < kRawFallbackMinTravel)
+            return false;
+        raw_latched_ = true;
+        return true;
+    }
+
+    void clear_raw_stall() {
+        unanswered_valid_ = false;
+        unanswered_start_ms_ = 0;
+        unanswered_packets_ = 0;
+        unanswered_travel_ = 0;
+        raw_latched_ = false;
+        pin_known_ = false;
+        pin_x_ = 0;
+        pin_y_ = 0;
+    }
+
+    bool near_pin(int32_t x, int32_t y) const {
+        const int32_t dx = x - pin_x_, dy = y - pin_y_;
+        return dx >= -kPinnedCursorRadiusPx && dx <= kPinnedCursorRadiusPx &&
+               dy >= -kPinnedCursorRadiusPx && dy <= kPinnedCursorRadiusPx;
+    }
+
+    bool cursor_outside_ = false;
+    bool legacy_seen_ = false;
+    bool unanswered_valid_ = false;
+    uint64_t unanswered_start_ms_ = 0;
+    uint32_t unanswered_packets_ = 0;
+    int32_t unanswered_travel_ = 0;
+    bool raw_latched_ = false;
+    bool pin_known_ = false;
+    int32_t pin_x_ = 0, pin_y_ = 0;
+};
 
 // Left (0) and right (1) transitions from raw records and window messages, paired (see the top of this file).
 class RawButtons {
