@@ -20,7 +20,13 @@ Priorities `Highest, High, Normal, Low, Lowest, Monitor`. `CancelableEvent.Cance
 `Deny`). Build your own events only when `Events.HasSubscribers<T>()`. Each service page lists its events with
 thread, cancel meaning and writable fields: read it before relying on one. Some player-facing events are built but not yet
 confirmed with a real player. dev.29+ events a mod can refuse (`EntityDyingEvent`, `ItemPickingUpEvent`,
-`PlayerEquippingEvent`) and component watches: [gameplay.md](gameplay.md).
+`PlayerEquippingEvent`) and component watches: [gameplay.md](gameplay.md). Since 0.2.0-dev.32.30, subscribing only to
+`EntityDamagedEvent` captures `ImpactId`, `ProgramId`, `DamageByType`, and `OwnerPlayer` without enabling `kiln.combat`'s
+1-step hit hold, and `EntitySpawnedByOwnerEvent` (`Kiln.Spawn`, `[ServerOnly]`) fires for engine-spawned summons/totems
+with `OwnerPlayer` and `Spawner` resolved. All `Kiln.Combat` events and `EntitySpawnedByOwnerEvent` run on the server /
+co-op host only; joined clients receive none of them (use `Kiln.Network`, `Ui.DamageNumbers`, `Ui.Values`, or
+`Gems.EnableClientDamageAttribution`). `GemDamageEvent` fires on the server / co-op host and on subscribed joined Kiln
+clients over `kiln:gemdmg`.
 
 ## Configs
 ```csharp
@@ -71,6 +77,8 @@ Since 0.2.0-dev.32.16: names and aliases may have one leading `/` (plain, typed 
 chat, including under Reply policy; a normal `set` does not claim `//set` without an explicit slash name/alias.
 Leading-slash primaries use distinct permission nodes (`mymod.command./set`), aliases keep the primary's permissions.
 Control-folder files run registered `//` commands, leaving other `//` comments alone. Guide `docs/kiln/commands.md`.
+Built-in `/creature` (including `/creature spawn <template> [count] [player|x y z]`) is registered automatically from the
+first service tick (`Kiln.Creatures`, `CommandPermission.Admin`).
 
 ## Chat
 `Chat.Received += m => { m.Cancel = true; }`, `Chat.Broadcast(text)`, `Chat.Tell(player, text)`,

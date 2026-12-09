@@ -58,7 +58,9 @@ re-applied (checked every ~2 s). Packs apply even when no mod references Kiln.Co
       "inputs": [ { "item": "Material_T1_Twigs", "count": 2 } ], "outputs": [ { "item": "MyMod_Glacier", "count": 1 } ] } ] } }
 ```
 - `guid` fixed forever (generate once). `name` unique debug name. `base` required: the clone's behaviour, stats, model
-  and icon unless you change them.
+  and icon unless you change them. In `templates.add`, `"base"` and `"copyComponents"` take a bare template selector (template
+  name, GUID, or `0x` id) for templates, or `"item:<itemName>"` for the template that item places (`equipment.placedEntity`),
+  never `"item:<templateName>"`.
 - Kitbash references (`model`, `icon`, `perks`, `weaponType`, `visual`, `impact`, `refs`) point at things the game
   already loaded (`item:<name>` or a GUID) or that kiln.assets serves. Changing a game item's references needs
   `"@refs": true` on the rule.
@@ -99,6 +101,17 @@ into config values (`"impactValues.ManaCost": 30`).
   clones for all mods together; a pack publishes its buffs in one batch.
 - dev.29.11+: a gem can be cloned through kiln.content with its own `impactValues`, and `"gemSlotOverride": true` lets any
   gear hold a socket ([gameplay.md](gameplay.md#gems-and-the-shroud-forge-kilnabilities-dev2911)).
+- dev.32.25+ (#198): **cloned crop drop tables** use a `drops` registry `"add"` / `"like"` rule (C# `stage.Drops.AddLike`) to clone
+  a vanilla table under `<mod>:<name>`, then **clear** its copied vanilla entries at `GameStart` (via `"fields": { "entries": [...] }`,
+  `"list": { "clear": true }` + `"list": { "append": [...] }`, or C# `Entries.Clear()`), because plant harvests read direct
+  root stacks and check bag space on `entries[0]`. Point the cloned harvest template's `DefaultInventory.defaultInventory` to
+  `"<mod>:<name>"`; forward references between cloned templates in the same pack (such as `Upgrade.levels[k].upgradeEntity`)
+  resolve cleanly (`docs/kiln/modding/registries/drops.md`).
+- dev.32.30+ (#198): template clones run in order: `removeComponents`, `addComponents`, `copyComponents` (deep-copies whole
+  components, including lists, strings, optionals, variants, and refs, from another template or `item:<name>`), `growArrays`
+  (extends or seeds `BlobArray` lists before `fields`, using an int count or `{"count": N, "type": "<TypeName>"}` such as
+  `BoxColliderData` on `BlobVariant` lists), then `fields`. In C#, set `GameDataClone.CopyComponents`,
+  `GameDataClone.GrowArrays`, and `GameDataArrayGrow` (`docs/kiln/services/gamedata.md`).
 
 ## Creatures section
 ```json

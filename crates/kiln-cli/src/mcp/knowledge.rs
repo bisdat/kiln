@@ -20,6 +20,7 @@ pub const MAX_VALIDATE: usize = 64 * 1024;
 const MAX_FIELD: usize = 4000;
 
 pub const DISCORD: &str = "https://discord.gg/7pjr8SMTfU";
+pub const DISCORD_PAGE: &str = "https://frostdev.io/kiln/discord";
 
 fn s<'a>(a: &'a Value, k: &str) -> Option<&'a str> {
     a.get(k).and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty())
@@ -67,7 +68,7 @@ pub fn search(b: &Bundle, a: &Value) -> Out {
     let keep = |i: usize| source == "all" || b.docs[b.sections[i].doc].source == source;
     let hits = b.search.query(q, limit * 3, &keep);
     if hits.is_empty() {
-        return Ok(format!("Nothing in the wiki, docs or skill matches \"{q}\". Try other words, kiln_api for an API name, or ask in #mod-dev ({DISCORD}).{}", footer(b)));
+        return Ok(format!("Nothing in the wiki, docs or skill matches \"{q}\". Try other words or kiln_api for an API name. If Kiln lacks an API or feature for what the mod needs, strongly suggest reaching out to the Kiln team rather than building a workaround: draft a request with kiln_request_api for {REPO}/issues or ask in #mod-dev ({DISCORD_PAGE}, {DISCORD}).{}", footer(b)));
     }
     let mut out = format!("Results for \"{q}\":\n");
     let mut seen = std::collections::HashSet::new();
@@ -266,7 +267,7 @@ pub fn api(b: &Bundle, a: &Value) -> Out {
         if !close.is_empty() {
             let _ = write!(msg, " Close names: {}.", close.join(", "));
         }
-        let _ = write!(msg, " kiln_search finds it by what it does; a missing API is a request (kiln_request_api).");
+        let _ = write!(msg, " kiln_search finds it by what it does. If Kiln has no API for what the mod needs, strongly suggest reaching out to the Kiln team instead of building a workaround: draft a request with kiln_request_api for {REPO}/issues or ask in Discord #mod-dev ({DISCORD_PAGE}, {DISCORD}).");
         return Err(msg);
     }
     finish(&mut out, b);
@@ -424,7 +425,7 @@ pub fn capabilities(b: &Bundle, a: &Value) -> Out {
             scored.into_iter().map(|(_, r)| r).collect()
         };
         if rows.is_empty() {
-            return Err(format!("No capability row matches \"{q}\". Try a prefix (`combat.`, `kiln.`, `ui.`) or a word of what it does."));
+            return Err(format!("No capability row matches \"{q}\". Try a prefix (`combat.`, `crafting.`, `kiln.`, `ui.`, `visuals.`) or a word of what it does."));
         }
         let limit = n(a, "limit", 30, 200);
         let _ = writeln!(out, "{} row(s) for \"{q}\":", rows.len());
@@ -1016,7 +1017,7 @@ pub fn request_api(b: &Bundle, a: &Value) -> Out {
     let _ = writeln!(out, "Title: {title}\n");
     let _ = writeln!(out, "Body:\n{body}\n");
     let _ = writeln!(out, "Open a prefilled GitHub issue{cut_note}: {url}\n");
-    let _ = write!(out, "Or post the same text in the Kiln Discord's #mod-dev ({DISCORD}). Requests are usually accepted and published in a Kiln update within a day.");
+    let _ = write!(out, "Or reach out in the Kiln Discord's #mod-dev ({DISCORD_PAGE}, invite {DISCORD}). Strongly suggest reaching out to the Kiln team via GitHub ({REPO}/issues) or Discord #mod-dev rather than building a workaround for a missing API: requests are read by the developers and often ship in the next update.");
     Ok(out)
 }
 

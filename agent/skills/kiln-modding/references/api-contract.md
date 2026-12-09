@@ -124,24 +124,24 @@ look a type up here before you guess its entry.
 | `KilnServices` | Types and entry points (nested ones as `Ui.Inventory`) |
 |---|---|
 | (`Kiln.Api`, always) | `Mod`, `ModContext`, `Events`, `Config`, `Mods`, `Capabilities`, `Lifecycle`, `Game`, `Overrides`, `Pacing`, `Decisions`, `EcsPrograms`, `KilnLanguage`, `GameTexture`; `EntityId`, `EntityRef`, `PlayerRef`, `ItemId`, `ItemInstanceRef`, `WorldPosition`, `WorldKind`, `TickInfo`; `Context.Tasks` |
-| `Abilities` | `Abilities`, `Gems` |
+| `Abilities` | `Abilities`, `Gems`, `HitCause`, `HitCauseKind`, `GemDamageEvent`, `GemDamageKind`, `GemAttribution` (dev.32.30) |
 | `Assets` | `Assets` |
 | `Audio` | `Sound`, `Voiceover` |
-| `Blocks` | `Blocks` and every block type (`ItemBlock`, `RecipeBlock`, `PropBlock`, `NpcBlock`, `RarityRollBlock`, `RarityUpgradeBlock`, `KnowledgeBlock`, `BuildingToolBlock`, `TerrainBrushBlock`, `ToolMaterialPoolBlock`, ...), `PetBlock`, `TamingBlock` (dev.32), `Npcs`, `NpcSpeech`, `SpeechPick`, `NpcTopic` (NPC speech and dialogue), `Notices`, `ServerUi`, `Places`, `Rarity`, `Stat`, `ItemRef`, `BlockIdentity`, `UpgradeAction`, `UpgradeStation`, `Affixes`, `WorldTables`; with the `Is` and `Act` rule extensions (below). **`Stations`, `Bases` and `Crafting` are here too** |
+| `Blocks` | `Blocks` and every block type (`ItemBlock`, `RecipeBlock`, `PropBlock`, `NpcBlock`, `RarityRollBlock`, `RarityUpgradeBlock`, `KnowledgeBlock`, `BuildingToolBlock`, `TerrainBrushBlock`, `ToolMaterialPoolBlock`, ...), `PetBlock`, `TamingBlock` (dev.32), `Npcs`, `NpcSpeech`, `SpeechPick`, `NpcTopic` (NPC speech and dialogue), `Notices`, `ServerUi`, `Places`, `Rarity`, `Stat`, `ItemRef`, `BlockIdentity`, `UpgradeAction`, `UpgradeStation`, `Affixes`, `WorldTables`, `CraftSourceOptions`; with the `Is` and `Act` rule extensions (below). **`Stations`, `Bases` and `Crafting` are here too** |
 | `Stations` | no assembly of its own: references Kiln.Blocks for `Stations`, `Bases` and `Crafting` without `Blocks`' side and clients defaults |
 | `Build` | `Build`, `Schematic`, `BuildShape`, `CellBox`, `BuildOptions`, `BlockInfo`, `BlockQueryResult`, `BlockBreakOptions`, `BlockBreakResult` |
 | `Camera` | `Camera`, `CameraLease`, `CameraBlend` (leases on the camera) |
 | `Chat` | `Chat`, `Commands`, `Arg`, `Selectors` |
 | `Client` | `Client`, `BuildingInput`, `SteamGuard`, `GameInput`, `Crosshair` |
-| `Combat` | `Combat`, `Attributes`, `ActionSpeed`, `WeaponCategory`, `DamageCalculation`, `DamageVector`, `DamageAmounts`, `DamageType`, `GameComboSpeed`, `PlayerHostility` |
-| `Content` | `Content`, `Texts`, `ItemDefinition`, `RecipeDefinition`, `ContentEntry`, `GearStats`, `CraftingGroups`, `CraftingGroupRef` |
+| `Combat` | `Combat`, `Attributes`, `ActionSpeed`, `WeaponCategory`, `DamageCalculation`, `DamageVector`, `DamageAmounts`, `DamageType`, `GameComboSpeed`, `PlayerHostility`, `EntityHurtEvent`, `EntityDamagedEvent`, `EntityHealEvent`, `PendingHitEvent` |
+| `Content` | `Content`, `Texts`, `ItemDefinition`, `RecipeDefinition`, `ContentEntry`, `GearStats`, `CraftingGroups`, `CraftingGroupRef`, `GameDataClone`, `GameDataArrayGrow` (dev.32.30) |
 | `CreatureControl` | `CreatureControl` |
 | `Creatures` | `Creatures`, `CreatureVariants`, `Arsenals`, `Villagers`; the plain members of `Is` and `Act` |
 | `Game` | `Ecs`: a typed struct for each game component and event (generated per game build; Kiln.Game) |
 | `Gameplay` | `Gameplay`, `Offers` |
 | `Gate` | `Gate`, `GateField<T>`, `GateTransaction`, `GateActions`; experimental (`KILNX032`) |
 | `Hooks` | `Hooks`, `Symbols`, `Memory`, `OriginalCode`, `Keep` |
-| `Items` | `Items`, `Gear`, `ItemInfo`, `ItemRarity`, `ItemCategory`, `EquipmentSlot`, `InventorySlot`, `GearState`, `GearResult`, `RarityUpgradeRule`, `UpgradeResult`; since dev.32 `ItemCosts`, `ItemSelection`, `CostReceipt` |
+| `Items` | `Items`, `Gear`, `ItemInfo`, `ItemRarity`, `ItemCategory`, `EquipmentSlot`, `InventorySlot`, `GearState`, `GearResult`, `RarityUpgradeRule`, `UpgradeResult`, `EquipOptions`, `PlayerStorageAmmoOptions`; since dev.32 `ItemCosts`, `ItemSelection`, `CostReceipt` |
 | `Map` | `Map`, `MapMenu`, `MapActions`, `MapGameMenu`, `MapFog`, `MapGameMarkers` |
 | `Markers` | `Markers`, `MarkerIcon`, `MarkerAnchor` (map markers, the compass, world labels) |
 | `ModValues` | `ModValues`, `ModValueDefinition`, `ModValueKey` (per-character counters and currencies) |
@@ -158,14 +158,15 @@ look a type up here before you guess its entry.
 | `Settings` | `Settings` |
 | `Sigs` | the generated typed-hook classes (needs `Hooks`) |
 | `Skills` | `Skills`, `GameTree`, `TalentHolder`, `TalentAttributes`, `ClientSkills`, `ClientSkillRequest`, `ClientSkillRequestResult`, `SkillTreeCanvas` (dev.32.14) |
-| `Spawn` | `Spawn` |
+| `Spawn` | `Spawn`, `EntitySpawnedByOwnerEvent` (dev.32.30) |
 | `Systems` | `Systems` |
 | `Taming` | dev.32: `Taming`, `NativeTaming`, `TamingDefinition`, the steps (`FeedStep`, `WeakenStep`, `UseToolStep`, `NativeStep`), `TamingProgress`, `TamingToken`, `TamedEvent` |
 | `Terrain` | `Terrain` |
 | `Time` | `Time` |
 | `Tools` | `TerrainToolAction`, `TerrainToolMode`, `ToolMaterials`, `ToolMaterialSnapshot` |
-| `Ui` | `Ui` (`Ui.Menus`, `Ui.Screens`, `Ui.Crafting`, `Ui.Inventory`, `Ui.Tooltip`, `Ui.Values`, `Ui.World`), `Hud`, `KeyBindings`, `KeyInput`, `KeyChord`, `UiText`, `UiDraw`, `StatusLines`, `Color`, `SlotMark`, `ToolInput` (dev.32.16); experimental (`KILNX033`): `UiKit`, `ModIcons`, `UiGameArt`, `UiGameLook` |
+| `Ui` | `Ui` (`Ui.Menus`, `Ui.Screens`, `Ui.Crafting`, `Ui.Inventory`, `Ui.Tooltip`, `Ui.Values`, `Ui.World`, `Ui.DamageNumbers`), `DamageNumberEvent`, `DamageNumberSnapshot` (dev.32.30), `UiCharacterPreview`, `Hud`, `KeyBindings`, `KeyInput`, `KeyChord`, `UiText`, `UiDraw`, `StatusLines`, `Color`, `SlotMark`, `ToolInput` (dev.32.16); experimental (`KILNX033`): `UiKit`, `ModIcons`, `UiGameArt`, `UiGameLook` |
 | `Vfx` | `Vfx`, `ScreenEffects` |
+| `Visuals` | `Visuals`, `VisualSlot`, `VisualOverride`, `VisualOverrideFlags` (dev.32.30) |
 | `World` | `World`, `WorldConcurrent`, `ComponentChanges`, `Teleport`, `Nearby` |
 | `Testing` | namespace `Kiln.Testing`: `KilnTestAttribute`, `Assert`, `Tests`, `ClientCheckAttribute`, `ClientChecks`; `Kiln.TestKit` (offline tests) is a package of its own ([testing.md](testing.md)) |
 

@@ -84,6 +84,7 @@ exact costs of [api-items.md](api-items.md#exact-costs-and-receipts-dev32), bake
 | Gear numbers and gear rules, the registry front-end (dev.30+, dev.32) | `data-packs` ("Gear numbers and gear rules") |
 | Your own per-character values; camera; survivors and routines; sidecars (dev.31+) | `mod-values`, `camera`, `survivors`, `replication` |
 | ShroudForge and EML packages after a game update: effect replay (dev.32) | `eml-shroudforge` |
+| Visual overrides, transmog, hidden slots, outfits, and glider visuals (dev.32.30+) | `visuals` |
 | What works today, what a real game has shown | `status` |
 
 Author guides (pages in the repository's `docs/kiln/`; use these when a wiki summary is not enough):
@@ -285,6 +286,11 @@ dev.32 and its patches (pages in the repository's `docs/kiln/`; mod API 0.2.33 i
 | dev.32.14+: capture the game's picture into a texture of your own (`Render.CreateTexture`, `RenderTexture.Capture`, read-back), draw an image on a plane in the world (`WorldDraw.Image`) or over four corners (`RenderDraw.ImageQuad`) | `services/render-textures.md`; [api-ui.md](api-ui.md#render-textures-and-world-images-dev3214) |
 | dev.32.14+: highlight nodes on the game's skill-tree page, read where they show, glide its view (`SkillTreeCanvas`, client only) | `services/skills.md` "The game's skill-tree page" |
 | dev.32.16+: a tool that takes keys, buttons and the wheel while it is used, keeps the hotbar on its slot and the attack buttons from swinging (`ToolInput`, client only); native plugins: kiln.client.game_input v2 `hold` | `ui.md` "Tool input sessions"; `services/client-game-input.md` "Holds" |
+| dev.32.30+: visual overrides, transmog, hidden slots, and local preview (`Kiln.Visuals`: `Visuals.Set`, `Visuals.SetLocalPreview`, `VisualSlot`, `VisualOverride`), character preview rotation (`UiCharacterPreview.Rotation`), native backpack scrolling (`ui.backpack_scroll`) | `services/visuals.md`, `ui.md`, [api-ui.md](api-ui.md#visual-overrides-and-transmog-kilnvisuals-dev3230), [backpack scroll](api-ui.md#native-backpack-scrolling-dev3230) |
+| dev.32.30+: summon/totem ownership (`EntitySpawnedByOwnerEvent`, `Spawn.OwnerPlayerOf`), unified hit cause (`Abilities.CauseOf`, `HitCause`), unheld `EntityDamagedEvent` (`ImpactId`, `ProgramId`, `DamageByType`, `OwnerPlayer`), `EntityHealEvent` overheal (`HealthAfter`, `EffectiveAmount`, `Overheal`) | `services/spawn.md`, `services/abilities.md`, `services/combat.md`; [api-world.md](api-world.md#summon-ownership-hit-cause-and-unheld-combat-events-dev3230) |
+| dev.32.30+: gem damage attribution (`GemDamageEvent`, `Gems.Attribute`, `Gems.AttributeHit`, `Gems.EnableClientDamageAttribution`, `kiln:gemdmg`) | `services/gems.md`; [gameplay.md](gameplay.md#gems-and-the-shroud-forge-kilnabilities-dev2911) |
+| dev.32.30+: linked-chest Shroud Forge & Flame Altar costs (`CraftSourceOptions.Gems`, `CraftSourceOptions.Altar`) and in-place equips from storage (`EquipOptions.InPlace`, `Items.InPlaceEquipsAvailable`) | `services/stations.md`, `services/gems-forge.md`, `services/items.md`, `services/player-storage.md`; [api-items.md](api-items.md#crafting-from-linked-containers-306-mod-api-0215) |
+| dev.32.30+: cloned crop drop tables (`Drops.AddLike` + clearing copied vanilla entries at `GameStart`), forward template clone refs, `copyComponents` and `growArrays` (`GameDataClone`, `GameDataArrayGrow`) | `modding/registries/drops.md`, `services/gamedata.md`; [data-packs.md](data-packs.md#new-items-and-recipes-add) |
 | Capability rows and the reason an API is unavailable | `services/caps.md` |
 
 dev.32+ samples: PetsSample, TamingSample, HungryCrafter, RegistryEdits, SpellRegistry, MapActionsSample.
