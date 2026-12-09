@@ -9,14 +9,7 @@
 // English names (Admin.give, Res.text) come from the item catalog Kiln ships (Kiln.Items' Data/items.tsv, generated
 // at build time into kiln_set_items.inc) and kiln.spawn's template display names. Tables are built on the first call
 // that needs them, never per frame.
-#include <unordered_map>
-#include "../../../services/players/kiln_progression.h"
-#include "services/kiln_items.h"
-#include "services/kiln_registry.h"
-#include "services/kiln_settings.h"
-#include "services/kiln_spawn.h"
-#include "services/kiln_time.h"
-#include "../../../services/quests/kiln_knowledge.h"
+// Standard and Kiln service headers are included at the top of lua_api.cpp: this file is part of its anonymous namespace.
 
 const KilnApi* gKApi = nullptr;
 KilnOwner gKOwner = 0;

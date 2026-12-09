@@ -2134,7 +2134,7 @@ KilnResult KILN_CALL t_list_states(KilnEntity target, KilnKnowledgeListState* ou
 
 KilnResult KILN_CALL t_submit(KilnOwner owner, const KilnKnowledgeRequest* req, uint64_t* out_request) {
     if (!req || req->size < sizeof(KilnKnowledgeRequest) || req->op < KILN_KNOW_OP_GRANT || req->op > KILN_KNOW_OP_SET ||
-        (req->flags & ~static_cast<uint32_t>(KILN_KNOW_REQ_UNCHECKED | KILN_KNOW_REQ_NO_EXPERIENCE)) != 0 ||
+        (req->flags & ~(static_cast<uint32_t>(KILN_KNOW_REQ_UNCHECKED) | static_cast<uint32_t>(KILN_KNOW_REQ_NO_EXPERIENCE))) != 0 ||
         ((req->flags & KILN_KNOW_REQ_NO_EXPERIENCE) && req->op != KILN_KNOW_OP_GRANT))
         return KILN_ERR_INVALID_ARGUMENT;
     // Admission and enqueue share the stop/drain lock: world_reset cannot return (freeing game memory) mid-read,
