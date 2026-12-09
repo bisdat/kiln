@@ -123,7 +123,7 @@ public static unsafe partial class Ui
             _focusDrawn = true;
             if (!Focusable(p)) { ReturnFocus(); return; }
             if (_focusFrames > 0 && --_focusFrames == 0) ui.ShowFocus();
-            var back = ui.KeyPressed(UiKey.Escape) | ui.KeyPressed(UiKey.GamepadB, claim: true);
+            var back = ui.KeyPressed(UiKey.Escape) | ui.KeyPressed(UiKey.GamepadB, claim: true) | ui.MouseBackPressed(claim: true);
             var button = ui.ButtonHeld(UiMouseButton.Left) || ui.ButtonHeld(UiMouseButton.Right);
             var clickedOut = button && !_buttonWas && ui.Pointer is { } at && !Inside(ui.WindowRect, at.X, at.Y);
             _buttonWas = button;

@@ -222,6 +222,7 @@ internal sealed class PageKeys : IKilnPage
     {
         if (!a.Accepts(device)) return;
         Capture.Arm(a.Id, device);
+        _holdFrames = 2;
         _captureName = a.Name;
         _captureMenu = a.Menu;
         _captureCell = CellKey(a.Id, device);

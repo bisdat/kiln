@@ -1377,9 +1377,25 @@ void mouse_captured() {
           "Kiln captures input: one notch and one click, each once, with captured 1 (bindings do not fire on it; the Keys "
           "page takes it):%s", join(r.kiln).c_str());
     check(!game_has_raw_wheel(r) && !contains(r.game, "020a ") && !contains(r.game, "020b ") &&
-              r.game == std::vector<std::string>{"00ff mouse 80 0 0 0", "020c 10000 0"},
-          "Kiln captures input: the game gets no notch and no press, only the releases:%s", game_text(r).c_str());
+              r.game.empty(),
+          "Kiln captures input: neither the notch, the Mouse4 press, nor its paired release leaks to the game:%s",
+          game_text(r).c_str());
     kui::g_menu_open = false;
+
+    // Pre-capture press: if Mouse4 went down in play before Kiln captured, its release still reaches the game so
+    // the game never keeps Mouse4 stuck held down.
+    fresh();
+    Run pre = run([] {
+        send(WM_INPUT, RIM_INPUT, raw_mouse(RI_MOUSE_BUTTON_4_DOWN));
+        send(WM_XBUTTONDOWN, MAKEWPARAM(MK_XBUTTON1, XBUTTON1), 0);
+        kui::g_menu_open = true;
+        send(WM_INPUT, RIM_INPUT, raw_mouse(RI_MOUSE_BUTTON_4_UP));
+        send(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON1), 0);
+        kui::g_menu_open = false;
+    }, nullptr);
+    check(pre.game == std::vector<std::string>{"00ff mouse 40 0 0 0", "020b 10020 0", "00ff mouse 80 0 0 0", "020c 10000 0"},
+          "pre-capture Mouse4 press: both its press in play and its release during capture reach the game:%s",
+          game_text(pre).c_str());
 
     // a Kiln panel next to a game screen has the mouse over it: the wheel is the panel's, no press
     fresh();
@@ -3106,6 +3122,71 @@ int main(int argc, char** argv) {
     pad_a_that_opened_menu();
     pad_b_one_imgui_back();
     pad_wine_builtin_xinput();
+
+    // Mouse4 Back capture, post-close release suppression, window-thread consume (no double ImGui event), and double-click.
+    {
+        fresh();
+        ImGui::CreateContext();
+        ImGui::GetIO().DisplaySize = ImVec2(1920, 1080);
+        check(ImGui_ImplWin32_Init(g_win), "ImGui Win32 backend on Mouse4 Back capture test");
+
+        // 1. Captured double-click handled on render thread (not consumed by window subscriber):
+        //    ImGui receives two separate MouseX1 clicks (WM_XBUTTONDOWN and WM_XBUTTONDBLCLK) and the game gets zero
+        //    messages/records even if the menu closes on press before UP arrives.
+        kui::g_menu_open = true;
+        kui::input_capture_changed();
+        kui::input_replay();
+        imgui_events_taken();
+        kui::g_consume_vk = 0;
+        Run dbl = run([] {
+            send(WM_INPUT, RIM_INPUT, raw_mouse(RI_MOUSE_BUTTON_4_DOWN));
+            send(WM_XBUTTONDOWN, MAKEWPARAM(MK_XBUTTON1, XBUTTON1), 0);
+            send(WM_INPUT, RIM_INPUT, raw_mouse(RI_MOUSE_BUTTON_4_UP));
+            send(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON1), 0);
+            send(WM_INPUT, RIM_INPUT, raw_mouse(RI_MOUSE_BUTTON_4_DOWN));
+            send(WM_XBUTTONDBLCLK, MAKEWPARAM(MK_XBUTTON1, XBUTTON1), 0);
+            // Simulate Kiln closing on the second press before release arrives: cap flips to false mid-click.
+            kui::g_menu_open = false;
+            send(WM_INPUT, RIM_INPUT, raw_mouse(RI_MOUSE_BUTTON_4_UP));
+            send(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON1), 0);
+        }, nullptr);
+        // Drain InputEventsQueue after replay: both WM_XBUTTONDOWN and WM_XBUTTONDBLCLK become Mouse4 presses.
+        kui::input_replay();
+        const int x1_presses = imgui_presses(3);
+        imgui_events_taken();
+        check(dbl.game.empty(),
+              "Mouse4 Back double-click (even closing menu before release): zero presses or releases leak to game:%s",
+              game_text(dbl).c_str());
+        check(x1_presses == 2,
+              "Mouse4 click + WM_XBUTTONDBLCLK feeds two distinct ImGui Mouse4 presses (got %d)", x1_presses);
+
+        // 2. Window-thread capture consumer (e.g. PageKeys rebind taking Mouse4): kept press is NOT enqueued to ImGui.
+        kui::g_menu_open = true;
+        kui::input_capture_changed();
+        kui::input_replay();
+        imgui_events_taken();
+        kui::g_consume_vk = VK_XBUTTON1;
+        Run cap_consume = run([] {
+            send(WM_INPUT, RIM_INPUT, raw_mouse(RI_MOUSE_BUTTON_4_DOWN));
+            send(WM_XBUTTONDOWN, MAKEWPARAM(MK_XBUTTON1, XBUTTON1), 0);
+            send(WM_INPUT, RIM_INPUT, raw_mouse(RI_MOUSE_BUTTON_4_UP));
+            send(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON1), 0);
+        }, nullptr);
+        kui::input_replay();
+        const int consumed_imgui = imgui_presses(3);
+        imgui_events_taken();
+        kui::g_consume_vk = 0;
+        kui::g_menu_open = false;
+        kui::input_capture_changed();
+        kui::input_replay();
+        imgui_events_taken();
+        check(cap_consume.game.empty() && consumed_imgui == 0,
+              "captured Mouse4 taken on window thread (PageKeys rebind): zero game leaks and zero ImGui presses (got %d)",
+              consumed_imgui);
+
+        ImGui_ImplWin32_Shutdown();
+        ImGui::DestroyContext();
+    }
 
     // Run last because attaching to a separate test HWND replaces g_chain for that window.
     // Windowed resize without WM_SIZE (WM_WINDOWPOSCHANGED swallowed returning 0 without DefWindowProc):

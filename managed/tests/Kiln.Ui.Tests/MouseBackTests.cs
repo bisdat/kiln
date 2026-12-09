@@ -1,0 +1,493 @@
+// SPDX-License-Identifier: MIT
+// Mouse4 (XBUTTON1, VK_XBUTTON1 = 0x05) as Back across Kiln's in-game UI:
+//  - KilnShell navigation & unwinding (modal -> Mod Settings sub-screen -> list -> close shell, GamePage, !claimed fallback)
+//  - ConfirmPanel (over KilnShell and over UiScreen), PageServer dialog, UrlPromptDialog, UiPanelFocus, UiLetterBoard, UiScreen
+//  - Key rebind capture immunity (PageKeys keyboard/controller capture + fast-click before Tick, ShroudForgeUi capture box,
+//    KeyBindingsWindow _remapping) and UiWidgets.HeldBack / pageHolds / pageHeld suppression
+//  - Modifier chord rejection (Shift/Ctrl/Alt + Mouse4 never triggers Back)
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Kiln.FakeUi;
+using Xunit;
+
+#pragma warning disable KILNX033
+
+namespace Kiln.MouseBackTests;
+
+[Collection(UiSerial.Name)]
+public sealed unsafe class MouseBackTests : IDisposable
+{
+    private const BindingFlags PrivateStatic = BindingFlags.NonPublic | BindingFlags.Static;
+    private const BindingFlags AnyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+    private static readonly Type Crafting = typeof(CraftingScreen).Assembly.GetType("Kiln.Ui+Crafting", throwOnError: true)!;
+    private static readonly FieldInfo Remapping = typeof(UiEngine).GetField("_remapping", PrivateStatic)!;
+
+    private readonly IKilnBackend _previous = Backend.Current;
+    private readonly string _previousRoot = KilnPaths.Root;
+    private readonly string? _previousConfig = (string?)typeof(KilnPaths).GetField("_config", PrivateStatic)?.GetValue(null);
+    private readonly object? _savedBindings = typeof(KeyBindings).GetField("_saved", PrivateStatic)!.GetValue(null);
+    private readonly object? _loadedBindings = typeof(KeyBindings).GetField("_loaded", PrivateStatic)!.GetValue(null);
+    private readonly object? _loadedPath = typeof(KeyBindings).GetField("_loadedPath", PrivateStatic)?.GetValue(null);
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "kiln-mouseback-" + Guid.NewGuid().ToString("N"));
+    private readonly UiDraw _ui = new();
+    private readonly List<KeyBinding> _bindings = [];
+    private WidgetsNative.Table* _widgets;
+
+    private static uint _widgetAnswer;
+    private static int _claimValue = 1;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int ClaimBackStub() => _claimValue;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint WidgetDropdown(NativeStr id, NativeStr label, int* index, NativeStr* choices, uint count, uint flags, NativeStr error) =>
+        _widgetAnswer;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint WidgetTextField(NativeStr id, NativeStr label, byte* buf, nuint cap, NativeStr placeholder, uint flags, NativeStr error) =>
+        _widgetAnswer;
+
+    public MouseBackTests()
+    {
+        FakeUiTable.Install();
+        Backend.Current = new FakeUi.HudReflectionBackend(new FakeUiTable.Backend(), FakeUi.FakeHudTypes.Default);
+        UiNative.ResetForTests();
+        ThemeNative.ResetForTests();
+        WidgetsNative.ResetForTests();
+        UiLetterBoard.ResetForTests();
+        ConfirmPanel.ResetForTests();
+        KilnShell.ResetForTests();
+        UiEngine.ResetCaptureForTests();
+        _widgets = (WidgetsNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(WidgetsNative.Table));
+        _widgets->Header = new ServiceHeader { Size = (uint)sizeof(WidgetsNative.Table), Version = 1 };
+        _widgets->Dropdown = &WidgetDropdown;
+        _widgets->TextField = &WidgetTextField;
+        FakeUiTable.Other[WidgetsNative.Service] = (nint)_widgets;
+        UiNative.ClaimBackOverride = &ClaimBackStub;
+        _claimValue = 1;
+        _widgetAnswer = 0;
+
+        Directory.CreateDirectory(Path.Combine(_root, "config"));
+        KilnPaths.Root = _root;
+        KilnPaths.Config = null!;
+        typeof(KeyBindings).GetField("_loaded", PrivateStatic)!.SetValue(null, false);
+        typeof(KeyBindings).GetField("_saved", PrivateStatic)!.SetValue(null, new Dictionary<string, string>(StringComparer.Ordinal));
+
+        _ui.Frame.Width = 1920;
+        _ui.Frame.Height = 1080;
+        _ui.Frame.DpiScale = 1;
+        _ui.Frame.Number = 2000;
+    }
+
+    public void Dispose()
+    {
+        Remapping.SetValue(null, null);
+        UiEngine.EndMenuFrame();
+        UiEngine.ResetCaptureForTests();
+        foreach (var screen in UiEngine.OpenScreens()) screen.Close();
+        foreach (var b in _bindings) b.Dispose();
+        Crafting.GetMethod("ScreenChanged", AnyStatic)!.Invoke(null, [GameScreen.None, GameScreen.None]);
+        Crafting.GetMethod("ResetFocusForTests", AnyStatic)!.Invoke(null, null);
+        ResetUrlPromptForTests();
+        UiLetterBoard.ResetForTests();
+        ConfirmPanel.ResetForTests();
+        KilnShell.ResetForTests();
+        UiNative.ScreenTargetOverride = null;
+        UiNative.ClaimBackOverride = null;
+        Backend.Current = _previous;
+        KilnPaths.Root = _previousRoot;
+        KilnPaths.Config = _previousConfig!;
+        typeof(KeyBindings).GetField("_loaded", PrivateStatic)!.SetValue(null, _loadedBindings);
+        typeof(KeyBindings).GetField("_saved", PrivateStatic)!.SetValue(null, _savedBindings);
+        typeof(KeyBindings).GetField("_loadedPath", PrivateStatic)?.SetValue(null, _loadedPath);
+        UiNative.ResetForTests();
+        ThemeNative.ResetForTests();
+        WidgetsNative.ResetForTests();
+        FakeUiTable.Free();
+        if (_widgets != null) NativeMemory.Free(_widgets);
+        _widgets = null;
+        try { Directory.Delete(_root, true); }
+        catch (IOException) { }
+    }
+
+    private KeyBinding Register(string id, string key = "F2", Action? onPress = null)
+    {
+        var b = KeyBindings.Register(id + "." + Guid.NewGuid().ToString("N"), key, onPress, id, "Tests");
+        _bindings.Add(b);
+        return b;
+    }
+
+    private static object? CallShell(string name, params object?[] args)
+    {
+        try { return typeof(KilnShell).GetMethod(name, PrivateStatic)!.Invoke(null, args); }
+        catch (TargetInvocationException e) when (e.InnerException is { } inner)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(inner);
+            throw;
+        }
+    }
+
+    private static bool SendKey(uint vk, KeyMods mods = KeyMods.None, bool down = true, bool captured = true, bool textInput = false) =>
+        UiEngine.Key(new UiNative.Key
+        {
+            Size = 24,
+            Vk = vk,
+            Mods = (uint)mods,
+            Down = down ? (byte)1 : (byte)0,
+            Captured = captured ? (byte)1 : (byte)0,
+            TextInput = textInput ? (byte)1 : (byte)0,
+        });
+
+    [Fact]
+    public void Mouse4_unwinds_confirm_modal_then_mod_settings_subscreen_to_list_then_closes_shell()
+    {
+        FakeUiTable.MenuOpen = true;
+        CallShell("OpenNow", 10.0, MenuHost.Standalone);
+        typeof(KilnShell).GetField("_claimed", PrivateStatic)!.SetValue(null, true);
+        KilnShell.Nav.Go(ShellSection.Mods);
+        KilnShell.Nav.Push("owner:lantern-keeper");  // mod Settings / detail route under Mods
+        ConfirmPanel.Observe(ConfirmHost.Shell, shellOpen: true);
+        var answers = new List<bool>();
+        var req = ConfirmPanel.Ask(new ConfirmQuestion("Reset mod?", "Reset?", "Keep", "Reset", ConfirmTone.Destructive), a => answers.Add(a));
+        Assert.NotNull(req);
+
+        // 1. Modifier chords (Shift/Ctrl/Alt + Mouse4) do nothing at all
+        FakeUiTable.Pressed.Add(UiDraw.KeyMouseBack);
+        foreach (var mod in new[] { KeyMods.Shift, KeyMods.Ctrl, KeyMods.Alt })
+        {
+            FakeUiTable.Mods = mod;
+            _ui.Frame.Number++;
+            CallShell("Input", _ui, 20.0, true, false, false);
+            Assert.True(KilnShell.Nav.IsOpen);
+            Assert.Equal("owner:lantern-keeper", KilnShell.Nav.Route);
+            Assert.Empty(answers);
+            Assert.True(FakeUiTable.MenuOpen);
+        }
+
+        // 2. Plain Mouse4 closes confirmation modal safely first (shell & route stay open)
+        FakeUiTable.Mods = KeyMods.None;
+        _ui.Frame.Number++;
+        CallShell("Input", _ui, 30.0, true, false, false);
+        Assert.Equal([false], answers);
+        Assert.Null(ConfirmPanel.Current);
+        Assert.True(KilnShell.Nav.IsOpen);
+        Assert.Equal("owner:lantern-keeper", KilnShell.Nav.Route);
+
+        // 3. Second Mouse4 unwinds Mod Settings back to Mods list (route cleared)
+        _ui.Frame.Number++;
+        CallShell("Input", _ui, 40.0, false, false, false);
+        Assert.True(KilnShell.Nav.IsOpen);
+        Assert.Equal(ShellSection.Mods, KilnShell.Nav.Section);
+        Assert.Equal("", KilnShell.Nav.Route);
+        Assert.True(FakeUiTable.MenuOpen);
+
+        // 4. Third Mouse4 closes the shell and clears MenuOpen
+        _ui.Frame.Number++;
+        CallShell("Input", _ui, 50.0, false, false, false);
+        Assert.False(KilnShell.Nav.IsOpen);
+        Assert.False(FakeUiTable.MenuOpen);
+    }
+
+    [Fact]
+    public void Mouse4_respects_pageHolds_pageHeld_and_UiWidgets_HeldBack()
+    {
+        FakeUiTable.MenuOpen = true;
+        CallShell("OpenNow", 10.0, MenuHost.Standalone);
+        typeof(KilnShell).GetField("_claimed", PrivateStatic)!.SetValue(null, true);
+        KilnShell.Nav.Go(ShellSection.Settings);
+        KilnShell.Nav.Push("owner:kiln");
+        FakeUiTable.Pressed.Add(UiDraw.KeyMouseBack);
+        FakeUiTable.Mods = KeyMods.None;
+
+        // pageHolds = true (e.g. PageKeys._searchTyping or Capture holding keys)
+        _ui.Frame.Number++;
+        var holdsPress = ShellKeys.Press(_ui.FrameNumber, pageHolds: true, pageHeld: false, modal: false, claimed: true,
+            gameDialogWas: false, escape: false, padB: false, backClicked: false, queued: 0, lb: false, rb: false,
+            stepClicked: false, mouseBack: _ui.MouseBackPressed());
+        Assert.False(holdsPress.Back);
+
+        // pageHeld = true (held previous frame)
+        _ui.Frame.Number++;
+        var heldPress = ShellKeys.Press(_ui.FrameNumber, pageHolds: false, pageHeld: true, modal: false, claimed: true,
+            gameDialogWas: false, escape: false, padB: false, backClicked: false, queued: 0, lb: false, rb: false,
+            stepClicked: false, mouseBack: _ui.MouseBackPressed());
+        Assert.False(heldPress.Back);
+
+        // UiWidgets.HeldBack: Active in Frame N holds Back in Frame N+1 (_backLast), and Cancelled holds Back in its frame
+        _ui.Frame.Number++;
+        _widgetAnswer = WidgetsNative.Active;
+        var index = 0;
+        _ui.Dropdown("Mode", ref index, ["A", "B"]);
+        _ui.Frame.Number++;
+        _widgetAnswer = WidgetsNative.Cancelled;
+        _ui.Dropdown("Mode", ref index, ["A", "B"]);
+        var widgetPress = ShellKeys.Press(_ui.FrameNumber, pageHolds: false, pageHeld: false, modal: false, claimed: true,
+            gameDialogWas: false, escape: false, padB: false, backClicked: false, queued: 0, lb: false, rb: false,
+            stepClicked: false, mouseBack: _ui.MouseBackPressed());
+        Assert.False(widgetPress.Back);
+
+        // Next frame without any active/cancelled widget: plain Mouse4 pops the route cleanly
+        _ui.Frame.Number++;
+        _widgetAnswer = 0;
+        _ui.Dropdown("Mode", ref index, ["A", "B"]);
+        CallShell("Input", _ui, 60.0, false, false, false);
+        Assert.True(KilnShell.Nav.IsOpen);
+        Assert.Equal("", KilnShell.Nav.Route);
+
+        // Next plain Mouse4 closes shell
+        _ui.Frame.Number++;
+        CallShell("Input", _ui, 70.0, false, false, false);
+        Assert.False(KilnShell.Nav.IsOpen);
+    }
+
+    [Fact]
+    public void Mouse4_is_not_Back_while_PageKeys_is_capturing_even_before_next_Tick()
+    {
+        var binding = Register("test.mouse4.capture", "F2");
+        var page = new PageKeys();
+        page.RefreshForTests();
+        var action = page.Action(binding.Id)!;
+        var ctx = new ShellPageContext(new ShellNav());
+        FakeUiTable.MenuOpen = true;
+
+        // Player clicks the keyboard cell in Frame N: StartCapture arms capture immediately.
+        page.StartCapture(action, KeyDevice.Keyboard);
+        Assert.True(page.Capture.Armed);
+
+        // Mouse4 arrives on the window thread BEFORE Frame N+1's Tick runs: it must bind Mouse4 (not cancel/Back).
+        Assert.True(SendKey(0x05));
+        SendKey(0x05, down: false);
+        Assert.Equal("Mouse4", binding.Key.ToString());
+        Assert.False(page.Capture.Armed);
+
+        // On Frame N+1 Tick, _holdFrames started by StartCapture still calls ctx.HoldKeys() so ShellKeys never backs out.
+        page.Tick(ctx);
+        Assert.True(ctx.HoldsKeys);
+        FakeUiTable.Pressed.Add(UiDraw.KeyMouseBack);
+        FakeUiTable.Mods = KeyMods.None;
+        var press = ShellKeys.Press(_ui.FrameNumber, ctx.HoldsKeys, pageHeld: false, modal: false, claimed: true,
+            gameDialogWas: false, escape: false, padB: false, backClicked: false, queued: 0, lb: false, rb: false,
+            stepClicked: false, mouseBack: _ui.MouseBackPressed());
+        Assert.False(press.Back);
+
+        // Controller cell capture: Mouse4 is refused and keeps waiting; never triggers Back either.
+        page.StartCapture(action, KeyDevice.Controller);
+        Assert.True(page.Capture.Armed);
+        Assert.True(SendKey(0x05));
+        SendKey(0x05, down: false);
+        Assert.True(page.Capture.Armed);
+        Assert.Equal("Mouse4", binding.Key.ToString());
+        var ctrlCtx = new ShellPageContext(new ShellNav());
+        page.Tick(ctrlCtx);
+        Assert.True(ctrlCtx.HoldsKeys);
+    }
+
+    [Fact]
+    public void Mouse4_binds_in_ShroudForge_capture_box_and_legacy_remapping_without_backing()
+    {
+        var binding = Register("test.mouse4.remap", "F3");
+        FakeUiTable.MenuOpen = true;
+
+        // ShroudForge capture box: binds Mouse4 cleanly (with or without modifiers) and Capturing holds shell keys
+        var captured = new List<(uint Vk, KeyMods Mods)>();
+        UiEngine.ArmCapture(new UiEngine.CaptureBox("sf\ntest\nkey", (vk, scan, mods) =>
+        {
+            captured.Add((vk, mods));
+            return UiEngine.CaptureResult.Done;
+        }));
+        Assert.True(SendKey(0x05));
+        SendKey(0x05, down: false);
+        Assert.Equal([(0x05u, KeyMods.None)], captured);
+        Assert.True(ShroudForgeUi.Capturing);
+
+        // Legacy Keys tab _remapping: plain Mouse4 binds Mouse4 cleanly without passing through
+        Remapping.SetValue(null, binding.Id);
+        Assert.True(SendKey(0x05));
+        SendKey(0x05, down: false);
+        Assert.Equal("Mouse4", binding.Key.ToString());
+        Assert.Null(Remapping.GetValue(null));
+    }
+
+    [Fact]
+    public void Mouse4_closes_ConfirmPanel_over_UiScreen_then_closes_screen_while_modifiers_do_nothing()
+    {
+        FakeUiTable.MenuOpen = false;
+        var screenClosed = 0;
+        using var screen = UiEngine.AddScreen(new UiScreen("Mouse4 Screen", _ => { }, new UiScreenOptions { FullScreen = true, CloseOnEscape = true }, null));
+        screen.Closed += () => screenClosed++;
+        screen.Open();
+        Assert.Contains(screen, UiEngine.OpenScreens());
+
+        ConfirmPanel.Observe(ConfirmHost.Screens, shellOpen: false);
+        var answers = new List<bool>();
+        var r = ConfirmPanel.Ask(new ConfirmQuestion("Discard?", "Discard?", "Stay", "Discard", ConfirmTone.Main), a => answers.Add(a));
+        Assert.NotNull(r);
+        FakeUiTable.Pressed.Clear();
+        _ui.Frame.Number++;
+        ConfirmPanel.Frame(_ui);  // marks ConfirmPanel as shown with a valid _shown generation
+
+        // 1. Shift+Mouse4 on window thread must neither answer ConfirmPanel nor close the screen
+        Assert.False(SendKey(0x05, mods: KeyMods.Shift, captured: true));
+        Assert.Empty(answers);
+        Assert.Equal(0, screenClosed);
+
+        // 2. Plain Mouse4 on window thread is taken by ConfirmPanel.KeyBack BEFORE the UiScreen
+        Assert.True(SendKey(0x05, mods: KeyMods.None, captured: true));
+        Assert.True(ConfirmPanel.ScreenBack(padB: false));
+        Assert.Equal(0, screenClosed);
+        ConfirmPanel.Choose(false);
+        Assert.Equal([false], answers);
+        ConfirmPanel.Observe(ConfirmHost.None, shellOpen: false);
+
+        // 3. TextInput active blocks plain Mouse4 from closing UiScreen
+        Assert.False(SendKey(0x05, mods: KeyMods.None, captured: true, textInput: true));
+        Assert.Equal(0, screenClosed);
+
+        // 4. Plain Mouse4 with no ConfirmPanel/TextInput closes top CloseOnEscape UiScreen
+        Assert.True(SendKey(0x05, mods: KeyMods.None, captured: true));
+        Assert.Equal(1, screenClosed);
+        Assert.Empty(UiEngine.OpenScreens());
+
+        // 5. In play with no screen/menu, plain Mouse4 fires a mod binding normally
+        var fired = 0;
+        var playBind = Register("test.mouse4.play", "Mouse4", () => fired++);
+        Assert.True(SendKey(0x05, mods: KeyMods.None, captured: false));
+        SendKey(0x05, mods: KeyMods.None, down: false, captured: false);
+        Assert.Equal(1, fired);
+    }
+
+    [Fact]
+    public void Mouse4_closes_ServerDialog_UrlPrompt_PanelFocus_and_LetterBoard()
+    {
+        // PageServer dialog: plain Mouse4 closes when not typing/held/modal/link, Shift+Mouse4 does not
+        FakeUiTable.Pressed.Add(UiDraw.KeyMouseBack);
+        FakeUiTable.Mods = KeyMods.None;
+        Assert.True(ServerDialogKeys.Closes(escape: false, padB: false, typing: false, typedBefore: false,
+            widgetHeld: false, modalUp: false, linkAsked: false, mouseBack: _ui.MouseBackPressed()));
+        Assert.False(ServerDialogKeys.Closes(escape: false, padB: false, typing: true, typedBefore: false,
+            widgetHeld: false, modalUp: false, linkAsked: false, mouseBack: _ui.MouseBackPressed()));
+        Assert.False(ServerDialogKeys.Closes(escape: false, padB: false, typing: false, typedBefore: false,
+            widgetHeld: true, modalUp: false, linkAsked: false, mouseBack: _ui.MouseBackPressed()));
+        Assert.False(ServerDialogKeys.Closes(escape: false, padB: false, typing: false, typedBefore: false,
+            widgetHeld: false, modalUp: true, linkAsked: false, mouseBack: _ui.MouseBackPressed()));
+        Assert.False(ServerDialogKeys.Closes(escape: false, padB: false, typing: false, typedBefore: false,
+            widgetHeld: false, modalUp: false, linkAsked: true, mouseBack: _ui.MouseBackPressed()));
+
+        FakeUiTable.Mods = KeyMods.Shift;
+        Assert.False(_ui.MouseBackPressed());
+        Assert.False(ServerDialogKeys.Closes(escape: false, padB: false, typing: false, typedBefore: false,
+            widgetHeld: false, modalUp: false, linkAsked: false, mouseBack: _ui.MouseBackPressed()));
+
+        // UiPanelFocus: plain Mouse4 returns panel focus when not HeldBack; Shift+Mouse4 does not
+        UiNative.ScreenTargetOverride = () => 12205;
+        FakeUiTable.Table->Base.Base.Base.Begin = &BeginAlways;
+        Crafting.GetMethod("ScreenChanged", AnyStatic)!.Invoke(null, [GameScreen.None, GameScreen.From(new UiNative.Screen
+        {
+            Size = (uint)Unsafe.SizeOf<UiNative.Screen>(),
+            UiState = (byte)GameUiState.Play,
+            HudScreen = (byte)HudScreen.StationBasedCrafting,
+            Crafting = 1,
+            Available = 1,
+            Interaction = 0x4da88f73,
+        })]);
+        using var panel = (IDisposable)Crafting.GetMethod("AddPanel", AnyStatic)!.Invoke(
+            null, [(UiText)"test", (Action<UiDraw, CraftingScreen>)((_, _) => { }), new CraftingPanelOptions()])!;
+        Assert.True((bool)Crafting.GetMethod("FocusPanel", AnyStatic)!.Invoke(null, [panel])!);
+        _ui.Frame.Number++;
+        FakeUiTable.Mods = KeyMods.Shift;
+        Crafting.GetMethod("DrawPanels", AnyStatic)!.Invoke(null, [_ui]);
+        Assert.True((bool)Crafting.GetMethod("PanelFocused", AnyStatic)!.Invoke(null, [panel])!);
+        _ui.Frame.Number++;
+        FakeUiTable.Mods = KeyMods.None;
+        Crafting.GetMethod("DrawPanels", AnyStatic)!.Invoke(null, [_ui]);
+        Assert.False((bool)Crafting.GetMethod("PanelFocused", AnyStatic)!.Invoke(null, [panel])!);
+
+        // UiLetterBoard: plain Mouse4 KeyBack consumes press before UiScreen without closing screen; HoldsBack blocks other MouseBackPressed
+        FakeUiTable.MenuOpen = false;
+        var screenClosed = 0;
+        using var hostScreen = UiEngine.AddScreen(new UiScreen("Board Host", _ => { }, new UiScreenOptions(), null));
+        hostScreen.Closed += () => screenClosed++;
+        hostScreen.Open();
+        var board = new UiLetterBoard();
+        board.Open("abc");
+        _ui.Frame.Number++;
+        FakeUiTable.Pressed.Clear();
+        board.Draw(_ui, "Name");
+        Assert.False(SendKey(0x05, KeyMods.Shift, captured: true));
+        Assert.Equal(0, screenClosed);
+        Assert.True(SendKey(0x05, KeyMods.None, captured: true));
+        Assert.Equal(0, screenClosed);
+        Assert.False(_ui.MouseBackPressed());  // board holds MouseBack from other callers while open
+        _ui.Frame.Number++;
+        Assert.Equal(UiLetterBoardResult.Cancelled, board.Draw(_ui, "Name"));
+        Assert.Equal(0, screenClosed);
+        // Next plain Mouse4 after board closed now closes the hosting UiScreen
+        Assert.True(SendKey(0x05, KeyMods.None, captured: true));
+        Assert.Equal(1, screenClosed);
+
+        // ChatLogPanel: LogBack steps back cleanly (search clear -> close)
+        ChatLogPanel.ResetForTests();
+        var prevReadAll = ChatLogPanel.ReadAll;
+        var prevCloseKeys = ChatLogPanel.CloseKeys;
+        try
+        {
+            ChatLogPanel.ReadAll = () => new ChatLogPage(1, 1, 1, 100, []);
+            ChatLogPanel.CloseKeys = () => true;
+            ChatLogPanel.Handle(ChatLogPanel.LogOpen, 0, default);
+            ChatLogPanel.Handle(ChatLogPanel.LogCharacter, 'x', default);
+            Assert.True(ChatLogPanel.IsOpen);
+            Assert.Equal("x", ChatLogPanel.View.Query);
+            ChatLogPanel.Handle(ChatLogPanel.LogBack, 0, default);
+            Assert.True(ChatLogPanel.IsOpen);
+            Assert.Equal("", ChatLogPanel.View.Query);
+            ChatLogPanel.Handle(ChatLogPanel.LogBack, 0, default);
+            Assert.False(ChatLogPanel.IsOpen);
+        }
+        finally
+        {
+            ChatLogPanel.ReadAll = prevReadAll;
+            ChatLogPanel.CloseKeys = prevCloseKeys;
+            ChatLogPanel.ResetForTests();
+        }
+
+        // UrlPromptDialog: plain Mouse4 cancels the prompt cleanly; Shift+Mouse4 does not
+        try
+        {
+            var task = (Task)typeof(UrlPromptDialog).GetMethod("Prompt", PrivateStatic)!.Invoke(null, ["https://example.com", "example.com"])!;
+            Assert.False(task.IsCompleted);
+            Assert.Equal(["example.com"], UrlPromptDialog.WaitingHosts());
+            FakeUiTable.Pressed.Clear();
+            FakeUiTable.Pressed.Add(UiDraw.KeyMouseBack);
+            _ui.Frame.Number++;  // move past the frame where UiLetterBoard took Back
+            FakeUiTable.Mods = KeyMods.Shift;
+            typeof(UrlPromptDialog).GetMethod("Draw", PrivateStatic)!.Invoke(null, [_ui]);
+            Assert.False(task.IsCompleted);
+            _ui.Frame.Number++;
+            FakeUiTable.Mods = KeyMods.None;
+            typeof(UrlPromptDialog).GetMethod("Draw", PrivateStatic)!.Invoke(null, [_ui]);
+            Assert.True(task.IsCompletedSuccessfully);
+            Assert.Empty(UrlPromptDialog.WaitingHosts());
+            Assert.Equal("Cancel", task.GetType().GetProperty("Result")!.GetValue(task)!.ToString());
+        }
+        finally
+        {
+            ResetUrlPromptForTests();
+        }
+    }
+
+    private static void ResetUrlPromptForTests()
+    {
+        var waiting = (System.Collections.ICollection?)typeof(UrlPromptDialog).GetField("Waiting", PrivateStatic)?.GetValue(null);
+        waiting?.GetType().GetMethod("Clear")?.Invoke(waiting, null);
+        var winField = typeof(UrlPromptDialog).GetField("_window", PrivateStatic);
+        if (winField?.GetValue(null) is IDisposable w)
+        {
+            w.Dispose();
+            winField.SetValue(null, null);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte BeginAlways(NativeStr title, byte* open, uint flags) => 1;
+}

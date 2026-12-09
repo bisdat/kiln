@@ -36,6 +36,8 @@ internal static unsafe class FakeUiTable
     public static readonly Dictionary<string, nint> Other = [];
     /// <summary>Keys that "went down" this frame for <see cref="UiDraw.KeyPressed"/>.</summary>
     public static readonly HashSet<UiKey> Pressed = [];
+    /// <summary>Modifier keys held this frame for <see cref="UiDraw.HeldMods"/>.</summary>
+    public static KeyMods Mods;
     /// <summary>Only the text fields with this label report <see cref="Item"/> (the others, and every other widget, report
     /// nothing): the search box and a setting's field are told apart.</summary>
     public static string FieldLabel = "##v";
@@ -207,10 +209,12 @@ internal static unsafe class FakeUiTable
     private static byte InputMultiline(NativeStr label, byte* buf, nuint cap, float w, float h) => Field(label, buf, cap, uint.MaxValue);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static byte KeyPressed(uint key, uint flags) => Pressed.Contains((UiKey)key) ? (byte)1 : (byte)0;
+    private static byte KeyPressed(uint key, uint flags) =>
+        (key == (uint)UiDraw.KeyMouseBack && Mods != KeyMods.None) ? (byte)0
+        : Pressed.Contains((UiKey)key) ? (byte)1 : (byte)0;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static uint NoMods() => 0;
+    private static uint NoMods() => (uint)Mods;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static byte BeginChildEx(NativeStr id, float w, float h, uint flags, uint windowFlags) { _lastWasField = false; return 1; }
@@ -328,6 +332,7 @@ internal static unsafe class FakeUiTable
         Type = null;
         Item = default;
         Pressed.Clear();
+        Mods = KeyMods.None;
         Other.Clear();
         FieldLabel = "##v";
         Click = null;

@@ -513,6 +513,26 @@ public sealed unsafe partial class UiDraw
         return t->KeyPressed((uint)key, (repeat ? 1u : 0u) | (claim ? 2u : 0u)) != 0;
     }
 
+    internal const UiKey KeyMouseBack = (UiKey)49;
+
+    /// <summary>True when plain Mouse4 (<c>XBUTTON1</c>, no Ctrl, Shift or Alt modifiers held) went down this frame and no
+    /// open <see cref="UiLetterBoard"/> holds Back. Paired with native <c>kKeyMouseBack</c> (49).</summary>
+    internal bool MouseBackPressed(bool claim = false)
+    {
+        if (HeldMods != KeyMods.None) return false;
+        var t = T3;
+        if (t == null) return false;
+        if (UiLetterBoard.HoldsBack(FrameNumber)) return false;
+        return t->KeyPressed((uint)KeyMouseBack, claim ? 2u : 0u) != 0;
+    }
+
+    internal bool BoardMouseBackPressed()
+    {
+        if (HeldMods != KeyMods.None) return false;
+        var t = T3;
+        return t != null && t->KeyPressed((uint)KeyMouseBack, 2u) != 0;
+    }
+
     /// <summary>The modifier keys held now: Ctrl, Shift and Alt as Dear ImGui's io has them this frame (<c>KeyCtrl</c>,
     /// <c>KeyShift</c>, <c>KeyAlt</c>), from the game window's key messages whether or not Kiln has the input; a focus loss
     /// (alt-tab) clears them, so a release lost to it never leaves one held. For a Shift+drag or Ctrl+wheel inside your

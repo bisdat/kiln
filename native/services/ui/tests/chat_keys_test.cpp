@@ -605,4 +605,57 @@ int main() {
         input.join();
         render.join();
     }
+
+    // Plain Mouse4 (VK_XBUTTON1 = 0x05, mods == 0) acts as Back/Dismiss in open chat log, choices popup, completion
+    // dropdown, and Ctrl+R history search; Shift+Mouse4 or Mouse4 without an active overlay is never consumed.
+    {
+        using A = kui::chat_keys::Action;
+        constexpr uint32_t kX1 = 0x05, kShift = 2;
+        kui::chat_keys::Router r;
+        r.focus(true);
+        r.history(true);
+        r.completion(true, false, false);
+        r.search_enabled(true);
+
+        // Plain chat open: Mouse4 passes to game / bindings untouched.
+        assert(!r.key(kX1, 0, true));
+        assert(!r.key(kX1, 0, false));
+        A a{};
+        assert(!r.take(a) && !r.take_log(a));
+
+        // Open completion list: plain Mouse4 dismisses; Shift+Mouse4 does not.
+        r.completion(true, true, true);
+        assert(!r.key(kX1, kShift, true));
+        assert(!r.take(a));
+        assert(r.key(kX1, 0, true) && r.take(a) && a == A::Dismiss);
+        assert(!r.key(kX1, 0, false));
+        r.completion(true, false, false);
+
+        // Open choices popup (ChatActionPopup): plain Mouse4 dismisses; Shift+Mouse4 does not.
+        r.completion(true, false, false, true);
+        assert(!r.key(kX1, kShift, true));
+        assert(!r.take(a));
+        assert(r.key(kX1, 0, true) && r.take(a) && a == A::Dismiss);
+        assert(!r.key(kX1, 0, false));
+        r.completion(true, false, false, false);
+
+        // Open ChatLogPanel: plain Mouse4 pushes LogBack; Shift+Mouse4 does not.
+        r.log_key(0x21, 0);
+        assert(r.key(0x21, 0, true) && r.take_log(a) && a == A::LogOpen && r.log_open());
+        assert(!r.key(0x21, 0, false));
+        assert(!r.key(kX1, kShift, true));
+        assert(!r.take_log(a));
+        assert(r.key(kX1, 0, true) && r.take_log(a) && a == A::LogBack);
+        assert(!r.key(kX1, 0, false));
+        r.log_close();
+
+        // Active Ctrl+R history search: plain Mouse4 cancels search; Shift+Mouse4 is ignored cleanly.
+        assert(r.key('R', 1, true) && r.searching() && r.take(a) && a == A::SearchStart);
+        assert(!r.key('R', 1, false));
+        assert(!r.key(kX1, kShift, true));
+        assert(!r.take(a));
+        assert(r.key(kX1, 0, true) && r.take(a) && a == A::SearchCancel);
+        assert(!r.key(kX1, 0, false));
+        r.search(false);
+    }
 }

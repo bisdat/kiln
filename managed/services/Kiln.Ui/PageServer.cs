@@ -187,8 +187,9 @@ internal sealed class PageServer : IKilnPage
         ctx.HoldKeys();
         var escape = ui.KeyPressed(UiKey.Escape);
         var padB = ui.KeyPressed(UiKey.GamepadB);
-        if ((escape || padB) && ServerDialogKeys.Closes(escape, padB, typing, _typedBefore, UiWidgets.HeldBack(ui.FrameNumber), ctx.ModalUp,
-                UrlPromptDialog.WaitingHosts().Count > 0))
+        var mouseBack = ui.MouseBackPressed();
+        if ((escape || padB || mouseBack) && ServerDialogKeys.Closes(escape, padB, typing, _typedBefore, UiWidgets.HeldBack(ui.FrameNumber),
+                ctx.ModalUp, UrlPromptDialog.WaitingHosts().Count > 0, mouseBack))
             CloseDialog(ui);
     }
 
@@ -742,8 +743,9 @@ internal static class ServerDialogKeys
     /// <summary>Escape or B went down and the press is the dialog's: not a field's (one has the keyboard now, or had it last
     /// frame: that press left it), not a game-look widget's of the dialog (a drop-down it closed), not the shell's
     /// confirmation's (it is up) and not a link's question's (Client.OpenUrl's window answers it Cancel).</summary>
-    public static bool Closes(bool escape, bool padB, bool typing, bool typedBefore, bool widgetHeld, bool modalUp, bool linkAsked) =>
-        (escape || padB) && !typing && !typedBefore && !widgetHeld && !modalUp && !linkAsked;
+    public static bool Closes(bool escape, bool padB, bool typing, bool typedBefore, bool widgetHeld, bool modalUp, bool linkAsked,
+        bool mouseBack = false) =>
+        (escape || padB || mouseBack) && !typing && !typedBefore && !widgetHeld && !modalUp && !linkAsked;
 }
 
 /// <summary>A server window's rows in the Server page's dialog as plate 14 draws them (style.css .dialog p, .fieldlabel,

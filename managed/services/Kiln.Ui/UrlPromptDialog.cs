@@ -72,7 +72,9 @@ internal static class UrlPromptDialog
         ui.SameLine();
         if (ui.Button(KilnText.T("link.prompt.copy") + "###kiln.link.copy")) Answer(UrlPromptAnswer.Copy);
         ui.SameLine();
-        if (ui.Button(KilnText.T("link.prompt.cancel") + "###kiln.link.cancel") || ui.KeyPressed(UiKey.Escape, claim: true)) Answer(UrlPromptAnswer.Cancel);
+        if (ui.Button(KilnText.T("link.prompt.cancel") + "###kiln.link.cancel") || ui.KeyPressed(UiKey.Escape, claim: true) ||
+            ui.MouseBackPressed(claim: true))
+            Answer(UrlPromptAnswer.Cancel);
     }
 
     private static void Answer(UrlPromptAnswer answer)

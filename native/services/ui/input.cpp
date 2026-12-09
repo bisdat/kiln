@@ -544,6 +544,9 @@ mouse::Twins g_twins;            // a raw record or a message that led, for its 
 mouse::Notches g_notches;        // the part of a wheel notch turned so far
 bool g_notches_captured = false; // the notches above were turned while Kiln captured input
 bool g_mixed_record_said = false, g_twin_time_said = false;
+// True when the most recent Mouse4 press (VK_XBUTTON1) was kept from the game by Kiln capture, Back, or chat UI so
+// its matching release (RI_MOUSE_BUTTON_4_UP / WM_XBUTTONUP) stays hidden too even if the menu closed on press.
+std::atomic<bool> g_x1_hide_up{false};
 
 // The game reads raw input through its own import of user32!GetRawInputData, in its window procedure (no
 // GetRawInputBuffer: docs/re/client-render.md). Kiln's import slot hook (input_install_iat) takes the flags of the
@@ -635,7 +638,8 @@ void say_repress(uint32_t vk, const hold::Down& d, bool raw) {
 // release since the key's last down, handled within the repeat window; or a key message's previous-state bit). A focus
 // change does not touch it. A mouse button (mouse_press.h) never repeats (a press while it is down means its release was
 // lost) and is not a key for take_pressed_key.
-bool on_key(uint32_t vk, uint32_t scan, bool down, bool from_mouse = false, hold::Prev prev = hold::Prev::unknown) {
+bool on_key(uint32_t vk, uint32_t scan, bool down, bool from_mouse = false, hold::Prev prev = hold::Prev::unknown,
+            bool* hide_x1_up = nullptr) {
     if (vk == 0 || vk > 255) return false;
     bool repeat = false;
     if (down) {
@@ -668,6 +672,7 @@ bool on_key(uint32_t vk, uint32_t scan, bool down, bool from_mouse = false, hold
         bool keep = false;
         if (own_route(e, down, repeat, &keep)) {
             g_consumed[vk] = down && keep;
+            if (down && hide_x1_up && vk == VK_XBUTTON1) *hide_x1_up = k.captured != 0;
             return keep;
         }
     }
@@ -675,10 +680,13 @@ bool on_key(uint32_t vk, uint32_t scan, bool down, bool from_mouse = false, hold
         g_pressed_mods.store(k.mods);
         g_pressed_vk.store(vk);
     }
-    // The game's chat field keeps Up/Down while it has typing focus (chat history, GitHub issue 44); it only queues
-    // them for the game's UI thread. Kiln's own keys and the key subscribers get every other transition.
-    const ChatInputSink* chat = from_mouse ? nullptr : g_chat_sink.load(std::memory_order_acquire);
-    const bool consumed = (chat && chat->key(vk, k.mods, down, k.captured != 0, scan)) || dispatch_key(k, from_mouse);
+    // The game's chat field keeps Up/Down while it has typing focus (chat history, GitHub issue 44); plain Mouse4
+    // (XBUTTON1) reaches it only to step back or dismiss open chat log / choice popups.
+    const ChatInputSink* chat =
+        (!from_mouse || (vk == VK_XBUTTON1 && k.mods == 0)) ? g_chat_sink.load(std::memory_order_acquire) : nullptr;
+    const bool chat_consumed = chat && chat->key(vk, k.mods, down, k.captured != 0, scan);
+    const bool consumed = chat_consumed || dispatch_key(k, from_mouse);
+    if (down && hide_x1_up && vk == VK_XBUTTON1) *hide_x1_up = k.captured != 0 || chat_consumed || capturing();
     // an owner took a press of a key the game holds down (its WM_KEYDOWN reached the game before Kiln saw the press): the
     // stuck-press guard (kiln.ui.input), its release reaches the game
     if (down && consumed && !from_mouse && g_game_down[vk] && own_claimed() && own_hidden(vk, 0)) own_leak(vk, 0);
@@ -703,15 +711,30 @@ mouse::Twins::Follow follow_twin(mouse::Source s, uint32_t kind, int32_t delta, 
     return f;
 }
 
+bool back_mouse_wanted() {
+    return capturing() || g_chat_sink.load(std::memory_order_acquire) != nullptr ||
+           g_x1_hide_up.load(std::memory_order_relaxed);
+}
+
 // A middle or side button transition from one source: dispatched once per physical transition, whichever of its raw
 // record and its message comes first (mouse_press.h Twins), to the key subscribers that take mouse presses
-// (KILN_UI_KEYS_MOUSE, keys.cpp). true = keep this press from the game. No such subscriber: nothing happens.
+// (KILN_UI_KEYS_MOUSE, keys.cpp) and Kiln's Mouse4 Back / capture release tracking. true = keep this press or captured
+// Mouse4 release from the game.
 bool mouse_button(mouse::Source s, uint32_t vk, bool down) {
     const uint32_t kind = mouse::button_kind(vk, down);
     const auto time = static_cast<uint32_t>(GetMessageTime());
     if (const auto twin = follow_twin(s, kind, 0, time); twin.matched) return twin.kept;
-    if (!keys_mouse_wanted()) return false;
-    const bool kept = on_key(vk, 0, down, true);
+    const bool want_back = vk == VK_XBUTTON1 && back_mouse_wanted();
+    if (!keys_mouse_wanted() && !want_back) return false;
+    bool kept = false;
+    if (down) {
+        bool hide_up = false;
+        kept = on_key(vk, 0, true, true, hold::Prev::unknown, &hide_up);
+        if (vk == VK_XBUTTON1) g_x1_hide_up.store(hide_up, std::memory_order_release);
+    } else {
+        const bool hide_up = vk == VK_XBUTTON1 && g_x1_hide_up.exchange(false, std::memory_order_acq_rel);
+        kept = on_key(vk, 0, false, true) || hide_up;
+    }
     g_twins.lead(s, kind, 0, time, kept);
     return kept;
 }
@@ -752,8 +775,8 @@ bool mouse_wheel(mouse::Source s, int axis, int32_t delta) {
     return kept || twin.kept;
 }
 
-// Mouse presses run at all: a key subscriber takes them, or a decision waits for its twin.
-bool mouse_presses_wanted() { return keys_mouse_wanted() || g_twins.waiting() != 0; }
+// Mouse presses run at all: a key subscriber takes them, a decision waits for its twin, or Mouse4 Back needs them.
+bool mouse_presses_wanted() { return keys_mouse_wanted() || g_twins.waiting() != 0 || back_mouse_wanted(); }
 
 constexpr USHORT kRawButtonFlags = RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_LEFT_BUTTON_UP | RI_MOUSE_RIGHT_BUTTON_DOWN |
                                    RI_MOUSE_RIGHT_BUTTON_UP | RI_MOUSE_MIDDLE_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_UP |
@@ -819,6 +842,7 @@ void forget_keys() {
     g_pressed_vk.store(0, std::memory_order_relaxed);
     g_twins.clear();
     g_notches.clear();
+    g_x1_hide_up.store(false, std::memory_order_release);
     g_text_field.forget();
     g_sent.clear();
     own_focus_lost();  // kiln.ui.input: every owner hears End Focus; a release that comes back later is the game's
@@ -1297,7 +1321,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     // middle and side buttons and wheel notches go to the key subscribers with captured 1 (the Keys
                     // page takes one for a binding); a notch taken there does not scroll the screen too
                     const USHORT presses = (ms.usButtonFlags & kRawButtonFlags) && mouse_presses_wanted() ? raw_mouse_presses(ms, false) : 0;
-                    const USHORT taken = presses & (RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL);
+                    const USHORT taken = presses & (RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL | RI_MOUSE_BUTTON_4_DOWN);
                     // a release the game saw the press of (e.g. the click that opened a Kiln screen) still reaches
                     // it, like key releases: nothing stays held
                     constexpr USHORT kUp = RI_MOUSE_LEFT_BUTTON_UP | RI_MOUSE_RIGHT_BUTTON_UP | RI_MOUSE_MIDDLE_BUTTON_UP |
@@ -1543,9 +1567,11 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 // middle and side buttons and wheel notches as key presses (once with their raw records)
                 const bool kept = m != WM_MOUSEMOVE && mouse_presses_wanted() && message_mouse_presses(m, w, !cap && hover_capture());
                 const bool wheel = m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL;
-                if (!(cap && kept && wheel)) enqueue(h, m, w, l);  // a notch the Keys page took does not scroll it too
-                if (cap && !is_button_up(m)) return 0;  // releases reach the game (see WM_INPUT), but an owned press's
-                if (kept) return (m == WM_XBUTTONDOWN || m == WM_XBUTTONDBLCLK || m == WM_XBUTTONUP) ? TRUE : 0;  // a key binding took it
+                const bool xbtn_down = m == WM_XBUTTONDOWN || m == WM_XBUTTONDBLCLK;
+                // a notch or button press the Keys page, menu key, or window-thread Back already consumed does not also run in ImGui
+                if (!(kept && (xbtn_down || (cap && wheel)))) enqueue(h, m, w, l);
+                if (kept) return (xbtn_down || m == WM_XBUTTONUP) ? TRUE : 0;  // a key binding, Back, or matched release took it
+                if (cap && !is_button_up(m)) return 0;  // releases of pre-capture presses reach the game (see WM_INPUT)
                 // the release of a left/right press an owner took (kiln.ui.input; paired with its raw record)
                 if ((m == WM_LBUTTONUP || m == WM_RBUTTONUP) && (own_claimed() || g_twins.waiting())) {
                     const POINT at{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
@@ -2579,6 +2605,8 @@ void input_replay() {
         if (!g_legacy_buttons_seen) {  // the existing middle-button fallback is independent of left/right pairing
             if (buttons & RI_MOUSE_MIDDLE_BUTTON_DOWN) io.AddMouseButtonEvent(2, true);
             if (buttons & RI_MOUSE_MIDDLE_BUTTON_UP) io.AddMouseButtonEvent(2, false);
+            if (buttons & RI_MOUSE_BUTTON_4_DOWN) io.AddMouseButtonEvent(3, true);
+            if (buttons & RI_MOUSE_BUTTON_4_UP) io.AddMouseButtonEvent(3, false);
         }
         if (cap) {
             // left/right from the record: its button message stands for it when one comes (kRawWaitMs), else it does
