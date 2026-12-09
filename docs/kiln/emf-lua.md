@@ -40,8 +40,9 @@ PUC-Rio (`third_party/lua/LICENSE.txt`).
 - `emf-lua-host-test`: `bin/emf-test/emf-lua-host-test.exe`, the doctest suite (one case reads
   [emf-lua-api.md](emf-lua-api.md) and runs its settings example as written).
 
-The package still stages the pinned EMF 0.6.23 build (`tools/package/stage-emf-lua.py`); switching it to
-`bin/emf-lua/` is a release-tooling change that has not been made.
+`tools/package/stage.sh` and `tools/deploy-server.sh` build `emf-lua` and stage `bin/emf-lua/` (`lua.dll` and `mod.json`)
+into `kiln/plugins/emf-lua/` with `EMF-LICENSE.txt`, `Lua-LICENSE.txt` and `SOURCE.txt` (`tools/package/stage-emf-lua.py`
+remains only for `KILN_EMF_LUA_ARCHIVE` comparison runs).
 
 ## Checked / not checked
 

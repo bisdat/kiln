@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Stage only the pinned EMF Lua host and its licenses, never EMF's loader or scripts."""
+"""DEPRECATED: tools/package/stage.sh and tools/deploy-server.sh now stage the source-built bin/emf-lua/ directly.
+
+Kept only for optional KILN_EMF_LUA_ARCHIVE comparison runs of native/plugins/emf/tests/run-bundled-lua.sh.
+"""
 import argparse
 import hashlib
 import json

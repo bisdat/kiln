@@ -18,5 +18,5 @@ cargo build                         # kilnctl, kiln-manage, the launcher backend
 | Node + npm (modloader/updater frontend, vite) | `nodejs npm` |
 | .NET SDK 10 (managed side) | `dotnet-sdk` |
 
-The xwin cache only has the release CRT, so everything links the static release runtime (`/MT`).
+The xwin cache only has the release CRT, so everything links the static release runtime (`/MT`). Verified Linux cross-build toolchain versions: `clang-cl` 23.1.5, `cargo-xwin` 0.23.1, MSVC CRT 14.44.17.14, and Windows SDK 10.0.26100.
 

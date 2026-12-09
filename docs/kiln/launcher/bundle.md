@@ -37,7 +37,7 @@ another path): every reader of a manifest refuses them (`bundle::validate`).
 | `sigdb-server` | server | yes | `kiln/sigdb/server.json`, `server.d/*.json`, `builds/server/*.json`, `mods/server/*.json`, `engine/server/*.json` (kiln.engine's exact-build profiles, read at start; no compiled fallback since 0.2.0-dev.32.15) |
 | `sigdb-client` | client | yes | `kiln/sigdb/client.json`, `client.d/*.json` (`tools/sigport/sides.py compose client`), `builds/client/*.json`, `mods/client/*.json`, `engine/client/*.json` (as on the server) |
 | `admin` | server | yes | `kiln/mods/kiln-admin/{Kiln.Admin.dll,.pdb,kiln.mod.json}` |
-| `emf` | server, client | yes | `kiln/plugins/kiln-emf.{dll,pdb}` and `kiln/plugins/emf-lua/` (upstream Lua host, manifest, licenses and source pointer) |
+| `emf` | server, client | yes | `kiln/plugins/kiln-emf.{dll,pdb}` and `kiln/plugins/emf-lua/` (source-built Lua host, manifest, licenses and source pointer) |
 | `eml` | server, client | yes | `kiln/plugins/kiln-eml.dll` (GPL-3.0, `gpl/kiln-eml`) + `kiln-eml.LICENSE.txt`, `kiln-eml.NOTICE.txt` |
 | `shroudforge` | server, client | yes | `kiln/plugins/shroudforge/**`: ShroudForge's runtime (GPL-3.0, `third_party/shroudforge`), its notice, source pointer and licences; `profiles/enshrouded/<side>/` also gets `sigdb/engine/<side>/*.json` of both sides over the fork's catalog (one profile per exe, stage.sh checks) |
 | `enshwick` | server, client | yes | `kiln/plugins/enshwick/{enshwick.dll,enshwick.tag,LICENSE.txt}`: Enshwick's own loader (MIT), built from the pinned tag and commit by `native/plugins/enshwick/tools/build-runtime.sh` (`enshwick.tag`: that tag, then the commit); kiln-enshwick runs it when the game has no `mods/enshwick/enshwick.dll` |
@@ -65,10 +65,10 @@ as it is; otherwise it downloads from `builds.dotnet.microsoft.com` and checks t
 (what deploy-server.sh, client.sh and stage.sh copy).
 
 ### EMF's Lua host
-`tools/package/stage-emf-lua.py` checks the SHA-256 of upstream's EMF 0.6.23 release ZIP and stages only the Lua
-1.43.0 DLL, its manifest and licenses. The ZIP is cached under `.cache/emf-lua/`; set `KILN_EMF_LUA_ARCHIVE` to use
-a local copy with the same hash. The pin is verified before release signing. The host is not a game drop-in and does
-not install EMF's own loader or any script mod.
+`tools/package/stage.sh` and `tools/deploy-server.sh` build `emf-lua` (`native/plugins/emf/lua`) and stage `bin/emf-lua/`
+(`lua.dll` 1.43.0 and `mod.json`) with `EMF-LICENSE.txt`, `Lua-LICENSE.txt` and `SOURCE.txt` into `kiln/plugins/emf-lua/`.
+The host is not a game drop-in and does not install EMF's own loader or any script mod. `tools/package/stage-emf-lua.py`
+is deprecated and kept only for `KILN_EMF_LUA_ARCHIVE` test comparisons against the pinned EMF 0.6.23 archive.
 
 ## Installing (kiln_manage::install)
 `install(dirs, game, bundle, options, progress)`, `bundle` a zip or an unpacked folder; the CLI: `kilnctl bundle install`,

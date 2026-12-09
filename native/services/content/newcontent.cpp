@@ -234,8 +234,14 @@ bool map_view(uintptr_t map, MapView* m) {
     return m->cap && (m->cap & (m->cap - 1)) == 0 && m->cap <= (1ull << 24) && m->count <= m->cap && b && k && v;
 }
 
+#if defined(_MSC_VER) || (defined(__clang__) && defined(_WIN32))
+#define KC_NOINLINE __declspec(noinline)
+#else
+#define KC_NOINLINE
+#endif
+
 // Slot of key, or (not found) the first free slot on its probe path: *found tells which. -1: unreadable / full.
-int64_t map_slot(const MapView& m, uint32_t key, bool* found) {
+KC_NOINLINE int64_t map_slot(const MapView& m, uint32_t key, bool* found) {
     *found = false;
     __try {
         uint64_t i = key & (m.cap - 1);
@@ -253,7 +259,7 @@ int64_t map_slot(const MapView& m, uint32_t key, bool* found) {
     }
 }
 
-bool map_write(uintptr_t map, const MapView& m, int64_t slot, uint32_t key, uint64_t value) {
+KC_NOINLINE bool map_write(uintptr_t map, const MapView& m, int64_t slot, uint32_t key, uint64_t value) {
     __try {
         // value, key, then the bit and the count: a reader on another thread sees the slot only when it is complete
         reinterpret_cast<uint64_t*>(m.values)[slot] = value;
@@ -266,7 +272,7 @@ bool map_write(uintptr_t map, const MapView& m, int64_t slot, uint32_t key, uint
     }
 }
 
-bool set_u64(uint64_t* p, uint64_t v) {
+KC_NOINLINE bool set_u64(uint64_t* p, uint64_t v) {
     __try {
         *reinterpret_cast<volatile uint64_t*>(p) = v;
         return true;
@@ -275,9 +281,31 @@ bool set_u64(uint64_t* p, uint64_t v) {
     }
 }
 
-bool set_u32(uintptr_t p, uint32_t v) {
+KC_NOINLINE bool set_u32(uintptr_t p, uint32_t v) {
     __try {
         *reinterpret_cast<volatile uint32_t*>(p) = v;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+KC_NOINLINE bool set_u16(uintptr_t p, uint16_t v) {
+    __try {
+        *reinterpret_cast<volatile uint16_t*>(p) = v;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+KC_NOINLINE bool ws_write(uintptr_t map, const MapView& m, int64_t slot, uintptr_t arr, uint32_t workshop) {
+    __try {
+        // the count, the key, then the bit and the map's count: a reader on another thread sees the slot only when it is complete
+        *reinterpret_cast<volatile uint16_t*>(arr + N.ws_count) = 0;
+        m.keys[slot] = workshop;
+        _InterlockedOr64(reinterpret_cast<volatile long long*>(&m.bits[slot >> 6]), static_cast<long long>(1ull << (slot & 63)));
+        *reinterpret_cast<volatile uint32_t*>(map + E.hm_count) = m.count + 1;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -378,13 +406,7 @@ uintptr_t ws_create(uintptr_t rreg, uint32_t workshop, std::string* why) {
         *why = "the game has room for " + std::to_string(m.cap * 3 / 4) + " workshops, and all " + std::to_string(m.count) + " are taken";
         return 0;
     }
-    __try {
-        // the count, the key, then the bit and the map's count: a reader on another thread sees the slot only when it is complete
-        *reinterpret_cast<volatile uint16_t*>(arr + N.ws_count) = 0;
-        m.keys[s] = workshop;
-        _InterlockedOr64(reinterpret_cast<volatile long long*>(&m.bits[s >> 6]), static_cast<long long>(1ull << (s & 63)));
-        *reinterpret_cast<volatile uint32_t*>(map + E.hm_count) = m.count + 1;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    if (!ws_write(map, m, s, arr, workshop)) {
         *why = "the workshop map write faulted";
         return 0;
     }
@@ -407,11 +429,7 @@ int ws_add(uintptr_t arr, uint64_t ptr, std::string* why) {
         return 0;
     }
     if (!set_u64(reinterpret_cast<uint64_t*>(arr) + n, ptr)) return 0;
-    __try {
-        *reinterpret_cast<volatile uint16_t*>(arr + N.ws_count) = static_cast<uint16_t>(n + 1);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+    if (!set_u16(arr + N.ws_count, static_cast<uint16_t>(n + 1))) return 0;
     return 1;
 }
 
@@ -428,11 +446,7 @@ bool ws_swap(uintptr_t arr, uint64_t old_ptr, uint64_t new_ptr) {
             rdv(arr + (j + 1) * 8ull, q);
             set_u64(reinterpret_cast<uint64_t*>(arr) + j, q);
         }
-        __try {
-            *reinterpret_cast<volatile uint16_t*>(arr + N.ws_count) = static_cast<uint16_t>(n - 1);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            return false;
-        }
+        if (!set_u16(arr + N.ws_count, static_cast<uint16_t>(n - 1))) return false;
         set_u64(reinterpret_cast<uint64_t*>(arr) + (n - 1), 0);
         return true;
     }

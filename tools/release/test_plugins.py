@@ -418,6 +418,121 @@ class WiringTests(unittest.TestCase):
         self.assertIn("--enshwick-src", (HERE / "release.sh").read_text())
         self.assertIn("def enshwick_entries", (HERE / "lib" / "notices.py").read_text())
 
+    def test_stage_and_deploy_ship_source_built_emf_lua(self):
+        stage_sh = (ROOT / "tools/package/stage.sh").read_text()
+        deploy_sh = (ROOT / "tools/deploy-server.sh").read_text()
+        remote_sh = (ROOT / "tools/release/lib/remote-win1-native.sh").read_text()
+        bundled_sh = (ROOT / "native/plugins/emf/tests/run-bundled-lua.sh").read_text()
+
+        # Packaging and deploy build and stage the source-built bin/emf-lua, without stage-emf-lua.py or ZIP fetches.
+        self.assertNotIn("stage-emf-lua.py", stage_sh)
+        self.assertNotIn("emf-lua-runtime", stage_sh)
+        self.assertNotIn("emf-lua-runtime", deploy_sh)
+        self.assertIn("targets+=(emf-lua)", stage_sh)
+        self.assertIn('built emf-lua "$repo/native/build.sh" emf-lua', stage_sh)
+        self.assertIn('"$repo/native/build.sh" emf-lua', deploy_sh)
+        self.assertIn("targets+=(emf-lua)", remote_sh)
+        self.assertIn("'emf-lua'", remote_sh)
+        self.assertIn("${KILN_EMF_LUA_DIR:-$bin/emf-lua}", bundled_sh)
+
+        stage_block = stage_sh.split("# EMF's Lua host (MIT):", 1)[1].split("\n# kiln-eml's archive inspector", 1)[0]
+        stage_block = "# EMF's Lua host (MIT):" + stage_block
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            repo, out, server = deploy_fixture(root)
+            lua_bytes = b"MZ source-built emf-lua"
+            mod_bytes = b'{"id":"lua","version":"1.43.0","emf":20}\n'
+            emf_lic = (ROOT / "licenses/EMF-LICENSE.txt").read_bytes()
+            lua_lic = (ROOT / "native/plugins/emf/lua/third_party/lua/LICENSE.txt").read_bytes()
+            extras = {
+                out / "cmake/bin/plugins/kiln-emf.dll": b"MZ emf",
+                out / "cmake/bin/emf-lua/lua.dll": lua_bytes,
+                out / "cmake/bin/emf-lua/mod.json": mod_bytes,
+                repo / "licenses/EMF-LICENSE.txt": emf_lic,
+                repo / "native/plugins/emf/lua/third_party/lua/LICENSE.txt": lua_lic,
+            }
+            for p, data in extras.items():
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(data)
+
+            r = run_deploy(root)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            deploy_dir = server / "kiln/plugins/emf-lua"
+            self.assertEqual(sorted(p.name for p in deploy_dir.iterdir()),
+                             ["EMF-LICENSE.txt", "Lua-LICENSE.txt", "SOURCE.txt", "lua.dll", "mod.json"])
+
+            stage_dir = root / "stage"
+            (stage_dir / "emf/kiln/plugins").mkdir(parents=True)
+            (stage_dir / "emf/kiln/plugins/kiln-emf.dll").write_bytes(b"MZ emf")
+            rs = subprocess.run(["bash", "-c",
+                                 'set -euo pipefail; repo=$1; bin=$2/cmake/bin; stage=$3; '
+                                 'miss() { echo "MISS $*" >&2; exit 1; };\n' + stage_block,
+                                 "test", str(repo), str(out), str(stage_dir)],
+                                capture_output=True, text=True)
+            self.assertEqual(rs.returncode, 0, rs.stdout + rs.stderr)
+            staged_dir = stage_dir / "emf/kiln/plugins/emf-lua"
+            self.assertEqual(sorted(p.name for p in staged_dir.iterdir()),
+                             ["EMF-LICENSE.txt", "Lua-LICENSE.txt", "SOURCE.txt", "lua.dll", "mod.json"])
+
+            # Parity: stage.sh and deploy-server.sh write identical files (including SOURCE.txt).
+            for name in ("lua.dll", "mod.json", "EMF-LICENSE.txt", "Lua-LICENSE.txt", "SOURCE.txt"):
+                self.assertEqual((staged_dir / name).read_bytes(), (deploy_dir / name).read_bytes(), name)
+            self.assertEqual((staged_dir / "lua.dll").read_bytes(), lua_bytes)
+            self.assertEqual((staged_dir / "mod.json").read_bytes(), mod_bytes)
+            self.assertIn("native/plugins/emf/lua", (staged_dir / "SOURCE.txt").read_text())
+            self.assertNotIn("EMF-0.6.23.zip", (staged_dir / "SOURCE.txt").read_text())
+
+            # Missing source-built lua.dll fails staging via miss().
+            (out / "cmake/bin/emf-lua/lua.dll").unlink()
+            shutil.rmtree(staged_dir)
+            rs_miss = subprocess.run(["bash", "-c",
+                                      'set -euo pipefail; repo=$1; bin=$2/cmake/bin; stage=$3; '
+                                      'miss() { echo "MISS $*" >&2; exit 1; };\n' + stage_block,
+                                      "test", str(repo), str(out), str(stage_dir)],
+                                     capture_output=True, text=True)
+            self.assertEqual(rs_miss.returncode, 1, rs_miss.stdout + rs_miss.stderr)
+            self.assertIn("MISS EMF Lua host:", rs_miss.stderr)
+
+            # stage.sh's prebuilt path builds emf-lua only if the prebuilt bundle lacks bin/emf-lua.
+            prebuilt_block = stage_sh.split("  if [[ -n ${KILN_NATIVE_PREBUILT:-} ]]; then", 1)[1].split(
+                "  elif ! built native-all", 1)[0]
+            prebuilt_block = "  if [[ -n ${KILN_NATIVE_PREBUILT:-} ]]; then\n" + prebuilt_block + "\n  fi\n"
+            pre = root / "pre"
+            (pre / "plugins").mkdir(parents=True)
+            (pre / "kiln-core.dll").write_bytes(b"MZ core")
+            (pre / "dinput8.dll").write_bytes(b"MZ proxy")
+            (pre / "kiln_build.h").write_text('#define KILN_BUILD "+19700102.abc1234"\n')
+            (repo / "native/plugins/emf/lua").mkdir(parents=True, exist_ok=True)
+            (repo / "native/plugins/emf/lua/CMakeLists.txt").write_text("# lua\n")
+            pre_env = ('set -euo pipefail; repo=$1; out=$2/pre-out; KILN_NATIVE_PREBUILT=$2/pre; '
+                       'die() { echo "DIE $*" >&2; exit 1; }; '
+                       'built() { printf "%s\\n" "$1" >> "$out/built.log"; }; '
+                       'miss() { echo "MISS $*" >&2; exit 1; };\n' + prebuilt_block)
+            rp1 = subprocess.run(["bash", "-c", pre_env, "test", str(repo), str(root)], capture_output=True, text=True)
+            self.assertEqual(rp1.returncode, 0, rp1.stdout + rp1.stderr)
+            self.assertIn("emf-lua\n", (root / "pre-out/built.log").read_text())
+            (pre / "emf-lua").mkdir(parents=True)
+            (pre / "emf-lua/lua.dll").write_bytes(lua_bytes)
+            (pre / "emf-lua/mod.json").write_bytes(mod_bytes)
+            (root / "pre-out/built.log").unlink()
+            rp2 = subprocess.run(["bash", "-c", pre_env, "test", str(repo), str(root)], capture_output=True, text=True)
+            self.assertEqual(rp2.returncode, 0, rp2.stdout + rp2.stderr)
+            self.assertFalse((root / "pre-out/built.log").exists())
+
+            # plugins.py check accepts the staged emf/kiln/plugins/emf-lua layout.
+            (out / "cmake/bin/emf-lua/lua.dll").write_bytes(lua_bytes)
+            rs_ok = subprocess.run(["bash", "-c",
+                                    'set -euo pipefail; repo=$1; bin=$2/cmake/bin; stage=$3; '
+                                    'miss() { echo "MISS $*" >&2; exit 1; };\n' + stage_block,
+                                    "test", str(repo), str(out), str(stage_dir)],
+                                   capture_output=True, text=True)
+            self.assertEqual(rs_ok.returncode, 0, rs_ok.stdout + rs_ok.stderr)
+            (stage_dir / "kiln-runtime.json").write_text(json.dumps({"format": 1, "components": COMPONENTS}))
+            comp_files = [(p, c) for p, c in pl.expected(str(ROOT)) if c == "emf"]
+            got_comps, got_files = pl.from_stage(str(stage_dir))
+            self.assertEqual(pl.problems(comp_files, got_comps, got_files), [])
+
 
 class LabOnlyReleaseScanTests(unittest.TestCase):
     """The release's last gate (checks.sh: release.py scan over every file and archive of the release folder) refuses the

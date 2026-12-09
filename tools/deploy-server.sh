@@ -73,6 +73,9 @@ if ((build)); then
       "$repo/native/build.sh" "kiln-$plg" >/dev/null 2>&1 || warn "native plugin $plg failed to build; skipped"
     fi
   done
+  if [[ -f $repo/native/plugins/emf/lua/CMakeLists.txt ]]; then
+    "$repo/native/build.sh" emf-lua >/dev/null 2>&1 || warn "EMF Lua host failed to build; skipped"
+  fi
   dotnet build "$repo/managed/Kiln.Host/Kiln.Host.csproj" -c Release -o "$out/host" --artifacts-path "$out/dotnet" -v q -nologo >/dev/null
   for proj in "$repo"/managed/services/*/*.csproj; do  # service assemblies live next to Kiln.Api (shared by every mod)
     [[ -f $proj ]] || continue
@@ -155,10 +158,19 @@ if ((!lab)); then
 fi
 # Kiln's own plugins (native/plugins/*, e.g. kiln-emf.dll); other plugins already in kiln/plugins stay.
 [[ -d $bin/plugins ]] && rsync -a --include='*.dll' --include='*.pdb' --exclude='*' "$bin/plugins/" "$k/plugins/"
-# With a staged build, deploy the same upstream Lua host and notices as the runtime bundle's emf component.
-if [[ -s $bin/plugins/kiln-emf.dll && -s $out/emf-lua-runtime/lua.dll ]]; then
-  install -d "$k/plugins/emf-lua"
-  install -m 644 "$out/emf-lua-runtime/"{lua.dll,mod.json,EMF-LICENSE.txt,Lua-LICENSE.txt,SOURCE.txt} "$k/plugins/emf-lua/"
+# Deploy the source-built EMF Lua host and notices with kiln-emf, matching the runtime bundle's emf component.
+if [[ -s $bin/plugins/kiln-emf.dll && -s $bin/emf-lua/lua.dll && -s $bin/emf-lua/mod.json ]]; then
+  el=$k/plugins/emf-lua
+  install -d "$el"
+  install -m 644 "$bin/emf-lua/lua.dll" "$bin/emf-lua/mod.json" "$el/"
+  install -m 644 "$repo/licenses/EMF-LICENSE.txt" "$el/EMF-LICENSE.txt"
+  install -m 644 "$repo/native/plugins/emf/lua/third_party/lua/LICENSE.txt" "$el/Lua-LICENSE.txt"
+  cat > "$el/SOURCE.txt" <<'EOF'
+EMF's Lua host 1.43.0 (MIT), built from source in Kiln (native/plugins/emf/lua).
+Upstream origin: https://github.com/matenm/emf-enshrouded/tree/v0.6.23/mods/lua and src/lua_host (commit 32f0ac9).
+Lua 5.4.9 (MIT): native/plugins/emf/lua/third_party/lua.
+EOF
+  chmod 644 "$el/SOURCE.txt"
 fi
 # kiln-eml ships with its GPL-3 licence and notice (as the runtime bundle's eml component does)
 if [[ -f $k/plugins/kiln-eml.dll ]]; then

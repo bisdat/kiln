@@ -67,6 +67,7 @@ case "$test_suite" in
       t=kiln-$(basename "$dir"); [[ $t == kiln-shroudlink ]] && continue
       targets+=("$t")
     done
+    [[ -f $src/native/plugins/emf/lua/CMakeLists.txt ]] && targets+=(emf-lua)
     ;;
   *) say "unknown KILN_NATIVE_TEST_SUITE: $test_suite"; exit 2 ;;
 esac
@@ -191,7 +192,7 @@ Get-ChildItem \$b -File | Where-Object { \$_.Extension -in '.dll','.pdb' } | For
 Copy-Item "\$J\out\cmake\generated\kiln_build.h" "\$b\kiln_build.h" -ErrorAction SilentlyContinue
 if (-not (Test-Path "\$b\kiln_build.h")) { "remote-win1-native: the build wrote no generated/kiln_build.h"; exit 7 }
 \$keep.Add('kiln_build.h')
-foreach (\$d in 'services','plugins') { if (Test-Path "\$b\\\$d") { Get-ChildItem "\$b\\\$d" -File -Recurse | ForEach-Object { \$keep.Add(\$d + '/' + \$_.FullName.Substring((Resolve-Path "\$b\\\$d").Path.Length + 1).Replace('\', '/')) } } }
+foreach (\$d in 'services','plugins','emf-lua') { if (Test-Path "\$b\\\$d") { Get-ChildItem "\$b\\\$d" -File -Recurse | ForEach-Object { \$keep.Add(\$d + '/' + \$_.FullName.Substring((Resolve-Path "\$b\\\$d").Path.Length + 1).Replace('\', '/')) } } }
 [System.IO.File]::WriteAllLines("\$J\keep.txt", \$keep)
 tar -cf "\$J\results.tar" -C \$b -T "\$J\keep.txt"
 if (\$LASTEXITCODE -ne 0) { "remote-win1-native: packing the results failed"; exit 7 }
