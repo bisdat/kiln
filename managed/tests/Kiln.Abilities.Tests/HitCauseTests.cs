@@ -541,6 +541,71 @@ public sealed class HitCauseTests : IDisposable
         }
     }
 
+    [Fact]
+    public void AutoWired_Combat_OwnerPlayerResolver_resolves_Spawn_Source_and_Attacker_fallback_while_inactive()
+    {
+        var player1 = new EntityId(1);
+        var player2 = new EntityId(2);
+        var totem1 = new EntityId(2555);
+        var shot1 = new EntityId(2556);
+        var totem2 = new EntityId(2557);
+        var shot2 = new EntityId(2558);
+        var enemy = new EntityId(9002);
+        var prevResolver = Combat.OwnerPlayerResolver;
+        Combat.OwnerPlayerResolver = null;
+        try
+        {
+            Assert.False(HitCauseTracker.IsActive);
+            Spawn.SetOwnerTestSeams(e =>
+                e == shot1 ? player1 :
+                e == totem2 ? player2 : EntityId.None,
+                null, null);
+            HitCauseTracker.HookCombatOwnerResolver();
+            Assert.NotNull(Combat.OwnerPlayerResolver);
+            Assert.False(HitCauseTracker.IsActive);
+
+            CombatNative.Event rawSourceHit;
+            CombatNative.Event rawAttackerFallbackHit;
+            CombatNative.Event rawEnemyHit;
+            unsafe
+            {
+                rawSourceHit = new CombatNative.Event
+                {
+                    Size = (uint)sizeof(CombatNative.Event),
+                    Kind = CombatNative.Damaged,
+                    Target = enemy.Value,
+                    Attacker = totem1.Value,
+                    Source = shot1.Value,
+                    Amount = 15,
+                    HealthBefore = 100,
+                    HealthAfter = 85,
+                    HealthMax = 100,
+                    ImpactId = 515,
+                    ProgramId = SharedTotemProgramId,
+                };
+                rawAttackerFallbackHit = rawSourceHit with
+                {
+                    Attacker = totem2.Value,
+                    Source = shot2.Value,
+                };
+                rawEnemyHit = rawSourceHit with
+                {
+                    Attacker = enemy.Value,
+                    Source = shot2.Value,
+                };
+            }
+
+            Assert.Equal(player1, new EntityDamagedEvent(rawSourceHit).OwnerPlayer);
+            Assert.Equal(player2, new EntityDamagedEvent(rawAttackerFallbackHit).OwnerPlayer);
+            Assert.Equal(EntityId.None, new EntityDamagedEvent(rawEnemyHit).OwnerPlayer);
+            Assert.False(HitCauseTracker.IsActive);
+        }
+        finally
+        {
+            Combat.OwnerPlayerResolver = prevResolver;
+        }
+    }
+
     private sealed class InteropGemWorld(EntityId player) : IGemWorld
     {
         public readonly List<GemImpactRow> Rows = [];
