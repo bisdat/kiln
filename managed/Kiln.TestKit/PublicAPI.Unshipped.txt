@@ -1,1 +1,43 @@
 #nullable enable
+Kiln.TestKit.HarnessClientItems
+Kiln.TestKit.HarnessClientItems.Clear() -> void
+Kiln.TestKit.HarnessClientItems.FinishQueued(Kiln.ClientMoveState state = Kiln.ClientMoveState.Dropped) -> int
+Kiln.TestKit.HarnessClientItems.FlushSent(ulong step = 1) -> int
+Kiln.TestKit.HarnessClientItems.LocalPlayer.get -> Kiln.EntityId
+Kiln.TestKit.HarnessClientItems.LocalPlayer.set -> void
+Kiln.TestKit.HarnessClientItems.RecordedEquips.get -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.RecordedClientEquip>!
+Kiln.TestKit.HarnessClientItems.RecordedMoves.get -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.RecordedClientMove>!
+Kiln.TestKit.HarnessClientItems.SetInventory(Kiln.EntityId entity, Kiln.InventoryKinds kinds = Kiln.InventoryKinds.Containers, params (int SlotIndex, Kiln.ItemId Item, int Count)[]! slots) -> void
+Kiln.TestKit.HarnessClientItems.SetName(Kiln.EntityId entity, string? name) -> void
+Kiln.TestKit.HarnessClientItems.SetPosition(Kiln.EntityId entity, Kiln.WorldPosition? position) -> void
+Kiln.TestKit.KilnHarness.ClientItems.get -> Kiln.TestKit.HarnessClientItems!
+Kiln.TestKit.RecordedClientEquip
+Kiln.TestKit.RecordedClientEquip.Deconstruct(out Kiln.SlotId From, out Kiln.EquipmentSlot Slot, out Kiln.ClientMoveState State) -> void
+Kiln.TestKit.RecordedClientEquip.Equals(Kiln.TestKit.RecordedClientEquip other) -> bool
+Kiln.TestKit.RecordedClientEquip.From.get -> Kiln.SlotId
+Kiln.TestKit.RecordedClientEquip.From.init -> void
+Kiln.TestKit.RecordedClientEquip.RecordedClientEquip() -> void
+Kiln.TestKit.RecordedClientEquip.RecordedClientEquip(Kiln.SlotId From, Kiln.EquipmentSlot Slot, Kiln.ClientMoveState State) -> void
+Kiln.TestKit.RecordedClientEquip.Slot.get -> Kiln.EquipmentSlot
+Kiln.TestKit.RecordedClientEquip.Slot.init -> void
+Kiln.TestKit.RecordedClientEquip.State.get -> Kiln.ClientMoveState
+Kiln.TestKit.RecordedClientEquip.State.init -> void
+Kiln.TestKit.RecordedClientMove
+Kiln.TestKit.RecordedClientMove.Deconstruct(out Kiln.ClientTransfer Transfer, out Kiln.ClientMoveState State) -> void
+Kiln.TestKit.RecordedClientMove.Equals(Kiln.TestKit.RecordedClientMove other) -> bool
+Kiln.TestKit.RecordedClientMove.RecordedClientMove() -> void
+Kiln.TestKit.RecordedClientMove.RecordedClientMove(Kiln.ClientTransfer Transfer, Kiln.ClientMoveState State) -> void
+Kiln.TestKit.RecordedClientMove.State.get -> Kiln.ClientMoveState
+Kiln.TestKit.RecordedClientMove.State.init -> void
+Kiln.TestKit.RecordedClientMove.Transfer.get -> Kiln.ClientTransfer
+Kiln.TestKit.RecordedClientMove.Transfer.init -> void
+override Kiln.TestKit.RecordedClientEquip.GetHashCode() -> int
+override Kiln.TestKit.RecordedClientMove.GetHashCode() -> int
+static Kiln.TestKit.RecordedClientEquip.operator !=(Kiln.TestKit.RecordedClientEquip left, Kiln.TestKit.RecordedClientEquip right) -> bool
+static Kiln.TestKit.RecordedClientEquip.operator ==(Kiln.TestKit.RecordedClientEquip left, Kiln.TestKit.RecordedClientEquip right) -> bool
+static Kiln.TestKit.RecordedClientMove.operator !=(Kiln.TestKit.RecordedClientMove left, Kiln.TestKit.RecordedClientMove right) -> bool
+static Kiln.TestKit.RecordedClientMove.operator ==(Kiln.TestKit.RecordedClientMove left, Kiln.TestKit.RecordedClientMove right) -> bool
+~override Kiln.TestKit.RecordedClientEquip.Equals(object obj) -> bool
+~override Kiln.TestKit.RecordedClientEquip.ToString() -> string
+~override Kiln.TestKit.RecordedClientMove.Equals(object obj) -> bool
+~override Kiln.TestKit.RecordedClientMove.ToString() -> string

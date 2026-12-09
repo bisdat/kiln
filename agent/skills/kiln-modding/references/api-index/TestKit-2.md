@@ -1,12 +1,5 @@
 # TestKit (Kiln.TestKit): part 2 of 3
 
-## TestKit.FakeVoxelRay `0.2.3` — A voxel ray a mod asked for (`Queries.RaycastVoxels`, `GroundBelow`, `VoxelLineOfSight`, a brain's sight).
-- `FakeVoxelRay()`
-- `FakeVoxelRay(WorldPosition From, WorldPosition To, byte Realm)`
-- `From { get; init; } -> WorldPosition` — Where the ray starts.
-- `Realm { get; init; } -> byte` — The realm the ray was cast in (0: the overworld).
-- `To { get; init; } -> WorldPosition` — Where the ray ends.
-
 ## TestKit.FakeWorld `0.2.2` — The fake world of a harness (`KilnHarness.Entities`): entities with components laid out by Kiln.Game's types, under the real Kiln.World.
 - `All { get; } -> IReadOnlyList<EntityId>` — Every entity made here (and every fake player's entity that was given a component), by id.
 - `BusyReads { get; set; } -> int` `0.2.16` — The next `value` frame-quiet reads from tasks (`ReadMode.FrameQuiet`) answer `ReadStatus.Busy`, as when a server...
@@ -111,6 +104,17 @@
 ## TestKit.HarnessChat `0.2.2` — The fake kiln.chat of a harness (`KilnHarness.Chat`): Kiln.Chat's own code (`Chat`, `Chat.Received`, `ChatMessageEvent`, commands typed in chat) runs on it.
 - `Sent { get; } -> IReadOnlyList<TestKit.FakeChatLine>` — Every server line mods and Kiln sent, in order: one per `Broadcast`, `Tell` or `Say` line that reached a player...
 - `Typed { get; } -> IReadOnlyList<TestKit.FakeChatMessage>` — Every line the players typed, as delivered, in order (consumed ones included).
+
+## TestKit.HarnessClientItems `upcoming` — Controls and recorded output for `ClientItems` in a `KilnHarness`.
+- `Clear() -> void` — Clears recorded moves, equips, counters and inventories.
+- `FinishQueued(ClientMoveState state = ClientMoveState.Dropped) -> int` — Marks every currently queued move and equip with `state` (for testing `ClientMoveState.Dropped` or...
+- `FlushSent(ulong step = 1) -> int` — Marks every currently queued move and equip as `ClientMoveState.Sent` at `step`.
+- `LocalPlayer { get; set; } -> EntityId` — The local player in the fake client world (defaults to entity 1; set to `EntityId.None` to simulate no world /...
+- `RecordedEquips { get; } -> IReadOnlyList<TestKit.RecordedClientEquip>` — Equips queued so far (including final states).
+- `RecordedMoves { get; } -> IReadOnlyList<TestKit.RecordedClientMove>` — Moves queued so far (including final states).
+- `SetInventory(EntityId entity, InventoryKinds kinds = InventoryKinds.Containers, params (int SlotIndex, ItemId Item, int Count)[] slots) -> void` — Adds or replaces one 8-slot client inventory entry for `entity`.
+- `SetName(EntityId entity, string? name) -> void` — Sets the renamed container name returned by `ClientItems.ContainerName`.
+- `SetPosition(EntityId entity, WorldPosition? position) -> void` — Sets the world position returned by `ClientItems.Position`.
 
 ## TestKit.HarnessClientSkills `0.2.22` — The client's skill tree of a harness (`KilnHarness.ClientSkills`): what `ClientSkills` reads on a joined client.
 - `AddNode(uint id, SkillNodeType type = SkillNodeType.PassiveSkill, int cost = 1, int maxLevel = 0, float uiX = 0, float uiY = 0, int classAlignment = 3, bool shadow = false) -> TestKit.FakeClientSkillNode` — Adds a node to the client's tree (the next tree index), locked.

@@ -3,31 +3,55 @@
 ## AmmoKinds `0.2.16` — Kinds of ammunition, for `StorageFilter.Ammunition`.
 enum: Arrow, Spell
 
+## ClientEquip `upcoming` — One queued client equip (`ClientItems.Equip`).
+- `Cancel() -> bool` — Cancels the equip while it is still queued.
+- `From { get; } -> SlotId` — The source slot asked to equip.
+- `Id { get; } -> uint` — kiln.items.client's id of the equip; never 0.
+- `IsFinal { get; } -> bool` — True once `ClientEquip.State` is not `ClientMoveState.Queued`.
+- `Slot { get; } -> EquipmentSlot` — The target equipment slot asked for.
+- `State { get; } -> ClientMoveState` — Where the equip is now.
+- `Step { get; } -> ulong` — The client world step it was handed to the game in (0 before `ClientMoveState.Sent`).
+
+## ClientEquipResult `upcoming` — The answer of `ClientItems.Equip`.
+- `ClientEquipResult(bool Ok, string? Reason, ClientMoveRefusal Refusal, ClientEquip? Equip)`
+- `Equip { get; init; } -> ClientEquip?` — The queued equip; null when refused.
+- `Ok { get; init; } -> bool` — True when the equip was queued.
+- `Reason { get; init; } -> string?` — Why not; null when queued.
+- `Refusal { get; init; } -> ClientMoveRefusal` — Why not, as a value; `ClientMoveRefusal.None` when queued.
+
 ## ClientItems `0.2.41` — Inventories as the game client itself has them, and the local player's item moves sent through the game's own request path, for a mod that runs on a player's client...
 - `static ContainerName(EntityId entity) -> string?` — The name a player gave `entity` with the Rename button, from the client world's copy of the game's name table; null...
+- `static Equip(SlotId from, EquipmentSlot slot) -> ClientEquipResult` `upcoming` — Equips the item in `from` into `slot` as the local player, through the game client's UI dispatcher...
+- `static EquipAvailable { get; } -> bool` `upcoming` — The equips work here: a game client whose build qualifies the equip path, nothing faulted.
+- `const EquipCapability = "items.client_equip" -> string` `upcoming` — The capability row of the equips (sigdb feature, checked against the build's reflection at the first equip).
 - `static FindInventories(InventoryKinds kinds = InventoryKinds.Containers) -> IReadOnlyList<EntityId>` — The entities of the client's world that hold an initialized inventory of these kinds (one pass over its entities)...
-- `const MaxQueuedMoves = 256 -> int` — Moves queued at once, all mods together; one more is refused `ClientMoveRefusal.Busy`.
+- `const MaxQueuedMoves = 256 -> int` — Moves and equips queued at once, all mods together; one more is refused `ClientMoveRefusal.Busy`.
 - `static Move(SlotId from, SlotId to, int count = 0) -> ClientMoveResult` — Moves the stack in `from` (or `count` of it) to the slot `to`, as a drag (or a split) in the game's windows does.
 - `static MoveAll(EntityId chest) -> ClientMoveResult` — The game's move all from the local player into `chest`: the server moves every stack of the player's storage that fits.
 - `const MoveCapability = "items.client_moves" -> string` — The capability row of the moves (sigdb feature, checked against the build's reflection at the first move).
-- `const MoveGapMilliseconds = 100 -> int` — At least this many milliseconds (and two client steps) between two moves handed to the game.
-- `const MoveQueueMilliseconds = 10000 -> int` — A move still queued after this many milliseconds ends `ClientMoveState.TimedOut`.
+- `const MoveGapMilliseconds = 100 -> int` — At least this many milliseconds (and two client steps) between two moves or equips handed to the game.
+- `const MoveQueueMilliseconds = 10000 -> int` — A move or equip still queued after this many milliseconds ends `ClientMoveState.TimedOut`.
 - `static MovesAvailable { get; } -> bool` — The moves work here: a game client whose build qualifies the request path, nothing faulted.
 - `static Position(EntityId entity) -> WorldPosition?` — Where `entity` is in the client's world (its transform), or null when the client has no such entity or no world.
 - `static QuickStack(EntityId chest) -> ClientMoveResult` — The game's quick stack from the local player into `chest` (the R key held; Quick Deposit's deposit): the server...
 - `static Read(EntityId entity) -> InventoryContents?` — The inventory of `entity` as the client's world has it, or null when the client has none for it (no such entity...
 - `const ReadCapability = "items.client_reads" -> string` — The capability row of the reads (kiln.items.client reports it).
 - `static ReadsAvailable { get; } -> bool` — The reads work here: a game client whose kiln.items reads resolved.
-- `static Status { get; } -> ClientItemsStatus?` — What works and the moves' counts; null when kiln.items.client is not here.
+- `static Status { get; } -> ClientItemsStatus?` — What works and the moves' and equips' counts; null when kiln.items.client is not here.
 - `static Transfer(ClientTransfer transfer) -> ClientMoveResult` — Queues one transfer request of the local player with the game's own fields: the same...
 
 ## ClientItemsStatus `0.2.41` — What `ClientItems` works with now.
 - `ClientItemsStatus()`
 - `ClientItemsStatus(bool Reads, bool Moves, bool World, bool Hooked, int Queued, int TransferCommand, ulong Sent, string Detail)`
 - `Detail { get; init; } -> string` — Why the moves (or the reads) are off, or what the last dropped move met; empty otherwise.
+- `EquipCommand { get; init; } -> int` `upcoming` — The game's equip command id on this build (0 while equips are off).
+- `EquipDetail { get; init; } -> string` `upcoming` — Why the equips are off, or what the last dropped equip met; empty otherwise.
+- `EquipQueued { get; init; } -> int` `upcoming` — Equips waiting, all mods together.
+- `Equips { get; init; } -> bool` `upcoming` — The equips work on this client's game build and nothing faulted.
+- `EquipsSent { get; init; } -> ulong` `upcoming` — Equips handed to the game since it started.
 - `Hooked { get; init; } -> bool` — The game's UI command loop is hooked (after the first move).
 - `Moves { get; init; } -> bool` — The moves work on this client's game build and nothing faulted.
-- `Queued { get; init; } -> int` — Moves waiting, all mods together.
+- `Queued { get; init; } -> int` — Moves and equips waiting, all mods together.
 - `Reads { get; init; } -> bool` — The reads work on this client.
 - `Sent { get; init; } -> ulong` — Moves handed to the game since it started.
 - `TransferCommand { get; init; } -> int` — The game's transfer command id on this build (0 while moves are off).
@@ -628,16 +652,3 @@ enum: Customization, Equipment, Weapons, Tools, Instrument, FishingRod, BuildToo
 - `IsSavedSlot { get; } -> bool` — True when `ItemLocation.FlatSlot` is the slot number of the game's save record.
 - `Link { get; init; } -> int` — The inventory setup's link (0-15; an inventory nested in a Virtual link: the outer link); -1 when not placed.
 - `Slot { get; init; } -> SlotId` — The slot (inventory entity and index).
-
-## ItemMoveCause — How Kiln learned that a followed item moved (`ItemMovedEvent.Cause`).
-enum: Transaction, Transfer, Observed
-
-## ItemMovedEvent — A followed item moved: another holder or another slot.
-- `Cause { get; } -> ItemMoveCause` — How Kiln learned it.
-- `From { get; } -> ItemLocation` — Where it was when Kiln saw it last.
-- `Item { get; } -> ItemInstanceRef` — The item (the same entity and stamp before and after).
-- `Step { get; } -> ulong` — The step it was reported in.
-- `To { get; } -> ItemLocation` — Where it is now.
-
-## ItemRarity — The rarity of an item, from Common (the lowest) to Legendary (the highest).
-enum: Common, Uncommon, Rare, Epic, Legendary

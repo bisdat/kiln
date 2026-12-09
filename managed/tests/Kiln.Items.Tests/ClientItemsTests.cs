@@ -24,9 +24,12 @@ public sealed unsafe class ClientItemsTests : IDisposable
         public void Log(ulong owner, LogLevel level, string text) { }
     }
 
-    private static int _calls, _rc;
+    private static int _calls, _equipCalls, _rc, _statusRc;
     private static ulong _owner;
     private static ClientItemsNative.Move _last;
+    private static ClientItemsNative.Equip _lastEquip;
+    private static byte _equipsFlag = 1;
+    private static uint _equipCommand = 0x33;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int Submit(ulong owner, ulong session, ClientItemsNative.Move* move, uint* id)
@@ -39,10 +42,31 @@ public sealed unsafe class ClientItemsTests : IDisposable
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int SubmitEquip(ulong owner, ulong session, ClientItemsNative.Equip* equip, uint* id)
+    {
+        _equipCalls++;
+        _owner = owner;
+        _lastEquip = *equip;
+        if (_rc == ClientItemsNative.Ok) *id = 8;
+        return _rc;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int GetStatus(ClientItemsNative.Status* s)
     {
         s->Reads = 1;
         s->Moves = 1;
+        return ClientItemsNative.Ok;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int GetStatus2(ClientItemsNative.Status2* s)
+    {
+        if (_statusRc != ClientItemsNative.Ok) return _statusRc;
+        s->Equips = _equipsFlag;
+        s->EquipCommand = _equipCommand;
+        s->EquipQueued = 2;
+        s->EquipsSent = 5;
         return ClientItemsNative.Ok;
     }
 
@@ -56,15 +80,26 @@ public sealed unsafe class ClientItemsTests : IDisposable
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int EquipStatus(ulong owner, uint id, ClientItemsNative.EquipStatus* s)
+    {
+        if (owner != 11 || id != 8) return ClientItemsNative.NotFound;
+        s->State = 2;  // KILN_ITEMS_CLIENT_MOVE_SENT
+        s->Step = 104;
+        s->Equip = _lastEquip;
+        return ClientItemsNative.Ok;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int Cancel(ulong owner, uint id, uint* cancelled)
     {
-        *cancelled = owner == 11 && id == 7 ? 1u : 0u;
+        *cancelled = owner == 11 && id is 7 or 8 ? 1u : 0u;
         return ClientItemsNative.Ok;
     }
 
     private readonly IKilnBackend _was = Kiln.Backend.Current;
     private readonly ModContext? _caller = ModContext.CurrentMod;
     private readonly ClientItemsNative.Table* _t;
+    private readonly ClientItemsNative.TableV2* _t2;
 
     private static readonly EntityId Chest = new(5000), Player = new(3);
     private static readonly SlotId From = SlotId.Of(new EntityId(3), 4), To = SlotId.Of(new EntityId(5001), 2);
@@ -77,10 +112,19 @@ public sealed unsafe class ClientItemsTests : IDisposable
         _t->Submit = &Submit;
         _t->GetMoveStatus = &MoveStatus;
         _t->CancelFn = &Cancel;
-        ClientItemsNative.UseForTests(_t);
-        Kiln.Backend.Current = new Backend(ClientItems.ReadCapability, ClientItems.MoveCapability);
+
+        _t2 = (ClientItemsNative.TableV2*)NativeMemory.AllocZeroed((nuint)sizeof(ClientItemsNative.TableV2));
+        _t2->V1 = *_t;
+        _t2->V1.Header = new ServiceHeader { Size = (uint)sizeof(ClientItemsNative.TableV2), Version = ClientItemsNative.Version2 };
+        _t2->GetStatus2 = &GetStatus2;
+        _t2->SubmitEquip = &SubmitEquip;
+        _t2->GetEquipStatus = &EquipStatus;
+
+        ClientItemsNative.UseForTests(&_t2->V1);
+        Kiln.Backend.Current = new Backend(ClientItems.ReadCapability, ClientItems.MoveCapability, ClientItems.EquipCapability);
         ModContext.CurrentMod = HostAccess.CreateContext(new ModInfo("mod-a", "mod-a", "1", ""), 11, "");
-        (_calls, _rc, _owner, _last) = (0, ClientItemsNative.Ok, 0, default);
+        (_calls, _equipCalls, _rc, _statusRc, _owner, _last, _lastEquip) = (0, 0, ClientItemsNative.Ok, ClientItemsNative.Ok, 0, default, default);
+        (_equipsFlag, _equipCommand) = (1, 0x33);
     }
 
     public void Dispose()
@@ -89,6 +133,7 @@ public sealed unsafe class ClientItemsTests : IDisposable
         Kiln.Backend.Current = _was;
         ClientItemsNative.ResetForTests();
         NativeMemory.Free(_t);
+        NativeMemory.Free(_t2);
     }
 
     [Fact]
@@ -105,6 +150,16 @@ public sealed unsafe class ClientItemsTests : IDisposable
         Assert.Equal(24, (int)Marshal.OffsetOf<ClientItemsNative.Status>("Detail"));
         Assert.Equal(24, (int)Marshal.OffsetOf<ClientItemsNative.MoveStatus>(nameof(ClientItemsNative.MoveStatus.Move)));
         Assert.Equal(48, (int)Marshal.OffsetOf<ClientItemsNative.Table>(nameof(ClientItemsNative.Table.Submit)));
+
+        Assert.Equal((24, 48, 184, 96), (sizeof(ClientItemsNative.Equip), sizeof(ClientItemsNative.EquipStatus),
+            sizeof(ClientItemsNative.Status2), sizeof(ClientItemsNative.TableV2)));
+        Assert.Equal(8, (int)Marshal.OffsetOf<ClientItemsNative.Equip>(nameof(ClientItemsNative.Equip.From)));
+        Assert.Equal(16, (int)Marshal.OffsetOf<ClientItemsNative.Equip>(nameof(ClientItemsNative.Equip.Slot)));
+        Assert.Equal(24, (int)Marshal.OffsetOf<ClientItemsNative.EquipStatus>(nameof(ClientItemsNative.EquipStatus.Equip)));
+        Assert.Equal(8, (int)Marshal.OffsetOf<ClientItemsNative.Status2>(nameof(ClientItemsNative.Status2.EquipCommand)));
+        Assert.Equal(16, (int)Marshal.OffsetOf<ClientItemsNative.Status2>(nameof(ClientItemsNative.Status2.EquipsSent)));
+        Assert.Equal(24, (int)Marshal.OffsetOf<ClientItemsNative.Status2>("Detail"));
+        Assert.Equal(80, (int)Marshal.OffsetOf<ClientItemsNative.TableV2>(nameof(ClientItemsNative.TableV2.SubmitEquip)));
     }
 
     [Fact]
@@ -180,7 +235,83 @@ public sealed unsafe class ClientItemsTests : IDisposable
         ClientItemsNative.UseForTests(null);
         Assert.Throws<KilnUnavailableException>(() => ClientItems.MoveAll(Chest));
         Assert.False(ClientItems.MovesAvailable);
+        Assert.False(ClientItems.EquipAvailable);
         Assert.Null(ClientItems.Status);
         Assert.Equal(calls, _calls);
+    }
+
+    [Fact]
+    public void Equip_sends_slot_and_equipment_slot_and_tracks_state()
+    {
+        var r = ClientItems.Equip(From, EquipmentSlot.Spell);
+        Assert.True(r.Ok);
+        Assert.Equal(ClientMoveRefusal.None, r.Refusal);
+        Assert.Equal((1, 11ul), (_equipCalls, _owner));
+        Assert.Equal((24u, From.Value, (uint)EquipmentSlot.Spell), (_lastEquip.Size, _lastEquip.From, _lastEquip.Slot));
+        Assert.Equal(8u, r.Equip!.Id);
+        Assert.Equal((From, EquipmentSlot.Spell), (r.Equip.From, r.Equip.Slot));
+        Assert.Equal((ClientMoveState.Sent, true, 104ul), (r.Equip.State, r.Equip.IsFinal, r.Equip.Step));
+        Assert.True(r.Equip.Cancel());
+        Assert.Contains("Spell", r.Equip.ToString());
+
+        Assert.True(ClientItems.Equip(From, EquipmentSlot.Arrow).Ok);
+        Assert.Equal((uint)EquipmentSlot.Arrow, _lastEquip.Slot);
+        Assert.True(ClientItems.Equip(From, EquipmentSlot.Backpack).Ok);
+        Assert.Equal((uint)EquipmentSlot.Backpack, _lastEquip.Slot);
+
+        Assert.Throws<ArgumentException>(() => ClientItems.Equip(default, EquipmentSlot.Spell));
+        Assert.Throws<ArgumentException>(() => ClientItems.Equip(From, (EquipmentSlot)99));
+        Assert.Equal(3, _equipCalls);
+
+        var st = ClientItems.Status;
+        Assert.NotNull(st);
+        Assert.True(st!.Value.Equips);
+        Assert.Equal((0x33, 2, 5ul, ""), (st.Value.EquipCommand, st.Value.EquipQueued, st.Value.EquipsSent, st.Value.EquipDetail));
+    }
+
+    [Fact]
+    public void Equip_refusals_and_independent_degradation()
+    {
+        (int Rc, ClientMoveRefusal Refusal)[] cases =
+        [
+            (ClientItemsNative.ErrBusy, ClientMoveRefusal.Busy), (ClientItemsNative.ErrStale, ClientMoveRefusal.Stale),
+            (ClientItemsNative.Revoked, ClientMoveRefusal.ModUnloaded), (ClientItemsNative.InvalidArgument, ClientMoveRefusal.Rejected),
+        ];
+        foreach (var (rc, refusal) in cases)
+        {
+            _rc = rc;
+            var r = ClientItems.Equip(From, EquipmentSlot.Arrow);
+            Assert.False(r.Ok);
+            Assert.Equal(refusal, r.Refusal);
+            Assert.False(string.IsNullOrEmpty(r.Reason));
+            Assert.Null(r.Equip);
+        }
+        _rc = ClientItemsNative.Unavailable;
+        Assert.Equal(ClientItems.EquipCapability, Assert.Throws<KilnUnavailableException>(() => ClientItems.Equip(From, EquipmentSlot.Spell)).Capability);
+        _rc = ClientItemsNative.Ok;
+
+        // Moves off does not turn off equips
+        Kiln.Backend.Current = new Backend(ClientItems.ReadCapability, ClientItems.EquipCapability);
+        Assert.False(ClientItems.MovesAvailable);
+        Assert.True(ClientItems.EquipAvailable);
+        Assert.True(ClientItems.Equip(From, EquipmentSlot.Spell).Ok);
+
+        // Equips off does not turn off moves
+        Kiln.Backend.Current = new Backend(ClientItems.ReadCapability, ClientItems.MoveCapability);
+        Assert.True(ClientItems.MovesAvailable);
+        Assert.False(ClientItems.EquipAvailable);
+        Assert.Equal(ClientItems.EquipCapability, Assert.Throws<KilnUnavailableException>(() => ClientItems.Equip(From, EquipmentSlot.Spell)).Capability);
+        Assert.True(ClientItems.Move(From, To).Ok);
+
+        // Older v1 table keeps moves working while equips say unavailable cleanly
+        Kiln.Backend.Current = new Backend(ClientItems.ReadCapability, ClientItems.MoveCapability, ClientItems.EquipCapability);
+        ClientItemsNative.UseForTests(_t);
+        Assert.True(ClientItems.MovesAvailable);
+        Assert.False(ClientItems.EquipAvailable);
+        Assert.False(ClientItems.Status!.Value.Equips);
+        Assert.True(ClientItems.Move(From, To).Ok);
+        var ex = Assert.Throws<KilnUnavailableException>(() => ClientItems.Equip(From, EquipmentSlot.Spell));
+        Assert.Equal(ClientItems.EquipCapability, ex.Capability);
+        Assert.Contains("no equips", ex.Message);
     }
 }
