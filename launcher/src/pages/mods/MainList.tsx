@@ -45,7 +45,7 @@ import { Badge, Button, ConfirmDanger, Menu, Modal, Select, WellInput, pickPaths
 import { formatLocale, useT } from "../../i18n";
 import { MoreDot, moreLabel, useBarGenie } from "./barMore";
 import { ModDetails } from "./ModDetails";
-import { nextDetailEscapeAction, resolveDetailRow } from "./details";
+import { nextDetailEscapeAction, resolveDetailRow, toggleDetailKey } from "./details";
 
 /** More rows than this: the filter shows. */
 const FILTER_FROM = 6;
@@ -296,7 +296,20 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   // the list's own shortcuts: only for a key pressed on the list itself (its rows and their controls), never for one
   // that bubbles here through React from a portalled menu or dialog, nor in the filter or another field; an event they
   // do not handle goes on untouched
-  const detailMod = resolveDetailRow(mods.rows, detailKey);
+  const detailMod = resolveDetailRow(shown, detailKey);
+  const detailVisible = !detailKey || detailMod !== null;
+  useEffect(() => {
+    if (!mods.loading && !detailVisible) setDetailKey(null);
+  }, [mods.loading, detailVisible]);
+  const toggleDetail = (key: string) => setDetailKey((cur) => toggleDetailKey(cur, key));
+  const openDetails = (key: string) => {
+    setDetailKey(key);
+    const focusClose = () => {
+      listEl.current?.parentElement?.querySelector<HTMLButtonElement>("[data-testid='mod-details-close']")?.focus();
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusClose);
+    else focusClose();
+  };
   const closeDetails = (restoreFocus = false) => {
     const key = detailKey;
     setDetailKey(null);
@@ -398,7 +411,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
     if (r.found) {
       const f = r.found;
       return [
-        { label: t("mods.details.menuItem"), onSelect: () => setDetailKey(r.key) },
+        { label: t("mods.details.menuItem"), onSelect: () => openDetails(r.key) },
         ...(f.fix === "dropins" && f.kind ? [{ label: t("mods.list.loadDropins", { kind: KIND_SHORT[f.kind] }), onSelect: () => void fixFound(r) }] : []),
         ...(f.fix === "add" ? [{ label: t("mods.list.addToMyMods"), onSelect: () => void fixFound(r) }] : []),
         { label: t("mods.list.openFolder"), onSelect: () => api.appOpenPath(f.path, game.path).catch((e) => toast.error(e)) },
@@ -420,7 +433,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
       // an earlier version an update kept, with its settings (shell/rollback.ts)
       ...(r.kind && r.entry && pid ? rollbackTargets(r.lib, r.entry, pid).map((v) => ({ label: v.version === r.entry!.version ? t("mods.list.rollBackEarlier", { version: v.version }) : t("mods.list.rollBack", { version: v.version }), disabled: !!busy,
         onSelect: () => void rollBack(qc, game.id, pid, r.kind!, r.id, r.name, v, mods.edit.flush) })) : []),
-      { label: t("mods.details.menuItem"), onSelect: () => setDetailKey(r.key) },
+      { label: t("mods.details.menuItem"), onSelect: () => openDetails(r.key) },
       ...(folder ? [{ label: t("mods.list.openFolder"), onSelect: () => api.appOpenPath(folder).catch((e) => toast.error(e)) }] : []),
       ...(r.kind && r.lib ? [{ label: t("mods.list.updates"), onSelect: () => setSource({ kind: r.kind!, id: r.id, name: r.name }) }] : []),
       ...(versions.length > 1 ? versions.filter((v) => v.version !== r.entry?.version).map((v) => ({ label: t("mods.list.removeVersion", { version: v.version }), danger: true, disabled: running, onSelect: () => setRm({ row: r, version: v.version }) })) : []),
@@ -559,8 +572,9 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
                 className={"k-mod" + (r.on ? " on" : "") + (r.found ? " found" : "") + (i === foundStart && i > 0 ? " first-found" : "") + (sel.keys.includes(r.key) ? " picked" : "") + (detailMod?.key === r.key ? " inspected" : "")}
                 data-kind={r.kind ?? undefined}
                 onClick={(e) => {
-                  if ((e.target as HTMLElement).closest("button, a, input, select, textarea, [role='switch'], [role='checkbox'], [role='menuitem'], [data-k-menu]")) return;
-                  setDetailKey(r.key);
+                  if ((e.target as HTMLElement).closest("button, a, input, select, textarea, [role='switch'], [role='checkbox'], [role='menu'], [role='menuitem'], [role='dialog'], [data-k-menu]")) return;
+                  if (typeof window !== "undefined" && window.getSelection()?.toString()) return;
+                  toggleDetail(r.key);
                 }}>
                 <button type="button" role="checkbox" className="k-mod-check" aria-checked={sel.keys.includes(r.key)} aria-label={t("mods.list.select", { name: r.name })}
                   title={t("mods.list.selectHint")}
@@ -579,7 +593,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
                     data-mod-key={r.key}
                     aria-expanded={detailMod?.key === r.key}
                     title={r.name !== r.id ? t("mods.list.nameWithId", { name: r.name, id: r.id }) : r.name}
-                    onClick={() => setDetailKey(r.key)}>
+                    onClick={() => toggleDetail(r.key)}>
                     {r.name}
                   </button>
                   {(r.found || r.note || r.age || (r.lib && noticeable(statusOf(updates.data, r.kind, r.id), r.entry?.version))) && (

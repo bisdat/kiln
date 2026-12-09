@@ -1,6 +1,7 @@
 import type { LibraryVersion, ModKind } from "../../api/commands";
 import { isSafeHttpsUrl } from "../../api/statusFeed";
 import { pageOf, type ModUpdateStatus, type UpdateProviderName } from "../../api/updates";
+import { t } from "../../i18n";
 import { defaultVersion, type ModRow } from "../../shell/mods";
 
 const ENSHROUDED_NEXUS_GAME_ID = 5811;
@@ -75,7 +76,7 @@ export function hostOfUrl(url: string): string {
 }
 
 export function validGithubRepository(raw: unknown): string | null {
-  if (typeof raw !== "string") return null;
+  if (typeof raw !== "string" || CONTROL_CHARS_RE.test(raw)) return null;
   const trimmed = raw.trim();
   if (!GITHUB_REPO_RE.test(trimmed)) return null;
   const [owner, repo] = trimmed.split("/");
@@ -90,6 +91,7 @@ function parsePositiveModId(raw: unknown): number | null {
     return Number.isSafeInteger(raw) && raw >= 1 && raw <= 999_999_999 ? raw : null;
   }
   if (typeof raw === "string") {
+    if (CONTROL_CHARS_RE.test(raw)) return null;
     const trimmed = raw.trim();
     if (!POSITIVE_INT_STR_RE.test(trimmed)) return null;
     const parsed = Number(trimmed);
@@ -101,7 +103,9 @@ function parsePositiveModId(raw: unknown): number | null {
 function isEnshroudedNexusGameId(raw: unknown): boolean {
   if (raw === undefined || raw === null) return true;
   if (typeof raw === "number") return raw === ENSHROUDED_NEXUS_GAME_ID;
-  if (typeof raw === "string") return raw.trim() === String(ENSHROUDED_NEXUS_GAME_ID);
+  if (typeof raw === "string") {
+    return !CONTROL_CHARS_RE.test(raw) && raw.trim() === String(ENSHROUDED_NEXUS_GAME_ID);
+  }
   return false;
 }
 
@@ -138,11 +142,24 @@ function manifestUpdatesLink(
   return null;
 }
 
-function isHostAllowedForProvider(url: string, provider: UpdateProviderName): boolean {
-  const host = hostOfUrl(url).toLowerCase();
-  if (provider === "github") return host === "github.com";
-  if (provider === "nexus") return host === "nexusmods.com" || host.endsWith(".nexusmods.com");
-  return false;
+function isValidProviderPageUrl(url: string, provider: UpdateProviderName): boolean {
+  if (/\/\.{1,2}(?:[/?#]|$)/.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    if (provider === "github") {
+      if (host !== "github.com") return false;
+      const parts = parsed.pathname.split("/").filter(Boolean);
+      return parts.length >= 2 && validGithubRepository(`${parts[0]}/${parts[1]}`) !== null;
+    }
+    if (provider === "nexus") {
+      if (host !== "nexusmods.com" && host !== "www.nexusmods.com") return false;
+      return /^\/enshrouded\/mods\/[1-9]\d{0,8}(?:\/|$)/i.test(parsed.pathname);
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 function statusUpdatesLink(
@@ -155,13 +172,13 @@ function statusUpdatesLink(
 
   const pageUrl = status ? safeExternalUrl(pageOf(status)) : null;
   if (src.provider === "github") {
-    const validPage = pageUrl && isHostAllowedForProvider(pageUrl, "github") ? pageUrl : null;
+    const validPage = pageUrl && isValidProviderPageUrl(pageUrl, "github") ? pageUrl : null;
     const repo = src.spec?.provider === "github" ? src.spec.repository : src.destination;
     const url = validPage ?? deriveGithubReleasesUrl(repo);
     return url ? { url, provider: "github" } : null;
   }
   if (src.provider === "nexus") {
-    const validPage = pageUrl && isHostAllowedForProvider(pageUrl, "nexus") ? pageUrl : null;
+    const validPage = pageUrl && isValidProviderPageUrl(pageUrl, "nexus") ? pageUrl : null;
     const specModId = src.spec?.provider === "nexus" ? src.spec.modId : null;
     const specGameId = src.spec?.provider === "nexus" ? src.spec.gameId : ENSHROUDED_NEXUS_GAME_ID;
     const destMatch = /^enshrouded\/([1-9]\d{0,8})(?:\/|$)/i.exec(src.destination.trim());
@@ -245,6 +262,11 @@ export function extractModDetails(
 
   const manifestRelease = manifestUpdatesLink(manifest, nexusEnabled);
   const statusRelease = statusUpdatesLink(updateStatus, nexusEnabled);
+  const rawFoundReason = row.found?.reason ?? null;
+  const foundReason =
+    row.found && rawFoundReason === "package-folder-conflict"
+      ? (row.note?.title ?? t("shell.mods.folderWins"))
+      : rawFoundReason;
 
   return {
     key: row.key,
@@ -261,9 +283,13 @@ export function extractModDetails(
     clients: activeVersion?.clients ?? cleanString(manifest?.clients),
     folder: activeVersion?.folder ?? row.found?.path ?? null,
     found: Boolean(row.found),
-    foundReason: row.found?.reason ?? null,
+    foundReason,
     changelog: readChangelog(manifest),
   };
+}
+
+export function toggleDetailKey(current: string | null, next: string): string | null {
+  return current === next ? null : next;
 }
 
 export function resolveDetailRow(rows: readonly ModRow[], key: string | null): ModRow | null {

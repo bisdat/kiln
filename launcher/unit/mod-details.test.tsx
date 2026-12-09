@@ -12,6 +12,7 @@ import {
   nextDetailEscapeAction,
   resolveDetailRow,
   safeExternalUrl,
+  toggleDetailKey,
 } from "../src/pages/mods/details";
 import type { ModRow } from "../src/shell/mods";
 
@@ -199,15 +200,28 @@ test("safeExternalUrl and updates derivation block unsafe URL schemes and path t
   expect(deriveGithubReleasesUrl("owner/repo")).toBe("https://github.com/owner/repo/releases");
   expect(deriveGithubReleasesUrl("../evil/repo")).toBeNull();
   expect(deriveGithubReleasesUrl("owner/..")).toBeNull();
+  expect(deriveGithubReleasesUrl("owner/.")).toBeNull();
+  expect(deriveGithubReleasesUrl("./repo")).toBeNull();
   expect(deriveGithubReleasesUrl("owner/repo?foo=bar")).toBeNull();
+  expect(deriveGithubReleasesUrl("owner/repo#frag")).toBeNull();
+  expect(deriveGithubReleasesUrl("owner /repo")).toBeNull();
+  expect(deriveGithubReleasesUrl("owner%2f/repo")).toBeNull();
+  expect(deriveGithubReleasesUrl("owner/repo%2fsub")).toBeNull();
+  expect(deriveGithubReleasesUrl("owner/repo\n")).toBeNull();
+  expect(deriveGithubReleasesUrl("owner/repo\0")).toBeNull();
   expect(deriveGithubReleasesUrl("https://github.com/owner/repo")).toBeNull();
 
   expect(deriveNexusReleasesUrl(310, 5811, true)).toBe("https://www.nexusmods.com/enshrouded/mods/310?tab=files");
+  expect(deriveNexusReleasesUrl("310", "5811", true)).toBe("https://www.nexusmods.com/enshrouded/mods/310?tab=files");
   expect(deriveNexusReleasesUrl(310, undefined, true)).toBe("https://www.nexusmods.com/enshrouded/mods/310?tab=files");
   expect(deriveNexusReleasesUrl(310, 5811, false)).toBeNull();
   expect(deriveNexusReleasesUrl(310, 9999, true)).toBeNull();
   expect(deriveNexusReleasesUrl(0, 5811, true)).toBeNull();
   expect(deriveNexusReleasesUrl(-5, 5811, true)).toBeNull();
+  expect(deriveNexusReleasesUrl(12.5, 5811, true)).toBeNull();
+  expect(deriveNexusReleasesUrl("0310", 5811, true)).toBeNull();
+  expect(deriveNexusReleasesUrl("310\n", 5811, true)).toBeNull();
+  expect(deriveNexusReleasesUrl(310, "5811\n", true)).toBeNull();
 });
 
 test("extractModDetails respects KILN_NEXUS_ENABLED and uses update status fallback safely", () => {
@@ -262,6 +276,35 @@ test("extractModDetails respects KILN_NEXUS_ENABLED and uses update status fallb
     provider: "github",
     url: "https://github.com/example/fallback-mod/releases",
   });
+
+  const nonRepoGithubPage: ModUpdateStatus = {
+    ...statusFromUpdates,
+    pageUrl: "https://github.com/login",
+  };
+  expect(extractModDetails(noUpdatesRow, nonRepoGithubPage, true).releases).toEqual({
+    provider: "github",
+    url: "https://github.com/example/fallback-mod/releases",
+  });
+
+  const traversalGithubPage: ModUpdateStatus = {
+    ...statusFromUpdates,
+    pageUrl: "https://github.com/example/fallback-mod/../../evil",
+  };
+  expect(extractModDetails(noUpdatesRow, traversalGithubPage, true).releases).toEqual({
+    provider: "github",
+    url: "https://github.com/example/fallback-mod/releases",
+  });
+
+  const nexusWrongGamePage: ModUpdateStatus = {
+    ...statusFromUpdates,
+    source: { provider: "nexus", destination: "enshrouded/310/1001", origin: "manual", authenticated: false },
+    pageUrl: "https://www.nexusmods.com/skyrimspecialedition/mods/999",
+  };
+  expect(extractModDetails(noUpdatesRow, nexusWrongGamePage, true).releases).toEqual({
+    provider: "nexus",
+    url: "https://www.nexusmods.com/enshrouded/mods/310?tab=files",
+  });
+  expect(extractModDetails(noUpdatesRow, nexusWrongGamePage, false).releases).toBeNull();
 });
 
 test("ModDetails component renders fields, omits blocked links, escapes HTML, and handles missing fields cleanly", () => {
@@ -356,20 +399,45 @@ test("ModDetails component renders fields, omits blocked links, escapes HTML, an
   const foundHtml = renderDetails(foundRow);
   expect(foundHtml).toContain("Loose Dropin");
   expect(foundHtml).toContain("This mod sits directly in the game folder.");
+  expect(foundHtml).toContain("mods/loose.dll");
   expect(foundHtml).toContain("Found directly in mods/");
+
+  const conflictFoundRow = makeRow({
+    id: "conflict-mod",
+    name: "Conflict Mod",
+    kind: "kiln",
+    version: null,
+    entry: null,
+    lib: null,
+    found: {
+      kind: "kiln",
+      name: "Conflict Mod",
+      id: "conflict-mod",
+      version: null,
+      path: "kiln/mods/conflict-mod",
+      state: "loads",
+      reason: "package-folder-conflict",
+    },
+  });
+  const conflictHtml = renderDetails(conflictFoundRow);
+  expect(conflictHtml).toContain("kiln/mods/conflict-mod");
+  expect(conflictHtml).not.toContain("package-folder-conflict");
 });
 
-test("detail selection transitions handle open, switch mod, mod removal, and Escape precedence", () => {
+test("detail selection transitions handle open, toggle, switch mod, mod removal, and Escape precedence", () => {
   const rowA = makeRow({ id: "mod-a", name: "Mod A" });
   const rowB = makeRow({ id: "mod-b", name: "Mod B" });
   const rows = [rowA, rowB];
 
   // Closed -> none
   expect(resolveDetailRow(rows, null)).toBeNull();
-  // Open Mod A -> switch Mod B -> close
+  // Open Mod A -> switch Mod B -> toggle Mod B off
+  expect(toggleDetailKey(null, rowA.key)).toBe(rowA.key);
+  expect(toggleDetailKey(rowA.key, rowB.key)).toBe(rowB.key);
+  expect(toggleDetailKey(rowB.key, rowB.key)).toBeNull();
   expect(resolveDetailRow(rows, rowA.key)?.id).toBe("mod-a");
   expect(resolveDetailRow(rows, rowB.key)?.id).toBe("mod-b");
-  // Missing / uninstalled mod -> closes cleanly
+  // Missing / uninstalled / filtered-out mod -> closes cleanly
   expect(resolveDetailRow([rowB], rowA.key)).toBeNull();
 
   // Escape inside details panel closes and restores focus to row button

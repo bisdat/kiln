@@ -143,24 +143,29 @@ export function ModDetails({
             <dd>{info.license}</dd>
           </div>
         )}
-        {info.found && info.foundReason && (
+        {info.found && (info.folder || info.foundReason) && (
           <div className="k-mod-detail-row">
             <dt>{t("mods.details.source")}</dt>
-            <dd>{info.foundReason}</dd>
+            <dd>
+              {info.folder && <span className="k-mono" data-testid="mod-details-location">{info.folder}</span>}
+              {info.folder && info.foundReason && <br />}
+              {info.foundReason && <span>{info.foundReason}</span>}
+            </dd>
           </div>
         )}
       </dl>
 
       {info.changelog.length > 0 && (
         <details
+          key={row.key}
           className="k-mod-detail-changelog"
           data-testid="mod-details-changelog"
           open={changelogOpen}
           onToggle={(e) => setChangelogOpen(e.currentTarget.open)}>
           <summary>{t("mods.details.changelog", { version: info.changelog[0].version })}</summary>
           <div className="k-mod-detail-notes">
-            {info.changelog.map((entry) => (
-              <div key={entry.version + (entry.date ?? "")} className="k-mod-detail-entry">
+            {info.changelog.map((entry, entryIdx) => (
+              <div key={`${entry.version}-${entry.date ?? ""}-${entryIdx}`} className="k-mod-detail-entry">
                 <div className="k-mod-detail-entry-head">
                   <span className="k-mono">{entry.version}</span>
                   {entry.date && <span className="k-mod-detail-entry-date">{entry.date}</span>}
