@@ -1242,6 +1242,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnCombatEvent, push_back) == 136);
     assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnCombatEvent, cause) == 137);
     assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnCombatEvent, reserved2) == 138);
+    assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnCombatEvent, program_id) == 140);
     assert!(core::mem::size_of::<crate::services::kiln_combat::KilnCombatStatus>() == 224);
     assert!(core::mem::align_of::<crate::services::kiln_combat::KilnCombatStatus>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnCombatStatus, size) == 0);

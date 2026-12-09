@@ -506,11 +506,13 @@ int main() {
         List list{Hit{.hc = -124, .flags = 0}, Hit{.hc = -179, .flags = 0x8}};
         auto first = blizzard_parts(false), winner = blizzard_parts(true);
         first.reserved0 = 1, winner.reserved0 = 2;
+        first.program_id = 0x11111111u, winner.program_id = 0x396274c4u;
         std::vector<KilnDamageHit> parts{first, winner};
         Landings captured;
         Counters counters;
         CHECK(land(list.b.data(), list.count(), list.L, already, parts, nullptr, &direct, counters, &captured) == 0);
         CHECK(captured.size() == 1);
+        CHECK(captured[0].program_id == winner.program_id);
         CHECK(captured[0].final_value[kIce] == winner.final_value[kIce]);
         CHECK(g_calls == 0);
     }

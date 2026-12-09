@@ -556,7 +556,34 @@ public static unsafe partial class Combat
     }
 
     private static bool _sizeWarned;
+    private static int _ownerResolverFaults;
     private static readonly HashSet<ulong> CanceledHits = new();
+
+    /// <summary>Optional internal hook for resolving the owning player of summon/totem hits
+    /// (<c>(attacker, source, impactId) -&gt; owner</c>). Returning <see cref="EntityId.None"/> falls back to
+    /// <c>attacker</c> when it is a player; exceptions are caught and fall back the same way.</summary>
+    internal static Func<EntityId, EntityId, uint, EntityId>? OwnerPlayerResolver;
+
+    internal static EntityId ResolveOwnerPlayer(EntityId attacker, EntityId source, uint impactId)
+    {
+        var custom = OwnerPlayerResolver;
+        if (custom is not null)
+        {
+            try
+            {
+                var resolved = custom(attacker, source, impactId);
+                if (!resolved.IsNone) return resolved;
+            }
+            catch (Exception ex)
+            {
+                if (Interlocked.Increment(ref _ownerResolverFaults) <= 3)
+                {
+                    try { Backend.Current.Log(0, LogLevel.Warn, $"Kiln.Combat: OwnerPlayerResolver threw: {ex.GetType().Name}: {ex.Message}"); } catch { }
+                }
+            }
+        }
+        return attacker.IsPlayer ? attacker : EntityId.None;
+    }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static uint OnEvents(CombatNative.Event* events, uint count, void* user)
@@ -627,7 +654,7 @@ public static unsafe partial class Combat
                 break;
             }
             case CombatNative.Damaged when Events.HasSubscribers<EntityDamagedEvent>():
-                Events.Post(new EntityDamagedEvent(e));
+                Events.Post(new EntityDamagedEvent(e, DamageNative.Parts(e.Id)));
                 break;
             case CombatNative.Died when Events.HasSubscribers<EntityDeathEvent>():
                 Events.Post(new EntityDeathEvent(e));
