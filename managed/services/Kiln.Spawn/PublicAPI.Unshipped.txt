@@ -1,15 +1,1 @@
 #nullable enable
-Kiln.EntitySpawnedByOwnerEvent
-Kiln.EntitySpawnedByOwnerEvent.ImpactId.get -> uint
-Kiln.EntitySpawnedByOwnerEvent.Involves(Kiln.EntityId entity) -> bool
-Kiln.EntitySpawnedByOwnerEvent.Item.get -> Kiln.ItemId
-Kiln.EntitySpawnedByOwnerEvent.OwnerPlayer.get -> Kiln.EntityId
-Kiln.EntitySpawnedByOwnerEvent.ProgramId.get -> uint
-Kiln.EntitySpawnedByOwnerEvent.SkillId.get -> uint
-Kiln.EntitySpawnedByOwnerEvent.Spawned.get -> Kiln.EntityId
-Kiln.EntitySpawnedByOwnerEvent.Spawner.get -> Kiln.EntityId
-Kiln.EntitySpawnedByOwnerEvent.Step.get -> ulong
-Kiln.EntitySpawnedByOwnerEvent.Template.get -> System.Guid
-Kiln.EntitySpawnedByOwnerEvent.TemplateName.get -> string?
-static Kiln.Spawn.OwnerPlayerOf(Kiln.EntityId entity) -> Kiln.EntityId
-static Kiln.Spawn.SpawnerOf(Kiln.EntityId entity) -> Kiln.EntityId

@@ -1,7 +1,1 @@
 #nullable enable
-Kiln.CraftSourceOptions.Altar.get -> bool
-Kiln.CraftSourceOptions.Altar.init -> void
-Kiln.CraftSourceOptions.Gems.get -> bool
-Kiln.CraftSourceOptions.Gems.init -> void
-const Kiln.Crafting.AltarSourcesCapability = "crafting.altar_sources" -> string!
-const Kiln.Crafting.GemSourcesCapability = "crafting.gem_sources" -> string!

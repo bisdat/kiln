@@ -1377,6 +1377,8 @@ Kiln.CraftSourceHandle.Dispose() -> void
 Kiln.CraftSourceHandle.IsDisposed.get -> bool
 Kiln.CraftSourceHandle.Player.get -> Kiln.EntityId
 Kiln.CraftSourceOptions
+Kiln.CraftSourceOptions.Altar.get -> bool
+Kiln.CraftSourceOptions.Altar.init -> void
 Kiln.CraftSourceOptions.Building.get -> bool
 Kiln.CraftSourceOptions.Building.init -> void
 Kiln.CraftSourceOptions.CraftSourceOptions() -> void
@@ -1384,6 +1386,8 @@ Kiln.CraftSourceOptions.Fills.get -> bool
 Kiln.CraftSourceOptions.Fills.init -> void
 Kiln.CraftSourceOptions.Filter.get -> Kiln.CraftSourceFilter
 Kiln.CraftSourceOptions.Filter.init -> void
+Kiln.CraftSourceOptions.Gems.get -> bool
+Kiln.CraftSourceOptions.Gems.init -> void
 Kiln.CraftSourceOptions.Items.get -> System.Collections.Generic.IReadOnlyCollection<Kiln.ItemId>?
 Kiln.CraftSourceOptions.Items.init -> void
 Kiln.CraftSourceOptions.Locks.get -> bool
@@ -6194,7 +6198,9 @@ const Kiln.Bases.MayBuildCapability = "bases.may_build" -> string!
 const Kiln.BlockUi.Bindings.Capability = "ui.blocks.bindings" -> string!
 const Kiln.BlockUi.StateCapability = "ui.blocks.state" -> string!
 const Kiln.ClientStations.Capability = "stations.client_view" -> string!
+const Kiln.Crafting.AltarSourcesCapability = "crafting.altar_sources" -> string!
 const Kiln.Crafting.BuildSourcesCapability = "crafting.build_sources" -> string!
+const Kiln.Crafting.GemSourcesCapability = "crafting.gem_sources" -> string!
 const Kiln.Crafting.LockSourcesCapability = "items.lock_sources" -> string!
 const Kiln.Crafting.RespecSourcesCapability = "crafting.respec_sources" -> string!
 const Kiln.Crafting.SourceUiCapability = "crafting.source_ui" -> string!

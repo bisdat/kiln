@@ -396,9 +396,22 @@ Kiln.FieldValues.Keys.get -> System.Collections.Generic.IEnumerable<string!>!
 Kiln.FieldValues.TryGetValue(string! key, out object! value) -> bool
 Kiln.FieldValues.Values.get -> System.Collections.Generic.IEnumerable<object!>!
 Kiln.FieldValues.this[string! key].get -> object!
+Kiln.GameDataArrayGrow
+Kiln.GameDataArrayGrow.Count.get -> int
+Kiln.GameDataArrayGrow.Count.init -> void
+Kiln.GameDataArrayGrow.Deconstruct(out int Count, out string? Type) -> void
+Kiln.GameDataArrayGrow.Equals(Kiln.GameDataArrayGrow other) -> bool
+Kiln.GameDataArrayGrow.GameDataArrayGrow() -> void
+Kiln.GameDataArrayGrow.GameDataArrayGrow(int Count, string? Type = null) -> void
+Kiln.GameDataArrayGrow.Type.get -> string?
+Kiln.GameDataArrayGrow.Type.init -> void
 Kiln.GameDataClone
+Kiln.GameDataClone.AddComponents.get -> System.Collections.Generic.List<string!>!
+Kiln.GameDataClone.AddComponents.init -> void
 Kiln.GameDataClone.Base.get -> string!
 Kiln.GameDataClone.Base.init -> void
+Kiln.GameDataClone.CopyComponents.get -> System.Collections.Generic.Dictionary<string!, string!>!
+Kiln.GameDataClone.CopyComponents.init -> void
 Kiln.GameDataClone.Description.get -> string?
 Kiln.GameDataClone.Description.init -> void
 Kiln.GameDataClone.DisplayName.get -> string?
@@ -406,10 +419,14 @@ Kiln.GameDataClone.DisplayName.init -> void
 Kiln.GameDataClone.Fields.get -> System.Collections.Generic.Dictionary<string!, System.Text.Json.Nodes.JsonNode?>!
 Kiln.GameDataClone.Fields.init -> void
 Kiln.GameDataClone.GameDataClone() -> void
+Kiln.GameDataClone.GrowArrays.get -> System.Collections.Generic.Dictionary<string!, Kiln.GameDataArrayGrow>!
+Kiln.GameDataClone.GrowArrays.init -> void
 Kiln.GameDataClone.Guid.get -> System.Guid
 Kiln.GameDataClone.Guid.init -> void
 Kiln.GameDataClone.Name.get -> string!
 Kiln.GameDataClone.Name.init -> void
+Kiln.GameDataClone.RemoveComponents.get -> System.Collections.Generic.List<string!>!
+Kiln.GameDataClone.RemoveComponents.init -> void
 Kiln.GameDataClone.Texts.get -> System.Collections.Generic.Dictionary<string!, Kiln.GameDataTexts!>!
 Kiln.GameDataClone.Texts.init -> void
 Kiln.GameDataClone.ToJson() -> System.Text.Json.Nodes.JsonObject!
@@ -1090,6 +1107,7 @@ override Kiln.CraftingGroupRef.ToString() -> string!
 override Kiln.DropStack.GetHashCode() -> int
 override Kiln.Field<T>.GetHashCode() -> int
 override Kiln.Field<T>.ToString() -> string!
+override Kiln.GameDataArrayGrow.GetHashCode() -> int
 override Kiln.GameDataConfig.ToString() -> string!
 override Kiln.GameDataDefinition.Equals(object? obj) -> bool
 override Kiln.GameDataDefinition.GetHashCode() -> int
@@ -1237,6 +1255,9 @@ static Kiln.FieldAccess.Set<T>(this Kiln.GameDataEntry! entry, Kiln.Field<T> fie
 static Kiln.FieldAccess.Set<T>(this Kiln.GameDataEntry! entry, Kiln.ReadOnlyField<T> field, Kiln.FieldValue<T> value) -> int
 static Kiln.FieldPath.Element(string! list, int index, int count = 0) -> string!
 static Kiln.FieldValue<T>.implicit operator Kiln.FieldValue<T>(T value) -> Kiln.FieldValue<T>
+static Kiln.GameDataArrayGrow.implicit operator Kiln.GameDataArrayGrow(int count) -> Kiln.GameDataArrayGrow
+static Kiln.GameDataArrayGrow.operator !=(Kiln.GameDataArrayGrow left, Kiln.GameDataArrayGrow right) -> bool
+static Kiln.GameDataArrayGrow.operator ==(Kiln.GameDataArrayGrow left, Kiln.GameDataArrayGrow right) -> bool
 static Kiln.GameDataDefinition.operator !=(Kiln.GameDataDefinition? left, Kiln.GameDataDefinition? right) -> bool
 static Kiln.GameDataDefinition.operator ==(Kiln.GameDataDefinition? left, Kiln.GameDataDefinition? right) -> bool
 static Kiln.GameDataField.operator !=(Kiln.GameDataField? left, Kiln.GameDataField? right) -> bool
@@ -1302,6 +1323,8 @@ virtual Kiln.LootRollHandler.Invoke(ref Kiln.LootRoll roll) -> void
 ~override Kiln.DropStack.Equals(object obj) -> bool
 ~override Kiln.DropStack.ToString() -> string
 ~override Kiln.Field<T>.Equals(object obj) -> bool
+~override Kiln.GameDataArrayGrow.Equals(object obj) -> bool
+~override Kiln.GameDataArrayGrow.ToString() -> string
 ~override Kiln.ReadOnlyField<T>.Equals(object obj) -> bool
 ~override Kiln.RecipeIngredient.Equals(object obj) -> bool
 ~override Kiln.RecipeIngredient.ToString() -> string

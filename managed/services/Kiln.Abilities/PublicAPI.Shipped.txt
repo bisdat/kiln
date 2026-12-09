@@ -314,6 +314,15 @@ Kiln.EquippedGem.Slot.get -> Kiln.GemImpactSlot
 Kiln.EquippedGem.Slot.init -> void
 Kiln.EquippedGem.Socket.get -> Kiln.SocketedGem
 Kiln.EquippedGem.Socket.init -> void
+Kiln.GemAttribution
+Kiln.GemAttribution.<Clone>$() -> Kiln.GemAttribution!
+Kiln.GemAttribution.DisplayName.get -> string!
+Kiln.GemAttribution.Equals(Kiln.GemAttribution? other) -> bool
+Kiln.GemAttribution.Gem.get -> Kiln.EquippedGem!
+Kiln.GemAttribution.Info.get -> Kiln.GemInfo?
+Kiln.GemAttribution.Kind.get -> Kiln.GemDamageKind
+Kiln.GemAttribution.OriginEntity.get -> Kiln.EntityId
+Kiln.GemAttribution.Player.get -> Kiln.EntityId
 Kiln.GemConfigValue
 Kiln.GemConfigValue.<Clone>$() -> Kiln.GemConfigValue!
 Kiln.GemConfigValue.Alias.get -> string?
@@ -428,6 +437,30 @@ Kiln.GemCraftingEvent.Involves(Kiln.EntityId entity) -> bool
 Kiln.GemCraftingEvent.Player.get -> Kiln.EntityId
 Kiln.GemCraftingEvent.Version.get -> uint
 Kiln.GemCraftingEvent.Yield.get -> Kiln.GemCost
+Kiln.GemDamageEvent
+Kiln.GemDamageEvent.Amount.get -> int
+Kiln.GemDamageEvent.Attribution.get -> Kiln.GemAttribution!
+Kiln.GemDamageEvent.DamageByType.get -> Kiln.DamageAmounts
+Kiln.GemDamageEvent.DisplayName.get -> string!
+Kiln.GemDamageEvent.Flags.get -> Kiln.HitFlags
+Kiln.GemDamageEvent.Gem.get -> Kiln.EquippedGem!
+Kiln.GemDamageEvent.ImpactId.get -> uint
+Kiln.GemDamageEvent.Info.get -> Kiln.GemInfo?
+Kiln.GemDamageEvent.Involves(Kiln.EntityId entity) -> bool
+Kiln.GemDamageEvent.KillingBlow.get -> bool
+Kiln.GemDamageEvent.Kind.get -> Kiln.GemDamageKind
+Kiln.GemDamageEvent.Lethal.get -> bool
+Kiln.GemDamageEvent.Origin.get -> Kiln.CombatOrigin
+Kiln.GemDamageEvent.OriginEntity.get -> Kiln.EntityId
+Kiln.GemDamageEvent.Player.get -> Kiln.EntityId
+Kiln.GemDamageEvent.Step.get -> ulong
+Kiln.GemDamageEvent.Target.get -> Kiln.EntityId
+Kiln.GemDamageKind
+Kiln.GemDamageKind.Buff = 1 -> Kiln.GemDamageKind
+Kiln.GemDamageKind.Direct = 0 -> Kiln.GemDamageKind
+Kiln.GemDamageKind.ModHandler = 4 -> Kiln.GemDamageKind
+Kiln.GemDamageKind.Spawned = 2 -> Kiln.GemDamageKind
+Kiln.GemDamageKind.Summon = 3 -> Kiln.GemDamageKind
 Kiln.GemDefinition
 Kiln.GemDefinition.BaseOn.get -> string!
 Kiln.GemDefinition.BaseOn.init -> void
@@ -705,6 +738,36 @@ Kiln.HarvestStatus.Ok = 0 -> Kiln.HarvestStatus
 Kiln.HarvestStatus.Unavailable = 4 -> Kiln.HarvestStatus
 Kiln.HarvestStatus.WrongSide = 3 -> Kiln.HarvestStatus
 Kiln.Harvesting
+Kiln.HitCause
+Kiln.HitCause.<Clone>$() -> Kiln.HitCause!
+Kiln.HitCause.Deconstruct(out Kiln.EntityId OwnerPlayer, out Kiln.HitCauseKind Kind, out Kiln.ItemId Item, out uint SkillId, out uint ProgramId, out string? TemplateName, out string! DisplayName, out Kiln.EntityId OriginEntity) -> void
+Kiln.HitCause.DisplayName.get -> string!
+Kiln.HitCause.DisplayName.init -> void
+Kiln.HitCause.Equals(Kiln.HitCause? other) -> bool
+Kiln.HitCause.HitCause(Kiln.EntityId OwnerPlayer, Kiln.HitCauseKind Kind, Kiln.ItemId Item, uint SkillId, uint ProgramId, string? TemplateName, string! DisplayName, Kiln.EntityId OriginEntity) -> void
+Kiln.HitCause.Item.get -> Kiln.ItemId
+Kiln.HitCause.Item.init -> void
+Kiln.HitCause.Kind.get -> Kiln.HitCauseKind
+Kiln.HitCause.Kind.init -> void
+Kiln.HitCause.OriginEntity.get -> Kiln.EntityId
+Kiln.HitCause.OriginEntity.init -> void
+Kiln.HitCause.OwnerPlayer.get -> Kiln.EntityId
+Kiln.HitCause.OwnerPlayer.init -> void
+Kiln.HitCause.ProgramId.get -> uint
+Kiln.HitCause.ProgramId.init -> void
+Kiln.HitCause.SkillId.get -> uint
+Kiln.HitCause.SkillId.init -> void
+Kiln.HitCause.TemplateName.get -> string?
+Kiln.HitCause.TemplateName.init -> void
+Kiln.HitCauseKind
+Kiln.HitCauseKind.Direct = 1 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.DoT = 3 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.Gem = 6 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.Mod = 7 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.Proc = 4 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.Skill = 5 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.Summon = 2 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.Unknown = 0 -> Kiln.HitCauseKind
 Kiln.ImpactBuffEvent
 Kiln.ImpactBuffEvent.Buff.get -> System.Guid
 Kiln.ImpactBuffEvent.Duration.get -> System.TimeSpan
@@ -1210,6 +1273,11 @@ Kiln.SpellTargetProfile.SpellTargetProfile(Kiln.SpellTargetKind Kind) -> void
 [KILNX001]static Kiln.Abilities.Natives.LabCounters.get -> (ulong SyncCalls, ulong SyncFaults, ulong SyncSlow, ulong DeadCalls, uint Inflight, ulong AttachEntered, ulong AttachSkipped, ulong TypedRefused, ulong TypedUnconnected)?
 [KILNX001]static Kiln.Abilities.Natives.LabLockBypass.get -> ulong?
 [KILNX001]static Kiln.Abilities.Natives.LabRetire.get -> (ulong Deferred, uint PendingCore, int PendingManaged, ulong Watchdog)?
+[KILNX034]Kiln.PreviewValue.HasBounds.get -> bool
+[KILNX034]Kiln.PreviewValue.Max.get -> double?
+[KILNX034]Kiln.PreviewValue.Max.init -> void
+[KILNX034]Kiln.PreviewValue.Min.get -> double?
+[KILNX034]Kiln.PreviewValue.Min.init -> void
 [KILNX034]Kiln.SpellAppliedEffect
 [KILNX034]Kiln.SpellAppliedEffect.<Clone>$() -> Kiln.SpellAppliedEffect!
 [KILNX034]Kiln.SpellAppliedEffect.DamagePerTick.get -> Kiln.PreviewValue
@@ -1249,9 +1317,11 @@ Kiln.SpellTargetProfile.SpellTargetProfile(Kiln.SpellTargetKind Kind) -> void
 [KILNX034]Kiln.SpellCombatPreview.HitMax.init -> void
 [KILNX034]Kiln.SpellCombatPreview.HitsPerCast.get -> Kiln.PreviewValue
 [KILNX034]Kiln.SpellCombatPreview.HitsPerCast.init -> void
+[KILNX034]Kiln.SpellPreviewStatus.StaleSpell = 7 -> Kiln.SpellPreviewStatus
 [KILNX034]override Kiln.SpellAppliedEffect.Equals(object? obj) -> bool
 [KILNX034]override Kiln.SpellAppliedEffect.GetHashCode() -> int
 [KILNX034]override Kiln.SpellAppliedEffect.ToString() -> string!
+[KILNX034]static Kiln.CombatPreview.PreviewSpellInstance(Kiln.EntityId actor, Kiln.ItemInstanceRef staff, Kiln.ItemInstanceRef spell, Kiln.SpellTargetProfile! target, ulong expectedContextRevision) -> Kiln.SpellCombatPreview!
 [KILNX034]static Kiln.SpellAppliedEffect.operator !=(Kiln.SpellAppliedEffect? left, Kiln.SpellAppliedEffect? right) -> bool
 [KILNX034]static Kiln.SpellAppliedEffect.operator ==(Kiln.SpellAppliedEffect? left, Kiln.SpellAppliedEffect? right) -> bool
 const Kiln.Gems.CraftCapability = "gems.craft" -> string!
@@ -1305,6 +1375,9 @@ override Kiln.EntityBuff.ToString() -> string!
 override Kiln.EquippedGem.Equals(object? obj) -> bool
 override Kiln.EquippedGem.GetHashCode() -> int
 override Kiln.EquippedGem.ToString() -> string!
+override Kiln.GemAttribution.Equals(object? obj) -> bool
+override Kiln.GemAttribution.GetHashCode() -> int
+override Kiln.GemAttribution.ToString() -> string!
 override Kiln.GemConfigValue.Equals(object? obj) -> bool
 override Kiln.GemConfigValue.GetHashCode() -> int
 override Kiln.GemConfigValue.ToString() -> string!
@@ -1318,6 +1391,7 @@ override Kiln.GemCraftResult.GetHashCode() -> int
 override Kiln.GemCraftResult.ToString() -> string!
 override Kiln.GemCraftedEvent.ToString() -> string!
 override Kiln.GemCraftingEvent.ToString() -> string!
+override Kiln.GemDamageEvent.ToString() -> string!
 override Kiln.GemForgeOpenedEvent.ToString() -> string!
 override Kiln.GemHandle.ToString() -> string!
 override Kiln.GemInfo.Equals(object? obj) -> bool
@@ -1349,6 +1423,9 @@ override Kiln.GrantOptions.ToString() -> string!
 override Kiln.HarvestResult.Equals(object? obj) -> bool
 override Kiln.HarvestResult.GetHashCode() -> int
 override Kiln.HarvestResult.ToString() -> string!
+override Kiln.HitCause.Equals(object? obj) -> bool
+override Kiln.HitCause.GetHashCode() -> int
+override Kiln.HitCause.ToString() -> string!
 override Kiln.ImpactInstance.ToString() -> string!
 override Kiln.ImpactNativeInfo.Equals(object? obj) -> bool
 override Kiln.ImpactNativeInfo.GetHashCode() -> int
@@ -1400,8 +1477,13 @@ static Kiln.Abilities.Attributes.Max(Kiln.EntityId entity, Kiln.AbilityResource 
 static Kiln.Abilities.Available.get -> bool
 static Kiln.Abilities.BuffsOf(Kiln.EntityId entity) -> System.Collections.Generic.IReadOnlyList<Kiln.EntityBuff!>!
 static Kiln.Abilities.Cast(Kiln.EntityId caster, string! abilityId, Kiln.CastOrigin origin = Kiln.CastOrigin.Server) -> Kiln.CastResult!
+static Kiln.Abilities.CauseOf(Kiln.EntityDamagedEvent! hit) -> Kiln.HitCause!
+static Kiln.Abilities.CauseOf(Kiln.EntityHurtEvent! hit) -> Kiln.HitCause!
+static Kiln.Abilities.CauseOf(Kiln.EntityId attacker, Kiln.EntityId source, uint impactId, uint programId = 0) -> Kiln.HitCause!
+static Kiln.Abilities.CauseOf(in Kiln.DamageCalculation hit) -> Kiln.HitCause!
 static Kiln.Abilities.CooldownLeft(Kiln.EntityId caster, string! abilityId) -> System.TimeSpan
 static Kiln.Abilities.Crit(Kiln.EntityId entity) -> Kiln.CritStats?
+static Kiln.Abilities.EnableOwnerResolution() -> void
 static Kiln.Abilities.GrantBuff(Kiln.EntityId target, uint buffId, System.TimeSpan duration, Kiln.EntityId source = default(Kiln.EntityId)) -> System.Threading.Tasks.Task<Kiln.BuffGrant!>!
 static Kiln.Abilities.GrantBuffWith(Kiln.EntityId target, uint buffId, System.TimeSpan duration, Kiln.GrantOptions! options) -> System.Threading.Tasks.Task<Kiln.BuffGrant!>!
 static Kiln.Abilities.GrantsOf(Kiln.EntityId target) -> System.Collections.Generic.IReadOnlyList<Kiln.BuffGrant!>!
@@ -1421,6 +1503,7 @@ static Kiln.Abilities.Natives.RegisterSync(string! name, int argc, Kiln.NativeSy
 static Kiln.Abilities.Natives.StateOf(uint hash) -> Kiln.NativeState
 static Kiln.Abilities.Natives.Wrap(string! nameOrHash, Kiln.NativeWrapHandler! handler, int priority = 0) -> System.IDisposable!
 static Kiln.Abilities.OnDamage(Kiln.DamageHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.Abilities.OwnerPlayerOf(Kiln.EntityId entity) -> Kiln.EntityId
 static Kiln.Abilities.PlaySequence(Kiln.EntityId actor, System.Guid sequence, Kiln.SequenceOptions! options) -> bool
 static Kiln.Abilities.PlaySequence(Kiln.EntityId actor, System.Guid sequence, bool abortCurrent = true) -> bool
 static Kiln.Abilities.ProgramOf(Kiln.EntityId entity) -> uint
@@ -1472,6 +1555,8 @@ static Kiln.EntityBuff.operator !=(Kiln.EntityBuff? left, Kiln.EntityBuff? right
 static Kiln.EntityBuff.operator ==(Kiln.EntityBuff? left, Kiln.EntityBuff? right) -> bool
 static Kiln.EquippedGem.operator !=(Kiln.EquippedGem? left, Kiln.EquippedGem? right) -> bool
 static Kiln.EquippedGem.operator ==(Kiln.EquippedGem? left, Kiln.EquippedGem? right) -> bool
+static Kiln.GemAttribution.operator !=(Kiln.GemAttribution? left, Kiln.GemAttribution? right) -> bool
+static Kiln.GemAttribution.operator ==(Kiln.GemAttribution? left, Kiln.GemAttribution? right) -> bool
 static Kiln.GemConfigValue.operator !=(Kiln.GemConfigValue? left, Kiln.GemConfigValue? right) -> bool
 static Kiln.GemConfigValue.operator ==(Kiln.GemConfigValue? left, Kiln.GemConfigValue? right) -> bool
 static Kiln.GemCost.Free.get -> Kiln.GemCost
@@ -1506,7 +1591,15 @@ static Kiln.GemTrigger.OnKill(bool enemiesOnly = true) -> Kiln.GemTrigger!
 static Kiln.GemTrigger.Passive(System.TimeSpan interval) -> Kiln.GemTrigger!
 static Kiln.Gems.AddSocket(Kiln.ItemInstanceRef item) -> System.Threading.Tasks.Task<Kiln.GemSocketResult!>!
 static Kiln.Gems.AllowSockets(Kiln.GemSocketKinds kinds, double rollChance = 0) -> Kiln.GemSocketsSetup!
+static Kiln.Gems.Attribute(Kiln.EntityDamagedEvent! hit) -> Kiln.GemAttribution?
+static Kiln.Gems.Attribute(Kiln.EntityHurtEvent! hit) -> Kiln.GemAttribution?
+static Kiln.Gems.Attribute(in Kiln.DamageCalculation hit) -> Kiln.GemAttribution?
+static Kiln.Gems.AttributeClientImpact(uint impactId) -> Kiln.GemAttribution?
+static Kiln.Gems.AttributeEntity(Kiln.EntityId entity) -> Kiln.GemAttribution?
+static Kiln.Gems.AttributeHit(Kiln.EntityId attacker, Kiln.EntityId source, uint impactId) -> Kiln.GemAttribution?
+static Kiln.Gems.BeginAttribution(Kiln.GemTriggerContext! context) -> System.IDisposable!
 static Kiln.Gems.Catalog.get -> System.Collections.Generic.IReadOnlyList<Kiln.GemInfo!>!
+static Kiln.Gems.EnableClientDamageAttribution() -> void
 static Kiln.Gems.Equipped(Kiln.EntityId player) -> System.Collections.Generic.IReadOnlyList<Kiln.EquippedGem!>!
 static Kiln.Gems.Get(Kiln.ItemId gem) -> Kiln.GemInfo?
 static Kiln.Gems.OfferChestGems(Kiln.EntityId player, Kiln.EntityId holder, Kiln.GemSourceOptions? options = null) -> Kiln.GemSourceOffer!
@@ -1518,6 +1611,7 @@ static Kiln.Gems.Socket(Kiln.ItemInstanceRef carrier) -> Kiln.SocketedGem?
 static Kiln.Gems.SocketKinds.get -> Kiln.GemSocketKinds
 static Kiln.Gems.Unsocket(Kiln.EntityId player, Kiln.ItemInstanceRef carrier, Kiln.EntityId forge, Kiln.GemCraftOptions? options = null) -> System.Threading.Tasks.Task<Kiln.GemCraftResult!>!
 static Kiln.Gems.Upgrade(Kiln.EntityId player, Kiln.ItemInstanceRef gemOrCarrier, Kiln.EntityId forge, Kiln.GemCraftOptions? options = null) -> System.Threading.Tasks.Task<Kiln.GemCraftResult!>!
+static Kiln.Gems.WithAttribution(Kiln.GemTriggerContext! context, System.Action! action) -> void
 static Kiln.Gems.WithdrawChestGems(Kiln.EntityId player, Kiln.EntityId holder = default(Kiln.EntityId)) -> int
 static Kiln.GrantOptions.operator !=(Kiln.GrantOptions? left, Kiln.GrantOptions? right) -> bool
 static Kiln.GrantOptions.operator ==(Kiln.GrantOptions? left, Kiln.GrantOptions? right) -> bool
@@ -1525,6 +1619,8 @@ static Kiln.HarvestResult.operator !=(Kiln.HarvestResult? left, Kiln.HarvestResu
 static Kiln.HarvestResult.operator ==(Kiln.HarvestResult? left, Kiln.HarvestResult? right) -> bool
 static Kiln.Harvesting.Hit(Kiln.EntityId entity, Kiln.EntityId player) -> Kiln.HarvestResult!
 static Kiln.Harvesting.TargetOf(Kiln.EntityId entity) -> Kiln.HarvestResult!
+static Kiln.HitCause.operator !=(Kiln.HitCause? left, Kiln.HitCause? right) -> bool
+static Kiln.HitCause.operator ==(Kiln.HitCause? left, Kiln.HitCause? right) -> bool
 static Kiln.ImpactConfigIds.Parse(string! key) -> uint
 static Kiln.ImpactNativeAccess.Connected(ref Kiln.NativeCall call, int i) -> bool
 static Kiln.ImpactNativeAccess.Context(ref Kiln.NativeCall call) -> Kiln.NativeContext

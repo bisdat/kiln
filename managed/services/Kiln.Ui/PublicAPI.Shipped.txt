@@ -132,6 +132,70 @@ Kiln.CraftingScreen.Station.get -> Kiln.EntityId
 Kiln.CraftingScreen.Station.init -> void
 Kiln.CraftingScreen.Workshop.get -> uint
 Kiln.CraftingScreen.Workshop.init -> void
+Kiln.DamageNumberEvent
+Kiln.DamageNumberEvent.Amount.get -> uint
+Kiln.DamageNumberEvent.AttackCategory.get -> byte
+Kiln.DamageNumberEvent.Attacker.get -> Kiln.EntityId
+Kiln.DamageNumberEvent.Color.get -> Kiln.Color?
+Kiln.DamageNumberEvent.Color.set -> void
+Kiln.DamageNumberEvent.DamageTypes.get -> ushort
+Kiln.DamageNumberEvent.DisplayName.get -> string!
+Kiln.DamageNumberEvent.Flags.get -> Kiln.HitFlags
+Kiln.DamageNumberEvent.GameInstanceId.get -> ulong
+Kiln.DamageNumberEvent.HasDamageType(Kiln.DamageType type) -> bool
+Kiln.DamageNumberEvent.HealthChange.get -> int
+Kiln.DamageNumberEvent.Hide.get -> bool
+Kiln.DamageNumberEvent.Hide.set -> void
+Kiln.DamageNumberEvent.Id.get -> ulong
+Kiln.DamageNumberEvent.ImpactId.get -> uint
+Kiln.DamageNumberEvent.IsBackstab.get -> bool
+Kiln.DamageNumberEvent.IsBlocked.get -> bool
+Kiln.DamageNumberEvent.IsCritical.get -> bool
+Kiln.DamageNumberEvent.IsHealing.get -> bool
+Kiln.DamageNumberEvent.IsImmune.get -> bool
+Kiln.DamageNumberEvent.IsIneffective.get -> bool
+Kiln.DamageNumberEvent.IsKillingBlow.get -> bool
+Kiln.DamageNumberEvent.IsParried.get -> bool
+Kiln.DamageNumberEvent.IsResourceChange.get -> bool
+Kiln.DamageNumberEvent.IsWeakspot.get -> bool
+Kiln.DamageNumberEvent.OriginalText.get -> string!
+Kiln.DamageNumberEvent.Part.get -> Kiln.EntityId
+Kiln.DamageNumberEvent.Reaction.get -> Kiln.HitReaction
+Kiln.DamageNumberEvent.Source.get -> Kiln.EntityId
+Kiln.DamageNumberEvent.Target.get -> Kiln.EntityId
+Kiln.DamageNumberEvent.Text.get -> string!
+Kiln.DamageNumberEvent.Text.set -> void
+Kiln.DamageNumberEvent.WeaponCategory.get -> uint
+Kiln.DamageNumberEvent.WorldPosition.get -> Kiln.WorldPosition
+Kiln.DamageNumberSnapshot
+Kiln.DamageNumberSnapshot.AgeSeconds.get -> float
+Kiln.DamageNumberSnapshot.Alpha.get -> float
+Kiln.DamageNumberSnapshot.Amount.get -> uint
+Kiln.DamageNumberSnapshot.AttackCategory.get -> byte
+Kiln.DamageNumberSnapshot.Attacker.get -> Kiln.EntityId
+Kiln.DamageNumberSnapshot.CanvasPosition.get -> System.Numerics.Vector2
+Kiln.DamageNumberSnapshot.Color.get -> Kiln.Color?
+Kiln.DamageNumberSnapshot.DamageTypes.get -> ushort
+Kiln.DamageNumberSnapshot.DisplayName.get -> string!
+Kiln.DamageNumberSnapshot.DurationSeconds.get -> float
+Kiln.DamageNumberSnapshot.Flags.get -> Kiln.HitFlags
+Kiln.DamageNumberSnapshot.GameInstanceId.get -> ulong
+Kiln.DamageNumberSnapshot.HasDamageType(Kiln.DamageType type) -> bool
+Kiln.DamageNumberSnapshot.HealthChange.get -> int
+Kiln.DamageNumberSnapshot.Hidden.get -> bool
+Kiln.DamageNumberSnapshot.Id.get -> ulong
+Kiln.DamageNumberSnapshot.ImpactId.get -> uint
+Kiln.DamageNumberSnapshot.IsImmune.get -> bool
+Kiln.DamageNumberSnapshot.IsResourceChange.get -> bool
+Kiln.DamageNumberSnapshot.Part.get -> Kiln.EntityId
+Kiln.DamageNumberSnapshot.Reaction.get -> Kiln.HitReaction
+Kiln.DamageNumberSnapshot.Scale.get -> float
+Kiln.DamageNumberSnapshot.ScreenPosition.get -> System.Numerics.Vector2
+Kiln.DamageNumberSnapshot.Source.get -> Kiln.EntityId
+Kiln.DamageNumberSnapshot.Target.get -> Kiln.EntityId
+Kiln.DamageNumberSnapshot.Text.get -> string!
+Kiln.DamageNumberSnapshot.WeaponCategory.get -> uint
+Kiln.DamageNumberSnapshot.WorldPosition.get -> Kiln.WorldPosition
 Kiln.DockSide
 Kiln.DockSide.Bottom = 3 -> Kiln.DockSide
 Kiln.DockSide.Left = 0 -> Kiln.DockSide
@@ -1125,6 +1189,7 @@ Kiln.TooltipPlace.End = 0 -> Kiln.TooltipPlace
 Kiln.Ui
 Kiln.Ui.AmmoList
 Kiln.Ui.Crafting
+Kiln.Ui.DamageNumbers
 Kiln.Ui.GameCompass
 Kiln.Ui.GameHints
 Kiln.Ui.GameScreenRows
@@ -1169,6 +1234,8 @@ Kiln.UiCharacterPreview.Frame.get -> ulong
 Kiln.UiCharacterPreview.Height.get -> int
 Kiln.UiCharacterPreview.Reason.get -> uint
 Kiln.UiCharacterPreview.Resize(int width, int height) -> void
+Kiln.UiCharacterPreview.Rotation.get -> float
+Kiln.UiCharacterPreview.Rotation.set -> void
 Kiln.UiCharacterPreview.Session.get -> ulong
 Kiln.UiCharacterPreview.State.get -> Kiln.UiCharacterPreviewState
 Kiln.UiCharacterPreview.Width.get -> int
@@ -3087,6 +3154,8 @@ const Kiln.Ui.AmmoList.ListCapability = "ui.ammo.list" -> string!
 const Kiln.Ui.AmmoList.PickCapability = "ui.ammo.pick" -> string!
 const Kiln.Ui.CharacterPreviewCapability = "ui.character_preview" -> string!
 const Kiln.Ui.ConfirmCapability = "ui.confirm" -> string!
+const Kiln.Ui.DamageNumbers.Capability = "ui.damage_numbers" -> string!
+const Kiln.Ui.DamageNumbers.MaxTextBytes = 128 -> int
 const Kiln.Ui.EntityScreenNavCapability = "ui.entity_screens.nav" -> string!
 const Kiln.Ui.EntityScreensCapability = "ui.entity_screens" -> string!
 const Kiln.Ui.GameCompass.Capability = "ui.game_compass" -> string!
@@ -3382,6 +3451,13 @@ static Kiln.Ui.Crafting.Current.get -> Kiln.CraftingScreen?
 static Kiln.Ui.Crafting.Describe(uint workshop = 0) -> string!
 static Kiln.Ui.Crafting.MenuAvailable.get -> bool
 static Kiln.Ui.CreateCharacterPreview(int width, int height) -> Kiln.UiCharacterPreview!
+static Kiln.Ui.DamageNumbers.Available.get -> bool
+static Kiln.Ui.DamageNumbers.CopyLive(System.Collections.Generic.List<Kiln.DamageNumberSnapshot!>! destination) -> ulong
+static Kiln.Ui.DamageNumbers.Hidden.get -> bool
+static Kiln.Ui.DamageNumbers.Hidden.set -> void
+static Kiln.Ui.DamageNumbers.Live.get -> System.Collections.Generic.IReadOnlyList<Kiln.DamageNumberSnapshot!>!
+static Kiln.Ui.DamageNumbers.Subscribe(System.Action<Kiln.DamageNumberEvent!>! handler, int order = 0) -> System.IDisposable!
+static Kiln.Ui.DamageNumbers.UnavailableReason.get -> string!
 static Kiln.Ui.EntityScreenNavAvailable.get -> bool
 static Kiln.Ui.EntityScreenNavUnavailableReason.get -> string!
 static Kiln.Ui.EntityScreenUnavailableReason(Kiln.EntityScreenKind screen) -> string!

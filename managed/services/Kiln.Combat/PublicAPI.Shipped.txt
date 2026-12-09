@@ -261,15 +261,19 @@ Kiln.DamageVector.this[Kiln.DamageType type].get -> float
 Kiln.EntityDamagedEvent
 Kiln.EntityDamagedEvent.Amount.get -> int
 Kiln.EntityDamagedEvent.Attacker.get -> Kiln.EntityId
+Kiln.EntityDamagedEvent.DamageByType.get -> Kiln.DamageAmounts
 Kiln.EntityDamagedEvent.Flags.get -> Kiln.HitFlags
 Kiln.EntityDamagedEvent.HealthAfter.get -> int
 Kiln.EntityDamagedEvent.HealthBefore.get -> int
 Kiln.EntityDamagedEvent.HealthMax.get -> int
+Kiln.EntityDamagedEvent.ImpactId.get -> uint
 Kiln.EntityDamagedEvent.Involves(Kiln.EntityId entity) -> bool
 Kiln.EntityDamagedEvent.IsPlayer.get -> bool
 Kiln.EntityDamagedEvent.KillingBlow.get -> bool
 Kiln.EntityDamagedEvent.Origin.get -> Kiln.CombatOrigin
+Kiln.EntityDamagedEvent.OwnerPlayer.get -> Kiln.EntityId
 Kiln.EntityDamagedEvent.Position.get -> Kiln.WorldPosition
+Kiln.EntityDamagedEvent.ProgramId.get -> uint
 Kiln.EntityDamagedEvent.PushBack.get -> int
 Kiln.EntityDamagedEvent.Reaction.get -> Kiln.HitReaction
 Kiln.EntityDamagedEvent.Source.get -> Kiln.EntityId
@@ -319,6 +323,9 @@ Kiln.EntityFallEvent.Position.get -> Kiln.WorldPosition
 Kiln.EntityFallEvent.Step.get -> ulong
 Kiln.EntityHealEvent
 Kiln.EntityHealEvent.Cause.get -> Kiln.HealCause
+Kiln.EntityHealEvent.EffectiveAmount.get -> int
+Kiln.EntityHealEvent.HealthAfter.get -> int
+Kiln.EntityHealEvent.Overheal.get -> int
 Kiln.EntityHurtEvent
 Kiln.EntityHurtEvent.DamageByType.get -> Kiln.DamageAmounts
 Kiln.EntityHurtEvent.Lethal.get -> bool
@@ -480,8 +487,10 @@ Kiln.PendingHitEvent.Involves(Kiln.EntityId entity) -> bool
 Kiln.PendingHitEvent.IsPlayer.get -> bool
 Kiln.PendingHitEvent.Origin.get -> Kiln.CombatOrigin
 Kiln.PendingHitEvent.OriginalAmount.get -> int
+Kiln.PendingHitEvent.OwnerPlayer.get -> Kiln.EntityId
 Kiln.PendingHitEvent.Part.get -> Kiln.EntityId
 Kiln.PendingHitEvent.Position.get -> Kiln.WorldPosition
+Kiln.PendingHitEvent.ProgramId.get -> uint
 Kiln.PendingHitEvent.Reaction.get -> Kiln.HitReaction
 Kiln.PendingHitEvent.Source.get -> Kiln.EntityId
 Kiln.PendingHitEvent.Step.get -> ulong

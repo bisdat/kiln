@@ -204,6 +204,7 @@ Kiln.EquipChangedEvent.Result.get -> Kiln.EquipResult!
 Kiln.EquipChangedEvent.Slot.get -> Kiln.EquipmentSlot?
 Kiln.EquipOptions
 Kiln.EquipOptions.DryRun = 1 -> Kiln.EquipOptions
+Kiln.EquipOptions.InPlace = 2 -> Kiln.EquipOptions
 Kiln.EquipOptions.None = 0 -> Kiln.EquipOptions
 Kiln.EquipResult
 Kiln.EquipResult.<Clone>$() -> Kiln.EquipResult!
@@ -1290,6 +1291,8 @@ Kiln.PlayerStorageAmmoOptions.<Clone>$() -> Kiln.PlayerStorageAmmoOptions!
 Kiln.PlayerStorageAmmoOptions.Activate.get -> bool
 Kiln.PlayerStorageAmmoOptions.Activate.init -> void
 Kiln.PlayerStorageAmmoOptions.Equals(Kiln.PlayerStorageAmmoOptions? other) -> bool
+Kiln.PlayerStorageAmmoOptions.InPlace.get -> bool
+Kiln.PlayerStorageAmmoOptions.InPlace.init -> void
 Kiln.PlayerStorageAmmoOptions.PlayerStorageAmmoOptions() -> void
 Kiln.PlayerStorageAmmoOptions.Replace.get -> bool
 Kiln.PlayerStorageAmmoOptions.Replace.init -> void
@@ -2087,6 +2090,7 @@ static Kiln.Items.GiveEquip(Kiln.EntityId player, Kiln.ItemId item, int count, K
 static Kiln.Items.GiveEquipAvailable.get -> bool
 static Kiln.Items.GiveRecipeResult(Kiln.EntityId target, uint recipeId, int count = 1, Kiln.GiveOptions options = Kiln.GiveOptions.None) -> System.Threading.Tasks.Task<Kiln.ItemsResult!>!
 static Kiln.Items.Held(Kiln.EntityId player) -> Kiln.ItemInstanceRef
+static Kiln.Items.InPlaceEquipsAvailable.get -> bool
 static Kiln.Items.Lookup(string! nameOrId) -> Kiln.ItemInfo?
 static Kiln.Items.Move(Kiln.EntityId from, Kiln.SlotId slot, Kiln.EntityId to, int count = 0, Kiln.MoveOptions options = Kiln.MoveOptions.None, Kiln.SlotId? toSlot = null) -> System.Threading.Tasks.Task<Kiln.MoveResult!>!
 static Kiln.Items.MoveAll(Kiln.EntityId from, Kiln.EntityId to, Kiln.MoveOptions options = Kiln.MoveOptions.None) -> System.Threading.Tasks.Task<Kiln.MoveResult!>!

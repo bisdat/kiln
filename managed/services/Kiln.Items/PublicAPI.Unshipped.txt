@@ -1,5 +1,1 @@
 #nullable enable
-Kiln.EquipOptions.InPlace = 2 -> Kiln.EquipOptions
-Kiln.PlayerStorageAmmoOptions.InPlace.get -> bool
-Kiln.PlayerStorageAmmoOptions.InPlace.init -> void
-static Kiln.Items.InPlaceEquipsAvailable.get -> bool

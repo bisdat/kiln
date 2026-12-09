@@ -42,6 +42,18 @@ Kiln.EntityInfo.TemplateName.get -> string?
 Kiln.EntityInfo.TemplateName.init -> void
 Kiln.EntityInfo.YawDegrees.get -> float
 Kiln.EntityInfo.YawDegrees.init -> void
+Kiln.EntitySpawnedByOwnerEvent
+Kiln.EntitySpawnedByOwnerEvent.ImpactId.get -> uint
+Kiln.EntitySpawnedByOwnerEvent.Involves(Kiln.EntityId entity) -> bool
+Kiln.EntitySpawnedByOwnerEvent.Item.get -> Kiln.ItemId
+Kiln.EntitySpawnedByOwnerEvent.OwnerPlayer.get -> Kiln.EntityId
+Kiln.EntitySpawnedByOwnerEvent.ProgramId.get -> uint
+Kiln.EntitySpawnedByOwnerEvent.SkillId.get -> uint
+Kiln.EntitySpawnedByOwnerEvent.Spawned.get -> Kiln.EntityId
+Kiln.EntitySpawnedByOwnerEvent.Spawner.get -> Kiln.EntityId
+Kiln.EntitySpawnedByOwnerEvent.Step.get -> ulong
+Kiln.EntitySpawnedByOwnerEvent.Template.get -> System.Guid
+Kiln.EntitySpawnedByOwnerEvent.TemplateName.get -> string?
 Kiln.EntitySpawnedEvent
 Kiln.EntitySpawnedEvent.Amount.get -> int
 Kiln.EntitySpawnedEvent.Entity.get -> Kiln.EntityId
@@ -193,7 +205,9 @@ static Kiln.Spawn.Inspect(Kiln.EntityId entity) -> Kiln.EntityInfo?
 static Kiln.Spawn.Item(uint itemId, int amount, Kiln.WorldPosition position, int level = 0, Kiln.SpawnOptions? options = null) -> System.Threading.Tasks.Task<Kiln.EntityId>!
 static Kiln.Spawn.ItemWithRarity(uint itemId, int amount, Kiln.WorldPosition position, byte rarity, int level = 0, Kiln.SpawnOptions? options = null) -> System.Threading.Tasks.Task<Kiln.EntityId>!
 static Kiln.Spawn.Lookup(string! name) -> Kiln.TemplateInfo?
+static Kiln.Spawn.OwnerPlayerOf(Kiln.EntityId entity) -> Kiln.EntityId
 static Kiln.Spawn.Refresh() -> int
+static Kiln.Spawn.SpawnerOf(Kiln.EntityId entity) -> Kiln.EntityId
 static Kiln.Spawn.SupportsComponents.get -> bool
 static Kiln.Spawn.Template(System.Guid id) -> Kiln.TemplateInfo?
 static Kiln.Spawn.Templates.get -> System.Collections.Generic.IReadOnlyList<Kiln.TemplateInfo!>!
