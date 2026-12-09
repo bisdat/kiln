@@ -65,6 +65,11 @@ conf test_api_chat_on_chat "$here/../src/commands.cpp" "$out/conformance_util_te
 conf test_api_chat_v40 "$here/../src/api_v40.cpp"
 conf test_api_chat_helpers "$here/../src/api_game.cpp" "$here/../src/commands.cpp" "$here/../src/api_v40.cpp" \
     "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+# the v33 markers, v32 buffs and v34 map cases: the adapters are linked and called through fill_<area>() (fill_v40 for
+# world_to_screen) over fake kiln.markers, kiln.playerstate / kiln.abilities / kiln.spawn and kiln.map / kiln.ui
+conf test_api_markers "$here/../src/api_markers.cpp" "$here/../src/api_v40.cpp"
+conf test_api_buffs "$here/../src/buffs_model.cpp" "$here/../src/api_buffs.cpp" "$out/conformance_util_text.o"
+conf test_api_map "$here/../src/api_map.cpp"
 # on_chat's waiting lines through the production commands.cpp: the overflow warning is logged once per burst.
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread \
     -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
