@@ -61,28 +61,33 @@ void test_unheld_and_weakspot_capture() {
     std::unordered_set<uint64_t> held_groups;
     kc::damaged::stage_unheld(active, {l}, held_groups);
 
-    // hk_apply_hit resolves weakspot 201 (root_target 200, impact 0xABCD).
-    KilnCombatEvent ev{};
-    ev.size = sizeof ev;
-    ev.kind = KILN_COMBAT_DAMAGED;
-    ev.id = 99;
+    // impact_hit_conclusion calls applyHitToEntity up to 3 times (weakspot 201 -> parent 202 -> root 200),
+    // overwriting copy.target while root_target stays 200. attach_damaged must keep the entry alive across calls.
     std::vector<kc::damaged::DamagedParts> damaged_parts;
-    kc::damaged::attach_damaged(active, make_group(200, 201, 0xABCDu), false, ev, damaged_parts);
+    uint64_t next_id = 99;
+    for (uint32_t level_target : {201u, 202u, 200u}) {
+        KilnCombatEvent ev{};
+        ev.size = sizeof ev;
+        ev.kind = KILN_COMBAT_DAMAGED;
+        ev.id = next_id++;
+        ev.target = level_target;
+        kc::damaged::attach_damaged(active, make_group(200, level_target, 0xABCDu), false, ev, damaged_parts);
+        CHECK(ev.program_id == 0x62b4d50eu);
+    }
 
-    CHECK(ev.program_id == 0x62b4d50eu);
-    CHECK(damaged_parts.size() == 1);
-    CHECK(damaged_parts[0].id == 99);
-    CHECK(damaged_parts[0].final_value[0] == 25.0f);
-    CHECK(damaged_parts[0].final_value[4] == 75.0f);
+    CHECK(damaged_parts.size() == 3);
+    CHECK(damaged_parts[0].id == 99 && damaged_parts[1].id == 100 && damaged_parts[2].id == 101);
+    CHECK(damaged_parts[2].final_value[0] == 25.0f);
+    CHECK(damaged_parts[2].final_value[4] == 75.0f);
 
     // Register with fake event_parts collector in Pre.
     std::unordered_map<uint64_t, const float*> registered;
     for (const auto& dp : damaged_parts) registered[dp.id] = dp.final_value;
-    CHECK(registered.size() == 1 && registered[99][4] == 75.0f);
+    CHECK(registered.size() == 3 && registered[99][4] == 75.0f && registered[101][0] == 25.0f);
 
-    // after_conclusion clears active landings for the next step.
+    // after_conclusion clears active landings for the next step (including dropped/immune hits that never called attach_damaged).
     active.clear();
-    ev = KilnCombatEvent{};
+    KilnCombatEvent ev{};
     damaged_parts.clear();
     kc::damaged::attach_damaged(active, make_group(200, 201, 0xABCDu), false, ev, damaged_parts);
     CHECK(ev.program_id == 0);
@@ -160,6 +165,47 @@ void test_damage_interest_mask_check() {
     CHECK(!kc::damaged::wants_damage_capture(0));
 }
 
+void test_repeated_zone_ticks_same_impact_and_bounds() {
+    kc::damaged::ActiveLandings active;
+    const uint32_t zone_impact = 0x77771111u;
+    const uint32_t zone_prog = 0x396274c4u;
+    const std::unordered_set<uint64_t> none_held;
+
+    // Consecutive unheld ticks with the exact same impact_id and target must each capture fresh metadata.
+    for (int tick = 0; tick < 3; ++tick) {
+        kc::damage::Landing l;
+        l.group = make_group(500, 501, zone_impact);  // weakspot 501 on creature 500
+        l.program_id = zone_prog;
+        l.final_value[4] = 20.0f + static_cast<float>(tick);
+        kc::damaged::stage_unheld(active, {l}, none_held);
+
+        KilnCombatEvent ev{};
+        ev.id = static_cast<uint64_t>(300 + tick);
+        std::vector<kc::damaged::DamagedParts> dp;
+        kc::damaged::attach_damaged(active, make_group(500, 500, zone_impact), false, ev, dp);
+        CHECK(ev.program_id == zone_prog);
+        CHECK(dp.size() == 1);
+        CHECK(dp[0].id == ev.id);
+        CHECK(dp[0].final_value[4] == 20.0f + static_cast<float>(tick));
+        active.clear();
+    }
+
+    // max_parts bound keeps g_damaged_parts bounded without dropping program_id on the event.
+    kc::damage::Landing cap_l;
+    cap_l.group = make_group(502, 502, zone_impact);
+    cap_l.program_id = zone_prog;
+    cap_l.final_value[4] = 10.0f;
+    kc::damaged::stage_unheld(active, {cap_l}, none_held);
+    std::vector<kc::damaged::DamagedParts> bounded;
+    for (uint64_t i = 0; i < 4; ++i) {
+        KilnCombatEvent ev{};
+        ev.id = 400 + i;
+        kc::damaged::attach_damaged(active, cap_l.group, false, ev, bounded, /*max_parts=*/2);
+        CHECK(ev.program_id == zone_prog);
+    }
+    CHECK(bounded.size() == 2);
+}
+
 }  // namespace
 
 int main() {
@@ -168,6 +214,7 @@ int main() {
     test_held_skips_step1_and_restores_on_release();
     test_kiln_true_damage_stays_zero_and_unattributed();
     test_damage_interest_mask_check();
+    test_repeated_zone_ticks_same_impact_and_bounds();
     std::printf("damaged_events_test: %s (%d failures)\n", g_fail ? "FAIL" : "ok", g_fail);
     return g_fail ? 1 : 0;
 }

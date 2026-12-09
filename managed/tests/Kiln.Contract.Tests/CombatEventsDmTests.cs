@@ -282,10 +282,51 @@ public sealed unsafe class CombatEventsDmTests : FakeTableTest
             HealthBefore = 35,
             HealthAfter = 50,
             HealthMax = 100,
+            HitFlags = (uint)HitFlags.Healing,
             Origin = (byte)CombatOrigin.Game,
         };
         PostNative(ref healDamagedNative);
         Assert.Equal(0, damagedSeen[3].DamageByType.Total);
+
+        // Healing hit where health clamped down from above max (HitFlags.Healing with Amount > 0): DamageByType stays 0
+        _partsEventId = 805;
+        PartsWeights[(int)DamageType.Healing] = 30f;
+        var healClampedDownNative = new CombatNative.Event
+        {
+            Size = (uint)sizeof(CombatNative.Event),
+            Kind = CombatNative.Damaged,
+            Id = 805,
+            Target = 2001,
+            Attacker = 4,
+            Amount = 10,
+            HealthBefore = 120,
+            HealthAfter = 110,
+            HealthMax = 100,
+            HitFlags = (uint)HitFlags.Healing,
+            Origin = (byte)CombatOrigin.Game,
+        };
+        PostNative(ref healClampedDownNative);
+        Assert.Equal(0, damagedSeen[4].DamageByType.Total);
+        Assert.Equal(0, damagedSeen[4].DamageByType.Unattributed);
+
+        // Zero Amount: DamageByType reads all zeros
+        _partsEventId = 806;
+        PartsWeights[(int)DamageType.Cut] = 50f;
+        var zeroDamagedNative = new CombatNative.Event
+        {
+            Size = (uint)sizeof(CombatNative.Event),
+            Kind = CombatNative.Damaged,
+            Id = 806,
+            Target = 2001,
+            Attacker = 4,
+            Amount = 0,
+            HealthBefore = 50,
+            HealthAfter = 50,
+            HealthMax = 100,
+            Origin = (byte)CombatOrigin.Game,
+        };
+        PostNative(ref zeroDamagedNative);
+        Assert.Equal(0, damagedSeen[5].DamageByType.Total);
     }
 
     [Fact]
@@ -348,6 +389,33 @@ public sealed unsafe class CombatEventsDmTests : FakeTableTest
         };
         PostNative(ref playerHit);
         Assert.Equal(new EntityId(5), dmgSeen[2].OwnerPlayer);
+
+        // EntityHealEvent (HealCause.Hit) uses OwnerPlayerResolver too
+        var healSeen = new List<EntityHealEvent>();
+        using var sub3 = Events.On<EntityHealEvent>(healSeen.Add);
+        var healHit = new CombatNative.Event
+        {
+            Size = (uint)sizeof(CombatNative.Event),
+            Kind = CombatNative.Heal,
+            Cause = CombatNative.HealHit,
+            Target = 1,
+            Attacker = summonId.Value,
+            Source = 9002,
+            Amount = 15,
+            HealthBefore = 50,
+            HealthMax = 100,
+            ImpactId = 0x99u,
+        };
+        PostNative(ref healHit);
+        Assert.Equal(new EntityId(2), healSeen[0].OwnerPlayer);
+
+        // Throwing OwnerPlayerResolver must not break event dispatch or drop Interest, and falls back to player attacker / None
+        Combat.OwnerPlayerResolver = (_, _, _) => throw new InvalidOperationException("boom");
+        var nextInterest = PostNative(ref playerHit);
+        Assert.Equal(CombatNative.Mask(CombatNative.Damaged) | CombatNative.Mask(CombatNative.Hurt) | CombatNative.Mask(CombatNative.Heal), nextInterest);
+        Assert.Equal(new EntityId(5), dmgSeen[3].OwnerPlayer);
+        PostNative(ref directCreatureNative);
+        Assert.Equal(EntityId.None, dmgSeen[4].OwnerPlayer);
     }
 
     [Theory]
@@ -387,6 +455,10 @@ public sealed unsafe class CombatEventsDmTests : FakeTableTest
         Emit(30, 40, 100);
         Assert.Equal((70, 30, 0), (seen[^1].HealthAfter, seen[^1].EffectiveAmount, seen[^1].Overheal));
 
+        // Zero amount heal
+        Emit(0, 40, 100);
+        Assert.Equal((40, 0, 0), (seen[^1].HealthAfter, seen[^1].EffectiveAmount, seen[^1].Overheal));
+
         // Partial overheal
         Emit(30, 85, 100);
         Assert.Equal((100, 15, 15), (seen[^1].HealthAfter, seen[^1].EffectiveAmount, seen[^1].Overheal));
@@ -395,9 +467,11 @@ public sealed unsafe class CombatEventsDmTests : FakeTableTest
         Emit(30, 100, 100);
         Assert.Equal((100, 0, 30), (seen[^1].HealthAfter, seen[^1].EffectiveAmount, seen[^1].Overheal));
 
-        // Already above max HP: never appears to lower HP
+        // Already above max HP: never appears to lower HP, even when canceled
         Emit(30, 120, 100);
         Assert.Equal((120, 0, 30), (seen[^1].HealthAfter, seen[^1].EffectiveAmount, seen[^1].Overheal));
+        seen[^1].Cancel();
+        Assert.Equal((120, 0, 0), (seen[^1].HealthAfter, seen[^1].EffectiveAmount, seen[^1].Overheal));
 
         // Dynamic Amount changes & Cancel() update properties live
         Emit(30, 85, 100);
@@ -411,10 +485,12 @@ public sealed unsafe class CombatEventsDmTests : FakeTableTest
 
         if (cause == HealCause.Kiln) return;  // Combat.Heal requires readable TryGetHealth
 
-        // Unknown HealthBefore (-1)
+        // Unknown HealthBefore (-1), including zero and negative synthetic raw amount
         Emit(30, -1, 100);
         Assert.Equal((-1, 30, 0), (seen[^1].HealthAfter, seen[^1].EffectiveAmount, seen[^1].Overheal));
         seen[^1].Cancel();
+        Assert.Equal((-1, 0, 0), (seen[^1].HealthAfter, seen[^1].EffectiveAmount, seen[^1].Overheal));
+        Emit(-5, -1, 100);
         Assert.Equal((-1, 0, 0), (seen[^1].HealthAfter, seen[^1].EffectiveAmount, seen[^1].Overheal));
 
         // HealthMax <= 0

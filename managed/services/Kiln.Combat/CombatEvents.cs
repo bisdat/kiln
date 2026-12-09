@@ -255,7 +255,7 @@ public sealed class EntityHealEvent : PendingHitEvent
         {
             if (HealthBefore < 0) return -1;
             if (Canceled) return HealthBefore;
-            var sum = (long)HealthBefore + Amount;
+            var sum = (long)HealthBefore + Math.Max(0, Amount);
             if (HealthMax > 0) return (int)Math.Max((long)HealthBefore, Math.Min((long)HealthMax, sum));
             return sum > int.MaxValue ? int.MaxValue : (int)sum;
         }
@@ -265,10 +265,12 @@ public sealed class EntityHealEvent : PendingHitEvent
     /// <see cref="PendingHitEvent.Amount"/> when health is unknown). Recomputed dynamically.</summary>
     public int EffectiveAmount => HealthBefore >= 0 && HealthAfter >= 0
         ? Math.Max(0, HealthAfter - HealthBefore)
-        : (Canceled ? 0 : Amount);
+        : (Canceled ? 0 : Math.Max(0, Amount));
 
     /// <summary>Healing points lost above <see cref="PendingHitEvent.HealthMax"/> (0 when <see cref="KilnEvent.Canceled"/>).
-    /// Recomputed dynamically.</summary>
+    /// Note that for <see cref="HealCause.Attribute"/> the engine clamps before Kiln reads the delta, so
+    /// <see cref="Overheal"/> starts at 0 unless a handler increases <see cref="PendingHitEvent.Amount"/>. Recomputed
+    /// dynamically.</summary>
     public int Overheal => Canceled ? 0 : Math.Max(0, Amount - EffectiveAmount);
 }
 
@@ -471,9 +473,10 @@ public sealed class EntityDamagedEvent : KilnEvent, IEntityEvent
     /// <summary>Program hash for the engine damage calculation call when <c>kiln.combat.damage</c> is active; 0 for Kiln true damage or when unavailable.</summary>
     public uint ProgramId { get; }
     /// <summary>Read-only whole damage points per type, scaled from post-armour proportions to actual health lost
-    /// (<see cref="Amount"/>, including overkill clamping). Returns 0 when <see cref="Amount"/> is 0 or negative (healing
-    /// hits); <see cref="DamageAmounts.Unattributed"/> for Kiln true damage or when <c>kiln.combat.damage</c> is unavailable.</summary>
-    public DamageAmounts DamageByType => DamageAmounts.Scale(_damageParts, Amount);
+    /// (<see cref="Amount"/>, including overkill clamping). Returns 0 when <see cref="Amount"/> is 0 or negative or when
+    /// <see cref="Flags"/> includes <see cref="HitFlags.Healing"/>; <see cref="DamageAmounts.Unattributed"/> for Kiln true
+    /// damage or when <c>kiln.combat.damage</c> is unavailable.</summary>
+    public DamageAmounts DamageByType => DamageAmounts.Scale(_damageParts, (Flags & HitFlags.Healing) != 0 ? 0 : Amount);
     /// <summary>The target's health before the hit.</summary>
     public int HealthBefore { get; }
     /// <summary>The target's health after the hit.</summary>

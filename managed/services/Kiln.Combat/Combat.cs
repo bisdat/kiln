@@ -556,8 +556,12 @@ public static unsafe partial class Combat
     }
 
     private static bool _sizeWarned;
+    private static int _ownerResolverFaults;
     private static readonly HashSet<ulong> CanceledHits = new();
 
+    /// <summary>Optional internal hook for resolving the owning player of summon/totem hits
+    /// (<c>(attacker, source, impactId) -&gt; owner</c>). Returning <see cref="EntityId.None"/> falls back to
+    /// <c>attacker</c> when it is a player; exceptions are caught and fall back the same way.</summary>
     internal static Func<EntityId, EntityId, uint, EntityId>? OwnerPlayerResolver;
 
     internal static EntityId ResolveOwnerPlayer(EntityId attacker, EntityId source, uint impactId)
@@ -565,8 +569,18 @@ public static unsafe partial class Combat
         var custom = OwnerPlayerResolver;
         if (custom is not null)
         {
-            var resolved = custom(attacker, source, impactId);
-            if (!resolved.IsNone) return resolved;
+            try
+            {
+                var resolved = custom(attacker, source, impactId);
+                if (!resolved.IsNone) return resolved;
+            }
+            catch (Exception ex)
+            {
+                if (Interlocked.Increment(ref _ownerResolverFaults) <= 3)
+                {
+                    try { Backend.Current.Log(0, LogLevel.Warn, $"Kiln.Combat: OwnerPlayerResolver threw: {ex.GetType().Name}: {ex.Message}"); } catch { }
+                }
+            }
         }
         return attacker.IsPlayer ? attacker : EntityId.None;
     }

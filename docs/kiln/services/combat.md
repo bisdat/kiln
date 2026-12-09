@@ -238,11 +238,12 @@ Weakspot, Backstab, KillingBlow, Healing, ...), `DamageTypes`, `Reaction`, `Orig
 `EntityHealEvent` also exposes `HealthAfter`, `EffectiveAmount` (actual health gained after the `HealthMax` cap), and
 `Overheal` (healing lost above `HealthMax`). All three properties recompute dynamically if a handler modifies `Amount`
 or calls `Cancel()` (`HealthBefore < 0` gives `HealthAfter == -1` and `EffectiveAmount == Amount` while uncanceled; if
-already above max, `HealthAfter` stays `HealthBefore`).
+already above max, `HealthAfter` stays `HealthBefore`). For `HealCause.Attribute`, the engine clamps to `HealthMax`
+before Kiln reads the delta, so `Overheal` starts at 0 unless a handler raises `Amount` above `HealthMax - HealthBefore`.
 
 `EntityDamagedEvent` exposes `ImpactId`, `ProgramId`, `OwnerPlayer`, and `DamageByType` (`DamageAmounts` scaled from the
-engine's post-armour proportions to actual health lost `Amount`, including overkill clamping; 0 when `Amount <= 0` for
-healing hits; `DamageAmounts.Unattributed` and `ProgramId == 0` for `Combat.Damage` true damage or when
+engine's post-armour proportions to actual health lost `Amount`, including overkill clamping; 0 when `Amount <= 0` or
+`HitFlags.Healing` is set; `DamageAmounts.Unattributed` and `ProgramId == 0` for `Combat.Damage` true damage or when
 `kiln.combat.damage` is unavailable). Subscribing only to `EntityDamagedEvent` still captures `ProgramId` and
 `DamageByType` without enabling Kiln's 1-step hit hold.
 
@@ -256,18 +257,18 @@ or damage hooks and receive **none** of these events.
 | Event / Hook | Server & Local Co-op Host | Joined Client | Client-side option |
 |---|---|---|---|
 | `EntityHurtEvent` | Fires (held 1 step on game hits) | Does not fire | None (server-authoritative) |
-| `EntityDamagedEvent` | Fires (unheld when subscribed alone) | Does not fire | Ui.DamageNumbers (floating numbers) or `Kiln.Network` |
-| `EntityHealEvent` | Fires (Hit, Kiln, Regeneration, Attribute) | Does not fire | `Kiln.Network` for server totals |
+| `EntityDamagedEvent` | Fires (unheld when subscribed alone) | Does not fire | `Kiln.Network` for server totals (or `Ui.Values` for local HUD bar changes) |
+| `EntityHealEvent` | Fires (Hit, Kiln, Regeneration, Attribute) | Does not fire | `Kiln.Network` for server totals (or `Ui.Values` for local HUD bar changes) |
 | `EntityKnockbackEvent` | Fires (held 1 step on game hits) | Does not fire | None (server-authoritative) |
 | `EntityFallEvent` | Fires (held 1 step) | Does not fire | None (server-authoritative) |
 | `EntityDeathEvent` | Fires (server death mark) | Does not fire | `Kiln.Network` |
 | `PlayerRespawnEvent` | Fires | Does not fire | `Kiln.Network` |
 | `EntityDropsEvent` | Fires | Does not fire | None (server-authoritative) |
-| `Combat.OnDamageCalculated` | Fires on server conclusion worker | Registered, never called | Ui.DamageNumbers (observed numbers) |
+| `Combat.OnDamageCalculated` | Fires on server conclusion worker | Registered, never called | None (server-authoritative; send results via `Kiln.Network`) |
 
-If your mod runs on a joined client and needs floating hit numbers on screen, use Ui.DamageNumbers. If a joined client
-UI (such as a damage meter) needs server-authoritative combat or healing totals, subscribe on the server and send the
-summary messages to joined clients over `Kiln.Network`.
+Joined clients have no client-side combat event or hit-calculation hooks. If a joined client UI (such as a damage meter)
+needs server-authoritative combat or healing totals, subscribe on the server and send the summary messages to joined
+clients over `Kiln.Network` (or use `Ui.Values` to observe local HUD vital-bar updates on the client).
 
 **Timing cost of hurt/heal handlers.** Game hits are produced and applied inside the same sim step on worker threads,
 where mod code cannot run. While anything subscribes to `EntityHurtEvent` or `EntityHealEvent`, kiln.combat therefore
