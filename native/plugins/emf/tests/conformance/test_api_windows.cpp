@@ -447,7 +447,7 @@ TEST_CASE("window_update: new contents for the open window; false when it is not
     CHECK(g_lines.size() == lines);
 }
 
-TEST_CASE("window events: a click for a window that closed is dropped, never delivered after its CLOSED [differs?]") {
+TEST_CASE("window events: a click for a window that closed is dropped, never delivered after its CLOSED [differs] (window_open, window_update, window_close (24): by design, a click queued before the close is delivered ahead of CLOSED)") {
     // EMF: a click queued before the window closed is dropped at the step (the window's token is cleared when it
     // closes), so only CLOSED comes. kiln-emf: the window's end is marked when its CLOSED is delivered, so a click that
     // was queued before the close is delivered ahead of the CLOSED, in the order of the queue; nothing comes after it.

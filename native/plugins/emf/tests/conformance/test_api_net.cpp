@@ -281,10 +281,10 @@ TEST_CASE("net_channel: under the calling module's name only; refusals are logge
     CHECK_FALSE(api->net_channel(&short_def));
 }
 
-TEST_CASE("net messages in process: to the server after its step, back to the host after the client's step [differs?]") {
+TEST_CASE("net messages in process: to the server after its step, back to the host after the client's step [differs] (net_to_player, net_to_players (27): by design, only from a world callback on the server world)") {
     // EMF's net_to_player / net_to_players work from any context. kiln-emf needs what the header says ("from a world
     // callback on the server world", emf_api.h): outside one they answer false / 0 (api_net.cpp, server_context()).
-    // emf-parity.md says nothing about it, so the checks outside a callback assert Kiln's answer.
+    // By design, as emf-parity.md says: the checks outside a callback assert Kiln's answer.
     Fixture f;
     const EmfApi* api = &f.table;
     int tag = 0;

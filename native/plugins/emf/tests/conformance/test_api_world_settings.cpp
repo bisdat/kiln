@@ -335,10 +335,10 @@ struct Fixture {
 
 }  // namespace
 
-TEST_CASE("api v21: get, set and reset go through the core's world settings; refusals are logged [differs?]") {
+TEST_CASE("api v21: get, set and reset go through the core's world settings; refusals are logged [differs] (world_setting_get/_set/_reset/_info, on_world_setting_changed (21): by design, no range limits for mods)") {
     // EMF refuses a value outside the game's range ("0.25 to 2"). kiln-emf sets it as it is (no limits for mods, since
     // 0.2.0-dev.32: docs/kiln/emf.md, docs/kiln/services/settings.md; src/ws_value.h): the only refusals are a value the
-    // setting cannot store (NaN, a fraction for a whole number, past the 64-bit count). emf-parity.md has no row for it.
+    // setting cannot store (NaN, a fraction for a whole number, past the 64-bit count). By design: emf-parity.md says so.
     Fixture fx;
     const EmfApi* api = &fx.table;
     double v = 0;
