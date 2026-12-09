@@ -20,13 +20,17 @@
 //! release is not selectable (`invalid_metadata`). Absent: the result is advisory (a version and a link), with
 //! compatibility unknown.
 //!
-//! **The asset.** Exactly one asset with the expected name: none is `missing_asset`, several are `ambiguous_asset`.
-//! The name is the template with the version as the tag spells it.
+//! **The asset.** When `kiln-release.json` or `asset` names a file, there must be exactly one asset with that name
+//! (none is `missing_asset`, several are `ambiguous_asset`), plus any matching sibling `.kiln`/archive on the same
+//! release. When neither names a file, a single unambiguous mod archive/package asset (`.zip`, `.kiln`, `.7z`, `.rar`),
+//! or a matching `.kiln` + archive pair of the same stem, is resolved so its digest can be verified; zero or multiple
+//! ambiguous assets stay advisory (version and link only).
 //!
 //! **Comparing.** Installed lower: `available`. Installed higher: `current`. Equal: `current` when the installed
-//! archive's digest is known and is the candidate's; `new-upload` when a recorded release id, asset id or digest
-//! differs from the candidate's; `same_version_unbound` when Kiln does not know which bytes are installed (a mod
-//! copied by hand). A release the install receipt names that is gone from a complete list: `release_removed`.
+//! archive or `.kiln` digest is known and matches the candidate's corresponding asset; `new-upload` when a recorded
+//! release id, asset id or comparable digest differs from the candidate's; `same_version_unbound` when Kiln does not
+//! know which bytes are installed (a mod copied by hand, a release without digests, or ambiguous assets). A release
+//! the install receipt names that is gone from a complete list: `release_removed`.
 
 use super::status::{Compatibility, Coverage, UnknownReason, UpdateState};
 use crate::manifest::{expand_asset, Side, UpdateChannel};
@@ -223,6 +227,12 @@ pub struct Selected {
     pub asset_name: Option<String>,
     /// The zip's digest: the binding's, else the one GitHub lists for the asset.
     pub artifact_sha256: Option<String>,
+    /// Digest of the candidate release's `.zip`/`.7z`/`.rar` asset when resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_sha256: Option<String>,
+    /// Digest of the candidate release's `.kiln` asset when resolved (either primary or a sibling on the release).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiln_sha256: Option<String>,
     /// SHA-256 of the `kiln-release.json` that was read.
     pub metadata_sha256: Option<String>,
     /// None: the release has no binding (advisory result).
@@ -254,6 +264,79 @@ impl Selection {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AssetKind {
+    Archive,
+    KilnPackage,
+}
+
+fn asset_kind(name: &str) -> Option<AssetKind> {
+    let ext = std::path::Path::new(name).extension()?.to_str()?;
+    if ext.eq_ignore_ascii_case("kiln") {
+        Some(AssetKind::KilnPackage)
+    } else if ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("7z") || ext.eq_ignore_ascii_case("rar") {
+        Some(AssetKind::Archive)
+    } else {
+        None
+    }
+}
+
+fn asset_stem(name: &str) -> Option<&str> {
+    std::path::Path::new(name).file_stem()?.to_str()
+}
+
+fn sibling_asset<'a>(release: &'a Release, primary: &Asset, want: AssetKind) -> Option<&'a Asset> {
+    let stem = asset_stem(&primary.name)?;
+    let mut same_stem = release.assets.iter().filter(|a| {
+        asset_kind(&a.name) == Some(want) && asset_stem(&a.name).is_some_and(|s| s.eq_ignore_ascii_case(stem))
+    });
+    if let (Some(a), None) = (same_stem.next(), same_stem.next()) {
+        return Some(a);
+    }
+    let primary_kind = asset_kind(&primary.name)?;
+    let mut same_kind = release.assets.iter().filter(|a| asset_kind(&a.name) == Some(primary_kind));
+    let mut other_kind = release.assets.iter().filter(|a| asset_kind(&a.name) == Some(want));
+    match ((same_kind.next(), same_kind.next()), (other_kind.next(), other_kind.next())) {
+        ((Some(s), None), (Some(o), None)) if s.id == primary.id && s.name == primary.name => Some(o),
+        _ => None,
+    }
+}
+
+fn record_release_digests(selected: &mut Selected, release: &Release, primary: &Asset, primary_sha: Option<&str>) {
+    selected.artifact_sha256 = primary_sha.map(str::to_string);
+    match asset_kind(&primary.name) {
+        Some(AssetKind::Archive) => {
+            selected.archive_sha256 = primary_sha.map(str::to_string);
+            selected.kiln_sha256 = sibling_asset(release, primary, AssetKind::KilnPackage).and_then(|s| s.sha256.clone());
+        }
+        Some(AssetKind::KilnPackage) => {
+            selected.kiln_sha256 = primary_sha.map(str::to_string);
+            selected.archive_sha256 = sibling_asset(release, primary, AssetKind::Archive).and_then(|s| s.sha256.clone());
+        }
+        None => {}
+    }
+}
+
+fn unambiguous_asset<'a>(release: &'a Release) -> Option<&'a Asset> {
+    let mods: Vec<&Asset> = release.assets.iter().filter(|a| asset_kind(&a.name).is_some()).collect();
+    match mods.as_slice() {
+        [only] => Some(only),
+        [a, b] => {
+            let (arch, pkg) = match (asset_kind(&a.name), asset_kind(&b.name)) {
+                (Some(AssetKind::Archive), Some(AssetKind::KilnPackage)) => (*a, *b),
+                (Some(AssetKind::KilnPackage), Some(AssetKind::Archive)) => (*b, *a),
+                _ => return None,
+            };
+            let same_stem = asset_stem(&arch.name).is_some_and(|sa| asset_stem(&pkg.name).is_some_and(|sb| sa.eq_ignore_ascii_case(sb)));
+            if !same_stem {
+                return None;
+            }
+            if arch.sha256.is_none() && pkg.sha256.is_some() { Some(pkg) } else { Some(arch) }
+        }
+        _ => None,
+    }
+}
+
 fn one_asset<'a>(release: &'a Release, name: &str) -> Result<&'a Asset, UnknownReason> {
     let mut named = release.assets.iter().filter(|a| a.name == name);
     match (named.next(), named.next()) {
@@ -280,6 +363,8 @@ pub fn finish(source: &GithubSource, mod_id: &str, c: &Candidate, binding: Bindi
         asset_id: None,
         asset_name: None,
         artifact_sha256: None,
+        archive_sha256: None,
+        kiln_sha256: None,
         metadata_sha256: None,
         declared: None,
     };
@@ -303,7 +388,7 @@ pub fn finish(source: &GithubSource, mod_id: &str, c: &Candidate, binding: Bindi
             if asset.size != record.artifact.bytes || asset.sha256.as_deref().is_some_and(|d| d != record.artifact.sha256) {
                 return Outcome::Unknown(UnknownReason::InvalidMetadata);
             }
-            selected.artifact_sha256 = Some(record.artifact.sha256.clone());
+            record_release_digests(&mut selected, c.release, asset, Some(&record.artifact.sha256));
             selected.metadata_sha256 = Some(crate::hash::sha256_hex(bytes));
             selected.declared = Some(Declared { side: record.side, api_version: record.api_version.clone() });
             Some(asset)
@@ -311,13 +396,19 @@ pub fn finish(source: &GithubSource, mod_id: &str, c: &Candidate, binding: Bindi
         BindingRead::Absent => match &expected {
             Some(name) => match one_asset(c.release, name) {
                 Ok(a) => {
-                    selected.artifact_sha256 = a.sha256.clone();
+                    record_release_digests(&mut selected, c.release, a, a.sha256.as_deref());
                     Some(a)
                 }
                 Err(why) => return Outcome::Unknown(why),
             },
-            // no binding and no asset name: a version and a link, nothing about a file
-            None => None,
+            // no binding and no asset name: resolve a single unambiguous mod asset (or matching .kiln + .zip pair)
+            None => match unambiguous_asset(c.release) {
+                Some(a) => {
+                    record_release_digests(&mut selected, c.release, a, a.sha256.as_deref());
+                    Some(a)
+                }
+                None => None,
+            },
         },
     };
     if let Some(a) = asset {
@@ -369,6 +460,8 @@ pub struct Installed<'a> {
     pub version: &'a str,
     /// The digest of the archive the installed copy was unpacked from (a receipt), when known.
     pub artifact_sha256: Option<&'a str>,
+    /// The verified SHA-256 of `<id>.kiln` on disk when the installed mod is a packaged `.kiln` mod.
+    pub package_sha256: Option<&'a str>,
     pub release_id: Option<&'a str>,
     pub asset_id: Option<&'a str>,
     pub side: Option<Side>,
@@ -425,11 +518,32 @@ pub fn compare(installed: &Installed, selection: &Selection, api_version: &str) 
         Ordering::Greater => UpdateState::Current,
         Ordering::Equal => {
             // each "differs" needs a recorded fact about the installed copy: without one nothing is claimed
-            let differs = installed.release_id.is_some_and(|id| id != c.release_id)
-                || matches!((installed.asset_id, c.asset_id.as_deref()), (Some(a), Some(b)) if a != b)
-                || matches!((installed.artifact_sha256, c.artifact_sha256.as_deref()), (Some(a), Some(b)) if a != b);
-            let same_bytes = matches!((installed.artifact_sha256, c.artifact_sha256.as_deref()), (Some(a), Some(b)) if a == b);
-            if differs {
+            let id_differs = installed.release_id.is_some_and(|id| id != c.release_id)
+                || matches!((installed.asset_id, c.asset_id.as_deref()), (Some(a), Some(b)) if a != b);
+            let (same_bytes, digest_differs) = match installed.package_sha256 {
+                Some(inst_kiln) => {
+                    // For a packaged .kiln mod, match .kiln against .kiln and (when imported via a wrapper
+                    // archive) outer archive against archive; never flag sha256(.kiln) != sha256(.zip) alone.
+                    let inst_archive = installed.artifact_sha256.filter(|a| *a != inst_kiln);
+                    let c_arch = c.archive_sha256.as_deref().or_else(|| if c.kiln_sha256.is_none() { c.artifact_sha256.as_deref() } else { None });
+                    let kiln_cmp = c.kiln_sha256.as_deref().map(|b| inst_kiln == b);
+                    let arch_cmp = inst_archive.zip(c_arch).map(|(a, b)| a == b);
+                    let same = kiln_cmp == Some(true) || arch_cmp == Some(true);
+                    let differs = !same && (kiln_cmp == Some(false) || arch_cmp == Some(false));
+                    (same, differs)
+                }
+                None => {
+                    let same = installed.artifact_sha256.is_some_and(|a| {
+                        c.artifact_sha256.as_deref() == Some(a)
+                            || c.archive_sha256.as_deref() == Some(a)
+                            || c.kiln_sha256.as_deref() == Some(a)
+                    });
+                    let has_candidate = c.artifact_sha256.is_some() || c.archive_sha256.is_some() || c.kiln_sha256.is_some();
+                    let differs = !same && installed.artifact_sha256.is_some() && has_candidate;
+                    (same, differs)
+                }
+            };
+            if id_differs || digest_differs {
                 UpdateState::NewUpload
             } else if same_bytes {
                 UpdateState::Current
@@ -734,9 +848,16 @@ mod tests {
         assert_eq!((candidate(&s).asset_name.as_deref(), candidate(&s).artifact_sha256.as_deref()), (Some("lantern-glow-2.0.zip"), Some(GLOW_SHA)));
         // a version that cannot stand in a file name gives no name to look for
         assert_eq!(reason(&sel(with(rel(1, "v2.0.0+linux"), "lantern-glow-2.0.0+linux.zip", 10, None))), UnknownReason::MissingAsset);
-        // without a template and without a binding: a version and a link, no file
-        let advisory = select(&GithubSource { asset: None, ..stable }, "lantern-glow", &[with(rel(1, "v2.0.0"), "whatever.zip", 10, None)], true, None, no_read);
-        let c = candidate(&advisory);
+        // without a template and without a binding: a single unambiguous asset resolves its identity and digest;
+        // multiple ambiguous assets stay advisory (no file chosen)
+        let single_no_digest = select(&GithubSource { asset: None, ..stable }, "lantern-glow", &[with(rel(1, "v2.0.0"), "whatever.zip", 10, None)], true, None, no_read);
+        let c = candidate(&single_no_digest);
+        assert_eq!((c.asset_id.as_deref(), c.asset_name.as_deref(), c.artifact_sha256.as_ref(), c.declared.as_ref()), (Some("10"), Some("whatever.zip"), None, None));
+        let single_with_digest = select(&GithubSource { asset: None, ..stable }, "lantern-glow", &[with(with(rel(1, "v2.0.0"), "whatever.zip", 10, Some(GLOW_SHA)), "whatever.zip.sha256", 90, None)], true, None, no_read);
+        let c = candidate(&single_with_digest);
+        assert_eq!((c.asset_id.as_deref(), c.asset_name.as_deref(), c.artifact_sha256.as_deref(), c.declared.as_ref()), (Some("10"), Some("whatever.zip"), Some(GLOW_SHA), None));
+        let ambiguous = select(&GithubSource { asset: None, ..stable }, "lantern-glow", &[with(with(rel(1, "v2.0.0"), "client.zip", 10, Some(GLOW_SHA)), "server.zip", 11, Some(GLOW_SHA))], true, None, no_read);
+        let c = candidate(&ambiguous);
         assert_eq!((c.asset_id.as_ref(), c.asset_name.as_ref(), c.artifact_sha256.as_ref(), c.declared.as_ref()), (None, None, None, None));
     }
 
@@ -876,5 +997,67 @@ mod tests {
         assert_eq!(release_page("example-org/build-tags", Some("v1.3.0+build.2")), "https://github.com/example-org/build-tags/releases/tag/v1.3.0%2Bbuild.2");
         assert_eq!(release_page("example-org/kiln-mods", Some("mods/example/v1.5.0")), "https://github.com/example-org/kiln-mods/releases/tag/mods/example/v1.5.0");
         assert_eq!(release_page("example-org/odd-tags", None), "https://github.com/example-org/odd-tags/releases");
+    }
+
+    #[test]
+    fn single_unambiguous_and_kiln_zip_pair_assets_resolve_without_template_or_binding() {
+        let zip_sha = GLOW_SHA;
+        let kiln_sha = "1".repeat(64);
+        let other_sha = "2".repeat(64);
+        let no_asset = source("CharosDX/station-auto-deposit", "v{version}", None, UpdateChannel::Stable);
+
+        // Single .zip (plus .sha256 companion) without asset template or kiln-release.json:
+        let rel_single_zip = with(with(rel(10, "v1.0.1"), "station-auto-deposit-1.0.1.zip", 1024, Some(zip_sha)), "station-auto-deposit-1.0.1.zip.sha256", 90, None);
+        let sel = select(&no_asset, "station-auto-deposit", &[rel_single_zip], true, None, no_read);
+        let c = candidate(&sel);
+        assert_eq!((c.asset_name.as_deref(), c.artifact_sha256.as_deref(), c.kiln_sha256.as_deref()), (Some("station-auto-deposit-1.0.1.zip"), Some(zip_sha), None));
+        assert_eq!(compare(&Installed { version: "1.0.1", artifact_sha256: Some(zip_sha), ..Default::default() }, &sel, "0.2.3").state, UpdateState::Current);
+        assert_eq!(compare(&Installed { version: "1.0.1", artifact_sha256: Some(&other_sha), ..Default::default() }, &sel, "0.2.3").state, UpdateState::NewUpload);
+        let unbound = compare(&Installed { version: "1.0.1", ..Default::default() }, &sel, "0.2.3");
+        assert_eq!((unbound.state, unbound.reason), (UpdateState::Unknown, Some(UnknownReason::SameVersionUnbound)));
+
+        // Single .kiln without asset template or kiln-release.json:
+        let rel_single_kiln = with(rel(11, "v1.0.1"), "my-mod-1.0.1.kiln", 512, Some(&kiln_sha));
+        let sel_k = select(&no_asset, "my-mod", &[rel_single_kiln], true, None, no_read);
+        let c = candidate(&sel_k);
+        assert_eq!((c.asset_name.as_deref(), c.artifact_sha256.as_deref(), c.kiln_sha256.as_deref()), (Some("my-mod-1.0.1.kiln"), Some(kiln_sha.as_str()), Some(kiln_sha.as_str())));
+        assert_eq!(compare(&Installed { version: "1.0.1", artifact_sha256: Some(&kiln_sha), package_sha256: Some(&kiln_sha), ..Default::default() }, &sel_k, "0.2.3").state, UpdateState::Current);
+        assert_eq!(compare(&Installed { version: "1.0.1", package_sha256: Some(&kiln_sha), ..Default::default() }, &sel_k, "0.2.3").state, UpdateState::Current, "legacy .kiln without receipt");
+        assert_eq!(compare(&Installed { version: "1.0.1", package_sha256: Some(&other_sha), ..Default::default() }, &sel_k, "0.2.3").state, UpdateState::NewUpload);
+
+        // Matching .kiln + .zip pair (KilnPack output), with and without asset template and kiln-release.json:
+        let rel_pair = with(with(rel(12, "v0.9.2"), "kiln-storage-terminal-0.9.2.kiln", 500, Some(&kiln_sha)), "kiln-storage-terminal-0.9.2.zip", 600, Some(zip_sha));
+        let sel_pair_no_asset = select(&no_asset, "kiln-storage-terminal", std::slice::from_ref(&rel_pair), true, None, no_read);
+        let with_zip_asset = source("owner/kiln-storage-terminal", "v{version}", Some("kiln-storage-terminal-{version}.zip"), UpdateChannel::Stable);
+        let sel_pair_with_asset = select(&with_zip_asset, "kiln-storage-terminal", std::slice::from_ref(&rel_pair), true, None, no_read);
+        let binding = serde_json::json!({"format": 1, "mods": [{"id": "kiln-storage-terminal", "version": "0.9.2", "side": "both", "apiVersion": "0.2",
+            "artifact": {"name": "kiln-storage-terminal-0.9.2.zip", "sha256": zip_sha, "bytes": 600}}]}).to_string().into_bytes();
+        let rel_pair_bound = with(rel_pair, "kiln-release.json", binding.len() as u64, None);
+        let sel_pair_bound = select(&with_zip_asset, "kiln-storage-terminal", &[rel_pair_bound], true, None, |_, _| Fetched::Bytes(binding.clone()));
+        for sel in [&sel_pair_no_asset, &sel_pair_with_asset, &sel_pair_bound] {
+            assert_eq!(compare(&Installed { version: "0.9.2", artifact_sha256: Some(&kiln_sha), package_sha256: Some(&kiln_sha), ..Default::default() }, sel, "0.2.3").state, UpdateState::Current);
+            assert_eq!(compare(&Installed { version: "0.9.2", package_sha256: Some(&kiln_sha), ..Default::default() }, sel, "0.2.3").state, UpdateState::Current);
+            assert_eq!(compare(&Installed { version: "0.9.2", artifact_sha256: Some(zip_sha), package_sha256: Some(&kiln_sha), ..Default::default() }, sel, "0.2.3").state, UpdateState::Current);
+            assert_eq!(compare(&Installed { version: "0.9.2", artifact_sha256: Some(&other_sha), package_sha256: Some(&other_sha), ..Default::default() }, sel, "0.2.3").state, UpdateState::NewUpload);
+        }
+
+        // Direct .kiln import when release ONLY has .zip (no .kiln asset): never falsely flags NewUpload or Current
+        let zip_only = select(&with_zip_asset, "kiln-storage-terminal", &[with(rel(13, "v0.9.2"), "kiln-storage-terminal-0.9.2.zip", 600, Some(zip_sha))], true, None, no_read);
+        let v = compare(&Installed { version: "0.9.2", artifact_sha256: Some(&kiln_sha), package_sha256: Some(&kiln_sha), ..Default::default() }, &zip_only, "0.2.3");
+        assert_eq!((v.state, v.reason), (UpdateState::Unknown, Some(UnknownReason::SameVersionUnbound)));
+
+        // Multiple ambiguous assets without asset selector stay safe (Available if older, SameVersionUnbound if equal)
+        for bad_pair in [
+            with(with(rel(14, "v1.0.0"), "client.zip", 10, Some(zip_sha)), "server.zip", 11, Some(&other_sha)),
+            with(with(rel(15, "v1.0.0"), "mod-a.kiln", 10, Some(&kiln_sha)), "mod-b.zip", 11, Some(zip_sha)),
+            with(with(rel(16, "v1.0.0"), "mod-a.kiln", 10, Some(&kiln_sha)), "mod-b.kiln", 11, Some(&other_sha)),
+        ] {
+            let sel = select(&no_asset, "mod-a", &[bad_pair], true, None, no_read);
+            let c = candidate(&sel);
+            assert_eq!((c.asset_id.as_ref(), c.asset_name.as_ref(), c.artifact_sha256.as_ref(), c.kiln_sha256.as_ref()), (None, None, None, None));
+            assert_eq!(compare(&Installed { version: "0.9.0", ..Default::default() }, &sel, "0.2.3").state, UpdateState::Available);
+            let v = compare(&Installed { version: "1.0.0", artifact_sha256: Some(zip_sha), ..Default::default() }, &sel, "0.2.3");
+            assert_eq!((v.state, v.reason), (UpdateState::Unknown, Some(UnknownReason::SameVersionUnbound)));
+        }
     }
 }

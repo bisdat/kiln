@@ -43,23 +43,31 @@ export function openUpdatePage(s: ModUpdateStatus) {
   if (url) void api.appOpenUrl(url).catch((e) => toast.error(e));
 }
 
+/** How many mods in a check report could not be checked (excludes fresh `same_version_unbound`, where the
+ *  published version matched the installed one and only archive-byte verification was unavailable). */
+export function uncheckedCount(r: CheckReport): number {
+  return r.mods.filter((m) => m.state === "unknown" && (m.stale || m.reason !== "same_version_unbound")).length;
+}
+
 /** "Check for updates": asks the providers now and says what came back. */
 export async function checkNow(qc: QueryClient) {
   try {
     const r = await checkModUpdates(qc, {});
     const n = r.mods.filter(up.hasUpdate).length;
-    const unknown = r.mods.filter((m) => m.state === "unknown").length;
+    const unknown = uncheckedCount(r);
     if (n) toast.info(t("shell.modUpdates.found", { count: n }), t("shell.modUpdates.foundDetail"));
     else toast.ok(t("shell.modUpdates.none"), unknown ? t("shell.modUpdates.unchecked", { count: unknown }) : undefined);
   } catch (e) { toast.error(e, t("shell.modUpdates.checkFailed")); }
 }
 
 /** Whether a status is worth a line in a mod's row: an update, a new upload, or (for a mod with a source) a check
- *  that could not tell. Up to date, no source and not checked yet stay quiet; the mod's Updates dialog says them.
+ *  that could not tell. Up to date, no source, not checked yet, and fresh `same_version_unbound` stay quiet;
+ *  the mod's Updates dialog says them.
  *  `installed`: the version the row shows. An update the row's copy already has (a result from before the player
  *  updated) is no notice: "Update 0.2.10" never stands beside 0.2.10. */
 export const noticeable = (s: ModUpdateStatus | undefined, installed?: string): s is ModUpdateStatus =>
-  !!s && !!s.source && ((up.hasUpdate(s) && rowOffered(s, installed)) || (s.state === "unknown" && s.reason !== "not_checked"));
+  !!s && !!s.source && ((up.hasUpdate(s) && rowOffered(s, installed))
+    || (s.state === "unknown" && s.reason !== "not_checked" && (s.stale || s.reason !== "same_version_unbound")));
 
 /** Whether an update is still something for the row's copy. Only where the status counts in the Library's versions
  *  (GitHub: tags against manifests); Nexus Mods numbers its uploads its own way, which says nothing about the row's. */

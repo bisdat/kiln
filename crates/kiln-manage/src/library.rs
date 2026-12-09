@@ -2572,6 +2572,8 @@ fn import_inner(dirs: &DataDirs, paths: &[PathBuf], progress: &mut dyn Progress)
                 let _ = crate::updates::receipt::capture_archive(dirs, &refs, sha256);
             }
         } else {
+            // Note: .kiln packages are not unpacked as archives (archive_kind excludes .kiln) and
+            // record their package SHA-256 receipt inside mod_package::import.
             let d = detect(p)?;
             let from = source_of(p, if p.is_dir() { "folder" } else { "file" });
             if d.kind == DetectKind::Unknown && d.items.is_empty() {

@@ -65,7 +65,7 @@ fn item(id: &str, version: &str, spec: UpdatesSpec, archive: Option<&str>) -> Ch
         release_id: None, tag: None, asset_id: None, artifact_sha256: Some(sha.into()), file_chain_id: None, file_version_id: None, metadata_sha256: None,
         policy_version: POLICY_VERSION,
     });
-    CheckItem { target: Target { library_ref, name: id.to_uppercase(), mod_id: id.into(), side: None, authored: Some(spec.clone()) }, spec, origin: SourceOrigin::Manifest, receipt }
+    CheckItem { target: Target { library_ref, name: id.to_uppercase(), mod_id: id.into(), side: None, authored: Some(spec.clone()), package_sha256: None }, spec, origin: SourceOrigin::Manifest, receipt }
 }
 
 fn glow(version: &str, archive: Option<&str>) -> CheckItem {
@@ -832,4 +832,131 @@ fn a_canceled_check_stops_asking_and_keeps_what_it_learned() {
     let e = GithubProvider::new(&dirs2, &t, &github::user_agent()).check(std::slice::from_ref(&it), &opts(NOW), &mut CancelAfter(std::cell::Cell::new(2))).unwrap_err();
     assert_eq!((e.code, t.requests().len()), (ErrorCode::Canceled, 1));
     assert!(cache::load(&dirs2).entries.is_empty());
+}
+
+#[cfg(feature = "zip")]
+#[test]
+fn end_to_end_kiln_package_and_assetless_github_releases() {
+    use kiln_manage::library;
+    use kiln_manage::updates::{coordinator, receipt};
+    use std::io::Write;
+
+    let (t, dirs) = tmp("kiln-pkg-and-assetless");
+    let make_zip = |path: &Path, entries: &[(&str, &[u8])]| {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        for (name, data) in entries {
+            z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(data).unwrap();
+        }
+        z.finish().unwrap();
+    };
+
+    // 1. A .kiln package whose manifest names the release .zip (`asset`), while the user imported the .kiln directly.
+    let term_repo = "example-org/kiln-storage-terminal";
+    let term_pkg = t.0.join("kiln-storage-terminal-0.9.2.kiln");
+    let term_manifest = format!(r#"{{"id": "kiln-storage-terminal", "name": "Storage Terminal", "version": "0.9.2", "apiVersion": "0.2", "entryAssembly": "Term.dll",
+        "updates": {{"provider": "github", "repository": "{term_repo}", "asset": "kiln-storage-terminal-{{version}}.zip"}}}}"#);
+    make_zip(&term_pkg, &[("kiln.mod.json", term_manifest.as_bytes()), ("Term.dll", b"term-0.9.2")]);
+    let term_pkg_bytes = std::fs::read(&term_pkg).unwrap();
+    let term_pkg_sha = kiln_manage::hash::sha256_file(&term_pkg).unwrap().0;
+    let term_zip = t.0.join("kiln-storage-terminal-0.9.2.zip");
+    make_zip(&term_zip, &[("kiln-storage-terminal-0.9.2.kiln", &term_pkg_bytes)]);
+    let term_zip_sha = kiln_manage::hash::sha256_file(&term_zip).unwrap().0;
+
+    // 2. A second .kiln package imported before 32.34 (simulate legacy import with NO receipt on disk).
+    let legacy_repo = "example-org/legacy-kiln";
+    let legacy_pkg = t.0.join("legacy-kiln-1.0.0.kiln");
+    let legacy_manifest = format!(r#"{{"id": "legacy-kiln", "name": "Legacy Kiln", "version": "1.0.0", "apiVersion": "0.2", "entryAssembly": "Leg.dll",
+        "updates": {{"provider": "github", "repository": "{legacy_repo}"}}}}"#);
+    make_zip(&legacy_pkg, &[("kiln.mod.json", legacy_manifest.as_bytes()), ("Leg.dll", b"leg-1.0.0")]);
+    let legacy_sha = kiln_manage::hash::sha256_file(&legacy_pkg).unwrap().0;
+
+    // 3. A .zip mod whose manifest omits `asset` and whose GitHub release has no `kiln-release.json` (only one .zip).
+    let auto_repo = "CharosDX/station-auto-deposit";
+    let auto_zip = t.0.join("station-auto-deposit-1.0.1.zip");
+    let auto_manifest = format!(r#"{{"id": "station-auto-deposit", "name": "Station Auto Deposit", "version": "1.0.1", "apiVersion": "0.2", "entryAssembly": "Auto.dll",
+        "updates": {{"provider": "github", "repository": "{auto_repo}"}}}}"#);
+    make_zip(&auto_zip, &[("station-auto-deposit/kiln.mod.json", auto_manifest.as_bytes()), ("station-auto-deposit/Auto.dll", b"auto-1.0.1")]);
+    let auto_sha = kiln_manage::hash::sha256_file(&auto_zip).unwrap().0;
+
+    // 4. A .zip mod on a release with NO digest, and 5. one on a release with multiple ambiguous zips.
+    let nodigest_repo = "example-org/no-digest";
+    let nodigest_zip = t.0.join("no-digest-1.0.0.zip");
+    let nodigest_manifest = format!(r#"{{"id": "no-digest", "name": "No Digest", "version": "1.0.0", "apiVersion": "0.2", "entryAssembly": "Nd.dll",
+        "updates": {{"provider": "github", "repository": "{nodigest_repo}"}}}}"#);
+    make_zip(&nodigest_zip, &[("no-digest/kiln.mod.json", nodigest_manifest.as_bytes()), ("no-digest/Nd.dll", b"nd")]);
+
+    let ambig_repo = "example-org/ambig-assets";
+    let ambig_zip = t.0.join("ambig-1.0.0.zip");
+    let ambig_manifest = format!(r#"{{"id": "ambig-assets", "name": "Ambig Assets", "version": "1.0.0", "apiVersion": "0.2", "entryAssembly": "Am.dll",
+        "updates": {{"provider": "github", "repository": "{ambig_repo}"}}}}"#);
+    make_zip(&ambig_zip, &[("ambig-assets/kiln.mod.json", ambig_manifest.as_bytes()), ("ambig-assets/Am.dll", b"am")]);
+    let ambig_sha = kiln_manage::hash::sha256_file(&ambig_zip).unwrap().0;
+
+    let report = library::import(&dirs, &[term_pkg, legacy_pkg, auto_zip, nodigest_zip, ambig_zip], &mut NoProgress).unwrap();
+    assert_eq!(report.imported.len(), 5);
+    // Wipe legacy-kiln's receipt to simulate an existing 32.23-32.33 .kiln install with no receipt on disk.
+    receipt::update(&dirs, |f| {
+        let before = f.receipts.len();
+        f.receipts.retain(|r| r.library_ref.id != "legacy-kiln");
+        (f.receipts.len() != before, ())
+    }).unwrap();
+
+    let tr = FakeTransport::new();
+    tr.reply(Method::Get, &list_url(term_repo, 1), Reply::json(200, &json!([{
+        "id": 9501, "tag_name": "v0.9.2", "draft": false, "prerelease": false,
+        "assets": [
+            {"id": 8501, "name": "kiln-storage-terminal-0.9.2.zip", "size": std::fs::metadata(&term_zip).unwrap().len(), "digest": format!("sha256:{term_zip_sha}")},
+            {"id": 8502, "name": "kiln-storage-terminal-0.9.2.kiln", "size": term_pkg_bytes.len(), "digest": format!("sha256:{term_pkg_sha}")}
+        ]
+    }]).to_string()).with_header("ETag", "\"term-1\""));
+    tr.reply(Method::Get, &list_url(legacy_repo, 1), Reply::json(200, &json!([{
+        "id": 9502, "tag_name": "v1.0.0", "draft": false, "prerelease": false,
+        "assets": [{"id": 8503, "name": "legacy-kiln-1.0.0.kiln", "size": 100, "digest": format!("sha256:{legacy_sha}")}]
+    }]).to_string()).with_header("ETag", "\"legacy-1\""));
+    tr.reply(Method::Get, &list_url(auto_repo, 1), Reply::json(200, &json!([{
+        "id": 9503, "tag_name": "v1.0.1", "draft": false, "prerelease": false,
+        "assets": [{"id": 8504, "name": "station-auto-deposit-1.0.1.zip", "size": 100, "digest": format!("sha256:{auto_sha}")}]
+    }]).to_string()));
+    tr.reply(Method::Get, &list_url(nodigest_repo, 1), Reply::json(200, &json!([{
+        "id": 9504, "tag_name": "v1.0.0", "draft": false, "prerelease": false,
+        "assets": [{"id": 8505, "name": "no-digest-1.0.0.zip", "size": 100}]
+    }]).to_string()).with_header("ETag", "\"nodigest-1\""));
+    tr.reply(Method::Get, &list_url(ambig_repo, 1), Reply::json(200, &json!([{
+        "id": 9505, "tag_name": "v1.0.0", "draft": false, "prerelease": false,
+        "assets": [
+            {"id": 8506, "name": "ambig-client-1.0.0.zip", "size": 100, "digest": format!("sha256:{ambig_sha}")},
+            {"id": 8507, "name": "ambig-server-1.0.0.zip", "size": 100, "digest": format!("sha256:{ambig_sha}")}
+        ]
+    }]).to_string()).with_header("ETag", "\"ambig-1\""));
+
+    let gh = GithubProvider::new(&dirs, &tr, &github::user_agent());
+    let checked = coordinator::check(&dirs, &[&gh], &opts(NOW), &mut NoProgress).unwrap();
+    let by_id = |id: &str| checked.mods.iter().find(|m| m.library_ref.id == id).unwrap();
+    assert_eq!((by_id("kiln-storage-terminal").state, by_id("kiln-storage-terminal").reason), (UpdateState::Current, None));
+    assert_eq!((by_id("legacy-kiln").state, by_id("legacy-kiln").reason), (UpdateState::Current, None));
+    assert_eq!((by_id("station-auto-deposit").state, by_id("station-auto-deposit").reason), (UpdateState::Current, None));
+    assert_eq!((by_id("no-digest").state, by_id("no-digest").reason), (UpdateState::Unknown, Some(UnknownReason::SameVersionUnbound)));
+    assert_eq!((by_id("ambig-assets").state, by_id("ambig-assets").reason), (UpdateState::Unknown, Some(UnknownReason::SameVersionUnbound)));
+
+    // Genuine mismatch on single-asset assetless release and .kiln+.zip release still flags NewUpload!
+    tr.reply(Method::Get, &list_url(auto_repo, 1), Reply::json(200, &json!([{
+        "id": 9503, "tag_name": "v1.0.1", "draft": false, "prerelease": false,
+        "assets": [{"id": 8504, "name": "station-auto-deposit-1.0.1.zip", "size": 101, "digest": format!("sha256:{}", "9".repeat(64))}]
+    }]).to_string()));
+    tr.reply(Method::Get, &list_url(term_repo, 1), Reply::json(200, &json!([{
+        "id": 9501, "tag_name": "v0.9.2", "draft": false, "prerelease": false,
+        "assets": [
+            {"id": 8501, "name": "kiln-storage-terminal-0.9.2.zip", "size": 101, "digest": format!("sha256:{}", "8".repeat(64))},
+            {"id": 8502, "name": "kiln-storage-terminal-0.9.2.kiln", "size": 91, "digest": format!("sha256:{}", "7".repeat(64))}
+        ]
+    }]).to_string()));
+    tr.reply(Method::Get, &list_url(legacy_repo, 1), Reply::status(304));
+    tr.reply(Method::Get, &list_url(nodigest_repo, 1), Reply::status(304));
+    tr.reply(Method::Get, &list_url(ambig_repo, 1), Reply::status(304));
+    let gh2 = GithubProvider::new(&dirs, &tr, &github::user_agent());
+    let checked2 = coordinator::check(&dirs, &[&gh2], &refresh(NOW + 60), &mut NoProgress).unwrap();
+    assert_eq!(checked2.mods.iter().find(|m| m.library_ref.id == "station-auto-deposit").unwrap().state, UpdateState::NewUpload);
+    assert_eq!(checked2.mods.iter().find(|m| m.library_ref.id == "kiln-storage-terminal").unwrap().state, UpdateState::NewUpload);
+    done(&tr);
 }
