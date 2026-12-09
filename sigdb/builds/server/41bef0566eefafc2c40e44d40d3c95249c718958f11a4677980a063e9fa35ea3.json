@@ -7,7 +7,7 @@
   "steam_build": 27235125,
   "svn": 1321983,
   "verified": true,
-  "note": "Server 27235125 (build b975a41d, game svn 1321983, PE 2026-12-08 14:41 UTC): sigport port from 27094742 plus lab verification (dev32-s27235125-wear and dev32-s27235125 on the anonymous SteamCMD copy, 0.2.0-dev.32.30 pack): 1141/1142 symbols (set/Hit.health_copy unresolved as on 27094742) and 1173/1173 constants in boot (labbot/store.peers_capacity_at uncaptured in static record as on 27094742), SimStep hooked, kiln.engine and bundled ShroudForge runtime selecting exact profile enshrouded-server-27235125, 853 programs (817 of the game's, 198 with no update). Qualified: build.filtered_terrain, tools.presentation, set.combat_xp, set.game_build (static) and items.tool_wear_debit (lab toolwear-test 12 PASS 0 FAIL). All 11 baseline self-test mods matched 27094742 summaries; kilnctl regproof VERIFIED (458 ok, 22 unproven including 6 drops.entries rows blocked by 32.30 live set policy, 1 unmapped). Pending client 27234833: markers.map_pair.",
+  "note": "Server 27235125 (build b975a41d, game svn 1321983, PE 2026-12-08 14:41 UTC): sigport port from 27094742 plus lab verification (dev32-s27235125-wear and dev32-s27235125 on the anonymous SteamCMD copy, 0.2.0-dev.32.30 pack): 1141/1142 symbols (set/Hit.health_copy unresolved as on 27094742) and 1173/1173 constants in boot (labbot/store.peers_capacity_at uncaptured in static record as on 27094742), SimStep hooked, kiln.engine and bundled ShroudForge runtime selecting exact profile enshrouded-server-27235125, 853 programs (817 of the game's, 198 with no update). Qualified: build.filtered_terrain, markers.map_pair, tools.presentation, set.combat_xp, set.game_build (static) and items.tool_wear_debit (lab toolwear-test 12 PASS 0 FAIL). All 11 baseline self-test mods matched 27094742 summaries; kilnctl regproof VERIFIED (464 ok with 6 drops.entries rows carried on byte-identical DefaultInventoryResource layout 0xb68d740d and 422 archive blobs, 16 unproven, 1 unmapped).",
   "qualified": {
     "build.filtered_terrain": {
       "level": "static",
@@ -18,6 +18,14 @@
       "level": "lab",
       "date": "2026-12-09",
       "evidence": "ToolWearUpdate/ActorSpawnUpdate/WearItem/WearDelta 27094742 normalized bodies, contracts 0x0dfee8d1/0x66a956b1, lab dev32-s27235125-wear: toolwear-test 12 PASS 0 FAIL"
+    },
+    "markers.map_pair": {
+      "level": "static",
+      "date": "2026-12-09",
+      "evidence": "Pairs with game build 1321983 client 27234833 (598f0973): MapMarkerRegistryResource (4652 bytes) and all 43 non-null UiTextureResource icons byte-identical to 27093864 (catalog digest a9d93909)",
+      "with": [
+        "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6/a9d9390934bd614784fa9f82b2bed4eba6a9bad08cb78f262deb5810fda7cac9"
+      ]
     },
     "set.combat_xp": {
       "level": "static",

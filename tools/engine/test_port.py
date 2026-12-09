@@ -22,7 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 # Kiln's own ports: (new profile, the profile it was ported from). Every other sigdb/engine file is ShroudForge's.
 PORTS = [('server/27054986', 'server/26430253'), ('client/27054636', 'client/26430625'),
          ('client/27063612', 'client/27054636'), ('server/27094742', 'server/27054986'),
-         ('client/27093864', 'client/27063612'), ('server/27235125', 'server/27094742')]
+         ('client/27093864', 'client/27063612'), ('server/27235125', 'server/27094742'),
+         ('client/27234833', 'client/27093864')]
 
 
 def ins(address, mnemonic, ops, raw, disp_off=0, disp_size=0, imm_off=0, imm_size=0):

@@ -62,6 +62,7 @@ HASH = re.compile(r"^0x[0-9a-f]{8}$")
 # Server hotfix 27094742 (3eda8e4e...): 27054986's catalog but for exe_sha256; its lab (gu-27094742) read the same row.
 # Server 27235125 (41bef056..., game build 1321983): kiln.world's directory row in lab dev32-s27235125,
 # "853 programs (817 of the game's, 198 of them with no update in this world)".
+# Client 27234833 (598f0973..., game build 1321983): that game build's client: the same 817, every one with an update (no client lab).
 KNOWN = {"f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2": (817, 197),
          "3eda8e4e573afc5cea38620d1cc00edfc9944ccab1dc2a9fe8360dfe7c3ed956": (816, 197),
          "41bef0566eefafc2c40e44d40d3c95249c718958f11a4677980a063e9fa35ea3": (817, 198),
@@ -69,7 +70,8 @@ KNOWN = {"f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2": (81
          "d6037fd60049a7f4a596f8d5015441e27ffa8d607893ed57231d8cb1c08a3605": (816, 197),
          "9dc2f50dbc4e1734e75bdfc1f76cba141e5013529fa2b6b3f1af04398470253c": (816, 0),
          "20f1d447dffba3f027295ce8923296305b3ca7cd3db7e582c6030b958c306e9d": (816, 0),
-         "12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33": (816, 0)}
+         "12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33": (816, 0),
+         "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6": (817, 0)}
 
 
 def fnv1a32(text):
