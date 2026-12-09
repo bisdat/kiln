@@ -93,6 +93,14 @@ Open one to change its settings:
 - **Server-locked**: on someone else's server, the server's own settings are read-only and show the server's values.
   When you host or play alone they are yours to change.
 - Some mods add their own buttons under their settings (for example "Apply to lanterns").
+- **EMF mods** that have settings are listed here too, with the settings they declare (switches, sliders, choices, and
+  keys, colours and texts as text fields; the mod's **Enabled** switch stays on the Mods page). Kiln sends each change
+  to the running game as EMF's `set <mod> <key> <value>` command, so the game applies and saves it a moment later; until
+  then the value you set stays on screen. This works only in a world you host (or play alone): in the main menu, while a
+  world loads, and in someone else's world the settings show but are locked, and say so. Change them in a world you host,
+  or in the launcher. A key is typed as a key name (for example `F3`), not pressed. A value EMF would refuse (out of
+  range, not one of the choices) is refused here with the reason. A setting that EMF says applies at the next start says so
+  under its name.
 
 **Settings > Kiln**:
 

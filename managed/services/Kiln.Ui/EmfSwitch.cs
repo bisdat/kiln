@@ -190,6 +190,50 @@ internal static class EmfIni
     /// <summary>The switch the mod's ini has (null: no file, or no switch in it). Worker threads only.</summary>
     public static bool? Read(string configDir, string id) => Load(configDir, id, out _) is { } b ? Enabled(b, id) : null;
 
+    /// <summary>Every key of the id's section as kiln-emf reads it (the lines the switch's reading takes: the first section of
+    /// the name, ; and # comments, a key's last value wins, keys in any case); empty without the section. Values are the
+    /// text after the first = with its spaces, tabs and CR cut off.</summary>
+    public static Dictionary<string, string> Values(ReadOnlySpan<byte> b, string id)
+    {
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var at = b.StartsWith("﻿"u8) ? 3 : 0;
+        var inside = false;
+        while (at < b.Length)
+        {
+            var nl = b[at..].IndexOf((byte)'\n');
+            var stop = nl < 0 ? b.Length : at + nl;
+            var (ls, le) = Trimmed(b, at, stop);
+            at = nl < 0 ? b.Length : stop + 1;
+            if (ls == le || b[ls] is (byte)';' or (byte)'#') continue;
+            if (b[ls] == (byte)'[')
+            {
+                if (inside) break;
+                var close = b[ls..le].IndexOf((byte)']');
+                var (ns, ne) = Trimmed(b, ls + 1, close < 0 ? le : ls + close);
+                inside = Is(b[ns..ne], id);
+                continue;
+            }
+            var eq = b[ls..le].IndexOf((byte)'=');
+            if (!inside || eq < 0) continue;
+            var (ks, ke) = Trimmed(b, ls, ls + eq);
+            var (vs, ve) = Trimmed(b, ls + eq + 1, le);
+            values[Encoding.UTF8.GetString(b[ks..ke])] = Encoding.UTF8.GetString(b[vs..ve]);
+        }
+        return values;
+    }
+
+    private static (int, int) Trimmed(ReadOnlySpan<byte> t, int s, int e)
+    {
+        while (e > s && Space(t[e - 1])) e--;
+        while (s < e && Space(t[s])) s++;
+        return (s, e);
+    }
+
+    /// <summary>The keys of the mod's section in its ini (null: no file). Refuses as <see cref="Read"/> does. Worker threads
+    /// only.</summary>
+    public static Dictionary<string, string>? ReadValues(string configDir, string id) =>
+        Load(configDir, id, out _) is { } b ? Values(b, id) : null;
+
     // The same persistent sidecar as kiln-emf's ini_lock.h (CreateFileW share 0). Never delete the sidecar: deleting it
     // would let another writer lock a different file. Contention waits only on this worker, never on the render thread.
     private static FileStream TakeLock(string path)

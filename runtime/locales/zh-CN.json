@@ -500,6 +500,31 @@
     "open_failed": "SET 工具不可用，请检查引擎状态。"
   },
   "emf": {
+    "settings": {
+      "locked": "请在你主持的世界中或启动器中更改。",
+      "not_changed": "未更改：{why}",
+      "hint_key": "按键名称，例如 F3",
+      "hint_color": "#rrggbb 格式的颜色",
+      "hint_text": "最多 {max} 个字符",
+      "hint_number": "数字",
+      "why_switch": "开关只能是开或关",
+      "why_number": "不是数字",
+      "why_min": "低于最小值 {min}",
+      "why_max": "高于最大值 {max}",
+      "why_range": "超出范围",
+      "why_choice": "不是可选项之一",
+      "why_option": "不是选项之一",
+      "why_text": "需要文本",
+      "why_color": "颜色格式为 #rrggbb",
+      "why_long": "太长",
+      "why_breaks": "不能换行",
+      "why_control": "不能包含控制字符",
+      "why_quote": "不能包含引号",
+      "why_line": "此值无法作为命令发送",
+      "why_write": "无法写入命令文件（{why}）",
+      "why_link": "游戏的 emf/commands.txt 是链接或文件夹",
+      "why_queued": "游戏尚未取走之前的命令"
+    },
     "switch": {
       "next": "开启或关闭将在下次启动游戏时生效。",
       "profile_off": "已在配置方案中关闭：请在 Kiln 启动器的「配置方案」中开启",

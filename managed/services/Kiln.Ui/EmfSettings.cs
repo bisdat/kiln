@@ -1,0 +1,755 @@
+// SPDX-License-Identifier: MIT
+// EMF mods' own settings on the Kiln menu's Settings page (docs/kiln/emf.md "Settings", docs/kiln/kiln-menu.md "Settings").
+// kiln-emf writes what each loaded EMF mod declares to <configDir>/.schema/emf/<id>.json (native/plugins/emf/src/settings.cpp
+// settings_write_schema; docs/kiln/launcher/contracts.md 5.5) and keeps the values in <configDir>/emf/<id>.ini. This file
+// reads both into the form's fields (EmfSchema, EmfSettingFields) and answers a change the one way kiln-emf takes one while
+// the game runs: its console command `set <mod> <key> <value>`, appended to <game>/emf/commands.txt (commands.cpp; taken
+// every 500 ms while a server world steps, that is a world this player hosts). kiln-emf writes the ini itself after a
+// successful set; nothing here edits it. Until then the value just sent shows (EmfSettingsStore).
+// Threads: the page asks on the render thread and never reads a file there: the schema and the ini are read on a worker at
+// most once a second per mod (as EmfSwitchUi does); a change appends one short line to commands.txt on the calling thread.
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+
+namespace Kiln;
+
+/// <summary>How a setting's value is edited here, from its EMF type: bool a switch, a number with a range a slider, a choice
+/// or a select a drop-down, anything else (keys, colours, texts, numbers without a range) a text.</summary>
+internal sealed record EmfSettingDef
+{
+    /// <summary>The key in the ini and in `set` (the schema's path without "&lt;id&gt;.").</summary>
+    public required string Key { get; init; }
+
+    /// <summary>EMF's type: bool, int, float, slider, choice, select, keybind, color or text.</summary>
+    public required string EmfType { get; init; }
+
+    public string Label { get; init; } = "";
+    public string? Help { get; init; }
+    public string? Group { get; init; }
+
+    /// <summary>The default in stored form (1/0, a number, a choice's index, a select's option, #rrggbb, a key name).</summary>
+    public string Default { get; init; } = "";
+
+    public bool RequiresRestart { get; init; }
+    public double? Min { get; init; }
+    public double? Max { get; init; }
+    public double? Step { get; init; }
+
+    /// <summary>The numbers are whole (the schema's type "int").</summary>
+    public bool Whole { get; init; }
+
+    /// <summary>A choice's labels; its stored value is the index.</summary>
+    public IReadOnlyList<string> Choices { get; init; } = [];
+
+    /// <summary>A select's options: the stored value and its label.</summary>
+    public IReadOnlyList<SettingChoice> Options { get; init; } = [];
+
+    public int MaxLength { get; init; } = 256;
+
+    public SettingControl Control => EmfType switch
+    {
+        "bool" => SettingControl.Toggle,
+        "int" or "float" or "slider" when Min is { } lo && Max is { } hi && hi > lo && (!Whole || hi - lo <= 100_000) => SettingControl.Slider,
+        "choice" when Choices.Count > 0 => SettingControl.Choice,
+        "select" when Options.Count > 0 => SettingControl.Choice,
+        _ => SettingControl.Text,
+    };
+
+    /// <summary>The picker's choices: a choice's indices with its labels, or a select's options.</summary>
+    internal IReadOnlyList<SettingChoice> Pickable => EmfType == "choice"
+        ? Choices.Select((c, i) => new SettingChoice(i.ToString(CultureInfo.InvariantCulture), c)).ToArray()
+        : Options;
+
+    internal bool IsNumber => EmfType is "int" or "float" or "slider";
+}
+
+/// <summary>One EMF mod's settings: what its schema declares and the values its ini has (stored form, any key's case).</summary>
+internal sealed record EmfModSettings(string Id, string Name, IReadOnlyList<EmfSettingDef> Defs, IReadOnlyDictionary<string, string> Values,
+    long ReadAtMs);
+
+/// <summary>A schema file read: the mod's name and its settings (never `enabled`: the Mods page owns that switch).</summary>
+internal sealed record EmfSchema(string Name, IReadOnlyList<EmfSettingDef> Defs)
+{
+    public const int MaxBytes = 1 << 20;
+
+    // a key as kiln-emf takes it (settings.cpp parse_def): 1-48 of A-Z a-z 0-9 _ . -
+    internal static bool ValidKey(string key) =>
+        key.Length is > 0 and <= 48 && key.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '.' or '-');
+
+    /// <summary>The settings of the schema <paramref name="json"/> of mod <paramref name="id"/>; null when it is no schema of this
+    /// mod (not JSON, another format or id, no entries). Entries it cannot use are left out. Never throws.</summary>
+    public static EmfSchema? Parse(string id, ReadOnlySpan<byte> json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json.ToArray(), new JsonDocumentOptions { MaxDepth = 16, AllowTrailingCommas = true });
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            if (Num(root, "format") is { } format && format != 1) return null;
+            if (Str(root, "id") is { } sid && !string.Equals(sid, id, StringComparison.OrdinalIgnoreCase)) return null;
+            if (!root.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array) return null;
+            var defs = new List<EmfSettingDef>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var e in entries.EnumerateArray())
+            {
+                if (defs.Count >= 512) break;
+                if (e.ValueKind != JsonValueKind.Object || Def(id, e) is not { } d || !seen.Add(d.Key)) continue;
+                defs.Add(d);
+            }
+            return new EmfSchema(Str(root, "name") is { Length: > 0 } name ? name : id, defs);
+        }
+        catch (Exception)  // a half-written or odd file is no schema: the mod has no settings to show
+        {
+            return null;
+        }
+    }
+
+    private static string? Str(JsonElement o, string name) =>
+        o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static double? Num(JsonElement o, string name) =>
+        o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d) && double.IsFinite(d) ? d : null;
+
+    private static List<string> Strings(JsonElement o, string name)
+    {
+        var l = new List<string>();
+        if (o.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array)
+            foreach (var x in a.EnumerateArray())
+                if (x.ValueKind == JsonValueKind.String && x.GetString() is { } s) l.Add(s);
+        return l;
+    }
+
+    private static EmfSettingDef? Def(string id, JsonElement e)
+    {
+        if (Str(e, "path") is not { } path || !path.StartsWith(id + ".", StringComparison.OrdinalIgnoreCase)) return null;
+        var key = path[(id.Length + 1)..];
+        if (string.Equals(key, "enabled", StringComparison.OrdinalIgnoreCase) || !ValidKey(key)) return null;
+        var kind = Str(e, "type")?.ToLowerInvariant();
+        var type = Str(e, "emfType")?.ToLowerInvariant() ?? kind switch { "bool" => "bool", "int" => "int", "float" => "float", "enum" => "select", _ => "text" };
+        if (type == "key") type = "keybind";
+        var whole = kind == "int" || type is "int" or "choice";
+        var labels = Strings(e, "optionLabels");
+        var options = Strings(e, "options").Select((o, i) => new SettingChoice(o, i < labels.Count ? labels[i] : o)).ToArray();
+        var choices = Strings(e, "choices");
+        if (type == "choice" && choices.Count == 0 || type == "select" && options.Length == 0) return null;  // kiln-emf refuses such a mod's entry too
+        var comment = Str(e, "comment");
+        var help = Str(e, "help") is { Length: > 0 } h ? h
+            : comment is not null && comment.IndexOf(": ", StringComparison.Ordinal) is var at and >= 0 && at + 2 < comment.Length ? comment[(at + 2)..] : null;
+        double? min = Num(e, "min"), max = Num(e, "max");
+        return new EmfSettingDef
+        {
+            Key = key, EmfType = type, Label = Str(e, "label") is { Length: > 0 } label ? label : SettingsText.Humanize(key),
+            Help = help, Group = Str(e, "group") is { Length: > 0 } g ? g : null,
+            Default = DefaultOf(e, type, whole, min, options), RequiresRestart = e.TryGetProperty("requiresRestart", out var r) && r.ValueKind == JsonValueKind.True,
+            Min = min, Max = max, Step = Num(e, "step") is { } st && st > 0 ? st : null, Whole = whole, Choices = choices, Options = options,
+            MaxLength = Num(e, "maxLength") is { } ml ? (int)Math.Clamp(ml, 1, 256) : 256,
+        };
+    }
+
+    // the default in stored form (settings.cpp parse_def's rules when the schema has none)
+    private static string DefaultOf(JsonElement e, string type, bool whole, double? min, IReadOnlyList<SettingChoice> options)
+    {
+        if (e.TryGetProperty("default", out var d))
+            switch (d.ValueKind)
+            {
+                case JsonValueKind.True: return "1";
+                case JsonValueKind.False: return "0";
+                case JsonValueKind.Number when d.TryGetDouble(out var n) && double.IsFinite(n): return EmfSettingRules.Format(n, whole);
+                case JsonValueKind.String: return d.GetString() ?? "";
+            }
+        return type switch
+        {
+            "bool" or "choice" => "0",
+            "int" or "float" or "slider" => EmfSettingRules.Format(min ?? 0, whole),
+            "select" when options.Count > 0 => options[0].Value,
+            _ => "",
+        };
+    }
+}
+
+/// <summary>What a value may be, as kiln-emf checks it (settings.cpp normalize), so a refusal is said here before a command is sent.</summary>
+internal static class EmfSettingRules
+{
+    /// <summary>A number in stored form: whole numbers plain, others with at most ten significant digits.</summary>
+    public static string Format(double v, bool whole) =>
+        whole ? ((long)Math.Round(v)).ToString(CultureInfo.InvariantCulture) : v.ToString("G10", CultureInfo.InvariantCulture);
+
+    internal static bool? Bool(string? s) => s?.Trim().ToLowerInvariant() switch
+    {
+        "1" or "true" or "yes" or "on" => true,
+        "0" or "false" or "no" or "off" => false,
+        _ => null,
+    };
+
+    internal static double? Number(string? s) =>
+        double.TryParse(s?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && double.IsFinite(v) ? v : null;
+
+    /// <summary>The value the form's picker gives (bool, double, string) in stored form; false and the reason (plain words)
+    /// when kiln-emf would refuse it or it cannot be sent as a command line.</summary>
+    public static bool TryStore(EmfSettingDef d, object? value, out string stored, out string why)
+    {
+        (stored, why) = ("", "");
+        // a line break would start a second command (a number's parser would shrug it off as white space)
+        if (value is string raw && raw.AsSpan().ContainsAny('\r', '\n')) return Refuse(out why, "why_breaks");
+        switch (d.Control)
+        {
+            case SettingControl.Toggle:
+                if (value is not bool b) return Refuse(out why, "why_switch");
+                stored = b ? "1" : "0";
+                return true;
+            case SettingControl.Slider:
+                return TryNumber(d, value, out stored, out why);
+            case SettingControl.Choice when d.EmfType == "choice":
+            {
+                var n = value switch { string s => Number(s), double x => x, int i => i, _ => null };
+                if (n is not { } idx || idx != Math.Floor(idx) || idx < 0 || idx >= d.Choices.Count) return Refuse(out why, "why_choice");
+                stored = ((long)idx).ToString(CultureInfo.InvariantCulture);
+                return true;
+            }
+            case SettingControl.Choice:
+                if (value is not string o || !d.Options.Any(x => x.Value == o)) return Refuse(out why, "why_option");
+                stored = o;
+                return true;
+        }
+        if (d.IsNumber) return TryNumber(d, value is string t ? (object?)Number(t) : value, out stored, out why);
+        if (value is not string text) return Refuse(out why, "why_text");
+        return TryText(d, text, out stored, out why);
+    }
+
+    // the reason in the player's language (a key under emf.settings)
+    private static bool Refuse(out string why, string key, params (string Name, object? Value)[] values)
+    {
+        why = KilnText.T("emf.settings." + key, values);
+        return false;
+    }
+
+    private static bool TryNumber(EmfSettingDef d, object? value, out string stored, out string why)
+    {
+        stored = "";
+        var v = value switch { double n => n, float f => f, int i => i, long l => l, string s => Number(s), _ => null };
+        if (v is not { } x0 || !double.IsFinite(x0)) return Refuse(out why, "why_number");
+        var x = x0;
+        if (d.Whole) x = Math.Round(x);
+        else if (d.EmfType == "slider" && d.Step is > 0 and var step && d.Min is { } lo) x = lo + Math.Round((x - lo) / step) * step;  // snapped as kiln-emf does
+        if (d.Min is { } min && x < min - 1e-9 * Math.Max(1, Math.Abs(min))) return Refuse(out why, "why_min", ("min", Format(min, d.Whole)));
+        if (d.Max is { } max && x > max + 1e-9 * Math.Max(1, Math.Abs(max))) return Refuse(out why, "why_max", ("max", Format(max, d.Whole)));
+        if (Math.Abs(x) > 999999999999999.0) return Refuse(out why, "why_range");
+        stored = Format(x, d.Whole);
+        why = "";
+        return true;
+    }
+
+    // a key name is free text here (kiln-emf checks it); a colour is #rrggbb (#rgb is widened); no line breaks, no quote (the
+    // command line's own), runs of spaces as one (the command line joins them so)
+    private static bool TryText(EmfSettingDef d, string text, out string stored, out string why)
+    {
+        stored = "";
+        if (text.AsSpan().ContainsAny('\r', '\n')) return Refuse(out why, "why_breaks");
+        if (text.Any(char.IsControl)) return Refuse(out why, "why_control");
+        if (text.Contains('"')) return Refuse(out why, "why_quote");
+        var t = string.Join(' ', text.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        if (d.EmfType == "color")
+        {
+            t = t.ToLowerInvariant();
+            if (t.Length == 4 && t[0] == '#') t = "#" + t[1] + t[1] + t[2] + t[2] + t[3] + t[3];
+            if (t.Length != 7 || t[0] != '#' || !t.Skip(1).All(Uri.IsHexDigit)) return Refuse(out why, "why_color");
+        }
+        else if (Encoding.UTF8.GetByteCount(t) > 256 || d.EmfType == "text" && (t.Length > d.MaxLength || Encoding.UTF8.GetByteCount(t) > d.MaxLength * 4))
+            return Refuse(out why, "why_long");
+        stored = t;
+        why = "";
+        return true;
+    }
+
+    /// <summary>The same value, as stored (a number within a rounding error, a colour in any case, a choice's index).</summary>
+    public static bool Same(EmfSettingDef d, string? a, string? b)
+    {
+        if (a is null || b is null) return a is null && b is null;
+        return d.EmfType switch
+        {
+            "bool" => Bool(a) is { } x && Bool(b) is { } y && x == y,
+            "int" or "float" or "slider" or "choice" => Number(a) is { } p && Number(b) is { } q ? Math.Abs(p - q) <= 1e-9 * Math.Max(1, Math.Max(Math.Abs(p), Math.Abs(q))) : a == b,
+            "color" => string.Equals(a, b, StringComparison.OrdinalIgnoreCase),
+            _ => string.Equals(a, b, StringComparison.Ordinal),
+        };
+    }
+}
+
+/// <summary>The settings as the form's fields.</summary>
+internal static class EmfSettingFields
+{
+    /// <summary>The fields of <paramref name="m"/> with <paramref name="values"/> (stored form; a key it lacks has the default).
+    /// <paramref name="locked"/>: why none can be changed now, or null. <paramref name="errorOf"/>: why a key's last change was
+    /// refused, or null.</summary>
+    public static List<SettingField> Of(EmfModSettings m, IReadOnlyDictionary<string, string> values, string? locked, Func<string, string?>? errorOf = null)
+    {
+        var fields = new List<SettingField>();
+        foreach (var d in m.Defs)
+        {
+            var kind = d.Control;
+            var raw = values.TryGetValue(d.Key, out var v) ? v : d.Default;
+            var field = new SettingField
+            {
+                Key = d.Key, Label = d.Label, Description = d.Help, Section = d.Group, Kind = kind,
+                Value = Shown(d, kind, raw), Default = Shown(d, kind, d.Default), RequiresRestart = d.RequiresRestart,
+                Locked = locked, Who = SettingWho.Host, Error = errorOf?.Invoke(d.Key), RawId = "emf/" + m.Id + ".ini · " + d.Key,
+            };
+            fields.Add(kind switch
+            {
+                SettingControl.Slider => field with
+                {
+                    Min = d.Min!.Value, Max = d.Max!.Value, Step = d.Step ?? (d.Whole ? 1 : 0), Digits = Digits(d),
+                    Active = d.RequiresRestart ? field.Value : null,
+                },
+                SettingControl.Choice => field with { Choices = d.Pickable },
+                SettingControl.Text => field with { Hint = HintOf(d) },
+                _ => field,
+            });
+        }
+        // an entry outside every group among grouped ones would read as part of the group drawn before it
+        if (fields.Any(f => f.Section is not null) && fields.Any(f => f.Section is null))
+            for (var i = 0; i < fields.Count; i++)
+                if (fields[i].Section is null) fields[i] = fields[i] with { Section = KilnText.T("settingspage.general") };
+        return fields;
+    }
+
+    private static int Digits(EmfSettingDef d)
+    {
+        if (d.Whole) return 0;
+        if (d.Step is > 0 and var step) return SettingsText.DigitsOf(step);
+        var span = d.Max!.Value - d.Min!.Value;
+        return span >= 100 ? 0 : span >= 10 ? 1 : 2;
+    }
+
+    private static string? HintOf(EmfSettingDef d) => d.EmfType switch
+    {
+        "keybind" => KilnText.T("emf.settings.hint_key"),
+        "color" => KilnText.T("emf.settings.hint_color"),
+        "text" => KilnText.T("emf.settings.hint_text", ("max", d.MaxLength)),
+        "int" or "float" or "slider" => KilnText.T("emf.settings.hint_number"),
+        _ => null,
+    };
+
+    // a stored value as the field's: bool, double (clamped to the range as kiln-emf clamps an ini), a choice's value, a text
+    private static object? Shown(EmfSettingDef d, SettingControl kind, string raw)
+    {
+        switch (kind)
+        {
+            case SettingControl.Toggle:
+                return EmfSettingRules.Bool(raw) ?? EmfSettingRules.Bool(d.Default) ?? false;
+            case SettingControl.Slider:
+            {
+                var n = EmfSettingRules.Number(raw) ?? EmfSettingRules.Number(d.Default) ?? d.Min!.Value;
+                return Math.Clamp(n, d.Min!.Value, d.Max!.Value);
+            }
+            case SettingControl.Choice:
+            {
+                var pick = d.Pickable;
+                foreach (var c in pick)
+                    if (d.EmfType == "choice" ? EmfSettingRules.Number(raw) is { } i && EmfSettingRules.Number(c.Value) == i : c.Value == raw) return c.Value;
+                if (d.EmfType == "select")
+                    foreach (var c in pick)
+                        if (string.Equals(c.Value, raw, StringComparison.OrdinalIgnoreCase) || string.Equals(c.Label, raw, StringComparison.OrdinalIgnoreCase)) return c.Value;
+                return d.Default == raw || pick.Count == 0 ? raw : Shown(d, kind, d.Default);
+            }
+            default:
+                return d.EmfType == "color" ? raw.ToLowerInvariant() : raw;
+        }
+    }
+}
+
+/// <summary>Where a change goes: kiln-emf's `set` command (the only way to change a value in a running game).</summary>
+internal interface IEmfSettingsChannel
+{
+    /// <summary>Sends `set &lt;mod&gt; &lt;key&gt; &lt;value&gt;` (the value in stored form). False and the reason when it could not be
+    /// sent; true means sent, not applied: kiln-emf takes it a moment later and a refusal there goes to kiln.log.</summary>
+    bool Submit(string mod, string key, string value, out string why);
+}
+
+/// <summary>The channel kiln-emf reads: <c>&lt;game&gt;/emf/commands.txt</c>, one command per line, run as an admin. kiln-emf takes
+/// the whole file by renaming it (commands.cpp commands_poll_files) while a server world steps. A line is added with one
+/// write, after a line break when the file does not end in one, and the file is held (no sharing for deleting or renaming)
+/// only for that write, so kiln-emf's rename waits for the next look and never moves a file this is writing; a file taken
+/// before this opens it is made again.</summary>
+internal sealed class EmfCommandFile(Func<string> gameDir) : IEmfSettingsChannel
+{
+    /// <summary>A file kiln-emf did not take (no hosted world steps) never grows past this.</summary>
+    public const int MaxQueued = 64 * 1024;
+
+    public string PathOf() => Path.Combine(gameDir(), "emf", "commands.txt");
+
+    /// <summary>The command's line, without its line break. An empty value is "" (the line's words are split at spaces).</summary>
+    public static string LineOf(string mod, string key, string value)
+    {
+        if (!EmfIni.ValidId(mod)) throw new ArgumentException("not an EMF mod id", nameof(mod));
+        if (!EmfSchema.ValidKey(key)) throw new ArgumentException("not a setting key", nameof(key));
+        if (value.Any(char.IsControl) || value.Contains('"')) throw new ArgumentException("no line breaks, control characters or quotes", nameof(value));
+        return "set " + mod + " " + key + " " + (value.Length == 0 ? "\"\"" : value);
+    }
+
+    public bool Submit(string mod, string key, string value, out string why)
+    {
+        why = "";
+        string line;
+        try { line = LineOf(mod, key, value); }
+        catch (ArgumentException)  // LineOf's own words are the developer's; the player gets one
+        {
+            why = KilnText.T("emf.settings.why_line");
+            return false;
+        }
+        try
+        {
+            Append(PathOf(), line);
+            return true;
+        }
+        catch (Refused x)
+        {
+            why = KilnText.T("emf.settings." + x.Key);
+            return false;
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+        {
+            why = KilnText.T("emf.settings.why_write", ("why", x.Message));
+            return false;
+        }
+    }
+
+    // a refusal that another try would not change
+    private sealed class Refused(string key) : IOException(key)
+    {
+        public string Key { get; } = key;
+    }
+
+    private static void Append(string path, string line)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var info = new FileInfo(path);
+        if (info.LinkTarget is not null || (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0) || Directory.Exists(path))
+            throw new Refused("why_link");
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                // OpenOrCreate: a file kiln-emf renamed away is simply made again. FileShare.Read: nobody renames or deletes it meanwhile.
+                using var fs = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+                var length = fs.Length;
+                if (length > MaxQueued) throw new Refused("why_queued");
+                var lf = false;
+                if (length > 0)
+                {
+                    fs.Seek(length - 1, SeekOrigin.Begin);
+                    lf = fs.ReadByte() != '\n';
+                }
+                var bytes = new UTF8Encoding(false).GetBytes((lf ? "\n" : "") + line + "\n");
+                fs.Seek(length, SeekOrigin.Begin);
+                try
+                {
+                    fs.Write(bytes);
+                    fs.Flush(true);
+                }
+                catch (Exception)  // never leave half a line
+                {
+                    try { fs.SetLength(length); }
+                    catch (Exception) { }
+                    throw;
+                }
+                return;
+            }
+            catch (IOException x) when (attempt < 2 && x is not Refused)
+            {
+                Thread.Sleep(5);  // kiln-emf has it for a moment: once more, then say so
+            }
+        }
+    }
+}
+
+/// <summary>Where the page's EMF settings come from: which mods have some, their last read values, the change just sent per
+/// key and the last refusal per key. Tests set the seams.</summary>
+internal static class EmfSettingsStore
+{
+    /// <summary>The mod's name in the directory and its files' folder.</summary>
+    internal readonly record struct ModRef(string Id, string Name, string ConfigDir);
+
+    /// <summary>How long a change just sent shows while the ini still has the old value.</summary>
+    internal const long PendingMs = 3000;
+
+    /// <summary>How often a mod's files are read while the page asks.</summary>
+    internal const long ReadEveryMs = 1000;
+
+
+    // seams: tests and the preview
+    internal static Func<IReadOnlyList<ModRef>> Mods = CatalogMods;
+    internal static Func<string> GameDir = static () => KilnPaths.Server;
+    internal static Func<bool> Hosting = HostingNow;
+    internal static Func<long> Clock = static () => Environment.TickCount64;
+    internal static IEmfSettingsChannel Channel = new EmfCommandFile(static () => GameDir());
+
+    private sealed class Entry
+    {
+        public EmfModSettings? Current;
+        public EmfSchema? Schema;
+        public (long Ticks, long Length)? Stamp;
+        public Dictionary<string, string> Values = new(StringComparer.OrdinalIgnoreCase);
+        public long ReadAtMs;
+        public bool Seen, Reading;
+    }
+
+    private static readonly object Lock = new();
+    private static readonly Dictionary<string, Entry> Entries = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, (string Stored, long SetAtMs, long UntilMs)> Pending = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, string> Errors = new(StringComparer.OrdinalIgnoreCase);
+    private static (long Version, ModRef[] Refs) _refs = (-1, []);
+
+    // the catalog's EMF mods that have a config folder (kiln-emf's emf.json); the last list is kept per snapshot
+    private static IReadOnlyList<ModRef> CatalogMods()
+    {
+        var s = ModCatalog.Snapshot(TimeSpan.FromSeconds(30));
+        lock (Lock)
+        {
+            if (_refs.Version == s.Version && _refs.Version >= 0) return _refs.Refs;
+            var refs = s.Mods.Where(m => m.Engine == "emf" && m.Emf is { ConfigDir.Length: > 0 } && EmfIni.ValidId(m.Id))
+                .Select(m => new ModRef(m.Id, m.Name, m.Emf!.ConfigDir)).ToArray();
+            _refs = (s.Version, refs);
+            return refs;
+        }
+    }
+
+    // a server world steps here: the game this player hosts, or a dedicated server. In the main menu, while loading and as a
+    // guest in someone else's world none does, and kiln-emf would never take the file.
+    private static bool HostingNow()
+    {
+        try { return Client.Available && (Client.IsHosting || Client.IsDedicatedServer); }
+        catch (Exception) { return false; }
+    }
+
+    internal static void ResetForTests()
+    {
+        lock (Lock)
+        {
+            Entries.Clear();
+            Pending.Clear();
+            Errors.Clear();
+            _refs = (-1, []);
+        }
+        Mods = CatalogMods;
+        GameDir = static () => KilnPaths.Server;
+        Hosting = HostingNow;
+        Clock = static () => Environment.TickCount64;
+        Channel = new EmfCommandFile(static () => GameDir());
+        SubmitInline = false;
+    }
+
+    private static string KeyOf(string id, string key) => id + "/" + key;
+
+    /// <summary>The mod's settings as last read; null when it is no EMF mod here, has none, or has not been read yet (a read
+    /// starts on a worker when the last one is older than a second). Any thread.</summary>
+    public static EmfModSettings? Get(string modId)
+    {
+        ModRef? mod = null;
+        try
+        {
+            foreach (var r in Mods())
+                if (string.Equals(r.Id, modId, StringComparison.OrdinalIgnoreCase))
+                {
+                    mod = r;
+                    break;
+                }
+        }
+        catch (Exception) { }
+        if (mod is not { } r0) return null;
+        Entry e;
+        var start = false;
+        lock (Lock)
+        {
+            if (!Entries.TryGetValue(r0.Id, out e!)) Entries[r0.Id] = e = new Entry();
+            if (!e.Reading && (!e.Seen || Clock() - e.ReadAtMs > ReadEveryMs)) start = e.Reading = true;
+        }
+        if (start) Task.Run(() => Read(r0));
+        lock (Lock) return e.Current;
+    }
+
+    public static bool Has(string modId) => Get(modId) is { Defs.Count: > 0 };
+
+    /// <summary>The EMF mods that have at least one setting besides `enabled`.</summary>
+    public static IReadOnlyList<string> ModIds()
+    {
+        var ids = new List<string>();
+        try
+        {
+            foreach (var r in Mods())
+                if (Has(r.Id)) ids.Add(r.Id);
+        }
+        catch (Exception) { }
+        return ids;
+    }
+
+    /// <summary>Reads the mod's schema and ini now (the worker's job; tests call it). Never throws: a missing, odd or refused
+    /// file means no settings (schema) or the defaults (ini).</summary>
+    internal static void Read(ModRef mod)
+    {
+        Entry e;
+        lock (Lock)
+        {
+            if (!Entries.TryGetValue(mod.Id, out e!)) Entries[mod.Id] = e = new Entry();
+            e.Reading = true;
+        }
+        EmfSchema? schema = null;
+        Dictionary<string, string>? values = null;
+        try
+        {
+            schema = SchemaOf(mod, e);
+            if (schema is { Defs.Count: > 0 })
+            {
+                try { values = EmfIni.ReadValues(mod.ConfigDir, mod.Id) ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); }
+                catch (Exception) { }  // a link, UTF-16, a large or busy file: the values read last (the defaults at first)
+            }
+        }
+        catch (Exception) { schema = null; }
+        finally
+        {
+            lock (Lock)
+            {
+                e.Schema = schema;
+                if (values is not null) e.Values = values;
+                e.ReadAtMs = Clock();
+                e.Seen = true;
+                e.Reading = false;
+                e.Current = schema is { Defs.Count: > 0 } ? new EmfModSettings(mod.Id, schema.Name == mod.Id && mod.Name.Length > 0 ? mod.Name : schema.Name, schema.Defs, e.Values, e.ReadAtMs) : null;
+            }
+        }
+    }
+
+    // the schema file, parsed again only when its time or size changed
+    private static EmfSchema? SchemaOf(ModRef mod, Entry e)
+    {
+        var path = Path.Combine(mod.ConfigDir, ".schema", "emf", mod.Id + ".json");
+        var info = new FileInfo(path);
+        if (!info.Exists || info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.Length > EmfSchema.MaxBytes) return null;
+        var stamp = (info.LastWriteTimeUtc.Ticks, info.Length);
+        lock (Lock)
+            if (e.Stamp == stamp && e.Schema is { } known) return known;
+        byte[] bytes;
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            if (fs.Length > EmfSchema.MaxBytes) return null;
+            bytes = new byte[fs.Length];
+            fs.ReadExactly(bytes);
+        }
+        var schema = EmfSchema.Parse(mod.Id, bytes);
+        lock (Lock) e.Stamp = schema is null ? null : stamp;
+        return schema;
+    }
+
+    /// <summary>The values to show: the ini's, with a change just sent in place of the old value until the ini shows it (read
+    /// after the change) or <see cref="PendingMs"/> are over.</summary>
+    public static Dictionary<string, string> Shown(EmfModSettings m)
+    {
+        var shown = new Dictionary<string, string>(m.Values, StringComparer.OrdinalIgnoreCase);
+        var now = Clock();
+        lock (Lock)
+            foreach (var d in m.Defs)
+            {
+                var k = KeyOf(m.Id, d.Key);
+                if (!Pending.TryGetValue(k, out var p)) continue;
+                var ini = m.Values.TryGetValue(d.Key, out var v) ? v : d.Default;
+                if (now >= p.UntilMs || m.ReadAtMs > p.SetAtMs && EmfSettingRules.Same(d, ini, p.Stored)) Pending.Remove(k);
+                else shown[d.Key] = p.Stored;
+            }
+        return shown;
+    }
+
+    /// <summary>Why the last change of the key was refused; null: it was not.</summary>
+    public static string? ErrorOf(string modId, string key)
+    {
+        lock (Lock) return Errors.TryGetValue(KeyOf(modId, key), out var why) ? why : null;
+    }
+
+    /// <summary>Why the mod's settings cannot be changed now; null: they can (a server world steps here).</summary>
+    public static string? LockedNow() => Hosting() ? null : KilnText.T("emf.settings.locked");
+
+    /// <summary>Tests: send on the calling thread (the page's changes go to the writer thread).</summary>
+    internal static bool SubmitInline;
+
+    private static readonly System.Collections.Concurrent.BlockingCollection<(string Mod, string Key, string Stored, long SetAtMs)> Outbox = new();
+    private static int _writer;
+
+    private static void Refused(string k, string why)
+    {
+        lock (Lock) Errors[k] = KilnText.T("emf.settings.not_changed", ("why", why));
+    }
+
+    /// <summary>A change of <paramref name="d"/> from the form: checked now (False and the reason on the field when refused), then
+    /// shown at once and sent by the writer thread, in the order the changes came. A send that fails takes the value off again
+    /// and puts the reason on the field.</summary>
+    public static bool Change(EmfModSettings m, EmfSettingDef d, object value)
+    {
+        var k = KeyOf(m.Id, d.Key);
+        string why;
+        if (LockedNow() is { } locked) why = locked;
+        else if (EmfSettingRules.TryStore(d, value, out var stored, out why))
+        {
+            var now = Clock();
+            lock (Lock)
+            {
+                Pending[k] = (stored, now, now + PendingMs);
+                Errors.Remove(k);
+            }
+            var job = (m.Id, d.Key, stored, now);
+            if (SubmitInline) Send(job);
+            else
+            {
+                Outbox.Add(job);
+                if (Interlocked.Exchange(ref _writer, 1) == 0) new Thread(Writer) { IsBackground = true, Name = "kiln emf settings" }.Start();
+            }
+            return true;
+        }
+        Refused(k, why);
+        return false;
+    }
+
+    private static void Writer()
+    {
+        foreach (var job in Outbox.GetConsumingEnumerable())
+            Send(job);
+    }
+
+    private static void Send((string Mod, string Key, string Stored, long SetAtMs) job)
+    {
+        var k = KeyOf(job.Mod, job.Key);
+        string why;
+        try
+        {
+            if (Channel.Submit(job.Mod, job.Key, job.Stored, out why)) return;
+        }
+        catch (Exception x)  // the one writer must not end
+        {
+            why = x.Message;
+        }
+        lock (Lock)
+            if (Pending.TryGetValue(k, out var p) && p.SetAtMs == job.SetAtMs && p.Stored == job.Stored) Pending.Remove(k);  // a newer change stays
+        Refused(k, why);
+    }
+
+    /// <summary>Tests: waits until the writer thread has sent everything queued.</summary>
+    internal static void Flush()
+    {
+        for (var i = 0; i < 400 && Outbox.Count > 0; i++) Thread.Sleep(10);
+        Thread.Sleep(50);
+    }
+}
+
+/// <summary>An EMF mod's page on the Settings page: its settings from kiln-emf's schema and ini, changed through its console.</summary>
+internal sealed class EmfSettingsSource(string modId) : ISettingsSource
+{
+    public SettingsOwner Owner()
+    {
+        var m = EmfSettingsStore.Get(modId);
+        var fields = m is null ? [] : EmfSettingFields.Of(m, EmfSettingsStore.Shown(m), EmfSettingsStore.LockedNow(), key => EmfSettingsStore.ErrorOf(modId, key));
+        return new SettingsOwner(SettingsOwners.IdOf(modId), m?.Name ?? SettingsOwners.ModName(modId), SettingsOwnerKind.Mod, fields, modId,
+            Order: SettingsOwners.LoadOrder(modId));
+    }
+
+    public bool Set(string key, object value) =>
+        EmfSettingsStore.Get(modId) is { } m && m.Defs.FirstOrDefault(d => d.Key == key) is { } d && EmfSettingsStore.Change(m, d, value);
+}

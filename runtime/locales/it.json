@@ -886,6 +886,31 @@
     "open_failed": "Gli strumenti di SET non sono disponibili; controlla lo stato del motore."
   },
   "emf": {
+    "settings": {
+      "locked": "Cambialo in un mondo che ospiti tu, o nel launcher.",
+      "not_changed": "Non modificato: {why}",
+      "hint_key": "Il nome di un tasto, ad esempio F3",
+      "hint_color": "Un colore come #rrggbb",
+      "hint_text": "Fino a {max} caratteri",
+      "hint_number": "Un numero",
+      "why_switch": "un interruttore accetta solo acceso o spento",
+      "why_number": "non è un numero",
+      "why_min": "sotto il minimo {min}",
+      "why_max": "sopra il massimo {max}",
+      "why_range": "fuori intervallo",
+      "why_choice": "non è una delle scelte",
+      "why_option": "non è una delle opzioni",
+      "why_text": "serve un testo",
+      "why_color": "un colore è #rrggbb",
+      "why_long": "troppo lungo",
+      "why_breaks": "niente a capo",
+      "why_control": "niente caratteri di controllo",
+      "why_quote": "niente virgolette",
+      "why_line": "questo valore non si può inviare come comando",
+      "why_write": "non è stato possibile scrivere il file dei comandi ({why})",
+      "why_link": "emf/commands.txt del gioco è un collegamento o una cartella",
+      "why_queued": "il gioco non ha ancora preso i comandi precedenti"
+    },
     "switch": {
       "next": "Attivarla o disattivarla ha effetto al prossimo avvio del gioco.",
       "profile_off": "Disattivata nel profilo: attivala nel launcher di Kiln (Profili)",
