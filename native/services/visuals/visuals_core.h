@@ -48,17 +48,17 @@ struct GameVisualSlot {
     const void* dye_item_info;
     uint64_t    reserved;
 };
-static_assert(sizeof(GameVisualSlot) == 48, "GameVisualSlot must match engine 48-byte stride");
-static_assert(offsetof(GameVisualSlot, item_id) == 8, "item_id at +8");
-static_assert(offsetof(GameVisualSlot, dye_palette_item_id) == 20, "dye_palette_item_id at +20");
-static_assert(offsetof(GameVisualSlot, item_info) == 24, "item_info at +24");
-static_assert(offsetof(GameVisualSlot, dye_item_info) == 32, "dye_item_info at +32");
+static_assert(sizeof(GameVisualSlot) == 48, "GameVisualSlot must match engine 48-byte stride");  // kiln-game-value: sigdb @visuals/ResolveEquipmentVisuals.contract (3x16-byte movups writes per slot; also preview/selection.stride)
+static_assert(offsetof(GameVisualSlot, item_id) == 8, "item_id at +8");  // kiln-game-value: sigdb @visuals/ResolveEquipmentVisuals.contract (keen::ItemInstanceInfo.itemId inside 48-byte ResolvedVisualSlot)
+static_assert(offsetof(GameVisualSlot, dye_palette_item_id) == 20, "dye_palette_item_id at +20");  // kiln-game-value: sigdb @visuals/ResolveEquipmentVisuals.contract (ColorPaletteItem id inside 48-byte ResolvedVisualSlot)
+static_assert(offsetof(GameVisualSlot, item_info) == 24, "item_info at +24");  // kiln-game-value: sigdb @visuals/ResolveEquipmentVisuals.contract (ItemInfo* pointer inside 48-byte ResolvedVisualSlot)
+static_assert(offsetof(GameVisualSlot, dye_item_info) == 32, "dye_item_info at +32");  // kiln-game-value: sigdb @visuals/ResolveEquipmentVisuals.contract (dye ItemInfo* pointer inside 48-byte ResolvedVisualSlot)
 
 struct GameVisualSpan {
     GameVisualSlot* data;
     uint64_t        count;
 };
-static_assert(sizeof(GameVisualSpan) == 16, "GameVisualSpan must match engine Span");
+static_assert(sizeof(GameVisualSpan) == 16, "GameVisualSpan must match engine Span");  // kiln-game-value: not a game value: two-word {ptr, count} keen::Span ABI view
 
 // Guarded memory access and game calls (SEH on Windows, checked stubs in host unit tests).
 struct VisualMemOps {

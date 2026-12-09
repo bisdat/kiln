@@ -3,6 +3,13 @@
   "area": "visuals",
   "comment": "Written by tools/capdeps/capdeps.py --anchor. Each citation of sigdb/capabilities/visuals.json -> a snippet of the code it cites (on its first line; with an offset: that many lines below it). sigdb/capabilities/README.md, Anchors.",
   "anchors": {
+    "managed/services/Kiln.Visuals/Visuals.cs:32": "public const string EquipmentCapability",
+    "managed/services/Kiln.Visuals/Visuals.cs:35": "public const string GliderCapability",
+    "managed/services/Kiln.Visuals/VisualsCapabilities.cs:10": "public const string Sync",
+    "managed/services/Kiln.Visuals/VisualsNative.cs:9": "{\npublic const string Service = \"kiln.visuals\";",
+    "managed/services/Kiln.Visuals/VisualsRuntime.cs:281": "\nif (Network.Available)",
+    "managed/services/Kiln.Visuals/VisualsRuntime.cs:695": "for (var i = 0; i < entries.Length; i++)\nnativeBatch[i] = VisualsNative.ToNative(local, entries[i], localPreview: true, api);",
+    "managed/services/Kiln.Visuals/VisualsWire.cs:17": "public const string ChannelName",
     "native/core/abi/services/kiln_visuals.h:25": "#define KILN_VISUALS_SERVICE",
     "native/services/visuals/visuals.cpp:151": "g_store.apply_equipment_visuals",
     "native/services/visuals/visuals.cpp:156": "g_store.apply_glider_spawn",

@@ -1,0 +1,1522 @@
+// SPDX-License-Identifier: MIT
+// Managed runtime for Kiln.Visuals: server priority layering, EffectiveChanged dispatch, kiln:visuals v1 replication,
+// client local preview tracking, player leave / entity despawn cleanup, and mod unload cleanup.
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+namespace Kiln;
+
+/// <summary>Started by Kiln (ServiceTick.AutoStart) at the first service tick so kiln:visuals is opened before anyone
+/// joins and capability rows are reported from startup.</summary>
+internal static class VisualsStartup
+{
+    static VisualsStartup() => VisualsRuntime.EnsureStarted();
+}
+
+internal interface IVisualsHost
+{
+    bool NativeAvailable { get; }
+    bool EquipmentAvailable { get; }
+    bool GliderAvailable { get; }
+    bool SyncAvailable { get; }
+
+    int NativeSet(ulong owner, in VisualsNative.OverrideEntry entry);
+    int NativeSetBatch(ulong owner, ReadOnlySpan<VisualsNative.OverrideEntry> entries);
+    int NativeClearSlot(ulong owner, uint entityId, uint slot, uint flags);
+    int NativeClearEntity(ulong owner, uint entityId, uint flags);
+    int NativeClearOwner(ulong owner);
+    int NativeGetEffective(uint entityId, uint slot, out VisualsNative.OverrideEntry entry);
+
+    bool IsHosting { get; }
+    bool IsClient { get; }
+    bool InGame { get; }
+    EntityId LocalPlayer { get; }
+    uint ClientWorldSession { get; }
+    uint ServerWorldSession { get; }
+    bool WorldAvailable { get; }
+    bool WorldExists(EntityId entity);
+
+    int MaxWireMessageBytes { get; }
+    ulong CreateSyncOwner();
+    void SendToPeer(object peer, ushort messageId, ReadOnlySpan<byte> body);
+    void BroadcastToReadyNonHostPeers(ushort messageId, ReadOnlySpan<byte> body);
+    void Log(LogLevel level, string text);
+}
+
+internal static unsafe class VisualsRuntime
+{
+    private readonly record struct ServerEntryVal(byte Mode, byte SyncFlags, uint ItemId, uint DyeItemId, int Priority);
+
+    private readonly record struct EffectiveSlot(
+        bool Active,
+        byte Mode,
+        byte SyncFlags,
+        uint ItemId,
+        uint DyeItemId,
+        int Priority,
+        ulong Owner)
+    {
+        public bool SameEffective(in EffectiveSlot other) =>
+            Active == other.Active &&
+            Mode == other.Mode &&
+            SyncFlags == other.SyncFlags &&
+            ItemId == other.ItemId &&
+            DyeItemId == other.DyeItemId &&
+            Priority == other.Priority;
+
+        public bool SameWire(in EffectiveSlot other) =>
+            Active == other.Active &&
+            Mode == other.Mode &&
+            SyncFlags == other.SyncFlags &&
+            ItemId == other.ItemId &&
+            DyeItemId == other.DyeItemId;
+    }
+
+    private sealed class EntitySlots
+    {
+        public readonly EffectiveSlot[] Slots = new EffectiveSlot[VisualsNative.SlotCount];
+        public byte Mask;
+        public bool SeenAlive;
+    }
+
+    private sealed class ChangedHandler(Action<EntityId, VisualSlot> fn, ModContext? mod)
+    {
+        public readonly Action<EntityId, VisualSlot> Fn = fn;
+        public readonly ModContext? Mod = mod;
+    }
+
+    private sealed class LiveVisualsHost : IVisualsHost
+    {
+        public static readonly LiveVisualsHost Instance = new();
+
+        public bool NativeAvailable => VisualsNative.T != null;
+        public bool EquipmentAvailable => VisualsNative.T != null && Capabilities.Is(VisualsCaps.Equipment);
+        public bool GliderAvailable => VisualsNative.T != null && Capabilities.Is(VisualsCaps.Glider);
+        public bool SyncAvailable => VisualsNative.T != null && Network.Available && Capabilities.Is(VisualsCaps.Sync);
+
+        public int NativeSet(ulong owner, in VisualsNative.OverrideEntry entry)
+        {
+            var t = VisualsNative.T;
+            if (t == null || t->Set == null) return VisualsNative.ErrUnavailable;
+            var copy = entry;
+            return t->Set(owner, &copy);
+        }
+
+        public int NativeSetBatch(ulong owner, ReadOnlySpan<VisualsNative.OverrideEntry> entries)
+        {
+            var t = VisualsNative.T;
+            if (t == null || t->SetBatch == null) return VisualsNative.ErrUnavailable;
+            if (entries.IsEmpty) return VisualsNative.Ok;
+            fixed (VisualsNative.OverrideEntry* p = entries)
+                return t->SetBatch(owner, p, (uint)entries.Length);
+        }
+
+        public int NativeClearSlot(ulong owner, uint entityId, uint slot, uint flags)
+        {
+            var t = VisualsNative.T;
+            if (t == null || t->ClearSlot == null) return VisualsNative.ErrUnavailable;
+            return t->ClearSlot(owner, entityId, slot, flags);
+        }
+
+        public int NativeClearEntity(ulong owner, uint entityId, uint flags)
+        {
+            var t = VisualsNative.T;
+            if (t == null || t->ClearEntity == null) return VisualsNative.ErrUnavailable;
+            return t->ClearEntity(owner, entityId, flags);
+        }
+
+        public int NativeClearOwner(ulong owner)
+        {
+            var t = VisualsNative.T;
+            if (t == null || t->ClearOwner == null) return VisualsNative.ErrUnavailable;
+            return t->ClearOwner(owner);
+        }
+
+        public int NativeGetEffective(uint entityId, uint slot, out VisualsNative.OverrideEntry entry)
+        {
+            entry = new VisualsNative.OverrideEntry { Size = (uint)sizeof(VisualsNative.OverrideEntry) };
+            var t = VisualsNative.T;
+            if (t == null || t->GetEffective == null) return VisualsNative.ErrUnavailable;
+            fixed (VisualsNative.OverrideEntry* p = &entry)
+                return t->GetEffective(entityId, slot, p);
+        }
+
+        public bool IsHosting => Client.Available && Client.IsHosting;
+        public bool IsClient => Client.Available && Client.IsClient;
+        public bool InGame => Client.Available && Client.InGame;
+        public EntityId LocalPlayer => LocalPlayerOverride ?? (Client.Available && Client.HasLocalPlayer ? Client.LocalPlayer : EntityId.None);
+        public uint ClientWorldSession => Client.Available ? Client.ClientWorldSession : 0u;
+        public uint ServerWorldSession => !Client.Available ? 1u : Client.IsClient && !Client.IsHosting ? 0u : Client.ServerWorldSession;
+        public bool WorldAvailable => World.Available;
+        public bool WorldExists(EntityId entity) => World.Available && World.Exists(entity);
+
+        public int MaxWireMessageBytes => _channel is { } ch ? Math.Min(ch.MaxMessageBytes, VisualsWire.MaxMessageBytes) : VisualsWire.MaxMessageBytes;
+
+        public ulong CreateSyncOwner() => Backend.Current.OwnerCreate("kiln.visuals.sync");
+
+        public void SendToPeer(object peer, ushort messageId, ReadOnlySpan<byte> body)
+        {
+            if (_channel is { } ch && peer is NetPeer p)
+                ch.SendRaw(p, messageId, body);
+        }
+
+        public void BroadcastToReadyNonHostPeers(ushort messageId, ReadOnlySpan<byte> body)
+        {
+            var ch = _channel;
+            if (ch is null) return;
+            var hosting = IsHosting;
+            var localPlayer = hosting ? LocalPlayer : EntityId.None;
+            foreach (var p in Network.Peers)
+            {
+                if (p.State != NetPeerState.Ready || p.IsServer || !p.HasChannel(VisualsWire.ChannelName)) continue;
+                if (IsLocalHostPeer(p, hosting, localPlayer)) continue;
+                ch.SendRaw(p, messageId, body);
+            }
+        }
+
+        public void Log(LogLevel level, string text) => Backend.Current.Log(0, level, "visuals: " + text);
+    }
+
+    private static readonly object StateLock = new();
+
+    private static IVisualsHost _host = LiveVisualsHost.Instance;
+    private static bool _started;
+    private static int _startGeneration = -1;
+    private static NetChannel? _channel;
+    private static IDisposable? _serverTickSub;
+    private static IDisposable? _playerLeftSub;
+    private static IDisposable? _peerLeftSub;
+    private static IDisposable? _serverStoppingSub;
+    private static bool _clientTickHooked;
+    private static ulong _syncOwner;
+    private static int _badPacketLogs;
+
+    // TestKit seam for simulating the local client player offline.
+    internal static EntityId? LocalPlayerOverride;
+    // Unit-test seam for bypassing RequireTickThread or injecting custom owner when testing VisualsRuntime directly.
+    internal static Func<bool>? TickThreadCheckOverride;
+    internal static Func<ulong>? CallerOwnerOverride;
+
+    // Server authoritative layer:
+    // (entityId, slot) -> (owner -> entry), owner -> set of (entityId, slot), entityId -> EntitySlots
+    private static readonly Dictionary<(uint EntityId, int Slot), Dictionary<ulong, ServerEntryVal>> SlotOwners = new();
+    private static readonly Dictionary<ulong, HashSet<(uint EntityId, int Slot)>> OwnerSlots = new();
+    private static readonly Dictionary<uint, EntitySlots> ServerEntities = new();
+    private static uint _lastServerWorldSession;
+    private static ulong _despawnPollCounter;
+
+    // Client local preview layer: owner -> active slot bitmask on _previewEntityId
+    private static readonly Dictionary<ulong, byte> PreviewOwnerMasks = new();
+    private static uint _previewEntityId;
+    private static uint _previewClientSession;
+
+    // Client synced server layer tracking (entities written under _syncOwner)
+    private static readonly HashSet<uint> SyncedClientEntities = new();
+    private static uint _syncClientSession;
+
+    // Mod lifecycle & EffectiveChanged subscribers
+    private static readonly HashSet<ModContext> WatchedMods = new(ReferenceEqualityComparer.Instance);
+    private static ChangedHandler[] _effectiveChanged = [];
+
+    private const int DespawnCheckIntervalSteps = 15;
+    private const int MaxBadPacketLogs = 8;
+
+    internal static bool IsEquipmentAvailable() => _host.EquipmentAvailable;
+    internal static bool IsGliderAvailable() => _host.GliderAvailable;
+    internal static bool IsSyncAvailable() => _host.SyncAvailable;
+
+    internal static bool IsLocalHostPeer(NetPeer peer, bool hosting, EntityId localPlayer) =>
+        IsLocalHostPeerId(peer.Id, peer.IsServer, peer.IsLab, peer.Player, hosting, localPlayer);
+
+    internal static bool IsLocalHostPeerId(uint peerId, bool isServer, bool isLab, EntityId peerPlayer, bool hosting, EntityId localPlayer) =>
+        hosting && !isServer && !isLab &&
+        ((peerId & 0x7F) == 0 || (!localPlayer.IsNone && peerPlayer == localPlayer));
+
+    internal static bool WinsOver(ulong ownerA, int priorityA, ulong ownerB, int priorityB) =>
+        priorityA != priorityB ? priorityA > priorityB : ownerA > ownerB;
+
+    internal static void EnsureStarted()
+    {
+        var gen = ServiceTick.Generation;
+        lock (StateLock)
+        {
+            if (_started && _startGeneration == gen) return;
+            _started = true;
+            _startGeneration = gen;
+        }
+
+        var outer = ModContext.CurrentMod;
+        ModContext.CurrentMod = null;
+        try
+        {
+            VisualsCaps.Rows.Ensure();
+            if (ReferenceEquals(_host, LiveVisualsHost.Instance))
+                StartLiveInfrastructure();
+        }
+        catch (Exception e)
+        {
+            _host.Log(LogLevel.Warn, $"startup hookup failed: {e.Message}");
+        }
+        finally
+        {
+            ModContext.CurrentMod = outer;
+        }
+    }
+
+    private static void StartLiveInfrastructure()
+    {
+        lock (StateLock)
+        {
+            _serverTickSub?.Dispose();
+            _serverTickSub = ServiceTick.Add("kiln visuals", OnServerTick);
+
+            _serverStoppingSub?.Dispose();
+            _serverStoppingSub = Events.On<ServerStoppingEvent>(_ => OnServerStopping());
+
+            if (Players.Available)
+            {
+                _playerLeftSub?.Dispose();
+                _playerLeftSub = Events.On<PlayerLeftEvent>(OnPlayerLeft, EventPriority.Monitor);
+            }
+
+            if (Network.Available)
+            {
+                if (_channel is null)
+                {
+                    var ch = Network.Channel(VisualsWire.ChannelName, VisualsWire.ChannelVersion, required: false,
+                        maxMessageBytes: VisualsWire.MaxMessageBytes);
+                    ch.OnRaw(OnRawNetworkMessage);
+                    ch.Ready += OnChannelReady;
+                    _channel = ch;
+                }
+                _peerLeftSub?.Dispose();
+                _peerLeftSub = Events.On<NetPeerLeftEvent>(OnNetPeerLeft, EventPriority.Monitor);
+            }
+
+            if (!_clientTickHooked && Client.Available && Client.IsClient)
+            {
+                Client.Tick += OnClientTick;
+                _clientTickHooked = true;
+            }
+        }
+    }
+
+    /// <summary>Resets all managed state (TestKit between harnesses, and unit tests).</summary>
+    internal static void Reset(IVisualsHost? host = null)
+    {
+        lock (StateLock)
+        {
+            _serverTickSub?.Dispose();
+            _serverTickSub = null;
+            _playerLeftSub?.Dispose();
+            _playerLeftSub = null;
+            _peerLeftSub?.Dispose();
+            _peerLeftSub = null;
+            _serverStoppingSub?.Dispose();
+            _serverStoppingSub = null;
+            try { _channel?.Dispose(); } catch { /* closing on reset */ }
+            _channel = null;
+
+            SlotOwners.Clear();
+            OwnerSlots.Clear();
+            ServerEntities.Clear();
+            PreviewOwnerMasks.Clear();
+            SyncedClientEntities.Clear();
+            WatchedMods.Clear();
+            _effectiveChanged = [];
+
+            _previewEntityId = 0;
+            _previewClientSession = 0;
+            _syncClientSession = 0;
+            _lastServerWorldSession = 0;
+            _despawnPollCounter = 0;
+            _syncOwner = 0;
+            _badPacketLogs = 0;
+            _started = false;
+            _startGeneration = -1;
+
+            LocalPlayerOverride = null;
+            TickThreadCheckOverride = null;
+            CallerOwnerOverride = null;
+            _host = host ?? LiveVisualsHost.Instance;
+        }
+    }
+
+    // ---- EffectiveChanged subscription ----
+
+    internal static void AddEffectiveChanged(Action<EntityId, VisualSlot>? handler, Assembly callerAssembly)
+    {
+        if (handler is null) return;
+        EnsureStarted();
+        var mod = ModContext.CurrentMod ?? ModContext.OwnerOf(handler) ?? ModContext.OwnerOfAssembly(callerAssembly);
+        WatchMod(mod);
+        lock (StateLock)
+            _effectiveChanged = [.. _effectiveChanged, new ChangedHandler(handler, mod)];
+    }
+
+    internal static void RemoveEffectiveChanged(Action<EntityId, VisualSlot>? handler)
+    {
+        if (handler is null) return;
+        lock (StateLock)
+        {
+            for (var i = _effectiveChanged.Length - 1; i >= 0; i--)
+            {
+                if (_effectiveChanged[i].Fn != handler) continue;
+                var next = new ChangedHandler[_effectiveChanged.Length - 1];
+                if (i > 0) Array.Copy(_effectiveChanged, 0, next, 0, i);
+                if (i < next.Length) Array.Copy(_effectiveChanged, i + 1, next, i, next.Length - i);
+                _effectiveChanged = next;
+                return;
+            }
+        }
+    }
+
+    // ---- Server Authoritative API ----
+
+    internal static void Set(EntityId entity, VisualOverride entry)
+    {
+        const string api = "Visuals.Set";
+        RequireServerTick(api);
+        EnsureStarted();
+        var owner = RequireOwner(api, null, out var mod);
+        var nativeEntry = VisualsNative.ToNative(entity, entry, localPreview: false, api);
+
+        if (nativeEntry.Mode == VisualsNative.ModeNone)
+        {
+            ClearSlotCore(owner, mod, entity, entry.Slot, api);
+            return;
+        }
+
+        RequireSlotCapability(entry.Slot);
+
+        var rc = _host.NativeSet(owner, in nativeEntry);
+        CheckNativeResult(rc, entry.Slot, api);
+
+        WatchMod(mod);
+        List<(EntityId Entity, VisualSlot Slot)>? changedEvents = null;
+        VisualsWireChange? delta = null;
+        var entityEmptied = false;
+
+        lock (StateLock)
+        {
+            ApplyServerEntryLocked(owner, in nativeEntry, out var before, out var after, out entityEmptied);
+            if (!before.SameEffective(in after))
+                changedEvents = [(entity, entry.Slot)];
+            if (!before.SameWire(in after) && !entityEmptied)
+                delta = ToWireChange(entity.Value, (byte)entry.Slot, in after);
+        }
+
+        if (entityEmptied)
+            BroadcastClearEntities([entity.Value]);
+        else if (delta is { } d)
+            BroadcastDeltas([d]);
+
+        RaiseEffectiveChanged(changedEvents);
+    }
+
+    internal static void SetBatch(EntityId entity, ReadOnlySpan<VisualOverride> entries)
+    {
+        const string api = "Visuals.Set";
+        RequireServerTick(api);
+        EnsureStarted();
+        var owner = RequireOwner(api, null, out var mod);
+        if (entity.IsNone)
+            throw new ArgumentException($"{api}: entity must not be EntityId.None", nameof(entity));
+        if (entries.IsEmpty) return;
+
+        var nativeBatch = new VisualsNative.OverrideEntry[entries.Length];
+        var needsEquipment = false;
+        var needsGlider = false;
+        var hasAnyNonClear = false;
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var ne = VisualsNative.ToNative(entity, entries[i], localPreview: false, api);
+            nativeBatch[i] = ne;
+            if (ne.Mode != VisualsNative.ModeNone)
+            {
+                hasAnyNonClear = true;
+                if (entries[i].Slot == VisualSlot.Glider) needsGlider = true;
+                else needsEquipment = true;
+            }
+        }
+
+        if (needsEquipment) RequireSlotCapability(VisualSlot.Head);
+        if (needsGlider) RequireSlotCapability(VisualSlot.Glider);
+
+        if (hasAnyNonClear || _host.NativeAvailable)
+        {
+            var rc = _host.NativeSetBatch(owner, nativeBatch);
+            if (hasAnyNonClear)
+                CheckNativeResult(rc, needsGlider && !needsEquipment ? VisualSlot.Glider : VisualSlot.Head, api);
+            else if (rc == VisualsNative.ErrRevoked)
+                throw new InvalidOperationException("the mod is unloading");
+        }
+
+        WatchMod(mod);
+        List<(EntityId Entity, VisualSlot Slot)>? changedEvents = null;
+        List<VisualsWireChange>? deltas = null;
+        var entityEmptied = false;
+
+        lock (StateLock)
+        {
+            // Snapshot effective state of every touched slot before applying batch in order.
+            var touchedMask = 0;
+            Span<EffectiveSlot> beforeSlots = stackalloc EffectiveSlot[VisualsNative.SlotCount];
+            ServerEntities.TryGetValue(entity.Value, out var existing);
+            var hadEntityBefore = existing is not null;
+
+            for (var i = 0; i < nativeBatch.Length; i++)
+            {
+                var s = (int)nativeBatch[i].Slot;
+                if ((touchedMask & (1 << s)) == 0)
+                {
+                    touchedMask |= 1 << s;
+                    beforeSlots[s] = existing is not null ? existing.Slots[s] : default;
+                }
+                StoreRawServerEntryLocked(owner, in nativeBatch[i]);
+            }
+
+            for (var s = 0; s < VisualsNative.SlotCount; s++)
+            {
+                if ((touchedMask & (1 << s)) == 0) continue;
+                var after = RecomputeSlotWinnerLocked(entity.Value, s, out _);
+                var before = beforeSlots[s];
+                if (!before.SameEffective(in after))
+                {
+                    changedEvents ??= new List<(EntityId, VisualSlot)>(4);
+                    changedEvents.Add((entity, (VisualSlot)s));
+                }
+                if (!before.SameWire(in after))
+                {
+                    deltas ??= new List<VisualsWireChange>(4);
+                    deltas.Add(ToWireChange(entity.Value, (byte)s, in after));
+                }
+            }
+
+            entityEmptied = hadEntityBefore && !ServerEntities.ContainsKey(entity.Value);
+        }
+
+        if (entityEmptied)
+            BroadcastClearEntities([entity.Value]);
+        else if (deltas is { Count: > 0 })
+            BroadcastDeltas(deltas);
+
+        RaiseEffectiveChanged(changedEvents);
+    }
+
+    internal static void Clear(EntityId entity, VisualSlot slot)
+    {
+        const string api = "Visuals.Clear";
+        RequireServerTick(api);
+        EnsureStarted();
+        var owner = RequireOwner(api, null, out var mod);
+        if (entity.IsNone)
+            throw new ArgumentException($"{api}: entity must not be EntityId.None", nameof(entity));
+        if (!Enum.IsDefined(slot))
+            throw new ArgumentException($"{api}: slot {(int)slot} is not a valid VisualSlot", nameof(slot));
+
+        ClearSlotCore(owner, mod, entity, slot, api);
+    }
+
+    private static void ClearSlotCore(ulong owner, ModContext? mod, EntityId entity, VisualSlot slot, string api)
+    {
+        if (_host.NativeAvailable)
+        {
+            var rc = _host.NativeClearSlot(owner, entity.Value, (uint)slot, VisualsNative.FlagNone);
+            if (rc == VisualsNative.ErrRevoked)
+                throw new InvalidOperationException("the mod is unloading");
+        }
+
+        WatchMod(mod);
+        List<(EntityId Entity, VisualSlot Slot)>? changedEvents = null;
+        VisualsWireChange? delta = null;
+        var entityEmptied = false;
+
+        lock (StateLock)
+        {
+            if (!RemoveRawServerEntryLocked(owner, entity.Value, (int)slot))
+                return;
+            var before = ServerEntities.TryGetValue(entity.Value, out var es) ? es.Slots[(int)slot] : default;
+            var after = RecomputeSlotWinnerLocked(entity.Value, (int)slot, out entityEmptied);
+            if (!before.SameEffective(in after))
+                changedEvents = [(entity, slot)];
+            if (!before.SameWire(in after) && !entityEmptied)
+                delta = ToWireChange(entity.Value, (byte)slot, in after);
+        }
+
+        if (entityEmptied)
+            BroadcastClearEntities([entity.Value]);
+        else if (delta is { } d)
+            BroadcastDeltas([d]);
+
+        RaiseEffectiveChanged(changedEvents);
+    }
+
+    internal static void ClearAll(EntityId entity)
+    {
+        const string api = "Visuals.ClearAll";
+        RequireServerTick(api);
+        EnsureStarted();
+        var owner = RequireOwner(api, null, out var mod);
+        if (entity.IsNone)
+            throw new ArgumentException($"{api}: entity must not be EntityId.None", nameof(entity));
+
+        if (_host.NativeAvailable)
+        {
+            var rc = _host.NativeClearEntity(owner, entity.Value, VisualsNative.FlagNone);
+            if (rc == VisualsNative.ErrRevoked)
+                throw new InvalidOperationException("the mod is unloading");
+        }
+
+        WatchMod(mod);
+        List<(EntityId Entity, VisualSlot Slot)>? changedEvents = null;
+        List<VisualsWireChange>? deltas = null;
+        var entityEmptied = false;
+
+        lock (StateLock)
+        {
+            if (!OwnerSlots.TryGetValue(owner, out var owned) || owned.Count == 0)
+                return;
+
+            Span<int> affected = stackalloc int[VisualsNative.SlotCount];
+            var affectedCount = 0;
+            for (var s = 0; s < VisualsNative.SlotCount; s++)
+            {
+                if (RemoveRawServerEntryLocked(owner, entity.Value, s))
+                    affected[affectedCount++] = s;
+            }
+            if (affectedCount == 0) return;
+
+            var hadEntityBefore = ServerEntities.ContainsKey(entity.Value);
+            for (var i = 0; i < affectedCount; i++)
+            {
+                var s = affected[i];
+                var before = ServerEntities.TryGetValue(entity.Value, out var es) ? es.Slots[s] : default;
+                var after = RecomputeSlotWinnerLocked(entity.Value, s, out _);
+                if (!before.SameEffective(in after))
+                {
+                    changedEvents ??= new List<(EntityId, VisualSlot)>(affectedCount);
+                    changedEvents.Add((entity, (VisualSlot)s));
+                }
+                if (!before.SameWire(in after))
+                {
+                    deltas ??= new List<VisualsWireChange>(affectedCount);
+                    deltas.Add(ToWireChange(entity.Value, (byte)s, in after));
+                }
+            }
+            entityEmptied = hadEntityBefore && !ServerEntities.ContainsKey(entity.Value);
+        }
+
+        if (entityEmptied)
+            BroadcastClearEntities([entity.Value]);
+        else if (deltas is { Count: > 0 })
+            BroadcastDeltas(deltas);
+
+        RaiseEffectiveChanged(changedEvents);
+    }
+
+    internal static VisualOverride? Effective(EntityId entity, VisualSlot slot)
+    {
+        if (!Enum.IsDefined(slot))
+            throw new ArgumentException($"Visuals.Effective: slot {(int)slot} is not a valid VisualSlot", nameof(slot));
+        if (entity.IsNone) return null;
+        if (!_host.NativeAvailable) return null;
+        var rc = _host.NativeGetEffective(entity.Value, (uint)slot, out var raw);
+        return rc == VisualsNative.Ok ? VisualsNative.FromNative(in raw) : null;
+    }
+
+    // ---- Client Local Preview API ----
+
+    internal static void SetLocalPreview(VisualOverride entry, Assembly callerAssembly)
+    {
+        const string api = "Visuals.SetLocalPreview";
+        EnsureStarted();
+        var owner = RequireOwner(api, callerAssembly, out var mod);
+        if (!Enum.IsDefined(entry.Slot))
+            throw new ArgumentException($"{api}: slot {(int)entry.Slot} is not a valid VisualSlot", nameof(entry));
+
+        if (!entry.Hidden && entry.Item is null)
+        {
+            // Validate flags even on Clear so invalid flag bits fail consistently.
+            if (((uint)entry.Flags & ~VisualsNative.PublicFlagsMask) != 0)
+                throw new ArgumentException($"{api}: flags 0x{(uint)entry.Flags:x} contain unsupported VisualOverrideFlags bits", nameof(entry));
+            ClearLocalPreviewCore(owner, mod, entry.Slot);
+            return;
+        }
+
+        // Validate entry against a placeholder non-zero entity id first so invalid entries always throw ArgumentException.
+        _ = VisualsNative.ToNative(new EntityId(1), entry, localPreview: true, api);
+        RequireSlotCapability(entry.Slot);
+
+        var local = ResolvePreviewTarget(out var session);
+        if (local.IsNone) return;
+
+        var nativeEntry = VisualsNative.ToNative(local, entry, localPreview: true, api);
+        var rc = _host.NativeSet(owner, in nativeEntry);
+        CheckNativeResult(rc, entry.Slot, api);
+
+        WatchMod(mod);
+        lock (StateLock)
+        {
+            _previewEntityId = local.Value;
+            _previewClientSession = session;
+            PreviewOwnerMasks.TryGetValue(owner, out var mask);
+            PreviewOwnerMasks[owner] = (byte)(mask | (1 << (int)entry.Slot));
+        }
+    }
+
+    internal static void SetLocalPreviewBatch(ReadOnlySpan<VisualOverride> entries, Assembly callerAssembly)
+    {
+        const string api = "Visuals.SetLocalPreview";
+        EnsureStarted();
+        var owner = RequireOwner(api, callerAssembly, out var mod);
+        if (entries.IsEmpty) return;
+
+        var needsEquipment = false;
+        var needsGlider = false;
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var e = entries[i];
+            var validated = VisualsNative.ToNative(new EntityId(1), e, localPreview: true, api);
+            if (validated.Mode != VisualsNative.ModeNone)
+            {
+                if (e.Slot == VisualSlot.Glider) needsGlider = true;
+                else needsEquipment = true;
+            }
+        }
+
+        if (needsEquipment) RequireSlotCapability(VisualSlot.Head);
+        if (needsGlider) RequireSlotCapability(VisualSlot.Glider);
+
+        var local = ResolvePreviewTarget(out var session);
+        if (local.IsNone) return;
+
+        var nativeBatch = new VisualsNative.OverrideEntry[entries.Length];
+        for (var i = 0; i < entries.Length; i++)
+            nativeBatch[i] = VisualsNative.ToNative(local, entries[i], localPreview: true, api);
+
+        var rc = _host.NativeSetBatch(owner, nativeBatch);
+        if (needsEquipment || needsGlider)
+            CheckNativeResult(rc, needsGlider && !needsEquipment ? VisualSlot.Glider : VisualSlot.Head, api);
+        else if (rc == VisualsNative.ErrRevoked)
+            throw new InvalidOperationException("the mod is unloading");
+
+        WatchMod(mod);
+        lock (StateLock)
+        {
+            _previewEntityId = local.Value;
+            _previewClientSession = session;
+            PreviewOwnerMasks.TryGetValue(owner, out var mask);
+            for (var i = 0; i < nativeBatch.Length; i++)
+            {
+                var bit = (byte)(1 << (int)nativeBatch[i].Slot);
+                if (nativeBatch[i].Mode == VisualsNative.ModeNone) mask = (byte)(mask & ~bit);
+                else mask = (byte)(mask | bit);
+            }
+            if (mask == 0) PreviewOwnerMasks.Remove(owner);
+            else PreviewOwnerMasks[owner] = mask;
+            if (PreviewOwnerMasks.Count == 0)
+            {
+                _previewEntityId = 0;
+                _previewClientSession = 0;
+            }
+        }
+    }
+
+    internal static void ClearLocalPreview(VisualSlot slot, Assembly callerAssembly)
+    {
+        const string api = "Visuals.ClearLocalPreview";
+        EnsureStarted();
+        var owner = RequireOwner(api, callerAssembly, out var mod);
+        if (!Enum.IsDefined(slot))
+            throw new ArgumentException($"{api}: slot {(int)slot} is not a valid VisualSlot", nameof(slot));
+
+        ClearLocalPreviewCore(owner, mod, slot);
+    }
+
+    private static void ClearLocalPreviewCore(ulong owner, ModContext? mod, VisualSlot slot)
+    {
+        uint targetEntity;
+        lock (StateLock)
+        {
+            targetEntity = _previewEntityId;
+            if (PreviewOwnerMasks.TryGetValue(owner, out var mask))
+            {
+                mask = (byte)(mask & ~(1 << (int)slot));
+                if (mask == 0) PreviewOwnerMasks.Remove(owner);
+                else PreviewOwnerMasks[owner] = mask;
+                if (PreviewOwnerMasks.Count == 0)
+                {
+                    _previewEntityId = 0;
+                    _previewClientSession = 0;
+                }
+            }
+        }
+        if (targetEntity == 0) targetEntity = _host.LocalPlayer.Value;
+        if (targetEntity != 0 && _host.NativeAvailable)
+        {
+            var rc = _host.NativeClearSlot(owner, targetEntity, (uint)slot, VisualsNative.FlagLocalPreview);
+            if (rc == VisualsNative.ErrRevoked)
+                throw new InvalidOperationException("the mod is unloading");
+        }
+        WatchMod(mod);
+    }
+
+    internal static void ClearAllLocalPreview(Assembly callerAssembly)
+    {
+        const string api = "Visuals.ClearAllLocalPreview";
+        EnsureStarted();
+        var owner = RequireOwner(api, callerAssembly, out var mod);
+
+        uint targetEntity;
+        lock (StateLock)
+        {
+            targetEntity = _previewEntityId;
+            PreviewOwnerMasks.Remove(owner);
+            if (PreviewOwnerMasks.Count == 0)
+            {
+                _previewEntityId = 0;
+                _previewClientSession = 0;
+            }
+        }
+        if (targetEntity == 0) targetEntity = _host.LocalPlayer.Value;
+        if (targetEntity != 0 && _host.NativeAvailable)
+        {
+            var rc = _host.NativeClearEntity(owner, targetEntity, VisualsNative.FlagLocalPreview);
+            if (rc == VisualsNative.ErrRevoked)
+                throw new InvalidOperationException("the mod is unloading");
+        }
+        WatchMod(mod);
+    }
+
+    private static EntityId ResolvePreviewTarget(out uint session)
+    {
+        session = _host.ClientWorldSession;
+        var local = _host.LocalPlayer;
+        List<ulong>? staleOwners = null;
+        uint staleEntity = 0;
+
+        lock (StateLock)
+        {
+            if (_previewEntityId != 0 &&
+                (_previewClientSession != session || (!local.IsNone && local.Value != _previewEntityId)))
+            {
+                staleEntity = _previewEntityId;
+                if (PreviewOwnerMasks.Count > 0)
+                    staleOwners = [.. PreviewOwnerMasks.Keys];
+                PreviewOwnerMasks.Clear();
+                _previewEntityId = 0;
+                _previewClientSession = 0;
+            }
+        }
+
+        if (staleOwners is not null && staleEntity != 0 && _host.NativeAvailable)
+        {
+            foreach (var staleOwner in staleOwners)
+                _host.NativeClearEntity(staleOwner, staleEntity, VisualsNative.FlagLocalPreview);
+        }
+
+        return local;
+    }
+
+    // ---- Internal Sync Channel Handlers (kiln:visuals v1) ----
+
+    internal static void OnChannelReady(NetPeer peer)
+    {
+        if (peer.IsServer) return;
+        if (IsLocalHostPeer(peer, _host.IsHosting, _host.LocalPlayer)) return;
+        SendSnapshotToPeer(peer);
+    }
+
+    internal static void SendSnapshotToPeer(object peer)
+    {
+        List<VisualsWireEntity> snapshot;
+        lock (StateLock)
+        {
+            if (ServerEntities.Count == 0)
+            {
+                snapshot = [];
+            }
+            else
+            {
+                snapshot = new List<VisualsWireEntity>(ServerEntities.Count);
+                foreach (var (entityId, es) in ServerEntities)
+                {
+                    if (es.Mask == 0) continue;
+                    var count = System.Numerics.BitOperations.PopCount(es.Mask);
+                    var slots = new VisualsWireSlot[count];
+                    var idx = 0;
+                    for (var s = 0; s < VisualsNative.SlotCount; s++)
+                    {
+                        if ((es.Mask & (1 << s)) == 0) continue;
+                        var eff = es.Slots[s];
+                        slots[idx++] = new VisualsWireSlot((byte)s, eff.Mode, eff.SyncFlags, eff.ItemId, eff.DyeItemId);
+                    }
+                    snapshot.Add(new VisualsWireEntity(entityId, es.Mask, slots));
+                }
+                snapshot.Sort(static (a, b) => a.EntityId.CompareTo(b.EntityId));
+            }
+        }
+
+        var chunks = VisualsWire.EncodeSnapshotChunks(snapshot, _host.MaxWireMessageBytes);
+        for (var i = 0; i < chunks.Count; i++)
+            _host.SendToPeer(peer, VisualsWire.MsgSnapshot, chunks[i]);
+    }
+
+    private static void OnRawNetworkMessage(NetContext ctx, ushort messageId, ReadOnlySpan<byte> body) =>
+        OnWireMessage(ctx.Direction == NetDirection.ToServer, messageId, body);
+
+    internal static bool OnWireMessage(bool toServer, ushort messageId, ReadOnlySpan<byte> body)
+    {
+        // kiln:visuals v1 is strictly server -> client; drop any client -> server message cleanly.
+        if (toServer) return false;
+        // Local host client shares the server's native kiln.visuals table: never duplicate sync entries.
+        if (_host.IsHosting) return true;
+        if (!_host.NativeAvailable) return false;
+
+        var syncOwner = EnsureSyncOwner();
+        if (syncOwner == 0) return false;
+
+        var limit = _host.MaxWireMessageBytes;
+        try
+        {
+            switch (messageId)
+            {
+                case VisualsWire.MsgSnapshot:
+                    if (!VisualsWire.TryDecodeSnapshot(body, limit, out var reset, out var snapEntries))
+                    {
+                        LogBadPacket("rejected malformed snapshot");
+                        return false;
+                    }
+                    if (reset)
+                    {
+                        _host.NativeClearOwner(syncOwner);
+                        lock (StateLock)
+                        {
+                            SyncedClientEntities.Clear();
+                            _syncClientSession = _host.ClientWorldSession;
+                        }
+                    }
+                    if (snapEntries is { Count: > 0 })
+                    {
+                        _host.NativeSetBatch(syncOwner, CollectionsMarshal.AsSpan(snapEntries));
+                        lock (StateLock)
+                        {
+                            _syncClientSession = _host.ClientWorldSession;
+                            for (var i = 0; i < snapEntries.Count; i++)
+                                SyncedClientEntities.Add(snapEntries[i].EntityId);
+                        }
+                    }
+                    return true;
+
+                case VisualsWire.MsgDelta:
+                    if (!VisualsWire.TryDecodeDelta(body, limit, out var deltaEntries))
+                    {
+                        LogBadPacket("rejected malformed delta");
+                        return false;
+                    }
+                    if (deltaEntries is { Count: > 0 })
+                    {
+                        _host.NativeSetBatch(syncOwner, CollectionsMarshal.AsSpan(deltaEntries));
+                        lock (StateLock)
+                        {
+                            _syncClientSession = _host.ClientWorldSession;
+                            for (var i = 0; i < deltaEntries.Count; i++)
+                            {
+                                if (deltaEntries[i].Mode != VisualsNative.ModeNone)
+                                    SyncedClientEntities.Add(deltaEntries[i].EntityId);
+                            }
+                        }
+                    }
+                    return true;
+
+                case VisualsWire.MsgClearEntity:
+                    if (!VisualsWire.TryDecodeClearEntity(body, limit, out var entityIds))
+                    {
+                        LogBadPacket("rejected malformed clear-entity message");
+                        return false;
+                    }
+                    if (entityIds is not null)
+                    {
+                        for (var i = 0; i < entityIds.Length; i++)
+                            _host.NativeClearEntity(syncOwner, entityIds[i], VisualsNative.FlagNone);
+                        lock (StateLock)
+                        {
+                            for (var i = 0; i < entityIds.Length; i++)
+                                SyncedClientEntities.Remove(entityIds[i]);
+                        }
+                    }
+                    return true;
+
+                default:
+                    LogBadPacket($"ignored unknown message id {messageId}");
+                    return false;
+            }
+        }
+        catch (Exception e)
+        {
+            LogBadPacket($"failed to process message {messageId}: {e.Message}");
+            return false;
+        }
+    }
+
+    private static ulong EnsureSyncOwner()
+    {
+        var owner = Volatile.Read(ref _syncOwner);
+        if (owner != 0) return owner;
+        lock (StateLock)
+        {
+            if (_syncOwner != 0) return _syncOwner;
+            _syncOwner = _host.CreateSyncOwner();
+            return _syncOwner;
+        }
+    }
+
+    private static void LogBadPacket(string detail)
+    {
+        if (Interlocked.Increment(ref _badPacketLogs) <= MaxBadPacketLogs)
+            _host.Log(LogLevel.Warn, $"kiln:visuals: {detail}");
+    }
+
+    // ---- Lifecycle Cleanup (PlayerLeave, Entity Despawn, Client Disconnect/World Transition, Mod Unload) ----
+
+    private static void OnPlayerLeft(PlayerLeftEvent e) => PurgeEntity(e.Player.Entity);
+
+    internal static void PurgeEntity(EntityId entity)
+    {
+        if (entity.IsNone) return;
+        PurgeEntities([entity.Value], broadcast: true);
+    }
+
+    private static void PurgeEntities(List<uint> entityIds, bool broadcast)
+    {
+        if (entityIds.Count == 0) return;
+
+        List<(ulong Owner, uint EntityId)>? nativeClears = null;
+        List<(EntityId Entity, VisualSlot Slot)>? changedEvents = null;
+        List<uint>? actuallyPurged = null;
+
+        lock (StateLock)
+        {
+            for (var i = 0; i < entityIds.Count; i++)
+            {
+                var entityId = entityIds[i];
+                if (!ServerEntities.TryGetValue(entityId, out var es)) continue;
+
+                actuallyPurged ??= new List<uint>(entityIds.Count);
+                actuallyPurged.Add(entityId);
+
+                HashSet<ulong>? entityOwners = null;
+                for (var s = 0; s < VisualsNative.SlotCount; s++)
+                {
+                    if (es.Slots[s].Active)
+                    {
+                        changedEvents ??= new List<(EntityId, VisualSlot)>();
+                        changedEvents.Add((new EntityId(entityId), (VisualSlot)s));
+                    }
+                    var key = (entityId, s);
+                    if (SlotOwners.Remove(key, out var byOwner))
+                    {
+                        foreach (var owner in byOwner.Keys)
+                        {
+                            entityOwners ??= [];
+                            entityOwners.Add(owner);
+                            if (OwnerSlots.TryGetValue(owner, out var set))
+                            {
+                                set.Remove(key);
+                                if (set.Count == 0) OwnerSlots.Remove(owner);
+                            }
+                        }
+                    }
+                }
+                ServerEntities.Remove(entityId);
+
+                if (entityOwners is not null)
+                {
+                    nativeClears ??= [];
+                    foreach (var owner in entityOwners)
+                        nativeClears.Add((owner, entityId));
+                }
+            }
+        }
+
+        if (nativeClears is not null && _host.NativeAvailable)
+        {
+            foreach (var (owner, entityId) in nativeClears)
+                _host.NativeClearEntity(owner, entityId, VisualsNative.FlagNone);
+        }
+
+        if (broadcast && actuallyPurged is { Count: > 0 })
+            BroadcastClearEntities(CollectionsMarshal.AsSpan(actuallyPurged));
+
+        RaiseEffectiveChanged(changedEvents);
+    }
+
+    internal static void OnServerTick(in TickInfo _) => ServerPump();
+
+    internal static void ServerPump()
+    {
+        var serverSession = _host.ServerWorldSession;
+        List<uint>? allOnSessionReset = null;
+        List<uint>? despawned = null;
+
+        lock (StateLock)
+        {
+            if (serverSession != 0 && _lastServerWorldSession != 0 && serverSession != _lastServerWorldSession)
+            {
+                if (ServerEntities.Count > 0)
+                    allOnSessionReset = [.. ServerEntities.Keys];
+            }
+            if (serverSession != 0)
+                _lastServerWorldSession = serverSession;
+
+            if (allOnSessionReset is null)
+            {
+                if (ServerEntities.Count == 0) return;
+                _despawnPollCounter++;
+                if (_despawnPollCounter % DespawnCheckIntervalSteps != 0 || !_host.WorldAvailable)
+                    return;
+
+                foreach (var (entityId, es) in ServerEntities)
+                {
+                    if (_host.WorldExists(new EntityId(entityId)))
+                    {
+                        es.SeenAlive = true;
+                    }
+                    else if (es.SeenAlive)
+                    {
+                        despawned ??= [];
+                        despawned.Add(entityId);
+                    }
+                }
+            }
+        }
+
+        if (allOnSessionReset is not null)
+            PurgeEntities(allOnSessionReset, broadcast: false);
+        else if (despawned is not null)
+            PurgeEntities(despawned, broadcast: true);
+    }
+
+    internal static void OnServerStopping()
+    {
+        List<uint>? all = null;
+        lock (StateLock)
+        {
+            if (ServerEntities.Count > 0)
+                all = [.. ServerEntities.Keys];
+        }
+        if (all is not null)
+            PurgeEntities(all, broadcast: false);
+    }
+
+    private static void OnNetPeerLeft(NetPeerLeftEvent e)
+    {
+        if (e.Peer.IsServer)
+            OnClientDisconnected();
+    }
+
+    internal static void OnClientDisconnected()
+    {
+        ClearClientSyncedOverrides();
+        ClearAllClientLocalPreviews();
+    }
+
+    private static void OnClientTick(in TickInfo _) => ClientPump();
+
+    internal static void ClientPump()
+    {
+        var inGame = _host.InGame;
+        var session = _host.ClientWorldSession;
+        var local = _host.LocalPlayer;
+
+        var clearPreviews = false;
+        var clearSynced = false;
+
+        lock (StateLock)
+        {
+            if (PreviewOwnerMasks.Count > 0)
+            {
+                if (!inGame ||
+                    (session != 0 && _previewClientSession != 0 && session != _previewClientSession) ||
+                    (!local.IsNone && _previewEntityId != 0 && local.Value != _previewEntityId))
+                {
+                    clearPreviews = true;
+                }
+            }
+
+            if (SyncedClientEntities.Count > 0 && !_host.IsHosting)
+            {
+                if (!inGame || (session != 0 && _syncClientSession != 0 && session != _syncClientSession))
+                    clearSynced = true;
+            }
+        }
+
+        if (clearPreviews) ClearAllClientLocalPreviews();
+        if (clearSynced) ClearClientSyncedOverrides();
+    }
+
+    private static void ClearClientSyncedOverrides()
+    {
+        ulong syncOwner;
+        var hadSynced = false;
+        lock (StateLock)
+        {
+            hadSynced = SyncedClientEntities.Count > 0;
+            SyncedClientEntities.Clear();
+            _syncClientSession = 0;
+            syncOwner = _syncOwner;
+        }
+        if (!_host.IsHosting && syncOwner != 0 && _host.NativeAvailable)
+            _host.NativeClearOwner(syncOwner);
+    }
+
+    private static void ClearAllClientLocalPreviews()
+    {
+        List<ulong>? owners = null;
+        uint previewEntity;
+        lock (StateLock)
+        {
+            previewEntity = _previewEntityId;
+            if (PreviewOwnerMasks.Count > 0)
+                owners = [.. PreviewOwnerMasks.Keys];
+            PreviewOwnerMasks.Clear();
+            _previewEntityId = 0;
+            _previewClientSession = 0;
+        }
+        if (owners is not null && previewEntity != 0 && _host.NativeAvailable)
+        {
+            foreach (var owner in owners)
+                _host.NativeClearEntity(owner, previewEntity, VisualsNative.FlagLocalPreview);
+        }
+    }
+
+    private static void WatchMod(ModContext? mod)
+    {
+        if (mod is null) return;
+        lock (StateLock)
+        {
+            if (!WatchedMods.Add(mod)) return;
+        }
+        mod.Retiring += () => OnModUnloaded(mod);
+    }
+
+    internal static void OnModUnloaded(ModContext mod)
+    {
+        lock (StateLock)
+        {
+            WatchedMods.Remove(mod);
+            _effectiveChanged = Array.FindAll(_effectiveChanged, h => !ReferenceEquals(h.Mod, mod));
+        }
+        OnOwnerUnloaded(mod.Owner);
+    }
+
+    internal static void OnOwnerUnloaded(ulong owner)
+    {
+        if (owner == 0) return;
+
+        if (_host.NativeAvailable)
+            _host.NativeClearOwner(owner);
+
+        List<(EntityId Entity, VisualSlot Slot)>? changedEvents = null;
+        List<VisualsWireChange>? deltas = null;
+        List<uint>? emptiedEntities = null;
+
+        lock (StateLock)
+        {
+            if (PreviewOwnerMasks.Remove(owner) && PreviewOwnerMasks.Count == 0)
+            {
+                _previewEntityId = 0;
+                _previewClientSession = 0;
+            }
+
+            if (OwnerSlots.Remove(owner, out var owned) && owned.Count > 0)
+            {
+                // Track which entities existed before recomputing so we know which emptied completely.
+                var touchedEntities = new HashSet<uint>();
+                var affected = new List<(uint EntityId, int Slot)>(owned.Count);
+                foreach (var key in owned)
+                {
+                    if (SlotOwners.TryGetValue(key, out var byOwner))
+                    {
+                        byOwner.Remove(owner);
+                        if (byOwner.Count == 0) SlotOwners.Remove(key);
+                    }
+                    affected.Add(key);
+                    if (ServerEntities.ContainsKey(key.EntityId))
+                        touchedEntities.Add(key.EntityId);
+                }
+
+                // Recompute each affected (entity, slot) and gather changes.
+                var pendingDeltas = new List<VisualsWireChange>(affected.Count);
+                for (var i = 0; i < affected.Count; i++)
+                {
+                    var (entityId, slot) = affected[i];
+                    var before = ServerEntities.TryGetValue(entityId, out var es) ? es.Slots[slot] : default;
+                    var after = RecomputeSlotWinnerLocked(entityId, slot, out _);
+                    if (!before.SameEffective(in after))
+                    {
+                        changedEvents ??= new List<(EntityId, VisualSlot)>();
+                        changedEvents.Add((new EntityId(entityId), (VisualSlot)slot));
+                    }
+                    if (!before.SameWire(in after))
+                        pendingDeltas.Add(ToWireChange(entityId, (byte)slot, in after));
+                }
+
+                foreach (var entityId in touchedEntities)
+                {
+                    if (!ServerEntities.ContainsKey(entityId))
+                    {
+                        emptiedEntities ??= [];
+                        emptiedEntities.Add(entityId);
+                    }
+                }
+
+                if (pendingDeltas.Count > 0)
+                {
+                    if (emptiedEntities is null)
+                    {
+                        deltas = pendingDeltas;
+                    }
+                    else
+                    {
+                        var emptiedSet = new HashSet<uint>(emptiedEntities);
+                        deltas = new List<VisualsWireChange>(pendingDeltas.Count);
+                        for (var i = 0; i < pendingDeltas.Count; i++)
+                        {
+                            if (!emptiedSet.Contains(pendingDeltas[i].EntityId))
+                                deltas.Add(pendingDeltas[i]);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (emptiedEntities is { Count: > 0 })
+            BroadcastClearEntities(CollectionsMarshal.AsSpan(emptiedEntities));
+        if (deltas is { Count: > 0 })
+            BroadcastDeltas(deltas);
+
+        RaiseEffectiveChanged(changedEvents);
+    }
+
+    // ---- Helpers ----
+
+    private static void ApplyServerEntryLocked(ulong owner, in VisualsNative.OverrideEntry ne,
+        out EffectiveSlot before, out EffectiveSlot after, out bool entityEmptied)
+    {
+        var slot = (int)ne.Slot;
+        before = ServerEntities.TryGetValue(ne.EntityId, out var existing) ? existing.Slots[slot] : default;
+        StoreRawServerEntryLocked(owner, in ne);
+        after = RecomputeSlotWinnerLocked(ne.EntityId, slot, out entityEmptied);
+    }
+
+    private static void StoreRawServerEntryLocked(ulong owner, in VisualsNative.OverrideEntry ne)
+    {
+        var key = (ne.EntityId, (int)ne.Slot);
+        if (ne.Mode == VisualsNative.ModeNone)
+        {
+            RemoveRawServerEntryLocked(owner, ne.EntityId, (int)ne.Slot);
+            return;
+        }
+
+        var syncFlags = (byte)(ne.Flags & VisualsNative.SyncFlagsMask);
+        var val = new ServerEntryVal((byte)ne.Mode, syncFlags, ne.ItemId, ne.DyeItemId, ne.Priority);
+        if (!SlotOwners.TryGetValue(key, out var byOwner))
+            SlotOwners[key] = byOwner = new Dictionary<ulong, ServerEntryVal>(2);
+        byOwner[owner] = val;
+
+        if (!OwnerSlots.TryGetValue(owner, out var owned))
+            OwnerSlots[owner] = owned = [];
+        owned.Add(key);
+    }
+
+    private static bool RemoveRawServerEntryLocked(ulong owner, uint entityId, int slot)
+    {
+        var key = (entityId, slot);
+        var removed = false;
+        if (SlotOwners.TryGetValue(key, out var byOwner))
+        {
+            removed = byOwner.Remove(owner);
+            if (byOwner.Count == 0) SlotOwners.Remove(key);
+        }
+        if (OwnerSlots.TryGetValue(owner, out var owned))
+        {
+            owned.Remove(key);
+            if (owned.Count == 0) OwnerSlots.Remove(owner);
+        }
+        return removed;
+    }
+
+    private static EffectiveSlot RecomputeSlotWinnerLocked(uint entityId, int slot, out bool entityEmptied)
+    {
+        entityEmptied = false;
+        var key = (entityId, slot);
+        EffectiveSlot winner = default;
+
+        if (SlotOwners.TryGetValue(key, out var byOwner) && byOwner.Count > 0)
+        {
+            var hasBest = false;
+            ulong bestOwner = 0;
+            ServerEntryVal bestVal = default;
+            foreach (var (owner, val) in byOwner)
+            {
+                if (!hasBest || WinsOver(owner, val.Priority, bestOwner, bestVal.Priority))
+                {
+                    hasBest = true;
+                    bestOwner = owner;
+                    bestVal = val;
+                }
+            }
+            if (hasBest)
+            {
+                winner = new EffectiveSlot(true, bestVal.Mode, bestVal.SyncFlags, bestVal.ItemId, bestVal.DyeItemId,
+                    bestVal.Priority, bestOwner);
+            }
+        }
+
+        if (winner.Active)
+        {
+            if (!ServerEntities.TryGetValue(entityId, out var es))
+            {
+                es = new EntitySlots
+                {
+                    SeenAlive = _host.WorldAvailable && _host.WorldExists(new EntityId(entityId)),
+                };
+                ServerEntities[entityId] = es;
+            }
+            es.Slots[slot] = winner;
+            es.Mask = (byte)(es.Mask | (1 << slot));
+        }
+        else if (ServerEntities.TryGetValue(entityId, out var es))
+        {
+            es.Slots[slot] = default;
+            es.Mask = (byte)(es.Mask & ~(1 << slot));
+            if (es.Mask == 0)
+            {
+                ServerEntities.Remove(entityId);
+                entityEmptied = true;
+            }
+        }
+
+        return winner;
+    }
+
+    private static VisualsWireChange ToWireChange(uint entityId, byte slot, in EffectiveSlot eff) =>
+        eff.Active
+            ? new VisualsWireChange(entityId, slot, eff.Mode, eff.SyncFlags, eff.ItemId, eff.DyeItemId)
+            : new VisualsWireChange(entityId, slot, (byte)VisualsNative.ModeNone, 0, 0, 0);
+
+    private static void BroadcastDeltas(IReadOnlyList<VisualsWireChange> deltas)
+    {
+        if (deltas.Count == 0) return;
+        var chunks = VisualsWire.EncodeDeltaChunks(deltas, _host.MaxWireMessageBytes);
+        for (var i = 0; i < chunks.Count; i++)
+            _host.BroadcastToReadyNonHostPeers(VisualsWire.MsgDelta, chunks[i]);
+    }
+
+    private static void BroadcastClearEntities(ReadOnlySpan<uint> entityIds)
+    {
+        if (entityIds.IsEmpty) return;
+        var chunks = VisualsWire.EncodeClearEntityChunks(entityIds, _host.MaxWireMessageBytes);
+        for (var i = 0; i < chunks.Count; i++)
+            _host.BroadcastToReadyNonHostPeers(VisualsWire.MsgClearEntity, chunks[i]);
+    }
+
+    private static void RaiseEffectiveChanged(List<(EntityId Entity, VisualSlot Slot)>? changes)
+    {
+        if (changes is null || changes.Count == 0) return;
+        ChangedHandler[] handlers;
+        lock (StateLock) handlers = _effectiveChanged;
+        if (handlers.Length == 0) return;
+
+        var outer = ModContext.CurrentMod;
+        try
+        {
+            for (var c = 0; c < changes.Count; c++)
+            {
+                var (entity, slot) = changes[c];
+                for (var h = 0; h < handlers.Length; h++)
+                {
+                    var sub = handlers[h];
+                    if (sub.Mod is { Alive: false }) continue;
+                    ModContext.CurrentMod = sub.Mod;
+                    try
+                    {
+                        sub.Fn(entity, slot);
+                    }
+                    catch (Exception e)
+                    {
+                        try
+                        {
+                            if (sub.Mod is not null)
+                                sub.Mod.Log.Error(e, $"Visuals.EffectiveChanged handler {sub.Fn.Method.DeclaringType?.Name}.{sub.Fn.Method.Name} threw");
+                            else
+                                _host.Log(LogLevel.Error, $"Visuals.EffectiveChanged handler threw: {e.Message}");
+                        }
+                        catch
+                        {
+                            // logging must never break other handlers
+                        }
+                    }
+                }
+            }
+        }
+        finally
+        {
+            ModContext.CurrentMod = outer;
+        }
+    }
+
+    private static void RequireServerTick(string api)
+    {
+        if (TickThreadCheckOverride is { } check)
+        {
+            if (!check())
+                throw new InvalidOperationException($"{api} must be called on the tick thread (use Scheduler.Post)");
+            return;
+        }
+        Services.RequireTickThread(api);
+    }
+
+    private static ulong RequireOwner(string api, Assembly? callerAssembly, out ModContext? mod)
+    {
+        if (CallerOwnerOverride is { } getOwner)
+        {
+            mod = ModContext.CurrentMod;
+            var testOwner = getOwner();
+            if (testOwner == 0)
+                throw new InvalidOperationException($"{api}: call it from mod code (a visual override belongs to a mod)");
+            return testOwner;
+        }
+
+        mod = ModContext.CurrentMod ?? (callerAssembly is not null ? ModContext.OwnerOfAssembly(callerAssembly) : null);
+        var owner = mod?.Owner ?? 0;
+        if (owner == 0)
+            throw new InvalidOperationException($"{api}: call it from mod code (a visual override belongs to a mod)");
+        return owner;
+    }
+
+    private static void RequireSlotCapability(VisualSlot slot)
+    {
+        var cap = slot == VisualSlot.Glider ? VisualsCaps.Glider : VisualsCaps.Equipment;
+        VisualsCaps.Require(cap);
+    }
+
+    private static void CheckNativeResult(int rc, VisualSlot slot, string api)
+    {
+        if (rc == VisualsNative.Ok) return;
+        switch (rc)
+        {
+            case VisualsNative.ErrRevoked:
+                throw new InvalidOperationException("the mod is unloading");
+            case VisualsNative.ErrUnavailable:
+                var cap = slot == VisualSlot.Glider ? VisualsCaps.Glider : VisualsCaps.Equipment;
+                throw VisualsCaps.Off(cap, "kiln.visuals answered that the requested visual hook is unavailable");
+            case VisualsNative.ErrInvalidArgument:
+                throw new ArgumentException($"{api}: kiln.visuals rejected the override entry as invalid");
+            default:
+                throw new InvalidOperationException($"{api}: kiln.visuals failed ({rc})");
+        }
+    }
+}

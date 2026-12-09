@@ -373,6 +373,16 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_villager_guard.h `KilnVillagerGuardApi.read_downed` @24 `0.2.30` — tick.
 - kiln_villager_guard.h `KilnVillagerGuardApi.status` @32 `0.2.30` — any thread.
 
+## services/kiln_visuals.h — service `kiln.visuals`
+### KilnVisualsApi — 64 bytes
+- kiln_visuals.h `KilnVisualsApi.set` @8 `upcoming`
+- kiln_visuals.h `KilnVisualsApi.set_batch` @16 `upcoming`
+- kiln_visuals.h `KilnVisualsApi.clear_slot` @24 `upcoming`
+- kiln_visuals.h `KilnVisualsApi.clear_entity` @32 `upcoming`
+- kiln_visuals.h `KilnVisualsApi.clear_owner` @40 `upcoming`
+- kiln_visuals.h `KilnVisualsApi.get_effective` @48 `upcoming`
+- kiln_visuals.h `KilnVisualsApi.status` @56 `upcoming`
+
 ## services/kiln_window_clock.h — service `kiln.window_clock`
 ### KilnWindowClockApiV1 — 16 bytes
 - kiln_window_clock.h `KilnWindowClockApiV1.get` @8 `0.2.4` — Fills *out (out->size is set by the callee).

@@ -54,6 +54,7 @@
     <ProjectReference Include="../../services/Kiln.CreatureControl/Kiln.CreatureControl.csproj" />
     <ProjectReference Include="../../services/Kiln.Taming/Kiln.Taming.csproj" />
     <ProjectReference Include="../../services/Kiln.Terrain/Kiln.Terrain.csproj" />
+    <ProjectReference Include="../../services/Kiln.Visuals/Kiln.Visuals.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../../mods/tests/material-pools-test/PoolGround.cs" Link="Fixtures/PoolGround.cs" />

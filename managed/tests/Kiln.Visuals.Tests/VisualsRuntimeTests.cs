@@ -1,0 +1,493 @@
+// SPDX-License-Identifier: MIT
+// Runtime tests for Kiln.Visuals: priority layering, tie-break, EffectiveChanged filtering, local preview precedence,
+// kiln:visuals v1 snapshot/delta/clear sync, host-skip, player leave / entity despawn, and mod unload fallback.
+using Kiln;
+using Xunit;
+
+namespace VisualsTests;
+
+[CollectionDefinition("VisualsRuntime", DisableParallelization = true)]
+public sealed class VisualsRuntimeCollection;
+
+[Collection("VisualsRuntime")]
+public sealed class VisualsRuntimeTests : IDisposable
+{
+    /// <summary>In-memory faithful mirror of native kiln.visuals Store + captured network frames.</summary>
+    private sealed class MockVisualsHost : IVisualsHost
+    {
+        private readonly record struct RawKey(ulong Owner, uint EntityId, uint Slot, bool LocalPreview);
+
+        private readonly Dictionary<RawKey, VisualsNative.OverrideEntry> _entries = new();
+        private readonly HashSet<ulong> _revoked = [];
+        private ulong _nextSyncOwner = 9000;
+
+        public bool NativeAvailable { get; set; } = true;
+        public bool EquipmentAvailable { get; set; } = true;
+        public bool GliderAvailable { get; set; } = true;
+        public bool SyncAvailable { get; set; } = true;
+
+        public bool IsHosting { get; set; }
+        public bool IsClient { get; set; }
+        public bool InGame { get; set; } = true;
+        public EntityId LocalPlayer { get; set; } = new(10);
+        public uint ClientWorldSession { get; set; } = 1;
+        public uint ServerWorldSession { get; set; } = 1;
+        public bool WorldAvailable { get; set; } = true;
+        public HashSet<uint> AliveEntities { get; } = [10, 20, 30];
+        public int MaxWireMessageBytes { get; set; } = VisualsWire.MaxMessageBytes;
+
+        public List<(object Peer, ushort MessageId, byte[] Body)> PeerMessages { get; } = [];
+        public List<(ushort MessageId, byte[] Body)> BroadcastMessages { get; } = [];
+        public List<string> Logs { get; } = [];
+
+        public int EntryCount => _entries.Count;
+        public bool WorldExists(EntityId entity) => AliveEntities.Contains(entity.Value);
+        public ulong CreateSyncOwner() => _nextSyncOwner++;
+        public void SendToPeer(object peer, ushort messageId, ReadOnlySpan<byte> body) =>
+            PeerMessages.Add((peer, messageId, body.ToArray()));
+        public void BroadcastToReadyNonHostPeers(ushort messageId, ReadOnlySpan<byte> body) =>
+            BroadcastMessages.Add((messageId, body.ToArray()));
+        public void Log(LogLevel level, string text) => Logs.Add($"{level}: {text}");
+
+        private static bool WinsOver(ulong ownerA, in VisualsNative.OverrideEntry a, ulong ownerB, in VisualsNative.OverrideEntry b)
+        {
+            var ap = (a.Flags & VisualsNative.FlagLocalPreview) != 0;
+            var bp = (b.Flags & VisualsNative.FlagLocalPreview) != 0;
+            if (ap != bp) return ap;
+            if (a.Priority != b.Priority) return a.Priority > b.Priority;
+            return ownerA > ownerB;
+        }
+
+        public int NativeSet(ulong owner, in VisualsNative.OverrideEntry entry)
+        {
+            if (!NativeAvailable) return VisualsNative.ErrUnavailable;
+            if (_revoked.Contains(owner)) return VisualsNative.ErrRevoked;
+            var local = (entry.Flags & VisualsNative.FlagLocalPreview) != 0;
+            var key = new RawKey(owner, entry.EntityId, entry.Slot, local);
+            if (entry.Mode == VisualsNative.ModeNone) _entries.Remove(key);
+            else _entries[key] = entry;
+            return VisualsNative.Ok;
+        }
+
+        public int NativeSetBatch(ulong owner, ReadOnlySpan<VisualsNative.OverrideEntry> entries)
+        {
+            if (!NativeAvailable) return VisualsNative.ErrUnavailable;
+            if (_revoked.Contains(owner)) return VisualsNative.ErrRevoked;
+            for (var i = 0; i < entries.Length; i++)
+                NativeSet(owner, in entries[i]);
+            return VisualsNative.Ok;
+        }
+
+        public int NativeClearSlot(ulong owner, uint entityId, uint slot, uint flags)
+        {
+            if (!NativeAvailable) return VisualsNative.ErrUnavailable;
+            var local = (flags & VisualsNative.FlagLocalPreview) != 0;
+            _entries.Remove(new RawKey(owner, entityId, slot, local));
+            return VisualsNative.Ok;
+        }
+
+        public int NativeClearEntity(ulong owner, uint entityId, uint flags)
+        {
+            if (!NativeAvailable) return VisualsNative.ErrUnavailable;
+            var local = (flags & VisualsNative.FlagLocalPreview) != 0;
+            foreach (var k in _entries.Keys.Where(k => k.Owner == owner && k.EntityId == entityId && k.LocalPreview == local).ToList())
+                _entries.Remove(k);
+            return VisualsNative.Ok;
+        }
+
+        public int NativeClearOwner(ulong owner)
+        {
+            if (!NativeAvailable) return VisualsNative.ErrUnavailable;
+            foreach (var k in _entries.Keys.Where(k => k.Owner == owner).ToList())
+                _entries.Remove(k);
+            return VisualsNative.Ok;
+        }
+
+        public int NativeGetEffective(uint entityId, uint slot, out VisualsNative.OverrideEntry entry)
+        {
+            entry = default;
+            if (!NativeAvailable) return VisualsNative.ErrUnavailable;
+            var found = false;
+            ulong bestOwner = 0;
+            foreach (var (k, v) in _entries)
+            {
+                if (k.EntityId != entityId || k.Slot != slot) continue;
+                if (!found || WinsOver(k.Owner, in v, bestOwner, in entry))
+                {
+                    found = true;
+                    bestOwner = k.Owner;
+                    entry = v;
+                }
+            }
+            return found ? VisualsNative.Ok : VisualsNative.ErrNotFound;
+        }
+    }
+
+    private readonly MockVisualsHost _host = new();
+    private ulong _currentOwner = 100;
+    private bool _onTickThread = true;
+
+    public VisualsRuntimeTests()
+    {
+        VisualsRuntime.Reset(_host);
+        VisualsRuntime.TickThreadCheckOverride = () => _onTickThread;
+        VisualsRuntime.CallerOwnerOverride = () => _currentOwner;
+    }
+
+    public void Dispose() => VisualsRuntime.Reset();
+
+    [Fact]
+    public void Priority_layering_tiebreak_show_hide_clear_and_effective_changed_filtering()
+    {
+        var player = new EntityId(10);
+        var helmA = new ItemId(1001);
+        var helmB = new ItemId(1002);
+        var helmC = new ItemId(1003);
+        var dyeRed = new ItemId(2001);
+
+        var events = new List<(EntityId Entity, VisualSlot Slot)>();
+        Action<EntityId, VisualSlot> sub = (e, s) => events.Add((e, s));
+        Visuals.EffectiveChanged += sub;
+        try
+        {
+            // Mod 1 (owner 100) sets Head at priority 0
+            _currentOwner = 100;
+            Visuals.Set(player, VisualOverride.Show(VisualSlot.Head, helmA, dyeRed, VisualOverrideFlags.ApplyWhenEmpty, priority: 0));
+            var eff = Visuals.Effective(player, VisualSlot.Head);
+            Assert.NotNull(eff);
+            Assert.Equal(helmA, eff!.Value.Item);
+            Assert.Equal(dyeRed, eff.Value.Dye);
+            Assert.Equal(VisualOverrideFlags.ApplyWhenEmpty, eff.Value.Flags);
+            Assert.Equal(0, eff.Value.Priority);
+            Assert.Single(events);
+            Assert.Single(_host.BroadcastMessages);
+
+            // Setting the exact same override again does NOT fire EffectiveChanged or broadcast
+            Visuals.Set(player, VisualOverride.Show(VisualSlot.Head, helmA, dyeRed, VisualOverrideFlags.ApplyWhenEmpty, priority: 0));
+            Assert.Single(events);
+            Assert.Single(_host.BroadcastMessages);
+
+            // Mod 2 (owner 50, lower owner) at priority -1 loses -> NO EffectiveChanged, NO broadcast
+            _currentOwner = 50;
+            Visuals.Set(player, VisualOverride.Show(VisualSlot.Head, helmC, priority: -1));
+            Assert.Equal(helmA, Visuals.Effective(player, VisualSlot.Head)!.Value.Item);
+            Assert.Single(events);
+            Assert.Single(_host.BroadcastMessages);
+
+            // Mod 3 (owner 200, higher owner) at equal priority 0 wins deterministic tiebreak!
+            _currentOwner = 200;
+            Visuals.Set(player, VisualOverride.Show(VisualSlot.Head, helmB, priority: 0));
+            Assert.Equal(helmB, Visuals.Effective(player, VisualSlot.Head)!.Value.Item);
+            Assert.Equal(2, events.Count);
+            Assert.Equal(2, _host.BroadcastMessages.Count);
+
+            // Mod 1 raises priority to 10 with Hide -> wins over Mod 3
+            _currentOwner = 100;
+            Visuals.Set(player, VisualOverride.Hide(VisualSlot.Head, priority: 10));
+            var hidden = Visuals.Effective(player, VisualSlot.Head);
+            Assert.NotNull(hidden);
+            Assert.True(hidden!.Value.Hidden);
+            Assert.Null(hidden.Value.Item);
+            Assert.Equal(10, hidden.Value.Priority);
+            Assert.Equal(3, events.Count);
+
+            // Mod 1 clears Head via VisualOverride.Clear -> falls back to Mod 3 (helmB)
+            Visuals.Set(player, VisualOverride.Clear(VisualSlot.Head));
+            Assert.Equal(helmB, Visuals.Effective(player, VisualSlot.Head)!.Value.Item);
+            Assert.Equal(4, events.Count);
+
+            // Mod 3 calls Clear -> falls back to Mod 2 (helmC)
+            _currentOwner = 200;
+            Visuals.Clear(player, VisualSlot.Head);
+            Assert.Equal(helmC, Visuals.Effective(player, VisualSlot.Head)!.Value.Item);
+            Assert.Equal(5, events.Count);
+
+            // Mod 2 calls ClearAll -> entity empties completely -> broadcasts ClearEntity!
+            _currentOwner = 50;
+            _host.BroadcastMessages.Clear();
+            Visuals.ClearAll(player);
+            Assert.Null(Visuals.Effective(player, VisualSlot.Head));
+            Assert.Equal(6, events.Count);
+            var clearMsg = Assert.Single(_host.BroadcastMessages);
+            Assert.Equal(VisualsWire.MsgClearEntity, clearMsg.MessageId);
+        }
+        finally
+        {
+            Visuals.EffectiveChanged -= sub;
+        }
+    }
+
+    [Fact]
+    public void Batch_set_emits_single_delta_and_only_changed_slots()
+    {
+        var player = new EntityId(20);
+        var events = new List<(EntityId Entity, VisualSlot Slot)>();
+        Action<EntityId, VisualSlot> sub = (e, s) => events.Add((e, s));
+        Visuals.EffectiveChanged += sub;
+        try
+        {
+            _currentOwner = 100;
+            ReadOnlySpan<VisualOverride> batch =
+            [
+                VisualOverride.Show(VisualSlot.Head, new ItemId(11), flags: VisualOverrideFlags.ClearDye),
+                VisualOverride.Show(VisualSlot.MainHand, new ItemId(22), flags: VisualOverrideFlags.PreserveAnimationSets),
+                VisualOverride.Hide(VisualSlot.Shield),
+                VisualOverride.Show(VisualSlot.Glider, new ItemId(33)),
+            ];
+            Visuals.Set(player, batch);
+
+            Assert.Equal(4, events.Count);
+            var msg = Assert.Single(_host.BroadcastMessages);
+            Assert.Equal(VisualsWire.MsgDelta, msg.MessageId);
+            Assert.True(VisualsWire.TryDecodeDelta(msg.Body, VisualsWire.MaxMessageBytes, out var decoded));
+            Assert.Equal(4, decoded!.Count);
+
+            Assert.Equal(new ItemId(11), Visuals.Effective(player, VisualSlot.Head)!.Value.Item);
+            Assert.Equal(VisualOverrideFlags.ClearDye, Visuals.Effective(player, VisualSlot.Head)!.Value.Flags);
+            Assert.True(Visuals.Effective(player, VisualSlot.Shield)!.Value.Hidden);
+            Assert.Equal(new ItemId(22), Visuals.Effective(player, VisualSlot.MainHand)!.Value.Item);
+            Assert.Equal(new ItemId(33), Visuals.Effective(player, VisualSlot.Glider)!.Value.Item);
+        }
+        finally
+        {
+            Visuals.EffectiveChanged -= sub;
+        }
+    }
+
+    [Fact]
+    public void Local_preview_wins_over_synced_server_overrides_and_clears_on_disconnect_and_world_change()
+    {
+        var localPlayer = new EntityId(10);
+        var serverHelm = new ItemId(500);
+        var previewHelm = new ItemId(600);
+        var serverChest = new ItemId(501);
+
+        // Simulate remote client receiving server snapshot on kiln:visuals
+        _host.IsClient = true;
+        _host.IsHosting = false;
+        _host.LocalPlayer = localPlayer;
+        _host.ClientWorldSession = 1;
+
+        var snap = Assert.Single(VisualsWire.EncodeSnapshotChunks([
+            new VisualsWireEntity(localPlayer.Value, (byte)((1 << (int)VisualSlot.Head) | (1 << (int)VisualSlot.UpperBody)),
+            [
+                new((byte)VisualSlot.Head, (byte)VisualsNative.ModeItem, 0, serverHelm.Value, 0),
+                new((byte)VisualSlot.UpperBody, (byte)VisualsNative.ModeItem, 0, serverChest.Value, 0),
+            ]),
+        ]));
+        Assert.True(VisualsRuntime.OnWireMessage(toServer: false, VisualsWire.MsgSnapshot, snap));
+        Assert.Equal(serverHelm, Visuals.Effective(localPlayer, VisualSlot.Head)!.Value.Item);
+        Assert.Equal(serverChest, Visuals.Effective(localPlayer, VisualSlot.UpperBody)!.Value.Item);
+
+        // Local preview overrides Head even at negative priority, never broadcasts to server!
+        _currentOwner = 100;
+        Visuals.SetLocalPreview(VisualOverride.Show(VisualSlot.Head, previewHelm, priority: -50));
+        Assert.Equal(previewHelm, Visuals.Effective(localPlayer, VisualSlot.Head)!.Value.Item);
+        Assert.Equal(serverChest, Visuals.Effective(localPlayer, VisualSlot.UpperBody)!.Value.Item);
+        Assert.Empty(_host.BroadcastMessages);
+
+        // ClearLocalPreview reveals underlying synced server helm
+        Visuals.ClearLocalPreview(VisualSlot.Head);
+        Assert.Equal(serverHelm, Visuals.Effective(localPlayer, VisualSlot.Head)!.Value.Item);
+
+        // Batch local preview + ClearAllLocalPreview
+        ReadOnlySpan<VisualOverride> tryOn =
+        [
+            VisualOverride.Show(VisualSlot.Head, previewHelm),
+            VisualOverride.Hide(VisualSlot.UpperBody),
+        ];
+        Visuals.SetLocalPreview(tryOn);
+        Assert.Equal(previewHelm, Visuals.Effective(localPlayer, VisualSlot.Head)!.Value.Item);
+        Assert.True(Visuals.Effective(localPlayer, VisualSlot.UpperBody)!.Value.Hidden);
+
+        Visuals.ClearAllLocalPreview();
+        Assert.Equal(serverHelm, Visuals.Effective(localPlayer, VisualSlot.Head)!.Value.Item);
+        Assert.Equal(serverChest, Visuals.Effective(localPlayer, VisualSlot.UpperBody)!.Value.Item);
+
+        // Set local preview again, then simulate disconnect -> clears BOTH synced and preview!
+        Visuals.SetLocalPreview(VisualOverride.Show(VisualSlot.Head, previewHelm));
+        VisualsRuntime.OnClientDisconnected();
+        Assert.Null(Visuals.Effective(localPlayer, VisualSlot.Head));
+        Assert.Null(Visuals.Effective(localPlayer, VisualSlot.UpperBody));
+        Assert.Equal(0, _host.EntryCount);
+
+        // Re-apply local preview in session 2, then switch to session 3 -> ClientPump clears stale preview
+        _host.ClientWorldSession = 2;
+        Visuals.SetLocalPreview(VisualOverride.Show(VisualSlot.Head, previewHelm));
+        Assert.Equal(previewHelm, Visuals.Effective(localPlayer, VisualSlot.Head)!.Value.Item);
+        _host.ClientWorldSession = 3;
+        VisualsRuntime.ClientPump();
+        Assert.Null(Visuals.Effective(localPlayer, VisualSlot.Head));
+    }
+
+    [Fact]
+    public void Sync_snapshot_delta_clear_entity_and_host_skip_and_malformed_packet_isolation()
+    {
+        var p1 = new EntityId(10);
+        var p2 = new EntityId(20);
+
+        // Server populates overrides
+        _currentOwner = 100;
+        Visuals.Set(p1, VisualOverride.Show(VisualSlot.Head, new ItemId(701)));
+        Visuals.Set(p2, VisualOverride.Hide(VisualSlot.Shield));
+
+        // Server sends full snapshot on Ready to remote peer
+        var peer = new object();
+        VisualsRuntime.SendSnapshotToPeer(peer);
+        var snapMsg = Assert.Single(_host.PeerMessages);
+        Assert.Equal(VisualsWire.MsgSnapshot, snapMsg.MessageId);
+
+        // Apply that snapshot on a fresh remote client host
+        var clientHost = new MockVisualsHost { IsClient = true, IsHosting = false };
+        VisualsRuntime.Reset(clientHost);
+        Assert.True(VisualsRuntime.OnWireMessage(toServer: false, snapMsg.MessageId, snapMsg.Body));
+        Assert.Equal(new ItemId(701), Visuals.Effective(p1, VisualSlot.Head)!.Value.Item);
+        Assert.True(Visuals.Effective(p2, VisualSlot.Shield)!.Value.Hidden);
+
+        // Malformed / client->server / unknown-id packets are rejected with zero mutations!
+        Assert.False(VisualsRuntime.OnWireMessage(toServer: true, snapMsg.MessageId, snapMsg.Body));
+        Assert.False(VisualsRuntime.OnWireMessage(toServer: false, VisualsWire.MsgDelta, [1, 0, 1, 0, 10, 0, 0, 0, 99, 1, 0]));
+        Assert.False(VisualsRuntime.OnWireMessage(toServer: false, 99, [1, 2, 3, 4]));
+        Assert.Equal(new ItemId(701), Visuals.Effective(p1, VisualSlot.Head)!.Value.Item);
+        Assert.True(Visuals.Effective(p2, VisualSlot.Shield)!.Value.Hidden);
+
+        // ClearEntity clears p2 without disturbing p1
+        var clearP2 = Assert.Single(VisualsWire.EncodeClearEntityChunks([p2.Value]));
+        Assert.True(VisualsRuntime.OnWireMessage(toServer: false, VisualsWire.MsgClearEntity, clearP2));
+        Assert.Equal(new ItemId(701), Visuals.Effective(p1, VisualSlot.Head)!.Value.Item);
+        Assert.Null(Visuals.Effective(p2, VisualSlot.Shield));
+
+        // On local host (IsHosting == true), OnWireMessage is a no-op (never duplicates sync owner entries)
+        var hostClient = new MockVisualsHost { IsClient = true, IsHosting = true };
+        VisualsRuntime.Reset(hostClient);
+        Assert.True(VisualsRuntime.OnWireMessage(toServer: false, snapMsg.MessageId, snapMsg.Body));
+        Assert.Equal(0, hostClient.EntryCount);
+
+        // Local host peer check skips local host peer (low 7 bits == 0 or matching local player) but never skips lab or remote peers
+        Assert.True(VisualsRuntime.IsLocalHostPeerId(0x100, isServer: false, isLab: false, peerPlayer: p1, hosting: true, localPlayer: p1));
+        Assert.False(VisualsRuntime.IsLocalHostPeerId(0x101, isServer: false, isLab: false, peerPlayer: p2, hosting: true, localPlayer: p1));
+        Assert.False(VisualsRuntime.IsLocalHostPeerId(0x4000_0000, isServer: false, isLab: true, peerPlayer: p1, hosting: true, localPlayer: p1));
+        Assert.False(VisualsRuntime.IsLocalHostPeerId(0x100, isServer: false, isLab: false, peerPlayer: p1, hosting: false, localPlayer: EntityId.None));
+    }
+
+    [Fact]
+    public void Mod_unload_recomputes_fallback_owner_broadcasts_delta_and_fires_effective_changed()
+    {
+        var p1 = new EntityId(10);
+        var p2 = new EntityId(20);
+        var events = new List<(EntityId Entity, VisualSlot Slot)>();
+        Action<EntityId, VisualSlot> sub = (e, s) => events.Add((e, s));
+        Visuals.EffectiveChanged += sub;
+        try
+        {
+            _currentOwner = 100; // Mod A (lower priority)
+            Visuals.Set(p1, VisualOverride.Show(VisualSlot.Head, new ItemId(101), priority: 0));
+
+            _currentOwner = 200; // Mod B (higher priority on p1, sole owner on p2)
+            Visuals.Set(p1, VisualOverride.Show(VisualSlot.Head, new ItemId(202), priority: 10));
+            Visuals.Set(p2, VisualOverride.Show(VisualSlot.Glider, new ItemId(303), priority: 0));
+
+            events.Clear();
+            _host.BroadcastMessages.Clear();
+
+            // Mod B unloads!
+            VisualsRuntime.OnOwnerUnloaded(200);
+
+            // p1 falls back to Mod A; p2 is completely empty
+            Assert.Equal(new ItemId(101), Visuals.Effective(p1, VisualSlot.Head)!.Value.Item);
+            Assert.Null(Visuals.Effective(p2, VisualSlot.Glider));
+
+            // EffectiveChanged fired for both (p1, Head) and (p2, Glider)
+            Assert.Contains((p1, VisualSlot.Head), events);
+            Assert.Contains((p2, VisualSlot.Glider), events);
+            Assert.Equal(2, events.Count);
+
+            // Broadcasted ClearEntity for p2 AND Delta fallback for p1
+            Assert.Contains(_host.BroadcastMessages, m => m.MessageId == VisualsWire.MsgClearEntity);
+            var deltaMsg = Assert.Single(_host.BroadcastMessages, m => m.MessageId == VisualsWire.MsgDelta);
+            Assert.True(VisualsWire.TryDecodeDelta(deltaMsg.Body, VisualsWire.MaxMessageBytes, out var changes));
+            var c = Assert.Single(changes!);
+            Assert.Equal(p1.Value, c.EntityId);
+            Assert.Equal(101u, c.ItemId);
+        }
+        finally
+        {
+            Visuals.EffectiveChanged -= sub;
+        }
+    }
+
+    [Fact]
+    public void Player_leave_and_entity_despawn_purge_overrides_and_broadcast_clear_entity()
+    {
+        var p1 = new EntityId(10);
+        var npc = new EntityId(20);
+
+        _currentOwner = 100;
+        Visuals.Set(p1, VisualOverride.Show(VisualSlot.Head, new ItemId(101)));
+        Visuals.Set(npc, VisualOverride.Show(VisualSlot.MainHand, new ItemId(202)));
+
+        // Player leave purges p1 immediately
+        _host.BroadcastMessages.Clear();
+        VisualsRuntime.PurgeEntity(p1);
+        Assert.Null(Visuals.Effective(p1, VisualSlot.Head));
+        Assert.Equal(new ItemId(202), Visuals.Effective(npc, VisualSlot.MainHand)!.Value.Item);
+        var leaveMsg = Assert.Single(_host.BroadcastMessages);
+        Assert.Equal(VisualsWire.MsgClearEntity, leaveMsg.MessageId);
+        Assert.True(VisualsWire.TryDecodeClearEntity(leaveMsg.Body, VisualsWire.MaxMessageBytes, out var leaveIds));
+        Assert.Equal([p1.Value], leaveIds!);
+
+        // NPC despawns -> ServerPump detects !WorldExists on poll interval and purges npc
+        _host.BroadcastMessages.Clear();
+        _host.AliveEntities.Remove(npc.Value);
+        for (var i = 0; i < 20; i++) VisualsRuntime.ServerPump();
+        Assert.Null(Visuals.Effective(npc, VisualSlot.MainHand));
+        var despawnMsg = Assert.Single(_host.BroadcastMessages);
+        Assert.Equal(VisualsWire.MsgClearEntity, despawnMsg.MessageId);
+        Assert.True(VisualsWire.TryDecodeClearEntity(despawnMsg.Body, VisualsWire.MaxMessageBytes, out var despawnIds));
+        Assert.Equal([npc.Value], despawnIds!);
+    }
+
+    [Fact]
+    public void Validation_threading_owner_and_capability_guards_throw_expected_exceptions()
+    {
+        var p = new EntityId(10);
+
+        // Invalid arguments
+        Assert.Throws<ArgumentException>(() => Visuals.Set(EntityId.None, VisualOverride.Show(VisualSlot.Head, new ItemId(1))));
+        Assert.Throws<ArgumentException>(() => Visuals.Set(p, VisualOverride.Show((VisualSlot)99, new ItemId(1))));
+        Assert.Throws<ArgumentException>(() => Visuals.Set(p, VisualOverride.Show(VisualSlot.Head, ItemId.None)));
+        Assert.Throws<ArgumentException>(() => Visuals.Set(p, VisualOverride.Show(VisualSlot.Head, new ItemId(1), dye: ItemId.None)));
+        Assert.Throws<ArgumentException>(() => Visuals.Set(p, new VisualOverride(VisualSlot.Head, new ItemId(1), Hidden: true)));
+        Assert.Throws<ArgumentException>(() => Visuals.Set(p, VisualOverride.Show(VisualSlot.Head, new ItemId(1), flags: (VisualOverrideFlags)(1 << 4))));
+        Assert.Throws<ArgumentException>(() => Visuals.Clear(EntityId.None, VisualSlot.Head));
+        Assert.Throws<ArgumentException>(() => Visuals.Clear(p, (VisualSlot)99));
+        Assert.Throws<ArgumentException>(() => Visuals.ClearAll(EntityId.None));
+        Assert.Throws<ArgumentException>(() => Visuals.Effective(p, (VisualSlot)99));
+        Assert.Null(Visuals.Effective(EntityId.None, VisualSlot.Head));
+
+        // Off tick thread
+        _onTickThread = false;
+        Assert.Throws<InvalidOperationException>(() => Visuals.Set(p, VisualOverride.Hide(VisualSlot.Head)));
+        Assert.Throws<InvalidOperationException>(() => Visuals.Clear(p, VisualSlot.Head));
+        Assert.Throws<InvalidOperationException>(() => Visuals.ClearAll(p));
+        _onTickThread = true;
+
+        // Outside mod code (owner 0)
+        _currentOwner = 0;
+        Assert.Throws<InvalidOperationException>(() => Visuals.Set(p, VisualOverride.Hide(VisualSlot.Head)));
+        Assert.Throws<InvalidOperationException>(() => Visuals.SetLocalPreview(VisualOverride.Hide(VisualSlot.Head)));
+        _currentOwner = 100;
+
+        // Capability guards
+        _host.EquipmentAvailable = false;
+        var eqEx = Assert.Throws<KilnUnavailableException>(() => Visuals.Set(p, VisualOverride.Hide(VisualSlot.Head)));
+        Assert.Equal(Visuals.EquipmentCapability, eqEx.Capability);
+        // Glider still works while equipment is off!
+        Visuals.Set(p, VisualOverride.Show(VisualSlot.Glider, new ItemId(77)));
+        Assert.Equal(new ItemId(77), Visuals.Effective(p, VisualSlot.Glider)!.Value.Item);
+
+        _host.GliderAvailable = false;
+        var glEx = Assert.Throws<KilnUnavailableException>(() => Visuals.Set(p, VisualOverride.Show(VisualSlot.Glider, new ItemId(78))));
+        Assert.Equal(Visuals.GliderCapability, glEx.Capability);
+    }
+}

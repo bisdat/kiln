@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MIT
+// Offline TestKit integration tests for Kiln.Visuals and KilnHarness.Visuals (Fakes/Visuals/).
+using Xunit;
+
+namespace Kiln.TestKit.Tests;
+
+public sealed class VisualsFakeModA : Mod;
+
+public sealed class VisualsFakeModB : Mod;
+
+public sealed unsafe class VisualsFakeTests
+{
+    private static VisualsNative.Table* T => (VisualsNative.Table*)KitBackend.Instance.Service(VisualsNative.Service, 1);
+
+    [Fact]
+    public void Table_matches_v1_abi_and_coverage_reports_recording_fake()
+    {
+        Assert.Equal(32, sizeof(VisualsNative.OverrideEntry));
+        Assert.Equal(148, sizeof(VisualsNative.StatusData));
+        Assert.Equal(64, sizeof(VisualsNative.Table));
+        Assert.True(T != null);
+        Assert.Equal((uint)sizeof(VisualsNative.Table), ((uint*)T)[0]);
+        Assert.Equal(1u, ((uint*)T)[1]);
+        Assert.Contains(Coverage.All, r => r.Area == "Visuals" &&
+            r.Kind == CoverageKind.RecordingFake &&
+            r.Capabilities.Contains(VisualsNative.Service) &&
+            r.Capabilities.Contains(Visuals.EquipmentCapability) &&
+            r.Capabilities.Contains(Visuals.GliderCapability));
+    }
+
+    [Fact]
+    public void Two_loaded_mods_compose_by_priority_and_unload_restores_fallback()
+    {
+        using var kiln = new KilnHarness();
+        var modA = kiln.Load<VisualsFakeModA>(new ModManifest("vis-a"));
+        var modB = kiln.Load<VisualsFakeModB>(new ModManifest("vis-b"));
+        kiln.Boot();
+        var player = kiln.Players.Join("Tester");
+        kiln.Step();
+
+        Assert.True(Visuals.Available);
+        Assert.True(Visuals.GliderAvailable);
+
+        var changed = new List<(EntityId Entity, VisualSlot Slot)>();
+        kiln.As(modA, () => Visuals.EffectiveChanged += (e, s) => changed.Add((e, s)));
+
+        var helmA = new ItemId(111);
+        var helmB = new ItemId(222);
+        var gliderB = new ItemId(333);
+
+        kiln.As(modA, () => Visuals.Set(player.Entity, VisualOverride.Show(VisualSlot.Head, helmA, priority: 0)));
+        Assert.Equal(helmA, kiln.Visuals.Effective(player.Entity, VisualSlot.Head)!.Value.Item);
+        Assert.Equal(1, kiln.Visuals.ActiveEntityCount);
+
+        kiln.As(modB, () =>
+        {
+            Visuals.Set(player.Entity, VisualOverride.Show(VisualSlot.Head, helmB, priority: 10));
+            Visuals.Set(player.Entity, VisualOverride.Show(VisualSlot.Glider, gliderB, priority: 0));
+        });
+        Assert.Equal(helmB, Visuals.Effective(player.Entity, VisualSlot.Head)!.Value.Item);
+        Assert.Equal(gliderB, Visuals.Effective(player.Entity, VisualSlot.Glider)!.Value.Item);
+        Assert.Equal(2, kiln.Visuals.EffectiveOf(player.Entity).Count);
+
+        // Local preview overrides server Head on client without touching server EffectiveChanged
+        kiln.Visuals.SetLocalPlayer(player.Entity);
+        var previewHelm = new ItemId(999);
+        kiln.As(modA, () => Visuals.SetLocalPreview(VisualOverride.Show(VisualSlot.Head, previewHelm)));
+        Assert.Equal(previewHelm, Visuals.Effective(player.Entity, VisualSlot.Head)!.Value.Item);
+        kiln.As(modA, () => Visuals.ClearLocalPreview(VisualSlot.Head));
+        Assert.Equal(helmB, Visuals.Effective(player.Entity, VisualSlot.Head)!.Value.Item);
+
+        // Unloading Mod B restores Mod A's Head and clears Glider!
+        changed.Clear();
+        kiln.Unload(modB);
+        kiln.Step();
+
+        Assert.Equal(helmA, Visuals.Effective(player.Entity, VisualSlot.Head)!.Value.Item);
+        Assert.Null(Visuals.Effective(player.Entity, VisualSlot.Glider));
+        Assert.Contains((player.Entity, VisualSlot.Head), changed);
+        Assert.Contains((player.Entity, VisualSlot.Glider), changed);
+        Assert.NotEmpty(kiln.Visuals.Calls);
+
+        // Unloading Mod A removes its overrides and its EffectiveChanged subscription!
+        changed.Clear();
+        kiln.Unload(modA);
+        kiln.Step();
+        Assert.Null(Visuals.Effective(player.Entity, VisualSlot.Head));
+        Assert.Empty(changed);
+    }
+
+    [Fact]
+    public void Disabling_capabilities_turns_Available_off_and_throws_KilnUnavailableException()
+    {
+        using var kiln = new KilnHarness();
+        var mod = kiln.Load<VisualsFakeModA>(new ModManifest("vis-cap"));
+        kiln.Boot();
+        var player = kiln.Players.Join("Tester");
+        kiln.Step();
+
+        kiln.Capabilities.Override(Visuals.EquipmentCapability, false);
+        Assert.False(Visuals.Available);
+        Assert.True(Visuals.GliderAvailable);
+
+        var ex = Assert.Throws<KilnUnavailableException>(() =>
+            kiln.As(mod, () => Visuals.Set(player.Entity, VisualOverride.Hide(VisualSlot.Head))));
+        Assert.Equal(Visuals.EquipmentCapability, ex.Capability);
+
+        kiln.Capabilities.Override(Visuals.GliderCapability, false);
+        Assert.False(Visuals.GliderAvailable);
+        var gex = Assert.Throws<KilnUnavailableException>(() =>
+            kiln.As(mod, () => Visuals.Set(player.Entity, VisualOverride.Show(VisualSlot.Glider, new ItemId(55)))));
+        Assert.Equal(Visuals.GliderCapability, gex.Capability);
+    }
+}

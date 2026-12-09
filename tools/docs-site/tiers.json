@@ -49,6 +49,7 @@
     "Kiln.Tools": "stable",
     "Kiln.Ui": "stable",
     "Kiln.Vfx": "stable",
+    "Kiln.Visuals": "stable",
     "Kiln.World": "stable"
   },
   "types": {

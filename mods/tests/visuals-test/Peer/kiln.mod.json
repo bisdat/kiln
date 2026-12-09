@@ -1,0 +1,9 @@
+{
+  "id": "visuals-test-peer",
+  "name": "Kiln.Visuals lab peer mod",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "entryAssembly": "VisualsPeer.dll",
+  "side": "server",
+  "description": "Companion peer mod for visuals-test verifying cross-mod priority resolution and cleanup under a separate KilnOwner."
+}

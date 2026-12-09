@@ -95,7 +95,9 @@ internal static class ServiceTick
          ("Kiln.Creatures", "Kiln.VillagerCombatStartup"),
          // 0.2.0-dev.32.16: Kiln.Build's transaction and job rows from the start (Shaper K2), and /build in every Kiln world
          // for hosts and admins without a mod asking for it (owner 12-03); its other rows still start at its first use
-         ("Kiln.Build", "Kiln.BuildStartup")];
+         ("Kiln.Build", "Kiln.BuildStartup"),
+         // 0.2.0-dev.32.30: Kiln.Visuals' kiln:visuals v1 channel before anyone joins, and its capability rows from startup
+         ("Kiln.Visuals", "Kiln.VisualsStartup")];
 
     /// <summary>Of <see cref="AutoStart"/>, the services the host starts right before the mods load (their OnLoad runs
     /// before the first service tick): rows a mod reads in OnLoad and that depend on no mod. Kiln.World's

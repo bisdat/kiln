@@ -28,7 +28,8 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_visuals.h:25",
-        "native/services/visuals/visuals.cpp:377"
+        "native/services/visuals/visuals.cpp:377",
+        "managed/services/Kiln.Visuals/VisualsNative.cs:9"
       ],
       "confidence": "checked",
       "note": "kiln.visuals v1 C ABI table (equipment and glider transmog overrides)"
@@ -62,9 +63,20 @@
           "at": "native/services/visuals/visuals_core.cpp:419"
         }
       ],
+      "api": [
+        "Visuals.Available",
+        "Visuals.Set",
+        "Visuals.Clear",
+        "Visuals.ClearAll",
+        "Visuals.Effective",
+        "Visuals.SetLocalPreview",
+        "Visuals.ClearLocalPreview",
+        "Visuals.ClearAllLocalPreview"
+      ],
       "evidence": [
         "native/services/visuals/visuals.cpp:151",
-        "native/services/visuals/visuals_core.cpp:419"
+        "native/services/visuals/visuals_core.cpp:419",
+        "managed/services/Kiln.Visuals/Visuals.cs:32"
       ],
       "confidence": "checked",
       "note": "Detour on ResolveEquipmentVisuals saving original masks, applying overrides/dyes, setting hide bits 22/23 without clearing itemInfo on weapon/shield hide, and recomputing masks across all 24 slots"
@@ -98,12 +110,51 @@
           "at": "native/services/visuals/visuals_core.cpp:541"
         }
       ],
+      "api": [
+        "Visuals.GliderAvailable",
+        "Visuals.Set"
+      ],
       "evidence": [
         "native/services/visuals/visuals.cpp:156",
-        "native/services/visuals/visuals_core.cpp:541"
+        "native/services/visuals/visuals_core.cpp:541",
+        "managed/services/Kiln.Visuals/Visuals.cs:35"
       ],
       "confidence": "checked",
       "note": "Mid-hook inside ResolveSpawnEntityRequest substituting override glider ItemInfo* when usedItem is EquipmentSlotType::Glider and override placedEntity GUID is non-zero"
+    },
+    "visuals.sync": {
+      "kind": "managed-row",
+      "sides": [
+        "client",
+        "server"
+      ],
+      "producer": "managed",
+      "class": 3,
+      "inputs": {
+        "capabilities": [
+          "kiln.visuals",
+          "kiln.net"
+        ]
+      },
+      "writes": [
+        {
+          "what": "Server-to-client kiln:visuals v1 snapshots, deltas, and ClearEntity messages written into client kiln.visuals under kiln.visuals.sync owner",
+          "at": "managed/services/Kiln.Visuals/VisualsRuntime.cs:695"
+        }
+      ],
+      "api": [
+        "Visuals.SyncCapability",
+        "Visuals.Set",
+        "Visuals.Clear",
+        "Visuals.ClearAll"
+      ],
+      "evidence": [
+        "managed/services/Kiln.Visuals/VisualsCapabilities.cs:10",
+        "managed/services/Kiln.Visuals/VisualsWire.cs:17",
+        "managed/services/Kiln.Visuals/VisualsRuntime.cs:281"
+      ],
+      "confidence": "checked",
+      "note": "Internal kiln:visuals v1 (required: false) replication channel syncing winning server overrides to ready non-host Kiln clients"
     }
   }
 }

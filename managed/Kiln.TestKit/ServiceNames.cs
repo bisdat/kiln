@@ -136,6 +136,7 @@ internal static class ServiceNames
         "kiln.ui.values",
         "kiln.ui.widgets",
         "kiln.vfx",
+        "kiln.visuals",
         "kiln.window_clock",
         "kiln.world",
         "kiln.world.area",
