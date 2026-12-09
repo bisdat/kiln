@@ -102,8 +102,6 @@ struct Script {
         uint32_t item = 0;
         uint32_t left = 0;
     } hand;
-    uint64_t chat_window = 0;                         // emf.tell / emf.broadcast: start of the 10 s window
-    int chat_lines = 0;                                // lines sent in it
     uint64_t call_start = 0;                           // the host clock at the start of the current call (moved on
                                                        // by the time its world-data writes took, up to 1 s)
     uint64_t call_credit = 0;                          // how far call_start was moved on in this call
@@ -212,7 +210,7 @@ struct Host::Impl {
     uint32_t present_session = 0;                        // the server session they are of
     std::atomic<int> ws_hooked{0};                       // the core's on_world_setting_changed: 0 not asked, 1 on, -1 refused
     std::atomic<int> moves{0};                           // emf.move requests in flight (each holds one place in the item queue)
-    std::function<uint64_t()> now_ms;                    // the clock of the chat limit and time limit (tests replace it)
+    std::function<uint64_t()> now_ms;                    // the clock of the time limit (tests replace it)
     uint64_t (*file_clock)() = nullptr;                  // the world-data files' clock (nullptr: GetTickCount64)
     // lua 1.14 offers: to the core every script is one owner, so the host keeps which script offered which entity
     std::map<uint32_t, void*> offer_slots;               // entity -> its OfferSlot (bindings.cpp)

@@ -1324,11 +1324,11 @@ typedef struct EmfApi {
      * chat must be on: always on a dedicated server; in a game you host with [chat] players=1. In a game you host a line
      * for the host itself becomes a notify (the host's own game does not show the server's lines). '\n' splits lines: at
      * most EMF_CHAT_MAX_LINES per call (the next becomes "...", the rest are dropped; the log has every line), each cut at
-     * EMF_CHAT_LINE_BYTES bytes; control characters become '?'. A mod may send at most 30 lines in 10 s (more are refused
-     * and logged). The line reaches the player after the server's next network step. Inside a callback on `world` it is
-     * queued at once, anywhere else after the server world's next step. True when queued; false (logged) when refused:
-     * not a server world, no such player or no account for them, players' chat is off, the limit, or the server's chat
-     * functions were not found on this game build. */
+     * EMF_CHAT_LINE_BYTES bytes; control characters become '?'. Upstream EMF caps a mod at 30 lines in 10 s; Kiln
+     * enforces no per-mod line budget (kiln#215). The line reaches the player after the server's next network step.
+     * Inside a callback on `world` it is queued at once, anywhere else after the server world's next step. True when
+     * queued; false (logged) when refused: not a server world, no such player or no account for them, players' chat is
+     * off, or the server's chat functions were not found on this game build. */
     bool (*chat_tell)(EmfWorld* world, uint32_t player, const char* text);
     /* chat_tell for every player connected to the server (on a dedicated server all of them; in a game you host the guests,
      * and a notify for the host). Same line rules and limit (a broadcast counts its lines once). Any thread. True when

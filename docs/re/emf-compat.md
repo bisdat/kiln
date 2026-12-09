@@ -254,6 +254,7 @@ point.
     a trailing newline) are now skipped, as on EMF. Rate policy is unchanged: 30 lines per mod in a rolling 10 s.
     Failed-send budgeting, the Lua host's higher upstream budget
     and connections without spawned entities remain differences ([parity](../kiln/emf-parity.md#c-api)).
+    Follow-up: kiln#215 / #220 dropped the rolling 30-line / 10 s budget, in the C API and the Lua host alike.
   - `player_name` comes from `kiln.chat.find_player`, else `kiln.players`.
   - Upcoming `player_character_name` uses the appended `kiln.players.character_name` at the call on the server's
     thread, not the platform-name snapshot. Native players reuses kiln.items' existing qualified
