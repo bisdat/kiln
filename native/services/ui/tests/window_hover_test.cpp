@@ -227,12 +227,17 @@ int main() {
     s = frame({});
     CHECK(!s.list && !s.page);
 
-    // ---- t_set_tooltip wraps long text, keeps short text tight, overrides previous, handles null/empty ----
+    // ---- t_set_tooltip wraps long text, keeps short text tight, overrides previous, clamps narrow viewports, notes CJK, handles null/empty ----
     {
-        auto measure_tip = [](KilnStr first, const KilnStr* second = nullptr) -> ImVec2 {
-            ImGui::GetIO().DisplaySize = ImVec2(1920.0f, 1080.0f);
+        struct TipResult {
+            ImVec2 size{0, 0};
+            bool first_hidden = false;
+            bool winner_visible = false;
+        };
+        auto measure_tip = [](KilnStr first, const KilnStr* second = nullptr, float display_w = 1920.0f) -> TipResult {
+            ImGui::GetIO().DisplaySize = ImVec2(display_w, 1080.0f);
             ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
-            ImVec2 tip_size(0, 0);
+            TipResult r;
             for (int pass = 0; pass < 2; ++pass) {
                 ImGui::NewFrame();
                 kui::drawing = true;
@@ -240,29 +245,57 @@ int main() {
                 if (second) kui_draw::t_set_tooltip(*second);
                 kui::drawing = false;
                 ImGui::Render();
-                if (ImGuiWindow* w = ImGui::FindWindowByName("##Tooltip_00")) tip_size = w->Size;
+                ImGuiWindow* w0 = ImGui::FindWindowByName("##Tooltip_00");
+                if (second) {
+                    ImGuiWindow* w1 = ImGui::FindWindowByName("##Tooltip_01");
+                    r.first_hidden = w0 && w0->Hidden;
+                    r.winner_visible = w1 && w1->Active && !w1->Hidden;
+                    r.size = w1 ? w1->Size : ImVec2(0, 0);
+                } else {
+                    r.first_hidden = false;
+                    r.winner_visible = w0 && w0->Active && !w0->Hidden;
+                    r.size = w0 ? w0->Size : ImVec2(0, 0);
+                }
             }
-            return tip_size;
+            return r;
         };
         const char* long_txt =
             "Gather focus: the mod takes only that one item from the ground, chests and corpses. "
             "A plant or crop that gives it is harvested whole, so the rest of what it gives comes along too; "
             "with a bag rule on the whole harvest has to fit. You can still take anything yourself with E.";
         const char* short_txt = "Short tip";
+        const char* cjk_txt = "\xE4\xB8\xAD\xE6\x96\x87";
         const KilnStr k_long{long_txt, std::strlen(long_txt)};
         const KilnStr k_short{short_txt, std::strlen(short_txt)};
-        const KilnStr k_null{nullptr, 0};
+        const KilnStr k_null{nullptr, 5};
+        const KilnStr k_empty{"", 0};
+        const KilnStr k_cjk{cjk_txt, std::strlen(cjk_txt)};
 
-        const ImVec2 long_sz = measure_tip(k_long);
-        const ImVec2 short_sz = measure_tip(k_short);
-        const ImVec2 override_sz = measure_tip(k_long, &k_short);
+        const TipResult long_r = measure_tip(k_long);
+        const TipResult short_r = measure_tip(k_short);
+        const TipResult ov_short = measure_tip(k_long, &k_short);
+        const TipResult ov_long = measure_tip(k_short, &k_long);
+        const TipResult narrow_r = measure_tip(k_long, nullptr, 400.0f);
         (void)measure_tip(k_null);
+        (void)measure_tip(k_empty);
 
-        const float max_expected_w = ImGui::GetFontSize() * 30.0f + ImGui::GetStyle().WindowPadding.x * 2.0f + 16.0f;
-        CHECK(long_sz.x > 0.0f && long_sz.x <= max_expected_w);
-        CHECK(long_sz.y > short_sz.y * 2.0f);
-        CHECK(short_sz.x > 0.0f && short_sz.x < long_sz.x * 0.5f);
-        CHECK(std::fabs(override_sz.x - short_sz.x) < 1.0f && std::fabs(override_sz.y - short_sz.y) < 1.0f);
+        const float pad = ImGui::GetStyle().WindowPadding.x * 2.0f + 16.0f;
+        const float max_expected_w = ImGui::GetFontSize() * 30.0f + pad;
+        CHECK(long_r.winner_visible && long_r.size.x > 0.0f && long_r.size.x <= max_expected_w);
+        CHECK(long_r.size.y > short_r.size.y * 2.0f);
+        CHECK(short_r.winner_visible && short_r.size.x > 0.0f && short_r.size.x < long_r.size.x * 0.5f);
+        CHECK(ov_short.first_hidden && ov_short.winner_visible);
+        CHECK(std::fabs(ov_short.size.x - short_r.size.x) < 1.0f && std::fabs(ov_short.size.y - short_r.size.y) < 1.0f);
+        CHECK(ov_long.first_hidden && ov_long.winner_visible);
+        CHECK(std::fabs(ov_long.size.x - long_r.size.x) < 1.0f && std::fabs(ov_long.size.y - long_r.size.y) < 1.0f);
+        CHECK(narrow_r.winner_visible && narrow_r.size.x > 0.0f && narrow_r.size.x <= 400.0f * 0.45f + pad);
+        CHECK(narrow_r.size.y > long_r.size.y);
+
+        kui::g_text_cjk.store(false, std::memory_order_relaxed);
+        (void)measure_tip(k_short);
+        CHECK(!kui::g_text_cjk.load(std::memory_order_relaxed));
+        (void)measure_tip(k_cjk);
+        CHECK(kui::g_text_cjk.load(std::memory_order_relaxed));
     }
 
     ImGui::DestroyContext();
