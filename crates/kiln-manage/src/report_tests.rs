@@ -4329,4 +4329,23 @@ fn prefer_system32_status_appears_in_support_report_summary_and_findings() {
     assert!(r_clean.summary.contains("Steam PreferSystem32: no"), "{}", r_clean.summary);
     assert!(r_clean.summary.contains("PreferSystem32: no"), "{}", r_clean.summary);
     assert!(!ids(&r_clean).contains(&"not-loaded"));
+
+    // Dedicated server with game PreferSystem32: names enshrouded_server.exe, never advises Steam > Exit
+    let srv = Fx::healthy("ps32-server");
+    srv.rm("kiln/state/boot.json");
+    srv.rm("kiln/logs/proxy.log");
+    let mut srv_inst = srv.install(Platform::Windows);
+    srv_inst.kind = GameKind::Server;
+    srv_inst.exe = "enshrouded_server.exe".into();
+    let mut srv_input = srv.input();
+    srv_input.install = Some(srv_inst);
+    srv_input.prefer_system32 = Some(crate::report::PreferSystem32Report {
+        launcher: Some(true),
+        steam: Some(true),
+        game: Some(true),
+    });
+    let r_srv = build(&srv_input);
+    assert!(r_srv.summary.contains("PreferSystem32: yes (enshrouded_server.exe has PreferSystem32Images)"), "{}", r_srv.summary);
+    let n_srv = finding(&r_srv, "not-loaded");
+    assert!(n_srv.text.contains("enshrouded_server.exe") && !n_srv.text.contains("Steam > Exit"), "{}", n_srv.text);
 }

@@ -14,7 +14,7 @@ import { noticeFailures, startKey, useDismissedStart } from "../shell/startFailu
 // none; only another one than that is named here, in one small line that leads to Settings.
 // The modpack offer is a working dialog (src/pages/servers/ModpackOffer.tsx, loaded when it exists).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useState, type ComponentType } from "react";
+import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import * as api from "../api/commands";
 import type { BootState, GameInstall, LastServer, ProxyKind, StartFailure } from "../api/commands";
@@ -35,7 +35,7 @@ import { useUpdate } from "../api/update";
 import { rich, t, useT } from "../i18n";
 import { ArchText, Banner, Button, Cones, Field, KeyValue, Modal, PathPicker, TaskProgress, errorText, toast } from "../ui";
 import { BuildPackNote, StartModal, UnknownBuild, useStartSetup, useStartWord } from "../components/GameStart";
-import { PreferSystem32Notice } from "../components/PreferSystem32Banner";
+import { PreferSystem32Notice, clearPreferSystem32Dismissed } from "../components/PreferSystem32Banner";
 import { WithoutModsNote, withoutModsLines } from "../components/WithoutModsNote";
 import { OverlayAnyway, overlayAsideTools } from "../components/OverlayAnyway";
 import { SendToSupport } from "../community/parts";
@@ -150,6 +150,9 @@ function PlayFor({ game, ctl, onAdded }: { game: GameInstall; ctl: PlayControl; 
   const profiles = useProfiles();
   const mods = useMods(game);
   useEnsureProfile(game);
+  useEffect(() => {
+    if (!ctl.preferSystem32) clearPreferSystem32Dismissed(game.id);
+  }, [game.id, ctl.preferSystem32]);
   const pending = useQuery({ queryKey: qk.pending(game.id), queryFn: () => api.modpackPending(game.id), refetchInterval: usePoll(15000) });
   const [vanillaOpen, setVanillaOpen] = useState(false);
   const [offerOpen, setOfferOpen] = useState(false);

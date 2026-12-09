@@ -2345,9 +2345,9 @@ pub fn build(input: &ReportInput) -> Report {
         });
         if ps.game.is_some() || (running.is_some() && cfg!(windows)) {
             let _ = writeln!(g, "PreferSystem32: {}", match ps.game {
-                Some(true) => "yes (enshrouded.exe has PreferSystem32Images)",
-                Some(false) => "no",
-                None => "unknown",
+                Some(true) => format!("yes ({} has PreferSystem32Images)", i.exe),
+                Some(false) => "no".into(),
+                None => "unknown".into(),
             });
         }
         facts.side = Some(if i.kind == GameKind::Client { "client" } else { "server" });
@@ -4068,7 +4068,18 @@ fn progress_step(p: &crate::start_progress::Progress) -> Option<String> {
     Some(if more.is_empty() { label.to_string() } else { format!("{label} ({})", more.join(", ")) })
 }
 
-fn prefer_system32_why(ps: &PreferSystem32Report, game_running: bool) -> String {
+fn prefer_system32_why(ps: &PreferSystem32Report, game_running: bool, via_steam: bool, exe: &str) -> String {
+    if !via_steam {
+        let launcher = if ps.launcher == Some(true) {
+            " Kiln Launcher also inherited this flag (often from its installer): close and reopen Kiln Launcher from the Start menu before starting again."
+        } else {
+            ""
+        };
+        return format!(
+            " Windows started {exe} with \"Prefer System32\" image loading (PreferSystem32Images), so Windows loaded System32's dinput8.dll instead of Kiln's. \
+             Close {exe} and start it again.{launcher} If it happens again, check Windows Exploit Protection settings for {exe}."
+        );
+    }
     let who = if game_running || ps.game == Some(true) {
         " Windows started enshrouded.exe with \"Prefer System32\" image loading (PreferSystem32Images), so Windows loaded System32's dinput8.dll instead of Kiln's."
     } else {
@@ -4093,9 +4104,10 @@ fn check_not_loaded(cx: &mut Ctx, install: Option<&GameInstall>, dirs: Option<&D
         return;
     }
     let ps = &facts.prefer_system32;
+    let via_steam = i.kind == GameKind::Client && !facts.direct;
     let ps_why = (ps.game == Some(true) && !proxy_log_current)
-        .then(|| prefer_system32_why(ps, facts.running))
-        .or_else(|| (!facts.running && ps.steam == Some(true)).then(|| prefer_system32_why(ps, false)));
+        .then(|| prefer_system32_why(ps, facts.running, via_steam, &i.exe))
+        .or_else(|| (via_steam && !facts.running && ps.steam == Some(true)).then(|| prefer_system32_why(ps, false, true, &i.exe)));
     let proton = i.platform == Platform::Proton;
     let why = if let Some(w) = ps_why {
         w
@@ -4807,6 +4819,29 @@ mod prefer_system32_report_tests {
         assert_eq!(f_game.len(), 1);
         assert_eq!(f_game[0].id, "not-loaded");
         assert!(f_game[0].text.contains("Steam itself does not have this flag") && f_game[0].text.contains("Exploit Protection"), "{:?}", f_game);
+
+        // Direct client or dedicated server: never blames Steam > Exit
+        let mut srv = inst.clone();
+        srv.kind = GameKind::Server;
+        srv.exe = "enshrouded_server.exe".into();
+        let mut cx = Ctx {
+            game: Some(&dir),
+            red: &red,
+            exclude: &[],
+            files: Vec::new(),
+            left_out: Vec::new(),
+            total: 0,
+            errors: Vec::new(),
+            findings: Vec::new(),
+        };
+        let stopped_steam_flag = Facts {
+            running: false,
+            prefer_system32: PreferSystem32Report { launcher: Some(false), steam: Some(true), game: None },
+            ..Default::default()
+        };
+        std::fs::write(dir.join("enshrouded.log"), "ok\n").unwrap();
+        check_not_loaded(&mut cx, Some(&srv), None, true, None, None, false, false, &stopped_steam_flag);
+        assert!(!cx.findings[0].text.contains("Steam > Exit"), "{:?}", cx.findings);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

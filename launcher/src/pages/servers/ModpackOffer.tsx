@@ -69,6 +69,8 @@ export default function ModpackOffer({ gameId, lastServer, open, onClose }: { ga
         invalidateGame(qc, gameId);
       }
       await api.launchBegin(gameId, "profile").catch((e) => { if (isAlreadyStarting(e)) throw e; });
+      qc.setQueryData(["launch_progress", gameId], null);
+      qc.setQueryData<api.BootState | undefined>(qk.launchState(gameId), (old) => (old ? { ...old, preferSystem32: null } : old));
       void qc.invalidateQueries({ queryKey: ["launch_progress", gameId] });
       await cookBeforePlay(gameId, cookingNotice);
       // the warning before Play, as Play's own start has it

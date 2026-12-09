@@ -116,11 +116,15 @@ pub fn steam_uri(app_id: u32) -> String {
     format!("steam://rungameid/{app_id}")
 }
 
-/// Only `steam://` URIs without whitespace, quotes or control characters are handed to the desktop.
+/// Only non-empty `steam://` URIs without whitespace, quotes, shell/explorer metacharacters or control characters are handed to the desktop.
 fn check_uri(uri: &str) -> Result<()> {
-    let ok = uri.starts_with("steam://")
+    let ok = uri.strip_prefix("steam://").is_some_and(|rest| !rest.is_empty())
         && uri.len() < 512
-        && !uri.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '`' | '<' | '>' | '|' | '^'));
+        && !uri.chars().any(|c| {
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(c, '"' | '\'' | '`' | '<' | '>' | '|' | '^' | '&' | ';' | '$' | '%' | '(' | ')' | '\\' | ',')
+        });
     if ok { Ok(()) } else { Err(Error::invalid(format!("not a steam:// URI: {uri:?}"))) }
 }
 
@@ -187,12 +191,14 @@ fn shell_execute_open(uri: &str) -> Result<()> {
 fn explorer_exe() -> std::path::PathBuf {
     let root = std::env::var_os("SystemRoot")
         .or_else(|| std::env::var_os("WINDIR"))
+        .filter(|r| !r.is_empty() && std::path::Path::new(r).is_absolute())
         .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
     std::path::PathBuf::from(root).join("explorer.exe")
 }
 
 #[cfg(windows)]
 fn spawn_explorer_uri(uri: &str, parent: &std::os::windows::io::OwnedHandle) -> Result<()> {
+    check_uri(uri)?;
     let exe = explorer_exe();
     let dir = exe.parent().unwrap_or_else(|| std::path::Path::new(r"C:\Windows"));
     let out = std::fs::OpenOptions::new()
@@ -288,6 +294,15 @@ pub fn pid_prefers_system32(pid: u32) -> Option<bool> {
     }
 }
 
+/// Whether `parent` started at or before `child` (guarding against Windows PID reuse).
+#[cfg(any(windows, test))]
+fn parent_not_newer(parent: Option<std::time::SystemTime>, child: Option<std::time::SystemTime>) -> bool {
+    match (parent, child) {
+        (Some(p), Some(c)) => p <= c + Duration::from_secs(2),
+        _ => true,
+    }
+}
+
 /// Whether running `steam.exe` (preferring `game_pid`'s parent when it is `steam.exe`) has `PreferSystem32Images`.
 pub fn steam_prefers_system32(game_pid: Option<u32>) -> Option<bool> {
     #[cfg(windows)]
@@ -296,6 +311,7 @@ pub fn steam_prefers_system32(game_pid: Option<u32>) -> Option<bool> {
         if let Some(gp) = game_pid
             && let Some(ppid) = crate::proc::parent_pid(gp)
             && steams.iter().any(|p| p.pid == ppid)
+            && parent_not_newer(crate::proc::start_time(ppid), crate::proc::start_time(gp))
             && let Some(on) = pid_prefers_system32(ppid)
         {
             return Some(on);
@@ -323,9 +339,67 @@ fn kiln_in_game(game_dir: &std::path::Path) -> bool {
         || matches!(crate::pe::classify_proxy(&game_dir.join(crate::install::PROXY)), Ok(p) if p.kind == crate::pe::ProxyKind::Kiln)
 }
 
+/// Active `kiln/play-once.ini` asking for Vanilla (not expired): Windows' loader skips `dinput8.dll` when
+/// `PreferSystem32Images` is set, so `play-once.ini` remains unconsumed on disk; a Vanilla launch must never warn.
+#[cfg(any(windows, test))]
+fn pending_vanilla(game_dir: &std::path::Path, now: i64) -> bool {
+    let Ok(bytes) = std::fs::read(game_dir.join(crate::paths::game::PLAY_ONCE)) else { return false };
+    crate::playonce::decide_detail(&bytes, now, false, true).status == crate::playonce::PlayOnceStatus::Vanilla
+}
+
+/// Selects the running client PID affected by `PreferSystem32Images` across all matching `enshrouded.exe` processes
+/// `(pid, parent_pid, prefers_system32, proxy_log_current)`. Returns `None` if any matching process already loaded
+/// Kiln's proxy (`proxy_log_current`), or if none carries `PreferSystem32Images`. When both a parent stub and child
+/// process exist, prefers the child process.
+#[cfg(any(windows, test))]
+fn select_prefer_system32_pid(candidates: &[(u32, Option<u32>, Option<bool>, bool)]) -> Option<u32> {
+    if candidates.iter().any(|(_, _, _, current)| *current) {
+        return None;
+    }
+    let flagged: Vec<(u32, Option<u32>)> = candidates
+        .iter()
+        .filter(|(_, _, ps, _)| *ps == Some(true))
+        .map(|(pid, ppid, _, _)| (*pid, *ppid))
+        .collect();
+    if flagged.is_empty() {
+        return None;
+    }
+    flagged
+        .iter()
+        .rev()
+        .find(|(_, ppid)| ppid.is_some_and(|parent| candidates.iter().any(|(pid, _, _, _)| *pid == parent)))
+        .or_else(|| flagged.last())
+        .map(|(pid, _)| *pid)
+}
+
+#[cfg(windows)]
+fn any_matching_boot_or_progress_current(install: &GameInstall, procs: &[ProcessInfo]) -> bool {
+    let boot_path = install.path.join(crate::paths::game::BOOT_JSON);
+    if let Ok(Some(boot)) = crate::state::read_boot(&install.path)
+        && procs.iter().any(|p| p.pid == boot.pid)
+    {
+        let written = std::fs::metadata(&boot_path).and_then(|m| m.modified()).ok();
+        if procs.iter().any(|p| p.pid == boot.pid && written_after_start(written, crate::proc::start_time(p.pid))) {
+            return true;
+        }
+    }
+    let prog_path = install.path.join(crate::start_progress::PROGRESS_JSON);
+    if let Ok(text) = std::fs::read_to_string(&prog_path)
+        && let Some(prog) = crate::start_progress::parse_progress(&text)
+        && procs.iter().any(|p| p.pid == prog.pid)
+    {
+        let written = std::fs::metadata(&prog_path).and_then(|m| m.modified()).ok();
+        if procs.iter().any(|p| p.pid == prog.pid && written_after_start(written, crate::proc::start_time(p.pid))) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Inspects the running client for `install`: when Kiln is installed, has not booted (`boot_current || progress_current`
-/// false, `proxy.log` not written in this run), and Windows started `enshrouded.exe` with `PreferSystem32Images`,
-/// returns `Some(PreferSystem32)` with Steam's and the launcher's status. Returns `None` outside Windows.
+/// false, `proxy.log` not written in this run, not a pending Vanilla start), and Windows started `enshrouded.exe` with
+/// `PreferSystem32Images`, returns `Some(PreferSystem32)` with Steam's and the launcher's status. Returns `None` outside
+/// Windows.
 pub fn client_prefer_system32(install: &GameInstall, boot_current: bool, progress_current: bool) -> Option<PreferSystem32> {
     #[cfg(not(windows))]
     {
@@ -334,26 +408,41 @@ pub fn client_prefer_system32(install: &GameInstall, boot_current: bool, progres
     }
     #[cfg(windows)]
     {
-        if install.kind != crate::game::GameKind::Client || boot_current || progress_current || !kiln_in_game(&install.path) {
+        if install.kind != crate::game::GameKind::Client
+            || boot_current
+            || progress_current
+            || pending_vanilla(&install.path, crate::util::now_unix())
+            || !kiln_in_game(&install.path)
+        {
             return None;
         }
-        let proc_info = crate::proc::find_game(install).ok().flatten()?;
-        let game_ps = pid_prefers_system32(proc_info.pid);
-        if game_ps != Some(true) {
+        let procs = crate::proc::find_game_all(install).ok()?;
+        if procs.is_empty() || any_matching_boot_or_progress_current(install, &procs) {
             return None;
         }
-        let started = crate::proc::start_time(proc_info.pid);
         let proxy_log_written = std::fs::metadata(install.path.join(crate::paths::game::PROXY_LOG))
             .and_then(|m| m.modified())
             .ok();
-        let proxy_log_current = written_after_start(proxy_log_written, started);
+        let candidates: Vec<(u32, Option<u32>, Option<bool>, bool)> = procs
+            .iter()
+            .map(|p| {
+                let started = crate::proc::start_time(p.pid);
+                (
+                    p.pid,
+                    crate::proc::parent_pid(p.pid),
+                    pid_prefers_system32(p.pid),
+                    written_after_start(proxy_log_written, started),
+                )
+            })
+            .collect();
+        let target_pid = select_prefer_system32_pid(&candidates)?;
         detect_prefer_system32(
-            proc_info.pid,
+            target_pid,
             true,
-            boot_current || progress_current,
-            proxy_log_current,
-            game_ps,
-            steam_prefers_system32(Some(proc_info.pid)),
+            false,
+            false,
+            Some(true),
+            steam_prefers_system32(Some(target_pid)),
             crate::server::run::launcher_prefers_system32(),
         )
     }
@@ -957,5 +1046,68 @@ mod start_tests {
             detect_prefer_system32(102, true, false, false, Some(true), Some(false), Some(false)),
             Some(PreferSystem32 { pid: 102, steam_prefers_system32: Some(false), launcher_prefers_system32: Some(false) })
         );
+    }
+
+    #[test]
+    fn check_uri_rejects_metacharacters_and_empty_steam_uris() {
+        use super::check_uri;
+        for ok in [
+            "steam://rungameid/1203620",
+            "steam://run/1203620//--kiln-unverified-start=0123456789abcdef/",
+            "steam://open/keyboard",
+        ] {
+            assert!(check_uri(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "steam://",
+            "https://example.com",
+            "steam://run 1",
+            "steam://rungameid/1\t2",
+            "steam://rungameid/1\n2",
+            "steam://x\"&calc",
+            "steam://x&calc",
+            "steam://x;calc",
+            "steam://x|calc",
+            "steam://x$calc",
+            "steam://%COMSPEC%",
+            "steam://a,b",
+            "steam://a\\b",
+            "steam://a(b)",
+        ] {
+            assert_eq!(check_uri(bad).unwrap_err().code, ErrorCode::InvalidArgument, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn select_prefer_system32_handles_multiple_pids_and_pending_vanilla() {
+        use super::{parent_not_newer, pending_vanilla, select_prefer_system32_pid};
+        // Stub (pid 100) + real child (pid 200) where child loaded Kiln: must NOT trigger
+        assert_eq!(select_prefer_system32_pid(&[(100, Some(50), Some(true), false), (200, Some(100), Some(false), true)]), None);
+        // Stub (pid 100) + real child (pid 200), neither loaded Kiln: prefers child (pid 200)
+        assert_eq!(select_prefer_system32_pid(&[(100, Some(50), Some(true), false), (200, Some(100), Some(true), false)]), Some(200));
+        // Unflagged processes (normal start before proxy.log/boot.json exists): None
+        assert_eq!(select_prefer_system32_pid(&[(100, Some(50), Some(false), false)]), None);
+
+        // Parent PID timestamp guard against PID reuse
+        let t0 = UNIX_EPOCH + Duration::from_secs(1_793_970_000);
+        assert!(parent_not_newer(Some(t0 - Duration::from_secs(10)), Some(t0)));
+        assert!(!parent_not_newer(Some(t0 + Duration::from_secs(10)), Some(t0)));
+
+        // Pending Vanilla play-once flag suppresses PreferSystem32 while active
+        let dir = std::env::temp_dir().join(format!("km-ps32-vanilla-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let now = 1_793_970_000;
+        crate::playonce::write(&dir, &crate::playonce::PlayOnce {
+            mode: crate::playonce::PlayOnceMode::Vanilla,
+            created: now,
+            nonce: "0123456789abcdef0123456789abcdef".into(),
+            profile: None,
+        }).unwrap();
+        assert!(pending_vanilla(&dir, now + 5));
+        assert!(!pending_vanilla(&dir, now + crate::playonce::MAX_AGE_S + 10));
+        crate::playonce::clear(&dir).unwrap();
+        assert!(!pending_vanilla(&dir, now + 5));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

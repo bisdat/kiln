@@ -230,6 +230,13 @@ export function useBackendEvents() {
         void qc.fetchQuery({ queryKey: ["launch_progress", e.gameId], queryFn: () => api.launchProgress(e.gameId), staleTime: 0 }).catch(() => {});
         return;
       }
+      if (e.kind === "stopped") {
+        qc.setQueryData(["launch_progress", e.gameId], null);
+        qc.setQueryData<api.BootState | undefined>(qk.launchState(e.gameId), (old) => (old ? { ...old, preferSystem32: null } : old));
+      } else if (e.kind === "started") {
+        qc.setQueryData<api.StartTimeline | null | undefined>(["launch_progress", e.gameId], (old) => (old?.preferSystem32 ? null : old));
+        qc.setQueryData<api.BootState | undefined>(qk.launchState(e.gameId), (old) => (old?.preferSystem32 ? { ...old, preferSystem32: null } : old));
+      }
       if (e.status) qc.setQueryData(qk.gameStatus(e.gameId), e.status);
       invalidateGame(qc, e.gameId);
     }));

@@ -288,6 +288,11 @@ pub(crate) fn start_tracked() -> bool {
     STARTS.lock().unwrap_or_else(|e| e.into_inner()).values().any(|t| !t.seen)
 }
 
+/// Whether the launcher is currently tracking a Vanilla launch for `game_id`.
+pub(crate) fn is_vanilla_start(game_id: &str) -> bool {
+    STARTS.lock().unwrap_or_else(|e| e.into_inner()).get(game_id).is_some_and(|t| t.vanilla())
+}
+
 pub(crate) fn forget(game_id: &str) {
     STARTS.lock().unwrap_or_else(|e| e.into_inner()).remove(game_id);
 }
@@ -513,7 +518,11 @@ pub async fn launch_state(game_id: String) -> Result<BootState, Error> {
         let capabilities = boot.as_ref().filter(|_| !stale).and_then(|b| kiln_manage::state::read_capabilities_for(&g.path, b));
         let boot_current = boot.as_ref().is_some_and(|_| !stale);
         let progress_current = kiln_manage::start_progress::read_progress(&g).is_some();
-        let prefer_system32 = kiln_manage::launch::client_prefer_system32(&g, boot_current, progress_current);
+        let prefer_system32 = if is_vanilla_start(&game_id) {
+            None
+        } else {
+            kiln_manage::launch::client_prefer_system32(&g, boot_current, progress_current)
+        };
         Ok(BootState { boot, capabilities, mods, native, stale, log, stopped_start, failed, prefer_system32 })
     })
     .await

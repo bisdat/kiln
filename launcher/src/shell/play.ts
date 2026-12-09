@@ -158,7 +158,9 @@ export function usePlayControl(): PlayControl {
   // a start Steam was asked for and no game came: over when the backend gives it up too (start_progress STEAM_WAIT_MS)
   const pending = at !== undefined && !running && now - at < STEAM_WAIT_MS;
   const known = qc.getQueryData<StartTimeline | null>(["launch_progress", id]) ?? null;
+  const tlAt = qc.getQueryState(["launch_progress", id])?.dataUpdatedAt ?? 0;
   const tlPrefer = running && known?.preferSystem32 && (s?.pid == null || known.preferSystem32.pid === s.pid)
+    && (!launchState.data || tlAt >= launchState.dataUpdatedAt)
     ? known.preferSystem32 : null;
   const launchData: api.BootState | null | undefined = tlPrefer && launchState.data && !launchState.data.preferSystem32
     ? { ...launchState.data, preferSystem32: tlPrefer }
@@ -200,9 +202,10 @@ export function usePlayControl(): PlayControl {
     mutationFn: async ({ gameId, req, installed }: { gameId: string; req: api.LaunchRequest; installed: boolean }) => {
       // the start is timed from here: its own steps (cook, profile, Steam), then what the game's Kiln says
       clearStop(gameId);
-      qc.setQueryData(["launch_state", gameId], (old: api.BootState | undefined) => old ? { ...old, stoppedStart: null } : old);
+      qc.setQueryData(["launch_state", gameId], (old: api.BootState | undefined) => old ? { ...old, stoppedStart: null, preferSystem32: null } : old);
       // (0.2.0-dev.31.13) another start of the game is pending (a page loaded again while Steam was asked): refused
       await api.launchBegin(gameId, req.mode).catch((e) => { if (isAlreadyStarting(e)) throw e; });
+      qc.setQueryData(["launch_progress", gameId], null);
       void qc.invalidateQueries({ queryKey: ["launch_progress", gameId] });
       await confirmProfileChoice(req, installed);
       if (await switchBackFirst(gameId, req)) invalidateGame(qc, gameId);
@@ -242,6 +245,9 @@ export function usePlayControl(): PlayControl {
     if (!id) return;
     const since = useLaunchMemo.getState().since[id];
     if (running && process && (!since || !sameRun)) {
+      if (!sameRun && qc.getQueryData<StartTimeline | null>(["launch_progress", id])?.preferSystem32) {
+        qc.setQueryData(["launch_progress", id], null);
+      }
       useLaunchMemo.setState((m) => ({
         since: { ...m.since, [id]: playNow() }, process: { ...m.process, [id]: process },
         ...(!sameRun ? { at: Object.fromEntries(Object.entries(m.at).filter(([g]) => g !== id)), mode: Object.fromEntries(Object.entries(m.mode).filter(([g]) => g !== id)) } : {}),
@@ -257,7 +263,15 @@ export function usePlayControl(): PlayControl {
         return { since: drop(m.since), at: drop(m.at), mode: drop(m.mode), process: drop(m.process) };
       });
     }
-  }, [id, running, process, sameRun, pending, launching, memo.at]);
+    if (!running && !pending && launching === 0) {
+      if (qc.getQueryData<StartTimeline | null>(["launch_progress", id])?.preferSystem32) {
+        qc.setQueryData(["launch_progress", id], null);
+      }
+      if (qc.getQueryData<api.BootState | undefined>(qk.launchState(id))?.preferSystem32) {
+        qc.setQueryData<api.BootState | undefined>(qk.launchState(id), (old) => (old ? { ...old, preferSystem32: null } : old));
+      }
+    }
+  }, [id, running, process, sameRun, pending, launching, memo.at, qc]);
   const since = runStarted(s, now, memo.since[id]);
   const starting = stoppedStart ? false : exception ? state.starting && !s?.steamUpdating
     : (state.starting && !(spoke && !progress)) || running_ || (!running && !s?.steamUpdating && (launching > 0 || (!!shown && pending) || (at !== undefined && now - at < 120_000)));

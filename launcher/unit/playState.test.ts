@@ -106,4 +106,18 @@ test("PreferSystem32 stops boot wait at once instead of hanging on Starting", ()
   expect(playState(status(), absent, memo(), t0 + 1000).preferSystem32).toBeNull();
   expect(playState(status(), withSteamFlag, memo("vanilla"), t0).view.phase).toBe("vanilla");
   expect(playState(status(), withSteamFlag, memo("vanilla"), t0).preferSystem32).toBeNull();
+
+  // Closing the game and relaunching cleanly clears PreferSystem32 and returns to normal boot wait / running.
+  const stopped = playState(status({ running: false, pid: null }), withSteamFlag, memo(), t0 + 2000);
+  expect(stopped.preferSystem32).toBeNull();
+  expect(stopped.kilnMissing).toBe(false);
+  const cleanSecondLaunch = playState(status({ pid: 42 }), absent, memo(), t0 + 3000);
+  expect(cleanSecondLaunch.starting).toBe(true);
+  expect(cleanSecondLaunch.kilnMissing).toBe(false);
+  expect(cleanSecondLaunch.preferSystem32).toBeNull();
+  const cleanBoot = { pid: 42, kiln: "0.2.0", profile: { name: "My mods" }, playOnce: { mode: "none", nonce: null } } as BootJson;
+  const bootedAfter = playState(status({ pid: 42 }), { ...withSteamFlag, boot: cleanBoot, stale: false }, memo(), t0 + 3000);
+  expect(bootedAfter.preferSystem32).toBeNull();
+  expect(bootedAfter.kilnMissing).toBe(false);
+  expect(bootedAfter.view.phase).toBe("running");
 });

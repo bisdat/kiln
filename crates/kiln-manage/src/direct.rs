@@ -410,7 +410,7 @@ pub fn command_for(windows: bool, install: &GameInstall, runner: Option<&RunnerI
     if windows {
         return Ok(DirectCommand {
             program: exe, args: Vec::new(), cwd: install.path.clone(), env: Vec::new(),
-            env_remove: vec!["KILN_DISABLE".into()], runner: None, prefix: None,
+            env_remove: vec!["KILN_DISABLE".into(), "SteamAppId".into(), "SteamGameId".into()], runner: None, prefix: None,
         });
     }
     let runner = runner.ok_or_else(|| Error::new(ErrorCode::NotFound, NO_RUNNER))?;
@@ -554,13 +554,7 @@ pub fn spawn(cmd: &DirectCommand, log: Option<&Path>) -> Result<u32> {
     if crate::server::run::spawn_windows::prefers_system32() == Some(true) {
         if let Some(parent) = crate::server::run::spawn_windows::shell_process() {
             const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-            let mut env: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> = crate::hostenv::changes(std::env::vars_os());
-            for k in &cmd.env_remove {
-                env.push((k.into(), None));
-            }
-            for (k, v) in &cmd.env {
-                env.push((k.into(), Some(v.into())));
-            }
+            let env = windows_env_changes(cmd);
             let out = match open_log() {
                 Some(f) => f,
                 None => std::fs::OpenOptions::new().write(true).open("NUL")
@@ -609,6 +603,18 @@ pub fn spawn(cmd: &DirectCommand, log: Option<&Path>) -> Result<u32> {
         let _ = child.wait();
     });
     Ok(pid)
+}
+
+#[cfg(any(windows, test))]
+fn windows_env_changes(cmd: &DirectCommand) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+    let mut env: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> = crate::hostenv::changes(std::env::vars_os());
+    for k in &cmd.env_remove {
+        env.push((k.into(), None));
+    }
+    for (k, v) in &cmd.env {
+        env.push((k.into(), Some(v.into())));
+    }
+    env
 }
 
 #[cfg(unix)]
@@ -807,4 +813,38 @@ fn bundle_known(zip: &Path, side: crate::manifest::RunSide, sha: &str) -> Option
 #[cfg(not(feature = "zip"))]
 fn bundle_known(_zip: &Path, _side: crate::manifest::RunSide, _sha: &str) -> Option<bool> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_direct_command_scrubs_steam_appid_and_never_sets_it() {
+        let g = GameInstall {
+            id: "g-win-direct".into(),
+            kind: GameKind::Client,
+            path: PathBuf::from(r"C:\Games\Enshrouded"),
+            exe: "enshrouded.exe".into(),
+            app_id: crate::CLIENT_APP_ID,
+            library: None,
+            platform: Platform::Windows,
+            prefix: None,
+            build_id: None,
+            exe_sha256: None,
+            steam_flavor: None,
+            path_mode: crate::game::PathMode::Native,
+            source: "manual".into(),
+        };
+        let cmd = command_for(true, &g, None, None, None, false).unwrap();
+        assert_eq!(cmd.program, g.path.join("enshrouded.exe"));
+        assert_eq!(cmd.cwd, g.path);
+        assert!(cmd.args.is_empty());
+        assert!(cmd.env.is_empty());
+        let env = windows_env_changes(&cmd);
+        for key in ["KILN_DISABLE", "SteamAppId", "SteamGameId"] {
+            assert!(env.iter().any(|(k, v)| k == key && v.is_none()), "missing removal for {key}: {env:?}");
+            assert!(!env.iter().any(|(k, v)| k == key && v.is_some()), "must never set {key}: {env:?}");
+        }
+    }
 }
