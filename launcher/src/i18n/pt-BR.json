@@ -2052,7 +2052,25 @@
       "removed": "{name} removido"
     },
     "allMods": "Todos os mods",
-    "foldersAndNotes": "Pastas e notas"
+    "foldersAndNotes": "Pastas e notas",
+    "details": {
+      "menuItem": "Detalhes",
+      "label": "Detalhes de {name}",
+      "noDescription": "Este mod não possui descrição.",
+      "foundEmpty": "Este mod está diretamente na pasta do jogo. Adicione-o aos seus mods para ver os detalhes do manifesto.",
+      "homepage": "Página inicial",
+      "releasesGithub": "Download / Lançamentos (GitHub)",
+      "releasesNexus": "Download / Arquivos (Nexus Mods)",
+      "author": "Autor",
+      "id": "ID",
+      "side": "Lado",
+      "sideClient": "Cliente",
+      "sideServer": "Servidor",
+      "sideBoth": "Cliente e servidor",
+      "license": "Licença",
+      "source": "Local",
+      "changelog": "Alterações ({version})"
+    }
   },
   "profiles": {
     "gameFolder": {

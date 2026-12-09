@@ -2683,7 +2683,25 @@
       "removed": "{name} rimossa"
     },
     "allMods": "Tutte le mod",
-    "foldersAndNotes": "Cartelle e note"
+    "foldersAndNotes": "Cartelle e note",
+    "details": {
+      "menuItem": "Dettagli",
+      "label": "Dettagli di {name}",
+      "noDescription": "Questo mod non include una descrizione.",
+      "foundEmpty": "Questo mod si trova direttamente nella cartella del gioco. Aggiungilo ai tuoi mod per leggere i dettagli del manifesto.",
+      "homepage": "Sito web",
+      "releasesGithub": "Download / Rilasci (GitHub)",
+      "releasesNexus": "Download / File (Nexus Mods)",
+      "author": "Autore",
+      "id": "ID",
+      "side": "Lato",
+      "sideClient": "Client",
+      "sideServer": "Server",
+      "sideBoth": "Client e server",
+      "license": "Licenza",
+      "source": "Posizione",
+      "changelog": "Cronologia ({version})"
+    }
   },
   "profiles": {
     "gameFolder": {

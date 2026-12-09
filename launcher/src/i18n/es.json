@@ -2052,7 +2052,25 @@
       "removed": "{name} quitado"
     },
     "allMods": "Todos los mods",
-    "foldersAndNotes": "Carpetas y notas"
+    "foldersAndNotes": "Carpetas y notas",
+    "details": {
+      "menuItem": "Detalles",
+      "label": "Detalles de {name}",
+      "noDescription": "Este mod no incluye descripción.",
+      "foundEmpty": "Este mod está directamente en la carpeta del juego. Añádelo a tus mods para ver los detalles de su manifiesto.",
+      "homepage": "Página principal",
+      "releasesGithub": "Descarga / Versiones (GitHub)",
+      "releasesNexus": "Descarga / Archivos (Nexus Mods)",
+      "author": "Autor",
+      "id": "ID",
+      "side": "Lado",
+      "sideClient": "Cliente",
+      "sideServer": "Servidor",
+      "sideBoth": "Cliente y servidor",
+      "license": "Licencia",
+      "source": "Ubicación",
+      "changelog": "Cambios ({version})"
+    }
   },
   "profiles": {
     "gameFolder": {

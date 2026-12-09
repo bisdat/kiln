@@ -2013,7 +2013,25 @@
       "removed": "{name} を削除しました"
     },
     "allMods": "すべてのモッド",
-    "foldersAndNotes": "フォルダーと注意"
+    "foldersAndNotes": "フォルダーと注意",
+    "details": {
+      "menuItem": "詳細",
+      "label": "{name} の詳細",
+      "noDescription": "この Mod には説明がありません。",
+      "foundEmpty": "この Mod はゲームフォルダーに直接配置されています。Mod リストに追加するとマニフェストの詳細を確認できます。",
+      "homepage": "ホームページ",
+      "releasesGithub": "ダウンロード / リリース (GitHub)",
+      "releasesNexus": "ダウンロード / ファイル (Nexus Mods)",
+      "author": "作者",
+      "id": "ID",
+      "side": "動作環境",
+      "sideClient": "クライアント",
+      "sideServer": "サーバー",
+      "sideBoth": "クライアント・サーバー両用",
+      "license": "ライセンス",
+      "source": "場所",
+      "changelog": "更新履歴 ({version})"
+    }
   },
   "profiles": {
     "gameFolder": {

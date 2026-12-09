@@ -2130,7 +2130,25 @@
       "removed": "Убрано: {name}"
     },
     "allMods": "Все моды",
-    "foldersAndNotes": "Папки и заметки"
+    "foldersAndNotes": "Папки и заметки",
+    "details": {
+      "menuItem": "Подробнее",
+      "label": "Сведения о {name}",
+      "noDescription": "Для этого мода не указано описание.",
+      "foundEmpty": "Этот мод находится прямо в папке игры. Добавьте его в список модов, чтобы увидеть данные манифеста.",
+      "homepage": "Домашняя страница",
+      "releasesGithub": "Скачать / Релизы (GitHub)",
+      "releasesNexus": "Скачать / Файлы (Nexus Mods)",
+      "author": "Автор",
+      "id": "ID",
+      "side": "Сторона",
+      "sideClient": "Клиент",
+      "sideServer": "Сервер",
+      "sideBoth": "Клиент и сервер",
+      "license": "Лицензия",
+      "source": "Расположение",
+      "changelog": "Список изменений ({version})"
+    }
   },
   "profiles": {
     "gameFolder": {
