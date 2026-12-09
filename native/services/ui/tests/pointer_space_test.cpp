@@ -50,6 +50,138 @@ void sizes() {
     check(usable_size(0, 2560, 1440) && usable_size(2, 3840, 2160), "WM_SIZE restored / maximised: kept");
     check(!usable_size(1, 0, 0) && !usable_size(1, 2560, 1440), "WM_SIZE minimised: ignored");
     check(!usable_size(0, 0, 1440) && !usable_size(0, 2560, 0), "a zero side: ignored");
+    check(in_client_rect(0, 0, 1280, 800) && in_client_rect(1279, 799, 1280, 800),
+          "in_client_rect: bounds [0, w-1] x [0, h-1] accepted");
+    check(!in_client_rect(-1, 0, 1280, 800) && !in_client_rect(1280, 0, 1280, 800) &&
+              !in_client_rect(0, 800, 1280, 800) && !in_client_rect(0, 0, 0, 800),
+          "in_client_rect: outside edges and unknown size rejected");
+
+    // Mode switch reproduction (2560x1440 -> 1280x800): stale client size caused ~0.5x sensitivity and cursor offset
+    const Space stale_after_mode_switch{2560, 1440, 1280, 800};
+    check(!stale_after_mode_switch.identity() && stale_after_mode_switch.map_px(237) == 119 &&
+              stale_after_mode_switch.map_py(321) == 178,
+          "mode switch with stale 2560x1440 client size shrinks (237, 321) to (119, 178)");
+    const Space refreshed_mode_switch{1280, 800, 1280, 800};
+    check(refreshed_mode_switch.identity() && refreshed_mode_switch.map_px(237) == 237 &&
+              refreshed_mode_switch.map_py(321) == 321,
+          "refreshed 1280x800 client size keeps (237, 321) 1:1 on the swapchain");
+}
+
+void raw_motion_gate() {
+    const CursorSample unknown{};
+    const CursorSample inside_pin{true, true, 640, 400};
+    const CursorSample inside_moved{true, true, 650, 405};
+    const CursorSample outside{true, false, 1310, 400};
+
+    {
+        // Pause bug reproduction: player pauses >250 ms reading a UI, then moves mouse and WM_INPUT arrives 1 frame
+        // ahead of WM_MOUSEMOVE. Must wait for WM_MOUSEMOVE rather than injecting unaccelerated raw dx/dy counts.
+        RawMotionGate g;
+        g.on_legacy_move();
+        check(!g.allow_relative({10000, 40, -15, true, true, false, false, false, true, inside_pin}),
+              "Windows pause 10s + first WM_INPUT before WM_MOUSEMOVE: raw delta rejected");
+        check(!g.allow_relative({10016, 15, -5, true, true, false, false, false, true, inside_moved}),
+              "OS cursor moving freely inside client before WM_MOUSEMOVE: raw delta rejected");
+        check(!g.allow_relative({10032, 10, 0, true, true, true, false, false, true, inside_moved}),
+              "WM_MOUSEMOVE in batch resets stall without feeding raw deltas");
+    }
+    {
+        // Windowed outside-client bug reproduction: OS cursor leaves client rect (border/2nd monitor), WM_MOUSEMOVE
+        // stops while WM_INPUT keeps firing over seconds. Must never hijack Kiln's cursor with raw deltas.
+        RawMotionGate g;
+        g.on_leave_or_nonclient();
+        check(!g.allow_relative({1000, 50, 0, true, true, false, false, false, true, unknown}) &&
+                  !g.allow_relative({2000, 50, 0, true, true, false, false, false, true, unknown}),
+              "after WM_MOUSELEAVE or WM_NCMOUSEMOVE: even 1s+ sustained raw deltas stay blocked");
+        g.on_legacy_move();
+        check(!g.cursor_outside(), "re-entry WM_MOUSEMOVE clears outside-client state");
+    }
+    {
+        // Live CursorSample catches off-window desktop movement even if WM_MOUSELEAVE was not delivered yet
+        RawMotionGate g;
+        check(!g.allow_relative({1000, 20, 0, true, true, false, false, false, true, outside}) &&
+                  !g.allow_relative({1500, 20, 0, true, true, false, false, false, true, outside}) &&
+                  g.cursor_outside(),
+              "live OS cursor outside client rect blocks raw deltas immediately");
+    }
+    {
+        // Focus loss blocks and clears fallback state
+        RawMotionGate g;
+        check(!g.allow_relative({1000, 10, 0, true, true, false, false, false, true, inside_pin}),
+              "focus test: first raw packet starts stall without moving");
+        check(!g.allow_relative({1300, 10, 0, true, false, false, false, false, true, inside_pin}),
+              "unfocused window blocks raw fallback");
+        check(!g.allow_relative({1316, 10, 0, true, true, false, false, false, true, inside_pin}),
+              "regaining focus restarts stall window instead of firing immediately");
+    }
+    {
+        // Genuine suppressed legacy (Wine/XWayland pointer lock or externally pinned OS cursor): sustained raw motion
+        // >= kRawFallbackStallMs spanning >= 2 packets latches fallback ON until a moving WM_MOUSEMOVE resumes.
+        RawMotionGate g;
+        check(!g.allow_relative({1000, 12, 0, true, true, false, false, true, true, inside_pin}),
+              "Wine lock packet 1 starts stall window without jumping");
+        check(!g.allow_relative({1120, 12, 0, true, true, false, false, true, true, inside_pin}),
+              "Wine lock packet before 250 ms still waits for WM_MOUSEMOVE");
+        check(g.allow_relative({1250, 12, 0, true, true, false, false, true, true, inside_pin}) && g.raw_latched(),
+              "Wine lock >= 250 ms of unanswered raw motion engages fallback");
+        check(g.allow_relative({1251, 5, 0, true, true, false, false, true, true, inside_pin}),
+              "latched raw fallback continues moving cleanly on next packet");
+        check(!g.allow_relative({1260, 5, 0, true, true, true, false, true, true, inside_pin}) && !g.raw_latched(),
+              "returning WM_MOUSEMOVE disengages raw fallback immediately");
+    }
+    {
+        // RIDEV_NOLEGACY explicitly suppresses WM_MOUSEMOVE: raw fallback works at once while focused and inside
+        RawMotionGate g;
+        check(g.allow_relative({1000, 8, -4, true, true, false, true, false, true, inside_pin}) && g.raw_latched(),
+              "RIDEV_NOLEGACY enables raw motion immediately");
+        check(!g.allow_relative({1008, 8, -4, true, true, false, true, false, true, outside}),
+              "RIDEV_NOLEGACY still ignores motion when live cursor sample is outside client rect");
+    }
+    {
+        // Native Windows unpinned OS cursor moving cleanly (> kPinnedCursorRadiusPx) resets stall and prevents raw hijack
+        RawMotionGate g;
+        check(!g.allow_relative({1000, 10, 0, true, true, false, false, false, true, {true, true, 100, 100}}),
+              "unpinned OS cursor test: initial raw packet starts stall without moving");
+        check(!g.allow_relative({1300, 10, 0, true, true, false, false, false, true, {true, true, 150, 100}}) &&
+                  !g.raw_latched(),
+              "unpinned native Windows OS cursor moving across client rect never latches raw deltas");
+    }
+    {
+        // Once WM_MOUSEMOVE has delivered motion in this capture on native Windows, raw relative fallback stays locked
+        // out even if raw counts continue for >250ms against a screen edge with an unmoving OS cursor
+        RawMotionGate g;
+        g.on_legacy_move();
+        check(!g.allow_relative({1000, -40, 0, true, true, false, false, false, true, {true, true, 0, 400}}) &&
+                  !g.allow_relative({1500, -40, 0, true, true, false, false, false, true, {true, true, 0, 400}}) &&
+                  !g.raw_latched(),
+              "native Windows after live WM_MOUSEMOVE: pushing against screen edge never triggers raw fallback");
+    }
+    {
+        // Micro-nudges (< kRawFallbackMinTravel total counts) over >250ms do not latch raw fallback
+        RawMotionGate g;
+        check(!g.allow_relative({1000, 1, 0, true, true, false, false, false, true, inside_pin}),
+              "micro-nudge test: initial 1-count packet does not move");
+        check(!g.allow_relative({1400, 1, 0, true, true, false, false, false, true, inside_pin}) &&
+                  !g.raw_latched(),
+              "tiny <16-count micro-nudges over >250ms do not engage raw fallback");
+    }
+    {
+        // Not capturing, zero deltas, clock wrap/backward timestamp, and absolute raw motion gating
+        RawMotionGate g;
+        check(!g.allow_relative({1000, 10, 0, false, true, false, true, false, true, inside_pin}),
+              "capture off never feeds raw deltas even with RIDEV_NOLEGACY");
+        check(!g.allow_relative({1000, 0, 0, true, true, false, true, false, true, inside_pin}) && !g.raw_latched(),
+              "zero relative delta ignored without latching RIDEV_NOLEGACY");
+        g.reset();
+        check(!g.allow_absolute(1000, true, true, false, false, inside_pin) &&
+                  !g.allow_absolute(900, true, true, false, false, inside_pin) &&
+                  g.allow_absolute(1150, true, true, false, false, inside_pin),
+              "allow_absolute restarts safely on backward clock and engages after sustained unanswered input");
+        g.reset();
+        check(g.allow_absolute(2000, true, true, false, true, inside_pin) &&
+                  !g.allow_absolute(2008, true, true, true, true, inside_pin),
+              "allow_absolute honors RIDEV_NOLEGACY and yields to batch WM_MOUSEMOVE");
+    }
 }
 
 using Presses = std::vector<RawButtons::Press>;
@@ -250,6 +382,7 @@ void raw_buttons() {
 int main() {
     space();
     sizes();
+    raw_motion_gate();
     raw_buttons();
     fast_clicks();
     click_interleavings();

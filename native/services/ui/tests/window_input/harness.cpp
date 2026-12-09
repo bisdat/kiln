@@ -1625,13 +1625,17 @@ void replay_pointer_cases() {
     imgui_events_taken();
 
     // The system cursor can also move over the game's non-client border/title bar while Kiln's raw pointer is
-    // elsewhere. That position must not replace the drawn pointer, just as a leave must not clear it.
+    // elsewhere. That position must not replace the drawn pointer, just as a leave must not clear it, and sustained
+    // raw deltas while outside the client area must not hijack Kiln's cursor either.
     send(WM_NCMOUSEMOVE, HTCAPTION, MAKELPARAM(-10, -10));
+    send(WM_INPUT, RIM_INPUT, raw_mouse(0, 40, 0));
+    Sleep(270);
+    send(WM_INPUT, RIM_INPUT, raw_mouse(0, 40, 0));
     send(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(180, 100));
     send(WM_LBUTTONUP, 0, MAKELPARAM(180, 100));
     kui::input_replay();
     at = imgui_press_positions();
-    check(at == " (unmoved)", "a non-client move does not replace Kiln's drawn pointer before a press:%s", at.c_str());
+    check(at == " (unmoved)", "a non-client move and off-client raw motion do not move Kiln's drawn pointer before a press:%s", at.c_str());
     imgui_events_taken();
 
     // the system cursor leaves the window (a second monitor, the game's own TrackMouseEvent) in the click's batch:
@@ -1802,6 +1806,7 @@ void replay_arrow() {
         pump();
         const HCURSOR hand = LoadCursorW(nullptr, IDC_HAND);
         SetCursor(hand);  // the game changes its own cursor while Kiln has the mouse
+        check(GetCursor() == nullptr, "Windows: EXE SetCursor during capture keeps OS cursor hidden");
         kui::g_interactive = 0;
         kui::input_capture_changed();
         pump();
@@ -1947,12 +1952,43 @@ void replay_screen_opens() {
     check(hitch == " (120, 100)", "after a hitch the cursor goes where the window says, not by raw deltas first:%s", hitch.c_str());
     imgui_events_taken();
 
-    // raw motion only (Wine's pointer lock, no WM_MOUSEMOVE for 250 ms): the raw deltas still move Kiln's cursor
+    // Idle pause >250 ms followed by a WM_INPUT packet ahead of WM_MOUSEMOVE: must NOT feed unaccelerated raw counts
     Sleep(300);
     send(WM_INPUT, RIM_INPUT, raw_mouse(0, 30, 0));
     kui::input_replay();
+    check(imgui_positions().empty(), "after a >250ms idle pause, a single early WM_INPUT does not move Kiln's cursor:%s",
+          imgui_positions().c_str());
+    imgui_events_taken();
+
+    // On Windows once WM_MOUSEMOVE has proven alive in this capture, even sustained raw deltas do not replace OS cursor scaling
+    if (!under_wine()) {
+        Sleep(270);
+        send(WM_INPUT, RIM_INPUT, raw_mouse(0, 30, 0));
+        kui::input_replay();
+        check(imgui_positions().empty(), "Windows: once WM_MOUSEMOVE works, sustained raw deltas do not override it:%s",
+              imgui_positions().c_str());
+        imgui_events_taken();
+    }
+
+    // Fresh capture with NO WM_MOUSEMOVE yet (suppressed legacy / Wine XWayland pointer lock): sustained unanswered
+    // raw motion spanning >=250ms and >=16 counts latches raw fallback cleanly until a moving WM_MOUSEMOVE arrives
+    kui::g_interactive = 0;
+    kui::input_capture_changed();
+    kui::g_interactive = 1;
+    kui::input_capture_changed();
+    kui::input_replay();
+    imgui_events_taken();
+    kui::input_new_frame(1920, 1080, [] { ImGui::GetIO().AddMousePosEvent(120, 100); });
+    imgui_events_taken();
+    send(WM_INPUT, RIM_INPUT, raw_mouse(0, 20, 0));
+    kui::input_replay();
+    check(imgui_positions().empty(), "suppressed-legacy fallback waits for >=250ms of active raw motion");
+    imgui_events_taken();
+    Sleep(270);
+    send(WM_INPUT, RIM_INPUT, raw_mouse(0, 30, 0));
+    kui::input_replay();
     const std::string raw_only = imgui_positions();
-    check(raw_only == " (150, 100)", "raw motion alone still moves Kiln's cursor:%s", raw_only.c_str());
+    check(raw_only == " (150, 100)", "sustained unanswered raw motion moves Kiln's cursor:%s", raw_only.c_str());
     imgui_events_taken();
 
     replay_pointer_cases();
@@ -1973,11 +2009,16 @@ void replay_screen_opens() {
     std::string taken = imgui_positions();
     imgui_events_taken();
     Sleep(300);
-    send(WM_INPUT, RIM_INPUT, raw_mouse(0, 10, 0));  // Kiln's pointer goes on from there
+    send(WM_INPUT, RIM_INPUT, raw_mouse(0, 10, 0));  // first packet starts raw stall without jumping yet
+    kui::input_replay();
+    check(imgui_positions().empty(), "after backend pointer, a single packet after pause waits for WM_MOUSEMOVE");
+    imgui_events_taken();
+    Sleep(270);
+    send(WM_INPUT, RIM_INPUT, raw_mouse(0, 20, 0));  // sustained suppressed legacy moves Kiln's pointer from there
     kui::input_replay();
     taken += imgui_positions();
     imgui_events_taken();
-    check(taken == " (200, 100) (210, 100)", "a capture's first pointer from the backend, mapped, then Kiln's own:%s", taken.c_str());
+    check(taken == " (200, 100) (220, 100)", "a capture's first pointer from the backend, mapped, then Kiln's own:%s", taken.c_str());
     kui::g_interactive = 0;
     kui::input_capture_changed();
     kui::input_replay();
@@ -3043,6 +3084,54 @@ int main(int argc, char** argv) {
     pad_a_that_opened_menu();
     pad_b_one_imgui_back();
     pad_wine_builtin_xinput();
+
+    // Run last because attaching to a separate test HWND replaces g_chain for that window.
+    // Windowed resize without WM_SIZE (WM_WINDOWPOSCHANGED swallowed returning 0 without DefWindowProc):
+    // g_client_size must refresh from GetClientRect so mouse positions stay 1:1 with the new swapchain extent.
+    {
+        WNDCLASSW rc{};
+        rc.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
+            if (m == WM_WINDOWPOSCHANGED) return 0;  // omit DefWindowProc so Windows never synthesizes WM_SIZE
+            return DefWindowProcW(h, m, w, l);
+        };
+        rc.hInstance = GetModuleHandleW(nullptr);
+        rc.lpszClassName = L"KilnWindowPosResizeOnly";
+        RegisterClassW(&rc);
+        HWND rwin = CreateWindowExW(0, rc.lpszClassName, L"resize", WS_POPUP, 0, 0, 640, 480,
+                                    nullptr, nullptr, rc.hInstance, nullptr);
+        check(rwin != nullptr, "create popup window whose WndProc swallows WM_WINDOWPOSCHANGED");
+        if (rwin) {
+            ImGui::CreateContext();
+            ImGui::GetIO().DisplaySize = ImVec2(640, 480);
+            check(ImGui_ImplWin32_Init(rwin), "ImGui Win32 backend on resize test window");
+            kui::input_attach(rwin);
+            kui::g_interactive = 1;
+            kui::input_capture_changed();
+            SendMessageW(rwin, WM_MOUSEMOVE, 0, MAKELPARAM(320, 240));
+            kui::input_replay();
+            kui::input_new_frame(640, 480);
+            const std::string before_pos = imgui_positions();
+            check(before_pos == " (320, 240)", "before mode switch: (320, 240) maps 1:1 on 640x480:%s", before_pos.c_str());
+            imgui_events_taken();
+
+            SetWindowPos(rwin, nullptr, 0, 0, 320, 200, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            ImGui::GetIO().DisplaySize = ImVec2(320, 200);
+            SendMessageW(rwin, WM_MOUSEMOVE, 0, MAKELPARAM(160, 100));
+            kui::input_replay();
+            kui::input_new_frame(320, 200);
+            const std::string after_pos = imgui_positions();
+            check(after_pos == " (160, 100)", "after resize without WM_SIZE: (160, 100) maps 1:1 on 320x200:%s",
+                  after_pos.c_str());
+            imgui_events_taken();
+
+            kui::g_interactive = 0;
+            kui::input_capture_changed();
+            ImGui_ImplWin32_Shutdown();
+            ImGui::DestroyContext();
+            DestroyWindow(rwin);
+        }
+        UnregisterClassW(rc.lpszClassName, rc.hInstance);
+    }
 
     std::printf("%s: %d checks, %d failed\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
     return g_fails ? 1 : 0;
