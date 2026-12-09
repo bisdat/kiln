@@ -405,7 +405,7 @@ impl<'a> GithubProvider<'a> {
         entry.receipt = InstalledIdentity {
             version,
             hash,
-            artifact_sha256: receipt.and_then(|r| r.artifact_sha256.clone()),
+            artifact_sha256: receipt.and_then(|r| r.artifact_sha256.clone()).or_else(|| item.target.package_sha256.clone()),
             release_id: if receipt_confirmed { receipt_release.map(str::to_string) } else { before.receipt.release_id.clone() },
         };
         if entry != before && !opts.offline {
@@ -428,6 +428,7 @@ impl<'a> GithubProvider<'a> {
         let installed = Installed {
             version: &item.target.library_ref.version,
             artifact_sha256: receipt.and_then(|r| r.artifact_sha256.as_deref()),
+            package_sha256: item.target.package_sha256.as_deref(),
             release_id: receipt.and_then(|r| r.release_id.as_deref()),
             asset_id: receipt.and_then(|r| r.asset_id.as_deref()),
             side: item.target.side,

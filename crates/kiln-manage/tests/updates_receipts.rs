@@ -105,6 +105,61 @@ fn an_imported_archive_binds_every_entry_it_gave_and_a_folder_binds_nothing() {
 }
 
 #[test]
+fn an_imported_kiln_package_records_its_archive_receipt_and_target_hash() {
+    let t = tmp("kiln-package");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let pkg = t.0.join("storage-terminal-0.9.2.kiln");
+    zip_of(&pkg, &[
+        ("kiln.mod.json", &kiln_manifest("storage-terminal", "0.9.2", r#", "updates": {"provider": "github", "repository": "example-org/storage-terminal", "asset": "storage-terminal-{version}.zip"}"#)),
+        ("StorageTerminal.dll", "dll bytes"),
+    ]);
+    let pkg_sha = kiln_manage::hash::sha256_file(&pkg).unwrap().0;
+    let report = library::import(&dirs, std::slice::from_ref(&pkg), &mut NoProgress).unwrap();
+    assert_eq!(report.imported.len(), 1);
+    let r = &report.imported[0];
+    let file = receipt::load(&dirs).unwrap();
+    let rec = file.receipt(r).expect("importing a .kiln package records a receipt");
+    assert_eq!((rec.provider, rec.artifact_sha256.as_deref()), (ReceiptProvider::Local, Some(pkg_sha.as_str())));
+
+    // An enclosing release .zip containing that .kiln records the outer .zip's digest in the receipt
+    // while coordinator::targets still sees the verified inner .kiln digest as package_sha256.
+    let release_zip = t.0.join("storage-terminal-0.9.2.zip");
+    {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&release_zip).unwrap());
+        z.start_file("storage-terminal-0.9.2.kiln", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(&std::fs::read(&pkg).unwrap()).unwrap();
+        z.finish().unwrap();
+    }
+    let zip_sha = kiln_manage::hash::sha256_file(&release_zip).unwrap().0;
+    assert_ne!(zip_sha, pkg_sha);
+    let again = library::import(&dirs, std::slice::from_ref(&release_zip), &mut NoProgress).unwrap();
+    assert_eq!(again.existing, vec![r.clone()]);
+    assert_eq!(receipt::load(&dirs).unwrap().receipt(r).unwrap().artifact_sha256.as_deref(), Some(zip_sha.as_str()));
+
+    let targets = coordinator::targets(&dirs).unwrap();
+    let target = targets.iter().find(|x| x.library_ref == *r).unwrap();
+    assert_eq!(target.package_sha256.as_deref(), Some(pkg_sha.as_str()));
+
+    // Tampering with <id>.kiln on disk (different bytes, symlink, or missing file) must fail closed (package_sha256 = None).
+    let folder = library::path_of(&dirs, r).unwrap();
+    let pkg_on_disk = folder.join("storage-terminal.kiln");
+    let orig_bytes = std::fs::read(&pkg_on_disk).unwrap();
+    std::fs::write(&pkg_on_disk, b"tampered package bytes").unwrap();
+    assert_eq!(coordinator::targets(&dirs).unwrap().iter().find(|x| x.library_ref == *r).unwrap().package_sha256, None);
+    std::fs::remove_file(&pkg_on_disk).unwrap();
+    assert_eq!(coordinator::targets(&dirs).unwrap().iter().find(|x| x.library_ref == *r).unwrap().package_sha256, None);
+    #[cfg(unix)]
+    {
+        let decoy = t.0.join("decoy.kiln");
+        std::fs::write(&decoy, &orig_bytes).unwrap();
+        std::os::unix::fs::symlink(&decoy, &pkg_on_disk).unwrap();
+        assert_eq!(coordinator::targets(&dirs).unwrap().iter().find(|x| x.library_ref == *r).unwrap().package_sha256, None);
+        let _ = std::fs::remove_file(&pkg_on_disk);
+    }
+    let _ = orig_bytes;
+}
+
+#[test]
 fn the_coordinator_reads_each_mods_source_from_its_library_folder() {
     let t = tmp("targets");
     let dirs = DataDirs::at(t.0.join("data"));
