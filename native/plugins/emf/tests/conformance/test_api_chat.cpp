@@ -8,7 +8,7 @@
 // wording) has no counterpart here, so those assertions became the Kiln fact that stands for them, each with a note.
 //
 // A case tagged [differs] asserts what kiln-emf does where that is not what EMF does; the tag's text names the row in
-// docs/kiln/emf-parity.md. `test_api_chat --test-case="*[differs]*" --list-test-cases` is the list of differences.
+// docs/kiln/emf-parity.md. `conformance_api_chat --test-case="*[differs]*" --list-test-cases` is the list of differences.
 //
 // Not re-seated in this file (EMF's cases in the same file that are about other calls): on_chat (2), request_save
 // (2), player_name (2), player_character_name (2), player_permissions (1), the emf.hpp helpers (2), the table's
