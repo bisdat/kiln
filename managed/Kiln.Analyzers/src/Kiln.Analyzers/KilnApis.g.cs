@@ -471,7 +471,10 @@ internal static partial class KilnApis
         "M:Kiln.Gameplay.Recipe(System.UInt32)", // Gameplay.Recipe(uint): Services.RequireTickThread
         "M:Kiln.Gameplay.WatchTeleports(Kiln.EntityId,System.Boolean)", // Gameplay.WatchTeleports(EntityId, bool): Services.RequireTickThread
         "M:Kiln.Gameplay.WorkshopRecipes(System.UInt32)", // Gameplay.WorkshopRecipes(uint): Services.RequireTickThread
+        "M:Kiln.GemAttribution.get_Info", // GemAttribution.Info.get: via Gems.Get(ItemId)
+        "M:Kiln.GemDamageEvent.get_Info", // GemDamageEvent.Info.get: via Gems.Get(ItemId)
         "M:Kiln.GemTriggeredEvent.get_Info", // GemTriggeredEvent.Info.get: via Gems.Get(ItemId)
+        "M:Kiln.Gems.BeginAttribution(Kiln.GemTriggerContext)", // Gems.BeginAttribution(GemTriggerContext): via GemDamageTracker.BeginAttributionScope(GemTriggerContext)
         "M:Kiln.Gems.Equipped(Kiln.EntityId)", // Gems.Equipped(EntityId): Services.RequireTickThread
         "M:Kiln.Gems.Get(Kiln.ItemId)", // Gems.Get(ItemId): Services.RequireTickThread
         "M:Kiln.Gems.OfferChestGems(Kiln.EntityId,Kiln.EntityId,Kiln.GemSourceOptions)", // Gems.OfferChestGems(EntityId, EntityId, GemSourceOptions?): Services.RequireTickThread
@@ -480,6 +483,7 @@ internal static partial class KilnApis
         "M:Kiln.Gems.Socket(Kiln.ItemInstanceRef)", // Gems.Socket(ItemInstanceRef): Services.RequireTickThread
         "M:Kiln.Gems.Unsocket(Kiln.EntityId,Kiln.ItemInstanceRef,Kiln.EntityId,Kiln.GemCraftOptions)", // Gems.Unsocket(EntityId, ItemInstanceRef, EntityId, GemCraftOptions?): via GemCrafting.Check(string, EntityId, EntityId)
         "M:Kiln.Gems.Upgrade(Kiln.EntityId,Kiln.ItemInstanceRef,Kiln.EntityId,Kiln.GemCraftOptions)", // Gems.Upgrade(EntityId, ItemInstanceRef, EntityId, GemCraftOptions?): via GemCrafting.Check(string, EntityId, EntityId)
+        "M:Kiln.Gems.WithAttribution(Kiln.GemTriggerContext,System.Action)", // Gems.WithAttribution(GemTriggerContext, Action): via GemDamageTracker.WithAttributionScope(GemTriggerContext, Action)
         "M:Kiln.Gems.WithdrawChestGems(Kiln.EntityId,Kiln.EntityId)", // Gems.WithdrawChestGems(EntityId, EntityId): via GemSources.Withdraw(EntityId, EntityId)
         "M:Kiln.Gems.get_Catalog", // Gems.Catalog.get: Services.RequireTickThread
         "M:Kiln.Harvesting.Hit(Kiln.EntityId,Kiln.EntityId)", // Harvesting.Hit(EntityId, EntityId): Game.AssertTickThread

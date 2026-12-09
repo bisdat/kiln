@@ -482,4 +482,70 @@ public sealed unsafe class DamageCalculationTests : FakeTableTest
         Assert.Equal("Damage type 40", DamageTypes.DisplayNameOf((DamageType)40));
         foreach (var t in DamageTypes.All) Assert.False(string.IsNullOrEmpty(DamageTypes.DisplayNameOf(t)));
     }
+
+    [Fact]
+    public void Gem_tracking_installs_dispatcher_without_mod_handlers_and_captures_negative_damage_amounts()
+    {
+        var seen = new List<(uint ImpactId, EntityId Target, float Fire, int Amount)>();
+        var oldObserver = DamageDispatch.GemDamageCalcObserver;
+        DamageDispatch.GemDamageCalcObserver = (id, target, parts, amount) => seen.Add((id, target, parts.Fire, amount));
+        try
+        {
+            Combat.SetGemDamageTracking(damaged: true, died: true);
+            Assert.Equal(["set dispatcher"], Calls);
+
+            // Damage hits have negative native Amount; zero/healing/immune hits must not trigger observer.
+            var dmg = Blizzard(crit: false);
+            dmg.Final[(int)DamageType.Fire] = 50f;
+            dmg.Final[Ice] = 0f;
+            dmg.Amount = -124;
+            Run(ref dmg);
+            Assert.Single(seen);
+            Assert.Equal((0xABCu, new EntityId(2023), 50f, 124), seen[0]);
+
+            var heal = new DamageNative.Hit { Flags = DamageNative.FlagHealing, ImpactId = 0x101, Target = 2023, Amount = 40 };
+            Run(ref heal);
+            var immune = dmg with { Flags = dmg.Flags | DamageNative.FlagImmune };
+            Run(ref immune);
+            Assert.Single(seen);
+
+            // Disposing a mod's OnDamageCalculated handler keeps dispatcher installed while gem tracking is active.
+            var sub = Combat.OnDamageCalculated((ref DamageCalculation _) => { });
+            sub.Dispose();
+            Assert.Equal(["set dispatcher"], Calls);
+
+            // Turning gem tracking off when no mod handlers remain releases native dispatcher.
+            Combat.SetGemDamageTracking(damaged: false, died: false);
+            Assert.Equal(["set dispatcher", "set null"], Calls);
+        }
+        finally
+        {
+            DamageDispatch.GemDamageCalcObserver = oldObserver;
+            Combat.SetGemDamageTracking(false, false);
+        }
+    }
+
+    [Fact]
+    public void Gem_tracker_rehooks_service_tick_after_ServiceTick_Reset()
+    {
+        try
+        {
+            GemDamageTracker.EnsureActivated();
+            Step();
+            var tickField = typeof(GemDamageTracker).GetField("_trackerTick", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+            var t1 = (ulong)tickField.GetValue(null)!;
+            Assert.True(t1 >= 1ul);
+
+            ServiceTick.Reset();
+            ServiceTick.AutoStartEnabled = false;
+            GemDamageTracker.EnsureActivated();
+            Step();
+            var t2 = (ulong)tickField.GetValue(null)!;
+            Assert.True(t2 > t1);
+        }
+        finally
+        {
+            GemDamageTracker.ResetForTests();
+        }
+    }
 }

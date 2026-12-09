@@ -193,4 +193,25 @@ public sealed class CombatFakeTests
             subDmg?.Dispose();
         }
     }
+
+    [Fact]
+    public void DamagedEventCarriesImpactIdForGameAndKilnHits()
+    {
+        var (kiln, ada, wolf) = Start();
+        using var _ = kiln;
+        var sword = kiln.Entities.Create();
+        var got = new List<EntityDamagedEvent>();
+        using var sub = Events.On<EntityDamagedEvent>(got.Add);
+
+        kiln.Combat.HitWithImpact(wolf, 12, ada.Entity, sword, 0xCAFE0042u);
+        kiln.Step(2);  // TkFakesMod subscribes to EntityHurtEvent, so game hits apply after the held step
+        var gameDamaged = Assert.Single(got, d => d.Amount == 12);
+        Assert.Equal(0xCAFE0042u, gameDamaged.ImpactId);
+
+        kiln.RunCommand(ada, $"tkf-damage {wolf.Value} 15");
+        kiln.Step();
+        var kilnDamaged = Assert.Single(got, d => d.Amount == 15);
+        Assert.NotEqual(0u, kilnDamaged.ImpactId);
+        Assert.Equal(0xCB000000u, kilnDamaged.ImpactId & 0xFF000000u);
+    }
 }

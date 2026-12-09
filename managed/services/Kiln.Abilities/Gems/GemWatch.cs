@@ -217,6 +217,7 @@ internal static class GemTriggers
             }
             PerRoot[impact.Root.Value] = gems;
         }
+        GemDamageTracker.RememberEquipped(gems);
         if (gems.Count == 0) return null;
         // one walk per impact and step: a gem wearer's other impacts (swings, perks, buffs) call natives often, and each
         // hop is a kiln.world read (review)
@@ -245,6 +246,7 @@ internal static class GemTriggers
         try
         {
             if (Find(GemReads.World, native.Impact, step) is not { } gem) return;
+            GemDamageTracker.RememberImpactMatch(native.Impact, gem);
             ev = new GemTriggeredEvent(gem, native);
         }
         catch (Exception e)

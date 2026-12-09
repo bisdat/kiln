@@ -190,6 +190,7 @@ public abstract class PendingHitEvent : CancelableEvent, IEntityEvent
 public sealed class EntityHurtEvent : PendingHitEvent
 {
     private readonly DamageVector _damageParts;
+    internal DamageVector DamageParts => _damageParts;
 
     internal EntityHurtEvent(in CombatNative.Event e) : this(e, DamageNative.Parts(e.Id)) { }
 
@@ -450,6 +451,7 @@ public sealed class EntityDamagedEvent : KilnEvent, IEntityEvent
         OwnerPlayer = Combat.ResolveOwnerPlayer(Attacker, Source, ImpactId);
         Position = new WorldPosition(e.Position.X, e.Position.Y, e.Position.Z);
         Step = e.Step;
+        RawLethal = e.Lethal != 0;
         Reaction = (HitReaction)e.Reaction;
         PushBack = e.PushBack;
     }
@@ -495,6 +497,7 @@ public sealed class EntityDamagedEvent : KilnEvent, IEntityEvent
     public WorldPosition Position { get; }
     /// <summary>The sim step the hit was reported for.</summary>
     public ulong Step { get; }
+    internal bool RawLethal { get; }
 }
 
 /// <summary>An entity died (Forge: LivingDeathEvent; here observe only): the game's EntityDiedEvent, posted in the

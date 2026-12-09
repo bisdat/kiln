@@ -257,7 +257,7 @@ or damage hooks and receive **none** of these events.
 | Event / Hook | Server & Local Co-op Host | Joined Client | Client-side option |
 |---|---|---|---|
 | `EntityHurtEvent` | Fires (held 1 step on game hits) | Does not fire | None (server-authoritative) |
-| `EntityDamagedEvent` | Fires (unheld when subscribed alone) | Does not fire | `Kiln.Network` for server totals (or `Ui.Values` for local HUD bar changes) |
+| `EntityDamagedEvent` | Fires (unheld when subscribed alone) | Does not fire | `Kiln.Network` for server totals (`Ui.DamageNumbers` for floating damage numbers, `Ui.Values` for local HUD bar changes) |
 | `EntityHealEvent` | Fires (Hit, Kiln, Regeneration, Attribute) | Does not fire | `Kiln.Network` for server totals (or `Ui.Values` for local HUD bar changes) |
 | `EntityKnockbackEvent` | Fires (held 1 step on game hits) | Does not fire | None (server-authoritative) |
 | `EntityFallEvent` | Fires (held 1 step) | Does not fire | None (server-authoritative) |
@@ -268,7 +268,7 @@ or damage hooks and receive **none** of these events.
 
 Joined clients have no client-side combat event or hit-calculation hooks. If a joined client UI (such as a damage meter)
 needs server-authoritative combat or healing totals, subscribe on the server and send the summary messages to joined
-clients over `Kiln.Network` (or use `Ui.Values` to observe local HUD vital-bar updates on the client).
+clients over `Kiln.Network` (or use `Ui.DamageNumbers` for client floating damage numbers and `Ui.Values` for local HUD vital-bar updates).
 
 **Timing cost of hurt/heal handlers.** Game hits are produced and applied inside the same sim step on worker threads,
 where mod code cannot run. While anything subscribes to `EntityHurtEvent` or `EntityHealEvent`, kiln.combat therefore

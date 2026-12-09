@@ -93,3 +93,4 @@ Kiln.TestKit.HarnessUiDamageNumbers.Clear() -> void
 Kiln.TestKit.HarnessUiDamageNumbers.Frame(params Kiln.TestKit.FakeDamageNumber![]! numbers) -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeDrawnDamageNumber!>!
 Kiln.TestKit.HarnessUiDamageNumbers.HarnessUiDamageNumbers(Kiln.TestKit.KilnHarness! harness) -> void
 Kiln.TestKit.KilnHarness.UiDamageNumbers.get -> Kiln.TestKit.HarnessUiDamageNumbers!
+Kiln.TestKit.HarnessCombat.HitWithImpact(Kiln.EntityId target, int amount, Kiln.EntityId attacker, Kiln.EntityId source, uint impactId) -> ulong

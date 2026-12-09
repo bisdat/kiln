@@ -185,6 +185,7 @@ internal static class GemReads
             var socket = new SocketedGem(carrier?.Item ?? ItemInstanceRef.None, gem, level);
             result.Add(new EquippedGem(player, (GemImpactSlot)r.Slot, socket, r.GemImpact));
         }
+        GemDamageTracker.RememberEquipped(result);
         return result;
     }
 

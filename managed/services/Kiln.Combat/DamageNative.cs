@@ -120,6 +120,7 @@ internal static unsafe class DamageDispatch
     private static Entry[] _handlers = [];  // sorted: priority high first, then order; replaced whole (read without a lock)
     private static long _order;
     private static bool _nativeSet;
+    private static bool _gemInterest;
 
     internal static int Count => Volatile.Read(ref _handlers).Length;
 
@@ -132,6 +133,7 @@ internal static unsafe class DamageDispatch
             Volatile.Write(ref _handlers, []);
             Watched.Clear();
             _nativeSet = false;
+            _gemInterest = false;
         }
     }
 
@@ -186,49 +188,77 @@ internal static unsafe class DamageDispatch
         }
     }
 
+    internal static void SetGemInterest(bool on)
+    {
+        lock (Gate)
+        {
+            if (_gemInterest == on && (!on || _nativeSet || ActionSpeedState.IsJoinedClient() || !Game.IsTickThread)) return;
+            _gemInterest = on;
+            if (on)
+            {
+                if (!_nativeSet && !ActionSpeedState.IsJoinedClient() && Game.IsTickThread)
+                {
+                    var t = DamageNative.T;
+                    if (t != null && t->SetDispatcher != null && t->SetDispatcher(Dispatcher, null) == DamageNative.Ok)
+                        _nativeSet = true;
+                }
+            }
+            else
+            {
+                ClearNativeIfIdle();
+            }
+        }
+    }
+
     private static void ClearNativeIfIdle()
     {
-        if (_handlers.Length != 0 || !_nativeSet || !Game.IsTickThread) return;
+        if (_handlers.Length != 0 || _gemInterest || !_nativeSet || !Game.IsTickThread) return;
         var t = DamageNative.T;
         if (t != null && t->SetDispatcher != null && t->SetDispatcher(null, null) == DamageNative.Ok) _nativeSet = false;
     }
+
+    internal static Action<uint, EntityId, DamageVector, int>? GemDamageCalcObserver;
 
     /// <summary>Runs the handlers on one hit (the native dispatcher; the tests call it with their own record).</summary>
     internal static void Run(DamageNative.Hit* h)
     {
         var handlers = Volatile.Read(ref _handlers);
-        if (handlers.Length == 0) return;
-        var outer = ModContext.CurrentMod;
-        try
+        if (handlers.Length > 0)
         {
-            foreach (var e in handlers)
+            var outer = ModContext.CurrentMod;
+            try
             {
-                if (!e.Active || e.Mod is { Alive: false }) continue;
-                ModContext.CurrentMod = e.Mod;
-                var amount = h->Amount;
-                var crit = h->Crit;
-                try
+                foreach (var e in handlers)
                 {
-                    var calc = new DamageCalculation(h);
-                    e.Handler(ref calc);
-                }
-                catch (Exception ex)
-                {
-                    h->Amount = amount;
-                    h->Crit = crit;
-                    if (Interlocked.Increment(ref e.Faults) <= 3)
+                    if (!e.Active || e.Mod is { Alive: false }) continue;
+                    ModContext.CurrentMod = e.Mod;
+                    var amount = h->Amount;
+                    var crit = h->Crit;
+                    try
                     {
-                        var text = $"combat: an OnDamageCalculated handler threw: {ex.GetType().Name}: {ex.Message}";
-                        if (e.Mod != null) e.Mod.Log.Error(text);
-                        else Backend.Current.Log(0, LogLevel.Error, text);
+                        var calc = new DamageCalculation(h);
+                        e.Handler(ref calc);
+                    }
+                    catch (Exception ex)
+                    {
+                        h->Amount = amount;
+                        h->Crit = crit;
+                        if (Interlocked.Increment(ref e.Faults) <= 3)
+                        {
+                            var text = $"combat: an OnDamageCalculated handler threw: {ex.GetType().Name}: {ex.Message}";
+                            if (e.Mod != null) e.Mod.Log.Error(text);
+                            else Backend.Current.Log(0, LogLevel.Error, text);
+                        }
                     }
                 }
             }
+            finally
+            {
+                ModContext.CurrentMod = outer;
+            }
         }
-        finally
-        {
-            ModContext.CurrentMod = outer;
-        }
+        if (GemDamageCalcObserver is { } gemCalc && (h->Flags & DamageNative.FlagHealing) == 0 && (h->Flags & DamageNative.FlagImmune) == 0 && h->Amount < 0)
+            gemCalc(h->ImpactId, new EntityId(h->Target), new DamageVector(h->Final), -h->Amount);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
