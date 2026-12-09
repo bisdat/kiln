@@ -63,6 +63,10 @@ internal interface IKilnPage
     /// frame while the shell is shown.</summary>
     int Badge { get; }
 
+    /// <summary>An orange attention dot at the rail entry's end (Keys: any active key clash). Read once a frame while the
+    /// shell is shown.</summary>
+    bool AttentionDot => false;
+
     /// <summary>Draws the page into <see cref="ShellPageContext.Content"/> (screen pixels; the work area right of the rail).
     /// Called inside the shell's window, after the shell placed the cursor there; the page makes its own child regions and
     /// draws everything it needs, at <see cref="ShellPageContext.Scale"/> pixels per UI unit. The rectangle already carries

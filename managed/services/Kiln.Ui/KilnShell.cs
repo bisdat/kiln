@@ -1369,6 +1369,12 @@ internal static partial class KilnShell
         var page = PageFor(sec);
         try { badge = page.Badge; }
         catch (Exception e) { PageFault(sec, page, "Badge", e); }
+        var attention = false;
+        if (badge <= 0)
+        {
+            try { attention = page.AttentionDot; }
+            catch (Exception e) { PageFault(sec, page, "AttentionDot", e); }
+        }
         var badgeW = 0f;
         if (badge > 0)
         {
@@ -1376,6 +1382,14 @@ internal static partial class KilnShell
             var (bw, bh) = ui.MeasureStyledText(t, GameTextStyle.UiSecondary, 18);
             badgeW = bw + 8 * s;
             Text(ui, x + w - 24 * s, cy - bh / 2, t, GameTextStyle.UiSecondary, 18, UiToken.Warn, TextAlign.Right);
+        }
+        else if (attention)
+        {
+            var pulse = PageKeys.EmberPulse(now, _t.ReducedMotion);
+            var dotSize = 9 * s;
+            var dx = x + w - 24 * s - dotSize / 2;
+            AttentionDot(ui, dx, cy, dotSize, pulse);
+            badgeW = dotSize + 8 * s;
         }
         // a mod's title is the mod's words: cut with "…" where it would run into the badge or the rail's edge
         var name = mod is null ? SectionName(sec) : RailTitle(ui, mod, x + w - 24 * s - badgeW - (x + 67 * s));
@@ -1395,6 +1409,33 @@ internal static partial class KilnShell
 
     private static readonly int[] BadgeShown = new int[ShellNav.Capacity];
     private static readonly string?[] BadgeTexts = new string?[ShellNav.Capacity];
+
+    // An orange ember attention dot at the rail row's right end, with a soft pulsing halo.
+    private static void AttentionDot(UiDraw ui, float cx, float cy, float size, float pulse)
+    {
+        var glowSize = size * (2.2f + 0.5f * pulse);
+        var glowColor = C(UiToken.Ember, 0.24f + 0.24f * pulse);
+        var glow = UiGameLook.Art(UiArt.SoftGlow);
+        if (glow is { State: UiArtState.Ready })
+            ui.NineSlice(glow, cx - glowSize / 2, cy - glowSize / 2, cx + glowSize / 2, cy + glowSize / 2, glowColor, UiLayer.Window, Stretched);
+        else
+            ui.DrawRect(UiLayer.Window, cx - glowSize / 2, cy - glowSize / 2, cx + glowSize / 2, cy + glowSize / 2, glowColor, glowSize / 2);
+
+        var dotColor = C(UiToken.Ember, 0.78f + 0.22f * pulse);
+        var circle = UiGameLook.Art(UiArt.Circle);
+        if (circle is { State: UiArtState.Ready })
+            ui.NineSlice(circle, cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, dotColor, UiLayer.Window, Stretched);
+        else
+            ui.DrawRect(UiLayer.Window, cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, dotColor, size / 2);
+    }
+
+    /// <summary>Tests: draws one rail row with the current look tokens at <paramref name="now"/> ms.</summary>
+    internal static void RailRowForTests(UiDraw ui, ShellSection sec, float x, float y, float w, float h, float s, double now)
+    {
+        _t = UiGameLook.Tokens;
+        _alpha = 1;
+        RailRow(ui, sec, x, y, w, h, s, interactive: true, now);
+    }
 
     // A rail entry's number as text, made again only when it changes (not a string a frame).
     private static string BadgeText(ShellSection sec, int n)

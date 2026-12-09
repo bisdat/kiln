@@ -657,7 +657,14 @@
   },
   "keyspage": {
     "search": "Поиск по названию мода",
-    "no_match": "Ни один мод не подходит под запрос."
+    "no_match": "Ни один мод не подходит под запрос.",
+    "shared_with": "Совпадает с {owner}: {action}",
+    "shared_more": {
+      "one": "Совпадает с {owner}: {action} (+ещё {count})",
+      "few": "Совпадает с {owner}: {action} (+ещё {count})",
+      "many": "Совпадает с {owner}: {action} (+ещё {count})",
+      "other": "Совпадает с {owner}: {action} (+ещё {count})"
+    }
   },
   "network": {
     "on": "Сеть Kiln включена: моды могут обмениваться данными между этой игрой и сервером Kiln.",

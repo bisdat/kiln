@@ -1057,7 +1057,13 @@
       "keyboard": "Klawiatura",
       "controller": "Kontroler"
     },
-    "shared": "Wspólne przypisanie",
+    "shared_with": "Wspólne z {owner}: {action}",
+    "shared_more": {
+      "one": "Wspólne z {owner}: {action} (+jeszcze {count})",
+      "few": "Wspólne z {owner}: {action} (+jeszcze {count})",
+      "many": "Wspólne z {owner}: {action} (+jeszcze {count})",
+      "other": "Wspólne z {owner}: {action} (+jeszcze {count})"
+    },
     "unbound": "Nie przypisano",
     "listening": "Czekam na klawisz…",
     "pause_menu": "Menu pauzy",

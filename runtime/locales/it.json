@@ -1031,7 +1031,11 @@
       "keyboard": "Tastiera",
       "controller": "Controller"
     },
-    "shared": "Assegnazione condivisa",
+    "shared_with": "Condivisa con {owner}: {action}",
+    "shared_more": {
+      "one": "Condivisa con {owner}: {action} (+{count} altra)",
+      "other": "Condivisa con {owner}: {action} (+altre {count})"
+    },
     "unbound": "Non assegnato",
     "listening": "In ascolto…",
     "pause_menu": "Menu di pausa",

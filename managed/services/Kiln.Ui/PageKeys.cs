@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // The Kiln shell's Keys page (lane C4, plate 03): every key binding grouped by its owner (Kiln first, with the menu's own
-// key), a Keyboard and a Controller column, the actions that share a key marked "Shared binding" and listed in the
-// inspector, rebinding by press (the column says which device it listens for), reset per binding and per owner (asked
-// first), unbind. The model and the capture's rules are PageKeysModel.cs; the bindings and keybinds.json are KeyBindings'
-// (unchanged). Without kiln.ui.widgets today's Keys tab shows instead. Render thread only (the capture's presses arrive on
-// the window thread through UiEngine's capture box).
+// key), a Keyboard and a Controller column, the actions that share a key naming who they clash with and pulsing warm ember
+// (listed in full in the inspector too), rebinding by press (the column says which device it listens for), reset per binding
+// and per owner (asked first), unbind. The model and the capture's rules are PageKeysModel.cs; the bindings and keybinds.json
+// are KeyBindings' (unchanged). Without kiln.ui.widgets today's Keys tab shows instead. Render thread only (the capture's
+// presses arrive on the window thread through UiEngine's capture box).
 #pragma warning disable KILNX033 // the redesign's own use of its experimental surface
 
 namespace Kiln;
@@ -21,8 +21,8 @@ internal sealed class PageKeys : IKilnPage
 
     // a binding's row, UI units (HadToRegister 12-01: "a lot of vertical space in each entry that causes more scrolling than
     // necessary"; was 76 units with 44-unit cells): as the Settings rows of 0.2.0-dev.32.3, a row is its 36-unit cells with a
-    // 6-unit margin over and under them (48), a row with a second line ("Shared binding") is 62; the rows grow with the
-    // player's text scale (PageSettings.Grow), the cells keep their size
+    // 6-unit margin over and under them (48), a row with a second line ("Shared with <mod>: <action>") is 62; the rows grow
+    // with the player's text scale (PageSettings.Grow), the cells keep their size
     internal const float RowUnits = PageSettings.FieldRow, SharedRowUnits = PageSettings.NoteRow, CellUnits = PageSettings.ControlRow;
     // a controller glyph in a cell (was 32 in the 44-unit cell)
     internal const float GlyphUnits = 28;
@@ -57,12 +57,30 @@ internal sealed class PageKeys : IKilnPage
     private (long Stamp, float Scale, uint Revision) _columnsOf = (0, -1, 0);
     private (float Keyboard, float Controller) _columns;
 
+    internal const double PulsePeriodMs = 1400.0;
+
+    /// <summary>Smooth 0..1 pulse for clashing keys at frame time <paramref name="nowMs"/> (steady 0.75 when reduced motion
+    /// is on).</summary>
+    internal static float EmberPulse(double nowMs, bool reducedMotion)
+    {
+        if (reducedMotion || !double.IsFinite(nowMs)) return 0.75f;
+        var phase = ((nowMs % PulsePeriodMs) + PulsePeriodMs) % PulsePeriodMs / PulsePeriodMs;
+        return 0.5f - 0.5f * MathF.Cos((float)(2.0 * Math.PI * phase));
+    }
+
+    private static Color Mix(Color a, Color b, float k)
+    {
+        byte L(byte x, byte y) => (byte)Math.Clamp(MathF.Round(x + (y - x) * k), 0, 255);
+        return new Color(L(a.R, b.R), L(a.G, b.G), L(a.B, b.B), L(a.A, b.A));
+    }
+
     private sealed class RowText(KeyAction a, IReadOnlyList<KeyAction> shared)
     {
         public readonly string HitK = "##kiln.keys." + a.Id + ".k", HitC = "##kiln.keys." + a.Id + ".c";
         public readonly string CellK = CellKey(a.Id, KeyDevice.Keyboard), CellC = CellKey(a.Id, KeyDevice.Controller);
         public readonly string Face = a.Key.IsNone ? "" : a.Key.IsPad ? KeysModel.PadWords(a.Key) : KeyLayout.Show(a.Key);
         public readonly IReadOnlyList<KeyAction> Shared = shared;
+        public readonly string SharedLine = KeysModel.SharedLine(shared);
     }
 
     private static readonly RowText NoText = new(new KeyAction("", "", "", KeyChord.None, KeyChord.None, false, false), []);
@@ -73,13 +91,29 @@ internal sealed class PageKeys : IKilnPage
 
     public int Badge => 0;
 
+    public bool AttentionDot
+    {
+        get
+        {
+            Refresh();
+            return _clashes.Count > 0;
+        }
+    }
+
     // ---- the model ----
 
     private void Refresh()
     {
         var all = KeyBindings.All;
-        var stamp = 0L;
-        foreach (var b in all) stamp = stamp * 31 + b.Key.GetHashCode() + (b.Enabled ? 1 : 0) + b.Description.GetHashCode();
+        var stamp = 17L;
+        foreach (var b in all)
+        {
+            stamp = stamp * 31 + b.Id.GetHashCode();
+            stamp = stamp * 31 + b.Key.GetHashCode();
+            stamp = stamp * 31 + (b.Enabled ? 1 : 0);
+            stamp = stamp * 31 + b.Description.GetHashCode();
+            stamp = stamp * 31 + b.Category.GetHashCode();
+        }
         // the keyboard layout names punctuation keys (KeyLayout): a switch of layouts shows at once
         stamp = (stamp * 31 + KeyBindings.MenuKey.GetHashCode() + KilnText.Generation) * 31 + KeyLayout.Stamp().GetHashCode();
         if (all.Count == _builtCount && stamp == _builtStamp) return;
@@ -470,38 +504,54 @@ internal sealed class PageKeys : IKilnPage
     private float Row(SystemDraw d, KeyAction a, float x0, float x1, float y, float view0, float view1, float key0, float key1,
         float ctrl0, float ctrl1, bool first)
     {
-        var shared = TextOf(a).Shared;
-        var h = d.U(RowHeightUnits(shared.Count > 0, PageSettings.Grow(d.T)));
+        var rowText = TextOf(a);
+        var shared = rowText.Shared;
+        var clashing = shared.Count > 0;
+        var h = d.U(RowHeightUnits(clashing, PageSettings.Grow(d.T)));
         var visible = y + h > view0 && y < view1;
         var cellH = d.U(CellUnits);
         var cy0 = MathF.Round(y + (h - cellH) / 2);
-        if (visible && shared.Count > 0)
+        var pulse = visible && clashing ? EmberPulse(d.Ctx.NowMs, d.T.ReducedMotion) : 0f;
+        if (visible && clashing)
         {
-            d.Rect(x0, y, x1, y + h, d.C(UiToken.Ember, 0.14f));
-            d.Rect(x0, y, x0 + d.U(2), y + h, d.C(UiToken.Ember, 0.85f));
+            d.Rect(x0, y, x1, y + h, d.C(UiToken.Ember, 0.11f + 0.15f * pulse));
+            d.Rect(x0, y, x0 + d.U(3), y + h, d.C(UiToken.Ember, 0.72f + 0.28f * pulse));
         }
-        var focusK = Cell(d, a, KeyDevice.Keyboard, key0, cy0, key1, cy0 + cellH, visible, first);
-        var focusC = Cell(d, a, KeyDevice.Controller, ctrl0, cy0, ctrl1, cy0 + cellH, visible, false);
+        var focusK = Cell(d, a, KeyDevice.Keyboard, key0, cy0, key1, cy0 + cellH, visible, first, clashing, pulse);
+        var focusC = Cell(d, a, KeyDevice.Controller, ctrl0, cy0, ctrl1, cy0 + cellH, visible, false, clashing, pulse);
         if (!visible) return y + h;
         d.Rule(x0, x1, y + h - d.U(1), UiToken.Rule, 0.6f);
+        if (clashing) d.Rect(x0, y, x1, y + h, d.C(UiToken.Ember, 0.28f + 0.36f * pulse), Math.Max(1, d.U(1)));
         float nx = x0 + d.U(10), nameRoom = key0 - d.U(12) - nx;
         var (_, nh) = d.Measure(a.Name, GameTextStyle.UiBody, 23);
         var cy = y + h / 2;
         var ink = a.Enabled ? UiToken.Ink : UiToken.Muted;
         var shown = d.Fit(a.Name, GameTextStyle.UiBody, 23, nameRoom);
-        var ny = shared.Count > 0 ? cy - nh + d.U(2) : cy - nh / 2;
+        var ny = clashing ? cy - nh + d.U(2) : cy - nh / 2;
         d.Text(nx, ny, shown, GameTextStyle.UiBody, 23, ink);
-        if (shared.Count > 0)
+        var sx = x0 + d.U(26);
+        var sy = cy + d.U(4);
+        var sharedLine = rowText.SharedLine;
+        var shownShared = sharedLine;
+        if (clashing)
         {
-            var sy = cy + d.U(4);
             var (_, sh) = d.Measure("A", GameTextStyle.UiSecondary, 16);
-            DiamondOutline(d, x0 + d.U(17), sy + sh / 2, d.U(9), d.C(UiToken.Warn));
-            d.Text(x0 + d.U(26), sy, KilnText.T("keyspage.shared"), GameTextStyle.UiSecondary, 16, UiToken.Warn);
+            DiamondOutline(d, x0 + d.U(17), sy + sh / 2, d.U(9), d.C(UiToken.Ember, 0.80f + 0.20f * pulse));
+            var sharedRoom = Math.Max(0, key0 - d.U(12) - sx);
+            shownShared = d.Fit(sharedLine, GameTextStyle.UiSecondary, 16, sharedRoom);
+            d.Text(sx, sy, shownShared, GameTextStyle.UiSecondary, 16, UiToken.Ember);
         }
-        // a name cut short shows whole while the pointer is on its row, or one of its cells has the focus
-        if (shown != a.Name &&
-            ((d.Ui.Pointer is { } pt && pt.X >= x0 && pt.X < key0 && pt.Y >= y && pt.Y < y + h) || ((focusK || focusC) && d.Ctx.NavVisible)))
-            d.Tip(nx, ny, a.Name, x1);
+        // a name or shared clash line cut short shows whole while the pointer is on its row, or one of its cells has the focus
+        var hoverY = d.Ui.Pointer is { } pt && pt.X >= x0 && pt.X < key0 && pt.Y >= y && pt.Y < y + h ? pt.Y : float.NaN;
+        var rowHover = !float.IsNaN(hoverY);
+        var rowFocus = (focusK || focusC) && d.Ctx.NavVisible;
+        if (rowHover || rowFocus)
+        {
+            if (shown != a.Name && (shownShared == sharedLine || !rowHover || hoverY < cy))
+                d.Tip(nx, ny, a.Name, x1);
+            else if (clashing && shownShared != sharedLine)
+                d.Tip(sx, sy, sharedLine, x1);
+        }
         return y + h;
     }
 
@@ -512,7 +562,8 @@ internal sealed class PageKeys : IKilnPage
     }
 
     // One binding cell (style.css .binding): the key cap or the controller glyph, "Unbound", or "Listening…" while it waits.
-    private bool Cell(SystemDraw d, KeyAction a, KeyDevice device, float x0, float y0, float x1, float y1, bool visible, bool first)
+    private bool Cell(SystemDraw d, KeyAction a, KeyDevice device, float x0, float y0, float x1, float y1, bool visible, bool first,
+        bool clashing, float pulse)
     {
         var text = TextOf(a);
         var keyboard = device == KeyDevice.Keyboard;
@@ -544,8 +595,12 @@ internal sealed class PageKeys : IKilnPage
         }
         if (!visible) return item.Focused;
         var hovered = item.Hovered && accepts;
+        var k = a.On(device);
+        var clashingCell = clashing && accepts && !k.IsNone && !listening;
         d.Rect(x0, y0, x1, y1, d.C(hovered ? UiToken.HoverControl : UiToken.Field));
+        if (clashingCell) d.Rect(x0, y0, x1, y1, d.C(UiToken.Ember, (hovered ? 0.22f : 0.14f) + 0.18f * pulse));
         if (listening) DashedBox(d, x0, y0, x1, y1, d.C(UiToken.Gold));
+        else if (clashingCell) d.Rect(x0, y0, x1, y1, d.C(UiToken.Ember, 0.65f + 0.35f * pulse), Math.Max(1, d.U(1.5f)));
         else d.Rect(x0, y0, x1, y1, d.C(UiToken.FieldEdge), d.U(1));
         if (item.Focused) d.Focus(x0, y0, x1, y1);
         var cx = (x0 + x1) / 2;
@@ -565,13 +620,12 @@ internal sealed class PageKeys : IKilnPage
             d.Text(cx, cy - th / 2, d.Fit(t, GameTextStyle.UiControl, 19, x1 - x0 - d.U(12)), GameTextStyle.UiControl, 19, UiToken.Muted, TextAlign.Center);
             return item.Focused;
         }
-        var k = a.On(device);
-        KeyFace(d, k, k.IsNone ? "" : text.Face, cx, cy, x1 - x0 - d.U(12));
+        KeyFace(d, k, k.IsNone ? "" : text.Face, cx, cy, x1 - x0 - d.U(12), clashingCell, pulse);
         return item.Focused;
     }
 
     // The face of a key (its words: face): a key cap, a controller glyph, words for a combination, or "Unbound".
-    private static void KeyFace(SystemDraw d, KeyChord k, string face, float cx, float cy, float room)
+    private static void KeyFace(SystemDraw d, KeyChord k, string face, float cx, float cy, float room, bool clashing = false, float pulse = 0f)
     {
         if (k.IsNone)
         {
@@ -582,23 +636,41 @@ internal sealed class PageKeys : IKilnPage
         }
         if (k.IsPad)
         {
-            if (KeysModel.Glyph(k) is { } g && PadGlyph(d, g, cx - d.U(GlyphUnits / 2), cy - d.U(GlyphUnits / 2), d.U(GlyphUnits))) return;
+            if (KeysModel.Glyph(k) is { } g)
+            {
+                if (clashing)
+                {
+                    var gx = cx - d.U(GlyphUnits / 2);
+                    var gy = cy - d.U(GlyphUnits / 2);
+                    var pad = d.U(3);
+                    d.Ui.DrawRect(UiLayer.Window, gx - pad, gy - pad, gx + d.U(GlyphUnits) + pad, gy + d.U(GlyphUnits) + pad,
+                        d.C(UiToken.Ember, 0.28f + 0.34f * pulse), d.U(GlyphUnits / 2) + pad);
+                }
+                if (PadGlyph(d, g, cx - d.U(GlyphUnits / 2), cy - d.U(GlyphUnits / 2), d.U(GlyphUnits))) return;
+            }
             var (_, th) = d.Measure(face, GameTextStyle.UiControl, 19);
-            d.Text(cx, cy - th / 2, d.Fit(face, GameTextStyle.UiControl, 19, room), GameTextStyle.UiControl, 19, UiToken.Ink, TextAlign.Center);
+            d.Text(cx, cy - th / 2, d.Fit(face, GameTextStyle.UiControl, 19, room), GameTextStyle.UiControl, 19,
+                clashing ? UiToken.Ember : UiToken.Ink, TextAlign.Center);
             return;
         }
-        Keycap(d, face, cx, cy, room);
+        if (clashing)
+        {
+            var cap = Mix(d.C(UiToken.Keycap), d.C(UiToken.Ember), 0.55f + 0.35f * pulse);
+            var shade = Mix(d.C(UiToken.KeycapShade), d.C(UiToken.Ember), 0.70f + 0.25f * pulse);
+            Keycap(d, face, cx, cy, room, cap, shade);
+        }
+        else Keycap(d, face, cx, cy, room);
     }
 
     /// <summary>A keyboard key cap centred on (cx, cy) (style.css kbd: the cream cap, its darker lower edge); answers its width.</summary>
-    internal static float Keycap(SystemDraw d, string cap, float cx, float cy, float room)
+    internal static float Keycap(SystemDraw d, string cap, float cx, float cy, float room, Color? fill = null, Color? shade = null)
     {
         var text = d.Fit(cap, GameTextStyle.UiKeycap, 0, Math.Max(d.U(20), room - d.U(12)));
         var (tw, th) = d.Measure(text, GameTextStyle.UiKeycap);
         var w = Math.Max(d.U(27), tw + d.U(12));
         float h = d.U(23), x = cx - w / 2, y = cy - h / 2, rad = d.T.Metric(UiMetric.KeycapRadius) * d.S;
-        d.Ui.DrawRect(UiLayer.Window, x, y, x + w, y + h, d.C(UiToken.KeycapShade), rad);
-        d.Ui.DrawRect(UiLayer.Window, x, y, x + w, y + h - d.U(2), d.C(UiToken.Keycap), rad);
+        d.Ui.DrawRect(UiLayer.Window, x, y, x + w, y + h, shade ?? d.C(UiToken.KeycapShade), rad);
+        d.Ui.DrawRect(UiLayer.Window, x, y, x + w, y + h - d.U(2), fill ?? d.C(UiToken.Keycap), rad);
         d.Text(x + (w - tw) / 2, y + (h - d.U(2) - th) / 2, text, GameTextStyle.UiKeycap);
         return w;
     }
@@ -750,7 +822,10 @@ internal sealed class PageKeys : IKilnPage
             var cap = KeyLayout.Show(a.Key);
             var (tw, _) = d.Measure(cap, GameTextStyle.UiKeycap);
             var cw = Math.Max(d.U(27), tw + d.U(12));
-            Keycap(d, cap, right - cw / 2, cy, d.U(140));
+            var pulse = EmberPulse(d.Ctx.NowMs, d.T.ReducedMotion);
+            Keycap(d, cap, right - cw / 2, cy, d.U(140),
+                Mix(d.C(UiToken.Keycap), d.C(UiToken.Ember), 0.55f + 0.35f * pulse),
+                Mix(d.C(UiToken.KeycapShade), d.C(UiToken.Ember), 0.70f + 0.25f * pulse));
             right -= cw + d.U(8);
         }
         var (_, nh) = d.Measure(a.Name, GameTextStyle.UiControl, 22);
