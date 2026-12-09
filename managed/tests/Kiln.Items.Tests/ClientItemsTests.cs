@@ -254,19 +254,30 @@ public sealed unsafe class ClientItemsTests : IDisposable
         Assert.True(r.Equip.Cancel());
         Assert.Contains("Spell", r.Equip.ToString());
 
-        Assert.True(ClientItems.Equip(From, EquipmentSlot.Arrow).Ok);
-        Assert.Equal((uint)EquipmentSlot.Arrow, _lastEquip.Slot);
-        Assert.True(ClientItems.Equip(From, EquipmentSlot.Backpack).Ok);
-        Assert.Equal((uint)EquipmentSlot.Backpack, _lastEquip.Slot);
+        Assert.Equal(20, Enum.GetValues<EquipmentSlot>().Length);
+        foreach (var eqSlot in Enum.GetValues<EquipmentSlot>())
+        {
+            Assert.True(ClientItems.Equip(From, eqSlot).Ok);
+            Assert.Equal((uint)eqSlot, _lastEquip.Slot);
+        }
 
         Assert.Throws<ArgumentException>(() => ClientItems.Equip(default, EquipmentSlot.Spell));
+        Assert.Throws<ArgumentException>(() => ClientItems.Equip(From, (EquipmentSlot)(-1)));
+        Assert.Throws<ArgumentException>(() => ClientItems.Equip(From, (EquipmentSlot)20));
         Assert.Throws<ArgumentException>(() => ClientItems.Equip(From, (EquipmentSlot)99));
-        Assert.Equal(3, _equipCalls);
+        Assert.Equal(21, _equipCalls);
 
         var st = ClientItems.Status;
         Assert.NotNull(st);
         Assert.True(st!.Value.Equips);
         Assert.Equal((0x33, 2, 5ul, ""), (st.Value.EquipCommand, st.Value.EquipQueued, st.Value.EquipsSent, st.Value.EquipDetail));
+
+        _equipsFlag = 0;
+        _equipCommand = 0;
+        Assert.False(ClientItems.EquipAvailable);
+        Assert.True(ClientItems.MovesAvailable);
+        Assert.False(ClientItems.Status!.Value.Equips);
+        Assert.Equal(0, ClientItems.Status!.Value.EquipCommand);
     }
 
     [Fact]
@@ -309,9 +320,17 @@ public sealed unsafe class ClientItemsTests : IDisposable
         Assert.True(ClientItems.MovesAvailable);
         Assert.False(ClientItems.EquipAvailable);
         Assert.False(ClientItems.Status!.Value.Equips);
+        Assert.Equal(0, ClientItems.Status!.Value.EquipCommand);
         Assert.True(ClientItems.Move(From, To).Ok);
         var ex = Assert.Throws<KilnUnavailableException>(() => ClientItems.Equip(From, EquipmentSlot.Spell));
         Assert.Equal(ClientItems.EquipCapability, ex.Capability);
         Assert.Contains("no equips", ex.Message);
+
+        // Table sized for v2 but reporting v1 Header.Version is treated as v1 (not v2)
+        _t2->V1.Header.Version = ClientItemsNative.Version;
+        ClientItemsNative.UseForTests(&_t2->V1);
+        Assert.Null(ClientItemsNative.T2);
+        Assert.False(ClientItems.EquipAvailable);
+        Assert.Throws<KilnUnavailableException>(() => ClientItems.Equip(From, EquipmentSlot.Spell));
     }
 }

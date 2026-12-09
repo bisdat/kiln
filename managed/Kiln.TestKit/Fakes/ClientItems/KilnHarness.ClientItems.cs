@@ -8,23 +8,23 @@ public partial class KilnHarness
 
     /// <summary>The joined-client inventory and equip/move fake (<c>kiln.items.client</c>): set client inventories, toggle
     /// local player presence, and inspect or advance queued requests <see cref="ClientItems"/> submits. Since
-    /// 0.2.0-dev.32.31.</summary>
+    /// 0.2.0-dev.32.33.</summary>
     public HarnessClientItems ClientItems => _clientItems ??= new HarnessClientItems(this);
 }
 
-/// <summary>One move recorded by <see cref="HarnessClientItems"/>. Since 0.2.0-dev.32.31.</summary>
+/// <summary>One move recorded by <see cref="HarnessClientItems"/>. Since 0.2.0-dev.32.33.</summary>
 /// <param name="Transfer">The transfer fields queued.</param>
 /// <param name="State">Where the request is now.</param>
 public readonly record struct RecordedClientMove(ClientTransfer Transfer, ClientMoveState State);
 
-/// <summary>One equip recorded by <see cref="HarnessClientItems"/>. Since 0.2.0-dev.32.31.</summary>
+/// <summary>One equip recorded by <see cref="HarnessClientItems"/>. Since 0.2.0-dev.32.33.</summary>
 /// <param name="From">The source slot asked to equip.</param>
 /// <param name="Slot">The target equipment slot asked for.</param>
 /// <param name="State">Where the request is now.</param>
 public readonly record struct RecordedClientEquip(SlotId From, EquipmentSlot Slot, ClientMoveState State);
 
 /// <summary>Controls and recorded output for <see cref="Kiln.ClientItems"/> in a <see cref="KilnHarness"/>. Any thread.
-/// Since 0.2.0-dev.32.31.</summary>
+/// Since 0.2.0-dev.32.33.</summary>
 public sealed class HarnessClientItems
 {
     private readonly KilnHarness _harness;
@@ -34,7 +34,7 @@ public sealed class HarnessClientItems
     private ClientItemsFakeState State => KitFakes.State<ClientItemsFakeState>(_harness);
 
     /// <summary>The local player in the fake client world (defaults to entity 1; set to <see cref="EntityId.None"/> to
-    /// simulate no world / loading screen, causing <see cref="ClientMoveRefusal.Stale"/>). Since 0.2.0-dev.32.31.</summary>
+    /// simulate no world / loading screen, causing <see cref="ClientMoveRefusal.Stale"/>). Since 0.2.0-dev.32.33.</summary>
     public EntityId LocalPlayer
     {
         get { lock (State.Gate) return State.LocalPlayer; }
@@ -42,7 +42,7 @@ public sealed class HarnessClientItems
     }
 
     /// <summary>Adds or replaces one 8-slot client inventory entry for <paramref name="entity"/>. Since
-    /// 0.2.0-dev.32.31.</summary>
+    /// 0.2.0-dev.32.33.</summary>
     /// <param name="entity">The inventory owner entity.</param>
     /// <param name="kinds">Inventory kinds matched by <see cref="Kiln.ClientItems.FindInventories"/>.</param>
     /// <param name="slots">Populated slots (index 0..7, item id, stack count).</param>
@@ -61,7 +61,7 @@ public sealed class HarnessClientItems
     }
 
     /// <summary>Sets the renamed container name returned by <see cref="Kiln.ClientItems.ContainerName"/>. Since
-    /// 0.2.0-dev.32.31.</summary>
+    /// 0.2.0-dev.32.33.</summary>
     /// <param name="entity">The inventory owner entity.</param>
     /// <param name="name">The custom name, or null to clear.</param>
     public void SetName(EntityId entity, string? name)
@@ -76,7 +76,7 @@ public sealed class HarnessClientItems
     }
 
     /// <summary>Sets the world position returned by <see cref="Kiln.ClientItems.Position"/>. Since
-    /// 0.2.0-dev.32.31.</summary>
+    /// 0.2.0-dev.32.33.</summary>
     /// <param name="entity">The inventory owner entity.</param>
     /// <param name="position">The world position, or null to clear.</param>
     public void SetPosition(EntityId entity, WorldPosition? position)
@@ -90,7 +90,7 @@ public sealed class HarnessClientItems
         }
     }
 
-    /// <summary>Moves queued so far (including final states). Since 0.2.0-dev.32.31.</summary>
+    /// <summary>Moves queued so far (including final states). Since 0.2.0-dev.32.33.</summary>
     public IReadOnlyList<RecordedClientMove> RecordedMoves
     {
         get
@@ -113,7 +113,7 @@ public sealed class HarnessClientItems
         }
     }
 
-    /// <summary>Equips queued so far (including final states). Since 0.2.0-dev.32.31.</summary>
+    /// <summary>Equips queued so far (including final states). Since 0.2.0-dev.32.33.</summary>
     public IReadOnlyList<RecordedClientEquip> RecordedEquips
     {
         get
@@ -128,7 +128,7 @@ public sealed class HarnessClientItems
     }
 
     /// <summary>Marks every currently queued move and equip as <see cref="ClientMoveState.Sent"/> at
-    /// <paramref name="step"/>. Since 0.2.0-dev.32.31.</summary>
+    /// <paramref name="step"/>. Since 0.2.0-dev.32.33.</summary>
     /// <param name="step">The client world step to record.</param>
     /// <returns>Number of queued commands marked sent.</returns>
     public int FlushSent(ulong step = 1)
@@ -150,7 +150,7 @@ public sealed class HarnessClientItems
     }
 
     /// <summary>Marks every currently queued move and equip with <paramref name="state"/> (for testing
-    /// <see cref="ClientMoveState.Dropped"/> or <see cref="ClientMoveState.TimedOut"/>). Since 0.2.0-dev.32.31.</summary>
+    /// <see cref="ClientMoveState.Dropped"/> or <see cref="ClientMoveState.TimedOut"/>). Since 0.2.0-dev.32.33.</summary>
     /// <param name="state">The final state to assign (defaults to <see cref="ClientMoveState.Dropped"/>).</param>
     /// <returns>Number of queued commands transitioned.</returns>
     public int FinishQueued(ClientMoveState state = ClientMoveState.Dropped)
@@ -168,7 +168,7 @@ public sealed class HarnessClientItems
         return count;
     }
 
-    /// <summary>Clears recorded moves, equips, counters and inventories. Since 0.2.0-dev.32.31.</summary>
+    /// <summary>Clears recorded moves, equips, counters and inventories. Since 0.2.0-dev.32.33.</summary>
     public void Clear()
     {
         lock (State.Gate)

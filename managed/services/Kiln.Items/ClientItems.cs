@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// ClientItems (since 0.2.0-dev.32.13, equips since 0.2.0-dev.32.31): a game client's own view of inventories, and the
+// ClientItems (since 0.2.0-dev.32.13, equips since 0.2.0-dev.32.33): a game client's own view of inventories, and the
 // local player's item moves and equips sent the way the game's inventory and chest windows send them, so a mod on a
 // joined player's client works on any server (one without Kiln too). Native: kiln.items.client
 // (native/core/abi/services/kiln_items_client.h, in kiln-items.dll); guide: docs/kiln/services/items.md ("From a joined
@@ -136,6 +136,7 @@ internal static unsafe class ClientItemsNative
         {
             if (_testSeam)
                 return _forTests != null && _forTests->Header.Size >= (uint)sizeof(TableV2) &&
+                       _forTests->Header.Version >= Version2 && _forTests->CancelFn != null &&
                        ((TableV2*)_forTests)->SubmitEquip != null && ((TableV2*)_forTests)->GetStatus2 != null &&
                        ((TableV2*)_forTests)->GetEquipStatus != null
                     ? (TableV2*)_forTests
@@ -146,7 +147,8 @@ internal static unsafe class ClientItemsNative
             {
                 if (_table2 != null) return _table2;
                 var t = Services.Get<TableV2>(Service, Version2);
-                return _table2 = t != null && t->V1.Header.Size >= (uint)sizeof(TableV2) && t->V1.CancelFn != null &&
+                return _table2 = t != null && t->V1.Header.Size >= (uint)sizeof(TableV2) &&
+                                 t->V1.Header.Version >= Version2 && t->V1.CancelFn != null &&
                                  t->GetStatus2 != null && t->SubmitEquip != null && t->GetEquipStatus != null
                     ? t
                     : null;
@@ -215,7 +217,7 @@ public static unsafe class ClientItems
     public const string MoveCapability = "items.client_moves";
 
     /// <summary>The capability row of the equips (sigdb feature, checked against the build's reflection at the first equip).
-    /// Since 0.2.0-dev.32.31.</summary>
+    /// Since 0.2.0-dev.32.33.</summary>
     public const string EquipCapability = "items.client_equip";
 
     /// <summary>At least this many milliseconds (and two client steps) between two moves or equips handed to the game.
@@ -236,10 +238,12 @@ public static unsafe class ClientItems
 
     private static void LowerWithoutService()
     {
-        if (ClientItemsNative.T == null)
+        var t = ClientItemsNative.T;
+        if (t == null)
             ServiceCaps.LowerFeatures(ClientItemsNative.Service, ReadCapability, MoveCapability, EquipCapability);
         else if (ClientItemsNative.T2 == null)
-            ServiceCaps.LowerFeatures(ClientItemsNative.Service, EquipCapability);
+            ServiceCaps.Lower(EquipCapability, CapabilityReason.ServiceOlder,
+                $"kiln.items.client v{t->Header.Version} has no equips (update Kiln)");
     }
 
     /// <summary>The reads work here: a game client whose kiln.items reads resolved. Any thread. Since 0.2.0-dev.32.13.</summary>
@@ -252,7 +256,7 @@ public static unsafe class ClientItems
     public static bool MovesAvailable => ClientItemsNative.T != null && Capabilities.Is(MoveCapability) && Status is { Moves: true };
 
     /// <summary>The equips work here: a game client whose build qualifies the equip path, nothing faulted. Any thread.
-    /// Since 0.2.0-dev.32.31.</summary>
+    /// Since 0.2.0-dev.32.33.</summary>
     [AnyThread]
     public static bool EquipAvailable => ClientItemsNative.T2 != null && Capabilities.Is(EquipCapability) && Status is { Equips: true };
 
@@ -510,7 +514,7 @@ public static unsafe class ClientItems
     /// game client's UI dispatcher (<c>ChangeEquipmentEvent</c> -> <c>ClientPlayerInput.changeEquipmentAction</c>). The
     /// server checks and performs it on any server (hosted or dedicated, with or without Kiln): selecting spells, arrows,
     /// ranged weapons and bait in place from the backpack/action bar, or equipping/swapping worn gear, rings, shields,
-    /// hookshots, gliders and backpacks. Since 0.2.0-dev.32.31.</summary>
+    /// hookshots, gliders and backpacks. Since 0.2.0-dev.32.33.</summary>
     /// <param name="from">The local player inventory slot holding the item, spell or ammo, from <see cref="Read"/>.</param>
     /// <param name="slot">The equipment slot to equip into.</param>
     /// <returns>Queued, or refused with the reason. Follow <see cref="ClientEquip.State"/> until
@@ -619,19 +623,19 @@ public readonly record struct ClientItemsStatus(bool Reads, bool Moves, bool Wor
 {
     private readonly string? _equipDetail;
 
-    /// <summary>The equips work on this client's game build and nothing faulted. Since 0.2.0-dev.32.31.</summary>
+    /// <summary>The equips work on this client's game build and nothing faulted. Since 0.2.0-dev.32.33.</summary>
     public bool Equips { get; init; }
 
-    /// <summary>The game's equip command id on this build (0 while equips are off). Since 0.2.0-dev.32.31.</summary>
+    /// <summary>The game's equip command id on this build (0 while equips are off). Since 0.2.0-dev.32.33.</summary>
     public int EquipCommand { get; init; }
 
-    /// <summary>Equips waiting, all mods together. Since 0.2.0-dev.32.31.</summary>
+    /// <summary>Equips waiting, all mods together. Since 0.2.0-dev.32.33.</summary>
     public int EquipQueued { get; init; }
 
-    /// <summary>Equips handed to the game since it started. Since 0.2.0-dev.32.31.</summary>
+    /// <summary>Equips handed to the game since it started. Since 0.2.0-dev.32.33.</summary>
     public ulong EquipsSent { get; init; }
 
-    /// <summary>Why the equips are off, or what the last dropped equip met; empty otherwise. Since 0.2.0-dev.32.31.</summary>
+    /// <summary>Why the equips are off, or what the last dropped equip met; empty otherwise. Since 0.2.0-dev.32.33.</summary>
     public string EquipDetail
     {
         get => _equipDetail ?? "";
@@ -753,7 +757,7 @@ public sealed unsafe class ClientMove
 }
 
 /// <summary>The answer of <see cref="ClientItems.Equip"/>. <see cref="Ok"/> means queued, never "equipped". Since
-/// 0.2.0-dev.32.31.</summary>
+/// 0.2.0-dev.32.33.</summary>
 /// <param name="Ok">True when the equip was queued.</param>
 /// <param name="Reason">Why not; null when queued.</param>
 /// <param name="Refusal">Why not, as a value; <see cref="ClientMoveRefusal.None"/> when queued.</param>
@@ -761,7 +765,7 @@ public sealed unsafe class ClientMove
 public sealed record ClientEquipResult(bool Ok, string? Reason, ClientMoveRefusal Refusal, ClientEquip? Equip) : IKilnResult;
 
 /// <summary>One queued client equip (<see cref="ClientItems.Equip"/>). Any thread; never waits, never throws. Since
-/// 0.2.0-dev.32.31.</summary>
+/// 0.2.0-dev.32.33.</summary>
 [ClientOnly]
 public sealed unsafe class ClientEquip
 {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The fake kiln.items.client (native/core/abi/services/kiln_items_client.h, v2, since 0.2.0-dev.32.31) under the real
+// The fake kiln.items.client (native/core/abi/services/kiln_items_client.h, v2, since 0.2.0-dev.32.33) under the real
 // Kiln.Items ClientItems: reads the client inventories scripted on KilnHarness.ClientItems, records submitted transfers
 // and equips, respects per-feature capability overrides (items.client_reads, items.client_moves, items.client_equip) and
 // advances queued requests as Sent/TimedOut/Dropped/Cancelled.
@@ -75,6 +75,12 @@ internal sealed unsafe class ClientItemsFake : IKitFake
         {
             var next = s.Requests.FirstOrDefault(r => r.State == ClientMoveState.Queued);
             if (next is null) return;
+            var pathReady = next.IsEquip ? !EquipsOff : !MovesOff;
+            if (!pathReady || s.LocalPlayer.IsNone)
+            {
+                next.State = ClientMoveState.Dropped;
+                return;
+            }
             next.State = ClientMoveState.Sent;
             next.Step = step;
             if (next.IsEquip) s.EquipsSent++;
@@ -97,7 +103,7 @@ internal sealed unsafe class ClientItemsFake : IKitFake
     }
 
     public void AddCoverage(List<CoverageRow> rows) => rows.Add(new CoverageRow(
-        "Client item reads, moves and equips (Kiln.Items, since 0.2.0-dev.32.13, equips since 0.2.0-dev.32.31)",
+        "Client item reads, moves and equips (Kiln.Items, since 0.2.0-dev.32.13, equips since 0.2.0-dev.32.33)",
         CoverageKind.RecordingFake,
         [ClientItemsNative.Service, ClientItems.ReadCapability, ClientItems.MoveCapability, ClientItems.EquipCapability],
         "Kiln.Items' ClientItems on the kit's kiln.items.client: the client inventories a test sets up " +
@@ -131,7 +137,7 @@ internal sealed unsafe class ClientItemsFake : IKitFake
             o->Reads = ReadsOff ? (byte)0 : (byte)1;
             o->Moves = moves ? (byte)1 : (byte)0;
             o->World = s.LocalPlayer.IsNone ? (byte)0 : (byte)1;
-            o->Hooked = s.MovesSent > 0 || s.EquipsSent > 0 ? (byte)1 : (byte)0;
+            o->Hooked = s.Requests.Count > 0 && (!MovesOff || !EquipsOff) ? (byte)1 : (byte)0;
             o->Queued = (uint)s.Requests.Count(r => r.State == ClientMoveState.Queued);
             o->Command = moves ? 0x30u : 0u;
             o->Sent = s.MovesSent;
@@ -178,12 +184,9 @@ internal sealed unsafe class ClientItemsFake : IKitFake
                 info->Size = (uint)sizeof(ItemsNative.Inventory);
                 info->Entity = entity;
                 info->Initialized = 1;
-                info->SetupFlags = inv.Kinds switch
-                {
-                    InventoryKinds.Players => 0x01,
-                    InventoryKinds.Npcs => 0x02,
-                    _ => 0,
-                };
+                info->SetupFlags = (byte)(
+                    (inv.Kinds.HasFlag(InventoryKinds.Players) ? 0x01 : 0) |
+                    (inv.Kinds.HasFlag(InventoryKinds.Npcs) ? 0x02 : 0));
                 info->GenericSlots = 8;
                 info->AvailableSlots = 8;
                 info->InventoryCount = 1;
@@ -281,7 +284,7 @@ internal sealed unsafe class ClientItemsFake : IKitFake
     private static int Submit(ulong owner, ulong expectedSession, ClientItemsNative.Move* move, uint* id)
     {
         if (id != null) *id = 0;
-        if (move == null || id == null || owner == 0 || move->Size < (uint)sizeof(ClientItemsNative.Move))
+        if (move == null || id == null || owner == 0 || move->Size != (uint)sizeof(ClientItemsNative.Move))
             return ClientItemsNative.InvalidArgument;
         if (MovesOff) return ClientItemsNative.Unavailable;
         if (move->Amount > 4 || move->Flag > 5 ||
@@ -313,7 +316,7 @@ internal sealed unsafe class ClientItemsFake : IKitFake
     private static int SubmitEquip(ulong owner, ulong expectedSession, ClientItemsNative.Equip* equip, uint* id)
     {
         if (id != null) *id = 0;
-        if (equip == null || id == null || owner == 0 || equip->Size < (uint)sizeof(ClientItemsNative.Equip))
+        if (equip == null || id == null || owner == 0 || equip->Size != (uint)sizeof(ClientItemsNative.Equip))
             return ClientItemsNative.InvalidArgument;
         if (EquipsOff) return ClientItemsNative.Unavailable;
         if (equip->Reserved != 0 || equip->Reserved2 != 0 || equip->Slot >= 20u || !SlotOk(equip->From))
