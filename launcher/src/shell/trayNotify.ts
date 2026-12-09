@@ -137,15 +137,19 @@ export function toNote(e: NotifyEvent, ctx: { pageVisible: boolean; gameRunning:
   return { ...e, action: t("shell.tray.menu.open"), pageVisible: ctx.pageVisible, gameRunning: ctx.gameRunning };
 }
 
+export function announcementEvents(announcements: readonly FeedAnnouncement[]): NotifyEvent[] {
+  return announcements
+    .filter((a) => a.severity === "critical" || a.notify === true)
+    .map((ann) => ({
+      key: `announcement:${ann.id}`,
+      target: "notice" as const,
+      title: ann.title,
+      body: ann.body?.trim() || ann.title,
+    }));
+}
+
 export function announcementEvent(announcements: readonly FeedAnnouncement[]): NotifyEvent | null {
-  const ann = announcements.find((a) => a.severity === "critical" || a.notify === true);
-  if (!ann) return null;
-  return {
-    key: `announcement:${ann.id}`,
-    target: "notice",
-    title: ann.title,
-    body: ann.body?.trim() || ann.title,
-  };
+  return announcementEvents(announcements)[0] ?? null;
 }
 
 /** The page a notification opens: Play says every kind (the update's notice opens over it, the main list has the mods'

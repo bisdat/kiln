@@ -1,6 +1,6 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { fill, flatten, formatNumber, lookupOrder, placeholders, pluralBase, rawIn } from "../src/i18n/format";
-import { currentLanguage, currentLocale, formatLocale, hasKey, languageName, languages, registerLocale, resolveLanguage, setLanguage, setUserLocales, t } from "../src/i18n";
+import { currentLanguage, currentLocale, formatLocale, hasKey, languageName, languages, registerLocale, resetLocalesForTests, resolveLanguage, setLanguage, setUserLocales, t } from "../src/i18n";
 import { fmtAgo, fmtTime } from "../src/ui/format";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,8 +9,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { rich } from "../src/i18n";
 
+beforeEach(() => {
+  resetLocalesForTests();
+  setLanguage("en");
+});
+
 afterEach(() => {
-  setUserLocales([]);
+  resetLocalesForTests();
   setLanguage("en");
 });
 

@@ -2055,15 +2055,26 @@ async function selfUpdateCall<T>(cmd: string, args: Record<string, unknown> = {}
   return call<T>(cmd, args);
 }
 export const updateStatus = () => selfUpdateCall<UpdateStatus>("update_status");
-const manualUpdateListeners = new Set<() => void>();
-/** Notifies listeners whenever an interactive Check now invokes `update_check`. */
-export function onManualUpdateCheck(fn: () => void): () => void {
+const manualUpdateListeners = new Set<(active: boolean) => void>();
+/** Notifies listeners whenever an interactive Check now starts or finishes `update_check`. */
+export function onManualUpdateCheck(fn: (active: boolean) => void): () => void {
   manualUpdateListeners.add(fn);
   return () => { manualUpdateListeners.delete(fn); };
 }
 export const updateCheck = () => {
-  manualUpdateListeners.forEach((fn) => fn());
-  return selfUpdateCall<UpdateStatus>("update_check");
+  manualUpdateListeners.forEach((fn) => fn(true));
+  return selfUpdateCall<UpdateStatus>("update_check").then(
+    (res) => {
+      if (res.phase !== "available") {
+        manualUpdateListeners.forEach((fn) => fn(false));
+      }
+      return res;
+    },
+    (err) => {
+      manualUpdateListeners.forEach((fn) => fn(false));
+      throw err;
+    },
+  );
 };
 
 // status_feed.rs: live conditional ETag polling of https://frostdev.io/kiln/status/feed.json.

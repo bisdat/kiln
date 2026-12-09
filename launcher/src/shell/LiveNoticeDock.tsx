@@ -18,6 +18,22 @@ import { useT } from "../i18n";
 import { Button, Modal, toast, waitTask } from "../ui";
 import "./liveNotice.css";
 
+export function syncNoticeHeight(
+  root: { style: { setProperty: (name: string, val: string) => void } } | null | undefined,
+  dock: { getBoundingClientRect: () => { height: number } } | null | undefined,
+  hasContent: boolean,
+): string {
+  if (!root) return "0px";
+  if (!hasContent || !dock) {
+    root.style.setProperty("--k-notice-h", "0px");
+    return "0px";
+  }
+  const h = Math.ceil(dock.getBoundingClientRect().height);
+  const val = h > 0 ? `${h + 6}px` : "0px";
+  root.style.setProperty("--k-notice-h", val);
+  return val;
+}
+
 function openSafeExternal(url: string | null | undefined) {
   if (!isSafeHttpsUrl(url)) return;
   void api.appOpenUrl(url).catch(() => {});
@@ -60,8 +76,22 @@ export function LiveNoticeDock({ rootRef }: { rootRef: RefObject<HTMLDivElement>
   }, []);
 
   const currentVersion = info.data?.version ?? "";
-  const effectiveChannel = statusFeed?.effectiveChannel ?? (currentVersion.includes("-") ? "dev" : "stable");
+  const channelFromSetting = distribution === "direct" ? settings.data?.updateChannel : null;
+  const effectiveChannel =
+    (channelFromSetting === "stable" || channelFromSetting === "dev" || channelFromSetting === "beta"
+      ? channelFromSetting
+      : null) ??
+    statusFeed?.effectiveChannel ??
+    (currentVersion.includes("-") ? "dev" : "stable");
   const updateCheckEnabled = settings.data?.updateCheck ?? true;
+  const prevAutoRef = useRef(updateCheckEnabled);
+
+  useEffect(() => {
+    if (prevAutoRef.current && !updateCheckEnabled) {
+      useStatusFeedStore.getState().clearManualUpdateCheck();
+    }
+    prevAutoRef.current = updateCheckEnabled;
+  }, [updateCheckEnabled]);
 
   const updateStrip = useMemo<ResolvedUpdateStrip | null>(
     () =>
@@ -125,22 +155,23 @@ export function LiveNoticeDock({ rootRef }: { rootRef: RefObject<HTMLDivElement>
     const dock = dockRef.current;
     if (!root) return;
     if (!hasContent || !dock) {
-      root.style.setProperty("--k-notice-h", "0px");
+      syncNoticeHeight(root, null, false);
       return;
     }
     const updateHeight = () => {
-      const h = Math.ceil(dock.getBoundingClientRect().height);
-      root.style.setProperty("--k-notice-h", h > 0 ? `${h + 6}px` : "0px");
+      syncNoticeHeight(root, dock, true);
     };
     updateHeight();
     if (typeof ResizeObserver === "undefined") {
-      return () => root.style.setProperty("--k-notice-h", "0px");
+      return () => {
+        syncNoticeHeight(root, null, false);
+      };
     }
     const ro = new ResizeObserver(updateHeight);
     ro.observe(dock);
     return () => {
       ro.disconnect();
-      root.style.setProperty("--k-notice-h", "0px");
+      syncNoticeHeight(root, null, false);
     };
   }, [rootRef, hasContent, updateStrip, primaryAnn, extraAnns.length]);
 
@@ -301,7 +332,7 @@ export function LiveNoticeDockView({
               <span className="k-strip-pill">{t("liveNotice.pillNexusUpdate")}</span>
             </span>
             <span className="k-strip-ver">v{updateStrip.version}</span>
-            <span className="k-strip-msg">
+            <span className="k-strip-msg" title={updateStrip.summary ? `${t("liveNotice.nexusAvailable", { version: updateStrip.version })} - ${updateStrip.summary}` : undefined}>
               <strong>{t("liveNotice.nexusAvailable", { version: updateStrip.version })}</strong>
               {updateStrip.summary && <span className="k-strip-body">{updateStrip.summary}</span>}
             </span>
@@ -404,7 +435,7 @@ function DirectUpdateStrip({
         <span className="k-strip-pill">{pill}</span>
       </span>
       {strip.version && <span className="k-strip-ver">v{strip.version}</span>}
-      <span className="k-strip-msg">
+      <span className="k-strip-msg" title={strip.phase === "available" && strip.summary ? `${t("liveNotice.updateAvailable", { version: strip.version })} - ${strip.summary}` : undefined}>
         {strip.phase === "available" && (
           <>
             <strong>{t("liveNotice.updateAvailable", { version: strip.version })}</strong>
@@ -515,7 +546,7 @@ function AnnouncementStrip({
         <span className="k-strip-ico">{severityIcon(announcement.severity)}</span>
         <span className="k-strip-pill">{pill}</span>
       </span>
-      <span className="k-strip-msg">
+      <span className="k-strip-msg" title={announcement.body ? `${announcement.title}: ${announcement.body}` : announcement.title}>
         <strong>{announcement.title}</strong>
         {announcement.body && <span className="k-strip-body">{announcement.body}</span>}
       </span>

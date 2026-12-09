@@ -192,39 +192,48 @@ update_status_feed() {
   local feed_cli="$repo_dir/tools/status/feed.py"
   [[ -f $feed_cli ]] || return 0
   ((${#channels[@]})) || return 0
-  local tmp_feed
-  tmp_feed=$(mktemp)
+  local tmp_feed q_status_dir q_feed_path q_new_path
+  tmp_feed=$(mktemp) || { echo "WARNING: status feed ($host:$remote/status/feed.json) temp file failed; continuing (non-fatal)." >&2; return 0; }
+  printf -v q_status_dir '%q' "$remote/status"
+  printf -v q_feed_path '%q' "$remote/status/feed.json"
+  printf -v q_new_path '%q' "$remote/status/.feed.json.new"
   if ((dry)); then
     echo "would fetch $host:$remote/status/feed.json into $tmp_feed (or initialize empty feed if absent)"
     for ch in "${channels[@]}"; do
       local f=$dir/updates/frostdev.io/$ch/latest.json
-      echo "would run: python3 -I $feed_cli set-release $tmp_feed --channel $ch --version $build_id --notes-url https://github.com/$gh_repo/releases/tag/$tag (from $f)"
+      echo "would run: python3 -I $feed_cli set-release $tmp_feed --channel=$ch --version=$build_id --notes-url=https://github.com/$gh_repo/releases/tag/$tag (from $f)"
     done
-    r ssh "$host" mkdir -p "$remote/status"
+    r ssh "$host" "mkdir -p $q_status_dir"
     r rsync -a --chmod=F644 "$tmp_feed" "$host:$remote/status/.feed.json.new"
-    r ssh "$host" mv -f "$remote/status/.feed.json.new" "$remote/status/feed.json"
+    r ssh "$host" "chmod 0644 $q_new_path && mv -f $q_new_path $q_feed_path"
     rm -f "$tmp_feed"
     return 0
   fi
-  if ! ssh "$host" "test -f $remote/status/feed.json" 2>/dev/null || ! scp -q "$host:$remote/status/feed.json" "$tmp_feed" 2>/dev/null; then
+  local fetch_rc=0 ok=1
+  ssh "$host" "if test -f $q_feed_path; then cat $q_feed_path; else exit 44; fi" >"$tmp_feed" 2>/dev/null || fetch_rc=$?
+  if ((fetch_rc == 44)); then
     : >"$tmp_feed"
+  elif ((fetch_rc != 0)); then
+    ok=0
   fi
-  local ok=1
-  for ch in "${channels[@]}"; do
-    local f=$dir/updates/frostdev.io/$ch/latest.json
-    local ver pub notes notes_url="https://github.com/$gh_repo/releases/tag/$tag"
-    ver=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$f" 2>/dev/null) || { ok=0; break; }
-    pub=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("pub_date") or "")' "$f" 2>/dev/null || true)
-    notes=$(python3 -I -c 'import json,sys; n=(json.load(open(sys.argv[1])).get("notes") or "").strip(); print(n.splitlines()[0][:200] if n else "")' "$f" 2>/dev/null || true)
-    local args=(set-release "$tmp_feed" --channel "$ch" --version "$ver" --notes-url "$notes_url")
-    [[ -n $pub ]] && args+=(--published-at "$pub")
-    [[ -n $notes ]] && args+=(--summary "$notes")
-    python3 -I "$feed_cli" "${args[@]}" || { ok=0; break; }
-  done
+  if ((ok)); then
+    for ch in "${channels[@]}"; do
+      local f=$dir/updates/frostdev.io/$ch/latest.json
+      local ver pub notes notes_url="https://github.com/$gh_repo/releases/tag/$tag"
+      ver=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$f" 2>/dev/null) || { ok=0; break; }
+      pub=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("pub_date") or "")' "$f" 2>/dev/null || true)
+      notes=$(python3 -I -c 'import json,sys; n=(json.load(open(sys.argv[1])).get("notes") or "").strip(); print(n.splitlines()[0][:200] if n else "")' "$f" 2>/dev/null || true)
+      local args=(set-release "$tmp_feed" "--channel=$ch" "--version=$ver" "--notes-url=$notes_url")
+      [[ -n $pub ]] && args+=("--published-at=$pub")
+      [[ -n $notes ]] && args+=("--summary=$notes")
+      python3 -I "$feed_cli" "${args[@]}" || { ok=0; break; }
+    done
+  fi
   if ((ok)) \
-    && ssh "$host" mkdir -p "$remote/status" \
+    && chmod 0644 "$tmp_feed" \
+    && ssh "$host" "mkdir -p $q_status_dir" \
     && rsync -a --chmod=F644 "$tmp_feed" "$host:$remote/status/.feed.json.new" \
-    && ssh "$host" mv -f "$remote/status/.feed.json.new" "$remote/status/feed.json"; then
+    && ssh "$host" "chmod 0644 $q_new_path && mv -f $q_new_path $q_feed_path"; then
     echo "https://frostdev.io/kiln/status/feed.json updated for: ${channels[*]}"
   else
     echo "WARNING: status feed ($host:$remote/status/feed.json) was not updated; continuing (non-fatal)." >&2

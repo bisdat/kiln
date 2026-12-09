@@ -64,7 +64,7 @@ html[data-covered] .k-app ::-webkit-scrollbar, html[data-covered] [data-deck-scr
 .k-app[data-gl] .k-fall, .k-app[data-gl] .k-stage::after { display: none; }
 
 /* ---------------------------------------------------------------- header */
-.k-head { position: absolute; z-index: 5; left: 0; right: 0; top: 0; height: 76px; display: flex; align-items: center; gap: 26px;
+.k-head { position: absolute; z-index: 6; left: 0; right: 0; top: 0; height: 76px; display: flex; align-items: center; gap: 26px;
   padding: 0 84px 0 40px; pointer-events: none; }
 .k-head > * { pointer-events: auto; }
 .k-logo { display: block; flex: none; width: 100px; height: 30px; overflow: hidden; }

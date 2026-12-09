@@ -7,7 +7,7 @@ import { qk } from "../src/api/hooks";
 import { emptyStatusFeed } from "../src/api/mockStatusFeed";
 import { filterAnnouncements, partitionAnnouncements, resolveUpdateStrip } from "../src/api/statusFeed";
 import { setLanguage } from "../src/i18n";
-import { LiveNoticeDock, LiveNoticeDockView } from "../src/shell/LiveNoticeDock";
+import { LiveNoticeDock, LiveNoticeDockView, syncNoticeHeight } from "../src/shell/LiveNoticeDock";
 
 function makeInfo(distribution: Distribution, version = "0.2.0-dev.32.32"): AppInfo {
   return {
@@ -188,6 +188,43 @@ describe("LiveNoticeDock rendering", () => {
     expect(htmlOpen).toContain("live-notice-popover");
     expect(htmlOpen).toContain("Patch notice");
     expect(htmlOpen).not.toContain("Open Unsafe");
+
+    // Non-dismissible primary and overflow announcements omit Dismiss buttons in both places.
+    const pinnedHtml = renderToStaticMarkup(
+      <LiveNoticeDockView
+        updateStrip={null}
+        primaryAnn={{ ...sorted[0], dismissible: false }}
+        extraAnns={[{ ...sorted[1], dismissible: false }]}
+        moreOpen={true}
+        notesModal={null}
+        busyAction={null}
+        onInstall={noop}
+        onRestart={noop}
+        onLater={noop}
+        onAck={noop}
+        onOpenNotes={noop}
+        onDismissNexus={noop}
+        onToggleMore={noop}
+        onCloseMore={noop}
+        onDismissAnnouncement={noop}
+      />,
+    );
+    expect(pinnedHtml).not.toContain('aria-label="Dismiss"');
+  });
+
+  test("syncNoticeHeight updates --k-notice-h when occupied and resets cleanly to 0px when empty", () => {
+    const vars = new Map<string, string>();
+    const root = {
+      style: {
+        setProperty: (k: string, v: string) => vars.set(k, v),
+      },
+    };
+    const dock = { getBoundingClientRect: () => ({ height: 42 }) };
+    expect(syncNoticeHeight(root, dock, true)).toBe("48px");
+    expect(vars.get("--k-notice-h")).toBe("48px");
+
+    expect(syncNoticeHeight(root, dock, false)).toBe("0px");
+    expect(vars.get("--k-notice-h")).toBe("0px");
   });
 
   test("Direct build renders available, downloading, ready, and justUpdated states", () => {

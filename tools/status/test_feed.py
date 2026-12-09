@@ -183,6 +183,67 @@ class FeedCliTests(unittest.TestCase):
         )
         self.assertNotEqual(code, 0)
 
+        # Reject action-label without action-url, invalid IDs, and inverted time windows.
+        code, _, _ = self.run_cli(
+            "announce",
+            "add",
+            str(self.feed_path),
+            "--id",
+            "missing-url",
+            "--severity",
+            "info",
+            "--title",
+            "Test",
+            "--action-label",
+            "Click",
+        )
+        self.assertNotEqual(code, 0)
+
+        code, _, _ = self.run_cli(
+            "announce",
+            "add",
+            str(self.feed_path),
+            "--id",
+            "bad-window",
+            "--severity",
+            "info",
+            "--title",
+            "Test",
+            "--starts-at",
+            "2026-12-10T12:00:00Z",
+            "--expires-at",
+            "2026-12-09T12:00:00Z",
+        )
+        self.assertNotEqual(code, 0)
+
+    def test_null_sections_and_leading_hyphen_summary_work(self) -> None:
+        self.feed_path.parent.mkdir(parents=True, exist_ok=True)
+        self.feed_path.write_text(
+            json.dumps({
+                "format": 1,
+                "updatedAt": "2026-12-09T12:00:00Z",
+                "pollSeconds": None,
+                "latest": None,
+                "packs": None,
+                "announcements": None,
+            }),
+            encoding="utf-8",
+        )
+        code, _, err = self.run_cli(
+            "set-release",
+            str(self.feed_path),
+            "--channel",
+            "dev",
+            "--version",
+            "0.2.0-dev.32.40",
+            "--summary=- Fix 'quoted' \"summary\" $vars",
+        )
+        self.assertEqual(code, 0, err)
+        doc = self.read_doc()
+        self.assertEqual(doc["latest"]["dev"]["summary"], "- Fix 'quoted' \"summary\" $vars")
+        self.assertEqual(doc["announcements"], [])
+        self.assertEqual(doc["pollSeconds"], {"min": 60, "max": 180})
+
 
 if __name__ == "__main__":
     unittest.main()

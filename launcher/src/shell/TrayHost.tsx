@@ -7,10 +7,10 @@
 // - the notifications: what needs the player (shell/trayNotify.ts) goes to the backend once per event, which shows it
 //   only while the launcher is out of sight.
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import * as api from "../api/commands";
-import { useAppInfo, useDistribution, useGame, useGameStatus, useLaunchState } from "../api/hooks";
+import { useAppInfo, useDistribution, useGame, useGameStatus, useLaunchState, useSettings } from "../api/hooks";
 import { filterAnnouncements, useStatusFeedSnapshot, useStatusFeedStore } from "../api/statusFeed";
 import { useUpdate, useUpdateStore } from "../api/update";
 import { checkToast } from "../components/UpdateSettings";
@@ -20,7 +20,7 @@ import { checkNow, useModUpdates } from "./modUpdates";
 import { usePageHidden } from "./pageHidden";
 import type { PlayControl } from "./play";
 import { noticeFailures, startKey, useDismissedStart } from "./startFailures";
-import { NotifyMemory, announcementEvent, buildEvent, kilnUpdateEvent, modUpdateItems, modUpdatesEvent, routeOf, startEvent, toNote } from "./trayNotify";
+import { NotifyMemory, announcementEvents, buildEvent, kilnUpdateEvent, modUpdateItems, modUpdatesEvent, routeOf, startEvent, toNote } from "./trayNotify";
 
 /** Play from the tray: only where the Play button would start the game (Kiln installed, nothing under way). */
 export const trayCanPlay = (ctl: Pick<PlayControl, "canPlay" | "installed">) => ctl.canPlay && ctl.installed;
@@ -47,9 +47,26 @@ export function TrayHost({ ctl }: { ctl: PlayControl }) {
   const dist = useDistribution();
   const direct = dist === "direct";
   const info = useAppInfo();
+  const settings = useSettings();
   const statusFeed = useStatusFeedSnapshot();
   const dismissedNoticeIds = useStatusFeedStore((s) => s.dismissedIds);
   const canPlay = trayCanPlay(ctl);
+  const [noticeTick, setNoticeTick] = useState(0);
+
+  useEffect(() => {
+    const list = statusFeed?.feed?.announcements ?? [];
+    const nowMs = Date.now();
+    let nextAt = Infinity;
+    for (const ann of list) {
+      if (!ann.startsAt) continue;
+      const ms = Date.parse(ann.startsAt);
+      if (Number.isFinite(ms) && ms > nowMs && ms < nextAt) nextAt = ms;
+    }
+    if (!Number.isFinite(nextAt)) return;
+    const delay = Math.min(Math.max(100, nextAt - nowMs + 50), 2_147_483_647);
+    const id = setTimeout(() => setNoticeTick((n) => n + 1), delay);
+    return () => clearTimeout(id);
+  }, [statusFeed, noticeTick]);
 
   // the menu's words follow the language; Play's item follows the game
   useEffect(() => {
@@ -93,7 +110,11 @@ export function TrayHost({ ctl }: { ctl: PlayControl }) {
     const key = game ? startKey(game.id, launch) : null;
     const failed = game ? noticeFailures(launch, { starting, running, dismissed, key }) : [];
     const items = modUpdateItems(report);
-    const channel = statusFeed?.effectiveChannel ?? (info.data?.version?.includes("-") ? "dev" : "stable");
+    const channelSetting = direct ? settings.data?.updateChannel : null;
+    const channel =
+      (channelSetting === "stable" || channelSetting === "dev" || channelSetting === "beta" ? channelSetting : null) ??
+      statusFeed?.effectiveChannel ??
+      (info.data?.version?.includes("-") ? "dev" : "stable");
     const activeNotices = filterAnnouncements(statusFeed?.feed?.announcements ?? [], {
       nowMs: Date.now(),
       channel,
@@ -106,11 +127,11 @@ export function TrayHost({ ctl }: { ctl: PlayControl }) {
       modUpdatesEvent(items, memory.current.modItems),
       startEvent(key, failed, { gameRunning: running }),
       buildEvent(game?.id, status, memory.current.firstBuild(game?.id, status?.build?.sha256)),
-      announcementEvent(activeNotices),
+      ...announcementEvents(activeNotices),
     ], items);
     for (const e of send) void api.trayNotify(toNote(e, { pageVisible: !hidden, gameRunning: running })).catch(() => {});
     // the words are the language's at the moment the event comes; `t` is not a reason to send again
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [direct, dist, update, report, game, status, launch, dismissed, starting, running, statusFeed, info.data?.version, dismissedNoticeIds]);
+  }, [direct, dist, update, report, game, status, launch, dismissed, starting, running, statusFeed, info.data?.version, settings.data?.updateChannel, dismissedNoticeIds, noticeTick]);
   return null;
 }

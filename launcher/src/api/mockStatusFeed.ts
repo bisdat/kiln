@@ -21,9 +21,11 @@ let lastError: string | null = null;
 let etag: string | null = null;
 let refreshes = 0;
 
-function channelFromSettings(settings: LauncherSettings, version: string): string {
-  const s = settings.updateChannel;
-  if (s === "stable" || s === "dev" || s === "beta") return s;
+function channelFromSettings(settings: LauncherSettings, distribution: Distribution, version: string): string {
+  if (distribution === "direct") {
+    const s = settings.updateChannel;
+    if (s === "stable" || s === "dev" || s === "beta") return s;
+  }
   return version.includes("-") ? "dev" : "stable";
 }
 
@@ -45,7 +47,7 @@ function buildSnapshot(settings: LauncherSettings, distribution: Distribution, v
     lastSuccessAt,
     lastError,
     etag,
-    effectiveChannel: channelFromSettings(settings, version),
+    effectiveChannel: channelFromSettings(settings, distribution, version),
     distribution,
     checking: false,
   };

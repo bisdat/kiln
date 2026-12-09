@@ -7,7 +7,7 @@
 //!   once per newly discovered release version when automatic update checks are enabled.
 //! - Nexus builds compile zero updater code and zero updater endpoints; the UI shows only a passive link to Nexus Mods.
 
-use kiln_manage::net::{self, Method, Policy, Request, Transport, WireRequest};
+use kiln_manage::net::{self, Policy, Request, Transport, WireRequest};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex, Once};
@@ -37,19 +37,34 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_ETAG_BYTES: usize = 512;
 const BACKOFF_STEPS_SECS: [u64; 5] = [60, 120, 240, 480, 600];
 
+fn null_as_default<'de, D, T>(de: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + serde::Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(de)?.unwrap_or_default())
+}
+
+fn null_as_true<'de, D>(de: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<bool>::deserialize(de)?.unwrap_or(true))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusFeed {
     pub format: u32,
     #[serde(default)]
     pub updated_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub poll_seconds: PollSeconds,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub latest: LatestReleases,
     #[serde(default)]
     pub packs: Option<PacksFeed>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub announcements: Vec<Announcement>,
 }
 
@@ -172,17 +187,17 @@ pub struct Announcement {
     pub action_label: Option<String>,
     #[serde(default)]
     pub action_url: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub channels: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub distributions: Vec<String>,
     #[serde(default)]
     pub min_version: Option<String>,
     #[serde(default)]
     pub max_version: Option<String>,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_true", deserialize_with = "null_as_true")]
     pub dismissible: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub notify: bool,
     #[serde(default)]
     pub starts_at: Option<String>,
@@ -219,12 +234,13 @@ pub fn is_safe_https_url(url: &str) -> bool {
     if trimmed != url || !trimmed.starts_with("https://") {
         return false;
     }
-    if trimmed.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) {
+    if trimmed.contains('\\') || !trimmed.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
         return false;
     }
-    let rest = &trimmed["https://".len()..];
-    let authority = rest.split('/').next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') || authority.contains('?') || authority.contains('#') {
+    let before_frag = trimmed.split('#').next().unwrap_or("");
+    let rest = &before_frag["https://".len()..];
+    let authority = rest.split(['/', '?']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
         return false;
     }
     let host = if authority.starts_with('[') {
@@ -236,7 +252,7 @@ pub fn is_safe_https_url(url: &str) -> bool {
         && !host.starts_with('.')
         && !host.ends_with('.')
         && !host.eq_ignore_ascii_case("localhost")
-        && kiln_manage::net::policy::parse_url(trimmed).is_ok()
+        && kiln_manage::net::policy::parse_url(before_frag).is_ok()
 }
 
 fn sanitize_etag(raw: Option<&str>) -> Option<String> {
@@ -244,7 +260,8 @@ fn sanitize_etag(raw: Option<&str>) -> Option<String> {
     if s.is_empty() || s.len() > MAX_ETAG_BYTES {
         return None;
     }
-    if s.bytes().any(|b| b < 0x20 || b == 0x7f) {
+    // Match `kiln_manage::net::check_header` (visible ASCII + space) so non-ASCII tags cannot poison future polls.
+    if !s.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
         return None;
     }
     Some(s.to_string())
@@ -265,7 +282,11 @@ fn sanitize_feed(mut feed: StatusFeed) -> StatusFeed {
 }
 
 fn packs_key(feed: &StatusFeed) -> Option<(Option<String>, Option<String>)> {
-    feed.packs.as_ref().map(|p| (p.updated_at.clone(), p.index_sha256.clone()))
+    let p = feed.packs.as_ref()?;
+    if p.updated_at.is_none() && p.index_sha256.is_none() {
+        return None;
+    }
+    Some((p.updated_at.clone(), p.index_sha256.clone()))
 }
 
 pub fn backoff_secs(consecutive_failures: u32) -> u64 {
@@ -288,18 +309,17 @@ fn should_trigger_self_update(
     effective_channel: &str,
     current_build: &str,
     update_check_enabled: bool,
-    last_triggered: Option<&str>,
+    last_triggered: Option<&(String, String)>,
 ) -> Option<String> {
     if !update_check_enabled {
         return None;
     }
+    let channel = crate::selfupdate::feed::Channel::parse(effective_channel)?;
     let remote = feed.latest.for_channel(effective_channel)?;
-    if last_triggered == Some(remote.version.as_str()) {
+    if last_triggered.is_some_and(|(ch, ver)| ch == effective_channel && ver == &remote.version) {
         return None;
     }
-    let local_build = crate::selfupdate::feed::Build::parse(current_build)?;
-    let remote_build = crate::selfupdate::feed::Build::parse(&remote.version)?;
-    if remote_build.order(&local_build) == std::cmp::Ordering::Greater {
+    if crate::selfupdate::feed::accepts(current_build, &remote.version, channel) {
         Some(remote.version.clone())
     } else {
         None
@@ -316,9 +336,10 @@ struct FeedEngine {
     consecutive_failures: u32,
     logged_failure: bool,
     checking: bool,
+    has_seen_feed: bool,
     last_packs_key: Option<(Option<String>, Option<String>)>,
     #[cfg(feature = "self-update")]
-    last_triggered_update_version: Option<String>,
+    last_triggered_update: Option<(String, String)>,
     last_attempt_at: Option<Instant>,
     last_focus_wake_at: Option<Instant>,
     rng_state: u64,
@@ -335,9 +356,10 @@ impl FeedEngine {
             consecutive_failures: 0,
             logged_failure: false,
             checking: false,
+            has_seen_feed: false,
             last_packs_key: None,
             #[cfg(feature = "self-update")]
-            last_triggered_update_version: None,
+            last_triggered_update: None,
             last_attempt_at: None,
             last_focus_wake_at: None,
             rng_state: if seed == 0 { 0x9e37_79b9_7f4a_7c15 } else { seed },
@@ -427,6 +449,19 @@ impl FeedEngine {
                     self.logged_failure = false;
                     effects.log_line = Some("status feed recovered (304 Not Modified)".to_string());
                 }
+                #[cfg(feature = "self-update")]
+                {
+                    if let Some(ver) = should_trigger_self_update(
+                        &self.feed,
+                        effective_channel,
+                        current_build,
+                        update_check_enabled,
+                        self.last_triggered_update.as_ref(),
+                    ) {
+                        self.last_triggered_update = Some((effective_channel.to_string(), ver.clone()));
+                        effects.trigger_update_version = Some(ver);
+                    }
+                }
                 effects.emit_event = had_error;
             }
             404 => {
@@ -441,7 +476,12 @@ impl FeedEngine {
                     self.logged_failure = false;
                     effects.log_line = Some("status feed unavailable (404): cleared cached notices".to_string());
                 }
+                self.has_seen_feed = true;
                 self.last_packs_key = None;
+                #[cfg(feature = "self-update")]
+                {
+                    self.last_triggered_update = None;
+                }
                 effects.emit_event = changed || had_error;
             }
             200 => {
@@ -464,9 +504,12 @@ impl FeedEngine {
                     self.etag = None;
                 }
                 let next_packs = packs_key(&next_feed);
-                if next_packs != self.last_packs_key && next_packs.is_some() {
+                // On startup, buildpacks::start() runs its own initial check after FIRST (20 s); only wake early
+                // once a baseline feed has been observed and packs metadata actually changes.
+                if self.has_seen_feed && next_packs != self.last_packs_key && next_packs.is_some() {
                     effects.wake_packs = true;
                 }
+                self.has_seen_feed = true;
                 self.last_packs_key = next_packs;
 
                 #[cfg(feature = "self-update")]
@@ -476,9 +519,9 @@ impl FeedEngine {
                         effective_channel,
                         current_build,
                         update_check_enabled,
-                        self.last_triggered_update_version.as_deref(),
+                        self.last_triggered_update.as_ref(),
                     ) {
-                        self.last_triggered_update_version = Some(ver.clone());
+                        self.last_triggered_update = Some((effective_channel.to_string(), ver.clone()));
                         effects.trigger_update_version = Some(ver);
                     }
                 }
@@ -776,8 +819,15 @@ fn seed_entropy() -> u64 {
 
 #[derive(Default)]
 struct WakeSignal {
-    generation: u64,
-    bypass_cooldown: bool,
+    fetch_gen: u64,
+    reset_gen: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaitOutcome {
+    TimeoutOrSleepJump,
+    FetchNow,
+    ResetTimer,
 }
 
 static ENGINE: LazyLock<Mutex<FeedEngine>> = LazyLock::new(|| Mutex::new(FeedEngine::new(seed_entropy())));
@@ -809,7 +859,7 @@ pub fn wake() {
     }
     let (lock, cv) = &*WAKE;
     let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
-    g.generation = g.generation.wrapping_add(1);
+    g.fetch_gen = g.fetch_gen.wrapping_add(1);
     cv.notify_all();
 }
 
@@ -830,11 +880,10 @@ pub fn refresh_now(app: &AppHandle) -> StatusFeedSnapshot {
     }
 
     let snap = run_fetch_cycle(Some(app));
-    // Also bump the background loop wake counter cleanly so its sleep timer resets to the fresh feed's interval.
+    // Reset the background loop's sleep timer without triggering an immediate second fetch.
     let (lock, cv) = &*WAKE;
     let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
-    g.generation = g.generation.wrapping_add(1);
-    g.bypass_cooldown = false;
+    g.reset_gen = g.reset_gen.wrapping_add(1);
     cv.notify_all();
     snap
 }
@@ -878,37 +927,53 @@ fn run_fetch_cycle(app: Option<&AppHandle>) -> StatusFeedSnapshot {
     snap
 }
 
-/// Waits up to `total` while monitoring for explicit [`wake`] notifications and wall-clock jumps (system sleep/wake).
-fn wait_cycle(total: Duration, seen_gen: &mut u64) {
+/// Waits up to `total` while monitoring for explicit [`wake`] notifications, manual-refresh timer resets, and
+/// wall-clock jumps (system sleep/wake).
+fn wait_cycle_with(
+    wake: &(Mutex<WakeSignal>, Condvar),
+    total: Duration,
+    seen_fetch: &mut u64,
+    seen_reset: &mut u64,
+) -> WaitOutcome {
     let deadline = Instant::now() + total;
     let mut last_wall = SystemTime::now();
     let mut last_mono = Instant::now();
-    let (lock, cv) = &*WAKE;
+    let (lock, cv) = wake;
 
     loop {
         let now_mono = Instant::now();
         if now_mono >= deadline {
-            return;
+            return WaitOutcome::TimeoutOrSleepJump;
         }
         let step = (deadline - now_mono).min(SLEEP_POLL_CHUNK);
         let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.generation != *seen_gen {
-            *seen_gen = guard.generation;
-            return;
+        if guard.fetch_gen != *seen_fetch {
+            *seen_fetch = guard.fetch_gen;
+            *seen_reset = guard.reset_gen;
+            return WaitOutcome::FetchNow;
+        }
+        if guard.reset_gen != *seen_reset {
+            *seen_reset = guard.reset_gen;
+            return WaitOutcome::ResetTimer;
         }
         let (guard, _) = cv
-            .wait_timeout_while(guard, step, |g| g.generation == *seen_gen)
+            .wait_timeout_while(guard, step, |g| g.fetch_gen == *seen_fetch && g.reset_gen == *seen_reset)
             .unwrap_or_else(|e| e.into_inner());
-        if guard.generation != *seen_gen {
-            *seen_gen = guard.generation;
-            return;
+        if guard.fetch_gen != *seen_fetch {
+            *seen_fetch = guard.fetch_gen;
+            *seen_reset = guard.reset_gen;
+            return WaitOutcome::FetchNow;
+        }
+        if guard.reset_gen != *seen_reset {
+            *seen_reset = guard.reset_gen;
+            return WaitOutcome::ResetTimer;
         }
         drop(guard);
 
         let now_wall = SystemTime::now();
         let after_mono = Instant::now();
         if wall_clock_jumped(last_wall, now_wall, last_mono, after_mono, SLEEP_JUMP_THRESHOLD) {
-            return;
+            return WaitOutcome::TimeoutOrSleepJump;
         }
         last_wall = now_wall;
         last_mono = after_mono;
@@ -934,17 +999,29 @@ pub fn start(app: AppHandle) {
             // Seed automatic focus cooldown at launch so initial window focus does not skip the 5s startup delay.
             ENGINE.lock().unwrap_or_else(|e| e.into_inner()).last_attempt_at = Some(Instant::now());
             std::thread::sleep(STARTUP_DELAY);
-            // Catch up seen_gen in case wake() fired during startup sleep, or proceed straight to initial fetch.
-            let mut seen_gen = WAKE.0.lock().unwrap_or_else(|e| e.into_inner()).generation;
+            // Catch up counters in case wake()/refresh_now() fired during startup sleep.
+            let (mut seen_fetch, mut seen_reset) = {
+                let g = WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
+                (g.fetch_gen, g.reset_gen)
+            };
 
             loop {
                 {
                     let _fetch_guard = FETCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-                    ENGINE.lock().unwrap_or_else(|e| e.into_inner()).checking = true;
+                    {
+                        let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+                        engine.last_attempt_at = Some(Instant::now());
+                        engine.checking = true;
+                    }
                     let _ = run_fetch_cycle(Some(&app));
                 }
-                let delay = ENGINE.lock().unwrap_or_else(|e| e.into_inner()).next_delay();
-                wait_cycle(delay, &mut seen_gen);
+                loop {
+                    let delay = ENGINE.lock().unwrap_or_else(|e| e.into_inner()).next_delay();
+                    match wait_cycle_with(&WAKE, delay, &mut seen_fetch, &mut seen_reset) {
+                        WaitOutcome::ResetTimer => continue,
+                        WaitOutcome::FetchNow | WaitOutcome::TimeoutOrSleepJump => break,
+                    }
+                }
             }
         });
     });
@@ -954,6 +1031,7 @@ pub fn start(app: AppHandle) {
 mod tests {
     use super::*;
     use kiln_manage::net::fake::{FakeTransport, Reply};
+    use kiln_manage::net::Method;
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
@@ -1012,7 +1090,7 @@ mod tests {
         let r1 = fetch_with_transport(&t1, FEED_URL, "frostdev.io", engine.etag.as_deref(), "kiln-launcher/0.2.0-dev.32.32");
         let e1 = engine.apply_response(r1, "2026-12-09T16:46:00Z".into(), "dev", "0.2.0-dev.32.32", true);
         assert!(e1.emit_event);
-        assert!(e1.wake_packs);
+        assert!(!e1.wake_packs, "initial baseline feed must not wake buildpacks redundantly on startup");
         assert_eq!(engine.etag.as_deref(), Some("\"v1-abc\""));
         let cached_before = engine.feed.clone();
 
@@ -1042,6 +1120,28 @@ mod tests {
         assert_eq!(engine.feed, StatusFeed::empty());
         assert!(!eff.emit_event);
         assert!(eff.log_line.is_none());
+
+        // Cached announcements and ETag from a prior 200 are cleared cleanly on 404 without logging an error.
+        t.reply(
+            Method::Get,
+            FEED_URL,
+            Reply::json(200, &sample_feed_json("0.2.0-dev.32.99", "2026-12-09T16:45:00Z", Some("sha1")))
+                .with_header("ETag", "\"cached-etag\""),
+        );
+        let r200 = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
+        let e200 = engine.apply_response(r200, "2026-12-09T16:46:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert!(e200.emit_event);
+        assert_eq!(engine.feed.announcements.len(), 1);
+        assert_eq!(engine.etag.as_deref(), Some("\"cached-etag\""));
+
+        t.reply(Method::Get, FEED_URL, Reply::status(404));
+        let r404 = fetch_with_transport(&t, FEED_URL, "frostdev.io", engine.etag.as_deref(), "kiln-launcher/0.2.0-dev.32.32");
+        let e404 = engine.apply_response(r404, "2026-12-09T16:47:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert!(e404.emit_event);
+        assert!(e404.log_line.is_none());
+        assert_eq!(engine.feed, StatusFeed::empty());
+        assert_eq!(engine.etag, None);
+        assert_eq!(engine.last_error, None);
     }
 
     #[test]
@@ -1092,9 +1192,9 @@ mod tests {
         );
         let r1 = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
         let e1 = engine.apply_response(r1, "2026-12-09T12:01:00Z".into(), "dev", "0.2.0-dev.32.32", true);
-        assert!(e1.wake_packs);
+        assert!(!e1.wake_packs, "startup baseline feed should not trigger redundant buildpacks fetch");
 
-        // Identical packs payload on re-fetch must not wake buildpacks again.
+        // Identical packs payload on re-fetch must not wake buildpacks.
         t.reply(
             Method::Get,
             FEED_URL,
@@ -1113,6 +1213,35 @@ mod tests {
         let r3 = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
         let e3 = engine.apply_response(r3, "2026-12-09T12:06:00Z".into(), "dev", "0.2.0-dev.32.32", true);
         assert!(e3.wake_packs);
+
+        // Packs starting as None then appearing after baseline wakes buildpacks.
+        let mut engine2 = FeedEngine::new(2);
+        t.reply(
+            Method::Get,
+            FEED_URL,
+            Reply::json(200, &sample_feed_json("0.2.0-dev.32.32", "2026-12-09T12:00:00Z", None)),
+        );
+        let b1 = engine2.apply_response(
+            fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32"),
+            "2026-12-09T12:01:00Z".into(),
+            "dev",
+            "0.2.0-dev.32.32",
+            true,
+        );
+        assert!(!b1.wake_packs);
+        t.reply(
+            Method::Get,
+            FEED_URL,
+            Reply::json(200, &sample_feed_json("0.2.0-dev.32.32", "2026-12-09T12:02:00Z", Some("sha3"))),
+        );
+        let b2 = engine2.apply_response(
+            fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32"),
+            "2026-12-09T12:02:00Z".into(),
+            "dev",
+            "0.2.0-dev.32.32",
+            true,
+        );
+        assert!(b2.wake_packs);
     }
 
     #[cfg(feature = "self-update")]
@@ -1129,7 +1258,7 @@ mod tests {
         let e1 = engine.apply_response(r1, "2026-12-09T16:46:00Z".into(), "dev", "0.2.0-dev.32.32", true);
         assert_eq!(e1.trigger_update_version.as_deref(), Some("0.2.0-dev.32.40"));
 
-        // Second 200 with same newer version must NOT re-trigger selfupdate check.
+        // Second 200 with same newer version on same channel must NOT re-trigger selfupdate check.
         t.reply(
             Method::Get,
             FEED_URL,
@@ -1139,7 +1268,66 @@ mod tests {
         let e2 = engine.apply_response(r2, "2026-12-09T16:48:00Z".into(), "dev", "0.2.0-dev.32.32", true);
         assert_eq!(e2.trigger_update_version, None);
 
-        // When update_check setting is disabled, no trigger happens even for newer version.
+        // Channel switching must NOT be blocked by a stale last_triggered_update from another channel.
+        let both_json = serde_json::json!({
+            "format": 1,
+            "updatedAt": "2026-12-09T16:50:00Z",
+            "latest": {
+                "dev": { "version": "0.2.0-dev.32.40" },
+                "beta": { "version": "0.2.0-dev.32.40" }
+            }
+        })
+        .to_string();
+        let mut ch_engine = FeedEngine::new(33);
+        t.reply(Method::Get, FEED_URL, Reply::json(200, &both_json));
+        let c1 = ch_engine.apply_response(
+            fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32"),
+            "2026-12-09T16:50:00Z".into(),
+            "dev",
+            "0.2.0-dev.32.32",
+            true,
+        );
+        assert_eq!(c1.trigger_update_version.as_deref(), Some("0.2.0-dev.32.40"));
+        t.reply(Method::Get, FEED_URL, Reply::status(304));
+        let c2 = ch_engine.apply_response(
+            fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32"),
+            "2026-12-09T16:51:00Z".into(),
+            "beta",
+            "0.2.0-dev.32.32",
+            true,
+        );
+        assert_eq!(c2.trigger_update_version.as_deref(), Some("0.2.0-dev.32.40"));
+
+        // +beta.N comparison: beta.1 -> beta.2 triggers, beta.2 -> final triggers, final -> beta.9 does not.
+        let beta_json = serde_json::json!({
+            "format": 1,
+            "latest": {
+                "beta": { "version": "0.2.0-dev.32.40+beta.2" }
+            }
+        })
+        .to_string();
+        let mut beta_engine = FeedEngine::new(34);
+        t.reply(Method::Get, FEED_URL, Reply::json(200, &beta_json));
+        let b_up = beta_engine.apply_response(
+            fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.40"),
+            "2026-12-09T16:52:00Z".into(),
+            "beta",
+            "0.2.0-dev.32.40+beta.1",
+            true,
+        );
+        assert_eq!(b_up.trigger_update_version.as_deref(), Some("0.2.0-dev.32.40+beta.2"));
+        t.reply(Method::Get, FEED_URL, Reply::json(200, &beta_json));
+        let b_down = FeedEngine::new(35).apply_response(
+            fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.40"),
+            "2026-12-09T16:52:00Z".into(),
+            "beta",
+            "0.2.0-dev.32.40",
+            true,
+        );
+        assert_eq!(b_down.trigger_update_version, None);
+
+        // When update_check setting is disabled, no trigger happens even for newer version,
+        // and enabling it later triggers on subsequent 304.
         let mut engine_off = FeedEngine::new(4);
         t.reply(
             Method::Get,
@@ -1149,17 +1337,29 @@ mod tests {
         let r3 = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
         let e3 = engine_off.apply_response(r3, "2026-12-09T16:50:00Z".into(), "dev", "0.2.0-dev.32.32", false);
         assert_eq!(e3.trigger_update_version, None);
+        t.reply(Method::Get, FEED_URL, Reply::status(304));
+        let e4 = engine_off.apply_response(
+            fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32"),
+            "2026-12-09T16:51:00Z".into(),
+            "dev",
+            "0.2.0-dev.32.32",
+            true,
+        );
+        assert_eq!(e4.trigger_update_version.as_deref(), Some("0.2.0-dev.32.50"));
     }
 
     #[test]
     fn sanitizes_non_https_and_unsafe_urls() {
         assert!(is_safe_https_url("https://frostdev.io/kiln"));
+        assert!(is_safe_https_url("https://frostdev.io/kiln#faq"));
         assert!(is_safe_https_url("https://www.nexusmods.com/enshrouded/mods/301"));
         assert!(!is_safe_https_url("http://frostdev.io/kiln"));
         assert!(!is_safe_https_url("javascript:alert(1)"));
         assert!(!is_safe_https_url("file:///etc/passwd"));
         assert!(!is_safe_https_url("https://localhost/feed.json"));
         assert!(!is_safe_https_url("https://user:pass@frostdev.io/kiln"));
+        assert!(!is_safe_https_url("https://127.0.0.1/feed.json"));
+        assert!(!is_safe_https_url("https://frostdev.io:8443/kiln"));
 
         let json = serde_json::json!({
             "format": 1,
@@ -1176,14 +1376,66 @@ mod tests {
                     "severity": "critical",
                     "title": "OK",
                     "actionLabel": "Read",
-                    "actionUrl": "https://frostdev.io/kiln/news"
+                    "actionUrl": "https://frostdev.io/kiln/news#latest"
                 }
             ]
         });
         let parsed: StatusFeed = serde_json::from_value(json).unwrap();
         let clean = sanitize_feed(parsed);
         assert_eq!(clean.announcements[0].action_url, None);
-        assert_eq!(clean.announcements[1].action_url.as_deref(), Some("https://frostdev.io/kiln/news"));
+        assert_eq!(clean.announcements[1].action_url.as_deref(), Some("https://frostdev.io/kiln/news#latest"));
+    }
+
+    #[test]
+    fn etag_sanitization_rejects_control_and_non_ascii_and_null_fields_deserialize() {
+        assert_eq!(sanitize_etag(Some("\"abc\"")), Some("\"abc\"".to_string()));
+        assert_eq!(sanitize_etag(Some("v1\r\nX-Evil: 1")), None);
+        assert_eq!(sanitize_etag(Some("v1\u{00e9}")), None);
+        assert_eq!(sanitize_etag(Some(&"a".repeat(MAX_ETAG_BYTES + 1))), None);
+
+        let parsed: StatusFeed = serde_json::from_str(
+            r#"{"format":1,"pollSeconds":null,"latest":null,"packs":null,"announcements":null}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.poll_seconds, PollSeconds::default());
+        assert_eq!(parsed.latest, LatestReleases::default());
+        assert!(parsed.announcements.is_empty());
+    }
+
+    #[test]
+    fn status_feed_contains_zero_nexus_release_check_needles() {
+        assert!(!FEED_URL.contains("/kiln/updates"));
+        assert!(!FEED_URL.contains("tauri-plugin-updater"));
+        assert!(!FEED_URL.contains("updates-dev"));
+        assert!(!FEED_URL.contains("updates-beta"));
+        assert!(!FEED_URL.contains("/releases/latest/download/latest.json"));
+    }
+
+    #[test]
+    fn wait_cycle_distinguishes_timer_reset_from_fetch_wake() {
+        let wake = (Mutex::new(WakeSignal::default()), Condvar::new());
+        let mut seen_fetch = 0;
+        let mut seen_reset = 0;
+        {
+            let mut g = wake.0.lock().unwrap();
+            g.reset_gen += 1;
+        }
+        assert_eq!(
+            wait_cycle_with(&wake, Duration::from_secs(5), &mut seen_fetch, &mut seen_reset),
+            WaitOutcome::ResetTimer
+        );
+        assert_eq!(seen_reset, 1);
+        assert_eq!(seen_fetch, 0);
+
+        {
+            let mut g = wake.0.lock().unwrap();
+            g.fetch_gen += 1;
+        }
+        assert_eq!(
+            wait_cycle_with(&wake, Duration::from_secs(5), &mut seen_fetch, &mut seen_reset),
+            WaitOutcome::FetchNow
+        );
+        assert_eq!(seen_fetch, 1);
     }
 
     #[test]

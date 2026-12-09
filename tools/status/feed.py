@@ -22,6 +22,8 @@ DISTRIBUTIONS = ("direct", "nexus")
 SEVERITIES = ("info", "warning", "critical")
 DEFAULT_POLL_SECONDS = {"min": 60, "max": 180}
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
+MAX_FEED_BYTES = 256 * 1024
 
 
 class FeedError(Exception):
@@ -32,7 +34,7 @@ def now_utc_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def validate_iso_timestamp(value: str, field: str) -> str:
+def parse_iso_timestamp(value: str, field: str) -> datetime:
     raw = value.strip()
     if not raw:
         raise FeedError(f"{field}: timestamp must not be empty")
@@ -43,7 +45,12 @@ def validate_iso_timestamp(value: str, field: str) -> str:
         raise FeedError(f"{field}: invalid ISO-8601 timestamp {value!r}") from exc
     if dt.tzinfo is None:
         raise FeedError(f"{field}: timestamp {value!r} must include a timezone (for example Z or +00:00)")
-    return raw
+    return dt
+
+
+def validate_iso_timestamp(value: str, field: str) -> str:
+    parse_iso_timestamp(value, field)
+    return value.strip()
 
 
 def validate_https_url(value: str, field: str) -> str:
@@ -144,6 +151,8 @@ def validate_feed_doc(doc: Any) -> list[str]:
                 ver = entry.get("version")
                 if not isinstance(ver, str) or not ver.strip():
                     problems.append(f"latest.{ch}.version must be a non-empty string")
+                if entry.get("summary") is not None and not isinstance(entry["summary"], str):
+                    problems.append(f"latest.{ch}.summary must be a string or null")
                 for key in ("publishedAt",):
                     if entry.get(key) is not None:
                         if not isinstance(entry[key], str):
@@ -184,6 +193,8 @@ def validate_feed_doc(doc: Any) -> list[str]:
                         validate_sha256(packs["indexSha256"], "packs.indexSha256")
                     except FeedError as exc:
                         problems.append(str(exc))
+            if packs.get("latestBuild") is not None and not isinstance(packs["latestBuild"], str):
+                problems.append("packs.latestBuild must be a string or null")
 
     anns = doc.get("announcements")
     if anns is not None:
@@ -218,20 +229,26 @@ def validate_feed_doc(doc: Any) -> list[str]:
                             validate_https_url(action_url, f"{prefix}.actionUrl")
                         except FeedError as exc:
                             problems.append(str(exc))
+                for str_key in ("body", "actionLabel", "minVersion", "maxVersion"):
+                    if ann.get(str_key) is not None and not isinstance(ann[str_key], str):
+                        problems.append(f"{prefix}.{str_key} must be a string or null")
                 for list_key, allowed in (("channels", CHANNELS), ("distributions", DISTRIBUTIONS)):
                     val = ann.get(list_key)
                     if val is not None:
                         if not isinstance(val, list) or any(v not in allowed for v in val):
                             problems.append(f"{prefix}.{list_key} must only contain {allowed}")
+                parsed_ts: dict[str, datetime] = {}
                 for ts_key in ("startsAt", "expiresAt"):
                     if ann.get(ts_key) is not None:
                         if not isinstance(ann[ts_key], str):
                             problems.append(f"{prefix}.{ts_key} must be a string or null")
                         else:
                             try:
-                                validate_iso_timestamp(ann[ts_key], f"{prefix}.{ts_key}")
+                                parsed_ts[ts_key] = parse_iso_timestamp(ann[ts_key], f"{prefix}.{ts_key}")
                             except FeedError as exc:
                                 problems.append(str(exc))
+                if "startsAt" in parsed_ts and "expiresAt" in parsed_ts and parsed_ts["expiresAt"] <= parsed_ts["startsAt"]:
+                    problems.append(f"{prefix}.expiresAt must be later than startsAt")
                 for bool_key in ("dismissible", "notify"):
                     if bool_key in ann and not isinstance(ann[bool_key], bool):
                         problems.append(f"{prefix}.{bool_key} must be a boolean")
@@ -255,13 +272,17 @@ def load_feed(path: Path, create_if_missing: bool) -> dict[str, Any]:
     problems = validate_feed_doc(doc)
     if problems:
         raise FeedError(f"{path}: validation failed: {'; '.join(problems)}")
-    # Ensure canonical skeleton keys exist while keeping unknown future fields untouched.
-    doc.setdefault("pollSeconds", dict(DEFAULT_POLL_SECONDS))
-    latest = doc.setdefault("latest", {})
+    # Ensure canonical skeleton keys exist (even if present as null) while keeping unknown future fields untouched.
+    if doc.get("pollSeconds") is None:
+        doc["pollSeconds"] = dict(DEFAULT_POLL_SECONDS)
+    if doc.get("latest") is None:
+        doc["latest"] = {}
+    latest = doc["latest"]
     for ch in CHANNELS:
         latest.setdefault(ch, None)
     doc.setdefault("packs", None)
-    doc.setdefault("announcements", [])
+    if doc.get("announcements") is None:
+        doc["announcements"] = []
     return doc
 
 
@@ -269,9 +290,11 @@ def write_feed_atomic(path: Path, doc: dict[str, Any]) -> None:
     problems = validate_feed_doc(doc)
     if problems:
         raise FeedError(f"refusing to write invalid feed: {'; '.join(problems)}")
+    payload = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+    if len(payload.encode("utf-8")) > MAX_FEED_BYTES:
+        raise FeedError(f"refusing to write feed exceeding {MAX_FEED_BYTES // 1024} KiB limit")
     parent = path.parent
     parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(parent))
     tmp_path = Path(tmp_name)
     try:
@@ -331,15 +354,20 @@ def cmd_announce_add(args: argparse.Namespace) -> int:
     doc = load_feed(path, create_if_missing=True)
     aid = args.id.strip()
     title = args.title.strip()
-    if not aid:
-        raise FeedError("--id must not be empty")
+    if not ID_RE.fullmatch(aid):
+        raise FeedError("--id must be 2..64 lowercase letters, digits, '.', '_', or '-', starting with a letter or digit")
     if not title:
         raise FeedError("--title must not be empty")
+    action_label = args.action_label.strip() if args.action_label else None
     action_url = validate_https_url(args.action_url, "--action-url") if args.action_url else None
-    if action_url and not (args.action_label and args.action_label.strip()):
+    if action_url and not action_label:
         raise FeedError("--action-label is required when --action-url is provided")
+    if action_label and not action_url:
+        raise FeedError("--action-url is required when --action-label is provided")
     starts_at = validate_iso_timestamp(args.starts_at, "--starts-at") if args.starts_at else None
     expires_at = validate_iso_timestamp(args.expires_at, "--expires-at") if args.expires_at else None
+    if starts_at and expires_at and parse_iso_timestamp(expires_at, "--expires-at") <= parse_iso_timestamp(starts_at, "--starts-at"):
+        raise FeedError("--expires-at must be later than --starts-at")
     channels = parse_csv_enum(args.channels, CHANNELS, "--channels", list(CHANNELS))
     distributions = parse_csv_enum(args.distributions, DISTRIBUTIONS, "--distributions", list(DISTRIBUTIONS))
 
@@ -348,7 +376,7 @@ def cmd_announce_add(args: argparse.Namespace) -> int:
         "severity": args.severity,
         "title": title,
         "body": args.body,
-        "actionLabel": args.action_label.strip() if args.action_label else None,
+        "actionLabel": action_label,
         "actionUrl": action_url,
         "channels": channels,
         "distributions": distributions,

@@ -11,7 +11,7 @@ import {
   resolveUpdateStrip,
   useStatusFeedStore,
 } from "../src/api/statusFeed";
-import { NotifyMemory, announcementEvent, routeOf } from "../src/shell/trayNotify";
+import { NotifyMemory, announcementEvent, announcementEvents, routeOf } from "../src/shell/trayNotify";
 
 function makeAnnouncement(overrides: Partial<FeedAnnouncement> = {}): FeedAnnouncement {
   return {
@@ -88,6 +88,10 @@ describe("status feed filtering, sorting, stacking, URL safety, and strip logic"
     expect(isNewerVersion("0.2.0-dev.32.33", "0.2.0-dev.32.32")).toBe(true);
     expect(isNewerVersion("0.2.0-dev.32.32", "0.2.0-dev.32.32")).toBe(false);
     expect(isNewerVersion("0.2.0-dev.32.31", "0.2.0-dev.32.32")).toBe(false);
+    expect(isNewerVersion("0.2.0-dev.32", "0.2.0-dev.32+beta.2")).toBe(true);
+    expect(isNewerVersion("0.2.0-dev.32+beta.4", "0.2.0-dev.32+beta.3")).toBe(true);
+    expect(isNewerVersion("z-not-a-version", "0.2.0-dev.32.32")).toBe(false);
+    expect(isNewerVersion("0.2.0-dev.32.33", "bad-current")).toBe(false);
   });
 
   test("announcement filtering enforces time windows, channel, distribution, version bounds, and dismissible flag", () => {
@@ -101,6 +105,7 @@ describe("status feed filtering, sorting, stacking, URL safety, and strip logic"
       makeAnnouncement({ id: "too-old", minVersion: "0.2.0-dev.32.33" }),
       makeAnnouncement({ id: "dismissed-ok", dismissible: true }),
       makeAnnouncement({ id: "pinned-non-dismissible", dismissible: false }),
+      makeAnnouncement({ id: "bad-bound", minVersion: "not-a-version" }),
       makeAnnouncement({ id: "active-dev", channels: ["dev"], distributions: ["direct"], minVersion: "0.2.0-dev.32.30", maxVersion: "0.2.0-dev.32.40" }),
     ];
 
@@ -113,6 +118,17 @@ describe("status feed filtering, sorting, stacking, URL safety, and strip logic"
     });
 
     expect(got.map((a) => a.id)).toEqual(["active-dev", "pinned-non-dismissible"]);
+
+    // Unknown current version fails closed on version-bounded announcements.
+    expect(
+      filterAnnouncements([makeAnnouncement({ id: "bounded", minVersion: "0.2.0-dev.32.30" })], {
+        nowMs,
+        channel: "dev",
+        distribution: "direct",
+        version: "",
+        dismissedIds: new Set(),
+      }),
+    ).toEqual([]);
   });
 
   test("announcements sort by critical > warning > info and newest startsAt, and cap to 1+1 with overflow", () => {
@@ -140,6 +156,7 @@ describe("status feed filtering, sorting, stacking, URL safety, and strip logic"
 
   test("strictly allows only https:// external URLs without userinfo or control chars", () => {
     expect(isSafeHttpsUrl("https://frostdev.io/kiln")).toBe(true);
+    expect(isSafeHttpsUrl("https://frostdev.io/kiln#faq")).toBe(true);
     expect(isSafeHttpsUrl(NEXUS_PAGE)).toBe(true);
 
     expect(isSafeHttpsUrl(null)).toBe(false);
@@ -149,8 +166,15 @@ describe("status feed filtering, sorting, stacking, URL safety, and strip logic"
     expect(isSafeHttpsUrl("file:///etc/passwd")).toBe(false);
     expect(isSafeHttpsUrl("data:text/html,hi")).toBe(false);
     expect(isSafeHttpsUrl("https://localhost/feed.json")).toBe(false);
+    expect(isSafeHttpsUrl("https://foo.localhost/feed.json")).toBe(false);
+    expect(isSafeHttpsUrl("https://127.0.0.1/feed.json")).toBe(false);
+    expect(isSafeHttpsUrl("https://frostdev.io:8443/kiln")).toBe(false);
+    expect(isSafeHttpsUrl("https://frostdev.io./kiln")).toBe(false);
+    expect(isSafeHttpsUrl("https://@frostdev.io/kiln")).toBe(false);
+    expect(isSafeHttpsUrl("https://evil.com\\@frostdev.io/kiln")).toBe(false);
     expect(isSafeHttpsUrl("https://user:pass@frostdev.io/kiln")).toBe(false);
     expect(isSafeHttpsUrl("https://frostdev.io/kiln\nSet-Cookie:a=1")).toBe(false);
+    expect(isSafeHttpsUrl("https://frostdev.io/kiln\u202E")).toBe(false);
   });
 
   test("Nexus update strip shows passive Nexus Mods link only when feed latest is newer and not dismissed", () => {
@@ -297,5 +321,37 @@ describe("status feed filtering, sorting, stacking, URL safety, and strip logic"
     const repeat = mem.take([critNote], []);
     expect(first).toHaveLength(1);
     expect(repeat).toHaveLength(0);
+
+    // Multiple active critical / notify announcements each emit once.
+    const multi = announcementEvents([
+      makeAnnouncement({ id: "crit-a", severity: "critical", title: "Outage" }),
+      makeAnnouncement({ id: "passive-b", severity: "warning", notify: false, title: "Quiet" }),
+      makeAnnouncement({ id: "warn-c", severity: "warning", notify: true, title: "Patch Ready" }),
+    ]);
+    expect(multi.map((n) => n.key)).toEqual(["announcement:crit-a", "announcement:warn-c"]);
+    expect(multi.every((n) => n.target === "notice")).toBe(true);
+  });
+
+  test("localStorage dismissal actions do not throw when storage is corrupt or unavailable", () => {
+    const prev = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("SecurityError: storage disabled");
+      },
+    });
+    try {
+      const store = useStatusFeedStore.getState();
+      expect(() => store.dismissAnnouncement("ann-err")).not.toThrow();
+      expect(() => store.dismissNexusUpdate("0.2.0-dev.99")).not.toThrow();
+      expect(useStatusFeedStore.getState().dismissedIds.has("ann-err")).toBe(true);
+      expect(useStatusFeedStore.getState().dismissedNexusVersion).toBe("0.2.0-dev.99");
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        writable: true,
+        value: prev,
+      });
+    }
   });
 });

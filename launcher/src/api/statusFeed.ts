@@ -30,7 +30,9 @@ function parsePreParts(pre: string): (string | number)[] {
 export function parseKilnVersion(raw: string | null | undefined): ParsedKilnVersion | null {
   if (!raw) return null;
   const trimmed = raw.trim().replace(/^v/i, "");
-  const [withoutBuild, build = ""] = trimmed.split("+", 2);
+  const plus = trimmed.indexOf("+");
+  const withoutBuild = plus >= 0 ? trimmed.slice(0, plus) : trimmed;
+  const build = plus >= 0 ? trimmed.slice(plus + 1) : "";
   const dash = withoutBuild.indexOf("-");
   const core = dash >= 0 ? withoutBuild.slice(0, dash) : withoutBuild;
   const preStr = dash >= 0 ? withoutBuild.slice(dash + 1) : "";
@@ -39,7 +41,7 @@ export function parseKilnVersion(raw: string | null | undefined): ParsedKilnVers
   let beta: number | null = null;
   if (build.startsWith("beta.")) {
     const numStr = build.slice("beta.".length);
-    if (/^\d+$/.test(numStr)) beta = Number(numStr);
+    if (/^[1-9]\d{0,8}$/.test(numStr)) beta = Number(numStr);
   }
   return {
     major: Number(nums[0]),
@@ -82,25 +84,39 @@ export function compareKilnVersions(aRaw: string, bRaw: string): number {
 }
 
 export function isNewerVersion(remote: string | null | undefined, current: string | null | undefined): boolean {
-  if (!remote || !current) return false;
-  return compareKilnVersions(remote, current) > 0;
+  if (!parseKilnVersion(remote) || !parseKilnVersion(current)) return false;
+  return compareKilnVersions(remote!, current!) > 0;
 }
+
+const LOCAL_SUFFIXES = [".localhost", ".local", ".internal", ".lan", ".home", ".localdomain"];
 
 /** Strictly allows only external `https://` URLs with a public host and no userinfo/control chars. */
 export function isSafeHttpsUrl(url: string | null | undefined): url is string {
   if (!url) return false;
   const trimmed = url.trim();
   if (trimmed !== url || !trimmed.startsWith("https://")) return false;
+  if (trimmed.includes("\\")) return false;
+  if (/[\p{Cc}\p{Cf}\s]/u.test(trimmed)) return false;
   for (let i = 0; i < trimmed.length; i++) {
     const code = trimmed.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f || /\s/.test(trimmed[i])) return false;
+    if (code < 0x21 || code > 0x7e) return false;
   }
+  const authority = trimmed.slice("https://".length).split(/[/?#]/, 1)[0];
+  if (!authority || authority.includes("@")) return false;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:") return false;
     if (parsed.username || parsed.password) return false;
+    if (parsed.port !== "" && parsed.port !== "443") return false;
     const host = parsed.hostname.toLowerCase();
-    if (!host || host === "localhost" || host.startsWith("[") || !host.includes(".")) return false;
+    if (!host || host === "localhost" || host.startsWith("[") || host.startsWith(".") || host.endsWith(".")) {
+      return false;
+    }
+    const labels = host.split(".");
+    if (labels.length < 2) return false;
+    const tld = labels[labels.length - 1];
+    if (/^\d+$/.test(tld) || tld.startsWith("0x")) return false;
+    if (LOCAL_SUFFIXES.some((s) => host.endsWith(s))) return false;
     return true;
   } catch {
     return false;
@@ -147,11 +163,13 @@ export function filterAnnouncements(
     if (ann.distributions && ann.distributions.length > 0 && (!ctx.distribution || !ann.distributions.includes(ctx.distribution))) {
       return false;
     }
-    if (ann.minVersion && ctx.version && compareKilnVersions(ctx.version, ann.minVersion) < 0) {
-      return false;
+    if (ann.minVersion) {
+      if (!parseKilnVersion(ctx.version) || !parseKilnVersion(ann.minVersion)) return false;
+      if (compareKilnVersions(ctx.version, ann.minVersion) < 0) return false;
     }
-    if (ann.maxVersion && ctx.version && compareKilnVersions(ctx.version, ann.maxVersion) > 0) {
-      return false;
+    if (ann.maxVersion) {
+      if (!parseKilnVersion(ctx.version) || !parseKilnVersion(ann.maxVersion)) return false;
+      if (compareKilnVersions(ctx.version, ann.maxVersion) > 0) return false;
     }
     if (ann.dismissible !== false && ctx.dismissedIds.has(ann.id)) {
       return false;
@@ -415,8 +433,10 @@ export function useStatusFeed() {
     api.onKilnEvent("kiln://status-feed", (snap) => {
       if (live) useStatusFeedStore.getState().setSnapshot(snap);
     }).then((unlisten) => (live ? (off = unlisten) : unlisten()));
-    const unhook = api.onManualUpdateCheck(() => {
-      useStatusFeedStore.getState().markManualUpdateCheck();
+    const unhook = api.onManualUpdateCheck((active) => {
+      const store = useStatusFeedStore.getState();
+      if (active) store.markManualUpdateCheck();
+      else store.clearManualUpdateCheck();
     });
     return () => {
       live = false;

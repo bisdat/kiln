@@ -68,6 +68,15 @@ export function setUserLocales(files: readonly { tag: string; file: unknown }[])
   rebuild();
 }
 
+/** @internal Resets registered built-in and user locales to English only for isolated unit tests. */
+export function resetLocalesForTests(): void {
+  builtIn.clear();
+  builtIn.set(FALLBACK, { tag: "en", table: flatten(en) });
+  user = new Map();
+  pref = "system";
+  rebuild();
+}
+
 /** The languages with a file, English first, then by tag: `{ tag, name }` with the name in its own language. */
 export function languages(): { tag: string; name: string }[] {
   const all = [...tables.values()].sort((a, b) => (a.tag === "en" ? -1 : b.tag === "en" ? 1 : a.tag.localeCompare(b.tag)));
