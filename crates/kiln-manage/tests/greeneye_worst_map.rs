@@ -724,6 +724,15 @@ fn htr_placement_journal_progress_txt_in_receipt_heals_across_updates_and_librar
         "hall1=cleared\nhall2=cleared\n",
         "player's progress.txt in placed folder must win over stale Library progress.txt"
     );
+    assert!(!lib7.join("progress.txt").exists(), "stale fallback output must be split out of Library folder");
+    assert_eq!(kiln_manage::hash::dirhash(&lib7).unwrap(), v7.hash, "Library folder must heal back to v7 hash");
+    let kept_dir_path = g.path.join("kiln/kept-mod-files/greeneye/hollow-halls-progression");
+    assert_eq!(std::fs::read_to_string(kept_dir_path.join("progress.txt")).unwrap(), "older kept progress\n");
+    assert_eq!(
+        std::fs::read_to_string(kept_dir_path.join("progress.txt.kept-1")).unwrap(),
+        "stale fallback progress in library\n"
+    );
+    assert!(!kept_dir_path.join("progress.txt.kept-2").exists());
     assert_eq!(
         std::fs::read(&copy.join("hollow-halls-progression.dll")).unwrap(),
         std::fs::read(lib7.join("hollow-halls-progression.dll")).unwrap()
@@ -980,4 +989,61 @@ fn greeneye_server_sync_preserves_shipped_ini_and_tracked_progress_across_update
     assert_eq!(std::fs::read_to_string(dst.join("hollow-halls-progression.ini")).unwrap(), "[Settings]\nResetOnBossKill=false\n");
     assert_eq!(std::fs::read_to_string(dst.join("progress.txt")).unwrap(), "s=cleared\n");
     assert!(std::fs::read_to_string(dst.join("mod.json")).unwrap().contains("1.0.6"));
+}
+
+#[test]
+fn htr_split_restores_uncollided_library_fallback_files_and_dedups_repeated_backups() {
+    let t = tmp("htr-split-uncollided");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let g = game(&t.0, PathMode::Z);
+
+    let v5 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.5", &[("progress.txt", b"hall1=0\n")]));
+    let pid = profile::create(&dirs, "HTR", None).unwrap().id;
+    activate_with(&dirs, &g, &pid, vec![pm(&v5, true)]);
+    let copy = g.path.join("greeneye/hollow-halls-progression");
+    put(&copy, "progress.txt", b"hall1=cleared\n");
+
+    // 1.0.6 ran from Library fallback and wrote BOTH colliding progress.txt (read-only) and uncollided
+    // fallback_notes.txt into lib6, while kept-mod-files also holds an earlier progress.txt.
+    let v6 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.6", &[]));
+    let lib6 = library::path_of(&dirs, &v6).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    put(&lib6, "progress.txt", b"stale fallback bytes\n");
+    put(&lib6, "fallback_notes.txt", b"discovered=hall3\n");
+    let mut perms = std::fs::metadata(lib6.join("progress.txt")).unwrap().permissions();
+    perms.set_readonly(true);
+    let _ = std::fs::set_permissions(lib6.join("progress.txt"), perms);
+    let kept = g.path.join("kiln/kept-mod-files/greeneye/hollow-halls-progression");
+    put(&kept, "progress.txt", b"older kept bytes\n");
+
+    let mut p = profile::get(&dirs, &pid).unwrap();
+    p.mods.greeneye = vec![pm(&v6, true)];
+    profile::save(&dirs, &p).unwrap();
+    let act6 = profile::activate(&dirs, &pid, &g).unwrap();
+    assert!(act6.retained.is_empty() && act6.warnings.is_empty(), "{act6:?}");
+    assert_eq!(kiln_manage::hash::dirhash(&lib6).unwrap(), v6.hash);
+    assert!(!lib6.join("fallback_notes.txt").exists());
+    assert_eq!(std::fs::read_to_string(copy.join("progress.txt")).unwrap(), "hall1=cleared\n");
+    assert_eq!(
+        std::fs::read_to_string(copy.join("fallback_notes.txt")).unwrap(),
+        "discovered=hall3\n",
+        "uncollided Library fallback file must be restored into dst when upgrading with have.is_some()"
+    );
+    assert!(!kept.join("fallback_notes.txt").exists(), "restored uncollided fallback file must be pruned from kept_dir");
+    assert_eq!(std::fs::read_to_string(kept.join("progress.txt")).unwrap(), "older kept bytes\n");
+    assert_eq!(std::fs::read_to_string(kept.join("progress.txt.kept-1")).unwrap(), "stale fallback bytes\n");
+
+    // 1.0.7 carries the exact same stale fallback progress.txt bytes: must dedup against .kept-1 without creating .kept-2.
+    let v7 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.7", &[]));
+    let lib7 = library::path_of(&dirs, &v7).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    put(&lib7, "progress.txt", b"stale fallback bytes\n");
+    let mut p = profile::get(&dirs, &pid).unwrap();
+    p.mods.greeneye = vec![pm(&v7, true)];
+    profile::save(&dirs, &p).unwrap();
+    let act7 = profile::activate(&dirs, &pid, &g).unwrap();
+    assert!(act7.retained.is_empty() && act7.warnings.is_empty(), "{act7:?}");
+    assert_eq!(std::fs::read_to_string(copy.join("fallback_notes.txt")).unwrap(), "discovered=hall3\n");
+    assert_eq!(std::fs::read_to_string(kept.join("progress.txt.kept-1")).unwrap(), "stale fallback bytes\n");
+    assert!(!kept.join("progress.txt.kept-2").exists(), "identical stale backup must dedup instead of spamming .kept-2");
 }

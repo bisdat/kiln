@@ -1818,9 +1818,8 @@ fn sync_copies(dirs: &DataDirs, profile: &Profile, install: &GameInstall, warnin
 struct ChangedCopy {
     /// The files that are not as the Library has them (changed, missing, or added and not the mod's own output), relative.
     files: Vec<String>,
-    /// The same version, and only its kind's settings files changed (engine_mods::settings_files: EML's config.txt and
-    /// config.ini, SET's settings.json) or the mod added its own output: the player's settings, kept as they are, as
-    /// placement keeps them in a placed copy.
+    /// The same version, and only its kind's settings or runtime files changed (`engine_mods::is_settings_file`) or the
+    /// mod added its own output: the player's settings, kept as they are, as placement keeps them in a placed copy.
     settings_only: bool,
 }
 
