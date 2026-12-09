@@ -630,4 +630,33 @@ public sealed unsafe class GameplayStartTests
         Assert.True(Takes("/help"));
         Assert.True(Takes("hello"));
     }
+
+    /// <summary>If the command registry and service tick reset (across generations / test resets), calling
+    /// <c>CreatureAdminCommands.Start</c> re-registers <c>/creature</c> instead of keeping a stale registration.</summary>
+    [Fact]
+    public void Creature_command_reregisters_after_commands_and_tick_reset()
+    {
+        var kiln = new IsolatedKiln(["Kiln.Creatures"]);
+        var adminType = kiln.Services["Kiln.Creatures"].GetType("Kiln.CreatureAdminCommands", throwOnError: true)!;
+        var register = adminType.GetMethod("Register")!;
+        var start = adminType.GetMethod("Start", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var commands = register.ReturnType.Assembly.GetType("Kiln.Commands", throwOnError: true)!;
+        var chat = register.ReturnType.Assembly.GetType("Kiln.Chat", throwOnError: true)!;
+        object? Find() => commands.GetMethod("Find", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, ["creature"]);
+        bool Takes(string text) => (bool)chat.GetMethod("Takes", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [text])!;
+
+        kiln.Step();
+        var first = Find();
+        Assert.NotNull(first);
+
+        commands.GetMethod("ResetForTests", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, null);
+        kiln.Type("Kiln.ServiceTick").GetMethod("Reset", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, null);
+        Assert.Null(Find());
+
+        start.Invoke(null, null);
+        var second = Find();
+        Assert.NotNull(second);
+        Assert.NotSame(first, second);
+        Assert.True(Takes("/creature"));
+    }
 }

@@ -238,6 +238,153 @@ public sealed class CreatureSpawnCommandTests
         var r3 = kiln.RunCommand(ada, "creature spawn Enemy_Vukah_Archer ~5 ~2 ~-5");
         Assert.True(r3.Ok, Said(r3));
         Assert.Equal(new WorldPosition(15, 2, 5), kiln.Spawned.All[4].SpawnPosition);
+
+        // Negative coordinates (without and with count, plus decimals) must not be swallowed by <count>.
+        var r4 = kiln.RunCommand("creature spawn Enemy_Vukah_Melee -10 20 -30");
+        Assert.True(r4.Ok, Said(r4));
+        Assert.Equal(new WorldPosition(-10, 20, -30), kiln.Spawned.All[5].SpawnPosition);
+
+        var r5 = kiln.RunCommand("creature spawn Animal_Wolf_T1 3 -10 20 -30");
+        Assert.True(r5.Ok, Said(r5));
+        Assert.Equal(9, kiln.Spawned.All.Count);
+        for (var i = 6; i < 9; i++)
+        {
+            Assert.Equal(20, kiln.Spawned.All[i].SpawnPosition.Y);
+            Assert.InRange(DistanceXZ(kiln.Spawned.All[i].SpawnPosition, new WorldPosition(-10, 20, -30)), 1.0, 15.0);
+        }
+
+        var r6 = kiln.RunCommand("creature spawn Enemy_Vukah_Archer -10.5 20.25 -30.75");
+        Assert.True(r6.Ok, Said(r6));
+        Assert.Equal(new WorldPosition(-10.5, 20.25, -30.75), kiln.Spawned.All[9].SpawnPosition);
+    }
+
+    [Fact]
+    public void Spawn_supports_at_s_for_player_and_rejects_at_s_from_console()
+    {
+        var (kiln, ada) = Start();
+        using var _ = kiln;
+
+        var r1 = kiln.RunCommand(ada, "creature spawn Animal_Wolf_T1 @s");
+        Assert.True(r1.Ok, Said(r1));
+        Assert.Single(kiln.Spawned.All);
+        Assert.InRange(DistanceXZ(kiln.Spawned.All[0].SpawnPosition, new WorldPosition(10, 0, 10)), 1.5, 6.0);
+
+        var r2 = kiln.RunCommand(ada, "creature spawn Animal_Wolf_T1 2 @s");
+        Assert.True(r2.Ok, Said(r2));
+        Assert.Equal(3, kiln.Spawned.All.Count);
+
+        var badConsole = kiln.RunCommand("creature spawn Animal_Wolf_T1 @s");
+        Assert.False(badConsole.Ok);
+        Assert.Contains("@s", Said(badConsole));
+        Assert.Equal(3, kiln.Spawned.All.Count);
+    }
+
+    [Fact]
+    public void Spawn_rejects_excessive_counts_without_hanging_server_tick()
+    {
+        var (kiln, ada) = Start();
+        using var _ = kiln;
+
+        foreach (var hugeCmd in new[]
+                 {
+                     "creature spawn Animal_Wolf_T1 101",
+                     "creature spawn Animal_Wolf_T1 1000 10 20 30",
+                     "creature spawn Animal_Wolf_T1 1000000",
+                     "creature spawn Animal_Wolf_T1 2147483647 Alice",
+                 })
+        {
+            var res = kiln.RunCommand(ada, hugeCmd);
+            Assert.False(res.Ok, hugeCmd);
+            Assert.Contains("100", Said(res));
+        }
+
+        Assert.Empty(kiln.Spawned.All);
+    }
+
+    [Fact]
+    public void Spawn_supports_quoted_names_with_spaces_numeric_player_names_and_multi_ring_groups()
+    {
+        var (kiln, ada) = Start();
+        using var _ = kiln;
+        kiln.Players.Join("Big Boss", 76561198000000410, position: new WorldPosition(200, 5, 200));
+        kiln.Players.Join("42", 76561198000000411, position: new WorldPosition(300, 5, 300));
+        kiln.Step();
+
+        var r1 = kiln.RunCommand(ada, "creature spawn \"Vukah Melee\"");
+        Assert.True(r1.Ok, Said(r1));
+        Assert.Equal("Enemy_Vukah_Melee", kiln.Spawned.All[0].Template);
+
+        var r2 = kiln.RunCommand("creature spawn Animal_Wolf_T1 2 \"Big Boss\"");
+        Assert.True(r2.Ok, Said(r2));
+        Assert.InRange(DistanceXZ(kiln.Spawned.All[1].SpawnPosition, new WorldPosition(200, 5, 200)), 1.5, 15.0);
+        Assert.InRange(DistanceXZ(kiln.Spawned.All[2].SpawnPosition, new WorldPosition(200, 5, 200)), 1.5, 15.0);
+
+        var r3 = kiln.RunCommand("creature spawn Animal_Wolf_T1 1 42");
+        Assert.True(r3.Ok, Said(r3));
+        Assert.InRange(DistanceXZ(kiln.Spawned.All[3].SpawnPosition, new WorldPosition(300, 5, 300)), 1.5, 6.0);
+
+        // Multi-ring group (> 16 creatures) spreads into second ring without overlap.
+        var r4 = kiln.RunCommand("creature spawn Animal_Wolf_T1 18 500 10 500");
+        Assert.True(r4.Ok, Said(r4));
+        Assert.Equal(22, kiln.Spawned.All.Count);
+        Assert.Contains("18 total", Said(r4));
+        for (var i = 4; i < 22; i++)
+            for (var j = i + 1; j < 22; j++)
+                Assert.True(DistanceXZ(kiln.Spawned.All[i].SpawnPosition, kiln.Spawned.All[j].SpawnPosition) > 0.5);
+    }
+
+    [Fact]
+    public void Spawn_handles_total_and_partial_spawn_failures_cleanly()
+    {
+        var (kiln, ada) = Start();
+        using var _ = kiln;
+
+        // Total failure (0 spawned).
+        kiln.Capabilities.Override("spawn.create", false);
+        var zero = kiln.RunCommand(ada, "creature spawn Animal_Wolf_T1 3");
+        Assert.False(zero.Ok);
+        Assert.Empty(kiln.Spawned.All);
+        kiln.Capabilities.ClearOverride("spawn.create");
+
+        // Partial failure mid-loop: 2 succeed before spawn.create turns off; error reports how many spawned.
+        var seen = 0;
+        var mod = kiln.Load<EmptyTestMod>(new ModManifest("spawn-fail-mid"));
+        kiln.Step();
+        kiln.As(mod, () => Events.On<EntitySpawnedEvent>(_ =>
+        {
+            if (++seen >= 2) kiln.Capabilities.Override("spawn.create", false);
+        }));
+
+        var partial = kiln.RunCommand(ada, "creature spawn Animal_Wolf_T1 5");
+        Assert.False(partial.Ok);
+        Assert.Equal(2, kiln.Spawned.All.Count);
+        Assert.Contains("2 of 5", Said(partial));
+        Assert.Contains(kiln.Spawned.All[0].Entity.ToString(), Said(partial));
+        Assert.Contains(kiln.Spawned.All[1].Entity.ToString(), Said(partial));
+    }
+
+    [Fact]
+    public void Spawn_reports_incomplete_coordinates_and_unavailable_suggestions_cleanly()
+    {
+        var (kiln, ada) = Start();
+        using var _ = kiln;
+
+        var incomplete = kiln.RunCommand(ada, "creature spawn Animal_Wolf_T1 10 20");
+        Assert.False(incomplete.Ok);
+        Assert.Contains("coordinates", Said(incomplete), StringComparison.OrdinalIgnoreCase);
+
+        var incompleteTilde = kiln.RunCommand(ada, "creature spawn Animal_Wolf_T1 10 ~20");
+        Assert.False(incompleteTilde.Ok);
+        Assert.Contains("coordinates", Said(incompleteTilde), StringComparison.OrdinalIgnoreCase);
+
+        // Tab completion never throws even when Spawn/Players/Creatures capabilities are overridden off.
+        kiln.Capabilities.Override("kiln.spawn", false);
+        kiln.Capabilities.Override("kiln.players", false);
+        kiln.Capabilities.Override("kiln.creatures", false);
+        var tplSugg = kiln.Run(() => Commands.Complete(CommandSource.ForPlayer(ada.Entity, ada.Name), "/creature spawn ").Suggestions);
+        var plrSugg = kiln.Run(() => Commands.Complete(CommandSource.ForPlayer(ada.Entity, ada.Name), "/creature spawn Wolf ").Suggestions);
+        Assert.NotNull(tplSugg);
+        Assert.NotNull(plrSugg);
     }
 
     [Fact]

@@ -79,7 +79,7 @@ CreatureAdminCommands.Register();
   EliteVukah turned a level-20 elite back into a level-1 Vukah with the template's view range, 0 layers, 0 copies.
 - **Data packs** own layers under a named owner (`"pack:<mod id>"`): `Creatures.RevertJson(owner)` reverts them.
 - **`/creature`** changes are layers of its own named owner (`"kiln.creatures:command"`), not of a mod: `/creature
-  reset` drops them on one creature, and they are reverted when the command goes away (see "Commands").
+  reset` drops them on one creature, and another mod's unload never reverts them (see "Commands").
 - **Despawn**: every Pre, each creature with state is checked by its engine record (the TemplateInfo pointer of its
   entity record); when it is gone (or its id now names another entity) its state is dropped without touching the world.
   Private copies are freed 250 steps (~10 s) after their slot stopped pointing at them.
@@ -489,7 +489,7 @@ creature.
 | `/creature set <entity> <field> <value>` | `level`, `faction`, `scale`, `xp`, `speed`, `damage`, `home`, `loot-labels`, `loot-slots`, `loot-off`, `feature-on`, `feature-off`, `arsenal`, `resist:<kind>` |
 | `/creature ai <entity> <path> [value]` | reads / sets a private AI setting |
 | `/creature reset <entity>` | drops what /creature changed |
-| `/creature spawn <template> [count] [player]` / `<template> [count] <x y z>` | spawns 1 or `count` (at least 1) creatures from a variant id, template name, display name, or GUID near you, `<player>` (name, prefix, SteamID64, `#entityId`, or `@s`), or at `x y z`, spreading groups around the anchor (tag `admin`: `Spawn.CleanupTracked("admin")` removes them) |
+| `/creature spawn <template> [count] [player]` / `<template> [count] <x y z>` | spawns 1 or `count` (1..100) creatures from a variant id, template name, display name, or GUID near you, `<player>` (name, prefix, SteamID64, `#entityId`, or `@s`), or at `x y z`, spreading groups around the anchor (tag `admin`: `Spawn.CleanupTracked("admin")` removes them) |
 | `/creature variants`, `/creature catalog <filter>` | variants and rules; catalog search |
 | `/creature cmd <entity> attack|guard|stopguard|stay|heal|moveto [...]` | commands; `guard [target] [eventonly] [nocatchup] [nodefend]` |
 | `/creature watch <entity> [seconds]` | logs its AI state, position, guard distance, path walker state and Kiln guard order every ~0.4 s (`Kiln.Creatures: watch ...`; 0 stops) |
