@@ -24,8 +24,13 @@ public sealed unsafe class KeysPageClashTests : IDisposable
 
     private static readonly List<DrawnRect> Rects = [];
     private static readonly List<DrawnText> Texts = [];
+    private static readonly List<(float X0, float Y0, float X1, float Y1)> FocusRings = [];
     private static readonly Stack<UiToken?> PushedTextColor = new();
     private static bool _reducedMotion;
+    private static float _scale = 1f, _textScale = 1f, _canvasW = 1920f, _canvasH = 1080f;
+    private static float _bodyX = 356f, _bodyY = 154f, _bodyW = 921f, _bodyH = 804f;
+    private static string? _focusSelectableId, _hoverSelectableId;
+    private static bool _lastSelectableFocused, _lastSelectableHovered;
 
     private static readonly Color Ember = UiGameLook.Tokens[UiToken.Ember];
     private static readonly Color Keycap = UiGameLook.Tokens[UiToken.Keycap];
@@ -52,6 +57,9 @@ public sealed unsafe class KeysPageClashTests : IDisposable
         FakeUiTable.Install();
         FakeUiTable.Table->Base.GetCursor = &BodyCursor;
         FakeUiTable.Table->Base.DrawRectIn = &DrawRectIn;
+        FakeUiTable.Table->Base.SelectableEx = &SelectableEx;
+        FakeUiTable.Table->Base.GetItem = &GetItem;
+        FakeUiTable.Table->Base.Base.Base.IsItemHovered = &IsItemHovered;
 
         _themeTable = (ThemeNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(ThemeNative.Table));
         _themeTable->Header = new ServiceHeader { Size = (uint)sizeof(ThemeNative.Table), Version = 1 };
@@ -112,8 +120,21 @@ public sealed unsafe class KeysPageClashTests : IDisposable
 
         Rects.Clear();
         Texts.Clear();
+        FocusRings.Clear();
         PushedTextColor.Clear();
         _reducedMotion = false;
+        _scale = 1f;
+        _textScale = 1f;
+        _canvasW = 1920f;
+        _canvasH = 1080f;
+        _bodyX = 356f;
+        _bodyY = 154f;
+        _bodyW = 921f;
+        _bodyH = 804f;
+        _focusSelectableId = null;
+        _hoverSelectableId = null;
+        _lastSelectableFocused = false;
+        _lastSelectableHovered = false;
     }
 
     public void Dispose()
@@ -139,8 +160,13 @@ public sealed unsafe class KeysPageClashTests : IDisposable
         NativeMemory.Free(_widgetsTable);
         Rects.Clear();
         Texts.Clear();
+        FocusRings.Clear();
         PushedTextColor.Clear();
         _reducedMotion = false;
+        _focusSelectableId = null;
+        _hoverSelectableId = null;
+        _lastSelectableFocused = false;
+        _lastSelectableHovered = false;
         try { Directory.Delete(_tempRoot, true); }
         catch (IOException) { }
     }
@@ -173,14 +199,36 @@ public sealed unsafe class KeysPageClashTests : IDisposable
         var size = c->Size;
         *c = default;
         c->Size = size;
-        c->WindowX = 356;
-        c->WindowY = 154;
-        c->WindowWidth = 921;
-        c->WindowHeight = 804;
-        c->AvailWidth = 921;
-        c->AvailHeight = 804;
+        c->WindowX = _bodyX;
+        c->WindowY = _bodyY;
+        c->WindowWidth = _bodyW;
+        c->WindowHeight = _bodyH;
+        c->AvailWidth = _bodyW;
+        c->AvailHeight = _bodyH;
         c->FontSize = 16;
     }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte SelectableEx(NativeStr label, byte selected, uint flags, float w, float h)
+    {
+        var id = Str(label);
+        _lastSelectableFocused = _focusSelectableId is not null && id == _focusSelectableId;
+        _lastSelectableHovered = _hoverSelectableId is not null && id == _hoverSelectableId;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void GetItem(UiNative.Item* it)
+    {
+        var size = it->Size;
+        *it = default;
+        it->Size = size;
+        it->Focused = _lastSelectableFocused ? (byte)1 : (byte)0;
+        it->Hovered = _lastSelectableHovered ? (byte)1 : (byte)0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte IsItemHovered() => _lastSelectableHovered ? (byte)1 : (byte)0;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DrawRectIn(uint layer, float x0, float y0, float x1, float y1, uint c, float r, float t)
@@ -192,6 +240,7 @@ public sealed unsafe class KeysPageClashTests : IDisposable
     private static int GetTokens(ThemeNative.Tokens* t)
     {
         var d = UiGameLook.Defaults();
+        d.TextScale = _textScale;
         if (_reducedMotion) d.Flags |= 1;
         *t = d;
         return 0;
@@ -235,8 +284,8 @@ public sealed unsafe class KeysPageClashTests : IDisposable
     {
         *s = new ThemeNative.Scale
         {
-            Size = s->Size, Source = 1, Value = 1, PixelsPerUnit = 1, GameScale = 1, PlayerScale = 1,
-            TextScale = 1, CanvasWidth = 1920, CanvasHeight = 1080, UiFrame = 1,
+            Size = s->Size, Source = 1, Value = _scale, PixelsPerUnit = _scale, GameScale = 1, PlayerScale = _scale,
+            TextScale = _textScale, CanvasWidth = _canvasW, CanvasHeight = _canvasH, UiFrame = 1,
         };
         return 0;
     }
@@ -256,8 +305,8 @@ public sealed unsafe class KeysPageClashTests : IDisposable
     {
         var s = size > 0 ? size : UiGameLook.Tokens.TypeOf((GameTextStyle)style).Size;
         if (s <= 0) s = 18;
-        *w = text.Len * s * 0.45f;
-        *h = s * 1.2f;
+        *w = text.Len * s * 0.45f * _scale;
+        *h = s * 1.2f * _scale;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -356,7 +405,10 @@ public sealed unsafe class KeysPageClashTests : IDisposable
     private static uint WidgetInfoTip(NativeStr text, uint flags, NativeStr error) => 0;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void WidgetFocusRing(float x0, float y0, float x1, float y1) { }
+    private static void WidgetFocusRing(float x0, float y0, float x1, float y1)
+    {
+        lock (FocusRings) FocusRings.Add((x0, y0, x1, y1));
+    }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static byte PanelBegin(NativeStr id, uint style, float w, float h) => 1;
@@ -385,22 +437,39 @@ public sealed unsafe class KeysPageClashTests : IDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int WidgetHintBar(WidgetsNative.Hint* hints, uint count) => 0;
 
-    private static (List<DrawnRect> Rects, List<DrawnText> Texts) DrawPage(PageKeys page, double nowMs, bool reducedMotion = false)
+    private static (List<DrawnRect> Rects, List<DrawnText> Texts) DrawPage(PageKeys page, double nowMs, bool reducedMotion = false) =>
+        DrawPageAt(page, 1920, 1080, 1f, 1f, nowMs, reducedMotion, navVisible: false);
+
+    private static (List<DrawnRect> Rects, List<DrawnText> Texts) DrawPageAt(PageKeys page, float width, float height,
+        float scale, float textScale, double nowMs, bool reducedMotion = false, bool navVisible = false)
     {
         _reducedMotion = reducedMotion;
+        _textScale = textScale;
+        _scale = ShellLayout.Fit(width, height, scale);
+        _canvasW = width / _scale;
+        _canvasH = height / _scale;
+        var layout = ShellLayout.Compute(width, height, scale, UiGameLook.Tokens);
+        var split = SystemSplit.Of(layout.Content, layout.Scale);
+        var s = layout.Scale;
+        _bodyX = split.Book.X + s;
+        _bodyY = split.Book.Y + 163f * s;
+        _bodyW = split.Book.Width - 2f * s;
+        _bodyH = Math.Max(40f * s, split.Book.Height - 221f * s);
         Rects.Clear();
         Texts.Clear();
+        FocusRings.Clear();
         var ui = new UiDraw();
-        ui.Frame.Width = 1920;
-        ui.Frame.Height = 1080;
+        ui.Frame.Width = (int)width;
+        ui.Frame.Height = (int)height;
         ui.Frame.DpiScale = 1;
         ui.Frame.Number++;
         var nav = new ShellNav();
         nav.Open(ShellSection.Keys);
         var ctx = new ShellPageContext(nav)
         {
-            Content = new PageRect(356, 154, 1492, 804),
-            Scale = 1,
+            Content = layout.Content,
+            Scale = layout.Scale,
+            NavVisible = navVisible,
             NowMs = nowMs,
         };
         ctx.BeginFrame(nav.TakeEntry());
@@ -411,8 +480,13 @@ public sealed unsafe class KeysPageClashTests : IDisposable
     private static List<DrawnRect> DrawRail(ShellSection sec, double nowMs, bool reducedMotion = false)
     {
         _reducedMotion = reducedMotion;
+        _scale = 1f;
+        _textScale = 1f;
+        _canvasW = 1920f;
+        _canvasH = 1080f;
         Rects.Clear();
         Texts.Clear();
+        FocusRings.Clear();
         var ui = new UiDraw();
         ui.Frame.Width = 1920;
         ui.Frame.Height = 1080;
@@ -648,5 +722,200 @@ public sealed unsafe class KeysPageClashTests : IDisposable
 
         Assert.Equal(expectedSingle, KeysModel.SharedLine([first]));
         Assert.Equal(expectedMulti, KeysModel.SharedLine([first, second, third]));
+    }
+
+    [Fact]
+    public void EmberPulse_is_safe_for_non_finite_and_negative_times()
+    {
+        Assert.Equal(0.75f, PageKeys.EmberPulse(double.NaN, reducedMotion: false), 3);
+        Assert.Equal(0.75f, PageKeys.EmberPulse(double.PositiveInfinity, reducedMotion: false), 3);
+        Assert.Equal(0.75f, PageKeys.EmberPulse(double.NegativeInfinity, reducedMotion: false), 3);
+        Assert.Equal(0.75f, PageKeys.EmberPulse(double.NaN, reducedMotion: true), 3);
+        Assert.Equal(0.5f, PageKeys.EmberPulse(-350.0, reducedMotion: false), 3);
+    }
+
+    [Fact]
+    public void AttentionDot_allocates_nothing_when_steady_and_updates_on_enable_capture_and_dispose()
+    {
+        Assert.True(KeyBindings.Rebind(KeyBindings.MenuId, "Ctrl+F9"));
+        var a = Register("dyn.clash.a." + Guid.NewGuid().ToString("N"), "F6", "Action A", "Alpha Mod");
+        var b = Register("dyn.clash.b." + Guid.NewGuid().ToString("N"), "F6", "Action B", "Beta Mod");
+
+        var page = new PageKeys();
+        // AttentionDot works cleanly before PageKeys.Draw is ever called
+        Assert.True(page.AttentionDot);
+        Assert.True(page.AttentionDot);  // warm cache
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var active = true;
+        for (var i = 0; i < 100; i++)
+            active &= page.AttentionDot;
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(active);
+        Assert.Equal(0, allocated);
+
+        // Toggling Enabled clears and restores AttentionDot immediately
+        b.Enabled = false;
+        Assert.False(page.AttentionDot);
+        b.Enabled = true;
+        Assert.True(page.AttentionDot);
+
+        // Disposing one binding clears AttentionDot immediately
+        b.Dispose();
+        Assert.False(page.AttentionDot);
+
+        // Rebinding another binding via KeyCapture onto F6 raises AttentionDot immediately
+        var c = Register("dyn.clash.c." + Guid.NewGuid().ToString("N"), "F8", "Action C", "Gamma Mod");
+        Assert.False(page.AttentionDot);
+        FakeUiTable.MenuOpen = true;
+        try
+        {
+            page.StartCapture(page.Action(c.Id)!, KeyDevice.Keyboard);
+            Assert.True(UiEngine.Key(new UiNative.Key { Size = 24, Vk = 0x75, Down = 1, Captured = 1 }));  // F6
+            Assert.True(page.AttentionDot);
+        }
+        finally
+        {
+            UiEngine.ResetCaptureForTests();
+            FakeUiTable.MenuOpen = false;
+        }
+    }
+
+    [Theory]
+    [InlineData(1920, 1080, 1.0f, 1.0f)]
+    [InlineData(2560, 1440, 0.0f, 1.0f)]
+    [InlineData(2560, 1440, 1.0f, 1.0f)]
+    [InlineData(3840, 2160, 0.0f, 1.0f)]
+    [InlineData(3840, 2160, 1.0f, 1.0f)]
+    [InlineData(1920, 1080, 1.5f, 1.0f)]
+    [InlineData(1920, 1080, 1.0f, 1.4f)]
+    [InlineData(1920, 1080, 1.5f, 1.4f)]
+    public void Clashing_row_layout_does_not_overlap_or_clip_across_resolutions_scales_and_states(
+        float width, float height, float scale, float textScale)
+    {
+        var a = Register("layout.a." + Guid.NewGuid().ToString("N"), "Ctrl+Shift+Alt+F12",
+            "Very Long Action Title That Must Truncate Before Keycap Columns Even At Full WorkMaxWidth",
+            "Alpha Long Mod Name For Layout Verification");
+        var b = Register("layout.b." + Guid.NewGuid().ToString("N"), "Ctrl+Shift+Alt+F12",
+            "Another Very Long Second Action Name That Also Truncates Cleanly Before Columns",
+            "Alpha Long Mod Name For Layout Verification");
+
+        var page = new PageKeys();
+        try
+        {
+            page.SearchForTests("Alpha");
+            _focusSelectableId = "##kiln.keys." + a.Id + ".k";
+            _hoverSelectableId = "##kiln.keys." + b.Id + ".k";
+            var (rects, texts) = DrawPageAt(page, width, height, scale, textScale, nowMs: 700, navVisible: true);
+
+            var s = ShellLayout.Fit(width, height, scale);
+            var x0 = _bodyX + 31f * s;
+            var x1 = _bodyX + _bodyW - 31f * s;
+
+            // Every clashing 3u left bar and outline stays cleanly inside the row content column [x0, x1]
+            var leftBars = rects.Where(r => IsEmberRgb(r.Color) && MathF.Abs((r.X1 - r.X0) - 3f * s) < 0.1f && r.Thickness == 0).ToArray();
+            Assert.Equal(2, leftBars.Length);
+            foreach (var bar in leftBars)
+            {
+                Assert.True(bar.X0 >= x0 - 0.1f && bar.X1 <= x1 + 0.1f);
+                Assert.True(bar.Y0 >= _bodyY - 0.1f);
+                Assert.True(bar.Y0 < _bodyY + _bodyH);
+            }
+
+            // Clashing keyboard cells sit to the right of both the action name and the inline shared line
+            var cellBorders = rects.Where(r => IsEmberRgb(r.Color) && r.Thickness >= Math.Max(1f, 1.5f * s) - 0.1f && r.X0 > x0 + 50f * s).ToArray();
+            Assert.Equal(2, cellBorders.Length);
+            var key0 = cellBorders[0].X0;
+            Assert.All(cellBorders, c => Assert.True(c.X0 >= x0 && c.X1 <= x1));
+
+            // Focused clashing cell also draws its FocusRing outside the cell without losing its ember border
+            Assert.Single(FocusRings);
+            Assert.Equal(cellBorders[0].X0, FocusRings[0].X0, 1);
+
+            foreach (var bar in leftBars)
+            {
+                var sharedTexts = texts.Where(t => t.Style == (uint)GameTextStyle.UiSecondary && t.ColorToken == UiToken.Ember && t.X < key0 && t.Y >= bar.Y0 && t.Y <= bar.Y1).ToArray();
+                var titleTexts = texts.Where(t => t.Style == (uint)GameTextStyle.UiBody && t.ColorToken == UiToken.Ink && t.X < key0 && t.Y >= bar.Y0 && t.Y <= bar.Y1).ToArray();
+                Assert.Single(sharedTexts);
+                Assert.Single(titleTexts);
+                Assert.True(titleTexts[0].Y + 23f * 1.2f * s <= sharedTexts[0].Y + 0.1f);
+                Assert.True(sharedTexts[0].Y + 16f * 1.2f * s <= bar.Y1 + 0.1f);
+                Assert.True(titleTexts[0].X + titleTexts[0].Text.Length * 23f * 0.45f * s <= key0 + 0.1f);
+                Assert.True(sharedTexts[0].X + sharedTexts[0].Text.Length * 16f * 0.45f * s <= key0 + 0.1f);
+            }
+            // Ellipsized title shows its full-text tooltip on focus without colliding with row body styles
+            Assert.Contains(texts, t => t.Style == (uint)GameTextStyle.UiControl && t.Text == a.Description);
+
+            // Recording a key in a clashing cell switches that cell to gold "Listening…" while the row keeps its ember treatment
+            _focusSelectableId = null;
+            _hoverSelectableId = null;
+            page.StartCapture(page.Action(a.Id)!, KeyDevice.Keyboard);
+            var (recRects, recTexts) = DrawPageAt(page, width, height, scale, textScale, nowMs: 700);
+            Assert.Contains(recTexts, t => t.ColorToken == UiToken.Gold && t.Text == KilnText.T("keyspage.listening"));
+            Assert.Single(recRects, r => IsEmberRgb(r.Color) && r.Thickness >= Math.Max(1f, 1.5f * s) - 0.1f && r.X0 > x0 + 50f * s);
+            Assert.Equal(2, recRects.Count(r => IsEmberRgb(r.Color) && MathF.Abs((r.X1 - r.X0) - 3f * s) < 0.1f && r.Thickness == 0));
+        }
+        finally
+        {
+            _focusSelectableId = null;
+            _hoverSelectableId = null;
+            UiEngine.ResetCaptureForTests();
+        }
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("de")]
+    [InlineData("es")]
+    [InlineData("fr")]
+    [InlineData("it")]
+    [InlineData("ja")]
+    [InlineData("ko")]
+    [InlineData("pl")]
+    [InlineData("pt-BR")]
+    [InlineData("ru")]
+    [InlineData("zh-CN")]
+    public void Keys_rail_label_never_overlaps_attention_dot_in_any_locale(string language)
+    {
+        KilnText.Directory = Path.Combine(RepoRoot(), "runtime", "locales");
+        KilnText.Configure(language);
+        Register("rail.locale.a." + Guid.NewGuid().ToString("N"), "F6", "Action A", "Alpha Mod");
+        Register("rail.locale.b." + Guid.NewGuid().ToString("N"), "F6", "Action B", "Beta Mod");
+
+        var rects = DrawRail(ShellSection.Keys, nowMs: 700);
+        var dot = rects.Where(r => IsEmberRgb(r.Color) && r.Rounding > 0).ToArray();
+        Assert.Equal(2, dot.Length);
+        var label = Assert.Single(Texts);
+        var labelW = label.Text.Length * 26f * 0.45f;
+        var dotLeft = dot[1].X0;
+        Assert.True(label.X + labelW <= dotLeft - 4f, $"{language}: '{label.Text}' ({label.X + labelW}) overlaps dot ({dotLeft})");
+        Assert.DoesNotContain("…", label.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Long_rail_section_label_ellipsizes_before_attention_dot()
+    {
+        var localesDir = Path.Combine(_tempRoot, "locales");
+        Directory.CreateDirectory(localesDir);
+        File.WriteAllText(Path.Combine(localesDir, "xx.json"), """{"shell":{"sections":{"keys":"Very Long Translated Section Title"}}}""");
+        var prevDir = KilnText.Directory;
+        try
+        {
+            KilnText.Directory = localesDir;
+            KilnText.Configure("xx");
+            Register("rail.long.a." + Guid.NewGuid().ToString("N"), "F6", "Action A", "Alpha Mod");
+            Register("rail.long.b." + Guid.NewGuid().ToString("N"), "F6", "Action B", "Beta Mod");
+
+            var rects = DrawRail(ShellSection.Keys, nowMs: 700);
+            var dot = rects.Where(r => IsEmberRgb(r.Color) && r.Rounding > 0).ToArray();
+            var label = Assert.Single(Texts);
+            var labelW = label.Text.Length * 26f * 0.45f;
+            Assert.EndsWith("…", label.Text, StringComparison.Ordinal);
+            Assert.True(label.X + labelW <= dot[1].X0);
+        }
+        finally
+        {
+            KilnText.Directory = prevDir;
+        }
     }
 }

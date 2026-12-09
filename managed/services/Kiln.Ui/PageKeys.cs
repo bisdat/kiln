@@ -105,21 +105,24 @@ internal sealed class PageKeys : IKilnPage
     private void Refresh()
     {
         var all = KeyBindings.All;
+        var menuKey = KeyBindings.MenuKey;
         var stamp = 17L;
-        foreach (var b in all)
+        for (var i = 0; i < all.Count; i++)
         {
+            var b = all[i];
             stamp = stamp * 31 + b.Id.GetHashCode();
             stamp = stamp * 31 + b.Key.GetHashCode();
             stamp = stamp * 31 + (b.Enabled ? 1 : 0);
-            stamp = stamp * 31 + b.Description.GetHashCode();
-            stamp = stamp * 31 + b.Category.GetHashCode();
+            stamp = stamp * 31 + (b.WindowOnly ? 1 : 0);
+            stamp = stamp * 31 + (b.Description?.GetHashCode() ?? 0);
+            stamp = stamp * 31 + (b.Category?.GetHashCode() ?? 0);
         }
         // the keyboard layout names punctuation keys (KeyLayout): a switch of layouts shows at once
-        stamp = (stamp * 31 + KeyBindings.MenuKey.GetHashCode() + KilnText.Generation) * 31 + KeyLayout.Stamp().GetHashCode();
+        stamp = ((stamp * 31 + menuKey.GetHashCode()) * 31 + KilnText.Generation) * 31 + KeyLayout.Stamp().GetHashCode();
         if (all.Count == _builtCount && stamp == _builtStamp) return;
         _builtCount = all.Count;
         _builtStamp = stamp;
-        _groups = KeysModel.Build(all, KeyBindings.MenuKey, KilnText.T("keyspage.kiln"), KilnText.T("keyspage.menu"));
+        _groups = KeysModel.Build(all, menuKey, KilnText.T("keyspage.kiln"), KilnText.T("keyspage.menu"));
         _clashes = KeysModel.Clashes(_groups);
         _shown = KeysModel.Filter(_groups, _search);
         var text = new Dictionary<string, RowText>(StringComparer.Ordinal);
@@ -522,7 +525,7 @@ internal sealed class PageKeys : IKilnPage
         if (!visible) return y + h;
         d.Rule(x0, x1, y + h - d.U(1), UiToken.Rule, 0.6f);
         if (clashing) d.Rect(x0, y, x1, y + h, d.C(UiToken.Ember, 0.28f + 0.36f * pulse), Math.Max(1, d.U(1)));
-        float nx = x0 + d.U(10), nameRoom = key0 - d.U(12) - nx;
+        float nx = x0 + d.U(10), nameRoom = Math.Max(0, key0 - d.U(12) - nx);
         var (_, nh) = d.Measure(a.Name, GameTextStyle.UiBody, 23);
         var cy = y + h / 2;
         var ink = a.Enabled ? UiToken.Ink : UiToken.Muted;
@@ -820,10 +823,11 @@ internal sealed class PageKeys : IKilnPage
         else if (!a.Key.IsNone)
         {
             var cap = KeyLayout.Show(a.Key);
-            var (tw, _) = d.Measure(cap, GameTextStyle.UiKeycap);
+            var fit = d.Fit(cap, GameTextStyle.UiKeycap, 0, Math.Max(d.U(20), d.U(140) - d.U(12)));
+            var (tw, _) = d.Measure(fit, GameTextStyle.UiKeycap);
             var cw = Math.Max(d.U(27), tw + d.U(12));
             var pulse = EmberPulse(d.Ctx.NowMs, d.T.ReducedMotion);
-            Keycap(d, cap, right - cw / 2, cy, d.U(140),
+            Keycap(d, fit, right - cw / 2, cy, d.U(140),
                 Mix(d.C(UiToken.Keycap), d.C(UiToken.Ember), 0.55f + 0.35f * pulse),
                 Mix(d.C(UiToken.KeycapShade), d.C(UiToken.Ember), 0.70f + 0.25f * pulse));
             right -= cw + d.U(8);
