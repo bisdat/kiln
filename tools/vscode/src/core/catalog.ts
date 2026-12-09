@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { kilnDataDir } from "./dataDir";
+import { IdRef, refSections } from "./idrefs";
 
 export interface CatalogEntry {
   name: string;
@@ -180,6 +181,66 @@ export class Catalog {
     out.sort((a, b) => a.score - b.score || a.entry.name.localeCompare(b.entry.name));
     return out.slice(0, limit);
   }
+}
+
+export interface CatalogCompletionSpec {
+  label: string;
+  description?: string;
+  insertText: string;
+  filterText: string;
+  sortText: string;
+  detail: string;
+  section: string;
+  entry: CatalogEntry;
+}
+
+const CROSS_PREFIXES: readonly [prefix: string, section: string][] = [
+  ["item:", "items"],
+  ["template:", "templates"],
+  ["like:", "items"],
+];
+const PREFIX_ONLY_FORMS = new Set(["item:", "template:", "like:", "buff_", "skill_"]);
+
+/** Builds completion items from matching idref rules, keeping bare refs separate from cross-section prefixes like `item:`. */
+export function catalogCompletions(c: Catalog, refs: readonly IdRef[], quoted: boolean): CatalogCompletionSpec[] {
+  const out: CatalogCompletionSpec[] = [];
+  const seen = new Set<string>();
+  const push = (section: string, entry: CatalogEntry, val: string, prefix: string, useGuid: boolean, order: number) => {
+    const text = `${prefix}${val}`;
+    if (seen.has(text)) return;
+    seen.add(text);
+    out.push({
+      label: text,
+      description: entry.displayName,
+      insertText: quoted ? text : `"${text}"`,
+      filterText: `${text} ${entry.displayName ?? ""}`,
+      sortText: `${order}_${text}`,
+      detail: `${section}${entry.guid && !useGuid ? ` · ${entry.guid}` : ""}`,
+      section,
+      entry,
+    });
+  };
+  for (const ref of refs) {
+    const forms = ref.forms ?? ["name"];
+    const secs = refSections(ref) ?? c.sectionNames();
+    const hasBare = forms.some((f) => !PREFIX_ONLY_FORMS.has(f));
+    if (hasBare) {
+      const useGuid = !forms.includes("name") && forms.includes("guid");
+      for (const s of secs) {
+        for (const e of c.entries(s)) {
+          const val = useGuid && e.guid ? e.guid : e.name;
+          push(s, e, val, "", useGuid, 0);
+        }
+      }
+    }
+    for (const [prefix, targetSec] of CROSS_PREFIXES) {
+      if (!forms.includes(prefix)) continue;
+      for (const e of c.entries(targetSec)) {
+        push(targetSec, e, e.name, prefix, false, 1);
+      }
+    }
+  }
+  return out;
 }
 
 /** A short markdown description of an entry (hover, tree tooltip). */

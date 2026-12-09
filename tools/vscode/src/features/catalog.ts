@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { getLocation, Location } from "jsonc-parser";
-import { Catalog, CatalogEntry, describeEntry, locateCatalog, stringAt } from "../core/catalog";
+import { Catalog, CatalogEntry, catalogCompletions, describeEntry, locateCatalog, stringAt } from "../core/catalog";
 import { FALLBACK_IDREFS, IdRef, IdRefIndex, IdRefs, refSections } from "../core/idrefs";
 import { Ctx } from "../ctx";
 
@@ -288,13 +288,14 @@ export class CatalogFeature implements vscode.TreeDataProvider<Node>, vscode.Tex
     return out;
   }
 
-  /** The ref rule and the string token at a position, if the position is a game-id field. */
-  refAt(doc: vscode.TextDocument, pos: vscode.Position): { ref?: IdRef; loc: Location; range?: vscode.Range; value?: string } | undefined {
+  /** The matching ref rules and the string token at a position, if the position is a game-id field. */
+  refAt(doc: vscode.TextDocument, pos: vscode.Position): { ref?: IdRef; refs: IdRef[]; loc: Location; range?: vscode.Range; value?: string } | undefined {
     if (doc.uri.scheme !== "file" && doc.uri.scheme !== "untitled") return undefined;
     const paths = this.filePaths(doc);
     const text = doc.getText();
     const loc = getLocation(text, doc.offsetAt(pos));
-    const ref = this.idrefs.appliesTo(paths) ? this.idrefs.match(paths, loc.path, loc.isAtPropertyKey) : undefined;
+    const refs = this.idrefs.appliesTo(paths) ? this.idrefs.matchAll(paths, loc.path, loc.isAtPropertyKey) : [];
+    const ref = refs[0];
     const str = stringAt(doc.lineAt(pos.line).text, pos.character);
     let range: vscode.Range | undefined;
     let value: string | undefined;
@@ -302,33 +303,24 @@ export class CatalogFeature implements vscode.TreeDataProvider<Node>, vscode.Tex
       range = new vscode.Range(pos.line, str.start, pos.line, str.end);
       value = doc.lineAt(pos.line).text.slice(str.start, str.end);
     }
-    return { ref, loc, range, value };
+    return { ref, refs, loc, range, value };
   }
 
   complete(doc: vscode.TextDocument, pos: vscode.Position): vscode.CompletionItem[] | undefined {
     const c = this.catalog;
     if (!c) return undefined;
     const at = this.refAt(doc, pos);
-    if (!at?.ref) return undefined;
-    const forms = at.ref.forms ?? ["name"];
-    const secs = refSections(at.ref) ?? c.sectionNames();
-    const items: vscode.CompletionItem[] = [];
-    const quoted = !!at.range;
-    const prefix = forms.includes("item:") ? "item:" : forms.includes("template:") ? "template:" : forms.includes("like:") ? "like:" : "";
-    const useGuid = !forms.includes("name") && forms.includes("guid");
-    for (const s of secs) {
-      for (const e of c.entries(s)) {
-        const val = useGuid && e.guid ? e.guid : e.name;
-        const label: vscode.CompletionItemLabel = { label: val, description: e.displayName };
-        const it = new EntryItem(label, s, e);
-        it.insertText = quoted ? `${prefix}${val}` : `"${prefix}${val}"`;
-        it.filterText = `${prefix}${val} ${e.displayName ?? ""}`;
-        if (at.range) it.range = at.range;
-        it.detail = `${s}${e.guid && !useGuid ? ` · ${e.guid}` : ""}`;
-        items.push(it);
-      }
-    }
-    return items;
+    if (!at?.refs.length) return undefined;
+    return catalogCompletions(c, at.refs, !!at.range).map((spec) => {
+      const label: vscode.CompletionItemLabel = { label: spec.label, description: spec.description };
+      const it = new EntryItem(label, spec.section, spec.entry);
+      it.insertText = spec.insertText;
+      it.filterText = spec.filterText;
+      it.sortText = spec.sortText;
+      if (at.range) it.range = at.range;
+      it.detail = spec.detail;
+      return it;
+    });
   }
 
   hoverJson(doc: vscode.TextDocument, pos: vscode.Position): vscode.Hover | undefined {
@@ -336,14 +328,18 @@ export class CatalogFeature implements vscode.TreeDataProvider<Node>, vscode.Tex
     if (!c) return undefined;
     const at = this.refAt(doc, pos);
     if (!at?.value || !at.range) return undefined;
-    const secs = at.ref ? refSections(at.ref) : undefined;
-    if (!at.ref && !this.idrefs.appliesTo(this.filePaths(doc)) && !/kiln\.mod\.json$|[\\/](content|assets|impact)[\\/]/.test(doc.uri.fsPath)) {
+    const secs =
+      at.refs.length === 0 || at.refs.some((r) => refSections(r) === undefined)
+        ? undefined
+        : [...new Set(at.refs.flatMap((r) => refSections(r)!))];
+    if (!at.refs.length && !this.idrefs.appliesTo(this.filePaths(doc)) && !/kiln\.mod\.json$|[\\/](content|assets|impact)[\\/]/.test(doc.uri.fsPath)) {
       return undefined;
     }
     const hit = c.resolve(at.value, secs);
     if (!hit) {
-      if (at.ref && !at.ref.forms?.includes("glob") && !/[*?]/.test(at.value)) {
-        return new vscode.Hover(new vscode.MarkdownString(`\`${at.value}\`: not in the catalog (${at.ref.section}; ${c.label})`), at.range);
+      if (at.refs.length && !at.refs.some((r) => r.forms?.includes("glob")) && !/[*?]/.test(at.value)) {
+        const expected = [...new Set(at.refs.map((r) => r.section))].join(" or ");
+        return new vscode.Hover(new vscode.MarkdownString(`\`${at.value}\`: not in the catalog (${expected}; ${c.label})`), at.range);
       }
       return undefined;
     }
