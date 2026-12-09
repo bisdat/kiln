@@ -1845,7 +1845,7 @@ fn changed_copy(dirs: &DataDirs, k: ModKind, m: &ProfileMod, src: &Path, dst: &P
     let mut files: Vec<String> = listed.iter().filter(|(rel, hash)| now.get(*rel) != Some(hash)).map(|(rel, _)| rel.clone()).collect();
     let added: Vec<String> = now.keys().filter(|rel| !listed.contains_key(*rel)).cloned().collect();
     let output = added.iter().all(|rel| crate::engine_mods::is_runtime_output(rel));
-    let settings = |rel: &String| crate::engine_mods::settings_files(k).iter().any(|s| s.eq_ignore_ascii_case(rel));
+    let settings = |rel: &String| crate::engine_mods::is_settings_file(k, rel);
     let settings_only = base == src && output && files.iter().all(settings);
     files.extend(added.into_iter().filter(|rel| !crate::engine_mods::is_runtime_output(rel)));
     files.sort();

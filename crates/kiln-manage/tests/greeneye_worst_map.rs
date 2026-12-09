@@ -615,3 +615,369 @@ fn no_profile_stops_greeneye_mods_and_keeps_what_they_wrote() {
         }
     }
 }
+
+fn hollow_halls_zip(t: &Path, version: &str, extra: &[(&str, &[u8])]) -> PathBuf {
+    let mod_json = format!(
+        r#"{{
+  "id": "hollow-halls-progression",
+  "name": "Hollow Halls Progression",
+  "version": "{version}",
+  "dll": "hollow-halls-progression.dll",
+  "side": "client",
+  "api": 2
+}}"#
+    );
+    let mut entries = vec![
+        (
+            "greeneye/hollow-halls-progression/mod.json".to_string(),
+            mod_json.into_bytes(),
+        ),
+        (
+            "greeneye/hollow-halls-progression/hollow-halls-progression.dll".to_string(),
+            build_test_dll(&["GreeneyeModStart"], version.as_bytes()),
+        ),
+        (
+            "greeneye/hollow-halls-progression/hollow-halls-progression.ini".to_string(),
+            format!("[Settings]\nResetOnBossKill=true\nShippedVersion={version}\n").into_bytes(),
+        ),
+        (
+            "greeneye/hollow-halls-progression/config/rules.json".to_string(),
+            format!(r#"{{"difficulty":"normal","version":"{version}"}}"#).into_bytes(),
+        ),
+        (
+            "greeneye/hollow-halls-progression/loading/tip.bin".to_string(),
+            format!("asset {version}").into_bytes(),
+        ),
+    ];
+    for (rel, bytes) in extra {
+        entries.push((format!("greeneye/hollow-halls-progression/{rel}"), bytes.to_vec()));
+    }
+    let zip = t.join(format!("hollow-halls-{version}.zip"));
+    zip_of(&entries, &zip, false);
+    zip
+}
+
+#[test]
+fn htr_placement_journal_progress_txt_in_receipt_heals_across_updates_and_library_collision() {
+    // Reproduces HTR's exact placement-journal.json bug:
+    // 1.0.5 ran from Library earlier, so progress.txt was copied into greeneye/hollow-halls-progression/ AND
+    // recorded inside 1.0.5's receipt.files as a tracked file. When the mod updated progress.txt at runtime,
+    // 1.0.6 and 1.0.7 updates refused to update the placed copy and fell back to running from Library folders.
+    // Meanwhile 1.0.7's Library folder can ALSO contain a stale progress.txt (from fallback run or baked in).
+    let t = tmp("htr-progress-receipt");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let g = game(&t.0, PathMode::Z);
+
+    let v5 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.5", &[("progress.txt", b"hall1=0\n")]));
+    let pid = profile::create(&dirs, "HTR", None).unwrap().id;
+    let file = activate_with(&dirs, &g, &pid, vec![pm(&v5, true)]);
+    let copy = g.path.join("greeneye/hollow-halls-progression");
+    assert_eq!(file.mods.greeneye[0].path, z(&copy));
+    // Verify progress.txt really IS in the 1.0.5 placement receipt (the exact journal condition).
+    let placements: Vec<serde_json::Value> = serde_json::from_slice(
+        &std::fs::read(g.path.join("kiln/state/library-placements.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        placements.iter().any(|p| p["files"]["progress.txt"].is_string()),
+        "test setup requires progress.txt inside 1.0.5 receipt.files: {placements:?}"
+    );
+
+    // Mod updates progress.txt at runtime in the placed folder (while hollow-halls-progression.ini stays untouched).
+    put(&copy, "progress.txt", b"hall1=cleared\nhall2=cleared\n");
+
+    // 1.0.6 ships without progress.txt: placed folder must update cleanly (NOT fall back to Library!).
+    let v6 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.6", &[]));
+    let mut p = profile::get(&dirs, &pid).unwrap();
+    p.mods.greeneye = vec![pm(&v6, true)];
+    profile::save(&dirs, &p).unwrap();
+    let act6 = profile::activate(&dirs, &pid, &g).unwrap();
+    assert!(act6.retained.is_empty(), "1.0.6 must not retain/refuse placed copy: {act6:?}");
+    let pf6 = profile::read_game_profile(&g.path).unwrap().unwrap();
+    assert_eq!(pf6.mods.greeneye[0].path, z(&copy), "must stay on greeneye/ copy, never Library fallback");
+    assert_eq!(
+        std::fs::read_to_string(copy.join("progress.txt")).unwrap(),
+        "hall1=cleared\nhall2=cleared\n"
+    );
+    assert_eq!(
+        std::fs::read(&copy.join("hollow-halls-progression.dll")).unwrap(),
+        std::fs::read(library::path_of(&dirs, &v6).unwrap().join("hollow-halls-progression.dll")).unwrap()
+    );
+
+    // 1.0.7 ALSO has a stale progress.txt written into its Library folder (fallback run) AND kept-mod-files already
+    // holds a prior file: activation must heal cleanly, update DLL to 1.0.7, and keep the player's newer progress.txt.
+    let v7 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.7", &[]));
+    let lib7 = library::path_of(&dirs, &v7).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    put(&lib7, "progress.txt", b"stale fallback progress in library\n");
+    put(&g.path, "kiln/kept-mod-files/greeneye/hollow-halls-progression/progress.txt", b"older kept progress\n");
+
+    let mut p = profile::get(&dirs, &pid).unwrap();
+    p.mods.greeneye = vec![pm(&v7, true)];
+    profile::save(&dirs, &p).unwrap();
+    let act7 = profile::activate(&dirs, &pid, &g).unwrap();
+    assert!(act7.retained.is_empty() && act7.warnings.is_empty(), "1.0.7 fallback-split must heal cleanly: {act7:?}");
+    let pf7 = profile::read_game_profile(&g.path).unwrap().unwrap();
+    assert_eq!(pf7.mods.greeneye[0].path, z(&copy));
+    assert_eq!(
+        std::fs::read_to_string(copy.join("progress.txt")).unwrap(),
+        "hall1=cleared\nhall2=cleared\n",
+        "player's progress.txt in placed folder must win over stale Library progress.txt"
+    );
+    assert_eq!(
+        std::fs::read(&copy.join("hollow-halls-progression.dll")).unwrap(),
+        std::fs::read(lib7.join("hollow-halls-progression.dll")).unwrap()
+    );
+
+    // Sub-case 2: 1.0.8 where progress.txt was shipped/baked inside the new version's Library ImportRecord itself.
+    let v8 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.8", &[("progress.txt", b"stale shipped default\n")]));
+    let mut p = profile::get(&dirs, &pid).unwrap();
+    p.mods.greeneye = vec![pm(&v8, true)];
+    profile::save(&dirs, &p).unwrap();
+    let act8 = profile::activate(&dirs, &pid, &g).unwrap();
+    assert!(act8.retained.is_empty(), "{act8:?}");
+    let pf8 = profile::read_game_profile(&g.path).unwrap().unwrap();
+    assert_eq!(pf8.mods.greeneye[0].path, z(&copy));
+    assert_eq!(
+        std::fs::read_to_string(copy.join("progress.txt")).unwrap(),
+        "hall1=cleared\nhall2=cleared\n",
+        "player's live progress.txt must overwrite baked Library copy during carry_in"
+    );
+}
+
+#[test]
+fn hollow_halls_progression_keeps_edited_configs_and_progress_across_updates_and_disable() {
+    let t = tmp("hollow-halls-configs");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let g = game(&t.0, PathMode::Z);
+
+    let v5 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.5", &[]));
+    let pid = profile::create(&dirs, "HH", None).unwrap().id;
+    activate_with(&dirs, &g, &pid, vec![pm(&v5, true)]);
+    let copy = g.path.join("greeneye/hollow-halls-progression");
+
+    // Player edits shipped .ini and config/rules.json; mod creates runtime progress.txt and nested state/cleared.dat.
+    put(&copy, "hollow-halls-progression.ini", b"[Settings]\nResetOnBossKill=false\n");
+    put(&copy, "config/rules.json", br#"{"difficulty":"hard","custom":true}"#);
+    put(&copy, "progress.txt", b"hall1=cleared\n");
+    put(&copy, "state/cleared.dat", b"\x01\x02\x03\x04");
+
+    // Upgrade 1.0.5 -> 1.0.6 -> 1.0.7 (1.0.7 adds a brand-new boss-timers.ini and settings.toml the player never had).
+    let v6 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.6", &[]));
+    let pf6 = activate_with(&dirs, &g, &pid, vec![pm(&v6, true)]);
+    assert_eq!(pf6.mods.greeneye[0].path, z(&copy));
+
+    let v7 = import_into(
+        &dirs,
+        &hollow_halls_zip(
+            &t.0,
+            "1.0.7",
+            &[
+                ("boss-timers.ini", b"[Timers]\nEnabled=true\n"),
+                ("settings.toml", b"cooldown = 30\n"),
+            ],
+        ),
+    );
+    let mut p = profile::get(&dirs, &pid).unwrap();
+    p.mods.greeneye = vec![pm(&v7, true)];
+    profile::save(&dirs, &p).unwrap();
+    let act7 = profile::activate(&dirs, &pid, &g).unwrap();
+    assert!(act7.retained.is_empty(), "{act7:?}");
+    let pf7 = profile::read_game_profile(&g.path).unwrap().unwrap();
+    assert_eq!(pf7.mods.greeneye[0].path, z(&copy));
+    assert_eq!(
+        std::fs::read(&copy.join("hollow-halls-progression.dll")).unwrap(),
+        std::fs::read(library::path_of(&dirs, &v7).unwrap().join("hollow-halls-progression.dll")).unwrap()
+    );
+    assert_eq!(std::fs::read_to_string(copy.join("hollow-halls-progression.ini")).unwrap(), "[Settings]\nResetOnBossKill=false\n");
+    assert_eq!(std::fs::read_to_string(copy.join("config/rules.json")).unwrap(), r#"{"difficulty":"hard","custom":true}"#);
+    assert_eq!(std::fs::read_to_string(copy.join("progress.txt")).unwrap(), "hall1=cleared\n");
+    assert_eq!(std::fs::read(copy.join("state/cleared.dat")).unwrap(), b"\x01\x02\x03\x04");
+    assert_eq!(std::fs::read_to_string(copy.join("boss-timers.ini")).unwrap(), "[Timers]\nEnabled=true\n");
+    assert_eq!(std::fs::read_to_string(copy.join("settings.toml")).unwrap(), "cooldown = 30\n");
+
+    // Disable (enabled = false): copy must leave greeneye/, BOTH edited configs and progress.txt/state must be kept,
+    // and re-enabling (even when v1.0.7 ships default .ini/.json) must restore the player's edited files!
+    activate_with(&dirs, &g, &pid, vec![pm(&v7, false)]);
+    assert!(!copy.exists(), "disabled Greeneye mod must not remain in greeneye/");
+    let kept = g.path.join("kiln/kept-mod-files/greeneye/hollow-halls-progression");
+    assert_eq!(std::fs::read_to_string(kept.join("hollow-halls-progression.ini")).unwrap(), "[Settings]\nResetOnBossKill=false\n");
+    assert_eq!(std::fs::read_to_string(kept.join("config/rules.json")).unwrap(), r#"{"difficulty":"hard","custom":true}"#);
+    assert_eq!(std::fs::read_to_string(kept.join("progress.txt")).unwrap(), "hall1=cleared\n");
+    assert_eq!(std::fs::read(kept.join("state/cleared.dat")).unwrap(), b"\x01\x02\x03\x04");
+
+    activate_with(&dirs, &g, &pid, vec![pm(&v7, true)]);
+    assert_eq!(std::fs::read_to_string(copy.join("hollow-halls-progression.ini")).unwrap(), "[Settings]\nResetOnBossKill=false\n");
+    assert_eq!(std::fs::read_to_string(copy.join("config/rules.json")).unwrap(), r#"{"difficulty":"hard","custom":true}"#);
+    assert_eq!(std::fs::read_to_string(copy.join("progress.txt")).unwrap(), "hall1=cleared\n");
+    assert_eq!(std::fs::read(copy.join("state/cleared.dat")).unwrap(), b"\x01\x02\x03\x04");
+
+    // Unplace preserves player files too.
+    let rep = engine_mods::unplace(&dirs, &g.path).unwrap();
+    assert!(!copy.exists() && rep.removed.contains(&copy), "{rep:?}");
+    assert_eq!(std::fs::read_to_string(kept.join("hollow-halls-progression.ini")).unwrap(), "[Settings]\nResetOnBossKill=false\n");
+    assert_eq!(std::fs::read_to_string(kept.join("progress.txt")).unwrap(), "hall1=cleared\n");
+
+    // Re-activate, then tamper with the DLL: owned() MUST STILL refuse to overwrite modified code binaries!
+    activate_with(&dirs, &g, &pid, vec![pm(&v7, true)]);
+    put(&copy, "hollow-halls-progression.dll", b"hand-replaced-dll");
+    let v8 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.8", &[]));
+    let mut p = profile::get(&dirs, &pid).unwrap();
+    p.mods.greeneye = vec![pm(&v8, true)];
+    profile::save(&dirs, &p).unwrap();
+    let act8 = profile::activate(&dirs, &pid, &g).unwrap();
+    assert!(
+        act8.retained.iter().any(|r| r.path == copy && r.reason.contains("managed copy changed")),
+        "modified .dll must still refuse replacement: {act8:?}"
+    );
+    assert_eq!(std::fs::read(copy.join("hollow-halls-progression.dll")).unwrap(), b"hand-replaced-dll");
+    assert_eq!(std::fs::read_to_string(copy.join("progress.txt")).unwrap(), "hall1=cleared\n");
+}
+
+#[test]
+fn greeneye_recovers_from_prior_library_fallback_preserving_ini_and_progress() {
+    let t = tmp("recover-fallback");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let g = game(&t.0, PathMode::Z);
+
+    // Simulate pre-fix state: 1.0.5 was placed into greeneye/hollow-halls-progression/ (with progress.txt in 1.0.5 receipt),
+    // player edited .ini and updated progress.txt, then profile.json fell back to running 1.0.6 from Library.
+    let v5 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.5", &[("progress.txt", b"hall1=0\n")]));
+    let pid = profile::create(&dirs, "Recover", None).unwrap().id;
+    activate_with(&dirs, &g, &pid, vec![pm(&v5, true)]);
+    let copy = g.path.join("greeneye/hollow-halls-progression");
+    put(&copy, "hollow-halls-progression.ini", b"[Settings]\nResetOnBossKill=false\n");
+    put(&copy, "progress.txt", b"hall1=cleared\nhall2=cleared\n");
+
+    let v6 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.6", &[]));
+    let mut p = profile::get(&dirs, &pid).unwrap();
+    p.mods.greeneye = vec![pm(&v6, true)];
+    profile::save(&dirs, &p).unwrap();
+    // Simulate older pre-fix profile.json pointing at Library folder 1.0.6 while placed folder still holds 1.0.5 marker/receipt.
+    let lib6 = library::path_of(&dirs, &v6).unwrap();
+    let prof_file = g.path.join("kiln/profile.json");
+    let mut pf: serde_json::Value = serde_json::from_slice(&std::fs::read(&prof_file).unwrap()).unwrap();
+    pf["mods"]["greeneye"][0]["version"] = serde_json::json!(v6.version);
+    pf["mods"]["greeneye"][0]["hash"] = serde_json::json!(v6.hash);
+    pf["mods"]["greeneye"][0]["path"] = serde_json::json!(z(&lib6));
+    std::fs::write(&prof_file, serde_json::to_vec_pretty(&pf).unwrap()).unwrap();
+
+    // Fixed Kiln refreshes/activates: adopts the retained 1.0.5 placed copy cleanly to 1.0.6 and stops using Library path!
+    let refreshed = profile::refresh_active(&dirs, &g).unwrap().unwrap();
+    assert!(refreshed.retained.is_empty(), "recovery must not retain: {refreshed:?}");
+    let after = profile::read_game_profile(&g.path).unwrap().unwrap();
+    assert_eq!(after.mods.greeneye[0].path, z(&copy), "profile.json must move back from Library folder to greeneye/");
+    assert_eq!(engine_mods::marker(&copy).map(|m| m.version), Some("1.0.6".into()));
+    assert_eq!(std::fs::read_to_string(copy.join("hollow-halls-progression.ini")).unwrap(), "[Settings]\nResetOnBossKill=false\n");
+    assert_eq!(std::fs::read_to_string(copy.join("progress.txt")).unwrap(), "hall1=cleared\nhall2=cleared\n");
+}
+
+#[test]
+fn other_foreign_engines_preserve_shipped_configs_and_runtime_data() {
+    let t = tmp("other-engines");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let g = game(&t.0, PathMode::Z);
+
+    // 1. Flame mod with shipped settings.ini and runtime progress.txt (captured in initial folder) + DLL update.
+    let flame_v1 = t.0.join("src-flame-1/flamecfg");
+    put(&flame_v1, "mod.json", br#"{"id":"flamecfg","name":"Flame Cfg","version":"1.0.0"}"#);
+    put(&flame_v1, "flame.json", br#"{"dll":"flamecfg.dll"}"#);
+    put(&flame_v1, "flamecfg.dll", &build_test_dll(&["FlameStartRuntime"], b"v1"));
+    put(&flame_v1, "settings.ini", b"Mode=1\n");
+    let flame_v2 = t.0.join("src-flame-2/flamecfg");
+    put(&flame_v2, "mod.json", br#"{"id":"flamecfg","name":"Flame Cfg","version":"1.1.0"}"#);
+    put(&flame_v2, "flame.json", br#"{"dll":"flamecfg.dll"}"#);
+    put(&flame_v2, "flamecfg.dll", &build_test_dll(&["FlameStartRuntime"], b"v2"));
+    put(&flame_v2, "settings.ini", b"Mode=0\n");
+
+    // 2. Dllmod with shipped .ini config alongside .dll and .dll.mod.
+    let dll_v1 = t.0.join("src-dll-1/carrycfg");
+    put(&dll_v1, "carrycfg.dll", &build_test_dll(&["EnshroudedModInitialize"], b"v1"));
+    put(&dll_v1, "carrycfg.dll.mod", b"ENSHROUDED_PACKAGE_V1\nkind=mod\nversion=1.0.0\nabi=1\n");
+    put(&dll_v1, "carrycfg.ini", b"chests=true\n");
+    let dll_v2 = t.0.join("src-dll-2/carrycfg");
+    put(&dll_v2, "carrycfg.dll", &build_test_dll(&["EnshroudedModInitialize"], b"v2"));
+    put(&dll_v2, "carrycfg.dll.mod", b"ENSHROUDED_PACKAGE_V1\nkind=mod\nversion=1.1.0\nabi=1\n");
+    put(&dll_v2, "carrycfg.ini", b"chests=false\n");
+
+    // 3. EMF Lua mod with shipped .ini config + main.lua.
+    let emf_v1 = t.0.join("src-emf-1/emfcfg");
+    put(&emf_v1, "mod.json", br#"{"id":"emfcfg","name":"Emf Cfg","version":"1.0.0","emf":14,"main":"main.lua"}"#);
+    put(&emf_v1, "main.lua", b"return { v = 1 }\n");
+    put(&emf_v1, "emfcfg.ini", b"limit=10\n");
+    let emf_v2 = t.0.join("src-emf-2/emfcfg");
+    put(&emf_v2, "mod.json", br#"{"id":"emfcfg","name":"Emf Cfg","version":"1.1.0","emf":14,"main":"main.lua"}"#);
+    put(&emf_v2, "main.lua", b"return { v = 2 }\n");
+    put(&emf_v2, "emfcfg.ini", b"limit=5\n");
+
+    let r1 = library::import(&dirs, &[flame_v1, dll_v1, emf_v1], &mut NoProgress).unwrap();
+    let get_ref = |rep: &ImportReport, k: ModKind| -> LibraryRef {
+        rep.imported.iter().chain(&rep.existing).find(|x| x.kind == k).cloned().unwrap()
+    };
+    let pid = profile::create(&dirs, "Other", None).unwrap().id;
+    let mut p = profile::get(&dirs, &pid).unwrap();
+    p.mods.flame = vec![pm(&get_ref(&r1, ModKind::Flame), true)];
+    p.mods.dllmod = vec![pm(&get_ref(&r1, ModKind::Dllmod), true)];
+    p.mods.emf = vec![pm(&get_ref(&r1, ModKind::Emf), true)];
+    profile::save(&dirs, &p).unwrap();
+    profile::activate(&dirs, &pid, &g).unwrap();
+
+    let flame_copy = g.path.join("mods/flamecfg");
+    let dll_copy = g.path.join("Mods/EnshroudedModLoader/carrycfg");
+    let emf_copy = g.path.join("emf/mods/emfcfg");
+    put(&flame_copy, "settings.ini", b"Mode=9\n");
+    put(&flame_copy, "progress.txt", b"flame-progress\n");
+    put(&dll_copy, "carrycfg.ini", b"chests=custom\n");
+    put(&dll_copy, "characters/state.dat", b"saved");
+    put(&emf_copy, "emfcfg.ini", b"limit=99\n");
+    put(&emf_copy, "tamed.db", b"pet1");
+
+    let r2 = library::import(&dirs, &[flame_v2, dll_v2, emf_v2], &mut NoProgress).unwrap();
+    let mut p = profile::get(&dirs, &pid).unwrap();
+    p.mods.flame = vec![pm(&get_ref(&r2, ModKind::Flame), true)];
+    p.mods.dllmod = vec![pm(&get_ref(&r2, ModKind::Dllmod), true)];
+    p.mods.emf = vec![pm(&get_ref(&r2, ModKind::Emf), true)];
+    profile::save(&dirs, &p).unwrap();
+    let act = profile::activate(&dirs, &pid, &g).unwrap();
+    assert!(act.retained.is_empty(), "edited configs across Flame/Dllmod/Emf must update cleanly: {act:?}");
+
+    assert_eq!(engine_mods::marker(&flame_copy).map(|m| m.version), Some("1.1.0".into()));
+    assert_eq!(std::fs::read_to_string(flame_copy.join("settings.ini")).unwrap(), "Mode=9\n");
+    assert_eq!(std::fs::read_to_string(flame_copy.join("progress.txt")).unwrap(), "flame-progress\n");
+
+    assert_eq!(engine_mods::marker(&dll_copy).map(|m| m.version), Some("1.1.0".into()));
+    assert_eq!(std::fs::read_to_string(dll_copy.join("carrycfg.ini")).unwrap(), "chests=custom\n");
+    assert_eq!(std::fs::read(dll_copy.join("characters/state.dat")).unwrap(), b"saved");
+
+    assert_eq!(engine_mods::marker(&emf_copy).map(|m| m.version), Some("1.1.0".into()));
+    assert_eq!(std::fs::read_to_string(emf_copy.join("emfcfg.ini")).unwrap(), "limit=99\n");
+    assert_eq!(std::fs::read(emf_copy.join("tamed.db")).unwrap(), b"pet1");
+    assert_eq!(std::fs::read_to_string(emf_copy.join("main.lua")).unwrap(), "return { v = 2 }\n");
+}
+
+#[cfg(feature = "server")]
+#[test]
+fn greeneye_server_sync_preserves_shipped_ini_and_tracked_progress_across_updates() {
+    use kiln_manage::server::{control, instance::ServerInstance};
+    let t = tmp("server-ge");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let server = t.0.join("server");
+    std::fs::create_dir_all(&server).unwrap();
+    let inst: ServerInstance = serde_json::from_value(serde_json::json!({
+        "id": "srv", "name": "srv", "kind": "local", "dir": server, "port": 27140, "queryPort": 27140,
+        "wine": null, "policy": "any", "source": "launcher", "remote": null
+    }))
+    .unwrap();
+
+    let v5 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.5", &[("progress.txt", b"s=0\n")]));
+    control::sync(&dirs, &inst, &[v5], &mut NoProgress).unwrap();
+    let dst = server.join("greeneye/hollow-halls-progression");
+    put(&dst, "hollow-halls-progression.ini", b"[Settings]\nResetOnBossKill=false\n");
+    put(&dst, "progress.txt", b"s=cleared\n");
+
+    let v6 = import_into(&dirs, &hollow_halls_zip(&t.0, "1.0.6", &[]));
+    control::sync(&dirs, &inst, &[v6], &mut NoProgress).unwrap();
+    assert_eq!(std::fs::read_to_string(dst.join("hollow-halls-progression.ini")).unwrap(), "[Settings]\nResetOnBossKill=false\n");
+    assert_eq!(std::fs::read_to_string(dst.join("progress.txt")).unwrap(), "s=cleared\n");
+    assert!(std::fs::read_to_string(dst.join("mod.json")).unwrap().contains("1.0.6"));
+}

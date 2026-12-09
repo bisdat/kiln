@@ -54,8 +54,77 @@ pub fn settings_files(kind: ModKind) -> &'static [&'static str] {
     }
 }
 
-fn is_settings_file(kind: ModKind, rel: &str) -> bool {
-    settings_files(kind).iter().any(|s| s.eq_ignore_ascii_case(rel))
+/// Top-level manifests, code under `src/`, Kiln metadata markers/temps, and `.dll.mod` package manifests that must
+/// never be treated as editable user settings or mutable runtime state.
+fn is_protected_mod_file(low: &str) -> bool {
+    let top = !low.contains('/');
+    let name = low.rsplit('/').next().unwrap_or(low);
+    low.starts_with("src/")
+        || name.starts_with(".kiln-")
+        || low.ends_with(".kiln-tmp")
+        || low.ends_with(".dll.mod")
+        || (top
+            && matches!(
+                low,
+                "mod.json"
+                    | "kiln.mod.json"
+                    | "native.json"
+                    | "flame.json"
+                    | "pack.toml"
+                    | "init.lua"
+                    | "extended.mod.json"
+                    | "native-plugin.ini"
+                    | "shroudtopia.json"
+            ))
+}
+
+/// Whether `rel` inside a placed or synced copy of `kind` is an editable settings file or mod-written runtime
+/// data/state file that may legitimately change from its placement receipt (even if captured when placed) and must
+/// take precedence over an incoming version's file of the same name. Code, executables, binary assets, manifests, and
+/// markers stay strictly guarded.
+pub(crate) fn is_settings_file(kind: ModKind, rel: &str) -> bool {
+    if matches!(kind, ModKind::Eml | ModKind::Set) {
+        return settings_files(kind).iter().any(|s| s.eq_ignore_ascii_case(rel));
+    }
+    let low = rel.to_ascii_lowercase();
+    if is_protected_mod_file(&low) {
+        return false;
+    }
+    let top = !low.contains('/');
+    let ext = low.rsplit_once('.').map(|(_, x)| x).unwrap_or("");
+    match kind {
+        ModKind::Greeneye | ModKind::Dllmod | ModKind::Shroudtopia | ModKind::Shroudlink | ModKind::Ember => {
+            matches!(ext, "ini" | "cfg" | "toml" | "yaml" | "yml" | "json" | "txt" | "dat" | "db" | "sqlite" | "sav" | "csv" | "log")
+        }
+        ModKind::Emf => {
+            // EMF's config.txt is explicitly tested as non-documented (only_documented_shipped_settings_may_change),
+            // whereas shipped .ini/.cfg/.toml/.yaml/.yml, non-manifest .json, and runtime data/logs are preserved.
+            matches!(ext, "ini" | "cfg" | "toml" | "yaml" | "yml" | "json" | "dat" | "db" | "sqlite" | "sav" | "csv" | "log")
+        }
+        ModKind::Flame => {
+            // Creative Mode's items.json, sigs/*.json, and symbols/*.json are data catalogs (not user settings).
+            matches!(ext, "ini" | "cfg" | "toml" | "yaml" | "yml" | "txt" | "dat" | "db" | "sqlite" | "sav" | "csv" | "log")
+                || (top && matches!(low.as_str(), "settings.json" | "config.json"))
+        }
+        ModKind::Enshwick => {
+            // Enshwick data packs ship .toml content tables alongside pack.toml; only explicit config/settings names
+            // or .ini/.cfg/runtime state files are mutable player files.
+            matches!(ext, "ini" | "cfg" | "txt" | "dat" | "db" | "sqlite" | "sav" | "csv" | "log")
+                || (top
+                    && matches!(
+                        low.as_str(),
+                        "settings.toml"
+                            | "config.toml"
+                            | "settings.json"
+                            | "config.json"
+                            | "settings.yaml"
+                            | "config.yaml"
+                            | "settings.yml"
+                            | "config.yml"
+                    ))
+        }
+        ModKind::Eml | ModKind::Set | ModKind::ShroudForge | ModKind::Xhl | ModKind::Kiln | ModKind::Native | ModKind::Plugin => false,
+    }
 }
 
 /// shroudlink's mods folder, relative to the game (its DLLs directly, and Kiln's synced folders one level down).
@@ -3895,10 +3964,13 @@ fn place_run_folder_one(dirs: &DataDirs, game_dir: &Path, roots: Roots, kind: Mo
         rep.own.push(tag);
         return Ok(());
     }
-    let Some(split) = split_runtime_files(dirs, game_dir, kind, m, &src)? else {
-        return Err(Error::new(ErrorCode::HashMismatch,
-            "its Library entry differs from the import in a file of the mod itself, so it runs from the Library"));
-    };
+    let dst_player = have.as_ref().map(|h| h.player.as_slice());
+    let mut split = split_runtime_files(dirs, game_dir, kind, m, &src, dst_player)?.ok_or_else(|| {
+        Error::new(
+            ErrorCode::HashMismatch,
+            "its Library entry differs from the import in a file of the mod itself, so it runs from the Library",
+        )
+    })?;
     let kept_at = kept_dir(game_dir, kind, &m.id);
     let published = (|| {
         let carry = match (&have, &written) {
@@ -3923,10 +3995,17 @@ fn place_run_folder_one(dirs: &DataDirs, game_dir: &Path, roots: Roots, kind: Mo
         })
     })();
     let (said, warned) = match published {
-        Ok(done) => done,
+        Ok(done) => {
+            finish_split_park(game_dir, &kept_at, dst, &mut split)?;
+            done
+        }
         Err(e) => {
             // not placed: the mod runs from its Library entry, so what was split off it goes back there
             if let Err(back) = unsplit(dirs, game_dir, kind, &m.id, &src, &split) {
+                if let Some((stash, _)) = split.park.take() {
+                    return Err(preserve_recovery(stash, Error::new(e.code, format!("{}; and the files it wrote could not go back into its Library entry ({}): \
+                        they are in {}", e.message, back.message, kept_at.display()))));
+                }
                 return Err(Error::new(e.code, format!("{}; and the files it wrote could not go back into its Library entry ({}): \
                     they are in {}", e.message, back.message, kept_at.display())));
             }
@@ -4062,27 +4141,44 @@ fn emf_lua_path(dirs: &DataDirs, m: &crate::profile::ProfileMod, game: &Path) ->
     others.into_iter().find(|p| holds(p) && !marker(p).is_some_and(|k| k.kind == ModKind::Emf))
 }
 
-/// Kiln 0.2.0-dev.23 and earlier ran Greeneye mods from their Library entry, and a Greeneye mod writes its settings and
-/// logs into its own folder, so such an entry no longer matches its kdh1 and could not be placed ("library hash
-/// mismatch"). What the mod wrote are the newest files: when leaving out the newest few (at most 64) gives exactly the
-/// imported size and kdh1, those files move to [`kept_dir`], from where the placement carries them into the game-folder
-/// copy, and the entry is as imported again. Some(moved files, relative): empty when the entry is as imported. None: the
-/// entry differs in a file of the mod itself, or the kept folder already holds a file of one of those names; nothing
-/// moves. When the placement then fails, [`unsplit`] puts them back.
-fn split_runtime_files(dirs: &DataDirs, game: &Path, kind: ModKind, m: &crate::profile::ProfileMod, src: &Path) -> Result<Option<Vec<String>>> {
-    if crate::hash::dirhash(src)? == m.hash { return Ok(Some(Vec::new())); }
+#[derive(Default)]
+struct SplitFiles {
+    kept: Vec<String>,
+    park: Option<(crate::library::TempDir, Vec<String>)>,
+}
+
+/// Kiln 0.2.0-dev.23 and earlier ran Greeneye mods from their Library entry, and a mod may also write runtime files into
+/// a Library entry during a fallback run. What the mod wrote are the newest files: when leaving out the newest few (at
+/// most 64) gives exactly the imported size and kdh1, those files move out of `src` so placement sees the imported tree.
+/// Files not yet in `dst_player` or `kept_dir` move directly to `kept_dir` so [`kept_carry`] restores them; files that
+/// collide with `dst_player` or `kept_dir` move to a temporary stash so they neither displace live player files nor fail
+/// placement, and are either parked as `.kept-N` backups after success ([`finish_split_park`]) or restored by
+/// [`unsplit`] if placement fails.
+fn split_runtime_files(dirs: &DataDirs, game: &Path, kind: ModKind, m: &crate::profile::ProfileMod, src: &Path,
+                       dst_player: Option<&[String]>) -> Result<Option<SplitFiles>> {
+    if crate::hash::dirhash(src)? == m.hash { return Ok(Some(SplitFiles::default())); }
     let r = crate::library::LibraryRef { kind, id: m.id.clone(), version: m.version.clone(), hash: m.hash.clone() };
     refuse_symlink_path(&dirs.root, src)?;
     let Some(rels) = crate::library::own_output(src, &crate::library::record(dirs, &r)?)? else { return Ok(None) };
-    if rels.is_empty() { return Ok(Some(Vec::new())); }
+    if rels.is_empty() { return Ok(Some(SplitFiles::default())); }
     let kept = kept_dir(game, kind, &m.id);
-    // never park a kept file here: what is already kept for this mod is its own and stays as it is
-    if rels.iter().any(|rel| std::fs::symlink_metadata(kept.join(rel)).is_ok()) { return Ok(None); }
-    let mut moved: Vec<String> = Vec::new();
+    let mut out = SplitFiles::default();
+    let mut park_stash: Option<crate::library::TempDir> = None;
+    let mut parked = Vec::new();
     for rel in &rels {
+        let in_dst = dst_player.is_some_and(|p| p.iter().any(|x| x.eq_ignore_ascii_case(rel)));
+        let in_kept = std::fs::symlink_metadata(kept.join(rel)).is_ok() || has_file_any_case(&kept, rel);
+        let to_base = if !in_dst && !in_kept {
+            &kept
+        } else {
+            if park_stash.is_none() {
+                park_stash = Some(crate::library::TempDir::new(&game.join(crate::paths::game::KILN), "split")?);
+            }
+            park_stash.as_ref().expect("just created").path()
+        };
         let step = (|| -> Result<()> {
             let from = src.join(rel);
-            let to = kept.join(rel);
+            let to = to_base.join(rel);
             refuse_symlink_path(&dirs.root, &from)?;
             refuse_symlink_path(game, &to)?;
             if let Some(parent) = to.parent() {
@@ -4093,32 +4189,86 @@ fn split_runtime_files(dirs: &DataDirs, game: &Path, kind: ModKind, m: &crate::p
             std::fs::remove_file(&from).map_err(io_at(&from, "removing"))
         })();
         if let Err(e) = step {
-            unsplit(dirs, game, kind, &m.id, src, &moved)?;
+            out.park = park_stash.map(|t| (t, parked));
+            let _ = unsplit(dirs, game, kind, &m.id, src, &out);
             return Err(e);
         }
-        moved.push(rel.clone());
+        if !in_dst && !in_kept {
+            out.kept.push(rel.clone());
+        } else {
+            parked.push(rel.clone());
+        }
     }
+    out.park = park_stash.map(|t| (t, parked));
     if crate::hash::dirhash(src)? != m.hash {
-        unsplit(dirs, game, kind, &m.id, src, &moved)?;
-        return Err(Error::new(ErrorCode::HashMismatch, format!("{}: library hash mismatch after keeping the mod's own files", src.display())));
+        let err = Error::new(ErrorCode::HashMismatch, format!("{}: library hash mismatch after keeping the mod's own files", src.display()));
+        if unsplit(dirs, game, kind, &m.id, src, &out).is_err() {
+            if let Some((stash, _)) = out.park.take() {
+                return Err(preserve_recovery(stash, err));
+            }
+        }
+        return Err(err);
     }
-    Ok(Some(moved))
+    Ok(Some(out))
 }
 
-/// Puts the files [`split_runtime_files`] moved to [`kept_dir`] back into the Library entry `src` (a placement that
-/// failed after the split: the mod runs from that entry again, with its own files).
-fn unsplit(dirs: &DataDirs, game: &Path, kind: ModKind, id: &str, src: &Path, moved: &[String]) -> Result<()> {
-    if moved.is_empty() { return Ok(()); }
+/// Archives any collided Library `own_output` files into `kept_dir` as `.kept-N` backups after placement succeeds so
+/// neither live `dst` nor existing `kept_dir` files are overwritten and no bytes are lost.
+fn finish_split_park(game: &Path, kept: &Path, dst: &Path, split: &mut SplitFiles) -> Result<()> {
+    let Some((stash, files)) = split.park.take() else { return Ok(()) };
+    if files.is_empty() { return Ok(()) }
+    let work = (|| -> Result<()> {
+        refuse_symlink_path(game, kept)?;
+        crate::durable::ensure_dir(kept)?;
+        for rel in &files {
+            let from = stash.path().join(rel);
+            if !from.is_file() { continue; }
+            let sha = crate::hash::sha256_file(&from)?.0;
+            let same_dst = dst.join(rel).is_file() && crate::hash::sha256_file(&dst.join(rel)).is_ok_and(|(h, _)| h == sha);
+            let same_kept = kept.join(rel).is_file() && crate::hash::sha256_file(&kept.join(rel)).is_ok_and(|(h, _)| h == sha);
+            if same_dst || same_kept { continue; }
+            let base = kept.join(rel);
+            if let Some(parent) = base.parent() {
+                refuse_symlink_path(game, parent)?;
+                std::fs::create_dir_all(parent).map_err(io_at(parent, "creating"))?;
+            }
+            let name = base.file_name().ok_or_else(|| Error::invalid("no kept file name"))?.to_string_lossy();
+            let target = (1..=1000)
+                .map(|n| base.with_file_name(format!("{name}.kept-{n}")))
+                .find(|p| !p.exists())
+                .ok_or_else(|| Error::new(ErrorCode::Refused, "too many earlier retained files; no player files were removed"))?;
+            refuse_symlink_path(game, &target)?;
+            std::fs::copy(&from, &target).map_err(io_at(&from, "keeping"))?;
+            crate::durable::flush_file(&target)?;
+        }
+        crate::durable::flush_tree(kept)
+    })();
+    work.map_err(|e| preserve_recovery(stash, e))
+}
+
+/// Puts the files [`split_runtime_files`] moved out back into the Library entry `src` (a placement that failed after the
+/// split: the mod runs from that entry again, with its own files).
+fn unsplit(dirs: &DataDirs, game: &Path, kind: ModKind, id: &str, src: &Path, moved: &SplitFiles) -> Result<()> {
     let kept = kept_dir(game, kind, id);
-    for rel in moved {
-        let from = kept.join(rel);
-        let to = src.join(rel);
-        refuse_symlink_path(game, &from)?;
-        refuse_symlink_path(&dirs.root, &to)?;
-        if let Some(parent) = to.parent() { std::fs::create_dir_all(parent).map_err(io_at(parent, "creating"))?; }
-        std::fs::copy(&from, &to).map_err(io_at(&from, "putting back"))?;
+    let restore = |base: &Path, rels: &[String]| -> Result<()> {
+        for rel in rels {
+            let from = base.join(rel);
+            let to = src.join(rel);
+            refuse_symlink_path(game, &from)?;
+            refuse_symlink_path(&dirs.root, &to)?;
+            if let Some(parent) = to.parent() { std::fs::create_dir_all(parent).map_err(io_at(parent, "creating"))?; }
+            std::fs::copy(&from, &to).map_err(io_at(&from, "putting back"))?;
+        }
+        Ok(())
+    };
+    restore(&kept, &moved.kept)?;
+    if let Some((stash, rels)) = &moved.park {
+        restore(stash.path(), rels)?;
     }
-    prune_kept(game, &kept, moved)
+    if !moved.kept.is_empty() {
+        prune_kept(game, &kept, &moved.kept)?;
+    }
+    Ok(())
 }
 
 // One native package can carry several settings folders; their config.txt files must not share a stash.
@@ -6605,6 +6755,192 @@ mod tests {
         assert!(player_entries_of(now, &before, ModKind::Eml).is_none());
         assert!(!is_settings_file(ModKind::Eml, "native-plugin.ini"));
         assert!(!is_settings_file(ModKind::Eml, "mod.json"));
+    }
+
+    #[test]
+    fn foreign_engine_shipped_settings_and_tamper_guards() {
+        use std::collections::BTreeMap;
+
+        // Greeneye: shipped configs (.ini, .cfg, .toml, .yaml, .yml, non-manifest .json) and runtime data/state
+        // files (.txt, .dat, .db, .sqlite, .sav, .csv, .log) may change even when listed in an older receipt,
+        // while DLLs, executables, binary assets, manifests, and marker files still fail owned().
+        let ge_listed = BTreeMap::from([
+            ("hollow-halls-progression.dll".into(), "dll-h".into()),
+            ("mod.json".into(), "mod-h".into()),
+            ("hollow-halls-progression.ini".into(), "ini-h".into()),
+            ("config/rules.json".into(), "rules-h".into()),
+            ("extra.cfg".into(), "cfg-h".into()),
+            ("tuning.toml".into(), "toml-h".into()),
+            ("options.yaml".into(), "yaml-h".into()),
+            ("progress.txt".into(), "prog-h".into()),
+            ("state.db".into(), "db-h".into()),
+            ("mod.log".into(), "log-h".into()),
+        ]);
+        let mut ge_now = ge_listed.clone();
+        ge_now.insert("hollow-halls-progression.ini".into(), "edited-ini".into());
+        ge_now.insert("config/rules.json".into(), "edited-json".into());
+        ge_now.insert("extra.cfg".into(), "edited-cfg".into());
+        ge_now.insert("tuning.toml".into(), "edited-toml".into());
+        ge_now.insert("options.yaml".into(), "edited-yaml".into());
+        ge_now.insert("progress.txt".into(), "updated-progress".into());
+        ge_now.insert("state.db".into(), "updated-db".into());
+        ge_now.insert("mod.log".into(), "updated-log".into());
+        ge_now.insert("runtime/extra.sav".into(), "added-sav".into());
+        assert_eq!(
+            player_entries_of(ge_now.clone(), &ge_listed, ModKind::Greeneye).unwrap(),
+            [
+                "config/rules.json",
+                "extra.cfg",
+                "hollow-halls-progression.ini",
+                "mod.log",
+                "options.yaml",
+                "progress.txt",
+                "runtime/extra.sav",
+                "state.db",
+                "tuning.toml",
+            ]
+        );
+        for protected in ["hollow-halls-progression.dll", "mod.json"] {
+            let mut tampered = ge_now.clone();
+            tampered.insert(protected.into(), "tampered".into());
+            assert!(player_entries_of(tampered, &ge_listed, ModKind::Greeneye).is_none(), "must guard {protected}");
+        }
+        let bin_listed = BTreeMap::from([("veins.bin".into(), "bin-h".into()), ("helper.exe".into(), "exe-h".into())]);
+        for protected in ["veins.bin", "helper.exe"] {
+            let mut tampered = bin_listed.clone();
+            tampered.insert(protected.into(), "tampered".into());
+            assert!(player_entries_of(tampered, &bin_listed, ModKind::Greeneye).is_none(), "must guard {protected}");
+        }
+
+        // Flame: shipped .ini/.cfg/.toml/.yaml/.yml, runtime data/logs (.txt/.dat/.db/.sav/.csv/.log), and top-level
+        // settings.json/config.json are mutable; items.json, sigs/*.json, symbols/*.json, flame.json, mod.json, and DLLs are guarded.
+        let flame_listed = BTreeMap::from([
+            ("creative.dll".into(), "dll-h".into()),
+            ("flame.json".into(), "flame-h".into()),
+            ("items.json".into(), "items-h".into()),
+            ("sigs/1234.json".into(), "sig-h".into()),
+            ("settings.ini".into(), "ini-h".into()),
+            ("settings.json".into(), "sjson-h".into()),
+            ("progress.txt".into(), "prog-h".into()),
+        ]);
+        let mut flame_now = flame_listed.clone();
+        flame_now.insert("settings.ini".into(), "edited".into());
+        flame_now.insert("settings.json".into(), "edited".into());
+        flame_now.insert("progress.txt".into(), "edited".into());
+        assert_eq!(
+            player_entries_of(flame_now.clone(), &flame_listed, ModKind::Flame).unwrap(),
+            ["progress.txt", "settings.ini", "settings.json"]
+        );
+        for guarded in ["creative.dll", "flame.json", "items.json", "sigs/1234.json"] {
+            let mut tampered = flame_now.clone();
+            tampered.insert(guarded.into(), "tampered".into());
+            assert!(player_entries_of(tampered, &flame_listed, ModKind::Flame).is_none(), "Flame must guard {guarded}");
+        }
+
+        // Dllmod: .dll and <file>.dll.mod stay guarded; shipped .ini/.cfg/.toml/.json and data files stay mutable.
+        let dll_listed = BTreeMap::from([
+            ("carryon.dll".into(), "dll-h".into()),
+            ("carryon.dll.mod".into(), "manifest-h".into()),
+            ("carryon.ini".into(), "ini-h".into()),
+            ("state.sav".into(), "sav-h".into()),
+        ]);
+        let mut dll_now = dll_listed.clone();
+        dll_now.insert("carryon.ini".into(), "edited".into());
+        dll_now.insert("state.sav".into(), "edited".into());
+        assert_eq!(player_entries_of(dll_now.clone(), &dll_listed, ModKind::Dllmod).unwrap(), ["carryon.ini", "state.sav"]);
+        for guarded in ["carryon.dll", "carryon.dll.mod"] {
+            let mut tampered = dll_now.clone();
+            tampered.insert(guarded.into(), "tampered".into());
+            assert!(player_entries_of(tampered, &dll_listed, ModKind::Dllmod).is_none(), "Dllmod must guard {guarded}");
+        }
+
+        // Emf: .ini/.cfg/.toml/.json (not mod.json) and data/state (.dat/.db/.sav/.csv/.log) are mutable,
+        // while Lua code and config.txt (tested by only_documented_shipped_settings_may_change) stay guarded.
+        let emf_listed = BTreeMap::from([
+            ("mod.json".into(), "mod-h".into()),
+            ("main.lua".into(), "lua-h".into()),
+            ("beastmaster.ini".into(), "ini-h".into()),
+            ("settings.json".into(), "json-h".into()),
+            ("state.db".into(), "db-h".into()),
+        ]);
+        let mut emf_now = emf_listed.clone();
+        emf_now.insert("beastmaster.ini".into(), "edited".into());
+        emf_now.insert("settings.json".into(), "edited".into());
+        emf_now.insert("state.db".into(), "edited".into());
+        assert_eq!(
+            player_entries_of(emf_now.clone(), &emf_listed, ModKind::Emf).unwrap(),
+            ["beastmaster.ini", "settings.json", "state.db"]
+        );
+        for guarded in ["mod.json", "main.lua"] {
+            let mut tampered = emf_now.clone();
+            tampered.insert(guarded.into(), "tampered".into());
+            assert!(player_entries_of(tampered, &emf_listed, ModKind::Emf).is_none(), "Emf must guard {guarded}");
+        }
+
+        // Shroudtopia, Shroudlink, Ember: shipped configs/data mutable, manifests (shroudtopia.json, mod.json) & DLLs guarded.
+        let st_listed = BTreeMap::from([
+            ("shroudtopia.json".into(), "st-h".into()),
+            ("mod.json".into(), "mod-h".into()),
+            ("basics.dll".into(), "dll-h".into()),
+            ("basics.ini".into(), "ini-h".into()),
+            ("progress.txt".into(), "prog-h".into()),
+        ]);
+        let mut st_now = st_listed.clone();
+        st_now.insert("basics.ini".into(), "edited".into());
+        st_now.insert("progress.txt".into(), "edited".into());
+        assert_eq!(player_entries_of(st_now.clone(), &st_listed, ModKind::Shroudtopia).unwrap(), ["basics.ini", "progress.txt"]);
+        for guarded in ["shroudtopia.json", "mod.json", "basics.dll"] {
+            let mut tampered = st_now.clone();
+            tampered.insert(guarded.into(), "tampered".into());
+            assert!(player_entries_of(tampered, &st_listed, ModKind::Shroudtopia).is_none(), "Shroudtopia must guard {guarded}");
+        }
+
+        for kind in [ModKind::Shroudlink, ModKind::Ember] {
+            let listed = BTreeMap::from([
+                ("mod.json".into(), "mod-h".into()),
+                ("mod.dll".into(), "dll-h".into()),
+                ("mod.cfg".into(), "cfg-h".into()),
+                ("state.dat".into(), "dat-h".into()),
+            ]);
+            let mut now = listed.clone();
+            now.insert("mod.cfg".into(), "edited".into());
+            now.insert("state.dat".into(), "edited".into());
+            assert_eq!(player_entries_of(now.clone(), &listed, kind).unwrap(), ["mod.cfg", "state.dat"]);
+            for guarded in ["mod.json", "mod.dll"] {
+                let mut tampered = now.clone();
+                tampered.insert(guarded.into(), "tampered".into());
+                assert!(player_entries_of(tampered, &listed, kind).is_none(), "{kind:?} must guard {guarded}");
+            }
+        }
+
+        // Enshwick: pack.toml, data/*.toml, main.luau, and DLLs stay guarded; .ini/.cfg and settings.*/config.* configs stay mutable.
+        let ew_listed = BTreeMap::from([
+            ("pack.toml".into(), "pack-h".into()),
+            ("content/items.toml".into(), "data-h".into()),
+            ("main.luau".into(), "luau-h".into()),
+            ("mod.ini".into(), "ini-h".into()),
+            ("settings.toml".into(), "toml-h".into()),
+        ]);
+        let mut ew_now = ew_listed.clone();
+        ew_now.insert("mod.ini".into(), "edited".into());
+        ew_now.insert("settings.toml".into(), "edited".into());
+        assert_eq!(player_entries_of(ew_now.clone(), &ew_listed, ModKind::Enshwick).unwrap(), ["mod.ini", "settings.toml"]);
+        for guarded in ["pack.toml", "content/items.toml", "main.luau"] {
+            let mut tampered = ew_now.clone();
+            tampered.insert(guarded.into(), "tampered".into());
+            assert!(player_entries_of(tampered, &ew_listed, ModKind::Enshwick).is_none(), "Enshwick must guard {guarded}");
+        }
+
+        // Set & Eml keep their exact contracts (Set: settings.json only, not readme.txt; Eml: config.txt/ini only, not data/table.ini).
+        let set_listed = BTreeMap::from([("settings.json".into(), "s-h".into()), ("readme.txt".into(), "r-h".into())]);
+        let mut set_now = set_listed.clone();
+        set_now.insert("readme.txt".into(), "edited".into());
+        assert!(player_entries_of(set_now, &set_listed, ModKind::Set).is_none());
+
+        let eml_listed = BTreeMap::from([("config.txt".into(), "c-h".into()), ("data/table.ini".into(), "t-h".into())]);
+        let mut eml_now = eml_listed.clone();
+        eml_now.insert("data/table.ini".into(), "edited".into());
+        assert!(player_entries_of(eml_now, &eml_listed, ModKind::Eml).is_none());
     }
 
     /// inbox 21c: the DLL XHL-Core's native-plugin.ini names, as the XHL packages and AZJ-LootMultiplier write it and as
