@@ -3,6 +3,7 @@
 // produce_all and tick invoke the backend. Their caller must supply the verified main-loop stage (step 2c: the game's
 // own frame recording, RecordHook), never a UI/render callback.
 #pragma once
+#include <cmath>
 #include <cstdio>
 #include <mutex>
 #include <unordered_map>
@@ -53,6 +54,7 @@ struct PreviewBackend {
     virtual KilnResult create_instance(uint32_t width, uint32_t height, uint64_t session, uint32_t player, uint64_t& out) = 0;
     virtual bool destroy_instance(uint64_t instance) = 0;
     virtual KilnResult set_size(uint64_t instance, uint32_t width, uint32_t height, std::vector<Retiring>& retire) = 0;
+    virtual KilnResult set_rotation(uint64_t instance, float radians) = 0;
     virtual ProducedFrame produce(uint64_t instance, uint64_t frame) = 0;
     virtual bool release_target(uint64_t target) = 0;
     virtual bool retire_done(uint64_t fence) = 0;
@@ -65,7 +67,8 @@ class Core {
         KilnHandle image = 0;
         uint64_t instance = 0, fence = 0;
         uint32_t applied_width = 0, applied_height = 0;
-        bool live = true, has_published = false;
+        float rotation = 0.0f;
+        bool live = true, has_published = false, rotation_dirty = false;
         PublishedTarget published;
     };
     struct Retired { uint64_t resource, fence; bool target; };
@@ -215,6 +218,17 @@ public:
         e.info.width = w; e.info.height = height;
         return KILN_OK;
     }
+    KilnResult set_rotation(KilnHandle h, float radians) {
+        if (!std::isfinite(radians)) return KILN_ERR_INVALID_ARGUMENT;
+        std::lock_guard lock(mu_);
+        const auto it = entries_.find(h);
+        if (it == entries_.end()) return KILN_ERR_NOT_FOUND;
+        auto& e = it->second;
+        if (!e.live) return KILN_ERR_UNAVAILABLE;
+        e.rotation = radians;
+        e.rotation_dirty = true;
+        return KILN_OK;
+    }
     KilnResult image(KilnHandle h, KilnHandle* out) const {
         if (!out) return KILN_ERR_INVALID_ARGUMENT;
         *out = 0;
@@ -304,6 +318,13 @@ public:
                 e.has_published = false; e.published = {};
                 ++publish_gen_;
                 e.info.state = KILN_PREVIEW_WAITING;  // the old picture retires; never shown as the new size
+            }
+            if (e.rotation_dirty) {
+                if (backend_->set_rotation(e.instance, e.rotation) != KILN_OK) {
+                    end(e, KILN_PREVIEW_FAILED, KILN_PREVIEW_BACKEND_FAILED, "the character preview rotation could not be set");
+                    continue;
+                }
+                e.rotation_dirty = false;
             }
             const auto produced = backend_->produce(e.instance, frame);
             if (produced.fence > e.fence) e.fence = produced.fence;

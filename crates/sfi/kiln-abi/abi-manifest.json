@@ -7692,9 +7692,10 @@
             "info": 24,
             "release": 32,
             "resize": 16,
+            "set_rotation": 56,
             "status": 48
           },
-          "size": 56
+          "size": 64
         },
         "KilnPreviewInfo": {
           "align": 8,
@@ -7722,7 +7723,7 @@
           "size": 140
         }
       },
-      "sha256": "18063b0cca3ffec05c9e8c167b99c955bb08f902d14a7e6305f2b787631b932e"
+      "sha256": "c01f9c42e6659c464882ccb79a7d37574fcb4b62c1d1cc98f142ee0cb1e2587f"
     },
     "native/core/abi/services/kiln_profile.h": {
       "function_macros": [],
@@ -14269,7 +14270,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "52a53dbaa0ebb737ea1db8895cc8535ed18c0e8738accd1d7a8b638c592dc376",
+    "src/layout.rs": "1e27699ac4d98e18315f53040b9dac6b7c47cde3dc5f7c8f1e018d47592fae72",
     "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
     "src/services/kiln_action_speed.rs": "a06289a6762a788439d26ef4beb86f3918103f0db1492a41f3e1441dfef246b2",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -14340,7 +14341,7 @@
     "src/services/kiln_playeranim.rs": "2cdaa8b98061ae4dc267cae0d2d181c3f468f23d2ff05fd41573c002a2f81eef",
     "src/services/kiln_players.rs": "cb7cf824fcd1c7bb6b6d2a1b37e944d35f3d6995e83aa908d1fe42b485c2f32a",
     "src/services/kiln_playerstate.rs": "468998db3a9d85c2e9bb900c633a850f433f73493607c918c12498f14453e7cc",
-    "src/services/kiln_preview.rs": "ac46f05d94f384aef7dda7d2fba036d73d789b5fe9325a45d87649335cffc386",
+    "src/services/kiln_preview.rs": "72c79f82fdae9fc042581a85ac182479769dc634a83865a9c12dc2d43d777fd6",
     "src/services/kiln_profile.rs": "7ef9dd4e62ad6ba9c56a88be48c9eda6c26074a6a40405f38c609c8a77d6210c",
     "src/services/kiln_progress.rs": "c998158ce04361ac9ab67651855cb45c6386cfbcec6a28c57140710d14a50bc1",
     "src/services/kiln_queries.rs": "e096d0aa37d190bd395209ee3714b99e657f50bb6f06d92731b8b12aeb773ac0",

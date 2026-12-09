@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// kiln.preview v1, native/core/abi/services/kiln_preview.h. No engine pointers enter the managed surface.
+// kiln.preview v2, native/core/abi/services/kiln_preview.h. No engine pointers enter the managed surface.
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -33,6 +33,13 @@ internal static unsafe class PreviewNative
         public delegate* unmanaged[Cdecl]<ulong, ulong*, int> Image;
         public delegate* unmanaged[Cdecl]<Status*, int> GetStatus;
     }
+    /// <summary>v2 (0.2.0-dev.32.30): appends set_rotation at offset 56 (64 bytes total).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TableV2
+    {
+        public Table Base;
+        public delegate* unmanaged[Cdecl]<ulong, float, int> SetRotation;
+    }
     private static Lazy<nint> _address = new(() => (nint)Services.Get<Table>(Service, 1));
     internal static Table* T
     {
@@ -42,6 +49,12 @@ internal static unsafe class PreviewNative
             return t != null && t->Header.Version >= 1 && t->Header.Size >= sizeof(Table) && t->Create != null &&
                 t->Resize != null && t->GetInfo != null && t->Release != null && t->Image != null && t->GetStatus != null ? t : null;
         }
+    }
+    internal static int? TrySetRotation(Table* t, ulong handle, float radians)
+    {
+        if (t == null || t->Header.Version < 2 || t->Header.Size < (uint)sizeof(TableV2)) return null;
+        var fn = ((TableV2*)t)->SetRotation;
+        return fn == null ? null : fn(handle, radians);
     }
     internal static bool BackendInstalled => ReadStatus() is { Installed: not 0 };
     internal static Status? ReadStatus()

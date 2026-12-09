@@ -233,6 +233,7 @@ struct FakeEngine final : Engine {
     std::map<uint64_t, std::pair<uint32_t, uint32_t>> ref_size;
     int64_t elapsed = -1, now = -1;
     uintptr_t context = 0, destroyed_with = 0;
+    float rotation = -999.0f;
     Call create(uintptr_t client, uintptr_t* preview) override {
         ++creates;
         if (fail_create) return Call::failed;
@@ -262,8 +263,9 @@ struct FakeEngine final : Engine {
         *ref = {};
         return Call::ok;
     }
-    Call update(uintptr_t, const Options&, int64_t n, int64_t e) override {
+    Call update(uintptr_t, const Options& o, int64_t n, int64_t e) override {
         ++updates; now = n; elapsed = e;
+        std::memcpy(&rotation, o.data() + OptionsLayout::rotation, sizeof rotation);
         return Call::ok;
     }
     Call render(uintptr_t, const ImageRef& target, uintptr_t ctx, const Options& o) override {
@@ -400,6 +402,28 @@ static void backend_contract() {
     // No presents since use: recording-hook calls alone never prove target completion.
     CHECK(!fence_done(fence_of({8, 0}), {10, 0}));
     core.revoke_owner(1);
+    // rotation: queued before first instance creation, updated live without dropping READY, and rejects NaN/Inf.
+    KilnHandle rot = 0;
+    CHECK(core.create(9, 64, 48, &rot) == KILN_OK);
+    CHECK(core.set_rotation(9999, 1.0f) == KILN_ERR_NOT_FOUND);
+    CHECK(core.set_rotation(rot, std::numeric_limits<float>::quiet_NaN()) == KILN_ERR_INVALID_ARGUMENT);
+    CHECK(core.set_rotation(rot, std::numeric_limits<float>::infinity()) == KILN_ERR_INVALID_ARGUMENT);
+    CHECK(core.set_rotation(rot, -std::numeric_limits<float>::infinity()) == KILN_ERR_INVALID_ARGUMENT);
+    CHECK(core.set_rotation(rot, 1.25f) == KILN_OK);
+    run(core, b, frame_at(9, 21));
+    CHECK(info(core, rot).state == KILN_PREVIEW_READY && e.rotation == 1.25f);
+    CHECK(core.set_rotation(rot, -0.75f) == KILN_OK);
+    CHECK(info(core, rot).state == KILN_PREVIEW_READY);  // stays READY while dragging rotation
+    run(core, b, frame_at(10, 22));
+    CHECK(info(core, rot).state == KILN_PREVIEW_READY && e.rotation == -0.75f);
+    CHECK(core.set_rotation(rot, std::numeric_limits<float>::quiet_NaN()) == KILN_ERR_INVALID_ARGUMENT);
+    run(core, b, frame_at(11, 23));
+    CHECK(e.rotation == -0.75f);
+    CHECK(core.release(rot) == KILN_OK);
+    CHECK(core.set_rotation(rot, 0.5f) == KILN_ERR_UNAVAILABLE);
+    run(core, b, frame_at(12, 24));
+    run(core, b, frame_at(13, 25));
+    core.revoke_owner(9);
 }
 
 // A zero present counter is a real origin, not evidence that recording alone proves completion.
@@ -1134,6 +1158,7 @@ static void glue() {
     // the result site, the client teardown guard, RecordFrame's entry and RecordHook; never the shared predicate
     CHECK(mids.size() == 4 && mids.count(0x140388ef7) && mids.count(0x14084e7e6) && mids.count(0x140861990) && mids.count(0x140861f7f));
     const auto* api = kui::preview_table();
+    CHECK(api->header.version == KILN_PREVIEW_VERSION && api->header.size == sizeof(KilnPreviewApi) && api->set_rotation != nullptr);
     KilnPreviewStatus status{}; status.size = sizeof status;
     CHECK(api->status(&status) == KILN_OK && status.installed == 1 && status.detail[0] == 0);  // advertised since step 3
     {
@@ -1222,8 +1247,23 @@ static void glue() {
     frame(a, r14, rbp);
     frame(a, r14, rbp);
     CHECK(game::calls.release == 2 && game::calls.refs.size() == 2);
+    // rotation: updates OptionsLayout::rotation (0x8bc) cleanly on live handle and before first frame; rejects NaN/Inf
+    CHECK(api->set_rotation(999999, 1.0f) == KILN_ERR_NOT_FOUND);
+    CHECK(api->set_rotation(h, std::numeric_limits<float>::quiet_NaN()) == KILN_ERR_INVALID_ARGUMENT);
+    CHECK(api->set_rotation(h, std::numeric_limits<float>::infinity()) == KILN_ERR_INVALID_ARGUMENT);
+    CHECK(api->set_rotation(h, -std::numeric_limits<float>::infinity()) == KILN_ERR_INVALID_ARGUMENT);
+    CHECK(api->set_rotation(h, -1.5f) == KILN_OK);
+    CHECK(api->info(h, &i) == KILN_OK && i.state == KILN_PREVIEW_READY);
+    frame(a, r14, rbp);
+    std::memcpy(o.data(), game::calls.options.data(), o.size());
+    CHECK(at<float>(o, OptionsLayout::rotation) == -1.5f);
+    CHECK(api->set_rotation(h, std::numeric_limits<float>::quiet_NaN()) == KILN_ERR_INVALID_ARGUMENT);
+    frame(a, r14, rbp);
+    std::memcpy(o.data(), game::calls.options.data(), o.size());
+    CHECK(at<float>(o, OptionsLayout::rotation) == -1.5f);
     // release: the hooks keep draining until the instance and its targets are gone, then do nothing again
     CHECK(api->release(h) == KILN_OK);
+    CHECK(api->set_rotation(h, 0.5f) == KILN_ERR_UNAVAILABLE);
     frame(a, r14, rbp);
     CHECK(game::calls.destroy == 0);
     frame(a, r14, rbp);
@@ -1234,8 +1274,11 @@ static void glue() {
     CHECK(total() == quiet);
     // owner revocation frees the instance and its targets
     CHECK(api->create(2, 64, 64, &h) == KILN_OK);
+    CHECK(api->set_rotation(h, 2.5f) == KILN_OK);  // set before first frame creates the instance
     refresh();
     frame(a, r14, rbp);
+    std::memcpy(o.data(), game::calls.options.data(), o.size());
+    CHECK(at<float>(o, OptionsLayout::rotation) == 2.5f);
     frame(a, r14, rbp);
     CHECK(game::calls.previews.size() == 1 && game::calls.refs.size() == 2);
     revoked(2, nullptr);

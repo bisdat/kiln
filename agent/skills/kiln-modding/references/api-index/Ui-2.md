@@ -429,6 +429,7 @@ enum: End, AfterStats
 - `Height { get; } -> int` — The latest requested height in pixels, 1..4096.
 - `Reason { get; } -> uint` — Native reason code (0 none, 1 no backend, 2 released, 3 binding changed, 4 owner revoked, 5 backend failed).
 - `Resize(int width, int height) -> void` — Queues a size (each dimension 1..4096).
+- `Rotation { get; set; } -> float` `upcoming` — The character's yaw rotation in radians (0 = default front-facing view).
 - `Session { get; } -> ulong` — The client session this preview was created in; never rebinds.
 - `State { get; } -> UiCharacterPreviewState` — The current state, also after disposal.
 - `Width { get; } -> int` — The latest requested width in pixels, 1..4096.

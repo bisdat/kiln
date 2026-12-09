@@ -71,13 +71,14 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_playerstate.h `KilnPlayerStateApi.client_action_interest` @168 `0.2.9` — since 0.2.0-dev.29: check header.size ---- A selective hold (kiln.decisions' typed equipment verdict)...
 
 ## services/kiln_preview.h — service `kiln.preview`
-### KilnPreviewApi — 56 bytes
+### KilnPreviewApi — 64 bytes
 - kiln_preview.h `KilnPreviewApi.create` @8 `0.2.35`
 - kiln_preview.h `KilnPreviewApi.resize` @16 `0.2.35`
 - kiln_preview.h `KilnPreviewApi.info` @24 `0.2.35`
 - kiln_preview.h `KilnPreviewApi.release` @32 `0.2.35`
 - kiln_preview.h `KilnPreviewApi.image` @40 `0.2.35`
 - kiln_preview.h `KilnPreviewApi.status` @48 `0.2.35`
+- kiln_preview.h `KilnPreviewApi.set_rotation` @56 `upcoming` — Queues a yaw rotation in radians (0 = default front view); last value wins on the next frame. v2...
 
 ## services/kiln_profile.h — service `kiln.profile`
 ### KilnProfileApi — 88 bytes

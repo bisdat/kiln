@@ -29,6 +29,7 @@ public sealed unsafe class UiCharacterPreview : IDisposable
     private ulong _handle;
     private PreviewNative.Info _info;
     private string _detail;
+    private float _rotation;
     private bool _disposed;
     internal ModContext? Owner { get; }
     internal bool Disposed => Volatile.Read(ref _disposed);
@@ -76,6 +77,32 @@ public sealed unsafe class UiCharacterPreview : IDisposable
     public ulong Frame => Read().Frame;
     /// <summary>The client session this preview was created in; never rebinds. Since 0.2.0-dev.32.2.</summary>
     public ulong Session => Read().Session;
+    /// <summary>The character's yaw rotation in radians (0 = default front-facing view). Any finite float is accepted;
+    /// setting a new value updates the next rendered frame without dropping <see cref="UiCharacterPreviewState.Ready"/>.
+    /// On an older native runtime without rotation support, setting keeps the value in memory. Any thread.
+    /// Since 0.2.0-dev.32.30.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is NaN or infinity.</exception>
+    /// <exception cref="ObjectDisposedException">The preview was disposed.</exception>
+    /// <exception cref="InvalidOperationException">The preview has ended or failed.</exception>
+    public float Rotation
+    {
+        get { lock (_lock) return _rotation; }
+        set
+        {
+            if (!float.IsFinite(value))
+                throw new ArgumentOutOfRangeException(nameof(value), value, "preview rotation must be finite");
+            lock (_lock)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                Refresh();
+                if (_info.State is (uint)UiCharacterPreviewState.Ended or (uint)UiCharacterPreviewState.Failed)
+                    throw new InvalidOperationException("the character preview has ended or failed");
+                if (_handle != 0 && PreviewNative.TrySetRotation(_table, _handle, value) is int rc && rc != 0)
+                    throw new InvalidOperationException("the character preview rotation could not be set");
+                _rotation = value;
+            }
+        }
+    }
 
     /// <summary>Queues a size (each dimension 1..4096). Last size wins at the next safe backend tick; an ended/failed
     /// handle cannot be resized. Any thread. Since 0.2.0-dev.32.2.</summary>
