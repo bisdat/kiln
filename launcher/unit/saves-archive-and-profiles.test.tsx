@@ -1,7 +1,19 @@
 // Red-first unit tests for per-profile worlds & characters and archive-to-free-slots.
-import { expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { readdirSync, readFileSync } from "node:fs";
+import * as dom from "react-dom";
 import { renderToStaticMarkup } from "react-dom/server";
+import * as api from "../src/api/commands";
+import { invalidateGame, qk } from "../src/api/hooks";
+import {
+  ProfileSavesBanner,
+  RestoreArchiveModal,
+  RestoreArchiveModalView,
+  SteamCloudFreeWarning,
+  formatSlotLabel,
+  restoreArchiveSlotsOptions,
+} from "../src/components/SaveArchives";
 import type {
   ArchiveSlotResult,
   LogicalSaveSlot,
@@ -13,7 +25,6 @@ import type {
   SlotOccupancy,
 } from "../src/api/commands";
 import { backupReasonText } from "../src/components/SaveBackups";
-import { ProfileSavesBanner, SteamCloudFreeWarning, formatSlotLabel } from "../src/components/SaveArchives";
 import { t } from "../src/i18n";
 import en from "../src/i18n/en.json";
 import { flatten } from "../src/i18n/format";
@@ -339,4 +350,224 @@ test("every locale translates all new save archive and per-profile save keys", (
       expect(table[k], `${f} ${k} still English`).not.toBe(english[k]);
     }
   }
+});
+
+let portalSpy: ReturnType<typeof spyOn> | null = null;
+let slotsSpy: ReturnType<typeof spyOn> | null = null;
+let hadDocument = false;
+let prevDocumentDesc: PropertyDescriptor | undefined;
+afterEach(() => {
+  portalSpy?.mockRestore();
+  portalSpy = null;
+  slotsSpy?.mockRestore();
+  slotsSpy = null;
+  if (hadDocument) {
+    if (prevDocumentDesc) Object.defineProperty(globalThis, "document", prevDocumentDesc);
+    hadDocument = false;
+    prevDocumentDesc = undefined;
+  } else {
+    Reflect.deleteProperty(globalThis, "document");
+  }
+});
+
+test("invalidateGame resets saves_archive_slots cache for the switched game", () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+  const key = qk.saveArchiveSlots("client-steam", "arch-1");
+  const otherKey = qk.saveArchiveSlots("other-game", "arch-1");
+  const slot: SlotOccupancy = {
+    slotKey: "world0",
+    slotIndex: 0,
+    occupied: false,
+    existingFile: null,
+    isOriginal: true,
+    recommended: true,
+    steamCloud: true,
+  };
+  qc.setQueryData(key, [slot]);
+  qc.setQueryData(otherKey, [slot]);
+
+  invalidateGame(qc, "client-steam");
+
+  expect(qc.getQueryData(key)).toBeUndefined();
+  expect(qc.getQueryData(otherKey)).toEqual([slot]);
+  qc.clear();
+});
+
+test("RestoreArchiveModal blocks stale occupancy options and overwrite confirmation while refetching", async () => {
+  prevDocumentDesc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  hadDocument = prevDocumentDesc !== undefined;
+  Object.defineProperty(globalThis, "document", {
+    value: { querySelector: () => null, body: {}, documentElement: { lang: "en" } },
+    configurable: true,
+  });
+  portalSpy = spyOn(dom, "createPortal").mockImplementation((node) => node as never);
+
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const gameId = "client-steam";
+  const archive: SaveArchive = {
+    id: "arch-1",
+    name: "Old Realm",
+    kind: "world",
+    slotFormat: "ksd",
+    originalSlot: "world0",
+    originalSlotIndex: 0,
+    sourceDirLabel: "Local",
+    sourceSubdir: null,
+    steamId: null,
+    entityGuid: null,
+    created: "2026-12-08T00:00:00Z",
+    note: null,
+    freedSlot: true,
+    hasKilnData: false,
+    files: 1,
+    bytes: 128,
+    manifestSha256: "abc",
+  };
+  const key = qk.saveArchiveSlots(gameId, archive.id);
+  const staleOccupied: SlotOccupancy[] = [
+    {
+      slotKey: "world0",
+      slotIndex: 0,
+      occupied: true,
+      existingFile: "stale_profile_world0.ksd",
+      isOriginal: true,
+      recommended: false,
+      steamCloud: false,
+    },
+  ];
+  qc.setQueryData(key, staleOccupied);
+
+  let resolveFetch!: (rows: SlotOccupancy[]) => void;
+  const pending = qc.fetchQuery({
+    queryKey: key,
+    queryFn: () => new Promise<SlotOccupancy[]>((r) => { resolveFetch = r; }),
+  });
+
+  const selectTag = (html: string) => html.match(/<select\b[^>]*>/)?.[0] ?? "";
+  const switchTag = (html: string) => html.match(/<input\b[^>]*role="switch"[^>]*>/)?.[0] ?? "";
+  const restoreButtonTag = (html: string) => html.match(/<button\b[^>]*>Restore<\/button>/)?.[0] ?? "";
+
+  // 1. Real RestoreArchiveModal with cached stale occupied data while refetching:
+  //    stale options and overwrite toggle are suppressed, Select and Restore stay disabled.
+  const modalHtml = renderToStaticMarkup(
+    <QueryClientProvider client={qc}>
+      <RestoreArchiveModal
+        open
+        onClose={() => {}}
+        gameId={gameId}
+        archive={archive}
+        running={false}
+        onDone={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  expect(modalHtml).not.toContain("stale_profile_world0.ksd");
+  expect(modalHtml).not.toContain('role="switch"');
+  expect(selectTag(modalHtml)).toContain('disabled=""');
+  expect(restoreButtonTag(modalHtml)).toContain('disabled=""');
+  resolveFetch(staleOccupied);
+  await pending;
+
+  // 2. Drive real QueryObserver lifecycle over restoreArchiveSlotsOptions:
+  //    when stale cached data is present on mount, refetchOnMount:"always" immediately starts fetching
+  //    and blocks confirmation until the fresh slot read settles.
+  let resolveSecond!: (rows: SlotOccupancy[]) => void;
+  let resolveThird!: (rows: SlotOccupancy[]) => void;
+  let call = 0;
+  slotsSpy = spyOn(api, "savesArchiveSlots").mockImplementation(() => {
+    call++;
+    if (call === 1) return new Promise<SlotOccupancy[]>((r) => { resolveSecond = r; });
+    return new Promise<SlotOccupancy[]>((r) => { resolveThird = r; });
+  });
+
+  qc.setQueryData(key, staleOccupied);
+  const observer = new QueryObserver(qc, restoreArchiveSlotsOptions(gameId, archive.id, true));
+  const unsubscribe = observer.subscribe(() => {});
+
+  const renderView = (confirmOverwrite = false, selected = "") =>
+    renderToStaticMarkup(
+      <RestoreArchiveModalView
+        open
+        onClose={() => {}}
+        archive={archive}
+        running={false}
+        slots={observer.getCurrentResult()}
+        selected={selected}
+        onSelect={() => {}}
+        confirmOverwrite={confirmOverwrite}
+        onConfirmOverwrite={() => {}}
+        pending={false}
+        onRestore={() => {}}
+      />,
+    );
+
+  // While refetching stale cached slots: isSuccess is true on cache, yet isFetching blocks confirmation!
+  const staleFetching = observer.getCurrentResult();
+  expect(staleFetching.isSuccess).toBe(true);
+  expect(staleFetching.isFetching).toBe(true);
+  const staleHtml = renderView(true, "world0");
+  expect(staleHtml).not.toContain("stale_profile_world0.ksd");
+  expect(staleHtml).not.toContain('role="switch"');
+  expect(selectTag(staleHtml)).toContain('disabled=""');
+  expect(restoreButtonTag(staleHtml)).toContain('disabled=""');
+
+  // Fresh occupied slot arrives -> Select & overwrite Toggle enable; Restore requires confirmOverwrite=true.
+  resolveSecond([
+    {
+      slotKey: "world0",
+      slotIndex: 0,
+      occupied: true,
+      existingFile: "new_profile_world0.ksd",
+      isOriginal: true,
+      recommended: true,
+      steamCloud: false,
+    },
+  ]);
+  await Promise.resolve();
+  await new Promise((r) => setTimeout(r, 0));
+
+  const freshOccupied = observer.getCurrentResult();
+  expect(freshOccupied.isSuccess).toBe(true);
+  expect(freshOccupied.isFetching).toBe(false);
+  const unconfirmedHtml = renderView(false, "world0");
+  expect(unconfirmedHtml).toContain("new_profile_world0.ksd");
+  expect(selectTag(unconfirmedHtml)).not.toContain('disabled=""');
+  expect(switchTag(unconfirmedHtml)).toContain('role="switch"');
+  expect(switchTag(unconfirmedHtml)).not.toContain('disabled=""');
+  expect(restoreButtonTag(unconfirmedHtml)).toContain('disabled=""');
+
+  const confirmedHtml = renderView(true, "world0");
+  expect(restoreButtonTag(confirmedHtml)).not.toContain('disabled=""');
+
+  // Profile switch / invalidateGame while modal open resets query -> immediately disables confirmation again!
+  invalidateGame(qc, gameId);
+  const resetHtml = renderView(true, "world0");
+  expect(resetHtml).not.toContain("new_profile_world0.ksd");
+  expect(resetHtml).not.toContain('role="switch"');
+  expect(selectTag(resetHtml)).toContain('disabled=""');
+  expect(restoreButtonTag(resetHtml)).toContain('disabled=""');
+
+  // Fresh unoccupied slot arrives for the new profile -> Select and Restore enable.
+  resolveThird([
+    {
+      slotKey: "world0",
+      slotIndex: 0,
+      occupied: false,
+      existingFile: null,
+      isOriginal: true,
+      recommended: true,
+      steamCloud: false,
+    },
+  ]);
+  await Promise.resolve();
+  await new Promise((r) => setTimeout(r, 0));
+
+  const freshFreeHtml = renderView(false, "");
+  expect(freshFreeHtml).toContain("world0");
+  expect(freshFreeHtml).not.toContain('role="switch"');
+  expect(selectTag(freshFreeHtml)).not.toContain('disabled=""');
+  expect(restoreButtonTag(freshFreeHtml)).not.toContain('disabled=""');
+
+  unsubscribe();
+  qc.clear();
 });

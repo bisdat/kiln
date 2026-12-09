@@ -9,7 +9,7 @@ import { Download, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import * as api from "../../api/commands";
 import type { GameId, LastServer, ModpackInstallResult } from "../../api/commands";
-import { qk, useGameStatus, useSettings } from "../../api/hooks";
+import { invalidateGame, qk, useGameStatus, useSettings } from "../../api/hooks";
 import { Banner, Button, KeyValue, Modal, Skeleton, Toggle, errorText, fmtBytes, runTask, shortHash, toast } from "../../ui";
 import { notifyActivation, notifyActivationOf } from "../../shell/notices";
 import { cookBeforePlay, cookingNotice } from "../../shell/cook";
@@ -68,7 +68,7 @@ export default function ModpackOffer({ gameId, lastServer, open, onClose }: { ga
         await api.savesBackup(gameId, null);
         const a = await api.profileActivate(done.profile.id, gameId);
         setDone({ ...done, activation: a });
-        qc.invalidateQueries({ queryKey: qk.active(gameId) });
+        invalidateGame(qc, gameId);
       }
       await api.launchBegin(gameId, "profile").catch((e) => { if (isAlreadyStarting(e)) throw e; });
       void qc.invalidateQueries({ queryKey: ["launch_progress", gameId] });

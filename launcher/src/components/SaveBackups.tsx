@@ -39,7 +39,7 @@ export function SaveBackups({ gameId, profileId, title }: { gameId: string; prof
     refresh();
     qc.invalidateQueries({ queryKey: qk.saves(gameId) });
     qc.invalidateQueries({ queryKey: qk.saveSlots(gameId) });
-    qc.invalidateQueries({ queryKey: ["saves_archive_slots", gameId] });
+    void qc.resetQueries({ queryKey: ["saves_archive_slots", gameId] });
   };
 
   const cols: Column<SaveBackup>[] = [

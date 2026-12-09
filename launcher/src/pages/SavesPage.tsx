@@ -40,6 +40,7 @@ export default function SavesPage() {
     qc.invalidateQueries({ queryKey: qk.saveArchives(game.id) });
     qc.invalidateQueries({ queryKey: qk.profileSaves(game.id) });
     qc.invalidateQueries({ queryKey: qk.backups(game.id) });
+    void qc.resetQueries({ queryKey: ["saves_archive_slots", game.id] });
   };
 
   const slotRows = logicalSlots.data ?? [];
