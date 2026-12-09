@@ -227,6 +227,44 @@ int main() {
     s = frame({});
     CHECK(!s.list && !s.page);
 
+    // ---- t_set_tooltip wraps long text, keeps short text tight, overrides previous, handles null/empty ----
+    {
+        auto measure_tip = [](KilnStr first, const KilnStr* second = nullptr) -> ImVec2 {
+            ImGui::GetIO().DisplaySize = ImVec2(1920.0f, 1080.0f);
+            ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+            ImVec2 tip_size(0, 0);
+            for (int pass = 0; pass < 2; ++pass) {
+                ImGui::NewFrame();
+                kui::drawing = true;
+                kui_draw::t_set_tooltip(first);
+                if (second) kui_draw::t_set_tooltip(*second);
+                kui::drawing = false;
+                ImGui::Render();
+                if (ImGuiWindow* w = ImGui::FindWindowByName("##Tooltip_00")) tip_size = w->Size;
+            }
+            return tip_size;
+        };
+        const char* long_txt =
+            "Gather focus: the mod takes only that one item from the ground, chests and corpses. "
+            "A plant or crop that gives it is harvested whole, so the rest of what it gives comes along too; "
+            "with a bag rule on the whole harvest has to fit. You can still take anything yourself with E.";
+        const char* short_txt = "Short tip";
+        const KilnStr k_long{long_txt, std::strlen(long_txt)};
+        const KilnStr k_short{short_txt, std::strlen(short_txt)};
+        const KilnStr k_null{nullptr, 0};
+
+        const ImVec2 long_sz = measure_tip(k_long);
+        const ImVec2 short_sz = measure_tip(k_short);
+        const ImVec2 override_sz = measure_tip(k_long, &k_short);
+        (void)measure_tip(k_null);
+
+        const float max_expected_w = ImGui::GetFontSize() * 30.0f + ImGui::GetStyle().WindowPadding.x * 2.0f + 16.0f;
+        CHECK(long_sz.x > 0.0f && long_sz.x <= max_expected_w);
+        CHECK(long_sz.y > short_sz.y * 2.0f);
+        CHECK(short_sz.x > 0.0f && short_sz.x < long_sz.x * 0.5f);
+        CHECK(std::fabs(override_sz.x - short_sz.x) < 1.0f && std::fabs(override_sz.y - short_sz.y) < 1.0f);
+    }
+
     ImGui::DestroyContext();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail == 0 ? 0 : 1;
