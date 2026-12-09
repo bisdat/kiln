@@ -108,8 +108,8 @@ public class RegistryTests
         int n = 0;
         foreach (var (name, reg) in regs)
         {
-            // the Gate's registries (instance, assets) are not the catalog's: their binders and Kiln.Gate's fields have them
-            if (reg!["kind"]?.GetValue<string>() is "instance" or "assets") continue;
+            // the Gate's registries (instance, assets, function) are not the catalog's: their binders and dedicated APIs have them
+            if (reg!["kind"]?.GetValue<string>() is "instance" or "assets" or "function") continue;
             int rid = reg!["id"]!.GetValue<int>();
             Assert.Equal(reg["version"]!.GetValue<string>(), RegistrySchema.Versions[name]);
             foreach (var (path, field) in reg["fields"]!.AsObject())
@@ -404,7 +404,8 @@ public class RegistryTests
         {
             var a = t.GetCustomAttribute<System.Diagnostics.CodeAnalysis.ExperimentalAttribute>();
             Assert.True(a is not null, $"{t.FullName} is not [Experimental]");
-            Assert.Equal("KILNX031", a!.DiagnosticId);
+            var expected = t.Name.StartsWith("GameFunction", StringComparison.Ordinal) ? "KILNX035" : "KILNX031";
+            Assert.Equal(expected, a!.DiagnosticId);
         }
     }
 

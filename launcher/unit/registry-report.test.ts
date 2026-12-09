@@ -599,3 +599,136 @@ describe("entry names", () => {
     expect(p.conflicts[0].name).toBe("");
   });
 });
+
+describe("gameFunctions section", () => {
+  const sampleGameFunctions = () => ({
+    format: 1,
+    counts: { registered: 12, resolved: 11, hooked: 2, subscribers: 4, overrides: 2, conflicts: 1, calls: 42, faults: 0 },
+    functions: [
+      {
+        id: "combat.applyDamage",
+        stableId: 101,
+        displayName: "Apply Damage",
+        symbol: "game.combat.apply_damage",
+        capability: "combat",
+        side: "server",
+        stability: "advanced",
+        state: "hooked",
+        rva: "0x12345678",
+        hooked: true,
+        subscribers: [{ owner: "mod:alpha", phase: "override" }, { owner: "mod:beta", phase: "override" }],
+      },
+    ],
+    conflicts: [
+      {
+        function: "combat.applyDamage",
+        displayName: "Apply Damage",
+        symbol: "game.combat.apply_damage",
+        kind: "override",
+        winner: "mod:beta",
+        winnerLabel: "beta-override",
+        losers: [{ owner: "mod:alpha", label: "alpha-override" }, "mod:gamma"],
+      },
+    ],
+    truncated: { functions: 0, conflicts: 0 },
+  });
+
+  test("parses gameFunctions summary, rows, and conflicts without leaking RVAs or symbols", () => {
+    const r = parse({ ...registryFixture(), gameFunctions: sampleGameFunctions() });
+    expect(r.gateUnreadable).toBe(false);
+    expect(r.gameFunctions).not.toBeNull();
+    const gf = r.gameFunctions!;
+    expect(gf).toMatchObject({
+      registered: 12,
+      resolved: 11,
+      hooked: 2,
+      subscribers: 4,
+      overrides: 2,
+      conflictsCount: 1,
+      faults: 0,
+      omitted: 0,
+    });
+    expect(gf.functions).toEqual([
+      { id: "combat.applyDamage", name: "Apply Damage", side: "server", stability: "advanced", state: "hooked", hooked: true, subscribers: 2 },
+    ]);
+    expect(gf.conflicts).toEqual([
+      { id: "combat.applyDamage", name: "Apply Damage", kind: "override", winner: "mod:beta", losers: ["mod:alpha", "mod:gamma"] },
+    ]);
+    const serialized = JSON.stringify(gf);
+    expect(serialized).not.toContain("0x12345678");
+    expect(serialized).not.toContain("game.combat.apply_damage");
+  });
+
+  test("redacts raw hex addresses and raw paths inside gameFunctions display strings", () => {
+    const gf = sampleGameFunctions();
+    gf.conflicts[0].displayName = "Hit at 0xDEADBEEF via raw path SecretDesc.m_dmg";
+    gf.conflicts[0].winner = "mod:beta\u200b";
+    const parsed = parse({ ...registryFixture(), gameFunctions: gf }).gameFunctions!;
+    expect(parsed.conflicts[0].name).not.toContain("DEADBEEF");
+    expect(parsed.conflicts[0].name).not.toContain("SecretDesc");
+    expect(parsed.conflicts[0].winner).toBe("mod:beta");
+  });
+
+  test("omits empty loser owners without crashing on missing label or leaking symbol labels", () => {
+    const gf = sampleGameFunctions();
+    gf.conflicts[0].losers = [
+      { owner: "" },
+      { owner: "", label: "combat/SecretSigdbSymbol" },
+      { owner: "mod:alpha", label: "combat/OtherSymbol" },
+    ] as unknown as typeof gf.conflicts[0]["losers"];
+    const r = parse({ ...registryFixture(), gameFunctions: gf });
+    expect(r.gateUnreadable).toBe(false);
+    expect(r.gameFunctions!.conflicts[0].losers).toEqual(["mod:alpha"]);
+    expect(JSON.stringify(r.gameFunctions)).not.toContain("SecretSigdbSymbol");
+  });
+
+  test("bounds gameFunctions rows and losers and counts native and view omissions", () => {
+    const gf = sampleGameFunctions();
+    gf.truncated = { functions: 3, conflicts: 2 };
+    gf.functions = Array.from({ length: REPORT_LIMITS.rows + 4 }, (_, i) => ({
+      ...gf.functions[0],
+      id: `fn.${i}`,
+    }));
+    gf.conflicts = Array.from({ length: REPORT_LIMITS.rows + 1 }, (_, i) => ({
+      ...gf.conflicts[0],
+      function: `fn.${i}`,
+      losers: Array.from({ length: REPORT_LIMITS.writers + 5 }, (_, j) => ({ owner: `mod:l${j}` })),
+    }));
+    const parsed = parse({ ...registryFixture(), gameFunctions: gf }).gameFunctions!;
+    expect(parsed.functions).toHaveLength(REPORT_LIMITS.rows);
+    expect(parsed.conflicts).toHaveLength(REPORT_LIMITS.rows);
+    expect(parsed.conflicts[0].losers).toHaveLength(REPORT_LIMITS.writers);
+    expect(parsed.omitted).toBe(3 + 2 + 4 + 1);
+  });
+
+  test("absent gameFunctions returns null; malformed gameFunctions sets gateUnreadable without breaking fields", () => {
+    const older = parse(registryFixture());
+    expect(older.gameFunctions).toBeNull();
+    expect(older.gateUnreadable).toBe(false);
+
+    const bad = parse({ ...gateRegistryFixture(), gameFunctions: { counts: "bad" } });
+    expect(bad.gameFunctions).toBeNull();
+    expect(bad.gateUnreadable).toBe(true);
+    expect(bad.fields).toHaveLength(2);
+    expect(bad.gate?.holds).toBe(2);
+  });
+
+  test("every locale has gameFunctions gate strings with matching placeholders", () => {
+    const keys = [
+      "gate.gameFunctionsTitle",
+      "gate.gameFunctionsSub",
+      "gate.gameFunctionsSummary",
+      "gate.gameFunctionsNoConflicts",
+      "gate.gameFunctionsConflictLine",
+    ];
+    const at = (o: unknown, k: string) => k.split(".").reduce<unknown>((x, p) => (x as Record<string, unknown> | undefined)?.[p], (o as Record<string, unknown>).registry);
+    const ph = (s: unknown) => (String(s).match(/\{[a-z]+\}/gi) ?? []).sort().join();
+    for (const [name, loc] of Object.entries({ en: enText, de, es, fr, it, ja, ko, pl, ptBR, ru, zhCN })) {
+      for (const k of keys) {
+        expect(typeof at(loc, k), `${name} ${k}`).toBe("string");
+        expect((at(loc, k) as string).length, `${name} ${k}`).toBeGreaterThan(0);
+        expect(ph(at(loc, k)), `${name} ${k}`).toBe(ph(at(enText, k)));
+      }
+    }
+  });
+});

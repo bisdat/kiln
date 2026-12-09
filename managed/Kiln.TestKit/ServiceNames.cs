@@ -47,6 +47,7 @@ internal static class ServiceNames
         "kiln.gameplay.protect",
         "kiln.gate",
         "kiln.gate.actions",
+        "kiln.gate.functions",
         "kiln.gemcraft",
         "kiln.hooks",
         "kiln.item_costs",

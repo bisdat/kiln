@@ -157,6 +157,16 @@ internal sealed class KilnLogTail
     }
 }
 
+/// <summary>Counts of canonical game functions reported in hooks.json when available.</summary>
+/// <param name="Registered">Canonical game functions registered.</param>
+/// <param name="Resolved">Functions resolved on this game build.</param>
+/// <param name="Hooked">Functions with an installed native hook.</param>
+/// <param name="Subscribers">Active phase and tap subscribers.</param>
+/// <param name="Overrides">Active override subscribers.</param>
+/// <param name="Conflicts">Functions with multiple active overrides.</param>
+/// <param name="Faults">Functions currently marked faulted.</param>
+internal sealed record GameFunctionsSummary(int Registered, int Resolved, int Hooked, int Subscribers, int Overrides, int Conflicts, int Faults);
+
 /// <summary>What kiln/state/hooks.json says: the game functions Kiln and others hook, by owner.</summary>
 /// <param name="Targets">Game functions with a hook.</param>
 /// <param name="Links">Hooks on them (every owner's).</param>
@@ -166,6 +176,12 @@ internal sealed class KilnLogTail
 /// <param name="Owners">Hooks per owner (in words), the most first.</param>
 internal sealed record HooksSummary(int Targets, int Links, int Patches, int Foreign, int Overlaps, IReadOnlyList<(string Owner, int Links)> Owners)
 {
+    /// <summary>Summary of the game functions registry from hooks.json when present, else null.</summary>
+    public GameFunctionsSummary? GameFunctions { get; init; }
+
+    /// <summary>Distinct canonical game function names reported on hook targets, in order.</summary>
+    public IReadOnlyList<string> TargetGameFunctions { get; init; } = [];
+
     /// <summary>The summary of hooks.json's text, or null when it is not one.</summary>
     public static HooksSummary? Read(string json, Func<string, string?> modName)
     {
@@ -176,11 +192,20 @@ internal sealed record HooksSummary(int Targets, int Links, int Patches, int For
             if (r.ValueKind != JsonValueKind.Object) return null;
             int targets = 0, links = 0;
             var owners = new Dictionary<string, int>(StringComparer.Ordinal);
+            var targetFuncSeen = new HashSet<string>(StringComparer.Ordinal);
+            var targetFuncs = new List<string>();
             if (r.TryGetProperty("targets", out var t) && t.ValueKind == JsonValueKind.Array)
                 foreach (var x in t.EnumerateArray())
                 {
                     targets++;
-                    if (x.ValueKind != JsonValueKind.Object || !x.TryGetProperty("links", out var ls) || ls.ValueKind != JsonValueKind.Array) continue;
+                    if (x.ValueKind != JsonValueKind.Object) continue;
+                    if (targetFuncs.Count < 512 && x.TryGetProperty("gameFunction", out var gfProp) && gfProp.ValueKind == JsonValueKind.String)
+                    {
+                        var gfName = gfProp.GetString()?.Trim();
+                        if (!string.IsNullOrEmpty(gfName) && targetFuncSeen.Add(gfName))
+                            targetFuncs.Add(gfName);
+                    }
+                    if (!x.TryGetProperty("links", out var ls) || ls.ValueKind != JsonValueKind.Array) continue;
                     foreach (var l in ls.EnumerateArray())
                     {
                         links++;
@@ -194,14 +219,34 @@ internal sealed record HooksSummary(int Targets, int Links, int Patches, int For
                           tot.TryGetInt32(out var n) ? n : 0;
             var foreign = r.TryGetProperty("foreign", out var f) && f.ValueKind == JsonValueKind.Array ? f.GetArrayLength() : 0;
             var overlaps = r.TryGetProperty("overlaps", out var ov) && ov.ValueKind == JsonValueKind.Array ? ov.GetArrayLength() : 0;
+            GameFunctionsSummary? gameFunctions = null;
+            if (r.TryGetProperty("gameFunctions", out var gf) && gf.ValueKind == JsonValueKind.Object &&
+                gf.TryGetProperty("counts", out var counts) && counts.ValueKind == JsonValueKind.Object)
+            {
+                gameFunctions = new GameFunctionsSummary(
+                    CountOf(counts, "registered"),
+                    CountOf(counts, "resolved"),
+                    CountOf(counts, "hooked"),
+                    CountOf(counts, "subscribers"),
+                    CountOf(counts, "overrides"),
+                    CountOf(counts, "conflicts"),
+                    CountOf(counts, "faults"));
+            }
             return new HooksSummary(targets, links, patches, foreign, overlaps,
-                owners.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.CurrentCultureIgnoreCase).Select(kv => (kv.Key, kv.Value)).ToArray());
+                owners.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.CurrentCultureIgnoreCase).Select(kv => (kv.Key, kv.Value)).ToArray())
+            {
+                GameFunctions = gameFunctions,
+                TargetGameFunctions = targetFuncs,
+            };
         }
         catch (JsonException)
         {
             return null;
         }
     }
+
+    private static int CountOf(JsonElement o, string name) =>
+        o.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) && n >= 0 ? n : 0;
 
     /// <summary>A hook's owner in words ("kiln" -> Kiln, "service:kiln-markers.dll" -> "Markers service", "mod:x" -> its name).</summary>
     public static string OwnerName(string who, Func<string, string?> modName)

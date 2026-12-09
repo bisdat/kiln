@@ -1,0 +1,1259 @@
+// SPDX-License-Identifier: MIT
+// Managed surface for kiln.gate.functions v1: canonical game-function registry, multiplexed entry/tap hooks,
+// descriptor types ready for generated bindings, and conflict inspection.
+#pragma warning disable KILNX035
+using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+
+namespace Kiln;
+
+/// <summary>Process side on which a cataloged game function exists.</summary>
+[Experimental("KILNX035")]
+public enum GameFunctionSide : uint
+{
+    /// <summary>Dedicated server or hosting server world only.</summary>
+    Server = 1,
+    /// <summary>Game client only.</summary>
+    Client = 2,
+    /// <summary>Both server and client binaries.</summary>
+    Both = 3,
+}
+
+/// <summary>Expected execution thread of a cataloged game function.</summary>
+[Experimental("KILNX035")]
+public enum GameFunctionThread : uint
+{
+    /// <summary>May run on any thread.</summary>
+    Any = 0,
+    /// <summary>Server world simulation tick thread.</summary>
+    ServerTick = 1,
+    /// <summary>Client main / world thread.</summary>
+    ClientMain = 2,
+    /// <summary>Client render / graphics thread.</summary>
+    Render = 3,
+    /// <summary>Engine job-system worker thread.</summary>
+    JobWorker = 4,
+}
+
+/// <summary>Stability and access tier of a cataloged game function.</summary>
+[Experimental("KILNX035")]
+public enum GameFunctionStability : uint
+{
+    /// <summary>Internal Kiln core implementation detail; mods cannot hook or call it.</summary>
+    Internal = 1,
+    /// <summary>Used by Kiln's own services; ordinary and advanced mods cannot hook it directly.</summary>
+    Service = 2,
+    /// <summary>Exposed for advanced mods through <see cref="GameFunctions"/> and typed bindings.</summary>
+    Advanced = 3,
+}
+
+/// <summary>Allowed entry hook and direct-call modes on a cataloged game function.</summary>
+[Flags]
+[Experimental("KILNX035")]
+public enum GameFunctionModes : uint
+{
+    /// <summary>No entry hook or direct-call modes are permitted.</summary>
+    None = 0,
+    /// <summary>Direct invocation through <c>kiln.gate.functions</c>.</summary>
+    Call = 1u << 0,
+    /// <summary>Read-only observation after the call completes.</summary>
+    Observe = 1u << 1,
+    /// <summary>Pre-call hook allowed to inspect and mutate arguments.</summary>
+    Before = 1u << 2,
+    /// <summary>Post-call hook allowed to inspect and mutate return values.</summary>
+    After = 1u << 3,
+    /// <summary>Pre-call cancellation skipping original/override execution.</summary>
+    Cancel = 1u << 4,
+    /// <summary>Full override replacing or wrapping the original function.</summary>
+    Override = 1u << 5,
+}
+
+/// <summary>Entry hook subscription phase on a cataloged game function.</summary>
+[Experimental("KILNX035")]
+public enum GameFunctionPhase : uint
+{
+    /// <summary>Read-only observation on a snapshot copy after the call completes.</summary>
+    Observe = 1,
+    /// <summary>Runs before the original or override; may mutate arguments or cancel when allowed.</summary>
+    Before = 2,
+    /// <summary>Runs after the original or override; may inspect or adjust return values.</summary>
+    After = 3,
+    /// <summary>Replaces or wraps the original call (later registration wins on conflict).</summary>
+    Override = 4,
+}
+
+/// <summary>Subscription mode for a mid-function register tap.</summary>
+[Experimental("KILNX035")]
+public enum GameFunctionTapMode : uint
+{
+    /// <summary>Read-only snapshot of registers at the tap point.</summary>
+    Observe = 1,
+    /// <summary>Writable registers within the tap's declared write mask.</summary>
+    Modify = 2,
+}
+
+/// <summary>Runtime resolution and hook state of a cataloged game function or tap.</summary>
+[Experimental("KILNX035")]
+public enum GameFunctionState : uint
+{
+    /// <summary>Symbol has not resolved on this game build.</summary>
+    Unresolved = 0,
+    /// <summary>Symbol resolved; no physical hook is installed yet.</summary>
+    Resolved = 1,
+    /// <summary>Physical trampoline is installed and multiplexing subscribers.</summary>
+    Hooked = 2,
+    /// <summary>Function faulted during a native call or dispatch.</summary>
+    Faulted = 3,
+    /// <summary>Unavailable on this process side or gated off by its capability.</summary>
+    Unavailable = 4,
+}
+
+/// <summary>Runtime metadata and status of one cataloged game function.</summary>
+/// <param name="Id">Canonical Kiln function identifier (for example <c>"combat.applyDamage"</c>).</param>
+/// <param name="StableId">Permanent numeric id from <c>ids.lock.json</c>.</param>
+/// <param name="Symbol">Backing sigdb symbol name.</param>
+/// <param name="DisplayName">Human-readable name, never null or empty.</param>
+/// <param name="Capability">Capability row gating this function, or empty if ungated.</param>
+/// <param name="Side">Process side on which the function exists.</param>
+/// <param name="Thread">Expected execution thread.</param>
+/// <param name="Stability">Access and stability tier.</param>
+/// <param name="Modes">Allowed entry hook and call modes.</param>
+/// <param name="TapCount">Number of declared mid-function taps.</param>
+/// <param name="State">Current runtime state.</param>
+/// <param name="SubscriberCount">Active entry hook subscribers.</param>
+/// <param name="OverrideCount">Active override subscribers.</param>
+/// <param name="ConflictCount">Recorded override conflict count.</param>
+/// <param name="Resolved">True when the function resolved on this build.</param>
+[Experimental("KILNX035")]
+public sealed record GameFunctionInfo(
+    string Id,
+    uint StableId,
+    string Symbol,
+    string DisplayName,
+    string Capability,
+    GameFunctionSide Side,
+    GameFunctionThread Thread,
+    GameFunctionStability Stability,
+    GameFunctionModes Modes,
+    int TapCount,
+    GameFunctionState State,
+    int SubscriberCount,
+    int OverrideCount,
+    int ConflictCount,
+    bool Resolved);
+
+/// <summary>Runtime metadata and status of one mid-function register tap.</summary>
+/// <param name="FunctionId">Stable id of the parent game function.</param>
+/// <param name="TapIndex">Zero-based index of this tap within its parent function.</param>
+/// <param name="Name">Tap name within the parent function.</param>
+/// <param name="Symbol">Backing sigdb symbol name.</param>
+/// <param name="Capability">Effective capability row gating this tap.</param>
+/// <param name="Mode">Maximum mode allowed by this tap.</param>
+/// <param name="Checked">True when checked hook installation is required.</param>
+/// <param name="State">Current runtime state.</param>
+/// <param name="SubscriberCount">Active subscribers on this tap.</param>
+/// <param name="ReadMask">Bitmask of registers declared readable at this tap.</param>
+/// <param name="WriteMask">Bitmask of registers declared writable at this tap.</param>
+/// <param name="Resolved">True when the tap resolved on this build.</param>
+[Experimental("KILNX035")]
+public sealed record GameFunctionTapInfo(
+    uint FunctionId,
+    int TapIndex,
+    string Name,
+    string Symbol,
+    string Capability,
+    GameFunctionTapMode Mode,
+    bool Checked,
+    GameFunctionState State,
+    int SubscriberCount,
+    ulong ReadMask,
+    ulong WriteMask,
+    bool Resolved);
+
+/// <summary>An active override conflict reported by <c>kiln.gate.functions</c>.</summary>
+/// <param name="FunctionId">Canonical function id with competing overrides.</param>
+/// <param name="DisplayName">Human-readable function name, never null or empty.</param>
+/// <param name="Symbol">Backing sigdb symbol name.</param>
+/// <param name="Kind">Conflict kind (for example <c>"override"</c>).</param>
+/// <param name="Winner">Owner of the effective (latest) override.</param>
+/// <param name="WinnerLabel">Diagnostic label of the winning override.</param>
+/// <param name="Losers">Owners of earlier overrides superseded by <paramref name="Winner"/>.</param>
+[Experimental("KILNX035")]
+public sealed record GameFunctionConflict(
+    string FunctionId,
+    string DisplayName,
+    string Symbol,
+    string Kind,
+    string Winner,
+    string WinnerLabel,
+    IReadOnlyList<string> Losers);
+
+/// <summary>Immutable descriptor of a cataloged game function, carried by generated bindings or manual callers.</summary>
+[Experimental("KILNX035")]
+public sealed class GameFunctionDescriptor
+{
+    /// <summary>Creates a descriptor for a cataloged game function.</summary>
+    /// <param name="id">Canonical Kiln function identifier.</param>
+    /// <param name="stableId">Permanent numeric id from <c>ids.lock.json</c>.</param>
+    /// <param name="symbol">Backing sigdb symbol name.</param>
+    /// <param name="side">Process side where the function exists.</param>
+    /// <param name="thread">Expected execution thread.</param>
+    /// <param name="stability">Access and stability tier.</param>
+    /// <param name="modes">Allowed entry hook and call modes.</param>
+    /// <param name="capability">Optional capability row name.</param>
+    /// <param name="displayName">Optional human-readable display name; derived from <paramref name="id"/> when omitted.</param>
+    /// <exception cref="ArgumentException"><paramref name="id"/> is null or empty.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="symbol"/> is null.</exception>
+    public GameFunctionDescriptor(
+        string id,
+        uint stableId,
+        string symbol,
+        GameFunctionSide side,
+        GameFunctionThread thread,
+        GameFunctionStability stability,
+        GameFunctionModes modes,
+        string capability = "",
+        string? displayName = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(id);
+        ArgumentNullException.ThrowIfNull(symbol);
+        Id = id;
+        StableId = stableId;
+        Symbol = symbol;
+        Side = side;
+        Thread = thread;
+        Stability = stability;
+        Modes = modes;
+        Capability = capability ?? "";
+        DisplayName = !string.IsNullOrWhiteSpace(displayName) ? displayName.Trim() : DisplayNames.FromKilnName(id);
+    }
+
+    /// <summary>Canonical Kiln function identifier.</summary>
+    public string Id { get; }
+
+    /// <summary>Permanent numeric id from <c>ids.lock.json</c>.</summary>
+    public uint StableId { get; }
+
+    /// <summary>Backing sigdb symbol name.</summary>
+    public string Symbol { get; }
+
+    /// <summary>Human-readable display name, never null or empty.</summary>
+    public string DisplayName { get; }
+
+    /// <summary>Process side on which this function exists.</summary>
+    public GameFunctionSide Side { get; }
+
+    /// <summary>Expected execution thread.</summary>
+    public GameFunctionThread Thread { get; }
+
+    /// <summary>Access and stability tier.</summary>
+    public GameFunctionStability Stability { get; }
+
+    /// <summary>Allowed entry hook and call modes.</summary>
+    public GameFunctionModes Modes { get; }
+
+    /// <summary>Capability row gating this function, or empty when ungated.</summary>
+    public string Capability { get; }
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct EntryCallState
+{
+    public int OrigCalled;
+    public ulong OrigRax;
+    public fixed byte OrigXmm0R[16];
+}
+
+/// <summary>An active entry hook call passed to a <see cref="GameFunctionHandler"/>. Valid only during the callback.</summary>
+[Experimental("KILNX035")]
+public readonly unsafe ref struct GameFunctionCall
+{
+    private readonly GameFunctionsNative.CallRaw* _call;
+    private readonly EntryCallState* _state;
+
+    internal GameFunctionCall(GameFunctionsNative.CallRaw* call, EntryCallState* state = null)
+    {
+        _call = call;
+        _state = state;
+    }
+
+    private GameFunctionsNative.CallRaw* RequireCall() =>
+        _call != null ? _call : throw new InvalidOperationException("GameFunctionCall is not bound to an active call");
+
+    /// <summary>Stable numeric id of the game function being called.</summary>
+    public uint FunctionId => RequireCall()->FuncId;
+
+    /// <summary>Return address of the native caller, or 0 if unknown.</summary>
+    public nuint Caller => RequireCall()->Caller;
+
+    /// <summary>True if a <see cref="GameFunctionPhase.Before"/> handler cancelled the call.</summary>
+    public bool Cancelled => (RequireCall()->Flags & GameFunctionsNative.CallCancelled) != 0;
+
+    /// <summary>True if an <see cref="GameFunctionPhase.Override"/> handler is active on this call.</summary>
+    public bool Overridden => (RequireCall()->Flags & GameFunctionsNative.CallOverridden) != 0;
+
+    /// <summary>True once <see cref="CallOriginal"/> has invoked the underlying function.</summary>
+    public bool OriginalCalled => (RequireCall()->Flags & GameFunctionsNative.CallOrigCalled) != 0;
+
+    /// <summary>Marks this call cancelled (honoured during <see cref="GameFunctionPhase.Before"/> when the function permits <see cref="GameFunctionModes.Cancel"/>).</summary>
+    public void Cancel() => RequireCall()->Flags |= GameFunctionsNative.CallCancelled;
+
+    /// <summary>Invokes the underlying original function (or active test fake) at most once during an <see cref="GameFunctionPhase.Override"/> handler.</summary>
+    /// <exception cref="InvalidOperationException">Called outside an active override invocation or when <c>kiln.gate.functions</c> is unavailable.</exception>
+    public void CallOriginal()
+    {
+        var call = RequireCall();
+        var t = GameFunctionsNative.T;
+        if (t == null || t->CallOriginal == null)
+            throw new InvalidOperationException("kiln.gate.functions is unavailable");
+        var rc = t->CallOriginal(call);
+        if (rc != GameFunctionsNative.Ok)
+            throw new InvalidOperationException($"GameFunctionCall.CallOriginal failed: {GameFunctionsNative.Describe(rc)}");
+        if (_state != null && _state->OrigCalled == 0 && call->Frame != null)
+        {
+            _state->OrigRax = call->Frame->Rax;
+            Unsafe.CopyBlockUnaligned(_state->OrigXmm0R, call->Frame->Xmm0R, 16);
+            _state->OrigCalled = 1;
+        }
+    }
+
+    private HooksNative.CallFrame* RequireFrame()
+    {
+        var f = RequireCall()->Frame;
+        if (f == null) throw new InvalidOperationException("call has no active frame");
+        return f;
+    }
+
+    private ulong* IntSlot(int pos)
+    {
+        var f = RequireFrame();
+        if ((uint)pos < 4) return &f->Gpr[0] + pos;
+        if (pos < 4 || pos >= HooksNative.MaxPositions)
+            throw new ArgumentOutOfRangeException(nameof(pos), $"argument position must be in 0..{HooksNative.MaxPositions - 1}");
+        if (f->Stack == null)
+            throw new InvalidOperationException($"argument position {pos} requires stack arguments, but the call frame has none");
+        return f->Stack + (pos - 4);
+    }
+
+    private byte* FloatSlot(int pos)
+    {
+        var f = RequireFrame();
+        if ((uint)pos < 4) return &f->Xmm[0] + 16 * pos;
+        return (byte*)IntSlot(pos);
+    }
+
+    /// <summary>Reads the 64-bit integer or pointer argument at position <paramref name="pos"/> (0..19).</summary>
+    /// <param name="pos">Zero-based Win64 argument position.</param>
+    /// <returns>The raw 64-bit signed integer value.</returns>
+    public long ArgInt(int pos) => unchecked((long)*IntSlot(pos));
+
+    /// <summary>Writes the 64-bit integer or pointer argument at position <paramref name="pos"/> (0..19).</summary>
+    /// <param name="pos">Zero-based Win64 argument position.</param>
+    /// <param name="v">Value to write.</param>
+    public void SetArgInt(int pos, long v) => *IntSlot(pos) = unchecked((ulong)v);
+
+    /// <summary>Reads the 32-bit floating-point argument at position <paramref name="pos"/> (0..19).</summary>
+    /// <param name="pos">Zero-based Win64 argument position.</param>
+    /// <returns>The 32-bit float value.</returns>
+    public float ArgF32(int pos) => *(float*)FloatSlot(pos);
+
+    /// <summary>Writes the 32-bit floating-point argument at position <paramref name="pos"/> (0..19).</summary>
+    /// <param name="pos">Zero-based Win64 argument position.</param>
+    /// <param name="v">Value to write.</param>
+    public void SetArgF32(int pos, float v) => *(float*)FloatSlot(pos) = v;
+
+    /// <summary>Reads the 64-bit floating-point argument at position <paramref name="pos"/> (0..19).</summary>
+    /// <param name="pos">Zero-based Win64 argument position.</param>
+    /// <returns>The 64-bit double value.</returns>
+    public double ArgF64(int pos) => *(double*)FloatSlot(pos);
+
+    /// <summary>Writes the 64-bit floating-point argument at position <paramref name="pos"/> (0..19).</summary>
+    /// <param name="pos">Zero-based Win64 argument position.</param>
+    /// <param name="v">Value to write.</param>
+    public void SetArgF64(int pos, double v) => *(double*)FloatSlot(pos) = v;
+
+    /// <summary>Reads the integer or pointer return register (<c>rax</c>).</summary>
+    /// <returns>The 64-bit return value.</returns>
+    public long RetInt() => unchecked((long)RequireFrame()->Rax);
+
+    /// <summary>Writes the integer or pointer return register (<c>rax</c>).</summary>
+    /// <param name="v">Value to write.</param>
+    public void SetRetInt(long v) => RequireFrame()->Rax = unchecked((ulong)v);
+
+    /// <summary>Reads the 32-bit floating-point return register (low 4 bytes of <c>xmm0</c>).</summary>
+    /// <returns>The 32-bit float return value.</returns>
+    public float RetF32() => *(float*)RequireFrame()->Xmm0R;
+
+    /// <summary>Writes the 32-bit floating-point return register (low 4 bytes of <c>xmm0</c>).</summary>
+    /// <param name="v">Value to write.</param>
+    public void SetRetF32(float v) => *(float*)RequireFrame()->Xmm0R = v;
+
+    /// <summary>Reads the 64-bit floating-point return register (low 8 bytes of <c>xmm0</c>).</summary>
+    /// <returns>The 64-bit double return value.</returns>
+    public double RetF64() => *(double*)RequireFrame()->Xmm0R;
+
+    /// <summary>Writes the 64-bit floating-point return register (low 8 bytes of <c>xmm0</c>).</summary>
+    /// <param name="v">Value to write.</param>
+    public void SetRetF64(double v) => *(double*)RequireFrame()->Xmm0R = v;
+}
+
+/// <summary>Entry hook handler invoked by <see cref="GameFunctions"/>.</summary>
+/// <param name="call">Active call context valid for the duration of the handler.</param>
+[Experimental("KILNX035")]
+public delegate void GameFunctionHandler(ref GameFunctionCall call);
+
+/// <summary>Mid-function tap handler invoked by <see cref="GameFunctions"/>.</summary>
+/// <param name="regs">Register snapshot at the tap point; writes outside the tap's write mask are discarded.</param>
+/// <param name="caller">Return address of the native caller, or 0 if unknown.</param>
+[Experimental("KILNX035")]
+public delegate void GameFunctionTapHandler(ref Registers regs, nuint caller);
+
+/// <summary>
+/// Managed interface to Kiln's canonical <c>gameFunctions</c> registry (<c>kiln.gate.functions</c> v1): inspect
+/// cataloged game functions and override conflicts, and subscribe advanced-mod entry hooks and mid-function register
+/// taps with single-hook multiplexing and automatic unload cleanup.
+/// </summary>
+[Experimental("KILNX035")]
+public static unsafe partial class GameFunctions
+{
+    internal sealed class EntryReg(
+        GameFunctionHandler handler,
+        GameFunctionPhase phase,
+        ModContext mod,
+        StrongBox<long> inFlight,
+        long cookie,
+        long install) : Hooks.Reg(mod, inFlight, cookie, install)
+    {
+        public readonly GameFunctionHandler Handler = handler;
+        public readonly GameFunctionPhase Phase = phase;
+    }
+
+    internal sealed class TapReg(
+        GameFunctionTapHandler handler,
+        ModContext mod,
+        StrongBox<long> inFlight,
+        long cookie,
+        long install) : Hooks.Reg(mod, inFlight, cookie, install)
+    {
+        public readonly GameFunctionTapHandler Handler = handler;
+    }
+
+    internal sealed class TypedBridgeReg(
+        SigHandler handler,
+        SigDescriptor sig,
+        ModContext mod,
+        StrongBox<long> inFlight,
+        long cookie,
+        long install) : Hooks.Reg(mod, inFlight, cookie, install)
+    {
+        public readonly SigHandler Handler = handler;
+        public readonly SigDescriptor Sig = sig;
+    }
+
+    private static readonly ConcurrentDictionary<long, EntryReg> EntrySubs = new();
+    private static readonly ConcurrentDictionary<long, TapReg> TapSubs = new();
+    private static readonly ConcurrentDictionary<long, TypedBridgeReg> TypedSubs = new();
+    private static long _nextCookie;
+    private static long _nextInstall;
+
+    /// <summary>True when the native <c>kiln.gate.functions</c> v1 service is loaded on this build.</summary>
+    public static bool Available => GameFunctionsNative.Available;
+
+    /// <summary>Returns metadata and live status for every cataloged game function.</summary>
+    /// <returns>All registered game functions, or an empty list when <see cref="Available"/> is false.</returns>
+    public static IReadOnlyList<GameFunctionInfo> All()
+    {
+        var t = GameFunctionsNative.T;
+        if (t == null || t->Count == null || t->At == null) return [];
+        var count = t->Count();
+        if (count == 0) return [];
+        var list = new List<GameFunctionInfo>((int)Math.Min(count, 65536u));
+        for (uint i = 0; i < count; i++)
+        {
+            if (GameFunctionsNative.TryAt(i, out var raw))
+                list.Add(ToInfo(ref raw));
+        }
+        return list;
+    }
+
+    /// <summary>Looks up a cataloged game function by its canonical id.</summary>
+    /// <param name="id">Canonical Kiln function id (for example <c>"combat.applyDamage"</c>).</param>
+    /// <returns>The function metadata, or null if not found or unavailable.</returns>
+    /// <exception cref="ArgumentException"><paramref name="id"/> is null or empty.</exception>
+    public static GameFunctionInfo? Find(string id)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(id);
+        return GameFunctionsNative.TryFind(id, out var raw) ? ToInfo(ref raw) : null;
+    }
+
+    /// <summary>Looks up a cataloged game function by its backing sigdb symbol name.</summary>
+    /// <param name="symbol">Backing sigdb symbol name.</param>
+    /// <returns>The function metadata, or null if not found or unavailable.</returns>
+    /// <exception cref="ArgumentException"><paramref name="symbol"/> is null or empty.</exception>
+    public static GameFunctionInfo? FindBySymbol(string symbol)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(symbol);
+        return GameFunctionsNative.TryFindBySymbol(symbol, out var raw) ? ToInfo(ref raw) : null;
+    }
+
+    /// <summary>Looks up a declared mid-function tap by parent function id and tap name.</summary>
+    /// <param name="id">Canonical id of the parent game function.</param>
+    /// <param name="tapName">Name of the tap within the parent function.</param>
+    /// <returns>The tap metadata, or null if not found or unavailable.</returns>
+    /// <exception cref="ArgumentException"><paramref name="id"/> or <paramref name="tapName"/> is null or empty.</exception>
+    public static GameFunctionTapInfo? FindTap(string id, string tapName)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(id);
+        ArgumentException.ThrowIfNullOrEmpty(tapName);
+        if (!GameFunctionsNative.TryFind(id, out var fn)) return null;
+        for (uint ti = 0; ti < fn.TapCount; ti++)
+        {
+            if (GameFunctionsNative.TryTapInfo(fn.StableId, ti, out var raw) &&
+                string.Equals(GameFunctionsNative.ReadCString(raw.Name, 64), tapName, StringComparison.Ordinal))
+            {
+                return ToTapInfo(ref raw);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Returns all active override conflicts currently reported by <c>kiln.gate.functions</c>.</summary>
+    /// <returns>Active override conflicts, or an empty list when none exist or the service is unavailable.</returns>
+    public static IReadOnlyList<GameFunctionConflict> Conflicts()
+    {
+        var json = GameFunctionsNative.ReadReportJson();
+        if (string.IsNullOrEmpty(json)) return [];
+        try
+        {
+            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("conflicts", out var arr) ||
+                arr.ValueKind != JsonValueKind.Array)
+                return [];
+            var result = new List<GameFunctionConflict>();
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var funcId = GetStr(item, "function");
+                if (funcId.Length == 0) continue;
+                var displayName = GetStr(item, "displayName");
+                if (displayName.Length == 0) displayName = DisplayNames.FromKilnName(funcId);
+                var symbol = GetStr(item, "symbol");
+                var kind = GetStr(item, "kind");
+                if (kind.Length == 0) kind = "override";
+                var winner = GetStr(item, "winner");
+                var winnerLabel = GetStr(item, "winnerLabel");
+                var losers = new List<string>();
+                if (item.TryGetProperty("losers", out var losersEl) && losersEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var l in losersEl.EnumerateArray())
+                    {
+                        if (l.ValueKind == JsonValueKind.String)
+                        {
+                            var s = l.GetString() ?? "";
+                            if (s.Length > 0) losers.Add(s);
+                        }
+                        else if (l.ValueKind == JsonValueKind.Object)
+                        {
+                            var owner = GetStr(l, "owner");
+                            if (owner.Length == 0) owner = GetStr(l, "label");
+                            if (owner.Length > 0) losers.Add(owner);
+                        }
+                    }
+                }
+                result.Add(new GameFunctionConflict(funcId, displayName, symbol, kind, winner, winnerLabel, losers));
+            }
+            return result;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    // ---- Entry subscriptions ----
+
+    /// <summary>Subscribes a read-only <see cref="GameFunctionPhase.Observe"/> handler to <paramref name="id"/>.</summary>
+    /// <param name="id">Canonical Kiln function identifier.</param>
+    /// <param name="handler">Callback invoked on a read-only call snapshot after execution completes.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult Observe(string id, GameFunctionHandler handler, int priority = 0)
+        => SubscribeEntry("GameFunctions.Observe", id, 0, GameFunctionPhase.Observe, handler, priority);
+
+    /// <summary>Subscribes a read-only <see cref="GameFunctionPhase.Observe"/> handler using <paramref name="descriptor"/>.</summary>
+    /// <param name="descriptor">Function descriptor.</param>
+    /// <param name="handler">Callback invoked on a read-only call snapshot after execution completes.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult Observe(GameFunctionDescriptor descriptor, GameFunctionHandler handler, int priority = 0)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return SubscribeEntry("GameFunctions.Observe", descriptor.Id, descriptor.StableId, GameFunctionPhase.Observe, handler, priority);
+    }
+
+    /// <summary>Subscribes a <see cref="GameFunctionPhase.Before"/> handler to <paramref name="id"/>.</summary>
+    /// <param name="id">Canonical Kiln function identifier.</param>
+    /// <param name="handler">Callback invoked before the original function runs.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult Before(string id, GameFunctionHandler handler, int priority = 0)
+        => SubscribeEntry("GameFunctions.Before", id, 0, GameFunctionPhase.Before, handler, priority);
+
+    /// <summary>Subscribes a <see cref="GameFunctionPhase.Before"/> handler using <paramref name="descriptor"/>.</summary>
+    /// <param name="descriptor">Function descriptor.</param>
+    /// <param name="handler">Callback invoked before the original function runs.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult Before(GameFunctionDescriptor descriptor, GameFunctionHandler handler, int priority = 0)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return SubscribeEntry("GameFunctions.Before", descriptor.Id, descriptor.StableId, GameFunctionPhase.Before, handler, priority);
+    }
+
+    /// <summary>Subscribes an <see cref="GameFunctionPhase.After"/> handler to <paramref name="id"/>.</summary>
+    /// <param name="id">Canonical Kiln function identifier.</param>
+    /// <param name="handler">Callback invoked after the original or override completes.</param>
+    /// <param name="priority">Lower priority runs first (LIFO nesting with <see cref="Before(string, GameFunctionHandler, int)"/>).</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult After(string id, GameFunctionHandler handler, int priority = 0)
+        => SubscribeEntry("GameFunctions.After", id, 0, GameFunctionPhase.After, handler, priority);
+
+    /// <summary>Subscribes an <see cref="GameFunctionPhase.After"/> handler using <paramref name="descriptor"/>.</summary>
+    /// <param name="descriptor">Function descriptor.</param>
+    /// <param name="handler">Callback invoked after the original or override completes.</param>
+    /// <param name="priority">Lower priority runs first (LIFO nesting).</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult After(GameFunctionDescriptor descriptor, GameFunctionHandler handler, int priority = 0)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return SubscribeEntry("GameFunctions.After", descriptor.Id, descriptor.StableId, GameFunctionPhase.After, handler, priority);
+    }
+
+    /// <summary>Subscribes an <see cref="GameFunctionPhase.Override"/> handler to <paramref name="id"/>.</summary>
+    /// <param name="id">Canonical Kiln function identifier.</param>
+    /// <param name="handler">Callback replacing or wrapping the original function.</param>
+    /// <param name="priority">Diagnostic priority hint (latest override registration wins on conflict).</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult Override(string id, GameFunctionHandler handler, int priority = 0)
+        => SubscribeEntry("GameFunctions.Override", id, 0, GameFunctionPhase.Override, handler, priority);
+
+    /// <summary>Subscribes an <see cref="GameFunctionPhase.Override"/> handler using <paramref name="descriptor"/>.</summary>
+    /// <param name="descriptor">Function descriptor.</param>
+    /// <param name="handler">Callback replacing or wrapping the original function.</param>
+    /// <param name="priority">Diagnostic priority hint (latest override registration wins on conflict).</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult Override(GameFunctionDescriptor descriptor, GameFunctionHandler handler, int priority = 0)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return SubscribeEntry("GameFunctions.Override", descriptor.Id, descriptor.StableId, GameFunctionPhase.Override, handler, priority);
+    }
+
+    // ---- Tap subscriptions ----
+
+    /// <summary>Subscribes a read-only <see cref="GameFunctionTapMode.Observe"/> handler to a mid-function tap.</summary>
+    /// <param name="id">Canonical id of the parent game function.</param>
+    /// <param name="tapName">Declared tap name.</param>
+    /// <param name="handler">Callback receiving a read-only register snapshot.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult TapObserve(string id, string tapName, GameFunctionTapHandler handler, int priority = 0)
+        => SubscribeTap("GameFunctions.TapObserve", id, 0, tapName, GameFunctionTapMode.Observe, handler, priority);
+
+    /// <summary>Subscribes a read-only <see cref="GameFunctionTapMode.Observe"/> handler to a mid-function tap using <paramref name="descriptor"/>.</summary>
+    /// <param name="descriptor">Parent function descriptor.</param>
+    /// <param name="tapName">Declared tap name.</param>
+    /// <param name="handler">Callback receiving a read-only register snapshot.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult TapObserve(GameFunctionDescriptor descriptor, string tapName, GameFunctionTapHandler handler, int priority = 0)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return SubscribeTap("GameFunctions.TapObserve", descriptor.Id, descriptor.StableId, tapName, GameFunctionTapMode.Observe, handler, priority);
+    }
+
+    /// <summary>Subscribes a writable <see cref="GameFunctionTapMode.Modify"/> handler to a mid-function tap.</summary>
+    /// <param name="id">Canonical id of the parent game function.</param>
+    /// <param name="tapName">Declared tap name.</param>
+    /// <param name="handler">Callback modifying registers permitted by the tap's write mask.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult TapModify(string id, string tapName, GameFunctionTapHandler handler, int priority = 0)
+        => SubscribeTap("GameFunctions.TapModify", id, 0, tapName, GameFunctionTapMode.Modify, handler, priority);
+
+    /// <summary>Subscribes a writable <see cref="GameFunctionTapMode.Modify"/> handler to a mid-function tap using <paramref name="descriptor"/>.</summary>
+    /// <param name="descriptor">Parent function descriptor.</param>
+    /// <param name="tapName">Declared tap name.</param>
+    /// <param name="handler">Callback modifying registers permitted by the tap's write mask.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult TapModify(GameFunctionDescriptor descriptor, string tapName, GameFunctionTapHandler handler, int priority = 0)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return SubscribeTap("GameFunctions.TapModify", descriptor.Id, descriptor.StableId, tapName, GameFunctionTapMode.Modify, handler, priority);
+    }
+
+    // ---- Internal subscription implementation & TypedHooks bridge ----
+
+    private static HookResult SubscribeEntry(string api, string id, uint stableHint, GameFunctionPhase phase,
+        GameFunctionHandler handler, int priority)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(id);
+        ArgumentNullException.ThrowIfNull(handler);
+        var mod = HooksGate.RequireAdvanced(api);
+        var t = GameFunctionsNative.T;
+        if (t == null || t->Subscribe == null)
+            return Refused(mod, id, "gameFunctions: kiln.gate.functions is unavailable on this build");
+
+        if (!TryResolveFunction(id, stableHint, out var info))
+            return Refused(mod, id, $"gameFunctions: unknown function '{id}'");
+
+        if ((GameFunctionStability)info.Stability != GameFunctionStability.Advanced)
+            return Refused(mod, id, $"gameFunctions: stability denied for '{id}' (tier {(GameFunctionStability)info.Stability}; mods may only hook Advanced functions)");
+
+        var owner = OwnerOf(mod);
+        var labelBytes = Encoding.UTF8.GetBytes(id);
+        lock (HooksGate.Lifecycle)
+        {
+            HooksGate.RequireOpen(api, mod);
+            var inFlight = HooksGate.Current(mod).InFlight;
+            var cookie = Interlocked.Increment(ref _nextCookie);
+            var install = Interlocked.Increment(ref _nextInstall);
+            var reg = new EntryReg(handler, phase, mod, inFlight, cookie, install);
+            EntrySubs[cookie] = reg;
+
+            ulong native = 0;
+            int rc;
+            fixed (byte* lp = labelBytes)
+            {
+                var desc = new GameFunctionsNative.SubDescRaw
+                {
+                    Size = (uint)sizeof(GameFunctionsNative.SubDescRaw),
+                    FuncId = info.StableId,
+                    Phase = (uint)phase,
+                    Priority = priority,
+                    Flags = GameFunctionsNative.SubChecked | GameFunctionsNative.SubAdvancedMod,
+                    Label = new GameFunctionsNative.StrRaw { Ptr = lp, Len = (nuint)labelBytes.Length },
+                };
+                rc = t->Subscribe(owner, &desc, &EntryDispatch, (void*)(nint)cookie, &native);
+            }
+            if (rc != GameFunctionsNative.Ok)
+            {
+                EntrySubs.TryRemove(KeyValuePair.Create(cookie, reg));
+                return Refused(mod, id, FormatRefusal(id, rc));
+            }
+            reg.Native = native;
+            if (!mod.Alive || mod.Unloading)
+            {
+                EntrySubs.TryRemove(KeyValuePair.Create(cookie, reg));
+                if (t->Unsubscribe != null && native != 0) t->Unsubscribe(native);
+                HooksGate.Untrack(mod);
+                throw !mod.Alive ? HooksGate.Retired(api, mod) : HooksGate.Unloading(api, mod);
+            }
+            mod.Log.Info($"hooks: gameFunctions {phase} on {id} (priority {priority})");
+            return new HookResult(true, null, new HookHandle(cookie, native, install, isGameFunction: true));
+        }
+    }
+
+    private static HookResult SubscribeTap(string api, string id, uint stableHint, string tapName,
+        GameFunctionTapMode mode, GameFunctionTapHandler handler, int priority)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(id);
+        ArgumentException.ThrowIfNullOrEmpty(tapName);
+        ArgumentNullException.ThrowIfNull(handler);
+        var mod = HooksGate.RequireAdvanced(api);
+        var t = GameFunctionsNative.T;
+        if (t == null || t->SubscribeTap == null)
+            return Refused(mod, $"{id}#{tapName}", "gameFunctions: kiln.gate.functions is unavailable on this build");
+
+        if (!TryResolveFunction(id, stableHint, out var info))
+            return Refused(mod, $"{id}#{tapName}", $"gameFunctions: unknown function '{id}'");
+
+        if ((GameFunctionStability)info.Stability != GameFunctionStability.Advanced)
+            return Refused(mod, $"{id}#{tapName}", $"gameFunctions: stability denied for '{id}' (tier {(GameFunctionStability)info.Stability}; mods may only hook Advanced functions)");
+
+        uint tapIndex = uint.MaxValue;
+        for (uint ti = 0; ti < info.TapCount; ti++)
+        {
+            if (GameFunctionsNative.TryTapInfo(info.StableId, ti, out var tapInfo) &&
+                string.Equals(GameFunctionsNative.ReadCString(tapInfo.Name, 64), tapName, StringComparison.Ordinal))
+            {
+                tapIndex = ti;
+                break;
+            }
+        }
+        if (tapIndex == uint.MaxValue)
+            return Refused(mod, $"{id}#{tapName}", $"gameFunctions: unknown tap '{tapName}' on '{id}'");
+
+        var owner = OwnerOf(mod);
+        var label = $"{id}#{tapName}";
+        var labelBytes = Encoding.UTF8.GetBytes(label);
+        lock (HooksGate.Lifecycle)
+        {
+            HooksGate.RequireOpen(api, mod);
+            var inFlight = HooksGate.Current(mod).InFlight;
+            var cookie = Interlocked.Increment(ref _nextCookie);
+            var install = Interlocked.Increment(ref _nextInstall);
+            var reg = new TapReg(handler, mod, inFlight, cookie, install);
+            TapSubs[cookie] = reg;
+
+            ulong native = 0;
+            int rc;
+            fixed (byte* lp = labelBytes)
+            {
+                var desc = new GameFunctionsNative.TapDescRaw
+                {
+                    Size = (uint)sizeof(GameFunctionsNative.TapDescRaw),
+                    FuncId = info.StableId,
+                    TapIndex = tapIndex,
+                    Mode = (uint)mode,
+                    Priority = priority,
+                    Flags = GameFunctionsNative.SubChecked | GameFunctionsNative.SubAdvancedMod,
+                    Label = new GameFunctionsNative.StrRaw { Ptr = lp, Len = (nuint)labelBytes.Length },
+                };
+                rc = t->SubscribeTap(owner, &desc, &TapDispatch, (void*)(nint)cookie, &native);
+            }
+            if (rc != GameFunctionsNative.Ok)
+            {
+                TapSubs.TryRemove(KeyValuePair.Create(cookie, reg));
+                return Refused(mod, label, FormatRefusal(label, rc));
+            }
+            reg.Native = native;
+            if (!mod.Alive || mod.Unloading)
+            {
+                TapSubs.TryRemove(KeyValuePair.Create(cookie, reg));
+                if (t->Unsubscribe != null && native != 0) t->Unsubscribe(native);
+                HooksGate.Untrack(mod);
+                throw !mod.Alive ? HooksGate.Retired(api, mod) : HooksGate.Unloading(api, mod);
+            }
+            mod.Log.Info($"hooks: gameFunctions tap {mode} on {label} (priority {priority})");
+            return new HookResult(true, null, new HookHandle(cookie, native, install, isGameFunction: true));
+        }
+    }
+
+    /// <summary>Routes a <see cref="TypedHooks.Detour"/> for a registered <c>gameFunctions</c> entry through
+    /// <c>kiln.gate.functions</c> as an <see cref="GameFunctionPhase.Override"/> subscription. Returns null when
+    /// <c>kiln.hooks</c> could not check every thread on the first detour and retry attempts remain.</summary>
+    internal static HookResult? TryInstallTypedOverride(string api, ModContext mod, SigDescriptor sig,
+        in GameFunctionsNative.InfoRaw info, SigHandler handler, int priority, int attempt)
+    {
+        var t = GameFunctionsNative.T;
+        if (t == null || t->Subscribe == null)
+            return Refused(mod, sig.Symbol, "gameFunctions: kiln.gate.functions is unavailable on this build");
+
+        var owner = OwnerOf(mod);
+        var labelBytes = Encoding.UTF8.GetBytes(sig.Symbol);
+        lock (HooksGate.Lifecycle)
+        {
+            HooksGate.RequireOpen(api, mod);
+            var inFlight = HooksGate.Current(mod).InFlight;
+            var cookie = Interlocked.Increment(ref _nextCookie);
+            var install = Interlocked.Increment(ref _nextInstall);
+            var reg = new TypedBridgeReg(handler, sig, mod, inFlight, cookie, install);
+            TypedSubs[cookie] = reg;
+
+            ulong native = 0;
+            int rc;
+            fixed (byte* lp = labelBytes)
+            {
+                var desc = new GameFunctionsNative.SubDescRaw
+                {
+                    Size = (uint)sizeof(GameFunctionsNative.SubDescRaw),
+                    FuncId = info.StableId,
+                    Phase = (uint)GameFunctionPhase.Override,
+                    Priority = priority,
+                    Flags = GameFunctionsNative.SubChecked | GameFunctionsNative.SubAdvancedMod,
+                    Label = new GameFunctionsNative.StrRaw { Ptr = lp, Len = (nuint)labelBytes.Length },
+                };
+                rc = t->Subscribe(owner, &desc, &TypedDispatch, (void*)(nint)cookie, &native);
+            }
+            if (rc != GameFunctionsNative.Ok)
+            {
+                TypedSubs.TryRemove(KeyValuePair.Create(cookie, reg));
+                if (rc == HooksNative.Unchecked && attempt < TypedHooks.CheckedInstallAttempts)
+                {
+                    mod.Log.Info($"hooks: typed hook on {sig.Symbol} via gameFunctions: kiln.hooks could not check every thread before writing its " +
+                                 $"first detour (nothing was written); trying again at the next safe tick (attempt {attempt} of {TypedHooks.CheckedInstallAttempts})");
+                    return null;
+                }
+                return Refused(mod, sig.Symbol, FormatRefusal(sig.Symbol, rc));
+            }
+            reg.Native = native;
+            if (!mod.Alive || mod.Unloading)
+            {
+                TypedSubs.TryRemove(KeyValuePair.Create(cookie, reg));
+                if (t->Unsubscribe != null && native != 0) t->Unsubscribe(native);
+                HooksGate.Untrack(mod);
+                throw !mod.Alive ? HooksGate.Retired(api, mod) : HooksGate.Unloading(api, mod);
+            }
+            mod.Log.Info($"hooks: typed hook on {sig.Symbol} via gameFunctions (priority {priority})");
+            return new HookResult(true, null, new HookHandle(cookie, native, install, isGameFunction: true));
+        }
+    }
+
+    // ---- Unmanaged reverse P/Invoke trampolines ----
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void EntryDispatch(GameFunctionsNative.CallRaw* call, void* user)
+    {
+        EntryReg? reg = null;
+        var frame = call != null ? call->Frame : null;
+        var key = (long)user;
+        EntryCallState entryState = default;
+        uint prevFlags = call != null ? call->Flags : 0;
+        HooksNative.CallFrame savedFrame = frame != null ? *frame : default;
+        var haveSaved = false;
+        try
+        {
+            if (call == null || frame == null || !EntrySubs.TryGetValue(key, out reg))
+            {
+                FailOpenOverride(call);
+                return;
+            }
+            var box = reg.InFlight;
+            var failOpen = false;
+            Interlocked.Increment(ref box.Value);
+            try
+            {
+                if (!EntrySubs.TryGetValue(key, out var again) || !ReferenceEquals(again, reg) ||
+                    !reg.Mod.Alive || reg.Mod.Unloading)
+                {
+                    failOpen = true;
+                }
+                else
+                {
+                    haveSaved = true;
+                    var outer = ModContext.CurrentMod;
+                    ModContext.CurrentMod = reg.Mod;
+                    try
+                    {
+                        var managed = new GameFunctionCall(call, &entryState);
+                        reg.Handler(ref managed);
+                    }
+                    finally
+                    {
+                        ModContext.CurrentMod = outer;
+                    }
+                }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref box.Value);
+            }
+            if (failOpen)
+                FailOpenOverride(call);
+        }
+        catch (Exception e)
+        {
+            Hooks.ReportFault(reg, "game function", e);
+            if (call != null && frame != null && haveSaved && reg is not null)
+            {
+                switch (reg.Phase)
+                {
+                    case GameFunctionPhase.Before:
+                        call->Flags = prevFlags;
+                        Unsafe.CopyBlockUnaligned(frame->Gpr, savedFrame.Gpr, 4 * sizeof(ulong));
+                        Unsafe.CopyBlockUnaligned(frame->Xmm, savedFrame.Xmm, 64);
+                        frame->Rax = savedFrame.Rax;
+                        Unsafe.CopyBlockUnaligned(frame->Xmm0R, savedFrame.Xmm0R, 16);
+                        break;
+                    case GameFunctionPhase.After:
+                        frame->Rax = savedFrame.Rax;
+                        Unsafe.CopyBlockUnaligned(frame->Xmm0R, savedFrame.Xmm0R, 16);
+                        break;
+                    case GameFunctionPhase.Override:
+                        if (entryState.OrigCalled != 0)
+                        {
+                            frame->Rax = entryState.OrigRax;
+                            Unsafe.CopyBlockUnaligned(frame->Xmm0R, entryState.OrigXmm0R, 16);
+                        }
+                        else
+                        {
+                            call->Flags = prevFlags;
+                            FailOpenOverride(call);
+                        }
+                        break;
+                }
+            }
+            else if (reg is { Phase: GameFunctionPhase.Override })
+            {
+                FailOpenOverride(call);
+            }
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void TapDispatch(HooksNative.RegsRaw* regs, nuint caller, void* user)
+    {
+        TapReg? reg = null;
+        if (regs == null) return;
+        var saved = *regs;
+        var key = (long)user;
+        try
+        {
+            if (!TapSubs.TryGetValue(key, out reg)) return;
+            var box = reg.InFlight;
+            Interlocked.Increment(ref box.Value);
+            try
+            {
+                if (!TapSubs.TryGetValue(key, out var again) || !ReferenceEquals(again, reg) ||
+                    !reg.Mod.Alive || reg.Mod.Unloading)
+                    return;
+                var outer = ModContext.CurrentMod;
+                ModContext.CurrentMod = reg.Mod;
+                try { reg.Handler(ref Unsafe.AsRef<Registers>(regs), caller); }
+                finally { ModContext.CurrentMod = outer; }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref box.Value);
+            }
+        }
+        catch (Exception e)
+        {
+            *regs = saved;
+            Hooks.ReportFault(reg, "game function tap", e);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void TypedDispatch(GameFunctionsNative.CallRaw* call, void* user)
+    {
+        TypedBridgeReg? reg = null;
+        var frame = call != null ? call->Frame : null;
+        SigState st = default;
+        st.GameFuncCall = call;
+        var key = (long)user;
+        try
+        {
+            if (call == null || frame == null || !TypedSubs.TryGetValue(key, out reg))
+            {
+                FailOpenOverride(call);
+                return;
+            }
+            var box = reg.InFlight;
+            var failOpen = false;
+            Interlocked.Increment(ref box.Value);
+            try
+            {
+                if (!TypedSubs.TryGetValue(key, out var again) || !ReferenceEquals(again, reg) ||
+                    !reg.Mod.Alive || reg.Mod.Unloading)
+                {
+                    failOpen = true;
+                }
+                else
+                {
+                    var outer = ModContext.CurrentMod;
+                    ModContext.CurrentMod = reg.Mod;
+                    try { reg.Handler(new SigCall(frame, &st, reg.Sig)); }
+                    finally { ModContext.CurrentMod = outer; }
+                }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref box.Value);
+            }
+            if (failOpen)
+            {
+                FailOpenOverride(call);
+                return;
+            }
+            if (st.Skip != 0 && st.Called == 0)
+            {
+                if (reg.Sig.Sret) frame->Rax = frame->Gpr[0];
+                return;
+            }
+            if (st.Called == 0)
+                FailOpenOverride(call);
+        }
+        catch (Exception e)
+        {
+            Hooks.ReportFault(reg, "typed hook", e);
+            if (st.Called != 0 && frame != null)
+            {
+                frame->Rax = st.Rax;
+                Unsafe.CopyBlockUnaligned(frame->Xmm0R, st.Xmm0, 16);
+                if (reg is { Sig.Sret: true } && frame->Gpr[0] != 0 &&
+                    (reg.Sig.RetSize <= SigState.SnapshotMax || st.LargeBuffer != null))
+                {
+                    Unsafe.CopyBlockUnaligned((void*)frame->Gpr[0],
+                        st.LargeBuffer != null ? st.LargeBuffer : st.Buffer, reg.Sig.RetSize);
+                }
+            }
+            else
+            {
+                FailOpenOverride(call);
+            }
+        }
+        finally
+        {
+            NativeMemory.Free(st.LargeBuffer);
+        }
+    }
+
+    private static void FailOpenOverride(GameFunctionsNative.CallRaw* call)
+    {
+        if (call == null) return;
+        if ((call->Flags & GameFunctionsNative.CallOrigCalled) != 0) return;
+        if ((call->Flags & GameFunctionsNative.CallOverridden) == 0) return;
+        var t = GameFunctionsNative.T;
+        if (t != null && t->CallOriginal != null) t->CallOriginal(call);
+    }
+
+    // ---- Removal & unload cleanup ----
+
+    internal static void Remove(HookHandle handle, ref long cookie)
+    {
+        var c = Interlocked.Exchange(ref cookie, 0);
+        var native = Interlocked.Exchange(ref handle.Native, 0);
+        if (c == 0 && native == 0) return;
+        if (c != 0)
+        {
+            if (EntrySubs.TryGetValue(c, out var e) && e.Install == handle.Install)
+                EntrySubs.TryRemove(KeyValuePair.Create(c, e));
+            else if (TapSubs.TryGetValue(c, out var tap) && tap.Install == handle.Install)
+                TapSubs.TryRemove(KeyValuePair.Create(c, tap));
+            else if (TypedSubs.TryGetValue(c, out var tb) && tb.Install == handle.Install)
+                TypedSubs.TryRemove(KeyValuePair.Create(c, tb));
+        }
+        var t = GameFunctionsNative.T;
+        if (native != 0 && t != null && t->Unsubscribe != null)
+            t->Unsubscribe(native);
+    }
+
+    internal static void Forget(ModContext mod)
+    {
+        lock (HooksGate.Lifecycle) ForgetLocked(mod);
+    }
+
+    private static void ForgetLocked(ModContext mod)
+    {
+        var gone = new List<ulong>();
+        foreach (var kv in EntrySubs)
+            if (kv.Value.Mod == mod && EntrySubs.TryRemove(kv) && kv.Value.Native != 0) gone.Add(kv.Value.Native);
+        foreach (var kv in TapSubs)
+            if (kv.Value.Mod == mod && TapSubs.TryRemove(kv) && kv.Value.Native != 0) gone.Add(kv.Value.Native);
+        foreach (var kv in TypedSubs)
+            if (kv.Value.Mod == mod && TypedSubs.TryRemove(kv) && kv.Value.Native != 0) gone.Add(kv.Value.Native);
+        var t = GameFunctionsNative.T;
+        if (t != null && t->Unsubscribe != null)
+        {
+            foreach (var h in gone) t->Unsubscribe(h);
+        }
+    }
+
+    // ---- Helpers ----
+
+    internal static ulong OwnerOf(ModContext mod) => mod.Owner != 0 ? mod.Owner : HookCookies.Owner(mod);
+
+    private static bool TryResolveFunction(string id, uint stableHint, out GameFunctionsNative.InfoRaw info)
+    {
+        if (stableHint != 0 && GameFunctionsNative.TryInfo(stableHint, out info))
+        {
+            fixed (GameFunctionsNative.InfoRaw* p = &info)
+            {
+                if (string.Equals(GameFunctionsNative.ReadCString(p->Id, 96), id, StringComparison.Ordinal))
+                    return true;
+            }
+        }
+        return GameFunctionsNative.TryFind(id, out info);
+    }
+
+    private static string FormatRefusal(string target, int rc) => rc == GameFunctionsNative.ErrStabilityDenied
+        ? $"gameFunctions: stability denied for '{target}' ({GameFunctionsNative.Describe(rc)})"
+        : $"gameFunctions: '{target}' refused ({GameFunctionsNative.Describe(rc)})";
+
+    private static HookResult Refused(ModContext mod, string target, string reason)
+    {
+        mod.Log.Warn($"hooks: {target} refused: {reason}");
+        try
+        {
+            if (Events.HasSubscribers<HookRefusedEvent>())
+            {
+                var ev = new HookRefusedEvent(mod.Info.Id, target, reason);
+                if (Game.IsTickThread) Events.Post(ev);
+                else Events.Enqueue(ev);
+            }
+        }
+        catch (Exception)
+        {
+            // Never fail refusal reporting if event bus queue is full or subscriber faults.
+        }
+        return new HookResult(false, reason, null);
+    }
+
+    private static GameFunctionInfo ToInfo(ref GameFunctionsNative.InfoRaw raw)
+    {
+        fixed (GameFunctionsNative.InfoRaw* p = &raw)
+        {
+            var id = GameFunctionsNative.ReadCString(p->Id, 96);
+            var symbol = GameFunctionsNative.ReadCString(p->Symbol, 96);
+            var cap = GameFunctionsNative.ReadCString(p->Capability, 64);
+            var dn = GameFunctionsNative.ReadCString(p->DisplayName, 96);
+            if (dn.Length == 0) dn = DisplayNames.FromKilnName(id);
+            var state = (GameFunctionState)p->State;
+            var resolved = p->Address != 0 || state is GameFunctionState.Resolved or GameFunctionState.Hooked;
+            return new GameFunctionInfo(
+                id,
+                p->StableId,
+                symbol,
+                dn,
+                cap,
+                (GameFunctionSide)p->Side,
+                (GameFunctionThread)p->Thread,
+                (GameFunctionStability)p->Stability,
+                (GameFunctionModes)p->Modes,
+                (int)p->TapCount,
+                state,
+                (int)p->SubscriberCount,
+                (int)p->OverrideCount,
+                (int)p->ConflictCount,
+                resolved);
+        }
+    }
+
+    private static GameFunctionTapInfo ToTapInfo(ref GameFunctionsNative.TapInfoRaw raw)
+    {
+        fixed (GameFunctionsNative.TapInfoRaw* p = &raw)
+        {
+            var name = GameFunctionsNative.ReadCString(p->Name, 64);
+            var symbol = GameFunctionsNative.ReadCString(p->Symbol, 96);
+            var cap = GameFunctionsNative.ReadCString(p->Capability, 64);
+            var state = (GameFunctionState)p->State;
+            var resolved = p->Address != 0 || state is GameFunctionState.Resolved or GameFunctionState.Hooked;
+            return new GameFunctionTapInfo(
+                p->FuncId,
+                (int)p->TapIndex,
+                name,
+                symbol,
+                cap,
+                (GameFunctionTapMode)p->Mode,
+                p->Checked != 0,
+                state,
+                (int)p->SubscriberCount,
+                p->ReadMask,
+                p->WriteMask,
+                resolved);
+        }
+    }
+
+    private static string GetStr(JsonElement obj, string prop) =>
+        obj.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+}

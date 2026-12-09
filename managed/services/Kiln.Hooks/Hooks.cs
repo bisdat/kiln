@@ -117,7 +117,14 @@ public sealed class HookHandle : IDisposable
     // Which install of the cookie this handle made: a cookie is reused (see HookCookies), so a stale handle must not
     // remove a later install that took the same cookie. 0 for patches (no cookie).
     internal readonly long Install;
-    internal HookHandle(long cookie, ulong native, long install = 0) { _cookie = cookie; Native = native; Install = install; }
+    private readonly bool _isGameFunction;
+    internal HookHandle(long cookie, ulong native, long install = 0, bool isGameFunction = false)
+    {
+        _cookie = cookie;
+        Native = native;
+        Install = install;
+        _isGameFunction = isGameFunction;
+    }
 
     /// <summary>Removes this hook/patch. The detour stays installed if other handlers remain on the target; this
     /// owner's handler simply leaves the chain.</summary>
@@ -127,7 +134,16 @@ public sealed class HookHandle : IDisposable
         {
             Volatile.Write(ref _state, (int)HookRegistrationState.Removed);
             _deferred?.Remove(); _deferred = null;
-            Hooks.Remove(this, ref _cookie);
+            if (_isGameFunction)
+            {
+#pragma warning disable KILNX035
+                GameFunctions.Remove(this, ref _cookie);
+#pragma warning restore KILNX035
+            }
+            else
+            {
+                Hooks.Remove(this, ref _cookie);
+            }
         }
     }
     /// <summary>Removes the hook or patch, like <see cref="Remove"/>. Calling it again does nothing.</summary>

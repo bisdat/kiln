@@ -8805,6 +8805,11 @@
       "assetLayer": "{who} · {generation}",
       "assetServed": "served",
       "assetConflict": "{asset}: {text}",
+      "gameFunctionsTitle": "Game functions",
+      "gameFunctionsSub": "Canonical game functions hooked by mods and services, and override conflicts resolved in load order.",
+      "gameFunctionsSummary": "Registered: {registered} · hooked: {hooked} · subscribers: {subscribers} · conflicts: {conflicts}",
+      "gameFunctionsNoConflicts": "No game function override conflicts.",
+      "gameFunctionsConflictLine": "{winner} overrides {losers}",
       "unreadable": "The Gate's part of this report could not be read; the definitions above are not affected."
     }
   },

@@ -7464,6 +7464,11 @@
       "assetLayer": "{who} · {generation}",
       "assetServed": "ausgeliefert",
       "assetConflict": "{asset}: {text}",
+      "gameFunctionsTitle": "Spielfunktionen",
+      "gameFunctionsSub": "Kanonische Spielfunktionen, die von Mods und Diensten eingehakt werden, sowie in Ladereihenfolge aufgelöste Überschreibungskonflikte.",
+      "gameFunctionsSummary": "Registriert: {registered} · eingehakt: {hooked} · Abonnenten: {subscribers} · Konflikte: {conflicts}",
+      "gameFunctionsNoConflicts": "Keine Überschreibungskonflikte bei Spielfunktionen.",
+      "gameFunctionsConflictLine": "{winner} überschreibt {losers}",
       "unreadable": "Der Gate-Teil dieses Berichts konnte nicht gelesen werden; die Definitionen oben sind davon nicht betroffen."
     }
   },

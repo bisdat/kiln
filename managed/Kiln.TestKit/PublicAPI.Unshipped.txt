@@ -37,6 +37,17 @@ static Kiln.TestKit.RecordedClientEquip.operator !=(Kiln.TestKit.RecordedClientE
 static Kiln.TestKit.RecordedClientEquip.operator ==(Kiln.TestKit.RecordedClientEquip left, Kiln.TestKit.RecordedClientEquip right) -> bool
 static Kiln.TestKit.RecordedClientMove.operator !=(Kiln.TestKit.RecordedClientMove left, Kiln.TestKit.RecordedClientMove right) -> bool
 static Kiln.TestKit.RecordedClientMove.operator ==(Kiln.TestKit.RecordedClientMove left, Kiln.TestKit.RecordedClientMove right) -> bool
+[KILNX035]Kiln.TestKit.HarnessGameFunctions
+[KILNX035]Kiln.TestKit.HarnessGameFunctions.Add(string! id, Kiln.GameFunctionStability stability = Kiln.GameFunctionStability.Advanced, Kiln.GameFunctionModes modes = Kiln.GameFunctionModes.Call | Kiln.GameFunctionModes.Observe | Kiln.GameFunctionModes.Before | Kiln.GameFunctionModes.After | Kiln.GameFunctionModes.Cancel | Kiln.GameFunctionModes.Override, string? symbol = null, string? displayName = null, Kiln.GameFunctionSide side = Kiln.GameFunctionSide.Both, Kiln.GameFunctionThread thread = Kiln.GameFunctionThread.Any, string! capability = "", Kiln.GameFunctionState state = Kiln.GameFunctionState.Resolved, uint stableId = 0) -> Kiln.TestKit.HarnessGameFunctions!
+[KILNX035]Kiln.TestKit.HarnessGameFunctions.AddTap(string! functionId, string! tapName, Kiln.GameFunctionTapMode mode = Kiln.GameFunctionTapMode.Observe, ulong readMask = 18446744073709551615, ulong writeMask = 0, string? symbol = null, string! capability = "", bool checkInstall = false) -> Kiln.TestKit.HarnessGameFunctions!
+[KILNX035]Kiln.TestKit.HarnessGameFunctions.Conflicts() -> System.Collections.Generic.IReadOnlyList<Kiln.GameFunctionConflict!>!
+[KILNX035]Kiln.TestKit.HarnessGameFunctions.Invoke(string! id, params long[]! args) -> long
+[KILNX035]Kiln.TestKit.HarnessGameFunctions.Invoke(string! id, System.Func<long[]!, long>? original, params long[]! args) -> long
+[KILNX035]Kiln.TestKit.HarnessGameFunctions.OverrideCount(string! id) -> int
+[KILNX035]Kiln.TestKit.HarnessGameFunctions.SetCallHandler(string! id, System.Func<long[]!, long>? handler) -> Kiln.TestKit.HarnessGameFunctions!
+[KILNX035]Kiln.TestKit.HarnessGameFunctions.SubscriberCount(string! id) -> int
+[KILNX035]Kiln.TestKit.HarnessGameFunctions.TriggerTap(string! functionId, string! tapName, Kiln.Registers initial = default(Kiln.Registers), nuint caller = 0) -> Kiln.Registers
+[KILNX035]Kiln.TestKit.KilnHarness.GameFunctions.get -> Kiln.TestKit.HarnessGameFunctions!
 ~override Kiln.TestKit.RecordedClientEquip.Equals(object obj) -> bool
 ~override Kiln.TestKit.RecordedClientEquip.ToString() -> string
 ~override Kiln.TestKit.RecordedClientMove.Equals(object obj) -> bool

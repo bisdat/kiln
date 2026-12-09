@@ -7812,6 +7812,11 @@
       "assetLayer": "{who} · {generation}",
       "assetServed": "отдаётся",
       "assetConflict": "{asset}: {text}",
+      "gameFunctionsTitle": "Функции игры",
+      "gameFunctionsSub": "Канонические функции игры, перехватываемые модами и сервисами, и конфликты переопределения, разрешённые в порядке загрузки.",
+      "gameFunctionsSummary": "Зарегистрировано: {registered} · перехвачено: {hooked} · подписчиков: {subscribers} · конфликтов: {conflicts}",
+      "gameFunctionsNoConflicts": "Конфликтов переопределения функций игры нет.",
+      "gameFunctionsConflictLine": "{winner} переопределяет {losers}",
       "unreadable": "Часть Gate в этом отчёте прочитать не удалось; определения выше это не затрагивает."
     }
   },

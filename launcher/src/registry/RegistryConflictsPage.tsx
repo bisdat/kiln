@@ -87,7 +87,7 @@ function RegistryFor({ gameId }: { gameId: string }) {
             {x.reason && <p>{x.reason}</p>}
           </article>} /></Card>}
         </>}
-        <GateCards r={r} />
+        <GateCards r={r} ids={ids} />
       </>}
   </Page>;
 }
@@ -140,7 +140,7 @@ function FieldChain({ field: f, ids }: { field: RegistryField; ids: boolean }) {
 
 /** The Gate's sections (DESIGN 7.3, since 0.2.0-dev.32 round 3), after the definitions: live values and removed mods' values,
  * events and actions, raw memory, other loaders, then the assets and the declared registries. */
-function GateCards({ r }: { r: RegistryReport }) {
+function GateCards({ r, ids }: { r: RegistryReport; ids: boolean }) {
   const t = useT();
   const language = useLanguage();
   const g = r.gate;
@@ -174,6 +174,17 @@ function GateCards({ r }: { r: RegistryReport }) {
     {g && <Card title={t("registry.gate.loadersTitle")} sub={t("registry.gate.loadersSub")} data-testid="registry-loaders">
       <Rows rows={g.loaders} empty={t("registry.gate.loadersNone")} render={(x, i) => <article key={i} className="registry-line">
         <p>{x.text}</p>{x.ownCode && <p className="registry-hint">{t("registry.gate.ownCode")}</p>}{x.detail && <p className="registry-hint">{x.detail}</p>}
+      </article>} />
+    </Card>}
+    {r.gameFunctions && (r.gameFunctions.conflicts.length > 0 || r.gameFunctions.functions.length > 0 || r.gameFunctions.hooked > 0) && <Card title={t("registry.gate.gameFunctionsTitle")} sub={t("registry.gate.gameFunctionsSub")} data-testid="registry-game-functions">
+      <p>{t("registry.gate.gameFunctionsSummary", { registered: r.gameFunctions.registered, hooked: r.gameFunctions.hooked, subscribers: r.gameFunctions.subscribers, conflicts: r.gameFunctions.conflictsCount })}</p>
+      {r.gameFunctions.omitted > 0 && <p className="k-tone-warn" data-testid="registry-game-functions-omitted">{t("registry.partialRows", { count: r.gameFunctions.omitted })}</p>}
+      <Rows rows={r.gameFunctions.conflicts} empty={t("registry.gate.gameFunctionsNoConflicts")} render={(x, i) => <article key={i} className="registry-line" data-testid="registry-game-function-conflict">
+        <div className="registry-line-head">
+          <strong><EntryName id={x.id} name={ids ? "" : x.name} /></strong>
+          <StatusPill tone="warn">{x.kind}</StatusPill>
+        </div>
+        <p>{t("registry.gate.gameFunctionsConflictLine", { winner: x.winner, losers: x.losers.join(", ") })}</p>
       </article>} />
     </Card>}
     {(r.assets.length > 0 || r.assetConflicts.length > 0) && <Card title={t("registry.gate.assetsTitle")} sub={t("registry.gate.assetsSub")} data-testid="registry-assets">

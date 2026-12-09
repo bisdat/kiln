@@ -57,6 +57,12 @@ export interface RegistryGate {
 }
 export interface RegistryDeclared { text: string; refused: string[] }
 export interface RegistryAsset { text: string; layers: string[] }
+export interface RegistryGameFunctionConflict { id: string; name: string; kind: string; winner: string; losers: string[] }
+export interface RegistryGameFunctionRow { id: string; name: string; side: string; stability: string; state: string; hooked: boolean; subscribers: number }
+export interface RegistryGameFunctions {
+  registered: number; resolved: number; hooked: number; subscribers: number; overrides: number; conflictsCount: number; faults: number;
+  functions: RegistryGameFunctionRow[]; conflicts: RegistryGameFunctionConflict[]; omitted: number;
+}
 /** rawMap: the raw map key a side named a named field by (since 0.2.0-dev.32: "configs.0xfe2ff8bc", one target, two names), else
  * "" (also on a conflict of a key's own chain, whose field is labelled raw map instead). */
 /** field: the place as the report writes it ("items[game:x].maxStack", or a hidden or unknown field's label); with a name
@@ -86,6 +92,8 @@ export interface RegistryReport {
   writersOmitted: number;
   /** The Gate's live side; null: a report without it (a Kiln before the Gate). gateUnreadable: it was there but did not read. */
   gate: RegistryGate | null; gateUnreadable: boolean;
+  /** Canonical game functions registry summary and override conflicts; null when absent on older cores or unreadable. */
+  gameFunctions: RegistryGameFunctions | null;
   /** Registries Kiln and mods declared (since 0.2.0-dev.32 round 3); the asset registry's entries with a layer and its conflict lines. */
   declared: RegistryDeclared[]; assets: RegistryAsset[]; assetConflicts: string[];
 }
@@ -325,7 +333,8 @@ export function parseRegistryReport(input: string): RegistryReport {
   const restartRows = refusedRows.filter(x => x.reason.startsWith(RESTART_TOKEN));
   // the Gate's members: each read on its own, so a member this launcher cannot read leaves the definitions and the other
   // members readable
-  let gate: RegistryGate | null = null, gateUnreadable = false, declared: RegistryDeclared[] = [], assets: RegistryAsset[] = [], assetConflicts: string[] = [];
+  let gate: RegistryGate | null = null, gateUnreadable = false, gameFunctions: RegistryGameFunctions | null = null,
+    declared: RegistryDeclared[] = [], assets: RegistryAsset[] = [], assetConflicts: string[] = [];
   const member = (read: () => void) => {
     try {
       read();
@@ -334,10 +343,11 @@ export function parseRegistryReport(input: string): RegistryReport {
     }
   };
   member(() => { gate = r.gate === undefined ? null : gateSection(r); });
+  member(() => { gameFunctions = r.gameFunctions === undefined ? null : gameFunctionsSection(r.gameFunctions); });
   member(() => { declared = r.declared === undefined ? [] : declaredRows(r.declared); });
   member(() => { if (r.assets !== undefined) [assets, assetConflicts] = assetRows(r.assets); });
   return {
-    gate, gateUnreadable, declared, assets, assetConflicts,
+    gate, gateUnreadable, gameFunctions, declared, assets, assetConflicts,
     written, generation: count(r.generation), phase: text(r.phase), baseOrigin: text(base.origin), baseWriter: text(base.writer), verified: regmap.verified,
     restart: { total: Math.max(totals.restartRequired === undefined ? 0 : count(totals.restartRequired), restartRows.length), rows: restartRows },
     journal: journalLine(base),
@@ -463,6 +473,58 @@ function assetRows(x: unknown): [RegistryAsset[], string[]] {
     return t("registry.gate.assetConflict", { asset: text(c.asset), text: redactRaw(text(c.text)) });
   });
   return [entries, conflicts];
+}
+function gameFunctionsSection(x: unknown): RegistryGameFunctions {
+  const gf = object(x);
+  const c = gf.counts === undefined ? {} : object(gf.counts);
+  const rawFuncs = gf.functions === undefined ? [] : array(gf.functions);
+  const rawConflicts = gf.conflicts === undefined ? [] : array(gf.conflicts);
+  const cut = gf.truncated === undefined ? {} : object(gf.truncated);
+  // never pass native rva or symbol into React; redact any raw address or path inside display strings
+  const functions = rawFuncs.slice(0, REPORT_LIMITS.rows).map(y => {
+    const f = object(y);
+    const subscribers = f.subscribers === undefined ? 0 : Array.isArray(f.subscribers) ? f.subscribers.length : count(f.subscribers);
+    return {
+      id: redactRaw(text(f.id)),
+      name: typeof f.displayName === "string" ? redactRaw(text(f.displayName)).trim() : "",
+      side: optional(f.side),
+      stability: optional(f.stability),
+      state: optional(f.state),
+      hooked: f.hooked === true,
+      subscribers,
+    };
+  });
+  const conflicts = rawConflicts.slice(0, REPORT_LIMITS.rows).map(y => {
+    const row = object(y);
+    const rawLosers = row.losers === undefined ? [] : array(row.losers);
+    const losers = rawLosers.slice(0, REPORT_LIMITS.writers).map(item => {
+      if (typeof item === "string") return redactRaw(text(item)).trim();
+      const lo = object(item);
+      return typeof lo.owner === "string" ? redactRaw(text(lo.owner)).trim() : "";
+    }).filter(Boolean);
+    return {
+      id: redactRaw(text(row.function)),
+      name: typeof row.displayName === "string" ? redactRaw(text(row.displayName)).trim() : "",
+      kind: redactRaw(row.kind === undefined ? "override" : text(row.kind)),
+      winner: redactRaw(text(row.winner)),
+      losers,
+    };
+  });
+  const omitted = num(cut.functions) + num(cut.conflicts)
+    + Math.max(0, rawFuncs.length - REPORT_LIMITS.rows)
+    + Math.max(0, rawConflicts.length - REPORT_LIMITS.rows);
+  return {
+    registered: num(c.registered),
+    resolved: num(c.resolved),
+    hooked: num(c.hooked),
+    subscribers: num(c.subscribers),
+    overrides: num(c.overrides),
+    conflictsCount: Math.max(num(c.conflicts), rawConflicts.length),
+    faults: num(c.faults),
+    functions,
+    conflicts,
+    omitted,
+  };
 }
 
 /** No PID equality: the native report has a Windows PID even under Proton. Never call a snapshot live telemetry. */

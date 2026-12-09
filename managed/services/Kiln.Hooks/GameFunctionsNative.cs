@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: MIT
+// Native kiln.gate.functions v1 C ABI bindings (native/core/abi/services/kiln_gate_functions.h).
+// Field order, padding, and sizes match the x64 C header static_asserts exactly.
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace Kiln;
+
+internal static unsafe class GameFunctionsNative
+{
+    public const string Name = "kiln.gate.functions";
+    public const uint Version = 1;
+
+    // KilnResult core codes (kiln_api.h)
+    public const int Ok = 0;
+    public const int InvalidArgument = 1;
+    public const int NotFound = 2;
+    public const int Unavailable = 3;
+    public const int WrongThread = 4;
+    public const int BufferTooSmall = 5;
+    public const int Revoked = 6;
+    public const int Internal = 7;
+
+    // Function-specific KilnResult codes (kiln_gate_functions.h)
+    public const int ErrFaulted = 200;
+    public const int ErrModeDenied = 201;
+    public const int ErrWrongSide = 202;
+    public const int ErrStabilityDenied = 203;
+
+    // KilnGameFuncCall.flags
+    public const uint CallCancelled = 1u << 0;
+    public const uint CallOverridden = 1u << 1;
+    public const uint CallOrigCalled = 1u << 2;
+
+    // KilnGameFuncSubDesc.flags and KilnGameFuncTapDesc.flags
+    public const uint SubChecked = 1u << 0;
+    public const uint SubAdvancedMod = 1u << 1;
+
+    /// <summary>UTF-8 string slice matching KilnStr (16 bytes on x64).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct StrRaw
+    {
+        public byte* Ptr;
+        public nuint Len;
+    }
+
+    /// <summary>Active entry hook call context; mirrors KilnGameFuncCall (48 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct CallRaw
+    {
+        public uint Size;
+        public uint Flags;
+        public uint FuncId;
+        public uint Pad;
+        public HooksNative.CallFrame* Frame;
+        public nuint Caller;
+        public ulong Handle;
+        public void* Reserved;
+    }
+
+    /// <summary>Runtime metadata and state of one cataloged game function; mirrors KilnGameFuncInfo (416 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct InfoRaw
+    {
+        public uint Size;
+        public uint StableId;
+        public uint Side;
+        public uint Thread;
+        public uint Stability;
+        public uint Modes;
+        public uint TapCount;
+        public uint State;
+        public uint SubscriberCount;
+        public uint OverrideCount;
+        public uint ConflictCount;
+        public uint Flags;
+        public nuint Address;
+        public nuint Rva;
+        public fixed byte Id[96];
+        public fixed byte Symbol[96];
+        public fixed byte Capability[64];
+        public fixed byte DisplayName[96];
+    }
+
+    /// <summary>Runtime metadata and state of one mid-function tap; mirrors KilnGameFuncTapInfo (288 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TapInfoRaw
+    {
+        public uint Size;
+        public uint FuncId;
+        public uint TapIndex;
+        public uint Mode;
+        public uint Checked;
+        public uint State;
+        public uint SubscriberCount;
+        public uint Pad;
+        public ulong ReadMask;
+        public ulong WriteMask;
+        public nuint Address;
+        public nuint Rva;
+        public fixed byte Name[64];
+        public fixed byte Symbol[96];
+        public fixed byte Capability[64];
+    }
+
+    /// <summary>Entry hook subscription descriptor; mirrors KilnGameFuncSubDesc (48 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SubDescRaw
+    {
+        public uint Size;
+        public uint FuncId;
+        public uint Phase;
+        public int Priority;
+        public uint Flags;
+        public uint Pad;
+        public StrRaw Label;
+        public delegate* unmanaged[Cdecl]<void*, void> DestroyUser;
+    }
+
+    /// <summary>Mid-function tap subscription descriptor; mirrors KilnGameFuncTapDesc (48 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TapDescRaw
+    {
+        public uint Size;
+        public uint FuncId;
+        public uint TapIndex;
+        public uint Mode;
+        public int Priority;
+        public uint Flags;
+        public StrRaw Label;
+        public delegate* unmanaged[Cdecl]<void*, void> DestroyUser;
+    }
+
+    /// <summary>Service table header matching KilnServiceHeader (8 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HeaderRaw
+    {
+        public uint Size;
+        public uint Version;
+    }
+
+    /// <summary>The kiln.gate.functions v1 service table; mirrors KilnGateFunctionsApi (152 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Table
+    {
+        public HeaderRaw Header;
+        public delegate* unmanaged[Cdecl]<StrRaw, InfoRaw*, int> Find;
+        public delegate* unmanaged[Cdecl]<StrRaw, InfoRaw*, int> FindBySymbol;
+        public delegate* unmanaged[Cdecl]<uint, InfoRaw*, int> Info;
+        public delegate* unmanaged[Cdecl]<uint> Count;
+        public delegate* unmanaged[Cdecl]<uint, InfoRaw*, int> At;
+        public delegate* unmanaged[Cdecl]<uint, uint, TapInfoRaw*, int> TapInfo;
+        public delegate* unmanaged[Cdecl]<ulong, SubDescRaw*, delegate* unmanaged[Cdecl]<CallRaw*, void*, void>, void*, ulong*, int> Subscribe;
+        public delegate* unmanaged[Cdecl]<ulong, TapDescRaw*, delegate* unmanaged[Cdecl]<HooksNative.RegsRaw*, nuint, void*, void>, void*, ulong*, int> SubscribeTap;
+        public delegate* unmanaged[Cdecl]<ulong, int> Unsubscribe;
+        public delegate* unmanaged[Cdecl]<ulong, uint> RevokeOwner;
+        public delegate* unmanaged[Cdecl]<ulong, uint, HooksNative.CallFrame*, int> Call;
+        public delegate* unmanaged[Cdecl]<CallRaw*, int> CallOriginal;
+        public delegate* unmanaged[Cdecl]<uint, delegate* unmanaged[Cdecl]<HooksNative.CallFrame*, void*, int>, void*, ulong*, int> SetFake;
+        public delegate* unmanaged[Cdecl]<ulong, int> ClearFake;
+        public delegate* unmanaged[Cdecl]<uint, HooksNative.CallFrame*, nuint, int> InvokeHookForTest;
+        public delegate* unmanaged[Cdecl]<uint, uint, HooksNative.RegsRaw*, nuint, int> TriggerTapForTest;
+        public delegate* unmanaged[Cdecl]<nuint, byte*, nuint, nuint*, int> ResolveAddress;
+        public delegate* unmanaged[Cdecl]<byte*, nuint, nuint*, int> ReportJson;
+    }
+
+    private static nint _table;
+    private static int _looked;
+
+    public static Table* T
+    {
+        get
+        {
+            var cached = (Table*)Volatile.Read(ref _table);
+            if (cached != null)
+                return cached->Header.Size >= (uint)sizeof(Table) ? cached : null;
+            if (Volatile.Read(ref _looked) != 0) return null;
+            var found = Services.Get<Table>(Name, Version);
+            if (found != null && found->Header.Size < (uint)sizeof(Table)) found = null;
+            Volatile.Write(ref _table, (nint)found);
+            Volatile.Write(ref _looked, 1);
+            return found;
+        }
+    }
+
+    public static bool Available => T != null;
+
+    /// <summary>Replaces the native table for tests (null resets lookup to the core backend).</summary>
+    internal static void UseForTests(Table* table)
+    {
+        Volatile.Write(ref _table, (nint)table);
+        Volatile.Write(ref _looked, table != null ? 1 : 0);
+    }
+
+    public static TResult WithUtf8<TResult>(string s, Func<StrRaw, TResult> f)
+    {
+        var bytes = Encoding.UTF8.GetBytes(s);
+        fixed (byte* p = bytes)
+            return f(new StrRaw { Ptr = p, Len = (nuint)bytes.Length });
+    }
+
+    public static string ReadCString(byte* p, int maxLen)
+    {
+        if (p == null || maxLen <= 0) return "";
+        var len = 0;
+        while (len < maxLen && p[len] != 0) len++;
+        return len == 0 ? "" : Encoding.UTF8.GetString(p, len);
+    }
+
+    public static bool TryFind(string id, out InfoRaw info)
+    {
+        info = default;
+        var t = T;
+        if (t == null || t->Find == null || string.IsNullOrEmpty(id)) return false;
+        InfoRaw raw = default;
+        raw.Size = (uint)sizeof(InfoRaw);
+        var bytes = Encoding.UTF8.GetBytes(id);
+        int rc;
+        fixed (byte* p = bytes)
+            rc = t->Find(new StrRaw { Ptr = p, Len = (nuint)bytes.Length }, &raw);
+        if (rc != Ok) return false;
+        info = raw;
+        return true;
+    }
+
+    public static bool TryFindBySymbol(string symbol, out InfoRaw info)
+    {
+        info = default;
+        var t = T;
+        if (t == null || t->FindBySymbol == null || string.IsNullOrEmpty(symbol)) return false;
+        InfoRaw raw = default;
+        raw.Size = (uint)sizeof(InfoRaw);
+        var bytes = Encoding.UTF8.GetBytes(symbol);
+        int rc;
+        fixed (byte* p = bytes)
+            rc = t->FindBySymbol(new StrRaw { Ptr = p, Len = (nuint)bytes.Length }, &raw);
+        if (rc != Ok) return false;
+        info = raw;
+        return true;
+    }
+
+    public static bool TryInfo(uint stableId, out InfoRaw info)
+    {
+        info = default;
+        var t = T;
+        if (t == null || t->Info == null || stableId == 0) return false;
+        InfoRaw raw = default;
+        raw.Size = (uint)sizeof(InfoRaw);
+        if (t->Info(stableId, &raw) != Ok) return false;
+        info = raw;
+        return true;
+    }
+
+    public static bool TryAt(uint index, out InfoRaw info)
+    {
+        info = default;
+        var t = T;
+        if (t == null || t->At == null) return false;
+        InfoRaw raw = default;
+        raw.Size = (uint)sizeof(InfoRaw);
+        if (t->At(index, &raw) != Ok) return false;
+        info = raw;
+        return true;
+    }
+
+    public static bool TryTapInfo(uint stableId, uint tapIndex, out TapInfoRaw info)
+    {
+        info = default;
+        var t = T;
+        if (t == null || t->TapInfo == null || stableId == 0) return false;
+        TapInfoRaw raw = default;
+        raw.Size = (uint)sizeof(TapInfoRaw);
+        if (t->TapInfo(stableId, tapIndex, &raw) != Ok) return false;
+        info = raw;
+        return true;
+    }
+
+    public static string? ReadReportJson()
+    {
+        var t = T;
+        if (t == null || t->ReportJson == null) return null;
+        var buf = new byte[4096];
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            nuint len = 0;
+            int rc;
+            fixed (byte* p = buf)
+                rc = t->ReportJson(p, (nuint)buf.Length, &len);
+            if (rc == Ok && len <= (nuint)buf.Length)
+                return Encoding.UTF8.GetString(buf, 0, (int)len);
+            if (rc == BufferTooSmall && len > 0 && len <= 16 * 1024 * 1024)
+            {
+                buf = new byte[(int)len + 256];
+                continue;
+            }
+            return null;
+        }
+        return null;
+    }
+
+    public static uint RevokeOwner(ulong owner)
+    {
+        var t = T;
+        if (t == null || t->RevokeOwner == null || owner == 0) return 0;
+        return t->RevokeOwner(owner);
+    }
+
+    public static string Describe(int rc) => rc switch
+    {
+        Ok => "ok",
+        InvalidArgument => "invalid argument",
+        NotFound => "not found",
+        Unavailable => "unavailable",
+        WrongThread => "wrong thread",
+        BufferTooSmall => "buffer too small",
+        Revoked => "owner revoked",
+        Internal => "internal error",
+        HooksNative.SigMismatch => "the function's code does not fit its signature descriptor",
+        HooksNative.SigUnknown => "the function's code could not be followed far enough to verify its signature",
+        HooksNative.Unchecked => "a thread could not be checked before installing the hook",
+        ErrFaulted => "faulted during native invocation",
+        ErrModeDenied => "mode denied by function declaration",
+        ErrWrongSide => "function is not available on this process side",
+        ErrStabilityDenied => "stability denied (only advanced functions can be hooked by mods)",
+        _ => $"error {rc}",
+    };
+}

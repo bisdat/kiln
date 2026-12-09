@@ -87,6 +87,13 @@ internal static class ConflictsModel
                     if (list.Count >= MaxRecords) break;
                     if (Live(f, modName) is { } r) list.Add(r);
                 }
+            if (root.TryGetProperty("gameFunctions", out var gf) && gf.ValueKind == JsonValueKind.Object &&
+                gf.TryGetProperty("conflicts", out var gfConflicts) && gfConflicts.ValueKind == JsonValueKind.Array)
+                foreach (var c in gfConflicts.EnumerateArray())
+                {
+                    if (list.Count >= MaxRecords) break;
+                    if (GameFunctionConflict(c, modName) is { } r) list.Add(r);
+                }
             return list;
         }
     }
@@ -227,6 +234,42 @@ internal static class ConflictsModel
         var changes = whos.Select(w => new GateChange(Name(w, modName), w, "", false)).ToArray();
         return new GateRecord(KilnText.T("conflictspage.live_area", ("area", TextFit.Humanize(registry))), FieldWords(field), changes, "",
             KilnText.T("conflictspage.why.live"), registry + "." + field, true);
+    }
+
+    // gameFunctions.conflicts[]: two or more mods overriding the same canonical game function; never exposes raw symbols or addresses
+    private static GateRecord? GameFunctionConflict(JsonElement c, Func<string, string?> modName)
+    {
+        if (c.ValueKind != JsonValueKind.Object) return null;
+        var id = Str(c, "function");
+        var winner = Str(c, "winner");
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(winner)) return null;
+        if (!c.TryGetProperty("losers", out var losersEl) || losersEl.ValueKind != JsonValueKind.Array) return null;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { winner };
+        var losers = new List<string>();
+        foreach (var item in losersEl.EnumerateArray())
+        {
+            if (losers.Count >= 64) break;
+            string? who = item.ValueKind switch
+            {
+                JsonValueKind.String => item.GetString(),
+                JsonValueKind.Object => Str(item, "owner"),
+                _ => null,
+            };
+            if (!string.IsNullOrWhiteSpace(who) && seen.Add(who))
+                losers.Add(who);
+        }
+        if (losers.Count == 0) return null;
+        var changes = new List<GateChange>(losers.Count + 1);
+        foreach (var loser in losers)
+            changes.Add(new GateChange(Name(loser, modName), loser, "", false));
+        var winnerName = Name(winner, modName);
+        changes.Add(new GateChange(winnerName, winner, "", true));
+        var dn = Str(c, "displayName");
+        var title = !string.IsNullOrWhiteSpace(dn) ? Clean(dn) : TextFit.Humanize(id);
+        var why = KilnText.T("conflictspage.why.order", ("mod", winnerName));
+        var raw = "gameFunctions[" + Clean(id) + "]";
+        var detail = Clean(winnerName + " overrides " + string.Join(", ", changes.Take(losers.Count).Select(x => x.Who)));
+        return new GateRecord(TextFit.Humanize("gameFunctions"), title, changes, "", why, raw, false, detail);
     }
 
     // a row of the value from before Kiln: the archive's (a package's start-up pass, report.cpp "archiveWriter"), or a replayed

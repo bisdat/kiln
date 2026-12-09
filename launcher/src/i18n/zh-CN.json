@@ -7777,6 +7777,11 @@
       "assetLayer": "{who} · {generation}",
       "assetServed": "提供中",
       "assetConflict": "{asset}：{text}",
+      "gameFunctionsTitle": "游戏函数",
+      "gameFunctionsSub": "由模组和服务挂钩的规范游戏函数，以及按加载顺序解决的覆盖冲突。",
+      "gameFunctionsSummary": "已注册：{registered} · 已挂钩：{hooked} · 订阅者：{subscribers} · 冲突：{conflicts}",
+      "gameFunctionsNoConflicts": "没有游戏函数覆盖冲突。",
+      "gameFunctionsConflictLine": "{winner} 覆盖了 {losers}",
       "unreadable": "无法读取此报告的 Gate 部分；上面的定义不受影响。"
     }
   },

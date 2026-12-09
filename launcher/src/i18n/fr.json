@@ -7464,6 +7464,11 @@
       "assetLayer": "{who} · {generation}",
       "assetServed": "servi",
       "assetConflict": "{asset} : {text}",
+      "gameFunctionsTitle": "Fonctions du jeu",
+      "gameFunctionsSub": "Fonctions canoniques du jeu interceptées par les mods et services, et conflits de remplacement résolus dans l'ordre de chargement.",
+      "gameFunctionsSummary": "Enregistrées : {registered} · interceptées : {hooked} · abonnés : {subscribers} · conflits : {conflicts}",
+      "gameFunctionsNoConflicts": "Aucun conflit de remplacement sur les fonctions du jeu.",
+      "gameFunctionsConflictLine": "{winner} remplace {losers}",
       "unreadable": "La partie Gate de ce rapport n'a pas pu être lue ; les définitions ci-dessus ne sont pas concernées."
     }
   },

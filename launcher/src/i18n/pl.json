@@ -9247,6 +9247,11 @@
       "assetLayer": "{who} · {generation}",
       "assetServed": "podawany",
       "assetConflict": "{asset}: {text}",
+      "gameFunctionsTitle": "Funkcje gry",
+      "gameFunctionsSub": "Kanoniczne funkcje gry przechwytywane przez mody i usługi oraz konflikty nadpisań rozstrzygane według kolejności ładowania.",
+      "gameFunctionsSummary": "Zarejestrowane: {registered} · przechwycone: {hooked} · subskrybenci: {subscribers} · konflikty: {conflicts}",
+      "gameFunctionsNoConflicts": "Brak konfliktów nadpisywania funkcji gry.",
+      "gameFunctionsConflictLine": "{winner} nadpisuje {losers}",
       "unreadable": "Nie udało się odczytać części Gate tego raportu; definicje powyżej nie są tym objęte."
     }
   },
