@@ -97,6 +97,8 @@ export interface PlayControl {
    *  process started), or a non-vanilla start of this launcher has no boot.json of this run a minute in. Never for a
    *  vanilla start. The play surfaces show "No Kiln" and the Steam-setting banner instead of "Starting" forever. */
   kilnMissing: boolean;
+  /** Non-null when Windows started the running game with PreferSystem32Images, causing dinput8.dll to be skipped. */
+  preferSystem32: api.PreferSystem32 | null;
   /** What the start is doing (launch_progress) while it runs, from Play to the main menu; null when there is nothing to
    *  show (a start from Steam with a runtime that writes no progress.json, or the start is over). */
   timeline: StartTimeline | null;
@@ -115,6 +117,9 @@ export interface PlayControl {
   profileName: string | null;
   play: (mode: LaunchMode, profileId?: string) => void;
 }
+
+const tlSpoke = (tl: StartTimeline | null | undefined) =>
+  !!tl && !tl.preferSystem32 && ["booting", "loading", "quiet", "ready", "idle", "failed"].includes(tl.phase);
 
 export function usePlayControl(): PlayControl {
   const qc = useQueryClient();
@@ -152,17 +157,26 @@ export function usePlayControl(): PlayControl {
   const launching = useIsMutating({ mutationKey: ["launch_play"] });
   // a start Steam was asked for and no game came: over when the backend gives it up too (start_progress STEAM_WAIT_MS)
   const pending = at !== undefined && !running && now - at < STEAM_WAIT_MS;
-  const state = playState(game ? s : null, launchState.data, sameRun ? { at, mode: memo.mode[id], seen: memo.since[id] } : {}, now, !!game && status.isLoading);
-  // the window's own final decisions end the following too: a vanilla game, No Kiln (with no word from Kiln so far)
   const known = qc.getQueryData<StartTimeline | null>(["launch_progress", id]) ?? null;
-  const heard = !!known && ["booting", "loading", "quiet", "ready", "idle", "failed"].includes(known.phase);
+  const tlAt = qc.getQueryState(["launch_progress", id])?.dataUpdatedAt ?? 0;
+  const tlPrefer = running && known?.preferSystem32 && (s?.pid == null || known.preferSystem32.pid === s.pid)
+    && (!launchState.data || tlAt >= launchState.dataUpdatedAt)
+    ? known.preferSystem32 : null;
+  const launchData: api.BootState | null | undefined = tlPrefer && launchState.data && !launchState.data.preferSystem32
+    ? { ...launchState.data, preferSystem32: tlPrefer }
+    : tlPrefer && !launchState.data
+      ? { boot: null, mods: null, native: null, stale: false, preferSystem32: tlPrefer }
+      : launchState.data;
+  const state = playState(game ? s : null, launchData, sameRun ? { at, mode: memo.mode[id], seen: memo.since[id] } : {}, now, !!game && status.isLoading);
+  // the window's own final decisions end the following too: a vanilla game, No Kiln (with no word from Kiln so far)
+  const heard = tlSpoke(known);
   const decided = running && (state.view.phase === "vanilla" || (state.kilnMissing && !heard));
   const following = !!game && !decided && (running || launching > 0 || pending);
   const tlq = useStartTimeline(id, following, running);
   // an answer of a start that is not followed any more (refused, given up, decided, the game gone) is not shown
   const tl = following ? tlq.data ?? null : null;
   // the runtime says what it does (progress.json): Kiln is loaded, and "Running" waits for the main menu (ready)
-  const spoke = !!tl && ["booting", "loading", "quiet", "ready", "idle", "failed"].includes(tl.phase);
+  const spoke = tlSpoke(tl);
   const kilnMissing = state.kilnMissing && !spoke;
   // the states that are not a start going well win over the timeline, as before it: Steam updating, vanilla, No Kiln
   // (the proxy did not load: play-once still there, or no boot and no word from Kiln a minute in)
@@ -188,9 +202,10 @@ export function usePlayControl(): PlayControl {
     mutationFn: async ({ gameId, req, installed }: { gameId: string; req: api.LaunchRequest; installed: boolean }) => {
       // the start is timed from here: its own steps (cook, profile, Steam), then what the game's Kiln says
       clearStop(gameId);
-      qc.setQueryData(["launch_state", gameId], (old: api.BootState | undefined) => old ? { ...old, stoppedStart: null } : old);
+      qc.setQueryData(["launch_state", gameId], (old: api.BootState | undefined) => old ? { ...old, stoppedStart: null, preferSystem32: null } : old);
       // (0.2.0-dev.31.13) another start of the game is pending (a page loaded again while Steam was asked): refused
       await api.launchBegin(gameId, req.mode).catch((e) => { if (isAlreadyStarting(e)) throw e; });
+      qc.setQueryData(["launch_progress", gameId], null);
       void qc.invalidateQueries({ queryKey: ["launch_progress", gameId] });
       await confirmProfileChoice(req, installed);
       if (await switchBackFirst(gameId, req)) invalidateGame(qc, gameId);
@@ -230,6 +245,9 @@ export function usePlayControl(): PlayControl {
     if (!id) return;
     const since = useLaunchMemo.getState().since[id];
     if (running && process && (!since || !sameRun)) {
+      if (!sameRun && qc.getQueryData<StartTimeline | null>(["launch_progress", id])?.preferSystem32) {
+        qc.setQueryData(["launch_progress", id], null);
+      }
       useLaunchMemo.setState((m) => ({
         since: { ...m.since, [id]: playNow() }, process: { ...m.process, [id]: process },
         ...(!sameRun ? { at: Object.fromEntries(Object.entries(m.at).filter(([g]) => g !== id)), mode: Object.fromEntries(Object.entries(m.mode).filter(([g]) => g !== id)) } : {}),
@@ -245,7 +263,15 @@ export function usePlayControl(): PlayControl {
         return { since: drop(m.since), at: drop(m.at), mode: drop(m.mode), process: drop(m.process) };
       });
     }
-  }, [id, running, process, sameRun, pending, launching, memo.at]);
+    if (!running && !pending && launching === 0) {
+      if (qc.getQueryData<StartTimeline | null>(["launch_progress", id])?.preferSystem32) {
+        qc.setQueryData(["launch_progress", id], null);
+      }
+      if (qc.getQueryData<api.BootState | undefined>(qk.launchState(id))?.preferSystem32) {
+        qc.setQueryData<api.BootState | undefined>(qk.launchState(id), (old) => (old ? { ...old, preferSystem32: null } : old));
+      }
+    }
+  }, [id, running, process, sameRun, pending, launching, memo.at, qc]);
   const since = runStarted(s, now, memo.since[id]);
   const starting = stoppedStart ? false : exception ? state.starting && !s?.steamUpdating
     : (state.starting && !(spoke && !progress)) || running_ || (!running && !s?.steamUpdating && (launching > 0 || (!!shown && pending) || (at !== undefined && now - at < 120_000)));
@@ -274,6 +300,7 @@ export function usePlayControl(): PlayControl {
     elapsed: running && since ? Math.max(0, Math.round((now - since) / 1000)) : null,
     stuck: kilnMissing || (!!s?.playOncePending && !running && memo.mode[id] !== "vanilla" && at !== undefined && now - at > 120_000),
     kilnMissing,
+    preferSystem32: kilnMissing ? state.preferSystem32 : null,
     timeline: progress,
     lastTimeline: tl,
     stoppedStart,

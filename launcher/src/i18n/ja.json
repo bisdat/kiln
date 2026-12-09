@@ -3000,7 +3000,8 @@
       "withMods": {
         "other": "Kiln {version} と {count} 個のモッドで実行中。"
       },
-      "kilnMissingDirect": "Kiln なしで実行中: 今回の起動でゲームが Kiln のプロキシを読み込みませんでした。"
+      "kilnMissingDirect": "Kiln なしで実行中: 今回の起動でゲームが Kiln のプロキシを読み込みませんでした。",
+      "kilnMissingPreferSystem32": "Kiln なしで実行中: Windows が dinput8.dll をブロックしました (Prefer System32)。"
     },
     "stage": {
       "game": "ゲーム",
@@ -3088,6 +3089,12 @@
       "advice": "Steam の Enshrouded の「プロパティ」、「起動オプション」: {option}",
       "supportReport": "サポートレポート",
       "noKiln": "ゲームが Kiln なしで起動しました。ゲームを終了してから、「ログ」ページでサポートレポートを保存し、その zip を送ってください。ほとんどの原因はレポート自体で分かります。",
+      "preferSystem32Title": "Windows が Kiln の dinput8.dll をブロックしました (Prefer System32)",
+      "preferSystem32Lead": "Windows が \"Prefer System32\" のイメージ読み込み設定付きで Enshrouded を起動したため、Kiln のものではなく Windows 側の dinput8.dll が読み込まれました。",
+      "preferSystem32Steam": "Steam 自体がこのフラグ付きで動作しており、ゲームにも引き継がれています。Enshrouded を終了し、Steam > 終了（またはタスクトレイ）から Steam を完全に終了してから、スタートメニューから Steam を新しく起動し、もう一度プレイを押してください。",
+      "preferSystem32Game": "Steam にはこのフラグがないため、Windows が Enshrouded に直接 Prefer System32 を適用しています。Enshrouded を終了し、Steam > 終了 から Steam を完全に終了してから、スタートメニューから Steam を新しく起動し、もう一度プレイを押してください。再発する場合は、Windows セキュリティ > アプリとブラウザー コントロール > Exploit protection > プログラム設定 で enshrouded.exe を確認してください。",
+      "preferSystem32Unknown": "Enshrouded を終了し、Steam > 終了（またはタスクトレイ）から Steam を完全に終了してから、スタートメニューから Steam を新しく起動し、もう一度プレイを押してください。",
+      "preferSystem32Launcher": "Kiln Launcher もこのフラグを引き継いでいます（インストーラー直後によく起きます）。もう一度プレイを押す前に、Kiln Launcher を閉じてスタートメニューから開き直してください。",
       "safeIdle": "安全待機",
       "noModsLoaded": "モッドは読み込まれていません",
       "profileInvalid": "profile.json が正しくありません: モッドは読み込まれていません。"
@@ -4271,6 +4278,7 @@
       "noKiln": "Kiln なし",
       "noKilnDetail": "ゲームは Kiln なしで実行中です: Steam が Kiln を読み込みませんでした",
       "noKilnDetailDirect": "ゲームは Kiln なしで実行中です: 今回の起動で Kiln のプロキシが読み込まれませんでした",
+      "noKilnDetailPreferSystem32": "Windows が Kiln の DLL をブロックしました (Prefer System32)",
       "checking": "確認中",
       "noGame": "ゲームなし",
       "updating": "アップデート中",

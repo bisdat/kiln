@@ -3047,7 +3047,8 @@
         "one": "Läuft mit Kiln {version} und {count} Mod.",
         "other": "Läuft mit Kiln {version} und {count} Mods."
       },
-      "kilnMissingDirect": "Läuft ohne Kiln: Das Spiel hat Kilns Proxy bei diesem Start nicht geladen."
+      "kilnMissingDirect": "Läuft ohne Kiln: Das Spiel hat Kilns Proxy bei diesem Start nicht geladen.",
+      "kilnMissingPreferSystem32": "Läuft ohne Kiln: Windows hat dinput8.dll blockiert (Prefer System32)."
     },
     "stage": {
       "game": "Spiel",
@@ -3136,6 +3137,12 @@
       "advice": "Steam, Enshrouded, Eigenschaften, Startoptionen: {option}",
       "supportReport": "Supportbericht",
       "noKiln": "Das Spiel ist ohne Kiln gestartet. Schließe es, speichere dann unter Protokolle einen Supportbericht und schick uns die ZIP-Datei: Sie erklärt die meisten Ursachen selbst.",
+      "preferSystem32Title": "Windows hat Kilns dinput8.dll blockiert (Prefer System32)",
+      "preferSystem32Lead": "Windows hat Enshrouded mit dem Ladeflag \"Prefer System32\" gestartet, sodass Windows seine eigene dinput8.dll statt der von Kiln geladen hat.",
+      "preferSystem32Steam": "Steam selbst läuft mit diesem Flag und hat es an das Spiel weitergegeben. Schließe Enshrouded, beende Steam vollständig über Steam > Beenden (oder das Infobereich-Symbol), starte Steam neu über das Startmenü und klicke wieder auf Spielen.",
+      "preferSystem32Game": "Steam hat das Flag nicht, daher hat Windows \"Prefer System32\" direkt auf Enshrouded angewendet. Schließe Enshrouded, beende Steam vollständig über Steam > Beenden, starte Steam neu über das Startmenü und klicke wieder auf Spielen. Tritt es erneut auf, prüfe Windows-Sicherheit > App- & Browsersteuerung > Exploit-Schutz > Programmeinstellungen für enshrouded.exe.",
+      "preferSystem32Unknown": "Schließe Enshrouded, beende Steam vollständig über Steam > Beenden (oder das Infobereich-Symbol), starte Steam neu über das Startmenü und klicke wieder auf Spielen.",
+      "preferSystem32Launcher": "Der Kiln Launcher hat dieses Flag ebenfalls geerbt (häufig direkt nach dem Installer). Schließe den Kiln Launcher und öffne ihn neu über das Startmenü, bevor du wieder auf Spielen klickst.",
       "safeIdle": "Sicherer Leerlauf",
       "noModsLoaded": "Keine Mods geladen",
       "profileInvalid": "profile.json ist ungültig: keine Mods geladen."
@@ -4353,6 +4360,7 @@
       "noKiln": "Kein Kiln",
       "noKilnDetail": "Das Spiel läuft ohne Kiln: Steam hat es nicht geladen",
       "noKilnDetailDirect": "Das Spiel läuft ohne Kiln: Es hat bei diesem Start Kilns Proxy nicht geladen",
+      "noKilnDetailPreferSystem32": "Windows hat Kilns DLL blockiert (Prefer System32)",
       "checking": "Prüfe",
       "noGame": "Kein Spiel",
       "updating": "Update läuft",

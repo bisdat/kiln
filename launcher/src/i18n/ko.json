@@ -3000,7 +3000,8 @@
       "withMods": {
         "other": "Kiln {version}, 모드 {count}개로 실행 중입니다."
       },
-      "kilnMissingDirect": "Kiln 없이 실행 중: 이번 실행에서 게임이 Kiln의 프록시를 불러오지 않았습니다."
+      "kilnMissingDirect": "Kiln 없이 실행 중: 이번 실행에서 게임이 Kiln의 프록시를 불러오지 않았습니다.",
+      "kilnMissingPreferSystem32": "Kiln 없이 실행 중: Windows가 dinput8.dll을 차단했습니다 (Prefer System32)."
     },
     "stage": {
       "game": "게임",
@@ -3088,6 +3089,12 @@
       "advice": "Steam, Enshrouded, 속성, 실행 옵션: {option}",
       "supportReport": "지원 보고서",
       "noKiln": "게임이 Kiln 없이 시작되었습니다. 게임을 닫고 로그 페이지에서 지원 보고서를 저장한 뒤 그 zip을 보내 주세요. 대부분의 원인은 보고서에 나옵니다.",
+      "preferSystem32Title": "Windows가 Kiln의 dinput8.dll을 차단했습니다 (Prefer System32)",
+      "preferSystem32Lead": "Windows가 \"Prefer System32\" 이미지 로드 플래그로 Enshrouded를 시작해, Kiln 대신 Windows 기본 dinput8.dll이 로드되었습니다.",
+      "preferSystem32Steam": "Steam 자체가 이 플래그를 가진 채 실행 중이며 게임에 그대로 물려주었습니다. Enshrouded를 닫고 Steam > 끝내기(또는 시스템 트레이)로 Steam을 완전히 종료한 뒤, 시작 메뉴에서 Steam을 새로 실행하고 다시 플레이를 누르세요.",
+      "preferSystem32Game": "Steam에는 이 플래그가 없으므로 Windows가 Enshrouded에 직접 Prefer System32를 적용했습니다. Enshrouded를 닫고 Steam > 끝내기로 Steam을 완전히 종료한 뒤, 시작 메뉴에서 Steam을 새로 실행하고 다시 플레이를 누르세요. 문제가 계속되면 Windows 보안 > 앱 및 브라우저 컨트롤 > 악용 방지 > 프로그램 설정에서 enshrouded.exe를 확인하세요.",
+      "preferSystem32Unknown": "Enshrouded를 닫고 Steam > 끝내기(또는 시스템 트레이)로 Steam을 완전히 종료한 뒤, 시작 메뉴에서 Steam을 새로 실행하고 다시 플레이를 누르세요.",
+      "preferSystem32Launcher": "Kiln Launcher도 이 플래그를 물려받았습니다(설치 직후에 흔함). 다시 플레이를 누르기 전에 Kiln Launcher를 닫고 시작 메뉴에서 다시 여세요.",
       "safeIdle": "안전 대기",
       "noModsLoaded": "로드된 모드 없음",
       "profileInvalid": "profile.json이 잘못되었습니다. 모드를 하나도 불러오지 않았습니다."
@@ -4458,6 +4465,7 @@
       "noKiln": "Kiln 없음",
       "noKilnDetail": "Kiln 없이 게임 실행 중: Steam이 Kiln을 불러오지 않았습니다",
       "noKilnDetailDirect": "Kiln 없이 게임 실행 중: 이번 실행에서 Kiln의 프록시를 불러오지 않았습니다",
+      "noKilnDetailPreferSystem32": "Windows가 Kiln DLL을 차단함 (Prefer System32)",
       "checking": "확인 중",
       "noGame": "게임 없음",
       "updating": "업데이트 중",

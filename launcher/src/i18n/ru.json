@@ -3141,7 +3141,8 @@
         "many": "Работает с Kiln {version} и {count} модами.",
         "other": "Работает с Kiln {version} и {count} мода."
       },
-      "kilnMissingDirect": "Работает без Kiln: в этот раз игра не загрузила прокси Kiln."
+      "kilnMissingDirect": "Работает без Kiln: в этот раз игра не загрузила прокси Kiln.",
+      "kilnMissingPreferSystem32": "Работает без Kiln: Windows заблокировала dinput8.dll (Prefer System32)."
     },
     "stage": {
       "game": "Игра",
@@ -3232,6 +3233,12 @@
       "advice": "Steam, Enshrouded, «Свойства», «Параметры запуска»: {option}",
       "supportReport": "Отчёт для поддержки",
       "noKiln": "Игра запустилась без Kiln. Закройте её, затем сохраните отчёт для поддержки на странице «Журналы» и пришлите нам этот zip: большинство причин он объясняет сам.",
+      "preferSystem32Title": "Windows заблокировала dinput8.dll от Kiln (Prefer System32)",
+      "preferSystem32Lead": "Windows запустила Enshrouded с флагом загрузки «Prefer System32», поэтому загрузила собственную dinput8.dll вместо библиотеки Kiln.",
+      "preferSystem32Steam": "Сам Steam запущен с этим флагом и передал его игре. Закройте Enshrouded, полностью выйдите из Steam через Steam > Выход (или через значок в трее), запустите Steam заново из меню «Пуск» и снова нажмите «Играть».",
+      "preferSystem32Game": "У Steam этого флага нет, поэтому Windows применила Prefer System32 напрямую к Enshrouded. Закройте Enshrouded, полностью выйдите из Steam через Steam > Выход, запустите Steam заново из меню «Пуск» и снова нажмите «Играть». Если это повторится, проверьте Безопасность Windows > Управление приложениями и браузером > Защита от эксплойтов > Настройки программ для enshrouded.exe.",
+      "preferSystem32Unknown": "Закройте Enshrouded, полностью выйдите из Steam через Steam > Выход (или через значок в трее), запустите Steam заново из меню «Пуск» и снова нажмите «Играть».",
+      "preferSystem32Launcher": "Kiln Launcher также унаследовал этот флаг (обычно сразу после установки). Закройте и заново откройте Kiln Launcher из меню «Пуск» перед тем, как нажать «Играть».",
       "safeIdle": "Безопасный простой",
       "noModsLoaded": "Моды не загружены",
       "profileInvalid": "profile.json неверен: моды не загружены."
@@ -4517,6 +4524,7 @@
       "noKiln": "Нет Kiln",
       "noKilnDetail": "Игра работает без Kiln: Steam его не загрузил",
       "noKilnDetailDirect": "Игра работает без Kiln: в этот раз она не загрузила прокси Kiln",
+      "noKilnDetailPreferSystem32": "Windows заблокировала DLL от Kiln (Prefer System32)",
       "checking": "Проверка",
       "noGame": "Нет игры",
       "updating": "Обновление",

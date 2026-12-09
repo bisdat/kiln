@@ -50,16 +50,19 @@ export function playState(s: GameStatus | null | undefined, launch: BootState | 
   const started = runStarted(s, now, memo.seen);
   const ours = memo.at !== undefined && memo.mode !== undefined;
   const vanilla = boot ? boot.playOnce?.mode === "vanilla" : ours && memo.mode === "vanilla";
+  const preferSystem32 = !!s?.running && !s.steamUpdating && !!s.runtime.installed && !boot && !vanilla
+    && launch?.preferSystem32 && (s.pid == null || launch.preferSystem32.pid === s.pid)
+    ? launch.preferSystem32 : null;
   const noBootLate = ours && started !== undefined && now - Math.max(started, memo.at!) >= 2 * KILN_LOAD_GRACE_MS;
   const kilnMissing = !!s?.running && !s.steamUpdating && !!s.runtime.installed && !boot && !vanilla
-    && (playOnceMissed(s, now, memo.seen) || (!!launch && noBootLate));
+    && (!!preferSystem32 || playOnceMissed(s, now, memo.seen) || (!!launch && noBootLate));
   const raw = gameState(s, launch, loading, now);
   const view: GameStateView = s?.running && !s.steamUpdating && vanilla
     ? { phase: "vanilla", label: t("shell.gameState.vanilla"), word: "vanilla", tone: "info", pulse: true, detail: t("shell.gameState.startedWithoutKiln"), detailKiln: false }
-    : kilnMissing ? { phase: "running", label: t("shell.gameState.noKiln"), word: "noKiln", tone: "warn", pulse: true, detail: noKilnDetail(s), detailKiln: false } : raw;
+    : kilnMissing ? { phase: "running", label: t("shell.gameState.noKiln"), word: "noKiln", tone: "warn", pulse: true, detail: noKilnDetail(s, !!preferSystem32), detailKiln: false } : raw;
   const starting = !!s?.running && !s.steamUpdating && !vanilla && !boot && !kilnMissing
     && (s.playOncePending || (ours && !noBootLate));
-  return { view, kilnMissing, starting };
+  return { view, kilnMissing, starting, preferSystem32 };
 }
 
 function currentBoot(s: GameStatus | null | undefined, launch?: BootState | null) {
@@ -89,7 +92,9 @@ export function gameState(s: GameStatus | null | undefined, launch?: BootState |
   };
 }
 
-/** Why the running game has no Kiln: a start through Steam did not load it; a direct start's game did not load the proxy. */
-function noKilnDetail(s: GameStatus | null | undefined): string {
+/** Why the running game has no Kiln: Windows PreferSystem32 blocked the proxy, a start through Steam did not load it,
+ *  or a direct start's game did not load the proxy. */
+function noKilnDetail(s: GameStatus | null | undefined, preferSystem32 = false): string {
+  if (preferSystem32) return t("shell.gameState.noKilnDetailPreferSystem32");
   return s?.start === "direct" ? t("shell.gameState.noKilnDetailDirect") : t("shell.gameState.noKilnDetail");
 }

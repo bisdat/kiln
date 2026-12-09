@@ -1158,6 +1158,12 @@ export interface CapabilityRow {
   reasonText: string;
   source: string;
 }
+export interface PreferSystem32 {
+  pid: number;
+  steamPrefersSystem32?: boolean | null;
+  launcherPrefersSystem32?: boolean | null;
+}
+
 export interface BootState {
   capabilities?: CapabilitiesJson | null;
   stoppedStart?: StoppedStart | null;
@@ -1170,6 +1176,7 @@ export interface BootState {
   /** The mods and DLLs that failed in the run that wrote boot.json (kiln_manage::start_failures; the support report's
    *  "failed at the last start" finding reads the same files). */
   failed?: StartFailure[];
+  preferSystem32?: PreferSystem32 | null;
 }
 /** One mod or DLL that did not start (`launch_state.failed`). */
 export interface StartFailure {
@@ -1249,6 +1256,7 @@ export interface StartTimeline {
   atMs: number;
   /** Milliseconds since progress.json was written (null: none of this start). */
   quietMs?: number | null;
+  preferSystem32?: PreferSystem32 | null;
   steps: StartStep[];
   running?: number | null;
   estimate: StartEstimate;

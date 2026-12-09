@@ -30,6 +30,9 @@ pub struct BootState {
     /// (`kiln_manage::start_failures`: the support report's "failed at the last start" finding reads the same files).
     #[serde(default)]
     pub failed: Vec<kiln_manage::start_failures::StartFailure>,
+    /// Windows: running client started with `PreferSystem32Images` and did not load Kiln (kiln#241).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefer_system32: Option<kiln_manage::launch::PreferSystem32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -285,6 +288,11 @@ pub(crate) fn start_tracked() -> bool {
     STARTS.lock().unwrap_or_else(|e| e.into_inner()).values().any(|t| !t.seen)
 }
 
+/// Whether the launcher is currently tracking a Vanilla launch for `game_id`.
+pub(crate) fn is_vanilla_start(game_id: &str) -> bool {
+    STARTS.lock().unwrap_or_else(|e| e.into_inner()).get(game_id).is_some_and(|t| t.vanilla())
+}
+
 pub(crate) fn forget(game_id: &str) {
     STARTS.lock().unwrap_or_else(|e| e.into_inner()).remove(game_id);
 }
@@ -508,7 +516,14 @@ pub async fn launch_state(game_id: String) -> Result<BootState, Error> {
         observe_stop(&g, kiln_manage::proc::find_game(&g).ok().flatten().map(|p| p.pid));
         let stopped_start = STOPS.lock().unwrap_or_else(|e| e.into_inner()).get(&game_id).and_then(|s| s.result.clone());
         let capabilities = boot.as_ref().filter(|_| !stale).and_then(|b| kiln_manage::state::read_capabilities_for(&g.path, b));
-        Ok(BootState { boot, capabilities, mods, native, stale, log, stopped_start, failed })
+        let boot_current = boot.as_ref().is_some_and(|_| !stale);
+        let progress_current = kiln_manage::start_progress::read_progress(&g).is_some();
+        let prefer_system32 = if is_vanilla_start(&game_id) {
+            None
+        } else {
+            kiln_manage::launch::client_prefer_system32(&g, boot_current, progress_current)
+        };
+        Ok(BootState { boot, capabilities, mods, native, stale, log, stopped_start, failed, prefer_system32 })
     })
     .await
 }
