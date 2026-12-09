@@ -157,7 +157,7 @@ public sealed class ServiceStartTests
         ["Kiln.Build"] = "build.* lowered when kiln.build is missing, at its first use; the first tick starts only the " +
                          "transaction and job rows and /build (BuildStartup, since 0.2.0-dev.32.16)",
         ["Kiln.Creatures"] = "creatures.* lowered when kiln.creatures is missing, at its first use; the first tick starts " +
-                             "villagers.combat's row alone (VillagerCombatStartup, since 0.2.0-dev.32.3: Living Legends #52)",
+                             "villagers.combat's row and /creature (VillagerCombatStartup, since 0.2.0-dev.32.3, /creature built-in since dev.32.30)",
         ["Kiln.Hooks"] = "kiln.hooks probed again after a registry reset",
         ["Kiln.Example"] = "the template: only the core's kiln.example row",
         ["Kiln.Blocks"] = "its rows exist from its first use (an item block's compile, the affix session), so a " +
@@ -571,6 +571,59 @@ public sealed unsafe class GameplayStartTests
         Assert.False(Takes("/builder"));  // another name
         Assert.False(Takes("/nosuchcommand"));
         Assert.False(Takes("build"));     // not a command line
+        Assert.False(Takes("hello"));
+
+        kiln.AsMod(() => register.Invoke(null, null));  // a mod asks
+        Assert.True(Takes("/help"));
+        Assert.True(Takes("hello"));
+    }
+
+    /// <summary><c>/creature</c> is Kiln's from the first service tick with no mod asking for it, admin only. A mod that also
+    /// calls <c>CreatureAdminCommands.Register</c> shares the one command, and the end of its registration leaves Kiln's.</summary>
+    [Fact]
+    public void Creature_command_is_there_after_the_first_tick_with_no_mod()
+    {
+        var kiln = new IsolatedKiln(["Kiln.Creatures"]);
+        var register = kiln.Services["Kiln.Creatures"].GetType("Kiln.CreatureAdminCommands", throwOnError: true)!.GetMethod("Register")!;
+        var commands = register.ReturnType.Assembly.GetType("Kiln.Commands", throwOnError: true)!;
+        object? Find() => commands.GetMethod("Find", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, ["creature"]);
+        static object Get(object o, string p) => o.GetType().GetProperty(p)!.GetValue(o)!;
+
+        Assert.Null(Find());  // nothing before Kiln starts its services
+        kiln.Step();
+        var info = Find();
+        Assert.NotNull(info);
+        Assert.Equal("kiln", Get(info!, "Owner"));
+        Assert.Equal("kiln.command.creature", Get(info!, "PermissionNode"));
+        Assert.Equal("Admin", Get(info!, "Permission").ToString());
+
+        var mine = kiln.AsMod(() => register.Invoke(null, null))!;
+        Assert.Same(info, Get(mine, "Info"));  // the same command, not a second one
+        ((IDisposable)mine).Dispose();
+        Assert.Same(info, Find());  // Kiln's hold keeps it
+        kiln.Step();
+        Assert.Same(info, Find());
+    }
+
+    /// <summary>Kiln's subscription for <c>/creature</c> takes only lines that name it while no mod asked for players'
+    /// lines; every other line stays the game's until a mod asks.</summary>
+    [Fact]
+    public void Creature_subscription_takes_only_creature_lines_until_a_mod_asks()
+    {
+        var kiln = new IsolatedKiln(["Kiln.Creatures"]);
+        var register = kiln.Services["Kiln.Creatures"].GetType("Kiln.CreatureAdminCommands", throwOnError: true)!.GetMethod("Register")!;
+        var chat = register.ReturnType.Assembly.GetType("Kiln.Chat", throwOnError: true)!;
+        var commands = register.ReturnType.Assembly.GetType("Kiln.Commands", throwOnError: true)!;
+        bool Takes(string text) => (bool)chat.GetMethod("Takes", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [text])!;
+
+        kiln.Step();
+        Assert.NotNull(commands.GetMethod("Find", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, ["help"]));
+        Assert.True(Takes("/creature"));
+        Assert.True(Takes("/CREATURE spawn Animal_Wolf_T1"));
+        Assert.False(Takes("/help"));
+        Assert.False(Takes("/creatures"));
+        Assert.False(Takes("/nosuchcommand"));
+        Assert.False(Takes("creature"));
         Assert.False(Takes("hello"));
 
         kiln.AsMod(() => register.Invoke(null, null));  // a mod asks
