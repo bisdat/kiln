@@ -177,6 +177,7 @@ impl Owner {
             history,
             kiln: Some(KILN),
             fingerprint: Some(self.fp),
+            ..Default::default()
         }).expect("a start of this launcher");
         (tl, l, p)
     }
@@ -700,7 +701,7 @@ fn the_second_start_matches_the_first_by_the_runtimes_own_version() {
                     p.at_ms = r;
                 }
                 p.started = fmt_ms(play + boot_at as i64);
-                GameSide { progress: Some(p), written: Some(now), process: Some(play + boot_at as i64 - 100), running: true, boot: false }
+                GameSide { progress: Some(p), written: Some(now), process: Some(play + boot_at as i64 - 100), running: true, boot: false, prefer_system32: None }
             } else {
                 GameSide { running: t >= boot_at - 100, process: (t >= boot_at - 100).then_some(play + boot_at as i64 - 100), ..Default::default() }
             };
@@ -800,7 +801,7 @@ fn a_game_that_comes_six_minutes_after_steam_was_asked_is_one_start() {
     let mut steady = Steady::default();
     let mut p = Owner::start().progress(Owner::start().end()).unwrap();
     p.started = fmt_ms(late + 100);
-    let side = GameSide { progress: Some(p.clone()), written: Some(late + 62_000), process: Some(late), running: true, boot: true };
+    let side = GameSide { progress: Some(p.clone()), written: Some(late + 62_000), process: Some(late), running: true, boot: true, prefer_system32: None };
     l.seen = true;
     let r = round(&dirs, "client-steam", Some(&l), &side, Some(KILN), Some(FP), late + 62_000, &mut steady);
     let tl = r.timeline.unwrap();
@@ -923,7 +924,7 @@ fn a_direct_starts_launcher_step_never_says_steam() {
     l.direct = true;
     l.begin("profile", BASE);
     let tl = |l: &LauncherStart, now: i64| timeline(&Inputs { launcher: Some(l), progress: None, written: None, process: None, running: false,
-        boot: false, now, history: &[], kiln: Some(KILN), fingerprint: Some(FP) }).unwrap();
+        boot: false, now, history: &[], kiln: Some(KILN), fingerprint: Some(FP), ..Default::default() }).unwrap();
     let step = |t: &Timeline| t.steps.iter().find(|s| s.id == "steam").cloned().unwrap();
     let before = step(&tl(&l, BASE + 500));
     assert_eq!((before.label.as_str(), before.state), (DIRECT_STEP_LABEL, StepState::Next));
@@ -939,4 +940,64 @@ fn a_direct_starts_launcher_step_never_says_steam() {
     let old: LauncherStart = serde_json::from_value(serde_json::json!({"began": 1, "plan": [], "steps": [], "kiln": null,
         "fingerprint": null, "asked": false, "seen": false, "kept": false})).unwrap();
     assert!(!old.direct);
+}
+
+#[test]
+fn prefer_system32_stops_waiting_for_kiln_to_boot_and_explains_steam_vs_game() {
+    let o = Owner::start();
+    let l = o.launcher(o.process_at() + 100);
+    let base = Inputs {
+        launcher: Some(&l),
+        progress: None,
+        written: None,
+        process: Some(BASE + o.process_at() as i64),
+        running: true,
+        boot: false,
+        now: BASE + o.process_at() as i64 + 1_000,
+        history: &[],
+        kiln: Some(KILN),
+        fingerprint: Some(FP),
+        prefer_system32: None,
+    };
+    // Normal boot wait before Kiln boots: stays in Phase::Waiting with no prefer_system32
+    let waiting = timeline(&base).unwrap();
+    assert_eq!(waiting.phase, Phase::Waiting);
+    assert!(waiting.prefer_system32.is_none());
+
+    // enshrouded.exe has PreferSystem32 and steam.exe also has it
+    let both = crate::launch::PreferSystem32 {
+        pid: 4242,
+        steam_prefers_system32: Some(true),
+        launcher_prefers_system32: Some(true),
+    };
+    let tl_both = timeline(&Inputs { prefer_system32: Some(&both), ..base.clone() }).unwrap();
+    assert_eq!(tl_both.phase, Phase::Failed);
+    assert_eq!(tl_both.prefer_system32.as_ref(), Some(&both));
+    let why_both = tl_both.why.as_deref().unwrap();
+    assert!(why_both.contains("Prefer System32") && why_both.contains("Steam itself inherited"), "{why_both}");
+    assert!(why_both.contains("Start menu") && why_both.contains("Exit"), "{why_both}");
+
+    // enshrouded.exe has PreferSystem32 while steam.exe does not
+    let game_only = crate::launch::PreferSystem32 {
+        pid: 4242,
+        steam_prefers_system32: Some(false),
+        launcher_prefers_system32: Some(false),
+    };
+    let tl_game = timeline(&Inputs { prefer_system32: Some(&game_only), ..base.clone() }).unwrap();
+    assert_eq!(tl_game.phase, Phase::Failed);
+    assert_eq!(tl_game.prefer_system32.as_ref(), Some(&game_only));
+    let why_game = tl_game.why.as_deref().unwrap();
+    assert!(why_game.contains("Steam itself does not have this flag") && why_game.contains("Exploit Protection"), "{why_game}");
+
+    // Vanilla launch never switches to Failed even if prefer_system32 is supplied
+    let mut lv = l.clone();
+    lv.mode = Some(crate::launch::LaunchMode::Vanilla);
+    let tl_vanilla = timeline(&Inputs { launcher: Some(&lv), prefer_system32: Some(&both), ..base.clone() }).unwrap();
+    assert_eq!(tl_vanilla.phase, Phase::Waiting);
+    assert!(tl_vanilla.prefer_system32.is_none());
+
+    // Already booted (boot.json current): Legacy, not Failed
+    let tl_booted = timeline(&Inputs { boot: true, prefer_system32: Some(&both), ..base }).unwrap();
+    assert_eq!(tl_booted.phase, Phase::Legacy);
+    assert!(tl_booted.prefer_system32.is_none());
 }

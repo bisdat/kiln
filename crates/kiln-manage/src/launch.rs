@@ -124,33 +124,112 @@ fn check_uri(uri: &str) -> Result<()> {
     if ok { Ok(()) } else { Err(Error::invalid(format!("not a steam:// URI: {uri:?}"))) }
 }
 
+/// What `desktop_open` logs when this launcher has Windows' "prefer system images" rule and hands `steam://` to
+/// `explorer.exe` under the desktop's clean shell so Steam does not inherit it.
+pub const STEAM_HANDOFF_EXPLORER: &str = "this launcher has Windows' \"prefer system images\" rule from what started it \
+    (often an installer): handing steam:// launch to explorer.exe from the desktop instead of ShellExecuteW so Steam \
+    does not inherit it";
+/// Prefix logged when `explorer.exe` reparenting could not be used and `desktop_open` fell back to `ShellExecuteW`.
+pub const STEAM_HANDOFF_FALLBACK: &str = "this launcher has Windows' \"prefer system images\" rule from what started it \
+    (often an installer), and could not hand off steam:// via explorer.exe (falling back to ShellExecuteW)";
+
 /// Validates `uri` and hands it to `opener` (tests pass a recorder; `open_uri` passes the desktop).
 pub fn open_uri_with(uri: &str, opener: &dyn Fn(&str) -> Result<()>) -> Result<()> {
     check_uri(uri)?;
     opener(uri)
 }
 
-/// The desktop's opener: `xdg-open` on Linux (spawned detached, reaped on a thread), ShellExecuteW on Windows.
+/// Validates `uri` and routes a `steam://` handoff: when `prefers_system32` is true, spawns `explorer.exe` under
+/// `clean_parent` (the desktop shell without `PreferSystem32Images`) so Steam never inherits the flag; falls back to
+/// `shell_open` with a diagnostic note in `notes` if no clean desktop parent exists or starting `explorer.exe` fails.
+pub fn desktop_open_with<H>(
+    uri: &str,
+    prefers_system32: bool,
+    clean_parent: &dyn Fn() -> Option<H>,
+    spawn_explorer: &dyn Fn(&str, &H) -> Result<()>,
+    shell_open: &dyn Fn(&str) -> Result<()>,
+    notes: &mut Vec<String>,
+) -> Result<()> {
+    check_uri(uri)?;
+    if prefers_system32 {
+        let failed = match clean_parent() {
+            Some(parent) => match spawn_explorer(uri, &parent) {
+                Ok(()) => {
+                    notes.push(STEAM_HANDOFF_EXPLORER.into());
+                    return Ok(());
+                }
+                Err(e) => format!("starting explorer.exe from the desktop failed ({e})"),
+            },
+            None => "no desktop shell without that rule was there to start it from".to_string(),
+        };
+        notes.push(format!("{STEAM_HANDOFF_FALLBACK}; {failed}"));
+    }
+    shell_open(uri)
+}
+
+#[cfg(windows)]
+fn shell_execute_open(uri: &str) -> Result<()> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open"), wide(uri));
+    // SAFETY: NUL-terminated UTF-16 strings that outlive the call.
+    let h = unsafe {
+        ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL)
+    };
+    if h as isize <= 32 {
+        return Err(Error::new(ErrorCode::Unsupported, format!("ShellExecuteW({uri}) failed ({})", h as isize)));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn explorer_exe() -> std::path::PathBuf {
+    let root = std::env::var_os("SystemRoot")
+        .or_else(|| std::env::var_os("WINDIR"))
+        .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+    std::path::PathBuf::from(root).join("explorer.exe")
+}
+
+#[cfg(windows)]
+fn spawn_explorer_uri(uri: &str, parent: &std::os::windows::io::OwnedHandle) -> Result<()> {
+    let exe = explorer_exe();
+    let dir = exe.parent().unwrap_or_else(|| std::path::Path::new(r"C:\Windows"));
+    let out = std::fs::OpenOptions::new()
+        .write(true)
+        .open("NUL")
+        .map_err(|e| Error::new(ErrorCode::Unsupported, format!("opening NUL for explorer.exe: {e}")))?;
+    let args = [uri.to_string()];
+    // Explorer exits quickly (often with status 1) after handing the URI to the running shell, so drop the handle.
+    let _child = crate::server::run::spawn_windows::spawn(&exe, dir, &args, &[], &out, 0, Some(parent))
+        .map_err(|e| Error::new(ErrorCode::Unsupported, format!("starting {}: {e}", exe.display())))?;
+    Ok(())
+}
+
+/// The desktop's opener: `xdg-open` on Linux (spawned detached, reaped on a thread), `ShellExecuteW` on Windows
+/// (or `explorer.exe` under `shell_process` when the launcher itself has `PreferSystem32Images`).
 /// On Linux it runs without the launcher AppImage's environment ([`crate::hostenv`]): with Steam closed, the URI starts
 /// Steam, and a Steam that inherits the AppImage's `PYTHONHOME` cannot run Proton's launch script, so no game starts.
 pub fn desktop_open(uri: &str) -> Result<()> {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::UI::Shell::ShellExecuteW;
-        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-        let (verb, file) = (wide("open"), wide(uri));
-        // SAFETY: NUL-terminated UTF-16 strings that outlive the call.
-        let h = unsafe {
-            ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL)
-        };
-        if h as isize <= 32 {
-            return Err(Error::new(ErrorCode::Unsupported, format!("ShellExecuteW({uri}) failed ({})", h as isize)));
+        let mut notes = Vec::new();
+        let res = desktop_open_with(
+            uri,
+            crate::server::run::spawn_windows::prefers_system32() == Some(true),
+            &crate::server::run::spawn_windows::shell_process,
+            &spawn_explorer_uri,
+            &shell_execute_open,
+            &mut notes,
+        );
+        for note in &notes {
+            crate::logs::launcher_note("start", note);
         }
-        Ok(())
+        res
     }
     #[cfg(not(windows))]
     {
+        check_uri(uri)?;
         let mut child = crate::hostenv::command("xdg-open")
             .arg(uri)
             .stdin(std::process::Stdio::null())
@@ -162,6 +241,121 @@ pub fn desktop_open(uri: &str) -> Result<()> {
             let _ = child.wait();
         });
         Ok(())
+    }
+}
+
+/// Windows: running client started with `PreferSystem32Images`, so Windows skipped `<game>\dinput8.dll` and loaded
+/// `System32\dinput8.dll` instead (kiln#241).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreferSystem32 {
+    pub pid: u32,
+    pub steam_prefers_system32: Option<bool>,
+    pub launcher_prefers_system32: Option<bool>,
+}
+
+/// Pure check for whether a running client is blocked by `PreferSystem32Images`: Kiln is in the game folder, neither
+/// `boot.json`/`progress.json` nor `proxy.log` is current for this run, and `game_prefers_system32 == Some(true)`.
+pub fn detect_prefer_system32(
+    pid: u32,
+    kiln_installed: bool,
+    kiln_booted: bool,
+    proxy_log_current: bool,
+    game_prefers_system32: Option<bool>,
+    steam_prefers_system32: Option<bool>,
+    launcher_prefers_system32: Option<bool>,
+) -> Option<PreferSystem32> {
+    if !kiln_installed || kiln_booted || proxy_log_current || game_prefers_system32 != Some(true) {
+        return None;
+    }
+    Some(PreferSystem32 {
+        pid,
+        steam_prefers_system32,
+        launcher_prefers_system32,
+    })
+}
+
+/// Whether `pid` has Windows' `PreferSystem32Images` rule (`None` outside Windows or when unreadable).
+pub fn pid_prefers_system32(pid: u32) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        crate::server::run::spawn_windows::pid_prefers_system32(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Whether running `steam.exe` (preferring `game_pid`'s parent when it is `steam.exe`) has `PreferSystem32Images`.
+pub fn steam_prefers_system32(game_pid: Option<u32>) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        let steams = crate::proc::find_named("steam.exe").ok()?;
+        if let Some(gp) = game_pid
+            && let Some(ppid) = crate::proc::parent_pid(gp)
+            && steams.iter().any(|p| p.pid == ppid)
+            && let Some(on) = pid_prefers_system32(ppid)
+        {
+            return Some(on);
+        }
+        let mut any_false = false;
+        for p in &steams {
+            match pid_prefers_system32(p.pid) {
+                Some(true) => return Some(true),
+                Some(false) => any_false = true,
+                None => {}
+            }
+        }
+        any_false.then_some(false)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = game_pid;
+        None
+    }
+}
+
+#[cfg(windows)]
+fn kiln_in_game(game_dir: &std::path::Path) -> bool {
+    game_dir.join(crate::paths::game::RECEIPT).is_file()
+        || matches!(crate::pe::classify_proxy(&game_dir.join(crate::install::PROXY)), Ok(p) if p.kind == crate::pe::ProxyKind::Kiln)
+}
+
+/// Inspects the running client for `install`: when Kiln is installed, has not booted (`boot_current || progress_current`
+/// false, `proxy.log` not written in this run), and Windows started `enshrouded.exe` with `PreferSystem32Images`,
+/// returns `Some(PreferSystem32)` with Steam's and the launcher's status. Returns `None` outside Windows.
+pub fn client_prefer_system32(install: &GameInstall, boot_current: bool, progress_current: bool) -> Option<PreferSystem32> {
+    #[cfg(not(windows))]
+    {
+        let _ = (install, boot_current, progress_current);
+        None
+    }
+    #[cfg(windows)]
+    {
+        if install.kind != crate::game::GameKind::Client || boot_current || progress_current || !kiln_in_game(&install.path) {
+            return None;
+        }
+        let proc_info = crate::proc::find_game(install).ok().flatten()?;
+        let game_ps = pid_prefers_system32(proc_info.pid);
+        if game_ps != Some(true) {
+            return None;
+        }
+        let started = crate::proc::start_time(proc_info.pid);
+        let proxy_log_written = std::fs::metadata(install.path.join(crate::paths::game::PROXY_LOG))
+            .and_then(|m| m.modified())
+            .ok();
+        let proxy_log_current = written_after_start(proxy_log_written, started);
+        detect_prefer_system32(
+            proc_info.pid,
+            true,
+            boot_current || progress_current,
+            proxy_log_current,
+            game_ps,
+            steam_prefers_system32(Some(proc_info.pid)),
+            crate::server::run::launcher_prefers_system32(),
+        )
     }
 }
 
@@ -639,7 +833,12 @@ pub fn play(dirs: &DataDirs, install: &GameInstall, request: &LaunchRequest) -> 
 
 #[cfg(test)]
 mod start_tests {
-    use super::written_after_start;
+    use super::{
+        desktop_open_with, detect_prefer_system32, written_after_start, PreferSystem32, STEAM_HANDOFF_EXPLORER,
+        STEAM_HANDOFF_FALLBACK,
+    };
+    use crate::{Error, ErrorCode};
+    use std::cell::RefCell;
     use std::time::{Duration, UNIX_EPOCH};
 
     #[test]
@@ -650,5 +849,113 @@ mod start_tests {
         assert!(!written_after_start(Some(start - Duration::from_secs(600)), Some(start)), "an earlier run's file");
         assert!(written_after_start(Some(start), None), "start unknown: the running game's file");
         assert!(!written_after_start(None, Some(start)), "no file time");
+    }
+
+    #[test]
+    fn steam_handoff_routes_via_explorer_when_launcher_prefers_system32() {
+        let explorer_uris = RefCell::new(Vec::<String>::new());
+        let shell_uris = RefCell::new(Vec::<String>::new());
+        let mut notes = Vec::new();
+        desktop_open_with(
+            "steam://rungameid/1203620",
+            true,
+            &|| Some(42u32),
+            &|u, &h| {
+                assert_eq!(h, 42);
+                explorer_uris.borrow_mut().push(u.to_string());
+                Ok(())
+            },
+            &|u| {
+                shell_uris.borrow_mut().push(u.to_string());
+                Ok(())
+            },
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(explorer_uris.borrow().as_slice(), ["steam://rungameid/1203620"]);
+        assert!(shell_uris.borrow().is_empty());
+        assert_eq!(notes, [STEAM_HANDOFF_EXPLORER]);
+    }
+
+    #[test]
+    fn steam_handoff_uses_direct_shell_open_when_launcher_does_not_prefer_system32() {
+        let explorer_uris = RefCell::new(Vec::<String>::new());
+        let shell_uris = RefCell::new(Vec::<String>::new());
+        let mut notes = Vec::new();
+        desktop_open_with::<u32>(
+            "steam://rungameid/1203620",
+            false,
+            &|| panic!("clean_parent should not be queried when prefers_system32 is false"),
+            &|u, _| {
+                explorer_uris.borrow_mut().push(u.to_string());
+                Ok(())
+            },
+            &|u| {
+                shell_uris.borrow_mut().push(u.to_string());
+                Ok(())
+            },
+            &mut notes,
+        )
+        .unwrap();
+        assert!(explorer_uris.borrow().is_empty());
+        assert_eq!(shell_uris.borrow().as_slice(), ["steam://rungameid/1203620"]);
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn steam_handoff_falls_back_with_note_when_no_clean_shell_exists_or_explorer_fails() {
+        let shell_uris = RefCell::new(Vec::<String>::new());
+        let mut notes = Vec::new();
+        desktop_open_with::<u32>(
+            "steam://rungameid/1203620",
+            true,
+            &|| None,
+            &|_, _| unreachable!(),
+            &|u| {
+                shell_uris.borrow_mut().push(u.to_string());
+                Ok(())
+            },
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(shell_uris.borrow().len(), 1);
+        assert!(notes[0].starts_with(STEAM_HANDOFF_FALLBACK) && notes[0].contains("no desktop shell"), "{notes:?}");
+
+        let mut notes2 = Vec::new();
+        desktop_open_with(
+            "steam://rungameid/1203620",
+            true,
+            &|| Some(1u32),
+            &|_, _| Err(Error::new(ErrorCode::Unsupported, "denied")),
+            &|u| {
+                shell_uris.borrow_mut().push(u.to_string());
+                Ok(())
+            },
+            &mut notes2,
+        )
+        .unwrap();
+        assert_eq!(shell_uris.borrow().len(), 2);
+        assert!(notes2[0].starts_with(STEAM_HANDOFF_FALLBACK) && notes2[0].contains("denied"), "{notes2:?}");
+    }
+
+    #[test]
+    fn detect_prefer_system32_reports_only_unbooted_installed_clients_with_flag() {
+        // Normal wait: flag is false or unknown -> None
+        assert_eq!(detect_prefer_system32(101, true, false, false, Some(false), Some(false), Some(false)), None);
+        assert_eq!(detect_prefer_system32(101, true, false, false, None, Some(false), Some(false)), None);
+        // Already booted or proxy.log written for this run -> None
+        assert_eq!(detect_prefer_system32(101, true, true, false, Some(true), Some(true), Some(false)), None);
+        assert_eq!(detect_prefer_system32(101, true, false, true, Some(true), Some(false), Some(false)), None);
+        // Kiln not installed -> None
+        assert_eq!(detect_prefer_system32(101, false, false, false, Some(true), Some(true), Some(false)), None);
+        // Blocked by PreferSystem32 (with steam true and steam false)
+        assert_eq!(
+            detect_prefer_system32(101, true, false, false, Some(true), Some(true), Some(true)),
+            Some(PreferSystem32 { pid: 101, steam_prefers_system32: Some(true), launcher_prefers_system32: Some(true) })
+        );
+        assert_eq!(
+            detect_prefer_system32(102, true, false, false, Some(true), Some(false), Some(false)),
+            Some(PreferSystem32 { pid: 102, steam_prefers_system32: Some(false), launcher_prefers_system32: Some(false) })
+        );
     }
 }

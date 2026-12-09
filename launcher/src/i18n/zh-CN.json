@@ -3267,7 +3267,8 @@
       "withMods": {
         "other": "Kiln {version} 运行中，当前启用了 {count} 个模组。"
       },
-      "kilnMissingDirect": "游戏已启动，但本次未加载 Kiln 的代理 DLL，Kiln 未运行。"
+      "kilnMissingDirect": "游戏已启动，但本次未加载 Kiln 的代理 DLL，Kiln 未运行。",
+      "kilnMissingPreferSystem32": "游戏已启动，但 Windows 拦截了 dinput8.dll（Prefer System32），Kiln 未运行。"
     },
     "stage": {
       "game": "游戏",
@@ -3355,6 +3356,12 @@
       "advice": "Steam → Enshrouded → 属性 → 启动选项：{option}",
       "supportReport": "诊断报告",
       "noKiln": "游戏已启动，但 Kiln 没有加载。请退出游戏，在「日志」页保存诊断报告，然后把生成的 ZIP 文件发给我们。报告通常会说明原因。",
+      "preferSystem32Title": "Windows 拦截了 Kiln 的 dinput8.dll（Prefer System32）",
+      "preferSystem32Lead": "Windows 使用了 \"Prefer System32\" 映像加载标记启动 Enshrouded，导致系统加载了自带的 dinput8.dll，而不是 Kiln 的。",
+      "preferSystem32Steam": "Steam 本身正带着该标记运行，并将其继承给了游戏。请先关闭 Enshrouded，通过 Steam > 退出（或系统托盘）完全退出 Steam，再从「开始」菜单重新打开 Steam，然后再次点击「游玩」。",
+      "preferSystem32Game": "Steam 未带该标记，因此是 Windows 直接对 Enshrouded 应用了 Prefer System32。请先关闭 Enshrouded，通过 Steam > 退出 完全退出 Steam，再从「开始」菜单重新打开 Steam，然后再次点击「游玩」。如仍出现，请检查 Windows 安全中心 > 应用和浏览器控制 > 漏洞利用保护 > 程序设置中的 enshrouded.exe。",
+      "preferSystem32Unknown": "请先关闭 Enshrouded，通过 Steam > 退出（或系统托盘）完全退出 Steam，再从「开始」菜单重新打开 Steam，然后再次点击「游玩」。",
+      "preferSystem32Launcher": "Kiln Launcher 也继承了这个标记（常见于刚安装完直接启动）。再次点击「游玩」前，请先关闭 Kiln Launcher 并从「开始」菜单重新打开。",
       "safeIdle": "安全待机",
       "noModsLoaded": "未加载模组",
       "profileInvalid": "profile.json 无效，未加载任何模组。"
@@ -4706,6 +4713,7 @@
       "noKiln": "无 Kiln",
       "noKilnDetail": "游戏正在运行，但 Steam 未加载 Kiln。",
       "noKilnDetailDirect": "游戏已启动，但本次未加载 Kiln 的代理 DLL，Kiln 未运行。",
+      "noKilnDetailPreferSystem32": "Windows 拦截了 Kiln 的 DLL（Prefer System32）",
       "checking": "正在检查",
       "noGame": "未找到游戏",
       "updating": "正在更新",

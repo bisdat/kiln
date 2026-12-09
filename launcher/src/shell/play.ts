@@ -97,6 +97,8 @@ export interface PlayControl {
    *  process started), or a non-vanilla start of this launcher has no boot.json of this run a minute in. Never for a
    *  vanilla start. The play surfaces show "No Kiln" and the Steam-setting banner instead of "Starting" forever. */
   kilnMissing: boolean;
+  /** Non-null when Windows started the running game with PreferSystem32Images, causing dinput8.dll to be skipped. */
+  preferSystem32: api.PreferSystem32 | null;
   /** What the start is doing (launch_progress) while it runs, from Play to the main menu; null when there is nothing to
    *  show (a start from Steam with a runtime that writes no progress.json, or the start is over). */
   timeline: StartTimeline | null;
@@ -115,6 +117,9 @@ export interface PlayControl {
   profileName: string | null;
   play: (mode: LaunchMode, profileId?: string) => void;
 }
+
+const tlSpoke = (tl: StartTimeline | null | undefined) =>
+  !!tl && !tl.preferSystem32 && ["booting", "loading", "quiet", "ready", "idle", "failed"].includes(tl.phase);
 
 export function usePlayControl(): PlayControl {
   const qc = useQueryClient();
@@ -152,17 +157,24 @@ export function usePlayControl(): PlayControl {
   const launching = useIsMutating({ mutationKey: ["launch_play"] });
   // a start Steam was asked for and no game came: over when the backend gives it up too (start_progress STEAM_WAIT_MS)
   const pending = at !== undefined && !running && now - at < STEAM_WAIT_MS;
-  const state = playState(game ? s : null, launchState.data, sameRun ? { at, mode: memo.mode[id], seen: memo.since[id] } : {}, now, !!game && status.isLoading);
-  // the window's own final decisions end the following too: a vanilla game, No Kiln (with no word from Kiln so far)
   const known = qc.getQueryData<StartTimeline | null>(["launch_progress", id]) ?? null;
-  const heard = !!known && ["booting", "loading", "quiet", "ready", "idle", "failed"].includes(known.phase);
+  const tlPrefer = running && known?.preferSystem32 && (s?.pid == null || known.preferSystem32.pid === s.pid)
+    ? known.preferSystem32 : null;
+  const launchData: api.BootState | null | undefined = tlPrefer && launchState.data && !launchState.data.preferSystem32
+    ? { ...launchState.data, preferSystem32: tlPrefer }
+    : tlPrefer && !launchState.data
+      ? { boot: null, mods: null, native: null, stale: false, preferSystem32: tlPrefer }
+      : launchState.data;
+  const state = playState(game ? s : null, launchData, sameRun ? { at, mode: memo.mode[id], seen: memo.since[id] } : {}, now, !!game && status.isLoading);
+  // the window's own final decisions end the following too: a vanilla game, No Kiln (with no word from Kiln so far)
+  const heard = tlSpoke(known);
   const decided = running && (state.view.phase === "vanilla" || (state.kilnMissing && !heard));
   const following = !!game && !decided && (running || launching > 0 || pending);
   const tlq = useStartTimeline(id, following, running);
   // an answer of a start that is not followed any more (refused, given up, decided, the game gone) is not shown
   const tl = following ? tlq.data ?? null : null;
   // the runtime says what it does (progress.json): Kiln is loaded, and "Running" waits for the main menu (ready)
-  const spoke = !!tl && ["booting", "loading", "quiet", "ready", "idle", "failed"].includes(tl.phase);
+  const spoke = tlSpoke(tl);
   const kilnMissing = state.kilnMissing && !spoke;
   // the states that are not a start going well win over the timeline, as before it: Steam updating, vanilla, No Kiln
   // (the proxy did not load: play-once still there, or no boot and no word from Kiln a minute in)
@@ -274,6 +286,7 @@ export function usePlayControl(): PlayControl {
     elapsed: running && since ? Math.max(0, Math.round((now - since) / 1000)) : null,
     stuck: kilnMissing || (!!s?.playOncePending && !running && memo.mode[id] !== "vanilla" && at !== undefined && now - at > 120_000),
     kilnMissing,
+    preferSystem32: kilnMissing ? state.preferSystem32 : null,
     timeline: progress,
     lastTimeline: tl,
     stoppedStart,

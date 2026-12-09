@@ -558,11 +558,11 @@ pub(crate) fn after_snapshot(app: &tauri::AppHandle) {
     sandbox::after_gate();
     // WebKit's DMA-BUF renderer: the sticky marker for a start that died with it, or for the watchdog's restart (render.rs)
     render::after_gate();
-    // (0.2.0-dev.32.17) Windows: the "prefer system images" rule from what started this launcher (an installer the
-    // browser started), which the servers it starts would inherit (kiln_manage::server::run::spawn_windowless)
+    // (0.2.0-dev.32.17 / 32.34) Windows: the "prefer system images" rule from what started this launcher (an installer the
+    // browser started), which the servers and Steam launches it starts would inherit
     if kiln_manage::server::run::launcher_prefers_system32() == Some(true) {
         commands::app::launcher_log("windows", "this launcher has Windows' \"prefer system images\" rule from the program that started it \
-            (often its installer): the servers it starts go from the desktop, without it");
+            (often its installer): the servers and Steam launches it starts go from the desktop, without it");
     }
     // an antivirus that took the launcher's uninstaller (or its exe while it ran): launcher.log says it (own_files.rs)
     own_files::start();

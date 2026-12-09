@@ -4297,3 +4297,36 @@ fn newer_mods_for_receipt_matches_install_status_parity() {
     let finding = r_newer.findings.iter().find(|x| x.id == "newer-mods").expect("newer-mods finding");
     assert!(finding.text.contains("future-mod"), "{}", finding.text);
 }
+
+#[test]
+fn prefer_system32_status_appears_in_support_report_summary_and_findings() {
+    let f = Fx::healthy("ps32-summary");
+    f.rm("kiln/state/boot.json");
+    f.rm("kiln/logs/proxy.log");
+    let mut input = f.input();
+    input.prefer_system32 = Some(crate::report::PreferSystem32Report {
+        launcher: Some(true),
+        steam: Some(true),
+        game: Some(true),
+    });
+    let r = build(&input);
+    assert!(r.summary.contains("Prefer system images: yes: inherited from what started the launcher"), "{}", r.summary);
+    assert!(r.summary.contains("Steam PreferSystem32: yes (steam.exe has PreferSystem32Images)"), "{}", r.summary);
+    assert!(r.summary.contains("PreferSystem32: yes (enshrouded.exe has PreferSystem32Images)"), "{}", r.summary);
+    let n = finding(&r, "not-loaded");
+    assert!(n.text.contains("PreferSystem32Images") && n.text.contains("Steam > Exit"), "{}", n.text);
+
+    // Clean state: explicit "no" lines, no PreferSystem32 finding
+    let clean = Fx::healthy("ps32-clean");
+    let mut clean_input = clean.input();
+    clean_input.prefer_system32 = Some(crate::report::PreferSystem32Report {
+        launcher: Some(false),
+        steam: Some(false),
+        game: Some(false),
+    });
+    let r_clean = build(&clean_input);
+    assert!(r_clean.summary.contains("Prefer system images: no"), "{}", r_clean.summary);
+    assert!(r_clean.summary.contains("Steam PreferSystem32: no"), "{}", r_clean.summary);
+    assert!(r_clean.summary.contains("PreferSystem32: no"), "{}", r_clean.summary);
+    assert!(!ids(&r_clean).contains(&"not-loaded"));
+}

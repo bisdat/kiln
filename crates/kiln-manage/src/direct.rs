@@ -532,26 +532,6 @@ pub fn prefix_on(install: &GameInstall, settings: &StartSettings, roots: &[Steam
 /// The child is reaped on a thread. Returns the pid of the started program (umu-run, Proton's script or wine on Linux,
 /// not the game's: the watcher finds the game by its folder).
 pub fn spawn(cmd: &DirectCommand, log: Option<&Path>) -> Result<u32> {
-    let mut c = crate::hostenv::command(&cmd.program);
-    for k in &cmd.env_remove {
-        c.env_remove(k);
-    }
-    c.envs(cmd.env.iter().map(|(k, v)| (k.as_str(), v.as_str()))).args(&cmd.args).current_dir(&cmd.cwd);
-    c.stdin(std::process::Stdio::null());
-    match log.and_then(|p| {
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        std::fs::File::create(p).ok()
-    }) {
-        Some(f) => {
-            let e = f.try_clone().map_err(Error::from)?;
-            c.stdout(f).stderr(e);
-        }
-        None => {
-            c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-        }
-    }
     if let Some(prefix) = &cmd.prefix
         && let Some(parent) = prefix.parent()
     {
@@ -561,6 +541,66 @@ pub fn spawn(cmd: &DirectCommand, log: Option<&Path>) -> Result<u32> {
     if let Some((_, client)) = cmd.env.iter().find(|(k, _)| k == "STEAM_COMPAT_CLIENT_INSTALL_PATH") {
         // Kiln's own empty folder when Steam is not installed (Steam's exists)
         std::fs::create_dir_all(client)?;
+    }
+    let open_log = || {
+        log.and_then(|p| {
+            if let Some(d) = p.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            std::fs::File::create(p).ok()
+        })
+    };
+    #[cfg(windows)]
+    if crate::server::run::spawn_windows::prefers_system32() == Some(true) {
+        if let Some(parent) = crate::server::run::spawn_windows::shell_process() {
+            const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+            let mut env: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> = crate::hostenv::changes(std::env::vars_os());
+            for k in &cmd.env_remove {
+                env.push((k.into(), None));
+            }
+            for (k, v) in &cmd.env {
+                env.push((k.into(), Some(v.into())));
+            }
+            let out = match open_log() {
+                Some(f) => f,
+                None => std::fs::OpenOptions::new().write(true).open("NUL")
+                    .map_err(|e| Error::new(ErrorCode::Unsupported, format!("opening NUL for {}: {e}", cmd.program.display())))?,
+            };
+            match crate::server::run::spawn_windows::spawn(&cmd.program, &cmd.cwd, &cmd.args, &env, &out, CREATE_BREAKAWAY_FROM_JOB, Some(&parent))
+                .or_else(|_| crate::server::run::spawn_windows::spawn(&cmd.program, &cmd.cwd, &cmd.args, &env, &out, 0, Some(&parent)))
+            {
+                Ok(child) => {
+                    crate::logs::launcher_note("start", &format!(
+                        "this launcher has Windows' \"prefer system images\" rule from what started it (often an installer): starting {} from the desktop instead without that rule",
+                        cmd.program.display()));
+                    return Ok(child.id());
+                }
+                Err(e) => {
+                    crate::logs::launcher_note("start", &format!(
+                        "this launcher has Windows' \"prefer system images\" rule and could not start {} from the desktop ({e}); starting directly",
+                        cmd.program.display()));
+                }
+            }
+        } else {
+            crate::logs::launcher_note("start", &format!(
+                "this launcher has Windows' \"prefer system images\" rule and no desktop shell without that rule was available to start {}; starting directly",
+                cmd.program.display()));
+        }
+    }
+    let mut c = crate::hostenv::command(&cmd.program);
+    for k in &cmd.env_remove {
+        c.env_remove(k);
+    }
+    c.envs(cmd.env.iter().map(|(k, v)| (k.as_str(), v.as_str()))).args(&cmd.args).current_dir(&cmd.cwd);
+    c.stdin(std::process::Stdio::null());
+    match open_log() {
+        Some(f) => {
+            let e = f.try_clone().map_err(Error::from)?;
+            c.stdout(f).stderr(e);
+        }
+        None => {
+            c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        }
     }
     let child = spawn_detached(&mut c).map_err(|e| Error::new(ErrorCode::Unsupported, format!("starting {}: {e}", cmd.program.display())))?;
     let pid = child.id();

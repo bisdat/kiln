@@ -314,7 +314,17 @@ pub fn start(app: AppHandle) {
                         continue;
                     }
                     match (before.pid, now.pid) {
-                        (None, Some(p)) => emit_game(&app, &g.id, GameEventKind::Started, Some(p)),
+                        (None, Some(p)) => {
+                            let boot_current = kiln_manage::state::read_boot(&g.path).ok().flatten()
+                                .is_some_and(|b| kiln_manage::launch::boot_is_current(g, &b));
+                            let progress_current = kiln_manage::start_progress::read_progress(g).is_some();
+                            if let Some(ps) = kiln_manage::launch::client_prefer_system32(g, boot_current, progress_current) {
+                                crate::commands::app::launcher_log("windows", &format!(
+                                    "{} (pid {}) started with Windows PreferSystem32Images (steam.exe={:?}, launcher={:?}); Windows will skip Kiln's dinput8.dll",
+                                    g.exe, ps.pid, ps.steam_prefers_system32, ps.launcher_prefers_system32));
+                            }
+                            emit_game(&app, &g.id, GameEventKind::Started, Some(p));
+                        }
                         (Some(_), None) => {
                             copy_back(g);
                             emit_game(&app, &g.id, GameEventKind::Stopped, None)

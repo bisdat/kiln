@@ -35,6 +35,7 @@ import { useUpdate } from "../api/update";
 import { rich, t, useT } from "../i18n";
 import { ArchText, Banner, Button, Cones, Field, KeyValue, Modal, PathPicker, TaskProgress, errorText, toast } from "../ui";
 import { BuildPackNote, StartModal, UnknownBuild, useStartSetup, useStartWord } from "../components/GameStart";
+import { PreferSystem32Notice } from "../components/PreferSystem32Banner";
 import { WithoutModsNote, withoutModsLines } from "../components/WithoutModsNote";
 import { OverlayAnyway, overlayAsideTools } from "../components/OverlayAnyway";
 import { SendToSupport } from "../community/parts";
@@ -189,7 +190,7 @@ function PlayFor({ game, ctl, onAdded }: { game: GameInstall; ctl: PlayControl; 
   const safeIdle = (why: string | null | undefined) => (why != null ? t("play.run.safeIdle", { why }) : t("play.run.safeIdleOff"));
   const runLine = v.word === "noWord" ? v.detail ?? "" : prep && !fresh ? preStartLine(prep)
     : v.word === "kilnStopped" ? (ctl.lastTimeline?.why != null ? t("play.run.stopped", { why: ctl.lastTimeline.why }) : t("play.run.stoppedSeeLog"))
-    : v.word === "safeIdle" && !fresh ? safeIdle(ctl.lastTimeline?.why) : v.phase === "vanilla" ? t("play.run.vanilla") : ctl.kilnMissing ? (direct ? t("play.run.kilnMissingDirect") : t("play.run.kilnMissing")) : !fresh ? t("play.run.noBootRecord") : boot?.profile?.mode === "no-mods" ? t("play.run.noMods", { version: String(boot?.kiln) })
+    : v.word === "safeIdle" && !fresh ? safeIdle(ctl.lastTimeline?.why) : v.phase === "vanilla" ? t("play.run.vanilla") : ctl.preferSystem32 ? t("play.run.kilnMissingPreferSystem32") : ctl.kilnMissing ? (direct ? t("play.run.kilnMissingDirect") : t("play.run.kilnMissing")) : !fresh ? t("play.run.noBootRecord") : boot?.profile?.mode === "no-mods" ? t("play.run.noMods", { version: String(boot?.kiln) })
     : v.word === "safeIdle" ? safeIdle(boot?.safeIdle ?? ctl.lastTimeline?.why) : mods.profile ? t("play.run.withMods", { version: kiln ?? "", count: on }) : t("play.run.with", { version: kiln ?? "" });
   const stages = [{ id: "steam", label: direct ? t("play.stage.start") : "Steam" }, { id: "game", label: t("play.stage.game") }, { id: "kiln", label: "Kiln" }, { id: "mods", label: t("play.stage.mods") }];
   const starting = ctl.starting;
@@ -421,7 +422,9 @@ function Banners({ game, ctl, pending, onOffer, boot, state, nameOf }: { game: G
   // if Kiln actually failed to start (including GE-Proton 11-11+).
   const advice = s?.runtime.installed && ctl.view.phase !== "vanilla"
     ? ((ctl.kilnMissing || ctl.stuck) ? options?.advice ?? options?.fallbackAdvice : options?.advice) : null;
-  if (advice && (!s?.launchOptions?.hasDllOverride || s.launchOptions.chainedOverrideMissing)) {
+  if (ctl.preferSystem32 && s?.runtime.installed && ctl.view.phase !== "vanilla") {
+    out.push(<PreferSystem32Notice key="prefer-system32" gameId={game.id} prefer={ctl.preferSystem32} />);
+  } else if (advice && (!s?.launchOptions?.hasDllOverride || s.launchOptions.chainedOverrideMissing)) {
     out.push(
       <Banner key="adv" tone="warn" title={s?.launchOptions?.hasDllOverride && s.launchOptions.chainedOverrideMissing ? t("play.banner.settingAsi") : ctl.kilnMissing ? t("play.banner.notLoading") : ctl.stuck ? t("play.banner.didNotStart") : t("play.banner.setting")}
         actions={<><Button size="s" onClick={async () => {

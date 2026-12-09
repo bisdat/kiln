@@ -3029,7 +3029,8 @@
         "one": "En marcha con Kiln {version} y {count} mod.",
         "other": "En marcha con Kiln {version} y {count} mods."
       },
-      "kilnMissingDirect": "En marcha sin Kiln: el juego no cargó el proxy de Kiln en este inicio."
+      "kilnMissingDirect": "En marcha sin Kiln: el juego no cargó el proxy de Kiln en este inicio.",
+      "kilnMissingPreferSystem32": "En marcha sin Kiln: Windows bloqueó dinput8.dll (Prefer System32)."
     },
     "stage": {
       "game": "Juego",
@@ -3118,6 +3119,12 @@
       "advice": "Steam, Enshrouded, Propiedades, Opciones de lanzamiento: {option}",
       "supportReport": "Informe de soporte",
       "noKiln": "El juego se inició sin Kiln. Ciérralo, guarda un informe de soporte en la página Registros y envíanos ese zip: explica por sí mismo la mayoría de las causas.",
+      "preferSystem32Title": "Windows bloqueó la dinput8.dll de Kiln (Prefer System32)",
+      "preferSystem32Lead": "Windows inició Enshrouded con la carga de imágenes \"Prefer System32\", así que Windows cargó su propia dinput8.dll en lugar de la de Kiln.",
+      "preferSystem32Steam": "El propio Steam se está ejecutando con este indicador y se lo pasó al juego. Cierra Enshrouded, sal por completo de Steam mediante Steam > Salir (o la bandeja del sistema), vuelve a abrir Steam desde el menú Inicio y pulsa Jugar otra vez.",
+      "preferSystem32Game": "Steam no tiene este indicador, así que Windows aplicó Prefer System32 directamente a Enshrouded. Cierra Enshrouded, sal por completo de Steam mediante Steam > Salir, vuelve a abrir Steam desde el menú Inicio y pulsa Jugar otra vez. Si vuelve a pasar, revisa Seguridad de Windows > Control de aplicaciones y navegador > Protección contra vulnerabilidades > Configuración de programa para enshrouded.exe.",
+      "preferSystem32Unknown": "Cierra Enshrouded, sal por completo de Steam mediante Steam > Salir (o la bandeja del sistema), vuelve a abrir Steam desde el menú Inicio y pulsa Jugar otra vez.",
+      "preferSystem32Launcher": "Kiln Launcher también heredó este indicador (algo habitual justo después del instalador). Cierra y vuelve a abrir Kiln Launcher desde el menú Inicio antes de pulsar Jugar otra vez.",
       "safeIdle": "Reposo seguro",
       "noModsLoaded": "Ningún mod cargado",
       "profileInvalid": "profile.json no es válido: no se cargó ningún mod."
@@ -4335,6 +4342,7 @@
       "noKiln": "Sin Kiln",
       "noKilnDetail": "El juego se ejecuta sin Kiln: Steam no lo cargó",
       "noKilnDetailDirect": "El juego se ejecuta sin Kiln: no cargó el proxy de Kiln en este inicio",
+      "noKilnDetailPreferSystem32": "Windows bloqueó la DLL de Kiln (Prefer System32)",
       "checking": "Comprobando",
       "noGame": "Sin juego",
       "updating": "Actualizando",

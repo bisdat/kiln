@@ -4118,7 +4118,8 @@
         "many": "Działa z Kiln {version} i {count} modami.",
         "other": "Działa z Kiln {version} i {count} modami."
       },
-      "kilnMissingDirect": "Działa bez Kiln: gra tym razem nie wczytała proxy Kiln."
+      "kilnMissingDirect": "Działa bez Kiln: gra tym razem nie wczytała proxy Kiln.",
+      "kilnMissingPreferSystem32": "Działa bez Kiln: system Windows zablokował dinput8.dll (Prefer System32)."
     },
     "stage": {
       "game": "Gra",
@@ -4216,6 +4217,12 @@
       "advice": "Steam, Enshrouded, Właściwości, Opcje uruchamiania: {option}",
       "supportReport": "Raport dla wsparcia",
       "noKiln": "Gra uruchomiła się bez Kiln. Zamknij ją, potem zapisz raport dla wsparcia na stronie Logi i wyślij nam ten plik zip: sam wyjaśnia większość przyczyn.",
+      "preferSystem32Title": "Windows zablokował dinput8.dll z Kiln (Prefer System32)",
+      "preferSystem32Lead": "System Windows uruchomił Enshrouded z flagą ładowania obrazów \"Prefer System32\", więc wczytał własny plik dinput8.dll zamiast pliku Kiln.",
+      "preferSystem32Steam": "Sam Steam działa z tą flagą i przekazał ją grze. Zamknij Enshrouded, całkowicie zamknij Steam przez Steam > Zakończ (lub ikonę w zasobniku), uruchom Steam na nowo z menu Start i ponownie kliknij Graj.",
+      "preferSystem32Game": "Steam nie ma tej flagi, więc system Windows zastosował Prefer System32 bezpośrednio do Enshrouded. Zamknij Enshrouded, całkowicie zamknij Steam przez Steam > Zakończ, uruchom Steam na nowo z menu Start i ponownie kliknij Graj. Jeśli problem będzie wracać, sprawdź Zabezpieczenia systemu Windows > Kontrola aplikacji i przeglądarki > Ochrona przed exploitami > Ustawienia programu dla enshrouded.exe.",
+      "preferSystem32Unknown": "Zamknij Enshrouded, całkowicie zamknij Steam przez Steam > Zakończ (lub ikonę w zasobniku), uruchom Steam na nowo z menu Start i ponownie kliknij Graj.",
+      "preferSystem32Launcher": "Kiln Launcher również odziedziczył tę flagę (częste zaraz po instalacji). Zamknij i ponownie otwórz Kiln Launcher z menu Start przed ponownym kliknięciem Graj.",
       "safeIdle": "Tryb bezpieczny",
       "noModsLoaded": "Nie wczytano modów",
       "profileInvalid": "profile.json jest nieprawidłowy: nie wczytano modów."
@@ -5750,6 +5757,7 @@
       "noKiln": "Brak Kiln",
       "noKilnDetail": "Gra działa bez Kiln: Steam go nie wczytał",
       "noKilnDetailDirect": "Gra działa bez Kiln: tym razem nie wczytała proxy Kiln",
+      "noKilnDetailPreferSystem32": "Windows zablokował plik DLL Kiln (Prefer System32)",
       "checking": "Sprawdzanie",
       "noGame": "Brak gry",
       "updating": "Aktualizacja",

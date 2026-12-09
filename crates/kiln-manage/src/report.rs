@@ -940,6 +940,25 @@ pub struct ReportInput {
     /// settings and the listings to diagnose anything. A file left out is still read and redacted ([`Report::left_out`],
     /// for [`contents`]) but is not in the zip; summary.txt names it.
     pub exclude: Vec<String>,
+    /// Windows `PreferSystem32Images` status of the launcher, `steam.exe`, and running game (`None`: probed on Windows).
+    pub prefer_system32: Option<PreferSystem32Report>,
+}
+
+/// Windows `PreferSystem32Images` status of the launcher, `steam.exe`, and the running game process
+/// (`ReportInput::prefer_system32`; `None` fields mean absent/unknown).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreferSystem32Report {
+    pub launcher: Option<bool>,
+    pub steam: Option<bool>,
+    pub game: Option<bool>,
+}
+
+fn probe_prefer_system32(running_pid: Option<u32>) -> PreferSystem32Report {
+    PreferSystem32Report {
+        launcher: crate::server::run::launcher_prefers_system32(),
+        steam: crate::launch::steam_prefers_system32(running_pid),
+        game: running_pid.and_then(crate::launch::pid_prefers_system32),
+    }
 }
 
 /// The launcher's channel for a report: the channel its build belongs to, its beta number (a test build), and the
@@ -2194,6 +2213,11 @@ pub fn build(input: &ReportInput) -> Report {
     let _ = writeln!(s, "Written {} by {tool} (kiln-manage {}).", rfc(now), crate::VERSION);
     let _ = writeln!(s, "Paths, user and machine names are replaced: see \"Left out\" at the end.");
 
+    let running = install.as_ref().and_then(|i| crate::proc::find_game(i).ok().flatten());
+    let ps = input.prefer_system32.clone().unwrap_or_else(|| {
+        probe_prefer_system32(running.as_ref().map(|p| p.pid))
+    });
+
     // ---- system
     let os = os_info();
     let deck = input.deck.unwrap_or(os.deck);
@@ -2206,6 +2230,22 @@ pub fn build(input: &ReportInput) -> Report {
     }
     for (k, v) in &input.facts {
         let _ = writeln!(sys, "{:<15}{v}", format!("{k}:"));
+    }
+    if !input.facts.iter().any(|(k, _)| k == "Prefer system images")
+        && let Some(on) = ps.launcher
+    {
+        let _ = writeln!(sys, "Prefer system images: {}", if on {
+            "yes: inherited from what started the launcher (often its installer); servers and Steam launches go through the desktop without it"
+        } else {
+            "no"
+        });
+    }
+    if ps.steam.is_some() || cfg!(windows) {
+        let _ = writeln!(sys, "Steam PreferSystem32: {}", match ps.steam {
+            Some(true) => "yes (steam.exe has PreferSystem32Images)",
+            Some(false) => "no",
+            None => "not running (or unknown)",
+        });
     }
     for f in &input.findings {
         cx.find(&f.id, f.level, f.text.clone());
@@ -2296,12 +2336,20 @@ pub fn build(input: &ReportInput) -> Report {
             }
             facts.override_advice = lo.fallback_advice;
         }
-        let running = crate::proc::find_game(i).ok().flatten();
         facts.running = running.is_some();
+        facts.running_started = running.as_ref().and_then(|p| crate::proc::start_time(p.pid));
+        facts.prefer_system32 = ps.clone();
         let _ = writeln!(g, "Running:       {}", match &running {
             Some(p) => format!("yes (pid {}{})", p.pid, crate::proc::start_rfc3339(p.pid).map(|t| format!(", since {t}")).unwrap_or_default()),
             None => "no".into(),
         });
+        if ps.game.is_some() || (running.is_some() && cfg!(windows)) {
+            let _ = writeln!(g, "PreferSystem32: {}", match ps.game {
+                Some(true) => "yes (enshrouded.exe has PreferSystem32Images)",
+                Some(false) => "no",
+                None => "unknown",
+            });
+        }
         facts.side = Some(if i.kind == GameKind::Client { "client" } else { "server" });
         facts.platform = Some(i.platform);
         facts.build = i.build_id.clone();
@@ -2903,6 +2951,11 @@ pub fn build(input: &ReportInput) -> Report {
         receipt.as_ref().map(|r| r.runtime.version.as_str()));
     check_server_rights(&mut cx, game);
     let proxy_log = cx.add_tail(crate::paths::game::PROXY_LOG, SMALL_LOG_MAX);
+    let proxy_log_current = facts.running
+        && crate::launch::written_after_start(
+            std::fs::metadata(game.join(crate::paths::game::PROXY_LOG)).and_then(|m| m.modified()).ok(),
+            facts.running_started,
+        );
     cx.add_tail("kiln/logs/eml.log", SMALL_LOG_MAX);
     // Kiln's per-minute step times of each world (core/src/tick.cpp; rewritten at every game start): whether a slow
     // session was slow inside the steps, between them (saves), or in Kiln's own Pre / Post (GitHub issue 39)
@@ -2912,7 +2965,7 @@ pub fn build(input: &ReportInput) -> Report {
     cx.add_tail("shroudlink_client.log", SMALL_LOG_MAX);
     xhl_core_logs(&mut cx, game);
     check_not_loaded(&mut cx, install.as_ref(), dirs.as_ref(), receipt.is_some() || dinput8.as_ref().is_some_and(|d| d.kind == ProxyKind::Kiln),
-        boot.as_ref(), boot_time, proxy_log.is_some(), &facts);
+        boot.as_ref(), boot_time, proxy_log.is_some(), proxy_log_current, &facts);
     if receipt.is_some() && matches!(facts.known_build, Some(None | Some(false))) {
         let short = facts.exe_sha.as_deref().map(|h| &h[..8.min(h.len())]).unwrap_or("?");
         cx.find("unknown-build", Level::Warning, crate::direct::unknown_build_sentence(short));
@@ -3053,6 +3106,8 @@ struct Facts {
     /// The launcher starts this client directly (direct.rs), not through Steam.
     direct: bool,
     running: bool,
+    running_started: Option<SystemTime>,
+    prefer_system32: PreferSystem32Report,
     profile: Option<String>,
     profile_broken: bool,
     last_start: Option<String>,
@@ -4013,17 +4068,38 @@ fn progress_step(p: &crate::start_progress::Progress) -> Option<String> {
     Some(if more.is_empty() { label.to_string() } else { format!("{label} ({})", more.join(", ")) })
 }
 
+fn prefer_system32_why(ps: &PreferSystem32Report, game_running: bool) -> String {
+    let who = if game_running || ps.game == Some(true) {
+        " Windows started enshrouded.exe with \"Prefer System32\" image loading (PreferSystem32Images), so Windows loaded System32's dinput8.dll instead of Kiln's."
+    } else {
+        " Steam (steam.exe) currently has Windows' \"Prefer System32\" image loading (PreferSystem32Images), which passes to enshrouded.exe so Windows loads System32's dinput8.dll instead of Kiln's."
+    };
+    let action = match ps.steam {
+        Some(true) => " Steam itself inherited this flag: close Enshrouded, quit Steam completely via Steam > Exit (system tray -> Exit), start Steam fresh from the Start menu (and close and reopen Kiln Launcher if opened right after installing), and press Play again.",
+        Some(false) => " Steam itself does not have this flag, so Windows or Steam set PreferSystem32 on the game process: close Enshrouded, quit Steam completely via Steam > Exit, start Steam fresh from the Start menu, and press Play again. If it happens again, check Windows Exploit Protection settings for enshrouded.exe.",
+        None => " Close Enshrouded, quit Steam completely via Steam > Exit (system tray -> Exit), start Steam fresh from the Start menu (and reopen Kiln Launcher if opened right after installing), and press Play again, or check Windows Exploit Protection settings for enshrouded.exe.",
+    };
+    format!("{who}{action}")
+}
+
 /// The last start did not load Kiln: the game runs without a fresh boot.json, a launch from the launcher wrote none,
-/// or the game ran and Kiln's proxy never logged anything. Under Proton without the DLL override, why.
+/// or the game ran and Kiln's proxy never logged anything. Under Proton without the DLL override, or Windows
+/// PreferSystem32Images, why.
 #[allow(clippy::too_many_arguments)]
 fn check_not_loaded(cx: &mut Ctx, install: Option<&GameInstall>, dirs: Option<&DataDirs>, kiln_there: bool,
-    boot: Option<&crate::state::BootJson>, boot_time: Option<SystemTime>, proxy_log: bool, facts: &Facts) {
+    boot: Option<&crate::state::BootJson>, boot_time: Option<SystemTime>, proxy_log: bool, proxy_log_current: bool, facts: &Facts) {
     let Some(i) = install else { return };
     if !kiln_there {
         return;
     }
+    let ps = &facts.prefer_system32;
+    let ps_why = (ps.game == Some(true) && !proxy_log_current)
+        .then(|| prefer_system32_why(ps, facts.running))
+        .or_else(|| (!facts.running && ps.steam == Some(true)).then(|| prefer_system32_why(ps, false)));
     let proton = i.platform == Platform::Proton;
-    let why = if facts.direct && i.platform != Platform::Windows {
+    let why = if let Some(w) = ps_why {
+        w
+    } else if facts.direct && i.platform != Platform::Windows {
         // a direct start sets WINEDLLOVERRIDES itself (direct.rs): its own output says what went wrong
         " The launcher starts this game directly with dinput8 native first: see launcher/game-start.log for what umu-run, Proton or Wine said, and check that dinput8.dll in the game folder is Kiln's.".to_string()
     } else if proton && facts.has_dinput8_override {
@@ -4671,5 +4747,66 @@ mod shroudlink_notice_tests {
         let text = super::shroudlink_finding_text("test", &["assistants".into(), "expeditions".into()]);
         assert!(text.contains("Profile 'test'") && text.contains("assistants, expeditions"));
         assert!(text.contains("MODS tab") && text.contains("mods still run"));
+    }
+}
+
+#[cfg(test)]
+mod prefer_system32_report_tests {
+    use super::*;
+
+    #[test]
+    fn check_not_loaded_running_game_with_prefer_system32_explains_steam_vs_game() {
+        let dir = std::env::temp_dir().join(format!("km-ps32-running-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("kiln/logs")).unwrap();
+        let inst = GameInstall {
+            id: "g-ps32".into(),
+            kind: GameKind::Client,
+            path: dir.clone(),
+            exe: "enshrouded.exe".into(),
+            app_id: crate::CLIENT_APP_ID,
+            library: None,
+            platform: Platform::Windows,
+            prefix: None,
+            build_id: None,
+            exe_sha256: None,
+            steam_flavor: None,
+            path_mode: crate::game::PathMode::Native,
+            source: "steam".into(),
+        };
+        let red = Redactor::new(None, None, None);
+        let run_case = |steam: Option<bool>| {
+            let mut cx = Ctx {
+                game: Some(&dir),
+                red: &red,
+                exclude: &[],
+                files: Vec::new(),
+                left_out: Vec::new(),
+                total: 0,
+                errors: Vec::new(),
+                findings: Vec::new(),
+            };
+            let facts = Facts {
+                running: true,
+                prefer_system32: PreferSystem32Report {
+                    launcher: Some(false),
+                    steam,
+                    game: Some(true),
+                },
+                ..Default::default()
+            };
+            check_not_loaded(&mut cx, Some(&inst), None, true, None, None, false, false, &facts);
+            cx.findings
+        };
+        let f_steam = run_case(Some(true));
+        assert_eq!(f_steam.len(), 1);
+        assert_eq!(f_steam[0].id, "not-loaded");
+        assert!(f_steam[0].text.contains("PreferSystem32Images") && f_steam[0].text.contains("Steam itself inherited"), "{:?}", f_steam);
+
+        let f_game = run_case(Some(false));
+        assert_eq!(f_game.len(), 1);
+        assert_eq!(f_game[0].id, "not-loaded");
+        assert!(f_game[0].text.contains("Steam itself does not have this flag") && f_game[0].text.contains("Exploit Protection"), "{:?}", f_game);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

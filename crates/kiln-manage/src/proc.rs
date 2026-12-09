@@ -25,6 +25,31 @@ pub fn list() -> Result<Vec<ProcessInfo>> {
     Ok(list_with_extra()?.into_iter().map(|(p, _)| p).collect())
 }
 
+/// Running processes whose image name matches `exe`, case-insensitively.
+pub fn find_named(exe: &str) -> Result<Vec<ProcessInfo>> {
+    #[cfg(windows)]
+    {
+        Ok(imp::list_named(exe)?.into_iter().map(|(p, _)| p).collect())
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(list()?.into_iter().filter(|p| name_matches(p, exe)).collect())
+    }
+}
+
+/// Parent PID of `pid`, when Windows' process snapshot has one (None elsewhere or when absent/0).
+pub fn parent_pid(pid: u32) -> Option<u32> {
+    #[cfg(windows)]
+    {
+        imp::parent_pid(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// The running process of this install's exe, if any (matched by full path, not by name alone).
 pub fn find_game(install: &crate::game::GameInstall) -> Result<Option<ProcessInfo>> {
     find_exe(&install.path, &install.exe)
@@ -579,6 +604,29 @@ mod imp {
     /// The processes whose image name (Toolhelp's szExeFile) is `exe`, case-insensitively.
     pub fn list_named(exe: &str) -> Result<Vec<(ProcessInfo, Extra)>> {
         snapshot(Some(exe))
+    }
+
+    pub fn parent_pid(pid: u32) -> Option<u32> {
+        // SAFETY: Toolhelp snapshot walk; dwSize set as required; snapshot handle is closed.
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap == INVALID_HANDLE_VALUE {
+                return None;
+            }
+            let mut e: PROCESSENTRY32W = std::mem::zeroed();
+            e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(snap, &mut e) != 0;
+            let mut found = None;
+            while more {
+                if e.th32ProcessID == pid && e.th32ParentProcessID != 0 {
+                    found = Some(e.th32ParentProcessID);
+                    break;
+                }
+                more = Process32NextW(snap, &mut e) != 0;
+            }
+            CloseHandle(snap);
+            found
+        }
     }
 
     fn snapshot(only: Option<&str>) -> Result<Vec<(ProcessInfo, Extra)>> {

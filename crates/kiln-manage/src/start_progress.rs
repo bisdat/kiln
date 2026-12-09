@@ -979,6 +979,10 @@ pub struct Timeline {
     /// this launcher).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<crate::launch::LaunchMode>,
+    /// Windows: the running client started with `PreferSystem32Images` and did not load Kiln (`boot.json`,
+    /// `progress.json`, or `proxy.log`), so Windows skipped `<game>\dinput8.dll` (kiln#241).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefer_system32: Option<crate::launch::PreferSystem32>,
 }
 
 /// What [`timeline`] is made from (times are unix milliseconds).
@@ -999,6 +1003,8 @@ pub struct Inputs<'a> {
     /// The install receipt's runtime version (progress.json's `kiln` wins once there: [`version_identity`]).
     pub kiln: Option<&'a str>,
     pub fingerprint: Option<&'a str>,
+    /// Windows: `enshrouded.exe` is running with `PreferSystem32Images` and no Kiln boot/proxy.log for this run.
+    pub prefer_system32: Option<&'a crate::launch::PreferSystem32>,
 }
 
 /// The runtime's plan before progress.json says it: the newest kept start's (with the same Kiln and mods first), else
@@ -1126,6 +1132,11 @@ pub fn timeline(i: &Inputs) -> Option<Timeline> {
     // still says something (mods that load at the first world) goes on; one that has said nothing since is over for the
     // window rather than "quiet" for the whole session (a Nexus report, 2026-11-14: 5,183 s)
     let in_world = p.is_some_and(|p| p.side.as_deref() == Some("client") && p.world_ms.is_some());
+    let blocked_system32 = if p.is_none() && i.running && !i.boot && !l.is_some_and(|l| l.vanilla()) {
+        i.prefer_system32.cloned()
+    } else {
+        None
+    };
     let phase = match p {
         Some(p) => match p.state.as_str() {
             "ready" => Phase::Ready,
@@ -1139,12 +1150,17 @@ pub fn timeline(i: &Inputs) -> Option<Timeline> {
         },
         None if l.is_some_and(|l| l.seen) && !i.running => Phase::Ended,
         None if i.running && i.boot => Phase::Legacy,
+        None if blocked_system32.is_some() => Phase::Failed,
         None if i.running => Phase::Waiting,
         None => Phase::Launcher,
     };
+    let why = match &blocked_system32 {
+        Some(ps) => Some(prefer_system32_why(ps)),
+        None => p.and_then(|p| p.why.clone()).filter(|_| matches!(phase, Phase::Idle | Phase::Failed)),
+    };
     Some(Timeline {
         phase,
-        why: p.and_then(|p| p.why.clone()).filter(|_| matches!(phase, Phase::Idle | Phase::Failed)),
+        why,
         kiln,
         started: fmt_ms(t0),
         at_ms: now,
@@ -1155,6 +1171,7 @@ pub fn timeline(i: &Inputs) -> Option<Timeline> {
         launcher: l.is_some(),
         steam_slow,
         mode: l.and_then(|l| l.mode),
+        prefer_system32: blocked_system32,
     })
 }
 
@@ -1226,6 +1243,7 @@ pub fn round(dirs: &DataDirs, install_id: &str, launcher: Option<&LauncherStart>
         history: &history,
         kiln: receipt,
         fingerprint,
+        prefer_system32: side.prefer_system32.as_ref(),
     }) else {
         return Round { timeline: None, kept: None };
     };
@@ -1250,6 +1268,7 @@ pub struct GameSide {
     pub process: Option<i64>,
     pub running: bool,
     pub boot: bool,
+    pub prefer_system32: Option<crate::launch::PreferSystem32>,
 }
 
 pub fn game_side(install: &GameInstall) -> GameSide {
@@ -1260,7 +1279,21 @@ pub fn game_side(install: &GameInstall) -> GameSide {
         None => (None, None),
     };
     let boot = proc.is_some() && crate::state::read_boot(&install.path).ok().flatten().is_some_and(|b| crate::launch::boot_is_current(install, &b));
-    GameSide { progress, written, process, running: proc.is_some(), boot }
+    let prefer_system32 = if proc.is_some() && progress.is_none() && !boot {
+        crate::launch::client_prefer_system32(install, boot, progress.is_some())
+    } else {
+        None
+    };
+    GameSide { progress, written, process, running: proc.is_some(), boot, prefer_system32 }
+}
+
+fn prefer_system32_why(ps: &crate::launch::PreferSystem32) -> String {
+    let follow = match ps.steam_prefers_system32 {
+        Some(true) => "Steam itself inherited this flag: close Enshrouded, quit Steam completely via Steam > Exit (system tray -> Exit), start Steam fresh from the Start menu (and close and reopen Kiln Launcher if opened right after installing), and press Play again.",
+        Some(false) => "Steam itself does not have this flag: close Enshrouded, quit Steam completely via Steam > Exit, start Steam fresh from the Start menu, and press Play again. If it happens again, check Windows Exploit Protection settings for enshrouded.exe.",
+        None => "Close Enshrouded, quit Steam completely via Steam > Exit (system tray -> Exit), start Steam fresh from the Start menu (and reopen Kiln Launcher if opened right after installing), and press Play again. If it continues, check Windows Exploit Protection settings for enshrouded.exe.",
+    };
+    format!("Windows started Enshrouded with Prefer System32 image loading, so Windows skipped Kiln's dinput8.dll. {follow}")
 }
 
 #[cfg(test)]
