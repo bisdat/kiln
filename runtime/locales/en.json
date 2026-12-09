@@ -900,6 +900,7 @@
       "hint_number": "A number",
       "why_switch": "a switch takes on or off",
       "why_number": "not a number",
+      "why_whole": "a whole number is needed",
       "why_min": "below the minimum {min}",
       "why_max": "above the maximum {max}",
       "why_range": "out of range",

@@ -518,6 +518,7 @@
       "hint_number": "Un número",
       "why_switch": "un interruptor solo admite activado o desactivado",
       "why_number": "no es un número",
+      "why_whole": "se necesita un número entero",
       "why_min": "por debajo del mínimo {min}",
       "why_max": "por encima del máximo {max}",
       "why_range": "fuera de rango",

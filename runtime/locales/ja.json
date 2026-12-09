@@ -509,6 +509,7 @@
       "hint_number": "数値",
       "why_switch": "スイッチはオンかオフのみです",
       "why_number": "数値ではありません",
+      "why_whole": "整数が必要です",
       "why_min": "最小値 {min} を下回っています",
       "why_max": "最大値 {max} を上回っています",
       "why_range": "範囲外です",

@@ -472,7 +472,7 @@ public sealed class EmfSettingsTests : IDisposable
     [Fact]
     public void Every_locale_has_the_settings_texts_in_its_own_words()
     {
-        string[] keys = ["locked", "not_changed", "hint_key", "hint_color", "hint_text", "hint_number", "why_switch", "why_number", "why_min", "why_max",
+        string[] keys = ["locked", "not_changed", "hint_key", "hint_color", "hint_text", "hint_number", "why_switch", "why_number", "why_whole", "why_min", "why_max",
             "why_range", "why_choice", "why_option", "why_text", "why_color", "why_long", "why_breaks", "why_control", "why_quote", "why_line", "why_write",
             "why_link", "why_queued"];
         var dir = Path.Combine(RepoRoot(), "runtime", "locales");
@@ -511,6 +511,195 @@ public sealed class EmfSettingsTests : IDisposable
         var d = Path.GetDirectoryName(source);
         while (d is not null && !File.Exists(Path.Combine(d, "VERSION"))) d = Path.GetDirectoryName(d);
         return d ?? throw new InvalidOperationException("no repository above " + source);
+    }
+
+    // ---- the rules of settings.cpp normalize, as the page applies them ----
+
+    private EmfSettingDef WholeSlider()
+    {
+        // a whole-number slider: min 1, step 2 (so the steps are 1, 3, 5, 7, 9)
+        WriteSchema(Schema.Replace("\"entries\": [", "\"entries\": [ { \"path\": \"kill_counter.level\", \"type\": \"int\", \"comment\": \"Level\", \"emfType\": \"slider\", \"label\": \"Level\", \"default\": 1, \"min\": 1, \"max\": 9, \"step\": 2 },"));
+        Load();
+        return EmfSettingsStore.Get(Id)!.Defs.Single(d => d.Key == "level");
+    }
+
+    [Theory]
+    [InlineData(1.0, "1")]
+    [InlineData(2.0, "3")]  // half a step up counts from the minimum, away from zero (not to the even step)
+    [InlineData(3.0, "3")]
+    [InlineData(4.0, "5")]
+    [InlineData(1.9, "1")]
+    [InlineData(6.0, "7")]
+    [InlineData(8.0, "9")]
+    [InlineData("4", "5")]
+    public void A_whole_number_slider_snaps_to_its_step_counted_from_its_minimum(object value, string stored)
+    {
+        var d = WholeSlider();
+        Assert.True(d.Whole);
+        Assert.True(EmfSettingRules.TryStore(d, value, out var got, out _));
+        Assert.Equal(stored, got);
+    }
+
+    [Fact]
+    public void A_snap_past_the_maximum_is_refused_as_kiln_emf_does()
+    {
+        var d = WholeSlider();
+        Assert.False(EmfSettingRules.TryStore(d, 10.0, out _, out var why));  // 10 snaps to 11
+        Assert.Equal(Why("why_max:9"), why);
+    }
+
+    [Theory]
+    [InlineData("count", "1.5")]
+    [InlineData("count", 2.5)]
+    [InlineData("radius", "30.2")]
+    public void An_int_refuses_a_fraction_and_sends_nothing(string key, object value)
+    {
+        var s = Source();
+        Assert.False(s.Set(key, value));
+        Assert.Equal(NotChanged(Why("why_whole")), Field(key).Error);
+        Assert.False(File.Exists(Commands));
+    }
+
+    [Fact]
+    public void An_int_takes_a_whole_number_in_any_spelling()
+    {
+        var s = Source();
+        Assert.True(s.Set("count", 7.0));
+        Assert.True(s.Set("radius", "40.0"));
+        Assert.Equal("set kill_counter count 7\nset kill_counter radius 40\n", Sent());
+    }
+
+    // ---- links and the retries ----
+
+    [Fact]
+    public void An_emf_folder_that_is_a_link_is_refused_before_it_is_used()
+    {
+        var other = Path.Combine(_root, "elsewhere");
+        Directory.CreateDirectory(other);
+        try { Directory.CreateSymbolicLink(Path.Combine(Game, "emf"), other); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        { Assert.Skip("this platform or account cannot create links: " + e.Message); }
+        Assert.False(new EmfCommandFile(() => Game).Submit(Id, "scale", "2", out var why));
+        Assert.Equal(KilnText.T("emf.settings.why_link"), why);
+        Assert.Empty(Directory.GetFiles(other));
+    }
+
+    [Fact]
+    public void A_schema_folder_that_is_a_link_gives_no_settings()
+    {
+        var other = Path.Combine(_root, "elsewhere-schema");
+        Directory.CreateDirectory(Path.Combine(other, "emf"));
+        File.WriteAllText(Path.Combine(other, "emf", Id + ".json"), Schema);
+        Directory.Delete(Path.Combine(Config, ".schema"), true);
+        try { Directory.CreateSymbolicLink(Path.Combine(Config, ".schema"), other); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        { Assert.Skip("this platform or account cannot create links: " + e.Message); }
+        Load();
+        Assert.Null(EmfSettingsStore.Get(Id));
+    }
+
+    [Fact]
+    public void A_mod_id_that_is_no_emf_id_reads_no_schema()
+    {
+        var odd = new EmfSettingsStore.ModRef("..", "Odd", Config);
+        File.WriteAllText(Path.Combine(Config, ".schema", "emf", "...json"), Schema);
+        EmfSettingsStore.Read(odd);
+        EmfSettingsStore.Mods = () => [odd];
+        Assert.Null(EmfSettingsStore.Get(".."));
+    }
+
+    [Fact]
+    public void A_file_that_is_denied_for_a_moment_is_tried_again()
+    {
+        var denied = 3;  // the system's answer while a renamed file still counts as deleted
+        EmfCommandFile.Open = path =>
+        {
+            if (denied-- > 0) throw new UnauthorizedAccessException("access denied");
+            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+        };
+        var s = Source();
+        Assert.True(s.Set("scale", 2.0));
+        Assert.Null(Field("scale").Error);
+        Assert.Equal("set kill_counter scale 2\n", Sent());
+        denied = int.MaxValue;  // and one that stays denied is said, after the last try
+        Assert.True(s.Set("scale", 1.5));
+        Assert.StartsWith(NotChanged("").Trim(), Field("scale").Error);
+        Assert.Equal("set kill_counter scale 2\n", Sent());
+    }
+
+    [Fact]
+    public void Flush_waits_for_the_send_that_is_under_way()
+    {
+        EmfSettingsStore.SubmitInline = false;
+        var s = Source();
+        var gate = new ManualResetEventSlim(false);
+        EmfSettingsStore.Channel = new Slow(gate, new EmfCommandFile(() => Game));
+        Assert.True(s.Set("count", 3.0));
+        Task.Run(() => { Thread.Sleep(300); gate.Set(); });
+        EmfSettingsStore.Flush();
+        Assert.Equal("set kill_counter count 3\n", Sent());  // not before the send is done, however long it takes
+    }
+
+    // ---- an empty file, a locked form, a reopened page ----
+
+    [Fact]
+    public void An_empty_command_file_is_not_a_command_that_waits()
+    {
+        var channel = new EmfCommandFile(() => Game);
+        Directory.CreateDirectory(Path.GetDirectoryName(Commands)!);
+        Assert.False(channel.Waiting());  // none
+        File.WriteAllText(Commands, "");  // kiln-emf leaves such a file where it is
+        Assert.False(channel.Waiting());
+        File.WriteAllText(Commands, "set kill_counter show 0\n");
+        Assert.True(channel.Waiting());
+        File.WriteAllText(Commands, "");
+        WriteIni("[kill_counter]\nscale=1\n");
+        var s = Source();
+        Assert.True(s.Set("scale", 1.5));
+        _now += EmfSettingsStore.PendingMs;
+        File.WriteAllText(Commands, "");  // taken and nothing waits
+        Load();
+        Assert.Equal(1.0, Field("scale").Value);
+    }
+
+    [Fact]
+    public void A_refusal_goes_when_the_form_is_locked()
+    {
+        var s = Source();
+        Assert.False(s.Set("count", 25.0));
+        Assert.NotNull(Field("count").Error);
+        _hosting = false;  // the world is left, or a world of someone else is joined
+        Assert.All(Fields(), f => Assert.Null(f.Error));
+        _hosting = true;  // and when it is up again the old refusal does not come back
+        Assert.All(Fields(), f => Assert.Null(f.Error));
+    }
+
+    [Fact]
+    public void A_change_still_shows_when_the_page_is_opened_again_after_the_time_while_its_command_waits()
+    {
+        WriteIni("[kill_counter]\nscale=1\n");
+        var s = Source();
+        Assert.True(s.Set("scale", 1.5));
+        Load();  // the page's last read: the command waits (the world is paused)
+        _now += 10 * EmfSettingsStore.PendingMs;  // the page was closed far longer than the time
+        // opened again: the owner is asked before the new read is done
+        var m = EmfSettingsStore.Get(Id)!;
+        Assert.Equal("1.5", EmfSettingsStore.Shown(m)["scale"]);
+        Assert.Equal(1.5, s.Owner().Fields.Single(f => f.Key == "scale").Value);
+        File.Delete(Commands);  // the world steps and takes it, refusing it
+        Load();
+        Assert.Equal("1", EmfSettingsStore.Shown(EmfSettingsStore.Get(Id)!)["scale"]);
+    }
+
+    [Fact]
+    public void A_change_sent_just_before_the_page_closes_still_shows_when_it_is_opened_again()
+    {
+        WriteIni("[kill_counter]\nscale=1\n");
+        var s = Source();
+        Load();  // the last read: nothing waits yet
+        Assert.True(s.Set("scale", 1.5));  // sent; the page closes before it reads again
+        _now += 10 * EmfSettingsStore.PendingMs;
+        Assert.Equal("1.5", EmfSettingsStore.Shown(EmfSettingsStore.Get(Id)!)["scale"]);
     }
 
     // ---- where no server world steps ----

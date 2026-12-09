@@ -895,6 +895,7 @@
       "hint_number": "Un numero",
       "why_switch": "un interruttore accetta solo acceso o spento",
       "why_number": "non è un numero",
+      "why_whole": "serve un numero intero",
       "why_min": "sotto il minimo {min}",
       "why_max": "sopra il massimo {max}",
       "why_range": "fuori intervallo",

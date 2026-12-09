@@ -509,6 +509,7 @@
       "hint_number": "숫자",
       "why_switch": "스위치는 켜짐 또는 꺼짐만 가능합니다",
       "why_number": "숫자가 아닙니다",
+      "why_whole": "정수가 필요합니다",
       "why_min": "최솟값 {min}보다 작습니다",
       "why_max": "최댓값 {max}보다 큽니다",
       "why_range": "범위를 벗어났습니다",

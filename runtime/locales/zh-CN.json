@@ -509,6 +509,7 @@
       "hint_number": "数字",
       "why_switch": "开关只能是开或关",
       "why_number": "不是数字",
+      "why_whole": "需要整数",
       "why_min": "低于最小值 {min}",
       "why_max": "高于最大值 {max}",
       "why_range": "超出范围",

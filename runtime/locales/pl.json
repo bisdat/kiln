@@ -919,6 +919,7 @@
       "hint_number": "Liczba",
       "why_switch": "przełącznik przyjmuje tylko włączony lub wyłączony",
       "why_number": "to nie jest liczba",
+      "why_whole": "wymagana jest liczba całkowita",
       "why_min": "poniżej minimum {min}",
       "why_max": "powyżej maksimum {max}",
       "why_range": "poza zakresem",

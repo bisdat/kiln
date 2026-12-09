@@ -173,7 +173,7 @@ internal static class EmfSettingRules
 {
     /// <summary>A number in stored form: whole numbers plain, others with at most ten significant digits.</summary>
     public static string Format(double v, bool whole) =>
-        whole ? ((long)Math.Round(v)).ToString(CultureInfo.InvariantCulture) : v.ToString("G10", CultureInfo.InvariantCulture);
+        whole ? ((long)Math.Round(v, MidpointRounding.AwayFromZero)).ToString(CultureInfo.InvariantCulture) : v.ToString("G10", CultureInfo.InvariantCulture);
 
     internal static bool? Bool(string? s) => s?.Trim().ToLowerInvariant() switch
     {
@@ -230,8 +230,14 @@ internal static class EmfSettingRules
         var v = value switch { double n => n, float f => f, int i => i, long l => l, string s => Number(s), _ => null };
         if (v is not { } x0 || !double.IsFinite(x0)) return Refuse(out why, "why_number");
         var x = x0;
-        if (d.Whole) x = Math.Round(x);
-        else if (d.EmfType == "slider" && d.Step is > 0 and var step && d.Min is { } lo) x = lo + Math.Round((x - lo) / step) * step;  // snapped as kiln-emf does
+        // as kiln-emf: an int field takes no fraction; a slider snaps to its step counted from its minimum (0 when it has none),
+        // half way rounds away from zero, and a whole slider is rounded to a whole number only when stored
+        if (d.EmfType == "int" && x != Math.Floor(x)) return Refuse(out why, "why_whole");
+        if (d.EmfType == "slider" && d.Step is > 0 and var step)
+        {
+            var lo = d.Min ?? 0;
+            x = lo + Math.Round((x - lo) / step, MidpointRounding.AwayFromZero) * step;
+        }
         if (d.Min is { } min && x < min - 1e-9 * Math.Max(1, Math.Abs(min))) return Refuse(out why, "why_min", ("min", Format(min, d.Whole)));
         if (d.Max is { } max && x > max + 1e-9 * Math.Max(1, Math.Abs(max))) return Refuse(out why, "why_max", ("max", Format(max, d.Whole)));
         if (Math.Abs(x) > 999999999999999.0) return Refuse(out why, "why_range");
@@ -383,9 +389,14 @@ internal sealed class EmfCommandFile(Func<string> gameDir) : IEmfSettingsChannel
 
     public string PathOf() => Path.Combine(gameDir(), "emf", "commands.txt");
 
+    // kiln-emf leaves a file of no bytes where it is (commands_poll_files takes only a file that has some), so that is not waiting
     public bool Waiting()
     {
-        try { return File.Exists(PathOf()); }
+        try
+        {
+            var info = new FileInfo(PathOf());
+            return info.Exists && info.LinkTarget is null && (info.Attributes & FileAttributes.ReparsePoint) == 0 && info.Length > 0;
+        }
         catch (Exception) { return false; }
     }
 
@@ -431,9 +442,15 @@ internal sealed class EmfCommandFile(Func<string> gameDir) : IEmfSettingsChannel
         public string Key { get; } = key;
     }
 
+    /// <summary>Tests: how the file is opened (the retries are for what the system answers while kiln-emf renames the file).</summary>
+    internal static Func<string, FileStream> Open = static path => new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+
     private static void Append(string path, string line)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        // the emf folder is checked before it is made: a link there would put the file where kiln-emf does not look
+        var dir = new DirectoryInfo(Path.GetDirectoryName(path)!);
+        if (dir.LinkTarget is not null || (dir.Exists && (dir.Attributes & FileAttributes.ReparsePoint) != 0)) throw new Refused("why_link");
+        dir.Create();
         var info = new FileInfo(path);
         if (info.LinkTarget is not null || (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0) || Directory.Exists(path))
             throw new Refused("why_link");
@@ -442,7 +459,7 @@ internal sealed class EmfCommandFile(Func<string> gameDir) : IEmfSettingsChannel
             try
             {
                 // OpenOrCreate: a file kiln-emf renamed away is simply made again. FileShare.Read: nobody renames or deletes it meanwhile.
-                using var fs = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+                using var fs = Open(path);
                 var length = fs.Length;
                 if (length > MaxQueued) throw new Refused("why_queued");
                 var lf = false;
@@ -466,9 +483,11 @@ internal sealed class EmfCommandFile(Func<string> gameDir) : IEmfSettingsChannel
                 }
                 return;
             }
-            catch (IOException x) when (attempt < 2 && x is not Refused)
+            catch (Exception x) when (attempt < 5 && x is IOException or UnauthorizedAccessException && x is not Refused)
             {
-                Thread.Sleep(5);  // kiln-emf has it for a moment: once more, then say so
+                // kiln-emf has it for a moment, or has just renamed it and the system still counts it as deleted (Windows and Wine
+                // answer "access denied" for that moment): a few more tries, then say so
+                Thread.Sleep(10 * (attempt + 1));
             }
         }
     }
@@ -511,6 +530,7 @@ internal static class EmfSettingsStore
     private static readonly Dictionary<string, (string Stored, long SetAtMs, long UntilMs)> Pending = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, string> Errors = new(StringComparer.OrdinalIgnoreCase);
     private static (long Version, ModRef[] Refs) _refs = (-1, []);
+    private static bool _waiting;  // the channel's last answer: a command still waits to be taken (a page opened again asks before the read is done)
 
     // the catalog's EMF mods that have a config folder (kiln-emf's emf.json) and that kiln-emf loaded in this session; the last
     // list is kept per snapshot
@@ -551,7 +571,9 @@ internal static class EmfSettingsStore
             Pending.Clear();
             Errors.Clear();
             _refs = (-1, []);
+            _waiting = false;
         }
+        EmfCommandFile.Open = static path => new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
         Mods = CatalogMods;
         GameDir = static () => KilnPaths.Server;
         Hosting = HostingNow;
@@ -634,6 +656,7 @@ internal static class EmfSettingsStore
             lock (Lock)
             {
                 // a command kiln-emf has not taken yet is no refusal: what was sent keeps showing until it is taken
+                _waiting = waiting;
                 if (waiting)
                     foreach (var k in Pending.Keys.ToArray())
                         Pending[k] = Pending[k] with { UntilMs = Clock() + PendingMs };
@@ -650,7 +673,14 @@ internal static class EmfSettingsStore
     // the schema file, parsed again only when its time or size changed
     private static EmfSchema? SchemaOf(ModRef mod, Entry e)
     {
+        if (!EmfIni.ValidId(mod.Id)) return null;
         var path = Path.Combine(mod.ConfigDir, ".schema", "emf", mod.Id + ".json");
+        // as EmfSwitch: the folders on the way are no links (above the config folder the player's layout is theirs)
+        foreach (var d in new[] { mod.ConfigDir, Path.Combine(mod.ConfigDir, ".schema"), Path.Combine(mod.ConfigDir, ".schema", "emf") })
+        {
+            var dir = new DirectoryInfo(d);
+            if (dir.LinkTarget is not null || (dir.Exists && (dir.Attributes & FileAttributes.ReparsePoint) != 0)) return null;
+        }
         var info = new FileInfo(path);
         if (!info.Exists || info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.Length > EmfSchema.MaxBytes) return null;
         var stamp = (info.LastWriteTimeUtc.Ticks, info.Length);
@@ -680,7 +710,7 @@ internal static class EmfSettingsStore
                 var k = KeyOf(m.Id, d.Key);
                 if (!Pending.TryGetValue(k, out var p)) continue;
                 var ini = m.Values.TryGetValue(d.Key, out var v) ? v : d.Default;
-                if (now >= p.UntilMs || m.ReadAtMs > p.SetAtMs && EmfSettingRules.Same(d, ini, p.Stored)) Pending.Remove(k);
+                if (now >= p.UntilMs && !_waiting || m.ReadAtMs > p.SetAtMs && EmfSettingRules.Same(d, ini, p.Stored)) Pending.Remove(k);
                 else shown[d.Key] = p.Stored;
             }
         return shown;
@@ -695,11 +725,19 @@ internal static class EmfSettingsStore
     /// <summary>Why the mod's settings cannot be changed now; null: they can (a server world steps here).</summary>
     public static string? LockedNow() => Hosting() ? null : KilnText.T("emf.settings.locked");
 
+    /// <summary>Takes the refusals off the fields (the form is locked: what was refused before no longer says anything).</summary>
+    internal static void ClearErrors()
+    {
+        lock (Lock) Errors.Clear();
+    }
+
     /// <summary>Tests: send on the calling thread (the page's changes go to the writer thread).</summary>
     internal static bool SubmitInline;
 
     private static readonly System.Collections.Concurrent.BlockingCollection<(string Mod, string Key, string Stored, long SetAtMs)> Outbox = new();
     private static int _writer;
+    private static int _queued;  // changes handed to the writer thread and not sent yet (the one being sent too)
+    private static readonly object SentLock = new();
 
     private static void Refused(string k, string why)
     {
@@ -726,6 +764,7 @@ internal static class EmfSettingsStore
             if (SubmitInline) Send(job);
             else
             {
+                Interlocked.Increment(ref _queued);
                 Outbox.Add(job);
                 if (Interlocked.Exchange(ref _writer, 1) == 0) new Thread(Writer) { IsBackground = true, Name = "kiln emf settings" }.Start();
             }
@@ -738,7 +777,17 @@ internal static class EmfSettingsStore
     private static void Writer()
     {
         foreach (var job in Outbox.GetConsumingEnumerable())
-            Send(job);
+        {
+            try { Send(job); }
+            finally
+            {
+                lock (SentLock)
+                {
+                    Interlocked.Decrement(ref _queued);
+                    Monitor.PulseAll(SentLock);
+                }
+            }
+        }
     }
 
     private static void Send((string Mod, string Key, string Stored, long SetAtMs) job)
@@ -747,7 +796,14 @@ internal static class EmfSettingsStore
         string why;
         try
         {
-            if (Channel.Submit(job.Mod, job.Key, job.Stored, out why)) return;
+            if (Channel.Submit(job.Mod, job.Key, job.Stored, out why))
+            {
+                var waiting = false;
+                try { waiting = Channel.Waiting(); }
+                catch (Exception) { }
+                lock (Lock) _waiting = waiting;
+                return;
+            }
         }
         catch (Exception x)  // the one writer must not end
         {
@@ -761,8 +817,9 @@ internal static class EmfSettingsStore
     /// <summary>Tests: waits until the writer thread has sent everything queued.</summary>
     internal static void Flush()
     {
-        for (var i = 0; i < 400 && Outbox.Count > 0; i++) Thread.Sleep(10);
-        Thread.Sleep(50);
+        var until = Environment.TickCount64 + 5000;
+        lock (SentLock)
+            while (Volatile.Read(ref _queued) > 0 && Environment.TickCount64 < until) Monitor.Wait(SentLock, 50);
     }
 }
 
@@ -772,7 +829,9 @@ internal sealed class EmfSettingsSource(string modId) : ISettingsSource
     public SettingsOwner Owner()
     {
         var m = EmfSettingsStore.Get(modId);
-        var fields = m is null ? [] : EmfSettingFields.Of(m, EmfSettingsStore.Shown(m), EmfSettingsStore.LockedNow(), key => EmfSettingsStore.ErrorOf(modId, key));
+        var locked = EmfSettingsStore.LockedNow();
+        if (locked is not null) EmfSettingsStore.ClearErrors();
+        var fields = m is null ? [] : EmfSettingFields.Of(m, EmfSettingsStore.Shown(m), locked, key => EmfSettingsStore.ErrorOf(modId, key));
         return new SettingsOwner(SettingsOwners.IdOf(modId), m?.Name ?? SettingsOwners.ModName(modId), SettingsOwnerKind.Mod, fields, modId,
             Order: SettingsOwners.LoadOrder(modId));
     }

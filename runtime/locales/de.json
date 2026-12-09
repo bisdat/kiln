@@ -518,6 +518,7 @@
       "hint_number": "Eine Zahl",
       "why_switch": "ein Schalter kennt nur an oder aus",
       "why_number": "keine Zahl",
+      "why_whole": "eine ganze Zahl ist nötig",
       "why_min": "unter dem Minimum {min}",
       "why_max": "über dem Maximum {max}",
       "why_range": "außerhalb des Bereichs",
