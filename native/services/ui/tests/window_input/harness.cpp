@@ -160,6 +160,7 @@ LRESULT CALLBACK game_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         g_game.push_back(b);
     }
+    if (h == g_win && (m == WM_CLOSE || (m == WM_SYSCOMMAND && (w & 0xFFF0) == SC_CLOSE))) return 0;
     return DefWindowProcW(h, m, w, l);
 }
 
@@ -3110,14 +3111,18 @@ int main(int argc, char** argv) {
         rc.hInstance = GetModuleHandleW(nullptr);
         rc.lpszClassName = L"KilnWindowPosResizeOnly";
         RegisterClassW(&rc);
-        HWND rwin = CreateWindowExW(0, rc.lpszClassName, L"resize", WS_POPUP, 0, 0, 640, 480,
+        HWND rwin = CreateWindowExW(0, rc.lpszClassName, L"resize", WS_POPUP, 0, 0, 800, 600,
                                     nullptr, nullptr, rc.hInstance, nullptr);
+        if (!rwin && under_wine())
+            rwin = CreateWindowExW(0, rc.lpszClassName, L"resize", WS_POPUP, 0, 0, 800, 600,
+                                   HWND_MESSAGE, nullptr, rc.hInstance, nullptr);
         check(rwin != nullptr, "create popup window whose WndProc swallows WM_WINDOWPOSCHANGED");
         if (rwin) {
             ImGui::CreateContext();
             ImGui::GetIO().DisplaySize = ImVec2(640, 480);
             check(ImGui_ImplWin32_Init(rwin), "ImGui Win32 backend on resize test window");
             kui::input_attach(rwin);
+            SetWindowPos(rwin, nullptr, 0, 0, 640, 480, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             kui::g_interactive = 1;
             kui::input_capture_changed();
             SendMessageW(rwin, WM_MOUSEMOVE, 0, MAKELPARAM(320, 240));

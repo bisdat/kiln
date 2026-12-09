@@ -191,7 +191,7 @@ bool g_vx_valid = false;  // distinct from negative coordinates so edge drags le
 // Capture ended: the system cursor Kiln hid at its start comes back (window thread; kShowCursorMsg hid it).
 constexpr UINT kRestoreCursorMsg = WM_APP + 0x4B3;  // kiln-game-value: not a game value: Kiln's own window message (WM_APP id)
 // The game window's client area in its mouse messages' coordinates (pointer::pack_size; 0 = not known): refreshed on
-// resize/move/DPI messages, attach, capture open, replay and frame start.
+// resize/move/DPI messages, attach, capture change, and swapchain/visibility changes for visible windows.
 std::atomic<uint64_t> g_client_size{0};
 std::atomic<bool> g_focused{true};
 std::atomic<DWORD> g_win_thread{0};
@@ -287,17 +287,30 @@ const char* awareness_name(void* ctx) {
     }
 }
 
+void store_client_size(int32_t w, int32_t h) {
+    const uint64_t next = pointer::pack_size(w, h);
+    const uint64_t prev = g_client_size.exchange(next, std::memory_order_relaxed);
+    if (prev != 0 && prev != next && capturing())
+        logf(KILN_LOG_INFO, "ui: game window client size updated %dx%d -> %dx%d",
+             pointer::size_w(prev), pointer::size_h(prev), w, h);
+}
+
+bool windowpos_may_resize(LPARAM l) {
+    const auto* wp = reinterpret_cast<const WINDOWPOS*>(l);
+    return !wp || !(wp->flags & SWP_NOSIZE) || (wp->flags & SWP_FRAMECHANGED);
+}
+
 void read_client_size(HWND hwnd) {
     if (!hwnd || !IsWindow(hwnd) || IsIconic(hwnd)) return;
     ScopedWindowDpi dpi(hwnd);
     RECT r{};
     if (GetClientRect(hwnd, &r) && pointer::usable_size(0, r.right - r.left, r.bottom - r.top))
-        g_client_size.store(pointer::pack_size(r.right - r.left, r.bottom - r.top), std::memory_order_relaxed);
+        store_client_size(r.right - r.left, r.bottom - r.top);
 }
 
 pointer::CursorSample sample_os_cursor(HWND hwnd) {
     pointer::CursorSample s{};
-    if (!hwnd || !IsWindow(hwnd) || IsIconic(hwnd)) return s;
+    if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return s;
     ScopedWindowDpi dpi(hwnd);
     RECT r{};
     if (!GetClientRect(hwnd, &r)) return s;
@@ -1197,7 +1210,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
         case WM_SIZE:  // the client area in the coordinates the window's mouse messages use (pointer_space.h)
             if (pointer::usable_size(static_cast<uint32_t>(w), LOWORD(l), HIWORD(l)))
-                g_client_size.store(pointer::pack_size(LOWORD(l), HIWORD(l)), std::memory_order_relaxed);
+                store_client_size(LOWORD(l), HIWORD(l));
             break;
         case WM_EXITSIZEMOVE:
             read_client_size(h);
@@ -1473,9 +1486,12 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             enqueue(h, m, w, l);
             break;
         case WM_DISPLAYCHANGE:
-        case WM_WINDOWPOSCHANGED:
             vk_display_message(h, m, w);  // the desktop's resolution or monitors, or the window on another monitor
             read_client_size(h);
+            break;
+        case WM_WINDOWPOSCHANGED:
+            vk_display_message(h, m, w);  // resolution/mode/monitor updates even when WM_SIZE is suppressed
+            if (windowpos_may_resize(l)) read_client_size(h);
             break;
         case WM_ACTIVATEAPP:
             g_focused.store(w != 0, std::memory_order_release);
@@ -1545,7 +1561,8 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
     }
     const LRESULT res = CallWindowProcW(g_chain.below, h, m, w, l);
-    if (m == WM_WINDOWPOSCHANGED || m == WM_DPICHANGED || m == WM_DISPLAYCHANGE || m == WM_EXITSIZEMOVE)
+    if ((m == WM_WINDOWPOSCHANGED && windowpos_may_resize(l)) || m == WM_DPICHANGED || m == WM_DISPLAYCHANGE ||
+        m == WM_EXITSIZEMOVE)
         read_client_size(h);
     return res;
 }
@@ -2168,6 +2185,26 @@ void describe_procedure(WNDPROC p, char* out, size_t cap) {
     }
 }
 
+bool imgui_mouse_button(UINT msg, WPARAM w, int* out_button, bool* out_down) {
+    switch (msg) {
+        case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: *out_button = 0; *out_down = true; return true;
+        case WM_LBUTTONUP: *out_button = 0; *out_down = false; return true;
+        case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: *out_button = 1; *out_down = true; return true;
+        case WM_RBUTTONUP: *out_button = 1; *out_down = false; return true;
+        case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: *out_button = 2; *out_down = true; return true;
+        case WM_MBUTTONUP: *out_button = 2; *out_down = false; return true;
+        case WM_XBUTTONDOWN: case WM_XBUTTONDBLCLK:
+            *out_button = GET_XBUTTON_WPARAM(w) == XBUTTON1 ? 3 : 4;
+            *out_down = true;
+            return true;
+        case WM_XBUTTONUP:
+            *out_button = GET_XBUTTON_WPARAM(w) == XBUTTON1 ? 3 : 4;
+            *out_down = false;
+            return true;
+        default: return false;
+    }
+}
+
 }  // namespace
 
 void input_attach(HWND hwnd) {
@@ -2176,7 +2213,8 @@ void input_attach(HWND hwnd) {
         g_win_thread.store(GetWindowThreadProcessId(hwnd, nullptr), std::memory_order_release);
     switch (chain::attach(g_chain, hwnd, &wndproc, games_procedure)) {
         case chain::Result::Subclassed:
-            read_client_size(hwnd);
+            if (hwnd && IsWindowVisible(hwnd)) read_client_size(hwnd);
+            else g_client_size.store(0, std::memory_order_relaxed);
             set_repeat_window();
             logf(KILN_LOG_INFO, "ui: game window %p subclassed (a key's down within %u ms of its last, without a release, "
                  "is a repeat)", reinterpret_cast<void*>(hwnd), g_keys.window());
@@ -2185,15 +2223,15 @@ void input_attach(HWND hwnd) {
         case chain::Result::Again:
             logf(KILN_LOG_INFO, "ui: the game set its own window procedure again; game window %p subclassed again",
                  reinterpret_cast<void*>(hwnd));
-            read_client_size(hwnd);
+            if (hwnd && IsWindowVisible(hwnd)) read_client_size(hwnd);
             g_attached.store(hwnd, std::memory_order_release);
             break;
         case chain::Result::Unchanged:
-            read_client_size(hwnd);
+            if (hwnd && IsWindowVisible(hwnd)) read_client_size(hwnd);
             g_attached.store(hwnd, std::memory_order_release);
             break;
         case chain::Result::Below:
-            read_client_size(hwnd);
+            if (hwnd && IsWindowVisible(hwnd)) read_client_size(hwnd);
             // Said once per procedure: this is looked at every second.
             if (g_chain.above != above_before) {
                 char who[MAX_PATH + 32];
@@ -2315,7 +2353,6 @@ void input_set_ui_state(uint8_t state) { g_ui_state.store(state, std::memory_ord
 void input_replay() {
     const HWND attached = g_attached.load(std::memory_order_acquire);
     note_pregame_foreground(attached);
-    if (attached) read_client_size(attached);
     std::deque<Msg> q;
     {
         std::lock_guard<std::mutex> lk(g_qmu);
@@ -2435,7 +2472,16 @@ void input_replay() {
                 my = space.map_py(GET_Y_LPARAM(m.l));
                 if (!space.identity()) l = position_lparam(mx, my);
             }
-            ImGui_ImplWin32_WndProcHandler(m.hwnd, m.msg, m.w, l);
+            // Route mouse button events directly to ImGuiIO rather than ImGui_ImplWin32_WndProcHandler so the render
+            // thread never calls Win32 ::SetCapture/::ReleaseCapture or fights the window thread's update_mouse_capture.
+            int btn = -1;
+            bool btn_down = false;
+            if (imgui_mouse_button(m.msg, m.w, &btn, &btn_down)) {
+                io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
+                io.AddMouseButtonEvent(btn, btn_down);
+            } else {
+                ImGui_ImplWin32_WndProcHandler(m.hwnd, m.msg, m.w, l);
+            }
             if (m.msg == WM_MOUSEMOVE) {
                 const float x = static_cast<float>(mx), y = static_cast<float>(my);
                 pointer_moved = pointer_moved || !g_vx_valid || x != g_vx || y != g_vy;
@@ -2565,7 +2611,17 @@ void input_replay() {
 
 void input_new_frame(float width, float height, void (*backend_new_frame)()) {
     const HWND attached = g_attached.load(std::memory_order_acquire);
-    if (attached) read_client_size(attached);
+    const bool visible = attached && IsWindowVisible(attached);
+    static HWND s_last_swap_hwnd = nullptr;
+    static float s_last_swap_w = 0.0f, s_last_swap_h = 0.0f;
+    static bool s_last_visible = false;
+    if (visible && (attached != s_last_swap_hwnd || !s_last_visible || width != s_last_swap_w || height != s_last_swap_h)) {
+        s_last_swap_hwnd = attached;
+        s_last_swap_w = width;
+        s_last_swap_h = height;
+        read_client_size(attached);
+    }
+    s_last_visible = visible;
     ImGuiContext* ctx = ImGui::GetCurrentContext();
     const int before = ctx ? ctx->InputEventsQueue.Size : 0;
     {
@@ -2674,7 +2730,7 @@ void input_capture_changed() {
     if (cap == g_was_capturing) return;
     g_was_capturing = cap;
     const HWND attached = g_attached.load(std::memory_order_acquire);
-    if (attached) read_client_size(attached);
+    if (attached && IsWindowVisible(attached)) read_client_size(attached);
     if (cap) {
         g_cursor_released.store(false, std::memory_order_release);
         // The mouse input of play, still queued, is not the new screen's: during play the game keeps its cursor at the
