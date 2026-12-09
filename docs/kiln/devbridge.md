@@ -124,8 +124,9 @@ writes a PNG itself. Everything `kiln.render` is called from is the plugin's own
   capture and after the read, and kiln.render ends the texture). A texture is made per picture and always released.
 - What `kiln.render` does not do and so this command does not: Kiln's overlay in the picture; a picture without the game's HUD; a
   second camera. While no client world runs (the main menu) the capture is whatever the game presents, if the overlay draws.
-- **Not yet seen in the game.** `render-textures.md` says the read-back has not been verified in a running client; this command is
-  its first real use. The host and Windows tests drive it against a fake `kiln.render`.
+- **Seen in the game on an 8-bit SDR picture only.** The native Windows client, game build 1317040, took a picture through
+  the read-back (`READBACK` and `texture_read`). HDR, a picture that is not 16:9, a picture of more than 4096 pixels a side and
+  Wine or Proton are not yet checked in the game. The host and Windows tests drive the command against a fake `kiln.render`.
 
 ## Limits (EMF's, unchanged)
 A request line up to 64 KiB, a reply or event line up to 1 MiB, 8 clients, 8 requests waiting per client, 5 bad lines in a
@@ -211,4 +212,4 @@ print(b.hello(), b.state(), b.console("time"), b.log(since=0))
   junction, a file or a linked `kiln/state` in place of the screens folder, and retention (50 kept, folders, links and other
   names left alone). `DEVBRIDGE_HOLD_MS=<ms>` keeps it up for a client.
 
-Run in the game once (client 1317040, a build of `main`): `hello`, `state`, `mods`, `log` and `console` in the main menu and in a hosted world, and `quit`; and `screenshot` in a world (the first real use of kiln.render's read-back).
+Run in the game once (client 1317040, a build of `main`): `hello`, `state`, `mods`, `log` and `console` in the main menu and in a hosted world, and `quit`; and `screenshot` in a world (the first real use of kiln.render's read-back; it ran on the 8-bit SDR client, see above).

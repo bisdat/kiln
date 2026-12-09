@@ -619,6 +619,10 @@ public:
     Refusal start(const ShotOptions& opt, std::function<void(const ShotResult&)> done) {
         if (!gate_.try_begin()) return Refusal{code::kBusy, "another screenshot is still being taken: wait for it"};
         const std::lock_guard<std::mutex> l(m_);
+        if (stopping_) {  // unload has begun: no new thread may start after stop() has joined the last one
+            gate_.end();
+            return Refusal{code::kUnavailable, "the bridge is stopping"};
+        }
         if (thread_.joinable()) thread_.join();  // the last one has answered (it let go of the gate first)
         cancel_ = false;
         try {
@@ -635,9 +639,11 @@ public:
     }
 
     // Unload: a shot that runs is told to stop and joined (its loops look at the flag every 10 ms).
+    // From now on start() refuses.
     void stop() {
         cancel_ = true;
         const std::lock_guard<std::mutex> l(m_);
+        stopping_ = true;
         if (thread_.joinable()) thread_.join();
     }
 
@@ -645,6 +651,7 @@ private:
     ShotGate gate_;
     std::mutex m_;
     std::thread thread_;
+    bool stopping_ = false;  // guarded by m_
     std::atomic<bool> cancel_{false};
     std::atomic<uint32_t> counter_{0};
 
@@ -739,6 +746,10 @@ private:
                 return fail(code::kUnavailable, render_why("the capture ended", info.reason, info));
             if (info.state == KILN_RENDER_TEXTURE_FAILED || info.state == KILN_RENDER_TEXTURE_UNAVAILABLE)
                 return fail(code::kUnavailable, render_why("the capture failed", info.reason, info));
+            // the overlay could not record the queued capture (overlay off, swapchain unreadable or of a format it cannot blit):
+            // kiln.render drops it and says why, so there is nothing to wait for
+            if (info.refusal != KILN_RENDER_TEXTURE_OK && !(info.flags & KILN_RENDER_TEXTURE_PENDING))
+                return fail(code::kUnavailable, render_why("kiln.render dropped the capture", info.refusal, info));
             uint32_t gen = 0;
             if (!session_generation(&gen) || gen != gen0) return fail(code::kUnavailable, "the world changed during the capture: no picture was written");
             if ((info.flags & KILN_RENDER_TEXTURE_PIXELS) && info.captures >= 1) break;

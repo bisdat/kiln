@@ -51,7 +51,7 @@ struct FakeRender {
     bool swapchain = true;
     uint32_t pic_w = 64, pic_h = 36, color_space = 0;
     // how the texture behaves
-    enum Mode { Good, CaptureRefused, CreateFailed, ZeroSize, OverLimit, WrongSize, ShortRead, EndedWorld, WorldChangeOnRead, NoPixels, ReadNoPixels, ReadFails };
+    enum Mode { Good, CaptureRefused, CreateFailed, ZeroSize, OverLimit, WrongSize, ShortRead, EndedWorld, WorldChangeOnRead, NoPixels, ReadNoPixels, ReadFails, DroppedLater };
     std::atomic<int> mode{Good};
     std::atomic<bool> available{true};
     std::atomic<uint32_t> delay_ms{60};  // the capture "completes" this long after it was asked for
@@ -264,6 +264,12 @@ KilnResult KILN_CALL r_info(KilnHandle, KilnRenderTextureInfo* out) {
     }
     if (!r.captured_at) {
         out->state = KILN_RENDER_TEXTURE_WAITING;
+        return KILN_OK;
+    }
+    if (mode == FakeRender::DroppedLater) {  // queued, then the overlay frame could not record it: no PENDING, a refusal
+        out->state = KILN_RENDER_TEXTURE_WAITING;
+        out->refusal = KILN_RENDER_TEXTURE_FORMAT;
+        std::strcpy(out->detail, "no blit test");
         return KILN_OK;
     }
     if (mode == FakeRender::EndedWorld) {
@@ -1340,6 +1346,7 @@ TEST_CASE("devbridge plugin screenshot: whatever kiln.render's read-back does wr
         {FakeRender::WorldChangeOnRead, "world changed during the capture", "unavailable"},
         {FakeRender::ReadNoPixels, "texture_read has none", "unavailable"},
         {FakeRender::ReadFails, "texture_read failed", "unavailable"},
+        {FakeRender::DroppedLater, "dropped the capture", "unavailable"},
     };
     for (const Case& cs : cases) {
         INFO("mode ", static_cast<int>(cs.mode));
@@ -1353,6 +1360,11 @@ TEST_CASE("devbridge plugin screenshot: whatever kiln.render's read-back does wr
         CHECK(r.k.r.released == r.k.r.created);  // the texture always goes back
         CHECK(log_has("dev bridge: screenshot failed"));
         if (cs.mode == FakeRender::CaptureRefused) CHECK(a.get("error")->s.find("TRANSFER_SRC") != std::string::npos);  // the words of kiln.render
+        if (cs.mode == FakeRender::DroppedLater) {  // at once, not after the 5 s wait
+            CHECK(a.get("error")->s.find("cannot be blitted") != std::string::npos);
+            CHECK(a.get("error")->s.find("no blit test") != std::string::npos);
+            CHECK(a.get("error")->s.find("did not arrive") == std::string::npos);
+        }
         // and the bridge is not stuck: the next one is not busy
         r.k.r.mode = FakeRender::Good;
         const auto b = r.shot();
