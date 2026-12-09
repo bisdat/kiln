@@ -139,6 +139,24 @@ fn an_imported_kiln_package_records_its_archive_receipt_and_target_hash() {
     let targets = coordinator::targets(&dirs).unwrap();
     let target = targets.iter().find(|x| x.library_ref == *r).unwrap();
     assert_eq!(target.package_sha256.as_deref(), Some(pkg_sha.as_str()));
+
+    // Tampering with <id>.kiln on disk (different bytes, symlink, or missing file) must fail closed (package_sha256 = None).
+    let folder = library::path_of(&dirs, r).unwrap();
+    let pkg_on_disk = folder.join("storage-terminal.kiln");
+    let orig_bytes = std::fs::read(&pkg_on_disk).unwrap();
+    std::fs::write(&pkg_on_disk, b"tampered package bytes").unwrap();
+    assert_eq!(coordinator::targets(&dirs).unwrap().iter().find(|x| x.library_ref == *r).unwrap().package_sha256, None);
+    std::fs::remove_file(&pkg_on_disk).unwrap();
+    assert_eq!(coordinator::targets(&dirs).unwrap().iter().find(|x| x.library_ref == *r).unwrap().package_sha256, None);
+    #[cfg(unix)]
+    {
+        let decoy = t.0.join("decoy.kiln");
+        std::fs::write(&decoy, &orig_bytes).unwrap();
+        std::os::unix::fs::symlink(&decoy, &pkg_on_disk).unwrap();
+        assert_eq!(coordinator::targets(&dirs).unwrap().iter().find(|x| x.library_ref == *r).unwrap().package_sha256, None);
+        let _ = std::fs::remove_file(&pkg_on_disk);
+    }
+    let _ = orig_bytes;
 }
 
 #[test]

@@ -318,3 +318,29 @@ test("an update from the Catalog clears the Catalog's banner at once", async ({ 
   expect(await mock(page, "githubRequests")).toBe(0);
   console.log("PASS updates.catalog-banner-clears (launcher)");
 });
+
+test("fresh same_version_unbound stays quiet in rows and toast while showing in Updates dialog; stale and failures still surface", async ({ page }) => {
+  await desktop(page);
+  await expect(row(page, "New Items")).toContainText("Update 1.1.0", { timeout: 10_000 });
+  await mock(page, "set", "new-items", { state: "unknown", reason: "same_version_unbound", installedVersion: "1.0.0", candidateVersion: "1.0.0", stale: false });
+  await mock(page, "set", "weather-plus", { state: "current", reason: null, candidateVersion: "1.0.0", stale: false });
+  await mock(page, "set", "night-sky", { state: "current", reason: null, candidateVersion: "0.9.0", stale: false });
+  await checkButton(page).click();
+  await expect(page.locator(".k-toast").filter({ hasText: "No updates found" })).toBeVisible();
+  await expect(page.locator(".k-toast").filter({ hasText: "could not be checked" })).toHaveCount(0);
+  await expect(row(page, "New Items")).not.toContainText("Update unknown");
+
+  // Updates dialog still shows the exact detail row for fresh same_version_unbound
+  const dialog = await openUpdates(page, "New Items");
+  await expect(dialog).toContainText("Unknown");
+  await expect(dialog).toContainText("the same version is published");
+  await page.keyboard.press("Escape");
+
+  // Stale same_version_unbound and genuine failures (e.g. rate_limited) still surface in row and toast
+  await mock(page, "set", "new-items", { state: "unknown", reason: "same_version_unbound", installedVersion: "1.0.0", candidateVersion: "1.0.0", stale: true });
+  await mock(page, "set", "night-sky", { state: "unknown", reason: "rate_limited", candidateVersion: null, stale: false });
+  await checkButton(page).click();
+  await expect(page.locator(".k-toast").filter({ hasText: "2 mods could not be checked." })).toBeVisible();
+  await expect(row(page, "New Items")).toContainText("Update check is stale");
+  await expect(row(page, "Night Sky")).toContainText("Update unknown");
+});

@@ -271,6 +271,9 @@ enum AssetKind {
 }
 
 fn asset_kind(name: &str) -> Option<AssetKind> {
+    if name.contains(['/', '\\']) {
+        return None;
+    }
     let ext = std::path::Path::new(name).extension()?.to_str()?;
     if ext.eq_ignore_ascii_case("kiln") {
         Some(AssetKind::KilnPackage)
@@ -282,6 +285,9 @@ fn asset_kind(name: &str) -> Option<AssetKind> {
 }
 
 fn asset_stem(name: &str) -> Option<&str> {
+    if name.contains(['/', '\\']) {
+        return None;
+    }
     std::path::Path::new(name).file_stem()?.to_str()
 }
 
@@ -290,14 +296,8 @@ fn sibling_asset<'a>(release: &'a Release, primary: &Asset, want: AssetKind) -> 
     let mut same_stem = release.assets.iter().filter(|a| {
         asset_kind(&a.name) == Some(want) && asset_stem(&a.name).is_some_and(|s| s.eq_ignore_ascii_case(stem))
     });
-    if let (Some(a), None) = (same_stem.next(), same_stem.next()) {
-        return Some(a);
-    }
-    let primary_kind = asset_kind(&primary.name)?;
-    let mut same_kind = release.assets.iter().filter(|a| asset_kind(&a.name) == Some(primary_kind));
-    let mut other_kind = release.assets.iter().filter(|a| asset_kind(&a.name) == Some(want));
-    match ((same_kind.next(), same_kind.next()), (other_kind.next(), other_kind.next())) {
-        ((Some(s), None), (Some(o), None)) if s.id == primary.id && s.name == primary.name => Some(o),
+    match (same_stem.next(), same_stem.next()) {
+        (Some(a), None) => Some(a),
         _ => None,
     }
 }
@@ -524,22 +524,20 @@ pub fn compare(installed: &Installed, selection: &Selection, api_version: &str) 
                 Some(inst_kiln) => {
                     // For a packaged .kiln mod, match .kiln against .kiln and (when imported via a wrapper
                     // archive) outer archive against archive; never flag sha256(.kiln) != sha256(.zip) alone.
+                    // If either comparable digest differs (e.g. a hotfix replaced only .kiln or only .zip),
+                    // treat it as a NewUpload rather than letting the unchanged sibling mask it.
                     let inst_archive = installed.artifact_sha256.filter(|a| *a != inst_kiln);
                     let c_arch = c.archive_sha256.as_deref().or_else(|| if c.kiln_sha256.is_none() { c.artifact_sha256.as_deref() } else { None });
                     let kiln_cmp = c.kiln_sha256.as_deref().map(|b| inst_kiln == b);
                     let arch_cmp = inst_archive.zip(c_arch).map(|(a, b)| a == b);
-                    let same = kiln_cmp == Some(true) || arch_cmp == Some(true);
-                    let differs = !same && (kiln_cmp == Some(false) || arch_cmp == Some(false));
+                    let differs = kiln_cmp == Some(false) || arch_cmp == Some(false);
+                    let same = !differs && (kiln_cmp == Some(true) || arch_cmp == Some(true));
                     (same, differs)
                 }
                 None => {
-                    let same = installed.artifact_sha256.is_some_and(|a| {
-                        c.artifact_sha256.as_deref() == Some(a)
-                            || c.archive_sha256.as_deref() == Some(a)
-                            || c.kiln_sha256.as_deref() == Some(a)
-                    });
-                    let has_candidate = c.artifact_sha256.is_some() || c.archive_sha256.is_some() || c.kiln_sha256.is_some();
-                    let differs = !same && installed.artifact_sha256.is_some() && has_candidate;
+                    let c_arch = c.archive_sha256.as_deref().or_else(|| if c.kiln_sha256.is_none() { c.artifact_sha256.as_deref() } else { None });
+                    let same = installed.artifact_sha256.zip(c_arch).is_some_and(|(a, b)| a == b);
+                    let differs = installed.artifact_sha256.zip(c_arch).is_some_and(|(a, b)| a != b);
                     (same, differs)
                 }
             };
@@ -1046,11 +1044,43 @@ mod tests {
         let v = compare(&Installed { version: "0.9.2", artifact_sha256: Some(&kiln_sha), package_sha256: Some(&kiln_sha), ..Default::default() }, &zip_only, "0.2.3");
         assert_eq!((v.state, v.reason), (UpdateState::Unknown, Some(UnknownReason::SameVersionUnbound)));
 
+        // Different-stem .zip + .kiln on the same release (e.g. mod zip + another mod's .kiln, or mod .kiln + source.zip)
+        // must NEVER cross-pair via sibling_asset even when updates.asset or kiln-release.json picks one of them.
+        let rel_unrelated_kiln = with(with(rel(17, "v0.9.2"), "kiln-storage-terminal-0.9.2.zip", 600, Some(zip_sha)), "other-mod-0.9.2.kiln", 500, Some(&other_sha));
+        let sel_unrelated_kiln = select(&with_zip_asset, "kiln-storage-terminal", &[rel_unrelated_kiln], true, None, no_read);
+        assert_eq!(candidate(&sel_unrelated_kiln).kiln_sha256, None);
+        let v = compare(&Installed { version: "0.9.2", artifact_sha256: Some(&kiln_sha), package_sha256: Some(&kiln_sha), ..Default::default() }, &sel_unrelated_kiln, "0.2.3");
+        assert_eq!((v.state, v.reason), (UpdateState::Unknown, Some(UnknownReason::SameVersionUnbound)));
+
+        let with_kiln_asset = source("owner/kiln-storage-terminal", "v{version}", Some("kiln-storage-terminal-{version}.kiln"), UpdateChannel::Stable);
+        let rel_source_zip = with(with(rel(18, "v0.9.2"), "kiln-storage-terminal-0.9.2.kiln", 500, Some(&kiln_sha)), "source-code.zip", 900, Some(&other_sha));
+        let sel_source_zip = select(&with_kiln_asset, "kiln-storage-terminal", &[rel_source_zip], true, None, no_read);
+        assert_eq!(candidate(&sel_source_zip).archive_sha256, None);
+        assert_eq!(compare(&Installed { version: "0.9.2", artifact_sha256: Some(&kiln_sha), package_sha256: Some(&kiln_sha), ..Default::default() }, &sel_source_zip, "0.2.3").state, UpdateState::Current);
+
+        // Single-file hotfix re-upload under the same version tag in a matching .kiln + .zip pair:
+        // if EITHER .kiln OR outer .zip changed, compare() must report NewUpload, never Current.
+        assert_eq!(compare(&Installed { version: "0.9.2", artifact_sha256: Some(zip_sha), package_sha256: Some(&other_sha), ..Default::default() }, &sel_pair_no_asset, "0.2.3").state, UpdateState::NewUpload);
+        assert_eq!(compare(&Installed { version: "0.9.2", artifact_sha256: Some(&other_sha), package_sha256: Some(&kiln_sha), ..Default::default() }, &sel_pair_no_asset, "0.2.3").state, UpdateState::NewUpload);
+
+        // Pair where .zip has no digest on GitHub and same-stem .kiln has a digest:
+        // packaged .kiln verifies via .kiln, while a folder mod (.zip only) stays SameVersionUnbound (not false NewUpload).
+        let rel_zip_nodigest_pair = with(with(rel(19, "v0.9.2"), "kiln-storage-terminal-0.9.2.zip", 600, None), "kiln-storage-terminal-0.9.2.kiln", 500, Some(&kiln_sha));
+        let sel_zip_nodigest = select(&no_asset, "kiln-storage-terminal", &[rel_zip_nodigest_pair], true, None, no_read);
+        assert_eq!(candidate(&sel_zip_nodigest).asset_name.as_deref(), Some("kiln-storage-terminal-0.9.2.kiln"));
+        assert_eq!(compare(&Installed { version: "0.9.2", artifact_sha256: Some(zip_sha), package_sha256: Some(&kiln_sha), ..Default::default() }, &sel_zip_nodigest, "0.2.3").state, UpdateState::Current);
+        let folder_unbound = compare(&Installed { version: "0.9.2", artifact_sha256: Some(zip_sha), package_sha256: None, ..Default::default() }, &sel_zip_nodigest, "0.2.3");
+        assert_eq!((folder_unbound.state, folder_unbound.reason), (UpdateState::Unknown, Some(UnknownReason::SameVersionUnbound)));
+        // Tampered .kiln on disk (package_sha256 = None) must not validate Current against kiln_sha256 via its receipt.
+        let tampered = compare(&Installed { version: "0.9.2", artifact_sha256: Some(&kiln_sha), package_sha256: None, ..Default::default() }, &sel_zip_nodigest, "0.2.3");
+        assert_eq!((tampered.state, tampered.reason), (UpdateState::Unknown, Some(UnknownReason::SameVersionUnbound)));
+
         // Multiple ambiguous assets without asset selector stay safe (Available if older, SameVersionUnbound if equal)
         for bad_pair in [
             with(with(rel(14, "v1.0.0"), "client.zip", 10, Some(zip_sha)), "server.zip", 11, Some(&other_sha)),
             with(with(rel(15, "v1.0.0"), "mod-a.kiln", 10, Some(&kiln_sha)), "mod-b.zip", 11, Some(zip_sha)),
             with(with(rel(16, "v1.0.0"), "mod-a.kiln", 10, Some(&kiln_sha)), "mod-b.kiln", 11, Some(&other_sha)),
+            with(with(rel(20, "v1.0.0"), "client.zip", 10, Some(zip_sha)), "server.kiln", 11, Some(&kiln_sha)),
         ] {
             let sel = select(&no_asset, "mod-a", &[bad_pair], true, None, no_read);
             let c = candidate(&sel);

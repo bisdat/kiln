@@ -67,9 +67,13 @@ describe("an offer", () => {
     const unbound = status({ state: "unknown", reason: "same_version_unbound", installedVersion: "1.0.1", candidateVersion: "1.0.1", stale: false });
     expect(noticeable(unbound, "1.0.1")).toBe(false);
     expect(noticeable({ ...unbound, stale: true }, "1.0.1")).toBe(true);
+    expect(noticeable(status({ state: "unknown", reason: "not_checked", candidateVersion: null }), "1.0.1")).toBe(false);
+    for (const r of ["rate_limited", "not_found", "invalid_metadata", "missing_asset", "ambiguous_asset", "ambiguous_release", "non_semver", "source_conflict", "incomplete_list", "release_removed"] as const) {
+      expect(noticeable(status({ state: "unknown", reason: r, candidateVersion: null }), "1.0.1")).toBe(true);
+    }
     const report = (mods: ModUpdateStatus[]): CheckReport => ({ format: 1, checkedAt: "2026-12-09T00:00:00Z", offline: false, mods });
-    expect(uncheckedCount(report([unbound, status({ state: "current", reason: null })]))).toBe(0);
-    expect(uncheckedCount(report([unbound, { ...unbound, stale: true }, status({ state: "unknown", reason: "network" })]))).toBe(2);
+    expect(uncheckedCount(report([unbound, status({ state: "current", reason: null }), status({ state: "unsupported", source: null, reason: null })]))).toBe(0);
+    expect(uncheckedCount(report([unbound, { ...unbound, stale: true }, status({ state: "unknown", reason: "network" }), status({ state: "unknown", reason: "rate_limited" }), status({ state: "unknown", reason: "not_found" })]))).toBe(4);
   });
 });
 

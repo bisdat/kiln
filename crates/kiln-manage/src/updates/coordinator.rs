@@ -116,9 +116,17 @@ fn package_sha256(dirs: &DataDirs, r: &LibraryRef, folder: &std::path::Path) -> 
     if r.kind != ModKind::Kiln {
         return None;
     }
+    let canonical = crate::library::path_of(dirs, r).ok()?;
+    if folder != canonical {
+        return None;
+    }
+    let meta = std::fs::symlink_metadata(&canonical).ok()?;
+    if !meta.is_dir() || meta.file_type().is_symlink() || crate::hash::is_reparse_point(&meta) {
+        return None;
+    }
     let rec = crate::library::record(dirs, r).ok()?;
     let name = crate::mod_package::payload(&rec)?;
-    let records = crate::hash::dir_records(folder).ok()?;
+    let records = crate::hash::dir_records(&canonical).ok()?;
     let sha = records.iter().find(|x| x.path == name)?.sha256.clone();
     crate::hash::mod_identity_records(records).ok().filter(|h| h == &rec.hash)?;
     Some(sha)

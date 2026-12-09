@@ -959,4 +959,79 @@ fn end_to_end_kiln_package_and_assetless_github_releases() {
     assert_eq!(checked2.mods.iter().find(|m| m.library_ref.id == "station-auto-deposit").unwrap().state, UpdateState::NewUpload);
     assert_eq!(checked2.mods.iter().find(|m| m.library_ref.id == "kiln-storage-terminal").unwrap().state, UpdateState::NewUpload);
     done(&tr);
+
+    // Hotfix under the same tag where ONLY the .kiln OR ONLY the outer .zip changed on a wrapper-zip install,
+    // plus different-stem release pairs (foo.zip + bar.kiln) staying unbound instead of cross-matching.
+    let (t2, dirs2) = tmp("kiln-pkg-hotfix-and-tamper");
+    let wrap_repo = "example-org/wrap-hotfix";
+    let wrap_pkg = t2.0.join("wrap-hotfix-1.0.1.kiln");
+    let wrap_manifest = format!(r#"{{"id": "wrap-hotfix", "name": "Wrap Hotfix", "version": "1.0.1", "apiVersion": "0.2", "entryAssembly": "Wrap.dll",
+        "updates": {{"provider": "github", "repository": "{wrap_repo}"}}}}"#);
+    make_zip(&wrap_pkg, &[("kiln.mod.json", wrap_manifest.as_bytes()), ("Wrap.dll", b"wrap-1.0.1")]);
+    let wrap_pkg_bytes = std::fs::read(&wrap_pkg).unwrap();
+    let wrap_pkg_sha = kiln_manage::hash::sha256_file(&wrap_pkg).unwrap().0;
+    let wrap_zip = t2.0.join("wrap-hotfix-1.0.1.zip");
+    make_zip(&wrap_zip, &[("wrap-hotfix-1.0.1.kiln", &wrap_pkg_bytes)]);
+    let wrap_zip_sha = kiln_manage::hash::sha256_file(&wrap_zip).unwrap().0;
+    let wrap_ref = library::import(&dirs2, &[wrap_zip], &mut NoProgress).unwrap().imported.remove(0);
+
+    let tr2 = FakeTransport::new();
+    // Initial check: both outer .zip and inner .kiln match -> Current
+    tr2.reply(Method::Get, &list_url(wrap_repo, 1), Reply::json(200, &json!([{
+        "id": 9601, "tag_name": "v1.0.1", "draft": false, "prerelease": false,
+        "assets": [
+            {"id": 8601, "name": "wrap-hotfix-1.0.1.zip", "size": 100, "digest": format!("sha256:{wrap_zip_sha}")},
+            {"id": 8602, "name": "wrap-hotfix-1.0.1.kiln", "size": 90, "digest": format!("sha256:{wrap_pkg_sha}")}
+        ]
+    }]).to_string()));
+    let r1 = coordinator::check(&dirs2, &[&GithubProvider::new(&dirs2, &tr2, &github::user_agent())], &opts(NOW), &mut NoProgress).unwrap();
+    assert_eq!(r1.mods[0].state, UpdateState::Current);
+
+    // Hotfix 1: only .kiln changed (outer .zip unchanged) -> NewUpload
+    tr2.reply(Method::Get, &list_url(wrap_repo, 1), Reply::json(200, &json!([{
+        "id": 9601, "tag_name": "v1.0.1", "draft": false, "prerelease": false,
+        "assets": [
+            {"id": 8601, "name": "wrap-hotfix-1.0.1.zip", "size": 100, "digest": format!("sha256:{wrap_zip_sha}")},
+            {"id": 8602, "name": "wrap-hotfix-1.0.1.kiln", "size": 92, "digest": format!("sha256:{}", "a".repeat(64))}
+        ]
+    }]).to_string()));
+    let r2 = coordinator::check(&dirs2, &[&GithubProvider::new(&dirs2, &tr2, &github::user_agent())], &refresh(NOW + 60), &mut NoProgress).unwrap();
+    assert_eq!(r2.mods[0].state, UpdateState::NewUpload);
+
+    // Hotfix 2: only outer .zip changed (.kiln unchanged) -> NewUpload
+    tr2.reply(Method::Get, &list_url(wrap_repo, 1), Reply::json(200, &json!([{
+        "id": 9601, "tag_name": "v1.0.1", "draft": false, "prerelease": false,
+        "assets": [
+            {"id": 8601, "name": "wrap-hotfix-1.0.1.zip", "size": 102, "digest": format!("sha256:{}", "b".repeat(64))},
+            {"id": 8602, "name": "wrap-hotfix-1.0.1.kiln", "size": 90, "digest": format!("sha256:{wrap_pkg_sha}")}
+        ]
+    }]).to_string()));
+    let r3 = coordinator::check(&dirs2, &[&GithubProvider::new(&dirs2, &tr2, &github::user_agent())], &refresh(NOW + 120), &mut NoProgress).unwrap();
+    assert_eq!(r3.mods[0].state, UpdateState::NewUpload);
+
+    // Different stems (foo-1.0.1.zip + bar-1.0.1.kiln) on assetless release stays SameVersionUnbound
+    tr2.reply(Method::Get, &list_url(wrap_repo, 1), Reply::json(200, &json!([{
+        "id": 9601, "tag_name": "v1.0.1", "draft": false, "prerelease": false,
+        "assets": [
+            {"id": 8601, "name": "foo-1.0.1.zip", "size": 100, "digest": format!("sha256:{wrap_zip_sha}")},
+            {"id": 8602, "name": "bar-1.0.1.kiln", "size": 90, "digest": format!("sha256:{wrap_pkg_sha}")}
+        ]
+    }]).to_string()));
+    let r4 = coordinator::check(&dirs2, &[&GithubProvider::new(&dirs2, &tr2, &github::user_agent())], &refresh(NOW + 180), &mut NoProgress).unwrap();
+    assert_eq!((r4.mods[0].state, r4.mods[0].reason), (UpdateState::Unknown, Some(UnknownReason::SameVersionUnbound)));
+
+    // Tampered on-disk <id>.kiln drops package_sha256 (never reads Current via package_sha256 or kiln_sha256)
+    let on_disk = library::path_of(&dirs2, &wrap_ref).unwrap().join("wrap-hotfix.kiln");
+    std::fs::write(&on_disk, b"tampered").unwrap();
+    let targets = coordinator::targets(&dirs2).unwrap();
+    assert_eq!(targets[0].package_sha256, None);
+    // Single-.kiln release against tampered direct-.kiln receipt also refuses Current (stays SameVersionUnbound)
+    receipt::capture_archive(&dirs2, std::slice::from_ref(&wrap_ref), &wrap_pkg_sha).unwrap();
+    tr2.reply(Method::Get, &list_url(wrap_repo, 1), Reply::json(200, &json!([{
+        "id": 9601, "tag_name": "v1.0.1", "draft": false, "prerelease": false,
+        "assets": [{"id": 8602, "name": "wrap-hotfix-1.0.1.kiln", "size": 90, "digest": format!("sha256:{wrap_pkg_sha}")}]
+    }]).to_string()));
+    let r5 = coordinator::check(&dirs2, &[&GithubProvider::new(&dirs2, &tr2, &github::user_agent())], &refresh(NOW + 240), &mut NoProgress).unwrap();
+    assert_eq!((r5.mods[0].state, r5.mods[0].reason), (UpdateState::Unknown, Some(UnknownReason::SameVersionUnbound)));
+    done(&tr2);
 }
