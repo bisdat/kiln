@@ -5,9 +5,10 @@
 // frame. Plain C++ over Env (ui_values_internal.h), so native/core/tests/ui_map_test.cpp builds it against fakes.
 // Evidence: docs/re/map.md "The map screen"; definitions: sigdb/symbols/client.d/map-view.json (client 26430625).
 //
-//   raw link on ui/GameUiFrame at priority 90   begins this thread's map collector, calls the rest of the chain once
-//                                                (kiln.ui publishes its screen in there; the game builds its UI), then
-//                                                publishes what the frame drew: open with the numbers, or closed;
+//   ui.gameUiFrame before/after at priority 90   via kiln.gate.functions (raw link fallback in host tests): begins
+//                                                this thread's map collector, lets the game and kiln.ui run (kiln.ui
+//                                                publishes its screen in after@0), then publishes what the frame drew:
+//                                                open with the numbers, or closed;
 //   mid ui/MapCenteringOpen                     right after the map menu opened "MapCenteringFrame" (rsp +
 //                                                map/centering.scope is the scope object on the stack, its node at
 //                                                + ui/scope.node): that node's rectangle is where the map shows (feature
@@ -62,8 +63,16 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <vector>
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
+#include "game_functions/ui.g.h"
+#if defined(_WIN32)
+#include "game_functions_host.h"
+#endif
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -111,8 +120,74 @@ struct MapCollect {
     uint64_t hover_session = 0;
     KilnMapView layer_view{};  // v4: the view map layers get in this frame (built at their first drawing call)
     bool layer_view_built = false;
+    bool trace = false;
 };
+static_assert(std::is_trivially_destructible_v<MapCollect>);
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline)) uintptr_t map_frame_sp() noexcept {
+    return reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+}
+#elif defined(_MSC_VER)
+__declspec(noinline) uintptr_t map_frame_sp() noexcept {
+    return reinterpret_cast<uintptr_t>(_AddressOfReturnAddress());
+}
+#else
+uintptr_t map_frame_sp() noexcept {
+    volatile uintptr_t anchor = 0;
+    return reinterpret_cast<uintptr_t>(&anchor);
+}
+#endif
+
+struct MapFrameDepth {
+    static constexpr uint32_t kMaxSp = 32;
+    uint32_t depth = 0;
+    uintptr_t sp[kMaxSp]{};
+
+    bool enter(uintptr_t cur_sp) noexcept {
+        while (depth > 0 && depth <= kMaxSp && cur_sp >= sp[depth - 1]) --depth;
+        if (depth < kMaxSp) sp[depth] = cur_sp;
+        return depth++ == 0;
+    }
+    bool leave(uintptr_t cur_sp) noexcept {
+        if (depth == 0) return false;
+        while (depth > 1 && depth <= kMaxSp && cur_sp > sp[depth - 1]) {
+            const uintptr_t above_inner = cur_sp - sp[depth - 1];
+            const uintptr_t dist_to_parent =
+                cur_sp >= sp[depth - 2] ? (cur_sp - sp[depth - 2]) : (sp[depth - 2] - cur_sp);
+            if (dist_to_parent >= above_inner) break;
+            --depth;
+        }
+        if (depth > 1) {
+            --depth;
+            return false;
+        }
+        depth = 0;
+        return true;
+    }
+    void reset() noexcept { depth = 0; }
+};
+static_assert(std::is_trivially_destructible_v<MapFrameDepth>);
 thread_local MapCollect* t_map = nullptr;
+thread_local MapCollect t_map_storage{};
+thread_local MapFrameDepth t_map_frames{};
+
+struct MapGfSubs {
+    kiln::gate::functions::Subscription frame_before;
+    kiln::gate::functions::Subscription frame_after;
+    kiln::gate::functions::Subscription confirm_insert;
+};
+MapGfSubs& map_gf_subs() {
+    static auto* s = new MapGfSubs;  // never destroyed: UI thread may publish while process ends
+    return *s;
+}
+const KilnGateFunctionsApi* map_gf_api() noexcept {
+    if (const KilnGateFunctionsApi* t = kiln::gate::functions::bound()) return t;
+#if defined(_WIN32)
+    return kiln::gate::game_functions::table();
+#else
+    return nullptr;
+#endif
+}
 void layers_after_draw(void* scope, MapCollect& c);  // v4 map layers (below view_of)
 
 std::mutex& map_mu() {
@@ -800,7 +875,7 @@ void KILN_CALL on_close_test(KilnRegisters* r, void*) {
     done_locked(*q, "the game closes the map with its own close (fade, then back to the game)");
 }
 
-void KILN_CALL on_insertion(KilnRegisters*, void*) {
+void on_insertion_body() {
     MapCollect* c = t_map;
     if (!c) return;
     std::unique_lock lk(ctl_mu());
@@ -854,6 +929,8 @@ void KILN_CALL on_insertion(KilnRegisters*, void*) {
         }
     }
 }
+
+void KILN_CALL on_insertion(KilnRegisters*, void*) { on_insertion_body(); }
 
 // The ends' done calls (the UI thread, after a frame; a retired owner's go without a call).
 void deliver(std::vector<Ended>& ended) {
@@ -1138,8 +1215,21 @@ void hook_control() {
         "map.close: hooking the menu's close decision failed");
     mid(KILN_MAP_OP_SWITCH_TAB, g_sites.tabs, "map.tabs/HudMenuTabRead", &on_tab_read, &g_ctl.why_tabs,
         "map.tabs: hooking the menu's tab read failed");
-    mid(KILN_MAP_OP_OPEN, g_sites.insert, "map.open/GameUiFrameInsert", &on_insertion, &g_ctl.why_open,
-        "map.open: hooking GameUiFrame's insertion point failed");
+    if (ops & (1u << KILN_MAP_OP_OPEN)) {
+        if (const KilnGateFunctionsApi* gf_api = map_gf_api()) {
+            auto& subs = map_gf_subs();
+            subs.confirm_insert = kiln::gate::functions::ui::gameUiFrame::tap_confirmInsert::observe(
+                gf_api, 0, [](const auto&) { on_insertion_body(); });
+            if (!subs.confirm_insert) {
+                ops &= ~(1u << KILN_MAP_OP_OPEN);
+                std::lock_guard lk(why_mu());
+                g_ctl.why_open = "map.open: hooking GameUiFrame's insertion point failed";
+            }
+        } else {
+            mid(KILN_MAP_OP_OPEN, g_sites.insert, "map.open/GameUiFrameInsert", &on_insertion, &g_ctl.why_open,
+                "map.open: hooking GameUiFrame's insertion point failed");
+        }
+    }
     g_ctl.ops = ops;
     std::string why;
     ops_now(&why);
@@ -1170,24 +1260,78 @@ void trace_frame_end(const MapCollect& c) {
     map_trace_frame_end(e);
 }
 
-void hk_map_frame(void* sys10, void* p2) {
-    if (t_map) {  // a frame inside a frame (not seen): not collected on its own
-        g_map_frame_next(sys10, p2);
-        return;
-    }
-    MapCollect c;
-    c.sys10 = reinterpret_cast<uintptr_t>(sys10);
-    t_map = &c;
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+void map_frame_begin_init(uintptr_t sys10) {
+    t_map_storage = MapCollect{};
+    t_map_storage.sys10 = sys10;
+    t_map = &t_map_storage;
     map_layers_frame();  // v4: the UI thread, a world change (the layers' next tile generation)
-    const bool trace = map_trace_on();
-    if (trace) map_trace_frame_begin();
+    t_map_storage.trace = map_trace_on();
+    if (t_map_storage.trace) map_trace_frame_begin();
     map_native_frame_begin();
-    g_map_frame_next(sys10, p2);
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+void map_frame_finish(MapCollect* c, uintptr_t sys10) {
     map_native_frame_end();
+    if (!c) return;
+    const MapCollect snap = *c;
+    if (snap.trace) trace_frame_end(snap);
+    publish_map(snap, sys10);
+    control_after_frame(snap);
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+void map_frame_begin(uintptr_t sys10) {
+    if (!t_map_frames.enter(map_frame_sp())) return;  // a frame inside a frame (not seen): not collected on its own
+    map_frame_begin_init(sys10);
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+void map_frame_end(uintptr_t sys10) {
+    if (!t_map_frames.leave(map_frame_sp())) return;
+    MapCollect* c = t_map;
     t_map = nullptr;
-    if (trace) trace_frame_end(c);
-    publish_map(c, reinterpret_cast<uintptr_t>(sys10));
-    control_after_frame(c);
+    map_frame_finish(c, sys10);
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+void map_frame_abort() {
+    if (!t_map_frames.leave(map_frame_sp())) return;
+    t_map = nullptr;
+    map_native_frame_end();
+}
+
+void hk_map_frame(void* sys10, void* p2) {
+    const uintptr_t s = reinterpret_cast<uintptr_t>(sys10);
+    struct AbortGuard {
+        bool done = false;
+        ~AbortGuard() { if (!done) map_frame_abort(); }
+    } guard;
+    map_frame_begin(s);
+    g_map_frame_next(sys10, p2);
+    guard.done = true;
+    map_frame_end(s);
 }
 
 // map.hover's plan (plan_map): the feature resolved and is qualified for this build, its site and the entry's fields are
@@ -1299,10 +1443,36 @@ bool install_map(uint32_t list) {
         }
         logf(KILN_LOG_INFO, "kiln.map: the game's own marker under the cursor is not read (%s)", why.c_str());
     }
-    if (rc == KILN_OK)
-        rc = env().hook_raw(g_sites.frame, "ui.map/GameUiFrame", 90, reinterpret_cast<void*>(&hk_map_frame),
-                            reinterpret_cast<void**>(&g_map_frame_next));
-    if (rc != KILN_OK || !g_map_draw_next || !g_map_frame_next) {
+    bool frame_ok = false;
+    if (rc == KILN_OK) {
+        if (const KilnGateFunctionsApi* gf_api = map_gf_api()) {
+            // Subscribe after first, then before, so an in-flight UI frame can never run before without after.
+            auto after = kiln::gate::functions::ui::gameUiFrame::after(
+                gf_api, 0, [](const auto& ev) { map_frame_end(reinterpret_cast<uintptr_t>(ev.uiSystem)); },
+                /*priority=*/90);
+            kiln::gate::functions::Subscription before;
+            if (after) {
+                before = kiln::gate::functions::ui::gameUiFrame::before(
+                    gf_api, 0, [](const auto& ev) { map_frame_begin(reinterpret_cast<uintptr_t>(ev.uiSystem)); },
+                    /*priority=*/90);
+            }
+            if (after && before) {
+                auto& subs = map_gf_subs();
+                subs.frame_after = std::move(after);
+                subs.frame_before = std::move(before);
+                frame_ok = true;
+            } else {
+                rc = !after ? after.status() : before.status();
+                before.reset();
+                after.reset();
+            }
+        } else {
+            rc = env().hook_raw(g_sites.frame, "ui.map/GameUiFrame", 90, reinterpret_cast<void*>(&hk_map_frame),
+                                reinterpret_cast<void**>(&g_map_frame_next));
+            frame_ok = rc == KILN_OK && g_map_frame_next != nullptr;
+        }
+    }
+    if (rc != KILN_OK || !g_map_draw_next || !frame_ok) {
         logf(KILN_LOG_ERROR, "kiln.map: hooking the map screen failed (%d): no map view (the game's map is untouched)", rc);
         g_ctl.ops = 0;
         g_hover_on = false;
@@ -1554,13 +1724,18 @@ void map_owner_retired(KilnOwner owner) {
 }
 
 void map_reset_for_tests() {
+    auto& subs = map_gf_subs();
+    subs.confirm_insert.reset();
+    subs.frame_before.reset();
+    subs.frame_after.reset();
+    t_map = nullptr;
+    t_map_frames.reset();
     reset_for_tests();
     map_native_reset_for_tests();
     map_layers_reset_for_tests();
     g_ml = MapLayout{};
     g_map_frame_next = nullptr;
     g_map_draw_next = nullptr;
-    t_map = nullptr;
     {
         std::lock_guard lk(map_mu());
         g_map_latest = KilnMapView{};

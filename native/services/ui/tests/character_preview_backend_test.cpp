@@ -17,6 +17,7 @@
 #include <thread>
 #include <unistd.h>
 #include "../character_preview.cpp"
+#include "services/game_functions_core.h"
 #include "vk_bridge_fake.h"
 
 namespace kui {
@@ -1048,6 +1049,31 @@ static void glue() {
     };
     game::wire();
     static std::map<uintptr_t, std::pair<KilnMidFn, void*>> mids;
+    static size_t gf_tap_installs = 0;
+    static const KilnGateFunctionsApi* gf_table = nullptr;
+    kiln::gate::GameFunctionsEnv gf_env{};
+    gf_env.side = KILN_SIDE_CLIENT;
+    gf_env.resolve_symbol = [](void*, std::string_view name, uintptr_t* out) -> bool {
+        const auto it = symbols.find(std::string(name));
+        if (it == symbols.end() || !it->second) return false;
+        *out = it->second;
+        return true;
+    };
+    gf_env.feature_on = [](void*, std::string_view cap) -> bool {
+        return cap == "ui.character_preview_backend" || cap == "ui.screens";
+    };
+    gf_env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
+    gf_env.owner_name = [](void*, KilnOwner) -> std::string { return "kiln.ui"; };
+    gf_env.owner_is_advanced_mod = [](void*, KilnOwner) -> bool { return false; };
+    gf_env.install_tap_hook = [](void*, uint32_t, uint32_t, uintptr_t target, bool, KilnMidFn trampoline,
+                                 void* trampoline_user, KilnHandle* out) -> KilnResult {
+        mids[target] = {trampoline, trampoline_user};
+        ++gf_tap_installs;
+        if (out) *out = 500 + gf_tap_installs;
+        return KILN_OK;
+    };
+    kiln::gate::GameFunctionsCore gf_core(gf_env);
+    gf_table = gf_core.table();
     static KilnClientState state{};
     static KilnClientApi client_api{};
     static KilnHooksApi hooks{};
@@ -1113,6 +1139,7 @@ static void glue() {
         if (std::strcmp(name.ptr, KILN_CLIENT_SERVICE) == 0) return &client_api;
         if (std::strcmp(name.ptr, KILN_HOOKS_SERVICE) == 0) return &hooks;
         if (std::strcmp(name.ptr, KILN_CAPS_SERVICE) == 0) return &caps;
+        if (std::strcmp(name.ptr, KILN_GATE_FUNCTIONS_SERVICE) == 0) return gf_table;
         return nullptr;
     };
     // Policy "any" can resolve every signature on a different executable. That is not a measured build: no hooks,
@@ -1163,7 +1190,9 @@ static void glue() {
     CHECK(fakevk::listener != nullptr);
     fakevk::listener();
     CHECK(cap_state == KILN_CAP_AVAILABLE && cap_reason == KILN_CAP_REASON_NONE && cap_text.empty());
-    // the result site, the client teardown guard, RecordFrame's entry, RecordHook and UiSlotHook; never the shared predicate
+    // the result site, the client teardown guard (MidHook2), plus RecordFrame's entry, RecordHook and UiSlotHook
+    // (multiplexed taps via kiln.gate.functions); never the shared predicate
+    CHECK(gf_tap_installs == 3);
     CHECK(mids.size() == 5 && mids.count(0x140388ef7) && mids.count(0x14084e7e6) && mids.count(0x140861990) &&
           mids.count(0x140861f7f) && mids.count(0x140bd0fd7));
     const auto* api = kui::preview_table();
@@ -1520,6 +1549,20 @@ static void glue() {
     CHECK(game::calls.render == renders && game::calls.update == updates && game::calls.factory == factories);
     CHECK(api->release(h) == KILN_OK && api->release(other) == KILN_OK && api->release(after) == KILN_OK);
     CHECK(kui::images.empty());
+    // Unload cleans up all three kiln.gate.functions tap subscriptions cleanly (and is idempotent on double call).
+    kui::preview_unload();
+    kui::preview_unload();
+    namespace gf = kiln::gate::functions;
+    KilnGameFuncTapInfo ti{};
+    ti.size = sizeof ti;
+    CHECK(gf_table->tap_info(gf::ui::recordFrame::kStableId, gf::ui::recordFrame::tap_entry::kTapIndex, &ti) == KILN_OK &&
+          ti.subscriber_count == 0);
+    CHECK(gf_table->tap_info(gf::ui::recordFrame::kStableId, gf::ui::recordFrame::tap_recordHook::kTapIndex, &ti) == KILN_OK &&
+          ti.subscriber_count == 0);
+    CHECK(gf_table->tap_info(gf::ui::gameUiFrame::kStableId, gf::ui::gameUiFrame::tap_slotLoaded::kTapIndex, &ti) == KILN_OK &&
+          ti.subscriber_count == 0);
+    gf::bind(nullptr);
+    gf_table = nullptr;
 }
 
 int main() {

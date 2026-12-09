@@ -7,7 +7,10 @@
 #include <cstring>
 #include <array>
 #include <map>
+#include <memory>
 #include <vector>
+
+#include "services/game_functions_core.h"
 
 using SIZE_T = size_t;
 constexpr unsigned long MEM_COMMIT = 0x1000u, MEM_RESERVE = 0x2000u, PAGE_READWRITE = 0x04u;
@@ -79,7 +82,11 @@ struct FakeWorld {
     bool storage_available = true;
     uint32_t extra_player_pages = 0;
     uint32_t extra_store_pages = 0;
+    KilnResult equip_call_override = KILN_OK;
 } W;
+
+std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf_core;
+kiln::gate::functions::ScopedFake g_equip_fake;
 
 uint8_t fake_ctx = 1;
 uint8_t fake_items_reg = 2;
@@ -350,7 +357,6 @@ void reset_world() {
     E.commit = &fake_commit;
     E.rollback = &fake_rollback;
     E.free_arrays = &fake_free_arrays;
-    E.equip_item = &fake_equip_item;
     E.unequip_item = &fake_unequip_item;
     E.select_equipment = &fake_select_equipment;
     E.equip_location_kind = &fake_equip_location_kind;
@@ -359,6 +365,22 @@ void reset_world() {
     E.give_equip_instance_ammo_ok = true;
     E.equip_in_place_ok = true;
     E.setup_initialized = 0x50;
+    g_equip_fake.reset();
+    if (!g_gf_core) {
+        kiln::gate::GameFunctionsEnv env{};
+        env.side = KILN_SIDE_SERVER;
+        env.feature_on = [](void*, std::string_view) { return true; };
+        env.on_thread = [](void*, uint32_t) { return true; };
+        env.owner_alive = [](void*, KilnOwner) { return true; };
+        env.owner_is_advanced_mod = [](void*, KilnOwner) { return false; };
+        g_gf_core = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    }
+    kiln::gate::functions::bind(g_gf_core->table());
+    g_equip_fake = kiln::gate::functions::items::equipItem::set_fake(
+        [](void* out, void* tx, uint64_t cell, uint8_t game_slot) -> kiln::gate::functions::CallResult<void*> {
+            if (W.equip_call_override != KILN_OK) return {W.equip_call_override, nullptr};
+            return {KILN_OK, fake_equip_item(static_cast<Result12*>(out), tx, cell, game_slot)};
+        });
     storage_guards.store(&kGuards);
     fake_players_api.get = &fake_player_get;
     g_w = &fake_world_api;
@@ -423,6 +445,9 @@ uintptr_t items_server_world() { return 1; }
 uint64_t items_next_ticket() { return ++next_ticket; }
 uint64_t current_step() { return 10; }
 uint32_t stamp_for(uint32_t pide, uint32_t) { return pide ? 777 : 0; }
+bool run_give_equip(const Access&, const KilnItemsGiveEquipRequest&, uint8_t*, KilnItemsEquipResult*, unsigned long*) {
+    return false;
+}
 
 bool read_pages(const Access&, KilnEntity e, PageSet* out, bool* initialized) {
     *out = PageSet{};
@@ -659,7 +684,7 @@ void test_submit_and_non_in_place_compatibility() {
     reset_world();
     write_slot(W.s_a_page, 0, kItemArrow, 20, 0);
 
-    // Without KILN_ITEMS_EQUIP_IN_PLACE, Equip routes through E.equip_item (moves to BP cleanly when room exists)
+    // Without KILN_ITEMS_EQUIP_IN_PLACE, Equip routes through kiln.gate.functions items.equipItem (moves to BP cleanly)
     KilnItemsEquipRequest regular{};
     regular.size = sizeof regular;
     regular.player = kPlayer1;
@@ -788,6 +813,40 @@ void test_edge_cases_and_overflow_and_storage_guards() {
     any_dry.flags = KILN_ITEMS_EQUIP_IN_PLACE | KILN_ITEMS_EQUIP_DRY_RUN;
     const auto re_dry = run_req(any_dry);
     CHECK(re_dry.status == KILN_ITEMS_DONE && re_dry.replaced == 0 && (W.item_flags[6006] & 0x08u) != 0);
+
+    // 5) items.equipItem KILN_GF_ERR_FAULTED and KILN_ERR_UNAVAILABLE handling via run_equip / equip_impl
+    reset_world();
+    write_slot(W.p1_bp, 0, kItemRing, 1, 6007);
+    W.equip_call_override = KILN_GF_ERR_FAULTED;
+    Request fault_q{};
+    fault_q.r.size = sizeof fault_q.r;
+    fault_q.r.player = kPlayer1;
+    fault_q.r.equipment_slot = 10;
+    fault_q.r.slot = KILN_SLOT_ID(kBpPage, 0);
+    KilnItemsEquipResult fault_res{};
+    fault_res.size = sizeof fault_res;
+    unsigned long fault_code = 0;
+    CHECK(!run_equip(make_access(), kPlayer1, fault_q, fake_tx, &fault_res, &fault_code));
+    CHECK(fault_code == static_cast<unsigned long>(KILN_GF_ERR_FAULTED) && W.commit_calls == 0);
+
+    reset_world();
+    write_slot(W.p1_bp, 0, kItemRing, 1, 6008);
+    W.equip_call_override = KILN_ERR_UNAVAILABLE;
+    KilnItemsEquipResult unavail_res = run_req(fault_q.r);
+    CHECK(unavail_res.status == KILN_ITEMS_UNAVAILABLE && W.commit_calls == 0 && W.rollback_calls == 1);
+
+    reset_world();
+    write_slot(W.p1_bp, 0, kItemRing, 1, 6009);
+    W.equip_call_override = KILN_ERR_WRONG_THREAD;
+    KilnItemsEquipResult thread_res{};
+    thread_res.size = sizeof thread_res;
+    unsigned long thread_code = 0;
+    CHECK(run_equip(make_access(), kPlayer1, fault_q, fake_tx, &thread_res, &thread_code));
+    CHECK(thread_res.status == KILN_ITEMS_UNAVAILABLE && W.commit_calls == 0 && W.rollback_calls == 1);
+
+    g_equip_fake.reset();
+    kiln::gate::functions::bind(nullptr);
+    g_gf_core.reset();
 }
 
 int run_all() {

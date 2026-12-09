@@ -9,8 +9,16 @@
 #include <limits>
 #include <mutex>
 #include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
+#include "game_functions/ui.g.h"
+#if defined(_WIN32)
+#include "game_functions_host.h"
+#endif
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -59,7 +67,70 @@ struct GemCapture {
     uint64_t before_frame = 0;
     bool seen = false, menu_checked = false;
 };
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline)) uintptr_t gem_frame_sp() noexcept {
+    return reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+}
+#elif defined(_MSC_VER)
+__declspec(noinline) uintptr_t gem_frame_sp() noexcept {
+    return reinterpret_cast<uintptr_t>(_AddressOfReturnAddress());
+}
+#else
+uintptr_t gem_frame_sp() noexcept {
+    volatile uintptr_t anchor = 0;
+    return reinterpret_cast<uintptr_t>(&anchor);
+}
+#endif
+
+struct GemFrameDepth {
+    static constexpr uint32_t kMaxSp = 32;
+    uint32_t depth = 0;
+    uintptr_t sp[kMaxSp]{};
+
+    bool enter(uintptr_t cur_sp) noexcept {
+        while (depth > 0 && depth <= kMaxSp && cur_sp >= sp[depth - 1]) --depth;
+        if (depth < kMaxSp) sp[depth] = cur_sp;
+        return depth++ == 0;
+    }
+    bool leave(uintptr_t cur_sp) noexcept {
+        if (depth == 0) return false;
+        while (depth > 1 && depth <= kMaxSp && cur_sp > sp[depth - 1]) {
+            const uintptr_t above_inner = cur_sp - sp[depth - 1];
+            const uintptr_t dist_to_parent =
+                cur_sp >= sp[depth - 2] ? (cur_sp - sp[depth - 2]) : (sp[depth - 2] - cur_sp);
+            if (dist_to_parent >= above_inner) break;
+            --depth;
+        }
+        if (depth > 1) {
+            --depth;
+            return false;
+        }
+        depth = 0;
+        return true;
+    }
+    void reset() noexcept { depth = 0; }
+};
+static_assert(std::is_trivially_destructible_v<GemFrameDepth>);
 thread_local GemCapture* t_gem = nullptr;
+thread_local GemCapture* t_gem_slot = nullptr;  // allocated once per UI thread: no TLS destructor in kiln-core
+thread_local GemFrameDepth t_gem_frames{};
+
+struct GemFrameSubs {
+    kiln::gate::functions::Subscription before;
+    kiln::gate::functions::Subscription after;
+};
+GemFrameSubs& gem_frame_subs() {
+    static auto* s = new GemFrameSubs;  // never destroyed: UI thread may publish while process exits
+    return *s;
+}
+const KilnGateFunctionsApi* gem_gf_api() noexcept {
+    if (const KilnGateFunctionsApi* t = kiln::gate::functions::bound()) return t;
+#if defined(_WIN32)
+    return kiln::gate::game_functions::table();
+#else
+    return nullptr;
+#endif
+}
 
 bool gem_on() {
     return !g_gem_failed.load(std::memory_order_acquire) && env().row_available &&
@@ -342,18 +413,77 @@ void gem_publish(GemCapture& cap) {
         else fault(*p, "faulted");
     }
 }
-void hk_gem_frame(void* arg, void* other) {
-    if (t_gem) { g_gem_frame_next(arg, other); return; }
-    GemCapture cap;
-    { auto& r = gem_ring(); std::lock_guard lk(r.mu); r.drawing = true; }
-    t_gem = &cap;
-    g_gem_frame_next(arg, other);
-    t_gem = nullptr;
-    try { gem_publish(cap); }
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+bool gem_frame_begin_init() {
+    if (!t_gem_slot) {
+        try { t_gem_slot = new GemCapture; }
+        catch (...) { gem_fail("Gem Forge frame buffer could not be allocated"); return false; }
+    }
+    auto& r = gem_ring();
+    *t_gem_slot = GemCapture{};
+    { std::lock_guard lk(r.mu); r.drawing = true; }
+    t_gem = t_gem_slot;
+    return true;
+}
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+void gem_frame_finish(GemCapture* cap) {
+    if (!cap) return;
+    try { gem_publish(*cap); }
     catch (...) {
         gem_fail("Gem Forge frame could not be published");
         auto& r = gem_ring(); std::lock_guard lk(r.mu); r.drawing = false;
     }
+    cap->frame.rows.clear();
+}
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+void gem_frame_begin() {
+    if (!t_gem_frames.enter(gem_frame_sp())) return;
+    if (!gem_frame_begin_init()) t_gem_frames.reset();
+}
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+void gem_frame_end() {
+    if (!t_gem_frames.leave(gem_frame_sp())) return;
+    GemCapture* cap = t_gem;
+    t_gem = nullptr;
+    gem_frame_finish(cap);
+}
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+void gem_frame_abort() {
+    if (!t_gem_frames.leave(gem_frame_sp())) return;
+    GemCapture* cap = t_gem;
+    t_gem = nullptr;
+    if (cap) cap->frame.rows.clear();
+    auto& r = gem_ring(); std::lock_guard lk(r.mu); r.drawing = false;
+}
+void hk_gem_frame(void* arg, void* other) {
+    struct AbortGuard {
+        bool done = false;
+        ~AbortGuard() { if (!done) gem_frame_abort(); }
+    } guard;
+    gem_frame_begin();
+    g_gem_frame_next(arg, other);
+    guard.done = true;
+    gem_frame_end();
 }
 bool install_gemforge(uint32_t list) {
     if (list != kListGemForge || !env().row_available || !env().row_available("ui.screens") ||
@@ -400,8 +530,28 @@ bool install_gemforge(uint32_t list) {
         !sig_symbol("ui/GemForgeEnd", &end) || !sig_symbol("ui/GameUiFrame", &frame)) return false;
     auto rc = env().hook_raw(grid, "ui.values/GemForgeGrid", 0, reinterpret_cast<void*>(&hk_gem_grid), reinterpret_cast<void**>(&g_gem_grid_next));
     if (rc == KILN_OK) rc = env().hook_mid(end, "ui.values/GemForgeEnd", &on_gem_end);
-    if (rc == KILN_OK) rc = env().hook_raw(frame, "ui.values/GemForgeFrame", 110, reinterpret_cast<void*>(&hk_gem_frame), reinterpret_cast<void**>(&g_gem_frame_next));
-    return rc == KILN_OK && g_gem_grid_next && g_gem_frame_next;
+    if (rc != KILN_OK || !g_gem_grid_next) return false;
+    if (const KilnGateFunctionsApi* gf_api = gem_gf_api()) {
+        // Subscribe after first, then before, so a concurrent UI frame can never run before without after.
+        auto after = kiln::gate::functions::ui::gameUiFrame::after(
+            gf_api, 0, [](const auto&) { gem_frame_end(); }, /*priority=*/110);
+        kiln::gate::functions::Subscription before;
+        if (after) {
+            before = kiln::gate::functions::ui::gameUiFrame::before(
+                gf_api, 0, [](const auto&) { gem_frame_begin(); }, /*priority=*/110);
+        }
+        if (!after || !before) {
+            before.reset();
+            after.reset();
+            return false;
+        }
+        auto& subs = gem_frame_subs();
+        subs.after = std::move(after);
+        subs.before = std::move(before);
+        return true;
+    }
+    rc = env().hook_raw(frame, "ui.values/GemForgeFrame", 110, reinterpret_cast<void*>(&hk_gem_frame), reinterpret_cast<void**>(&g_gem_frame_next));
+    return rc == KILN_OK && g_gem_frame_next;
 }
 struct GemInstaller { GemInstaller() { set_installer(kListGemForge, &install_gemforge); } } g_gem_installer;
 } // namespace
@@ -447,6 +597,10 @@ KilnResult gemforge_copy(KilnOwner owner, uint64_t session, uint64_t frame, Kiln
 bool gemforge_grid_hooked() { return g_gem_grid_next != nullptr; }
 
 void gemforge_reset_for_tests() {
+    gem_frame_subs().before.reset();
+    gem_frame_subs().after.reset();
+    t_gem = nullptr;
+    t_gem_frames.reset();
     auto& r = gem_ring(); std::lock_guard lk(r.mu);
     r.latest.reset(); r.previous.reset(); r.generation = 0; r.drawing = false;
     g_gem_failed = false; g_gem_app = 0; g_gem_grid_next = nullptr; g_gem_frame_next = nullptr; g_gem_view = {};

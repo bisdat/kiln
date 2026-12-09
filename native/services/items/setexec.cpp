@@ -12,6 +12,7 @@
 
 #include "engine.h"
 #include "equip.h"
+#include "game_functions/items.g.h"
 #include "instances.h"
 #include "layout.h"
 #include "setexec.h"
@@ -78,17 +79,32 @@ bool g_open(uint8_t* tx, const uint8_t* setup) {
     }
 }
 
-// EquipResult8 ({u8 error; pad; u32 zero}); kiln.items backs it with the oversized buffer its single equip uses
-bool g_equip(uint8_t* tx, uint64_t source, uint8_t slot, bool unequip, uint8_t* error) {
+// EquipResult8 ({u8 error; pad; u32 zero}); kiln.items backs it with the oversized buffer its single equip uses.
+// Unequip stays under local SEH until Phase 4b; equip routes through kiln.gate.functions (SEH-guarded inside kiln-core).
+bool g_unequip(uint8_t* tx, uint64_t source, uint8_t slot, uint8_t* error) {
     __try {
         alignas(8) Result12 out[3] = {};
-        if (unequip) E.unequip_item(&out[0], tx, source, slot);
-        else E.equip_item(&out[0], tx, source, slot);
+        E.unequip_item(&out[0], tx, source, slot);
         *error = out[0].error;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+bool g_equip(uint8_t* tx, uint64_t source, uint8_t slot, bool unequip, uint8_t* error, KilnResult* call_err) {
+    *call_err = KILN_OK;
+    if (unequip) return g_unequip(tx, source, slot, error);
+    alignas(8) Result12 out[3] = {};
+    const auto res = kiln::gate::functions::items::equipItem::call(items_owner(), &out[0], tx, source, slot);
+    if (res.status == KILN_GF_ERR_FAULTED) return false;
+    if (!res.ok()) {
+        *call_err = res.status;
+        *error = 0;
+        return true;
+    }
+    *error = out[0].error;
+    return true;
 }
 
 bool g_pages(const Access* a, KilnEntity player, PageSet* ps) {
@@ -253,8 +269,9 @@ public:
         equip_setup_block(a_, player_, dry, setup);  // as the game's equipment_actions sets it up (equip.cpp)
         return g_open(tx_, setup);
     }
-    bool equip(uint64_t source, uint8_t slot, uint8_t* error) override { return g_equip(tx_, source, slot, false, error); }
-    bool unequip(uint64_t equipped, uint8_t slot, uint8_t* error) override { return g_equip(tx_, equipped, slot, true, error); }
+    bool equip(uint64_t source, uint8_t slot, uint8_t* error) override { return g_equip(tx_, source, slot, false, error, &last_call_err_); }
+    bool unequip(uint64_t equipped, uint8_t slot, uint8_t* error) override { return g_equip(tx_, equipped, slot, true, error, &last_call_err_); }
+    KilnResult last_call_error() const override { return last_call_err_; }
     bool locate(uint32_t pide, uint64_t* slot) override {
         *slot = 0;
         if (!g_pages(&a_, player_, pages_)) return false;
@@ -297,6 +314,7 @@ private:
     PageSet* pages_;
     ProgramReader reader_;
     const std::vector<uint32_t>* roots_;
+    KilnResult last_call_err_ = KILN_OK;
 };
 
 uint8_t slot_type_of_item(uint32_t item, void* registry) {

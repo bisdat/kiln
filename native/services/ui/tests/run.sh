@@ -67,9 +67,13 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined '-D__d
 # a fake engine; the overlay's textures over a fake bridge; ui.character_preview's truth table; and the service's
 # recording hooks over fake game memory with the real external-texture registry (vk_bridge_fake.h). Linux host only, no
 # game/GPU/Wine.
-g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined '-D__declspec(x)=' -I"$here/../../../core/abi" -I"$here/stubs" \
-    -I"$vkh" "$here/character_preview_backend_test.cpp" -o "$out/character_preview_backend_test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined '-D__declspec(x)=' -I"$here/../../../core/abi" -I"$here/../../../core/src" \
+    -I"$here/../../../third_party" -I"$here/stubs" -I"$vkh" \
+    "$here/character_preview_backend_test.cpp" "$here/../../../core/src/services/game_functions_core.cpp" \
+    -o "$out/character_preview_backend_test"
 "$out/character_preview_backend_test"
+# kiln.gate.functions Phase 2a UI pilot multiplexing: all 4 ui.gameUiFrame consumers, confirmInsert, slotLoaded, recordFrame taps.
+bash "$here/game_functions_pilot_test.sh"
 # the overlay's external images (vk_external.h, kiln#167 step 3): register/release, last use, completion, drain before
 # release, another device, the budget, swapchain recreation and device loss, over a fake Vulkan; again under TSan (the
 # recording thread polls what the present thread submits)

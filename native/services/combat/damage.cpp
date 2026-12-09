@@ -6,9 +6,9 @@
 // sigdb feature combat.damage_calc (sigdb/symbols/server.d/combat-damage.json) gives applyDamage's four frame-read sites, its two allocation handoffs, and the
 // frame slots they read; damage_core.h is what they do (host-tested): they read each call's parts into the stash. The
 // dispatcher runs in kiln.combat's conclusion hook (land_step, below): once per hit that lands, never for the repeats a
-// zone spell computes several times a step. The links go in through kiln.hooks the first time a dispatcher is set
-// (checked: no game thread inside the bytes they replace), never before, and stay for the process; with no dispatcher
-// each one returns at once.
+// zone spell computes several times a step. The links go in through kiln.gate.functions the first time a dispatcher is
+// set (checked: no game thread inside the bytes they replace), never before, and stay for the process; with no
+// dispatcher each one returns at once.
 #include <windows.h>
 
 #include <array>
@@ -20,9 +20,9 @@
 #include <string>
 
 #include "damage_core.h"
+#include "game_functions/combat.g.h"
 #include "kiln_api.h"
 #include "kiln_game_enum.hpp"
-#include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
 #include "services/kiln_combat_damage.h"
 
@@ -34,11 +34,12 @@ Landings land_step(uint8_t* data, uint64_t count, const HitLayout& layout, bool 
 
 namespace {
 using namespace kc::damage;
+namespace gf = kiln::gate::functions;
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
 Layout g_L;
-uintptr_t g_raw = 0, g_hit = 0, g_target = 0, g_final = 0, g_queued = 0, g_queued_fallback = 0;
+uintptr_t g_raw = 0, g_hit = 0, g_target = 0, g_final = 0;
 bool (*g_pending_index)(uintptr_t record, uint32_t* index) = nullptr;
 bool g_available = false;
 std::atomic<bool> g_installed{false};
@@ -50,7 +51,6 @@ Stash g_stash;
 std::atomic<uint32_t> g_bit_blocked{0}, g_bit_crit{0}, g_bit_immune{0}, g_bit_backstab{0}, g_bit_visceral{0};  // keen::ecs::HitEventFlags, from kiln.types
 std::mutex g_mu;          // installation, the detail text
 std::string g_detail;     // why available / installed is 0
-kiln::MidHook2 g_raw_hook, g_hit_hook, g_target_hook, g_final_hook, g_queued_hook, g_queued_fallback_hook;
 thread_local Stage t_stage;
 thread_local KilnDamageHit t_pending;
 thread_local uintptr_t t_pending_frame = 0;
@@ -86,23 +86,49 @@ bool guarded(KilnDamageFn fn, KilnDamageHit* hit, void* user, uint64_t* elapsed_
     return ok;
 }
 
-// ---- the mid links (the game's Impact thread) ----
+// ---- the mid taps (the game's Impact thread; read-only via kiln.gate.functions) ----
 bool active() { return g_capture.load(std::memory_order_acquire) || g_dispatch.load(std::memory_order_acquire); }
-void hk_raw(KilnRegisters& r) {
+
+void on_tap_raw(const gf::combat::applyDamage::tap_damageRaw::Event& ev) {
     t_pending_frame = 0;
-    if (active()) on_raw(t_stage, r, g_L);
+    if (!active()) return;
+    KilnRegisters r{};
+    r.rax = static_cast<uintptr_t>(static_cast<uint32_t>(ev.rawSum));
+    r.rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    on_raw(t_stage, r, g_L);
 }
-void hk_hit(KilnRegisters& r) {
-    if (active()) on_hit(t_stage, r, g_L);
+
+void on_tap_hit(const gf::combat::applyDamage::tap_damageHit::Event& ev) {
+    if (!active()) return;
+    KilnRegisters r{};
+    r.rax = static_cast<uintptr_t>(static_cast<uint32_t>(ev.hitSum));
+    r.rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    std::memcpy(r.xmm11.bytes, &ev.critChance, sizeof(float));
+    std::memcpy(r.xmm13.bytes, &ev.critFactor, sizeof(float));
+    std::memcpy(r.xmm14.bytes, &ev.weaponScale, sizeof(float));
+    std::memcpy(r.xmm15.bytes, &ev.statScale, sizeof(float));
+    on_hit(t_stage, r, g_L);
 }
-void hk_target(KilnRegisters& r) {
-    if (active()) on_target(t_stage, r, g_L);
+
+void on_tap_target(const gf::combat::applyDamage::tap_damageTarget::Event& ev) {
+    if (!active()) return;
+    KilnRegisters r{};
+    r.rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    on_target(t_stage, r, g_L);
 }
-void hk_final(KilnRegisters& r) {
+
+void on_tap_final(const gf::combat::applyDamage::tap_damageFinal::Event& ev) {
     if (!active()) {
         t_stage.seen = 0;
         return;
     }
+    KilnRegisters r{};
+    r.rax = static_cast<uintptr_t>(static_cast<uint32_t>(ev.finalSum));
+    r.rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    r.rsp = reinterpret_cast<uintptr_t>(ev.stackPtr);
+    r.r12 = static_cast<uintptr_t>(ev.attacker);
+    r.r15 = static_cast<uintptr_t>(ev.target);
+    r.rsi = static_cast<uintptr_t>(ev.attackCategory);
     KilnDamageHit h;
     if (on_final(t_stage, r, g_L, &h)) {
         t_pending = h;
@@ -111,39 +137,65 @@ void hk_final(KilnRegisters& r) {
     }
 }
 
-void hk_queued(KilnRegisters& r) {
-    if (t_pending_frame != r.rbp) return;
+void on_tap_queued(void* hit_record, void* frame_base) {
+    const uintptr_t frame = reinterpret_cast<uintptr_t>(frame_base);
+    if (t_pending_frame != frame) return;
     t_pending_frame = 0;
     uint32_t index = 0;
-    if (active() && g_pending_index && g_pending_index(r.rax, &index)) {
+    if (active() && g_pending_index && g_pending_index(reinterpret_cast<uintptr_t>(hit_record), &index)) {
         t_pending.reserved0 = index;
         g_stash.put(t_pending);
     }
 }
 
 // ---- installation (tick thread, under g_mu) ----
-bool install(kiln::MidHook2& h, uintptr_t at, void (*fn)(KilnRegisters&), const char* label) {
-    const KilnHooksApi* hv = kiln::hooks_v2(g_api);
-    const bool checked = hv && hv->header.size >= offsetof(KilnHooksApi, mid2_checked) + sizeof(void*) && hv->mid2_checked;
-    const bool ok = checked ? h.install_checked(g_api, g_owner, at, fn, label) : h.install(g_api, g_owner, at, fn, label);
-    if (!ok) LOGW("mid link %s at %p failed (%s)", label, reinterpret_cast<void*>(at), h.error());
-    return ok;
-}
-
 bool install_links() {
     if (g_installed.load()) return true;
     // the last site first: a call that passes a link installed before the others finds no stage and is not dispatched
-    const bool ok = install(g_queued_fallback_hook, g_queued_fallback, &hk_queued, "combat/DamageQueuedFallback") &&
-                    install(g_queued_hook, g_queued, &hk_queued, "combat/DamageQueued") &&
-                    install(g_final_hook, g_final, &hk_final, "combat/DamageFinal") &&
-                    install(g_target_hook, g_target, &hk_target, "combat/DamageTarget") &&
-                    install(g_hit_hook, g_hit, &hk_hit, "combat/DamageHit") &&
-                    install(g_raw_hook, g_raw, &hk_raw, "combat/DamageRaw");
-    if (!ok) {
-        g_raw_hook.revoke(), g_hit_hook.revoke(), g_target_hook.revoke(), g_final_hook.revoke(), g_queued_hook.revoke(), g_queued_fallback_hook.revoke();
+    namespace ad = gf::combat::applyDamage;
+    auto fail_tap = [&](const char* label, KilnResult rc) {
+        if (rc == KILN_HOOKS_ERR_UNCHECKED) {
+            LOGW("tap %s failed: a thread could not be checked (status %d)", label, static_cast<int>(rc));
+        } else {
+            LOGW("tap %s failed (status %d)", label, static_cast<int>(rc));
+        }
         g_detail = "a mid link inside applyDamage could not be installed (kiln.log)";
         return false;
-    }
+    };
+    gf::Subscription s_queued_fallback = ad::tap_damageQueuedFallback::observe(
+        g_owner, [](const ad::tap_damageQueuedFallback::Event& ev) { on_tap_queued(ev.hitRecord, ev.frameBase); }, 0,
+        KILN_GF_SUB_CHECKED);
+    if (!s_queued_fallback) return fail_tap("combat/DamageQueuedFallback", s_queued_fallback.status());
+
+    gf::Subscription s_queued = ad::tap_damageQueued::observe(
+        g_owner, [](const ad::tap_damageQueued::Event& ev) { on_tap_queued(ev.hitRecord, ev.frameBase); }, 0,
+        KILN_GF_SUB_CHECKED);
+    if (!s_queued) return fail_tap("combat/DamageQueued", s_queued.status());
+
+    gf::Subscription s_final = ad::tap_damageFinal::observe(
+        g_owner, [](const ad::tap_damageFinal::Event& ev) { on_tap_final(ev); }, 0, KILN_GF_SUB_CHECKED);
+    if (!s_final) return fail_tap("combat/DamageFinal", s_final.status());
+
+    gf::Subscription s_target = ad::tap_damageTarget::observe(
+        g_owner, [](const ad::tap_damageTarget::Event& ev) { on_tap_target(ev); }, 0, KILN_GF_SUB_CHECKED);
+    if (!s_target) return fail_tap("combat/DamageTarget", s_target.status());
+
+    gf::Subscription s_hit = ad::tap_damageHit::observe(
+        g_owner, [](const ad::tap_damageHit::Event& ev) { on_tap_hit(ev); }, 0, KILN_GF_SUB_CHECKED);
+    if (!s_hit) return fail_tap("combat/DamageHit", s_hit.status());
+
+    gf::Subscription s_raw = ad::tap_damageRaw::observe(
+        g_owner, [](const ad::tap_damageRaw::Event& ev) { on_tap_raw(ev); }, 0, KILN_GF_SUB_CHECKED);
+    if (!s_raw) return fail_tap("combat/DamageRaw", s_raw.status());
+
+    // Keep live for process lifetime (revoked on owner retirement; avoids calling into kiln-core during DLL_PROCESS_DETACH).
+    (void)s_queued_fallback.detach();
+    (void)s_queued.detach();
+    (void)s_final.detach();
+    (void)s_target.detach();
+    (void)s_hit.detach();
+    (void)s_raw.detach();
+    g_detail.clear();
     g_installed.store(true);
     LOGI("links in: applyDamage raw %p, hit %p, target %p, final %p", reinterpret_cast<void*>(g_raw),
          reinterpret_cast<void*>(g_hit), reinterpret_cast<void*>(g_target), reinterpret_cast<void*>(g_final));
@@ -215,8 +267,17 @@ KilnResult KILN_CALL t_event_parts(uint64_t id, float* out, uint32_t count) {
 
 const KilnCombatDamageApi kTable = {{sizeof(KilnCombatDamageApi), KILN_COMBAT_DAMAGE_VERSION}, &t_set_dispatcher, &t_status, &t_event_parts};
 
-bool sym(const char* name, uintptr_t* out) { return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK && *out; }
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
+
+bool tap_resolved(const KilnGateFunctionsApi* gf_api, uint32_t tap_index, uintptr_t* out_addr) {
+    if (!gf_api || !gf_api->tap_info) return false;
+    KilnGameFuncTapInfo ti{};
+    ti.size = sizeof ti;
+    if (gf_api->tap_info(gf::combat::applyDamage::kStableId, tap_index, &ti) != KILN_OK) return false;
+    if ((ti.state != KILN_GF_STATE_RESOLVED && ti.state != KILN_GF_STATE_HOOKED) || ti.address == 0) return false;
+    if (out_addr) *out_addr = ti.address;
+    return true;
+}
 
 // The captures as signed displacements; the two vectors and the stack bytes must be distinct slots (sigdb's votes check
 // the values themselves).
@@ -244,9 +305,14 @@ bool resolve() {
         g_detail = "applyDamage's frame slots on this build are not the layout kiln.combat.damage reads";
         return false;
     }
-    if (!sym("combat/DamageRaw", &g_raw) || !sym("combat/DamageHit", &g_hit) || !sym("combat/DamageTarget", &g_target) ||
-        !sym("combat/DamageFinal", &g_final) || !sym("combat/DamageQueued", &g_queued) ||
-        !sym("combat/DamageQueuedFallback", &g_queued_fallback)) {
+    namespace ad = gf::combat::applyDamage;
+    const KilnGateFunctionsApi* gf_api = gf::bound();
+    if (!tap_resolved(gf_api, ad::tap_damageRaw::kTapIndex, &g_raw) ||
+        !tap_resolved(gf_api, ad::tap_damageHit::kTapIndex, &g_hit) ||
+        !tap_resolved(gf_api, ad::tap_damageTarget::kTapIndex, &g_target) ||
+        !tap_resolved(gf_api, ad::tap_damageFinal::kTapIndex, &g_final) ||
+        !tap_resolved(gf_api, ad::tap_damageQueued::kTapIndex, nullptr) ||
+        !tap_resolved(gf_api, ad::tap_damageQueuedFallback::kTapIndex, nullptr)) {
         g_detail = "a mid site of applyDamage is missing";
         return false;
     }
@@ -270,6 +336,7 @@ void boot(const KilnApi* api, KilnOwner owner, bool hits, bool (*pending_index)(
     g_pending_index = pending_index;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     QueryPerformanceFrequency(&g_freq);
     {
         std::lock_guard lock(g_mu);

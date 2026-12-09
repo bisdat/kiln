@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "hud_screens.h"
+#include "game_functions/ui.g.h"
 #include "kiln_game_enum.hpp"
 #include "kiln_hook.hpp"
 #include "menu_rows.h"
@@ -168,7 +169,16 @@ thread_local uint32_t t_builder_station = 0;
 uint64_t g_frame_no = 0;
 DWORD g_ui_thread = 0;
 
-kiln::RawHook g_frame_hook, g_main_hook, g_sys_hook, g_craft_hook;
+struct GameFrameSubs {
+    std::mutex mu;
+    kiln::gate::functions::Subscription before;
+    kiln::gate::functions::Subscription after;
+};
+GameFrameSubs& game_frame_subs() {
+    static auto* s = new GameFrameSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+kiln::RawHook g_main_hook, g_sys_hook, g_craft_hook;
 KilnHandle g_builtin[2] = {0, 0};  // Kiln's own "Mods" entries (main menu, pause menu)
 using MainEntryFn = bool(__fastcall*)(void*, const MainDesc*);
 using SysEntryFn = bool(__fastcall*)(const GameText*, uint8_t, uint8_t);
@@ -537,12 +547,8 @@ void after_frame(uintptr_t sys10) {
         }
 }
 
-void __fastcall hk_frame(void* sys10, void* p2) {
-    popups_frame_begin();
-    g_frame_hook.call<void>(sys10, p2);
-    after_frame(reinterpret_cast<uintptr_t>(sys10));
-    kui::native_images::ui_frame();  // the UI ids of Kiln's native images going back (nothing when it has none)
-}
+// ui.gameUiFrame runs via kiln.gate.functions (priority 0): before invokes popups_frame_begin(), after runs
+// after_frame(ev.uiSystem) and native_images::ui_frame().
 
 // ---- kiln.craftmenu: the workshop of the crafting menu being built ----
 void KILN_CALL on_craftmenu(const KilnCraftMenuInfo* info, void*) {
@@ -591,8 +597,8 @@ bool feat(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 
 bool game_install() {
     set_mods_status();
-    uintptr_t frame_fn = 0, main_fn = 0, sys_fn = 0, craft_fn = 0;
-    L.screens = feat("ui.screens") && sym("ui/GameUiFrame", &frame_fn) && cst("ui/sys.data", &L.sys_data) &&
+    uintptr_t main_fn = 0, sys_fn = 0, craft_fn = 0;
+    L.screens = feat("ui.screens") && cst("ui/sys.data", &L.sys_data) &&
                 cst("ui/state.ui_state", &L.state_ui) && cst("ui/state.play", &L.state_play) &&
                 cst("ui/play.hud_screen", &L.play_hud) && cst("ui/play.interaction", &L.play_interaction);
     if (!L.screens) {
@@ -623,12 +629,41 @@ bool game_install() {
     L.crafting = feat("ui.crafting") && sym("ui/CraftingMenu", &craft_fn) && sym("ui/UiApp", &L.ui_app) &&
                  cst("ui/ui.data", &L.ui_data) && cst("ui/data.craft_recipe", &L.craft_recipe) &&
                  cst("ui/data.station_recipe", &L.station_recipe);
-    g_frame_hook.install(g_api, g_owner, frame_fn, reinterpret_cast<void*>(&hk_frame), "ui/GameUiFrame");
-    if (!g_frame_hook) {
-        logf(KILN_LOG_ERROR, "ui: hooking the game's UI frame failed: no game-UI integration");
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = gf::bind_from(g_api);
+    // Subscribe after before before so an in-flight frame cannot see before without after; rollback resets before first.
+    auto frame_after = gf::ui::gameUiFrame::after(
+        gf_api, g_owner,
+        [](const auto& ev) {
+            after_frame(reinterpret_cast<uintptr_t>(ev.uiSystem));
+            kui::native_images::ui_frame();  // the UI ids of Kiln's native images going back (nothing when it has none)
+        },
+        /*priority=*/0);
+    gf::Subscription frame_before;
+    if (frame_after) {
+        frame_before = gf::ui::gameUiFrame::before(
+            gf_api, g_owner, [](const auto&) { popups_frame_begin(); }, /*priority=*/0);
+    }
+    if (!frame_after || !frame_before) {
+        const KilnResult err = !frame_after ? frame_after.status() : frame_before.status();
+        frame_before.reset();
+        frame_after.reset();
+        logf(KILN_LOG_ERROR, "ui: hooking the game's UI frame failed (%d): no game-UI integration",
+             static_cast<int>(err));
         L.screens = L.main_menu = L.system_menu = L.crafting = false;
         return false;
     }
+    gf::Subscription prev_before, prev_after;
+    {
+        auto& subs = game_frame_subs();
+        std::lock_guard lk(subs.mu);
+        prev_before = std::move(subs.before);
+        prev_after = std::move(subs.after);
+        subs.after = std::move(frame_after);
+        subs.before = std::move(frame_before);
+    }
+    prev_before.reset();
+    prev_after.reset();
     if (L.main_menu) {
         g_main_hook.install(g_api, g_owner, main_fn, reinterpret_cast<void*>(&hk_main_entry), "ui/MainMenuEntry");
         L.main_menu = static_cast<bool>(g_main_hook);
@@ -663,6 +698,18 @@ bool game_install() {
          L.main_menu ? "on" : "off", L.system_menu ? "on" : "off", L.crafting ? "on" : "off", L.language ? "on" : "off",
          page ? "on" : "off", popups ? "on" : "off");
     return true;
+}
+
+void game_unload() {
+    kiln::gate::functions::Subscription before, after;
+    {
+        auto& subs = game_frame_subs();
+        std::lock_guard lk(subs.mu);
+        before = std::move(subs.before);
+        after = std::move(subs.after);
+    }
+    before.reset();
+    after.reset();
 }
 
 void game_ready() {

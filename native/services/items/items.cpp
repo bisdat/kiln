@@ -56,6 +56,7 @@
 #include "storage.h"
 #include "storage_guard.h"
 #include "wear.h"
+#include "game_functions/items.g.h"
 #include "kiln_api.h"
 #include "kiln_hook.hpp"
 #include "services/kiln_items.h"
@@ -2313,6 +2314,14 @@ bool cst(const char* name, int64_t* out) {
     return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK;
 }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
+bool gf_resolved(uint32_t stable_id) {
+    const KilnGateFunctionsApi* gf_api = kiln::gate::functions::bound();
+    if (!gf_api || !gf_api->info) return false;
+    KilnGameFuncInfo info{};
+    info.size = sizeof info;
+    return gf_api->info(stable_id, &info) == KILN_OK &&
+           (info.state == KILN_GF_STATE_RESOLVED || info.state == KILN_GF_STATE_HOOKED) && info.address != 0;
+}
 
 void resolve() {
     bool ok = feat("items.transaction") && sym("items/InventoryTxCtor", &E.tx_ctor) &&
@@ -2491,8 +2500,9 @@ void resolve() {
             E.attr_level = static_cast<uint32_t>(l);
         }
     }
-    // v5 (docs/re/items.md section 16): the game's equip and unequip; they also need kiln.world (equip.cpp)
-    E.equip_ok = E.tx_ok && E.read_ok && feat("items.equip") && sym("items/EquipItem", &E.equip_item) &&
+    // v5 (docs/re/items.md section 16): the game's equip (via kiln.gate.functions) and unequip; they also need kiln.world (equip.cpp)
+    E.equip_ok = E.tx_ok && E.read_ok && feat("items.equip") &&
+                 gf_resolved(kiln::gate::functions::items::equipItem::kStableId) &&
                  sym("items/UnequipItem", &E.unequip_item);
     // v6 (chapter 10): equipment sets stage many equips on one transaction and must know when the commit would roll back
     // by itself. Its three guards are captured from the commit's first bytes and must agree with the transaction layout
@@ -2555,6 +2565,7 @@ void resolve() {
 void register_main();
 
 void KILN_CALL on_ready(void*) {
+    if (!kiln::gate::functions::bound()) kiln::gate::functions::bind_from(g_api);
     // The transform codec (../world/transform_layout.h) reads CurrentTransform's fields by name; its source is per DLL,
     // so kiln.items resolves its own copy once here (stations' base lookup and the client position read use positions).
     {
@@ -2638,6 +2649,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    kiln::gate::functions::bind_from(api);
     info->id = KilnStr{kName, std::strlen(kName)};
     info->version = KilnStr{"6", 1};
     info->on_ready = &on_ready;

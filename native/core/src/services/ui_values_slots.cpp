@@ -5,9 +5,10 @@
 // kiln.ui.values: the inventory slots the game drew in each completed UI frame (chapter 05a §2 "Slot geometry and
 // hover", §5.3; capability ui.slots.inspect; geometry verification remains check 05a-c5).
 //
-//   raw link on ui/GameUiFrame at priority +100   outside kiln.ui's own link (0): begins this thread's frame collector,
-//                                                 calls the rest of the chain once (kiln.ui publishes its screen in
-//                                                 there), then publishes the frame;
+//   ui.gameUiFrame before/after at priority +100  via kiln.gate.functions (raw link fallback in host tests), outside
+//                                                 kiln.ui's own subscriptions (0): begins this thread's frame collector,
+//                                                 lets the game and kiln.ui run (kiln.ui publishes its screen in after@0),
+//                                                 then publishes the frame;
 //   raw link on ui/ItemSlot                       void* item_slot(void* out32, void* descriptor, const void* options,
 //                                                 void* context): pushes a slot collector (a nested call gets its own
 //                                                 and gives the outer one back), calls on, then copies the 0x20-byte
@@ -28,9 +29,17 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
+#include "game_functions/ui.g.h"
+#if defined(_WIN32)
+#include "game_functions_host.h"
+#endif
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -72,7 +81,71 @@ struct FrameCollector {
     bool holders_valid = false;
     std::unordered_map<uint32_t, PageInfo>* pages = nullptr;
 };
+static_assert(std::is_trivially_destructible_v<FrameCollector>);
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline)) uintptr_t slots_frame_sp() noexcept {
+    return reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+}
+#elif defined(_MSC_VER)
+__declspec(noinline) uintptr_t slots_frame_sp() noexcept {
+    return reinterpret_cast<uintptr_t>(_AddressOfReturnAddress());
+}
+#else
+uintptr_t slots_frame_sp() noexcept {
+    volatile uintptr_t anchor = 0;
+    return reinterpret_cast<uintptr_t>(&anchor);
+}
+#endif
+
+struct SlotsFrameDepth {
+    static constexpr uint32_t kMaxSp = 32;
+    uint32_t depth = 0;
+    uintptr_t sp[kMaxSp]{};
+
+    bool enter(uintptr_t cur_sp) noexcept {
+        while (depth > 0 && depth <= kMaxSp && cur_sp >= sp[depth - 1]) --depth;
+        if (depth < kMaxSp) sp[depth] = cur_sp;
+        return depth++ == 0;
+    }
+    bool leave(uintptr_t cur_sp) noexcept {
+        if (depth == 0) return false;
+        while (depth > 1 && depth <= kMaxSp && cur_sp > sp[depth - 1]) {
+            const uintptr_t above_inner = cur_sp - sp[depth - 1];
+            const uintptr_t dist_to_parent =
+                cur_sp >= sp[depth - 2] ? (cur_sp - sp[depth - 2]) : (sp[depth - 2] - cur_sp);
+            if (dist_to_parent >= above_inner) break;
+            --depth;
+        }
+        if (depth > 1) {
+            --depth;
+            return false;
+        }
+        depth = 0;
+        return true;
+    }
+    void reset() noexcept { depth = 0; }
+};
+static_assert(std::is_trivially_destructible_v<SlotsFrameDepth>);
 thread_local FrameCollector* t_frame = nullptr;
+thread_local FrameCollector t_frame_storage{};
+thread_local SlotsFrameDepth t_frame_frames{};
+
+struct SlotsFrameSubs {
+    kiln::gate::functions::Subscription before;
+    kiln::gate::functions::Subscription after;
+};
+SlotsFrameSubs& slots_frame_subs() {
+    static auto* s = new SlotsFrameSubs;  // never destroyed: the UI thread may publish while the process ends
+    return *s;
+}
+const KilnGateFunctionsApi* slots_gf_api() noexcept {
+    if (const KilnGateFunctionsApi* t = kiln::gate::functions::bound()) return t;
+#if defined(_WIN32)
+    return kiln::gate::game_functions::table();
+#else
+    return nullptr;
+#endif
+}
 
 using Frame = SlotsSnapshot;
 struct Ring {
@@ -183,6 +256,10 @@ void* hk_item_slot(void* out, void* descriptor, const void* options, void* conte
     SlotCollector c;
     c.descriptor = reinterpret_cast<uintptr_t>(descriptor);
     SlotCollector* outer = t_slot;
+    struct SlotGuard {
+        SlotCollector* saved;
+        ~SlotGuard() { t_slot = saved; }
+    } sg{outer};
     t_slot = &c;
     void* result = g_item_slot_next(out, descriptor, options, context);
     t_slot = outer;
@@ -297,28 +374,83 @@ void publish(FrameCollector& f, uintptr_t sys10) {
     }
 }
 
-void hk_frame(void* sys10, void* p2) {
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+bool slots_frame_begin_init() {
     thread_local std::vector<KilnUiVisibleSlotV2>* t_buffer = nullptr;  // never freed: no TLS destructor in kiln-core
     thread_local std::unordered_map<uint32_t, PageInfo>* t_pages = nullptr;
-    if (!t_buffer) {
-        t_buffer = new std::vector<KilnUiVisibleSlotV2>;
-        t_buffer->reserve(256);
-        t_pages = new std::unordered_map<uint32_t, PageInfo>;
-    }
-    FrameCollector* outer = t_frame;
-    if (outer) {  // a frame inside a frame (not seen): the inner one is not collected separately
-        g_frame_next(sys10, p2);
-        return;
+    try {
+        if (!t_buffer) {
+            auto buf = std::make_unique<std::vector<KilnUiVisibleSlotV2>>();
+            buf->reserve(256);
+            t_buffer = buf.release();
+        }
+        if (!t_pages) t_pages = new std::unordered_map<uint32_t, PageInfo>;
+    } catch (...) {
+        return false;
     }
     t_buffer->clear();
     t_pages->clear();
-    FrameCollector f;
-    f.slots = t_buffer;
-    f.pages = t_pages;
-    t_frame = &f;
-    g_frame_next(sys10, p2);
+    t_frame_storage = FrameCollector{};
+    t_frame_storage.slots = t_buffer;
+    t_frame_storage.pages = t_pages;
+    t_frame = &t_frame_storage;
+    return true;
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+void slots_frame_finish(FrameCollector* f, uintptr_t sys10) {
+    if (f) publish(*f, sys10);
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+void slots_frame_begin() {
+    if (!t_frame_frames.enter(slots_frame_sp())) return;  // a frame inside a frame (not seen): not collected separately
+    if (!slots_frame_begin_init()) t_frame_frames.reset();
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+void slots_frame_end(uintptr_t sys10) {
+    if (!t_frame_frames.leave(slots_frame_sp())) return;
+    FrameCollector* f = t_frame;
     t_frame = nullptr;
-    publish(f, reinterpret_cast<uintptr_t>(sys10));
+    slots_frame_finish(f, sys10);
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+void slots_frame_abort() {
+    if (!t_frame_frames.leave(slots_frame_sp())) return;
+    t_frame = nullptr;
+}
+
+void hk_frame(void* sys10, void* p2) {
+    struct AbortGuard {
+        bool done = false;
+        ~AbortGuard() { if (!done) slots_frame_abort(); }
+    } guard;
+    slots_frame_begin();
+    g_frame_next(sys10, p2);
+    guard.done = true;
+    slots_frame_end(reinterpret_cast<uintptr_t>(sys10));
 }
 
 bool install_slots(uint32_t list) {
@@ -353,10 +485,35 @@ bool install_slots(uint32_t list) {
     if (rc == KILN_OK)
         rc = env().hook_raw(item_slot, "ui.values/ItemSlot", 0, reinterpret_cast<void*>(&hk_item_slot),
                             reinterpret_cast<void**>(&g_item_slot_next));
-    if (rc == KILN_OK)
-        rc = env().hook_raw(frame, "ui.values/GameUiFrame", 100, reinterpret_cast<void*>(&hk_frame),
-                            reinterpret_cast<void**>(&g_frame_next));
-    if (rc != KILN_OK || !g_item_slot_next || !g_frame_next) {
+    if (rc != KILN_OK || !g_item_slot_next) {
+        logf(KILN_LOG_ERROR, "ui.values: hooking the slot sites failed (%d)", rc);
+        return false;
+    }
+    if (const KilnGateFunctionsApi* gf_api = slots_gf_api()) {
+        // Subscribe after first, then before, so a concurrent UI frame can never run before without after.
+        auto after = kiln::gate::functions::ui::gameUiFrame::after(
+            gf_api, 0, [](const auto& ev) { slots_frame_end(reinterpret_cast<uintptr_t>(ev.uiSystem)); },
+            /*priority=*/100);
+        kiln::gate::functions::Subscription before;
+        if (after) {
+            before = kiln::gate::functions::ui::gameUiFrame::before(
+                gf_api, 0, [](const auto&) { slots_frame_begin(); }, /*priority=*/100);
+        }
+        if (!after || !before) {
+            const KilnResult err = !after ? after.status() : before.status();
+            before.reset();
+            after.reset();
+            logf(KILN_LOG_ERROR, "ui.values: hooking the slot sites failed (%d)", err);
+            return false;
+        }
+        auto& subs = slots_frame_subs();
+        subs.after = std::move(after);
+        subs.before = std::move(before);
+        return true;
+    }
+    rc = env().hook_raw(frame, "ui.values/GameUiFrame", 100, reinterpret_cast<void*>(&hk_frame),
+                        reinterpret_cast<void**>(&g_frame_next));
+    if (rc != KILN_OK || !g_frame_next) {
         logf(KILN_LOG_ERROR, "ui.values: hooking the slot sites failed (%d)", rc);
         return false;
     }
@@ -427,6 +584,10 @@ std::shared_ptr<const SlotsSnapshot> slots_latest() {
 }
 
 void slots_reset_for_tests() {
+    slots_frame_subs().before.reset();
+    slots_frame_subs().after.reset();
+    t_frame = nullptr;
+    t_frame_frames.reset();
     Ring& r = ring();
     std::lock_guard lk(r.mu);
     r.latest.reset();

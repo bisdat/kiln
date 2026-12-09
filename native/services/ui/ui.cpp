@@ -27,6 +27,7 @@
 #include "services/kiln_progress.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_render.h"
+#include "game_functions/ui.g.h"
 #include "image_budget.h"
 #include "ui.h"
 #include "character_preview.h"
@@ -972,6 +973,8 @@ imerr::Mode read_imgui_errors() {
 }  // namespace
 
 namespace kui {
+void game_unload();
+void preview_unload();
 void start_drawn(const char* what) {
     static std::atomic<bool> said{false};
     if (said.load(std::memory_order_relaxed) || said.exchange(true) || !g_api) return;
@@ -1039,6 +1042,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     }
     gate_attach(api, owner);  // the Gate's client-owned kind localRender (gate_kind.cpp), before the game's UI goes in
     owner_retire_attach(api, owner);  // bugs-1206: a revoked owner's kiln.ui and kiln.render registrations go (owner_retire.cpp)
+    kiln::gate::functions::bind_from(api);  // kiln.gate.functions v1 typed C++ bindings (game_functions/ui.g.h)
     // the game's own UI (screens, menu entries, crafting): independent of the overlay's Vulkan hooks
     const bool game = game_install();
     render_install();  // kiln.render's camera (screen drawing works without it)
@@ -1056,7 +1060,16 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     // crash guard that the overlay's start did not end it (overlay_guard.cpp); chat history's last file write is done
     // (chat_input_probe.cpp); the rich chat lines' crash guard knows the game did not end in their drawing (chat_rich.cpp)
     if (info->size >= offsetof(KilnPluginInfo, on_unload) + sizeof(info->on_unload))
-        info->on_unload = [](void*) { input_cursor_release(); scroll_exit(); backpack_scroll_exit(); overlay_guard_exit(); chat_input_exit(); chat_rich_exit(); };
+        info->on_unload = [](void*) {
+            preview_unload();
+            game_unload();
+            input_cursor_release();
+            scroll_exit();
+            backpack_scroll_exit();
+            overlay_guard_exit();
+            chat_input_exit();
+            chat_rich_exit();
+        };
     // the cursor import slots are patched once vulkan-1.dll loads (vk_install), long after the exe's own start-up code
     if (!overlay_drawing_on()) {
         // No Vulkan load observer, exports, objects or pre-overlay callbacks in this mode.
@@ -1069,6 +1082,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     } else {
         if (!load_hook::install(&after_library_load)) {
             logf(KILN_LOG_ERROR, "ui: hooking LoadLibraryExW failed: no overlay");
+            game_unload();
             return KILN_ERR_UNAVAILABLE;
         }
         logf(KILN_LOG_INFO, "ui: waiting for the game to load vulkan-1.dll (LoadLibraryExW hooked)");

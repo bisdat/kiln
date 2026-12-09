@@ -2511,7 +2511,12 @@ void eternal_ammo_tests(Run& run, Reset& reset, Refusal& unchanged_refusal) {
 
 void give_equip_test() {
     E.tx_ctor = &ge_ctor; E.tx_init = &ge_init; E.add_items = &ge_add; E.remove_items = &ge_remove; E.item_find = &ge_find;
-    E.equip_item = &ge_equip; E.select_equipment=&ge_select; E.commit = &ge_commit; E.rollback = &ge_rollback; E.free_arrays = &ge_free;
+    kiln::gate::functions::bind(hooks_shim::gf_api());
+    auto ge_equip_fake = kiln::gate::functions::items::equipItem::set_fake(
+        [](void* out, void* tx, uint64_t source, uint8_t slot) -> void* {
+            return ge_equip(static_cast<Result12*>(out), tx, source, slot);
+        });
+    E.select_equipment=&ge_select; E.commit = &ge_commit; E.rollback = &ge_rollback; E.free_arrays = &ge_free;
     E.slot_transfer = &ge_transfer;
     E.equip_location_kind = &ge_kind; E.give_equip_instance_ammo_ok = true;
     E.tx_ops = 0x100; E.tx_guard_flags = 0x170; E.tx_empty_state = 0xa0; E.tx_touched_count = 0x178;

@@ -126,6 +126,9 @@ public:
     // which once in kiln.log and in the capability row); size 0 is an entity without that component; a component that
     // cannot be read whole has size kFullUnreadable and no bytes.
     virtual bool full(const SetModel& m, std::vector<uint8_t>* out) = 0;
+    // Non-zero KilnResult when the last equip() call was refused before entering the game (e.g. KILN_ERR_UNAVAILABLE
+    // or KILN_ERR_WRONG_THREAD): the transaction did not fault and must be rolled back cleanly.
+    virtual KilnResult last_call_error() const { return KILN_OK; }
 };
 
 constexpr uint32_t kFullUnreadable = 0xFFFFFFFFu;
@@ -355,6 +358,7 @@ inline SetOutcome execute(SetEngine& g, const SetJob& job, const PlanOptions& op
     // ---- Validated -> TxOpen ----
     if (!g.tx_open(dry)) return fault("setting up the transaction", true, false);
     bool refused = false;
+    bool unavailable = false;
     of_steps = static_cast<uint32_t>(plan.steps.size());
     for (uint32_t i = 0; i < plan.steps.size(); ++i) {
         const PlanStep& s = plan.steps[i];
@@ -362,6 +366,14 @@ inline SetOutcome execute(SetEngine& g, const SetJob& job, const PlanOptions& op
         at_step = i;
         if (static_cast<int>(i) == job.lab.fail_step && lab_empty) {  // lab: a real refusal of the game at this step
             if (!g.equip(lab_empty, s.game_slot, &err)) return fault("in its equip (lab refusal)", true, false);
+            if (const KilnResult call_err = g.last_call_error(); call_err != KILN_OK) {
+                refused = true;
+                unavailable = true;
+                o.failed_operation = i;
+                std::snprintf(o.reason, sizeof o.reason, "step %u (equip into equipment slot %u): equip call unavailable (status %d)", i,
+                              s.game_slot, static_cast<int>(call_err));
+                break;
+            }
             if (err == 0) err = 0xEE;  // the game took it: report it as a refusal all the same (the rollback undoes it)
         } else if (s.op == OpKind::Equip) {
             uint64_t from = s.source;
@@ -376,6 +388,14 @@ inline SetOutcome execute(SetEngine& g, const SetJob& job, const PlanOptions& op
                 }
             }
             if (!g.equip(from, s.game_slot, &err)) return fault("in its equip", true, false);
+            if (const KilnResult call_err = g.last_call_error(); call_err != KILN_OK) {
+                refused = true;
+                unavailable = true;
+                o.failed_operation = i;
+                std::snprintf(o.reason, sizeof o.reason, "step %u (equip into equipment slot %u): equip call unavailable (status %d)", i,
+                              s.game_slot, static_cast<int>(call_err));
+                break;
+            }
         } else if (!g.unequip(s.source, s.game_slot, &err)) {
             return fault("in its unequip", true, false);
         }
@@ -429,7 +449,7 @@ inline SetOutcome execute(SetEngine& g, const SetJob& job, const PlanOptions& op
                               was[0] ? ": " : "", was);
             return o;
         }
-        o.status = refused ? SetStatus::Refused : SetStatus::Simulated;
+        o.status = unavailable ? SetStatus::Unavailable : (refused ? SetStatus::Refused : SetStatus::Simulated);
         return o;  // Changes stay empty: a dry run says what it would do in its plan, not as deltas
     }
 

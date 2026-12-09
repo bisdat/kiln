@@ -134,8 +134,8 @@ struct Engine {
     uintptr_t set_string = 0;          // feature items.names
     uintptr_t add_component = 0;       // features items.names (the lab's self-test) and items.rename: the rename handler's AddComponent
     uintptr_t write_component_tick = 0;  // feature items.rename: the rename handler's tracked write (WriteOther, the world's tracker)
-    EquipFn equip_item = nullptr;      // feature items.equip (v5)
-    EquipFn unequip_item = nullptr;
+    // items/EquipItem is invoked through kiln::gate::functions::items::equipItem (kiln.gate.functions).
+    EquipFn unequip_item = nullptr;    // feature items.equip (v5)
     SelectEquipmentFn select_equipment = nullptr;
     bool give_equip_ok = false;
     // feature items.give_equip.instance_ammo (#139): instance-backed Arrow/Spell/FishingBait (eternal spells) given in

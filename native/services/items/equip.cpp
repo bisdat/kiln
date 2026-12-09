@@ -25,6 +25,7 @@
 
 #include "callbacks.h"
 #include "engine.h"
+#include "game_functions/items.g.h"
 #include "received.h"
 #include "storage_guard.h"
 #include "gems_logic.h"
@@ -364,7 +365,8 @@ bool append_storage_pages(const Access& a, uint32_t root, PageSet* pages) {
     return true;
 }
 
-void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, uint8_t* tx, KilnItemsEquipResult* res) {
+void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, uint8_t* tx, KilnItemsEquipResult* res,
+                bool* faulted = nullptr) {
     const bool unequip = (r.flags & KILN_ITEMS_EQUIP_UNEQUIP) != 0;
     const bool dry = (r.flags & KILN_ITEMS_EQUIP_DRY_RUN) != 0;
     const bool in_place = (r.flags & KILN_ITEMS_EQUIP_IN_PLACE) != 0;
@@ -506,8 +508,27 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
     E.tx_ctor(tx);
     E.tx_init(tx, s);
     alignas(8) Result12 out[3] = {};
-    if (unequip) E.unequip_item(&out[0], tx, from, gslot);
-    else E.equip_item(&out[0], tx, from, idx >= 0 ? gslot : kEquipSlotChoose);
+    if (unequip) {
+        E.unequip_item(&out[0], tx, from, gslot);
+    } else {
+        const auto call_res = kiln::gate::functions::items::equipItem::call(
+            items_owner(), &out[0], tx, from, idx >= 0 ? gslot : kEquipSlotChoose);
+        if (call_res.status == KILN_GF_ERR_FAULTED) {
+            if (faulted) {
+                *faulted = true;
+                return;
+            }
+            E.rollback(tx);
+            E.free_arrays(tx);
+            return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's equip faulted");
+        }
+        if (!call_res.ok()) {
+            E.rollback(tx);
+            E.free_arrays(tx);
+            return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's equip is unavailable (status %u)",
+                        static_cast<uint32_t>(call_res.status));
+        }
+    }
     const uint8_t err = out[0].error;
     // what changed: the inventory moves are in place before the commit (and before a dry run's rollback); the
     // selection of a slot that was empty is written at the commit (the lab: SlotSelection.equipment of an empty ring slot
@@ -569,12 +590,19 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
 bool run_equip(const Access& a, KilnEntity p, const Request& q, uint8_t* tx, KilnItemsEquipResult* res,
                unsigned long* code) {
     if (q.give.size) return run_give_equip(a, q.give, tx, res, code);
+    bool gf_faulted = false;
+    bool seh_faulted = false;
     __try {
-        equip_impl(a, p, q.r, tx, res);
-        return true;
+        equip_impl(a, p, q.r, tx, res, &gf_faulted);
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        seh_faulted = true;
+    }
+    if (seh_faulted) return false;
+    if (gf_faulted) {
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         return false;
     }
+    return true;
 }
 
 KilnItemsEquipResult result_of(const Request& q, uint64_t step) {

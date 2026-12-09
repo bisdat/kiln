@@ -4,6 +4,7 @@
 // its body in __try. Layouts: docs/re/items.md (svn 1285601, cross-checked against EMF 0.3.3's notes for 1269579 /
 // 1273043, MIT).
 #include "engine.h"
+#include "game_functions/items.g.h"
 #include "history.h"
 #include "instances.h"
 #include "pide.h"
@@ -2040,6 +2041,7 @@ struct GiveEquipTxState {
     bool finalizing = false;
     bool freeing = false;
     bool committing = false;
+    bool faulted = false;
 };
 }
 
@@ -2220,12 +2222,30 @@ static void give_equip_run(const Access& a, const KilnItemsGiveEquipRequest& r, 
         // EquipItem's in-place branch passes the cell's pide field to op7, whose commit then marks that entity
         // IsEquipped. For a pending instance, or a cell an instance just left, that field is not the new stack's: select
         // the cell directly with pide 0 (the creation hook gives the new instance its bit). Plain over plain: unchanged.
-        if (selected[index] && !(ammo && (gear || old_pide))) E.equip_item(&out,tx,target,r.equipment_slot);
-        else E.select_equipment(&out,tx,0,r.player,selection,r.equipment_slot,target,info,0);
-        ok=out.error==0;
-        const auto* st=stack_at(a,target);
-        ok=ok && st && rd<uint32_t>(st,0)==r.item && rd<uint32_t>(st,4)==r.count;
-        why="the game refused equipping the new stack";
+        if (selected[index] && !(ammo && (gear || old_pide))) {
+            alignas(8) Result12 eq_out[3] = {};
+            const auto call_res = kiln::gate::functions::items::equipItem::call(
+                items_owner(), &eq_out[0], tx, target, r.equipment_slot);
+            if (call_res.status == KILN_GF_ERR_FAULTED) {
+                state->faulted = true;
+                return;
+            }
+            if (!call_res.ok()) {
+                out = {};
+                ok = false;
+                why = "the game's equip is unavailable";
+            } else {
+                out = eq_out[0];
+            }
+        } else {
+            E.select_equipment(&out,tx,0,r.player,selection,r.equipment_slot,target,info,0);
+        }
+        if (ok) {
+            ok=out.error==0;
+            const auto* st=stack_at(a,target);
+            ok=ok && st && rd<uint32_t>(st,0)==r.item && rd<uint32_t>(st,4)==r.count;
+            why="the game refused equipping the new stack";
+        }
     }
     if (ok && backpack) {
         const auto* moved=stack_at(a,backpack);
@@ -2264,23 +2284,33 @@ static void give_equip_run(const Access& a, const KilnItemsGiveEquipRequest& r, 
     res->status=KILN_ITEMS_DONE;
 }
 
+static bool give_equip_fault_cleanup(const GiveEquipTxState& state, uint8_t* tx, KilnItemsEquipResult* result,
+                                     unsigned long code) {
+    // A preflight fault has no transaction. A commit may have already queued instances: never roll it back.
+    if (state.constructed && !state.finalizing) {
+        __try { E.rollback(tx); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    if (state.constructed && !state.freeing) {
+        __try { E.free_arrays(tx); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    result->status=KILN_ITEMS_UNAVAILABLE;
+    std::snprintf(result->message,sizeof result->message,
+        state.committing ? "the inventory commit or its cleanup faulted (0x%08lx); items may have changed; equipment is off until restart"
+                         : "the give-and-equip transaction faulted (0x%08lx); equipment is off until restart", code);
+    return false;
+}
+
 bool run_give_equip(const Access& a, const KilnItemsGiveEquipRequest& r, uint8_t* tx, KilnItemsEquipResult* result, unsigned long* code) {
     GiveEquipTxState state{};
-    __try { give_equip_run(a, r, tx, result, &state); return true; }
-    __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-        // A preflight fault has no transaction. A commit may have already queued instances: never roll it back.
-        if (state.constructed && !state.finalizing) {
-            __try { E.rollback(tx); } __except (EXCEPTION_EXECUTE_HANDLER) {}
-        }
-        if (state.constructed && !state.freeing) {
-            __try { E.free_arrays(tx); } __except (EXCEPTION_EXECUTE_HANDLER) {}
-        }
-        result->status=KILN_ITEMS_UNAVAILABLE;
-        std::snprintf(result->message,sizeof result->message,
-            state.committing ? "the inventory commit or its cleanup faulted (0x%08lx); items may have changed; equipment is off until restart"
-                             : "the give-and-equip transaction faulted (0x%08lx); equipment is off until restart", *code);
-        return false;
+    bool seh_faulted = false;
+    __try { give_equip_run(a, r, tx, result, &state); }
+    __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) { seh_faulted = true; }
+    if (seh_faulted) return give_equip_fault_cleanup(state, tx, result, *code);
+    if (state.faulted) {
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
+        return give_equip_fault_cleanup(state, tx, result, *code);
     }
+    return true;
 }
 
 }  // namespace kitems

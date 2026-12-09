@@ -31,8 +31,8 @@
 #include "client_items.h"
 #include "client_items_logic.h"
 #include "engine.h"
+#include "game_functions/ui.g.h"
 #include "kiln_game_enum.hpp"
-#include "kiln_hook.hpp"
 #include "names.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_client.h"
@@ -44,6 +44,7 @@ namespace kitems {
 namespace {
 
 namespace cm = client_moves;
+namespace gf = kiln::gate::functions;
 #define CILOGI(...) items_log(KILN_LOG_INFO, __VA_ARGS__)
 #define CILOGW(...) items_log(KILN_LOG_WARN, __VA_ARGS__)
 
@@ -89,8 +90,6 @@ constexpr EventField kEquipEventFields[] = {
 };
 constexpr int kEquipEventFieldCount = sizeof kEquipEventFields / sizeof kEquipEventFields[0];
 
-using DispatchFn = void (*)(void* client, uint8_t* cmd);
-
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
 std::atomic<const KilnClientApi*> g_client{nullptr};
@@ -122,9 +121,7 @@ int64_t g_event_at[kEventFieldCount] = {};
 int64_t g_equip_event_at[kEquipEventFieldCount] = {};
 uint8_t g_command = 0;
 uint8_t g_equip_command = 0;
-uintptr_t g_loop = 0, g_equip_hash_addr = 0;
-DispatchFn g_dispatch = nullptr;
-kiln::RawHook g_hook;
+uintptr_t g_equip_hash_addr = 0;
 
 KilnStr str(const char* s) { return KilnStr{s, std::strlen(s)}; }
 uint64_t now_ms() { return GetTickCount64(); }
@@ -186,7 +183,7 @@ bool client_state(KilnClientState* cs) {
     return c && c->state && c->state(cs) == KILN_OK;
 }
 
-// ---- guarded game reads and the one game call (no C++ objects with destructors inside __try) ----
+// ---- guarded game reads (no C++ objects with destructors inside __try) ----
 bool copy_guarded(void* dst, uintptr_t src, size_t n) {
     __try {
         std::memcpy(dst, reinterpret_cast<const void*>(src), n);
@@ -257,15 +254,6 @@ int client_of(uintptr_t app, uintptr_t* client, uintptr_t* world) {
     }
 }
 
-bool dispatch(uintptr_t client, uint8_t* cmd) {
-    __try {
-        g_dispatch(reinterpret_cast<void*>(client), cmd);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
 struct TransformRead {
     uintptr_t world;
     KilnEntity entity;
@@ -287,14 +275,22 @@ bool read_transform(TransformRead* r) {
 // ---- the moves and equips ----
 
 // Installs the shared UiCommandLoop entry hook once for whichever path (moves or equips) is requested first. Under g_mu.
-void hk_loop(void* app);
+void pump(uintptr_t app);
 bool ensure_hook_locked(uint32_t* fail_reason, char* why, size_t cap) {
     if (g_hooked.load(std::memory_order_acquire)) return true;
-    if (!g_hook.install(g_api, g_owner, g_loop, reinterpret_cast<void*>(&hk_loop), "clientitems/UiCommandLoop")) {
-        std::snprintf(why, cap, "hooking the UI command loop failed: %s", g_hook.error() ? g_hook.error() : "unknown");
+    auto sub = gf::ui::commandLoop::before(
+        g_owner,
+        [](const gf::ui::commandLoop::BeforeEvent& ev) {
+            if (g_pending.load(std::memory_order_relaxed)) pump(reinterpret_cast<uintptr_t>(ev.application));
+        },
+        0);
+    if (!sub) {
+        std::snprintf(why, cap, "hooking the UI command loop failed (status %d)", static_cast<int>(sub.status()));
         *fail_reason = KILN_CAP_REASON_FAULTED;
         return false;
     }
+    // Keep live for process lifetime (revoked on owner retirement; avoids calling into kiln-core during DLL_PROCESS_DETACH).
+    (void)sub.detach();
     g_hooked.store(true, std::memory_order_release);
     return true;
 }
@@ -468,11 +464,22 @@ void pump(uintptr_t app) {
             if (!encoded) {
                 why = is_equip ? "an equip was dropped: a value it needs is not on this build"
                                : "a move was dropped: a value it needs is not on this build";
-            } else if (!dispatch(client, cmd)) {
-                if (is_equip) latch_equips_off(KILN_CAP_REASON_FAULTED, "the game's UI dispatcher faulted on an equip", false);
-                else latch_moves_off(KILN_CAP_REASON_FAULTED, "the game's UI dispatcher faulted on a move", false);
             } else {
-                state = KILN_ITEMS_CLIENT_MOVE_SENT;
+                const auto res = gf::ui::dispatchCommand::call(g_owner, reinterpret_cast<void*>(client), cmd);
+                if (!res.ok()) {
+                    if (res.status == KILN_GF_ERR_FAULTED) {
+                        if (is_equip) latch_equips_off(KILN_CAP_REASON_FAULTED, "the game's UI dispatcher faulted on an equip", false);
+                        else latch_moves_off(KILN_CAP_REASON_FAULTED, "the game's UI dispatcher faulted on a move", false);
+                    } else {
+                        char msg[160];
+                        std::snprintf(msg, sizeof msg, "the game's UI dispatcher failed on %s (status %d)",
+                                      is_equip ? "an equip" : "a move", static_cast<int>(res.status));
+                        if (is_equip) latch_equips_off(KILN_CAP_REASON_FAULTED, msg, false);
+                        else latch_moves_off(KILN_CAP_REASON_FAULTED, msg, false);
+                    }
+                } else {
+                    state = KILN_ITEMS_CLIENT_MOVE_SENT;
+                }
             }
         }
     }
@@ -488,11 +495,6 @@ void pump(uintptr_t app) {
         if (is_equip) g_equips_sent.fetch_add(1, std::memory_order_relaxed);
         else g_sent.fetch_add(1, std::memory_order_relaxed);
     }
-}
-
-void hk_loop(void* app) {
-    if (g_pending.load(std::memory_order_relaxed)) pump(reinterpret_cast<uintptr_t>(app));
-    g_hook.call<void>(app);
 }
 
 void KILN_CALL on_world(const KilnWorldEvent* ev, void*) {
@@ -511,6 +513,7 @@ void KILN_CALL on_world(const KilnWorldEvent* ev, void*) {
 
 void KILN_CALL on_owner_retiring(KilnOwner retiring, void*) {
     std::lock_guard lock(g_mu);
+    if (retiring == g_owner) g_hooked.store(false, std::memory_order_release);
     g_retired.insert(retiring);
     g_queue.drop(KILN_ITEMS_CLIENT_MOVE_CANCELLED, retiring);
     g_pending = g_queue.queued();
@@ -724,13 +727,22 @@ const KilnItemsClientApi kTable = {{sizeof(KilnItemsClientApi), KILN_ITEMS_CLIEN
                                    &t_name, &t_position, &t_submit, &t_move_status, &t_cancel, &t_status2,
                                    &t_submit_equip, &t_equip_status};
 
+bool gf_func_resolved(uint32_t stable_id) {
+    const KilnGateFunctionsApi* gf_api = gf::bound();
+    if (!gf_api || !gf_api->info) return false;
+    KilnGameFuncInfo info{};
+    info.size = sizeof info;
+    return gf_api->info(stable_id, &info) == KILN_OK &&
+           (info.state == KILN_GF_STATE_RESOLVED || info.state == KILN_GF_STATE_HOOKED) && info.address != 0;
+}
+
 bool resolve_shared_dispatch(char* why, size_t cap) {
     if (g_shared_ok) return true;
     const bool consts = cst("clientitems/app.client_host", &g_client_host) && cst("clientitems/host.client", &g_host_client) &&
                         cst("clientitems/client.world", &g_client_world) && cst("clientitems/command.last", &g_last) &&
                         cst("clientitems/command.index_table", &g_index_at) && cst("clientitems/command.case_table", &g_cases_at);
-    uintptr_t loop = 0, dispatch_at = 0;
-    const bool fns = sym("clientitems/UiCommandLoop", &loop) && sym("clientitems/UiDispatch", &dispatch_at);
+    const bool fns = gf_func_resolved(gf::ui::commandLoop::kStableId) &&
+                     gf_func_resolved(gf::ui::dispatchCommand::kStableId);
     if (!consts) {
         std::snprintf(why, cap, "a shared dispatcher constant of kiln.items.client is missing");
         return false;
@@ -739,8 +751,6 @@ bool resolve_shared_dispatch(char* why, size_t cap) {
         std::snprintf(why, cap, "UiCommandLoop or UiDispatch did not resolve");
         return false;
     }
-    g_loop = loop;
-    g_dispatch = reinterpret_cast<DispatchFn>(dispatch_at);
     g_shared_ok = true;
     return true;
 }
@@ -819,6 +829,7 @@ void client_items_resolve() {
     g_api = items_api();
     g_owner = items_owner();
     if (!g_api) return;
+    gf::bind_from(g_api);
     if (g_api->side() != KILN_SIDE_CLIENT) {
         std::lock_guard lock(g_mu);
         set_detail_locked("a dedicated server has no client world: kiln.items reads and moves the server's inventories");

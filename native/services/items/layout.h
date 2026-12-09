@@ -766,6 +766,7 @@ inline SetOutcome execute_layout(LayoutEngine& g, const SetJob& job, const Layou
     // ---- TxOpen: every step, each one's cells read again in the staged transaction first ----
     if (!g.tx_open(dry)) return fault("setting up the transaction", true, false);
     bool refused = false;
+    bool unavailable = false;
     of_steps = static_cast<uint32_t>(plan.steps.size());
     for (uint32_t i = 0; i < plan.steps.size() && !refused; ++i) {
         const LayoutStep& s = plan.steps[i];
@@ -796,6 +797,14 @@ inline SetOutcome execute_layout(LayoutEngine& g, const SetJob& job, const Layou
         if (!called)
             return fault(s.op == LayoutOp::Remove ? "in its removal" : s.op == LayoutOp::Fill || s.op == LayoutOp::Select ? "in its equip"
                          : s.op == LayoutOp::Deselect ? "in its deselection" : "in its slot transfer", true, false);
+        if ((s.op == LayoutOp::Fill || s.op == LayoutOp::Select) && g.last_call_error() != KILN_OK) {
+            refused = true;
+            unavailable = true;
+            o.failed_operation = i;
+            std::snprintf(o.reason, sizeof o.reason, "step %u (%s equipment slot %u): equip call unavailable (status %d)", i,
+                          s.op == LayoutOp::Fill ? "equip into" : "select into", s.game_slot, static_cast<int>(g.last_call_error()));
+            break;
+        }
         ++o.steps;
         if (err != 0) {
             refused = true;
@@ -842,7 +851,7 @@ inline SetOutcome execute_layout(LayoutEngine& g, const SetJob& job, const Layou
                               was[0] ? ": " : "", was);
             return o;
         }
-        o.status = refused ? SetStatus::Refused : SetStatus::Simulated;
+        o.status = unavailable ? SetStatus::Unavailable : (refused ? SetStatus::Refused : SetStatus::Simulated);
         return o;
     }
 

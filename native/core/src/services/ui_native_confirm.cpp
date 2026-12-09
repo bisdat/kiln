@@ -38,6 +38,10 @@
 #include <string_view>
 #include <vector>
 
+#include "game_functions/ui.g.h"
+#if defined(_WIN32)
+#include "game_functions_host.h"
+#endif
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -93,6 +97,19 @@ RendererFn g_next = nullptr;             // the renderer after Kiln's entry deto
 std::atomic<uint32_t> g_vanilla{0};
 bool g_vanilla_before = false;
 thread_local bool t_kiln_call = false;  // Kiln's own call of the renderer is running on this thread
+
+kiln::gate::functions::Subscription& confirm_insert_sub() {
+    static auto* s = new kiln::gate::functions::Subscription;  // never destroyed: UI thread may draw at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* confirm_gf_api() noexcept {
+    if (const KilnGateFunctionsApi* t = kiln::gate::functions::bound()) return t;
+#if defined(_WIN32)
+    return kiln::gate::game_functions::table();
+#else
+    return nullptr;
+#endif
+}
 
 void copy_reason(char (&out)[KILN_UI_CONFIRM_REASON], std::string_view why) {
     size_t n = std::min(why.size(), sizeof out - 1);
@@ -156,7 +173,7 @@ bool hk_renderer(uint8_t* answer, const text::GameText* title, const text::GameT
     return g_next(answer, title, body, yes, no);
 }
 
-void KILN_CALL on_insert(KilnRegisters*, void*) {
+void on_insert_body() {
     if (t_kiln_call) return;  // a nested UI frame inside our renderer must not draw the fixed window twice
     const uint32_t vanilla = g_vanilla.exchange(0, std::memory_order_acq_rel);
     const bool defer = vanilla != 0 || g_vanilla_before;
@@ -206,6 +223,8 @@ void KILN_CALL on_insert(KilnRegisters*, void*) {
     end_locked(g->active, answer == 1 ? KILN_UI_CONFIRM_YES : KILN_UI_CONFIRM_NO, "");
     g->has_active = false;
 }
+
+void KILN_CALL on_insert(KilnRegisters*, void*) { on_insert_body(); }
 
 void install_on_tick();
 
@@ -283,8 +302,18 @@ void install_on_tick() {
             off(KILN_UI_CONFIRM_UNAVAILABLE, "kiln.hooks refused the hook on the game's confirmation renderer (kiln.log says why)");
             return;
         }
-        // The counting detour is in (and harmless) before anything draws.
-        if (!env().hook_mid || env().hook_mid(g_insert, kInsertLabel, &on_insert) != KILN_OK) {
+        // The counting detour is in (and harmless) before anything draws. Set g_vanilla_before before the insert hook
+        // goes live so the just-ended frame's vanilla calls yield the first observed frame.
+        g_vanilla_before = true;
+        if (const KilnGateFunctionsApi* gf_api = confirm_gf_api()) {
+            auto& sub = confirm_insert_sub();
+            sub = kiln::gate::functions::ui::gameUiFrame::tap_confirmInsert::observe(
+                gf_api, 0, [](const auto&) { on_insert_body(); });
+            if (!sub) {
+                off(KILN_UI_CONFIRM_UNAVAILABLE, "kiln.gate.functions refused the hook inside the game's UI frame (kiln.log says why)");
+                return;
+            }
+        } else if (!env().hook_mid || env().hook_mid(g_insert, kInsertLabel, &on_insert) != KILN_OK) {
             off(KILN_UI_CONFIRM_UNAVAILABLE, "kiln.hooks refused the hook inside the game's UI frame (kiln.log says why)");
             return;
         }
@@ -292,13 +321,20 @@ void install_on_tick() {
         off(KILN_UI_CONFIRM_UNAVAILABLE, "installing the game's confirmation hooks threw an exception");
         return;
     }
-    g_vanilla_before = true;  // the just-ended frame's vanilla calls predate our hook: yield the first observed frame
+    bool aborted = false;
     {
         std::lock_guard lk(g->mu);
-        if (g->ready < 0) return;
-        g->ready = 1;
-        g->reason.clear();
-        g_on.store(true, std::memory_order_release);
+        if (g->ready < 0) {
+            aborted = true;
+        } else {
+            g->ready = 1;
+            g->reason.clear();
+            g_on.store(true, std::memory_order_release);
+        }
+    }
+    if (aborted) {
+        confirm_insert_sub().reset();
+        return;
     }
     logf(KILN_LOG_INFO, "ui.confirm: kiln-core hooks the game's confirmation renderer (its entry: counts the game's own "
                         "questions) and its UI frame (draws a mod's question, one at a time)");
@@ -414,6 +450,7 @@ void confirm_owner_retired(KilnOwner owner) {
 
 void confirm_reset_for_tests() {
     std::lock_guard ik(confirm::g_install_mu);
+    confirm::confirm_insert_sub().reset();
     delete confirm::g;
     confirm::g = new confirm::State;
     confirm::g_tick = false;
