@@ -245,8 +245,8 @@ TEST_CASE("api teleport: off on this build (no service) or a too small request: 
 }
 
 TEST_CASE("api teleport: from another thread, refused and moved results reach the C callback with the final position") {
-    Fixture f;
     Seen seen;
+    Fixture f;
     EmfTeleport t = request(1, 4010, 702, 1200, &seen);
     REQUIRE(f.table.teleport(f.w(), &t));
     CHECK(seen.results.empty());
@@ -277,8 +277,8 @@ TEST_CASE("api teleport: from another thread, refused and moved results reach th
 TEST_CASE("api teleport: inside a server world callback the entity is checked at once; NOTIFY_READY marks the READY as last [differs?]") {
     // EMF checks the entity in a world callback and refuses at once (false); kiln-emf hands the request to kiln.world,
     // which checks in its next Pre: the call is true and the refusal comes as a FAILED result
-    Fixture f;
     Seen seen;
+    Fixture f;
     g_bodies[9] = {{4000, 700, 1200}, false};
     bool refused = false, queued = false;
     f.in_callback([&](EmfWorld* w) {
@@ -315,8 +315,8 @@ TEST_CASE("api teleport: an answer after the session ended (a new world, the men
     // EMF answers a request that waits when its world goes (SESSION_ENDED | LAST, "new world"). kiln-emf has no
     // session ending of its own: kiln.world answers what waits (here a FAILED "a new world was set up") and the
     // adapter passes it on without the SESSION_ENDED flag
-    Fixture f;
     Seen seen;
+    Fixture f;
     EmfTeleport t = request(1, 4010, 702, 1200, &seen, EMF_TELEPORT_NOTIFY_READY);
     REQUIRE(f.table.teleport(f.w(), &t));
     const Pending waiting = g_pending.back();
@@ -332,8 +332,8 @@ TEST_CASE("api teleport: an answer after the session ended (a new world, the men
 TEST_CASE("api teleport: READY follows a player's MOVED a second later, the flags reach kiln.world (extra case) [differs?]") {
     // not an EMF case: EMF sends READY when the player's game has loaded the destination (measured 0.3-3 s); kiln-emf
     // cannot tell that yet and sends it 1 s after the move for a player (entity 1..1023)
-    Fixture f;
     Seen seen;
+    Fixture f;
     EmfTeleport t = request(1, 4010, 702, 1200, &seen, EMF_TELEPORT_NOTIFY_READY | EMF_TELEPORT_FIND_GROUND | EMF_TELEPORT_FACE_YAW);
     t.yaw_deg = 90;
     REQUIRE(f.table.teleport(f.w(), &t));

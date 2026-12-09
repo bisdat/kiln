@@ -302,14 +302,8 @@ TEST_CASE("api v13: change callbacks run once per change after a world step; oth
     a->setting_declare(f.mymod.c_str(), &d);
     a->setting_declare(f.other.c_str(), &d);
     g_seen.clear();
-#if defined(__SANITIZE_ADDRESS__)
-    __lsan_disable();  // the registry of watchers has no way to take one back: it holds them for the run
-#endif
     a->on_setting_changed(f.mymod.c_str(), on_change, f.me());
     a->on_setting_changed(nullptr, on_change, f.me());  // every mod
-#if defined(__SANITIZE_ADDRESS__)
-    __lsan_enable();
-#endif
     a->setting_set(f.mymod.c_str(), "radius", "20");
     a->setting_set(f.other.c_str(), "radius", "30");
     CHECK(g_seen.empty());  // nothing until a world steps
@@ -351,6 +345,7 @@ TEST_CASE("api sizes: setting_declare and mod_info take the v13 size (not sizeof
 }
 
 TEST_CASE("emf.hpp v13: setting helpers and change callbacks with lambdas") {
+    std::vector<std::string> keys;
     Fixture f;
     REQUIRE(emf::init(&f.table));
     const char* my = f.mymod.c_str();
@@ -362,7 +357,6 @@ TEST_CASE("emf.hpp v13: setting helpers and change callbacks with lambdas") {
     CHECK_FALSE(emf::setting_bool(my, "nope", false));
     CHECK(emf::set_setting(my, "radius", "12"));
     f.pump();  // delivered before the watcher below exists
-    std::vector<std::string> keys;
 #if defined(__SANITIZE_ADDRESS__)
     __lsan_disable();  // emf.hpp keeps the functor's holder for as long as the mod lives
 #endif
@@ -415,13 +409,13 @@ TEST_CASE("emf.hpp: setting_text gives an empty value as \"\"; the fallback only
 }
 
 TEST_CASE("emf.hpp: a C++ exception in an on_setting_changed functor is caught, logged for the mod, and it stays on") {
+    int calls = 0;
     Fixture f;
     REQUIRE(emf::init(&f.table));
     const char* my = f.mymod.c_str();
     EmfSettingDef d = int_def("radius", "10", 2, 50);
     f.table.setting_declare(my, &d);
     f.pump();
-    int calls = 0;
 #if defined(__SANITIZE_ADDRESS__)
     __lsan_disable();  // emf.hpp keeps the functor's holder for as long as the mod lives
 #endif
