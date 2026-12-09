@@ -2013,7 +2013,25 @@
       "removed": "{name} 제거함"
     },
     "allMods": "모든 모드",
-    "foldersAndNotes": "폴더와 메모"
+    "foldersAndNotes": "폴더와 메모",
+    "details": {
+      "menuItem": "세부 정보",
+      "label": "{name} 세부 정보",
+      "noDescription": "이 모드에는 설명이 없습니다.",
+      "foundEmpty": "이 모드는 게임 폴더에 직접 들어 있습니다. 매니페스트 세부 정보를 보려면 내 모드에 추가하세요.",
+      "homepage": "홈페이지",
+      "releasesGithub": "다운로드 / 릴리스 (GitHub)",
+      "releasesNexus": "다운로드 / 파일 (Nexus Mods)",
+      "author": "제작자",
+      "id": "ID",
+      "side": "적용 대상",
+      "sideClient": "클라이언트",
+      "sideServer": "서버",
+      "sideBoth": "클라이언트 및 서버",
+      "license": "라이선스",
+      "source": "위치",
+      "changelog": "변경 내역 ({version})"
+    }
   },
   "profiles": {
     "gameFolder": {

@@ -2775,7 +2775,25 @@
       "removed": "Usunięto {name}"
     },
     "allMods": "Wszystkie mody",
-    "foldersAndNotes": "Foldery i uwagi"
+    "foldersAndNotes": "Foldery i uwagi",
+    "details": {
+      "menuItem": "Szczegóły",
+      "label": "Szczegóły: {name}",
+      "noDescription": "Ten mod nie zawiera opisu.",
+      "foundEmpty": "Ten mod znajduje się bezpośrednio w folderze gry. Dodaj go do swoich modów, aby zobaczyć szczegóły manifestu.",
+      "homepage": "Strona główna",
+      "releasesGithub": "Pobierz / Wydania (GitHub)",
+      "releasesNexus": "Pobierz / Pliki (Nexus Mods)",
+      "author": "Autor",
+      "id": "ID",
+      "side": "Strona",
+      "sideClient": "Klient",
+      "sideServer": "Serwer",
+      "sideBoth": "Klient i serwer",
+      "license": "Licencja",
+      "source": "Lokalizacja",
+      "changelog": "Lista zmian ({version})"
+    }
   },
   "profiles": {
     "gameFolder": {

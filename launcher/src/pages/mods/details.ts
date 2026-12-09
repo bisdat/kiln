@@ -1,0 +1,288 @@
+import type { LibraryVersion, ModKind } from "../../api/commands";
+import { isSafeHttpsUrl } from "../../api/statusFeed";
+import { pageOf, type ModUpdateStatus, type UpdateProviderName } from "../../api/updates";
+import { defaultVersion, type ModRow } from "../../shell/mods";
+
+const ENSHROUDED_NEXUS_GAME_ID = 5811;
+const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+const POSITIVE_INT_STR_RE = /^[1-9]\d{0,8}$/;
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+const MAX_CHANGELOG_ENTRIES = 10;
+
+export interface ModChangelogEntry {
+  version: string;
+  date: string | null;
+  notes: string[];
+}
+
+export interface ModReleaseLink {
+  url: string;
+  provider: UpdateProviderName;
+}
+
+export interface ModDetailsInfo {
+  key: string;
+  id: string;
+  title: string;
+  kind: ModKind | null;
+  version: string | null;
+  authors: string[];
+  description: string | null;
+  homepage: string | null;
+  releases: ModReleaseLink | null;
+  license: string | null;
+  side: string | null;
+  clients: string | null;
+  folder: string | null;
+  found: boolean;
+  foundReason: string | null;
+  changelog: ModChangelogEntry[];
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function cleanString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Validates an external link strictly against https:// rules matching backend `app_open_url`
+ * (`Only https links open.`) and `isSafeHttpsUrl`. Blocks http://, javascript:, file:, data:,
+ * vbscript:, userinfo credentials, loopback/localhost, control characters, and bidi overrides.
+ */
+export function safeExternalUrl(raw: unknown): string | null {
+  if (typeof raw !== "string" || CONTROL_CHARS_RE.test(raw)) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const normalized = /^https:\/\//i.test(trimmed)
+    ? "https://" + trimmed.slice("https://".length)
+    : trimmed;
+  return isSafeHttpsUrl(normalized) ? normalized : null;
+}
+
+export function hostOfUrl(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, "");
+  } catch {
+    return url;
+  }
+}
+
+export function validGithubRepository(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!GITHUB_REPO_RE.test(trimmed)) return null;
+  const [owner, repo] = trimmed.split("/");
+  if (!owner || !repo || owner === "." || owner === ".." || repo === "." || repo === "..") {
+    return null;
+  }
+  return trimmed;
+}
+
+function parsePositiveModId(raw: unknown): number | null {
+  if (typeof raw === "number") {
+    return Number.isSafeInteger(raw) && raw >= 1 && raw <= 999_999_999 ? raw : null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!POSITIVE_INT_STR_RE.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
+  }
+  return null;
+}
+
+function isEnshroudedNexusGameId(raw: unknown): boolean {
+  if (raw === undefined || raw === null) return true;
+  if (typeof raw === "number") return raw === ENSHROUDED_NEXUS_GAME_ID;
+  if (typeof raw === "string") return raw.trim() === String(ENSHROUDED_NEXUS_GAME_ID);
+  return false;
+}
+
+export function deriveGithubReleasesUrl(repository: unknown): string | null {
+  const repo = validGithubRepository(repository);
+  return repo ? safeExternalUrl(`https://github.com/${repo}/releases`) : null;
+}
+
+export function deriveNexusReleasesUrl(
+  modIdRaw: unknown,
+  gameIdRaw: unknown,
+  nexusEnabled: boolean,
+): string | null {
+  if (!nexusEnabled || !isEnshroudedNexusGameId(gameIdRaw)) return null;
+  const modId = parsePositiveModId(modIdRaw);
+  return modId ? safeExternalUrl(`https://www.nexusmods.com/enshrouded/mods/${modId}?tab=files`) : null;
+}
+
+function manifestUpdatesLink(
+  manifest: Record<string, unknown> | null,
+  nexusEnabled: boolean,
+): ModReleaseLink | null {
+  const updates = asRecord(manifest?.updates);
+  if (!updates) return null;
+  const provider = cleanString(updates.provider)?.toLowerCase();
+  if (provider === "github") {
+    const url = deriveGithubReleasesUrl(updates.repository);
+    return url ? { url, provider: "github" } : null;
+  }
+  if (provider === "nexus") {
+    const url = deriveNexusReleasesUrl(updates.modId, updates.gameId, nexusEnabled);
+    return url ? { url, provider: "nexus" } : null;
+  }
+  return null;
+}
+
+function isHostAllowedForProvider(url: string, provider: UpdateProviderName): boolean {
+  const host = hostOfUrl(url).toLowerCase();
+  if (provider === "github") return host === "github.com";
+  if (provider === "nexus") return host === "nexusmods.com" || host.endsWith(".nexusmods.com");
+  return false;
+}
+
+function statusUpdatesLink(
+  status: ModUpdateStatus | undefined,
+  nexusEnabled: boolean,
+): ModReleaseLink | null {
+  const src = status?.source;
+  if (!src) return null;
+  if (src.provider === "nexus" && !nexusEnabled) return null;
+
+  const pageUrl = status ? safeExternalUrl(pageOf(status)) : null;
+  if (src.provider === "github") {
+    const validPage = pageUrl && isHostAllowedForProvider(pageUrl, "github") ? pageUrl : null;
+    const repo = src.spec?.provider === "github" ? src.spec.repository : src.destination;
+    const url = validPage ?? deriveGithubReleasesUrl(repo);
+    return url ? { url, provider: "github" } : null;
+  }
+  if (src.provider === "nexus") {
+    const validPage = pageUrl && isHostAllowedForProvider(pageUrl, "nexus") ? pageUrl : null;
+    const specModId = src.spec?.provider === "nexus" ? src.spec.modId : null;
+    const specGameId = src.spec?.provider === "nexus" ? src.spec.gameId : ENSHROUDED_NEXUS_GAME_ID;
+    const destMatch = /^enshrouded\/([1-9]\d{0,8})(?:\/|$)/i.exec(src.destination.trim());
+    const url =
+      validPage ??
+      deriveNexusReleasesUrl(specModId ?? destMatch?.[1], specGameId, nexusEnabled);
+    return url ? { url, provider: "nexus" } : null;
+  }
+  return null;
+}
+
+export function activeVersionForRow(row: ModRow): LibraryVersion | null {
+  const versions = row.lib?.versions;
+  if (!versions?.length) return null;
+  if (row.entry) {
+    const exact = versions.find((v) => v.version === row.entry!.version && v.hash === row.entry!.hash);
+    if (exact) return exact;
+  }
+  return defaultVersion(row.lib) ?? versions[0] ?? null;
+}
+
+function readAuthors(manifest: Record<string, unknown> | null): string[] {
+  if (!manifest) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (value: unknown) => {
+    const s = cleanString(value);
+    if (s && !seen.has(s)) {
+      seen.add(s);
+      out.push(s);
+    }
+  };
+  for (const field of [manifest.authors, manifest.author]) {
+    if (Array.isArray(field)) {
+      for (const item of field) add(item);
+    } else {
+      add(field);
+    }
+  }
+  return out;
+}
+
+function readHomepage(manifest: Record<string, unknown> | null): string | null {
+  if (!manifest) return null;
+  for (const key of ["url", "homepage", "website", "website_url"]) {
+    const candidate = safeExternalUrl(manifest[key]);
+    if (candidate) return candidate;
+  }
+  return null;
+}
+
+function readChangelog(manifest: Record<string, unknown> | null): ModChangelogEntry[] {
+  const raw = manifest?.changelog;
+  if (!Array.isArray(raw)) return [];
+  const entries: ModChangelogEntry[] = [];
+  for (const item of raw) {
+    if (entries.length >= MAX_CHANGELOG_ENTRIES) break;
+    const rec = asRecord(item);
+    if (!rec) continue;
+    const version = cleanString(rec.version);
+    const notesRaw = rec.notes;
+    if (!version || !Array.isArray(notesRaw)) continue;
+    const notes = notesRaw.map(cleanString).filter((n): n is string => n !== null);
+    if (!notes.length) continue;
+    entries.push({
+      version,
+      date: cleanString(rec.date),
+      notes,
+    });
+  }
+  return entries;
+}
+
+export function extractModDetails(
+  row: ModRow,
+  updateStatus: ModUpdateStatus | undefined,
+  nexusEnabled: boolean,
+): ModDetailsInfo {
+  const activeVersion = activeVersionForRow(row);
+  const manifest = asRecord(activeVersion?.manifest);
+
+  const manifestRelease = manifestUpdatesLink(manifest, nexusEnabled);
+  const statusRelease = statusUpdatesLink(updateStatus, nexusEnabled);
+
+  return {
+    key: row.key,
+    id: row.id,
+    title: row.name,
+    kind: row.kind ?? row.found?.kind ?? null,
+    version: row.version ?? activeVersion?.version ?? null,
+    authors: readAuthors(manifest),
+    description: cleanString(manifest?.description),
+    homepage: readHomepage(manifest),
+    releases: manifestRelease ?? statusRelease,
+    license: cleanString(manifest?.license),
+    side: activeVersion?.side ?? cleanString(manifest?.side),
+    clients: activeVersion?.clients ?? cleanString(manifest?.clients),
+    folder: activeVersion?.folder ?? row.found?.path ?? null,
+    found: Boolean(row.found),
+    foundReason: row.found?.reason ?? null,
+    changelog: readChangelog(manifest),
+  };
+}
+
+export function resolveDetailRow(rows: readonly ModRow[], key: string | null): ModRow | null {
+  if (!key) return null;
+  return rows.find((r) => r.key === key) ?? null;
+}
+
+export type EscapeAction = "close-and-focus" | "close" | "clear-selection" | null;
+
+export function nextDetailEscapeAction(opts: {
+  inDetail: boolean;
+  inList: boolean;
+  selecting: boolean;
+  hasDetail: boolean;
+}): EscapeAction {
+  if (opts.inDetail) return opts.hasDetail ? "close-and-focus" : null;
+  if (opts.inList) {
+    if (opts.selecting) return "clear-selection";
+    if (opts.hasDetail) return "close";
+  }
+  return null;
+}

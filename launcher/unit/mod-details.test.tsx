@@ -1,0 +1,394 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { FoundMod, LibraryEntry, LibraryVersion, ModKind, ProfileMod } from "../src/api/commands";
+import type { ModUpdateStatus } from "../src/api/updates";
+import { resetLocalesForTests, setLanguage } from "../src/i18n";
+import { ModDetails } from "../src/pages/mods/ModDetails";
+import {
+  deriveGithubReleasesUrl,
+  deriveNexusReleasesUrl,
+  extractModDetails,
+  nextDetailEscapeAction,
+  resolveDetailRow,
+  safeExternalUrl,
+} from "../src/pages/mods/details";
+import type { ModRow } from "../src/shell/mods";
+
+function makeVersion(overrides: Partial<LibraryVersion> = {}): LibraryVersion {
+  return {
+    version: "1.2.0",
+    hash: "sha256:abc",
+    folder: "/lib/kiln/test-mod/1.2.0",
+    imported: "2026-12-01T00:00:00Z",
+    side: "both",
+    clients: "kiln",
+    size: 1024,
+    source: null,
+    manifestId: null,
+    manifest: null,
+    ...overrides,
+  };
+}
+
+function makeRow(opts: {
+  id?: string;
+  name?: string;
+  kind?: ModKind | null;
+  version?: string | null;
+  on?: boolean;
+  entry?: ProfileMod | null;
+  lib?: LibraryEntry | null;
+  found?: FoundMod | null;
+} = {}): ModRow {
+  const kind = opts.kind === undefined ? "kiln" : opts.kind;
+  const id = opts.id ?? "test-mod";
+  return {
+    key: opts.found ? `found:${opts.found.path}` : `${kind}/${id}`,
+    kind,
+    id,
+    name: opts.name ?? "Test Mod",
+    version: opts.version === undefined ? "1.2.0" : opts.version,
+    on: opts.on ?? true,
+    entry: opts.entry === undefined ? { id, version: "1.2.0", hash: "sha256:abc", enabled: true } : opts.entry,
+    lib: opts.lib === undefined
+      ? {
+          kind: kind ?? "kiln",
+          id,
+          name: opts.name ?? "Test Mod",
+          versions: [makeVersion()],
+        }
+      : opts.lib,
+    found: opts.found ?? null,
+    note: null,
+    wontRun: null,
+    changed: null,
+    withWorld: false,
+    staysOff: false,
+  };
+}
+
+function renderDetails(row: ModRow, opts: { updateStatus?: ModUpdateStatus; nexusEnabled?: boolean } = {}): string {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderToStaticMarkup(
+    <QueryClientProvider client={qc}>
+      <ModDetails
+        row={row}
+        updateStatus={opts.updateStatus}
+        nexusEnabled={opts.nexusEnabled ?? true}
+        onClose={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => setLanguage("en"));
+afterEach(() => {
+  resetLocalesForTests();
+  setLanguage("en");
+});
+
+test("extractModDetails reads title, authors, description, homepage, GitHub releases, license, and changelog", () => {
+  const older = makeVersion({
+    version: "1.1.0",
+    hash: "sha256:old",
+    manifest: { description: "Older copy", authors: ["Legacy Author"], url: "https://example.org/old" },
+  });
+  const active = makeVersion({
+    version: "1.2.0",
+    hash: "sha256:active",
+    side: "client",
+    manifest: {
+      id: "better-lantern",
+      name: "Better Lantern",
+      version: "1.2.0",
+      authors: ["  Pawz  ", "Rowan", "Pawz", ""],
+      description: "Warmer torchlight with custom radius.\nPreserves cave shadows.",
+      url: "https://example.org/better-lantern",
+      license: "MIT",
+      updates: { provider: "github", repository: "pawz-mods/better-lantern" },
+      changelog: [
+        { version: "1.2.0", date: "2026-12-03", notes: ["Added dimmer preset", "Fixed fog tint"] },
+        { version: "1.1.0", notes: ["Initial release"] },
+      ],
+    },
+  });
+
+  const row = makeRow({
+    id: "better-lantern",
+    name: "Better Lantern",
+    version: "1.2.0",
+    entry: { id: "better-lantern", version: "1.2.0", hash: "sha256:active", enabled: true },
+    lib: { kind: "kiln", id: "better-lantern", name: "Better Lantern", versions: [older, active] },
+  });
+
+  const info = extractModDetails(row, undefined, true);
+  expect(info.title).toBe("Better Lantern");
+  expect(info.id).toBe("better-lantern");
+  expect(info.version).toBe("1.2.0");
+  expect(info.kind).toBe("kiln");
+  expect(info.authors).toEqual(["Pawz", "Rowan"]);
+  expect(info.description).toBe("Warmer torchlight with custom radius.\nPreserves cave shadows.");
+  expect(info.homepage).toBe("https://example.org/better-lantern");
+  expect(info.releases).toEqual({
+    provider: "github",
+    url: "https://github.com/pawz-mods/better-lantern/releases",
+  });
+  expect(info.license).toBe("MIT");
+  expect(info.side).toBe("client");
+  expect(info.changelog).toEqual([
+    { version: "1.2.0", date: "2026-12-03", notes: ["Added dimmer preset", "Fixed fog tint"] },
+    { version: "1.1.0", date: null, notes: ["Initial release"] },
+  ]);
+});
+
+test("extractModDetails supports singular author fallback and engine homepage aliases", () => {
+  const row = makeRow({
+    kind: "emf",
+    id: "custom-stack",
+    name: "Custom Stack",
+    lib: {
+      kind: "emf",
+      id: "custom-stack",
+      name: "Custom Stack",
+      versions: [
+        makeVersion({
+          manifest: {
+            author: "Solo Author",
+            homepage: "HTTPS://ModSite.example/custom-stack",
+            description: "Engine mod pack",
+          },
+        }),
+      ],
+    },
+  });
+
+  const info = extractModDetails(row, undefined, false);
+  expect(info.authors).toEqual(["Solo Author"]);
+  expect(info.homepage).toBe("https://ModSite.example/custom-stack");
+  expect(info.description).toBe("Engine mod pack");
+});
+
+test("safeExternalUrl and updates derivation block unsafe URL schemes and path traversal", () => {
+  expect(safeExternalUrl("https://frostdev.io/kiln")).toBe("https://frostdev.io/kiln");
+  expect(safeExternalUrl("HTTPS://github.com/owner/repo")).toBe("https://github.com/owner/repo");
+
+  const unsafeInputs = [
+    "",
+    "   ",
+    null,
+    undefined,
+    "javascript:alert(1)",
+    "JAVASCRIPT:alert(document.cookie)",
+    "file:///etc/passwd",
+    "file://localhost/C:/Windows/win.ini",
+    "data:text/html,<script>alert(1)</script>",
+    "vbscript:msgbox(1)",
+    "http://example.com/mod",
+    "https://localhost/mod",
+    "https://127.0.0.1/mod",
+    "https://user:pass@example.com/mod",
+    "https://evil.com\\@example.com/mod",
+    "https://example.com/mod\nLocation: evil",
+    "https://example.com/mod\u202E",
+  ];
+  for (const raw of unsafeInputs) {
+    expect(safeExternalUrl(raw)).toBeNull();
+  }
+
+  expect(deriveGithubReleasesUrl("owner/repo")).toBe("https://github.com/owner/repo/releases");
+  expect(deriveGithubReleasesUrl("../evil/repo")).toBeNull();
+  expect(deriveGithubReleasesUrl("owner/..")).toBeNull();
+  expect(deriveGithubReleasesUrl("owner/repo?foo=bar")).toBeNull();
+  expect(deriveGithubReleasesUrl("https://github.com/owner/repo")).toBeNull();
+
+  expect(deriveNexusReleasesUrl(310, 5811, true)).toBe("https://www.nexusmods.com/enshrouded/mods/310?tab=files");
+  expect(deriveNexusReleasesUrl(310, undefined, true)).toBe("https://www.nexusmods.com/enshrouded/mods/310?tab=files");
+  expect(deriveNexusReleasesUrl(310, 5811, false)).toBeNull();
+  expect(deriveNexusReleasesUrl(310, 9999, true)).toBeNull();
+  expect(deriveNexusReleasesUrl(0, 5811, true)).toBeNull();
+  expect(deriveNexusReleasesUrl(-5, 5811, true)).toBeNull();
+});
+
+test("extractModDetails respects KILN_NEXUS_ENABLED and uses update status fallback safely", () => {
+  const nexusManifestRow = makeRow({
+    id: "nexus-mod",
+    name: "Nexus Mod",
+    lib: {
+      kind: "kiln",
+      id: "nexus-mod",
+      name: "Nexus Mod",
+      versions: [
+        makeVersion({
+          manifest: { updates: { provider: "nexus", gameId: 5811, modId: 442, fileChainId: "9901" } },
+        }),
+      ],
+    },
+  });
+
+  expect(extractModDetails(nexusManifestRow, undefined, true).releases).toEqual({
+    provider: "nexus",
+    url: "https://www.nexusmods.com/enshrouded/mods/442?tab=files",
+  });
+  expect(extractModDetails(nexusManifestRow, undefined, false).releases).toBeNull();
+
+  const noUpdatesRow = makeRow({ id: "fallback-mod", name: "Fallback Mod" });
+  const statusFromUpdates: ModUpdateStatus = {
+    libraryRef: { kind: "kiln", id: "fallback-mod", version: "1.2.0", hash: "sha256:abc" },
+    name: "Fallback Mod",
+    source: { provider: "github", destination: "example/fallback-mod", origin: "manual", authenticated: false },
+    installedVersion: "1.2.0",
+    candidateVersion: "1.3.0",
+    candidateIdentity: null,
+    state: "available",
+    compatibility: "compatible",
+    coverage: "complete",
+    checkedAt: "2026-12-09T00:00:00Z",
+    stale: false,
+    reason: null,
+    pageUrl: "https://github.com/example/fallback-mod/releases/tag/v1.3.0",
+  };
+
+  expect(extractModDetails(noUpdatesRow, statusFromUpdates, true).releases).toEqual({
+    provider: "github",
+    url: "https://github.com/example/fallback-mod/releases/tag/v1.3.0",
+  });
+
+  const spoofedPageStatus: ModUpdateStatus = {
+    ...statusFromUpdates,
+    pageUrl: "javascript:alert(1)",
+  };
+  expect(extractModDetails(noUpdatesRow, spoofedPageStatus, true).releases).toEqual({
+    provider: "github",
+    url: "https://github.com/example/fallback-mod/releases",
+  });
+});
+
+test("ModDetails component renders fields, omits blocked links, escapes HTML, and handles missing fields cleanly", () => {
+  const fullRow = makeRow({
+    id: "hearth-lamp",
+    name: "Hearth Lamp",
+    version: "2.0.1",
+    lib: {
+      kind: "kiln",
+      id: "hearth-lamp",
+      name: "Hearth Lamp",
+      versions: [
+        makeVersion({
+          version: "2.0.1",
+          side: "both",
+          manifest: {
+            authors: ["James"],
+            description: 'Warm <img src=x onerror="window.__xss=1"> glow.',
+            url: "https://example.org/hearth-lamp",
+            license: "Apache-2.0",
+            updates: { provider: "github", repository: "frostdev-ops/hearth-lamp" },
+            changelog: [{ version: "2.0.1", date: "2026-12-08", notes: ["Brighter embers"] }],
+          },
+        }),
+      ],
+    },
+  });
+
+  const html = renderDetails(fullRow, { nexusEnabled: true });
+  expect(html).toContain("Hearth Lamp");
+  expect(html).toContain("2.0.1");
+  expect(html).toContain("Kiln");
+  expect(html).toContain("James");
+  expect(html).toContain("hearth-lamp");
+  expect(html).toContain("Apache-2.0");
+  expect(html).toContain("Client &amp; server");
+  expect(html).toContain("https://example.org/hearth-lamp");
+  expect(html).toContain("https://github.com/frostdev-ops/hearth-lamp/releases");
+  expect(html).toContain("data-testid=\"mod-details-homepage\"");
+  expect(html).toContain("data-testid=\"mod-details-releases\"");
+  expect(html).toContain("Brighter embers");
+  expect(html).not.toContain("<img src=x");
+  expect(html).toContain("&lt;img src=x");
+
+  const unsafeRow = makeRow({
+    id: "unsafe-mod",
+    name: "Unsafe Mod",
+    lib: {
+      kind: "kiln",
+      id: "unsafe-mod",
+      name: "Unsafe Mod",
+      versions: [
+        makeVersion({
+          manifest: {
+            url: "javascript:alert(1)",
+            homepage: "file:///etc/passwd",
+            website: "data:text/html,hi",
+            updates: { provider: "nexus", gameId: 5811, modId: 99 },
+          },
+        }),
+      ],
+    },
+  });
+
+  const safeOnlyHtml = renderDetails(unsafeRow, { nexusEnabled: false });
+  expect(safeOnlyHtml).toContain("No description provided by this mod.");
+  expect(safeOnlyHtml).not.toContain("javascript:");
+  expect(safeOnlyHtml).not.toContain("file:///");
+  expect(safeOnlyHtml).not.toContain("data:text/html");
+  expect(safeOnlyHtml).not.toContain("mod-details-homepage");
+  expect(safeOnlyHtml).not.toContain("mod-details-releases");
+  expect(safeOnlyHtml).not.toContain("mod-details-links");
+
+  const foundRow = makeRow({
+    id: "loose.dll",
+    name: "Loose Dropin",
+    kind: "native",
+    version: null,
+    entry: null,
+    lib: null,
+    found: {
+      kind: "native",
+      name: "Loose Dropin",
+      id: "loose.dll",
+      version: null,
+      path: "mods/loose.dll",
+      state: "untracked",
+      reason: "Found directly in mods/",
+      fix: "add",
+    },
+  });
+  const foundHtml = renderDetails(foundRow);
+  expect(foundHtml).toContain("Loose Dropin");
+  expect(foundHtml).toContain("This mod sits directly in the game folder.");
+  expect(foundHtml).toContain("Found directly in mods/");
+});
+
+test("detail selection transitions handle open, switch mod, mod removal, and Escape precedence", () => {
+  const rowA = makeRow({ id: "mod-a", name: "Mod A" });
+  const rowB = makeRow({ id: "mod-b", name: "Mod B" });
+  const rows = [rowA, rowB];
+
+  // Closed -> none
+  expect(resolveDetailRow(rows, null)).toBeNull();
+  // Open Mod A -> switch Mod B -> close
+  expect(resolveDetailRow(rows, rowA.key)?.id).toBe("mod-a");
+  expect(resolveDetailRow(rows, rowB.key)?.id).toBe("mod-b");
+  // Missing / uninstalled mod -> closes cleanly
+  expect(resolveDetailRow([rowB], rowA.key)).toBeNull();
+
+  // Escape inside details panel closes and restores focus to row button
+  expect(
+    nextDetailEscapeAction({ inDetail: true, inList: false, selecting: true, hasDetail: true }),
+  ).toBe("close-and-focus");
+  // Escape inside list clears bulk selection first before closing details
+  expect(
+    nextDetailEscapeAction({ inDetail: false, inList: true, selecting: true, hasDetail: true }),
+  ).toBe("clear-selection");
+  // Escape inside list without bulk selection closes open details
+  expect(
+    nextDetailEscapeAction({ inDetail: false, inList: true, selecting: false, hasDetail: true }),
+  ).toBe("close");
+  // Escape outside or with nothing open does nothing
+  expect(
+    nextDetailEscapeAction({ inDetail: false, inList: true, selecting: false, hasDetail: false }),
+  ).toBeNull();
+  expect(
+    nextDetailEscapeAction({ inDetail: false, inList: false, selecting: false, hasDetail: true }),
+  ).toBeNull();
+});

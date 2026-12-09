@@ -2661,7 +2661,25 @@
       "removed": "Removed {name}"
     },
     "allMods": "All mods",
-    "foldersAndNotes": "Folders and notes"
+    "foldersAndNotes": "Folders and notes",
+    "details": {
+      "menuItem": "Details",
+      "label": "{name} details",
+      "noDescription": "No description provided by this mod.",
+      "foundEmpty": "This mod sits directly in the game folder. Add it to your mods to read its manifest details.",
+      "homepage": "Homepage",
+      "releasesGithub": "Download / Releases (GitHub)",
+      "releasesNexus": "Download / Files (Nexus Mods)",
+      "author": "Author",
+      "id": "ID",
+      "side": "Side",
+      "sideClient": "Client",
+      "sideServer": "Server",
+      "sideBoth": "Client & server",
+      "license": "License",
+      "source": "Location",
+      "changelog": "Changelog ({version})"
+    }
   },
   "profiles": {
     "gameFolder": {
