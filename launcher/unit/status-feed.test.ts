@@ -4,6 +4,7 @@ import { NEXUS_PAGE } from "../src/api/distribution";
 import { emptyStatusFeed } from "../src/api/mockStatusFeed";
 import {
   compareKilnVersions,
+  currentBuildVersion,
   filterAnnouncements,
   isNewerVersion,
   isSafeHttpsUrl,
@@ -294,6 +295,62 @@ describe("status feed filtering, sorting, stacking, URL safety, and strip logic"
     });
     expect(justShown?.kind).toBe("direct");
     expect(justShown && justShown.kind === "direct" ? justShown.phase : null).toBe("justUpdated");
+
+    // Non-in-place direct install falls back to UpdateStatus.page when available.page is empty.
+    const fallbackPageUpdate = makeDirectUpdate({
+      install: { kind: "deb", inPlace: false, reason: "Package install" },
+      page: "https://frostdev.io/kiln",
+      phase: "available",
+      available: {
+        version: "0.2.0-dev.32.40",
+        notes: null,
+        date: null,
+        source: "frostdev.io",
+        page: "",
+        runtime: null,
+      },
+    });
+    const fallbackShown = resolveUpdateStrip({
+      distribution: "direct",
+      update: fallbackPageUpdate,
+      updateCheckEnabled: true,
+      manualChecked: false,
+      statusFeed: null,
+      currentVersion: "0.2.0-dev.32.32",
+      effectiveChannel: "dev",
+      dismissedDirectKey: null,
+      dismissedNexusVersion: null,
+    });
+    expect(fallbackShown?.kind).toBe("direct");
+    expect(fallbackShown && fallbackShown.kind === "direct" ? fallbackShown.page : null).toBe("https://frostdev.io/kiln");
+  });
+
+  test("currentBuildVersion appends +beta.N so beta announcements match version bounds", () => {
+    expect(currentBuildVersion("0.2.0-dev.32.33", 2)).toBe("0.2.0-dev.32.33+beta.2");
+    expect(currentBuildVersion("0.2.0-dev.32.33+beta.1", 2)).toBe("0.2.0-dev.32.33+beta.2");
+    expect(currentBuildVersion("0.2.0-dev.32.33", null)).toBe("0.2.0-dev.32.33");
+    expect(currentBuildVersion("", 1)).toBe("");
+
+    const betaOnly = makeAnnouncement({
+      id: "beta-1-bug",
+      maxVersion: "0.2.0-dev.32.33+beta.1",
+    });
+    const onBeta1 = filterAnnouncements([betaOnly], {
+      nowMs: Date.parse("2026-12-09T12:00:00Z"),
+      channel: "beta",
+      distribution: "direct",
+      version: currentBuildVersion("0.2.0-dev.32.33", 1),
+      dismissedIds: new Set(),
+    });
+    const onFinal = filterAnnouncements([betaOnly], {
+      nowMs: Date.parse("2026-12-09T12:00:00Z"),
+      channel: "beta",
+      distribution: "direct",
+      version: currentBuildVersion("0.2.0-dev.32.33", null),
+      dismissedIds: new Set(),
+    });
+    expect(onBeta1.map((a) => a.id)).toEqual(["beta-1-bug"]);
+    expect(onFinal).toEqual([]);
   });
 
   test("dismissal store actions update state cleanly and prevent re-display", () => {

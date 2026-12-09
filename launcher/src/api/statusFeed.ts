@@ -88,6 +88,17 @@ export function isNewerVersion(remote: string | null | undefined, current: strin
   return compareKilnVersions(remote!, current!) > 0;
 }
 
+/** Builds the canonical build id (`<version>+beta.<N>` for beta test builds, matching Rust `selfupdate::feed::build_id`). */
+export function currentBuildVersion(version: string | null | undefined, beta: number | null | undefined): string {
+  const base = version?.trim() ?? "";
+  if (!base) return "";
+  if (typeof beta === "number" && Number.isInteger(beta) && beta > 0) {
+    const core = base.split("+", 1)[0];
+    return `${core}+beta.${beta}`;
+  }
+  return base;
+}
+
 const LOCAL_SUFFIXES = [".localhost", ".local", ".internal", ".lan", ".home", ".localdomain"];
 
 /** Strictly allows only external `https://` URLs with a public host and no userinfo/control chars. */
@@ -328,7 +339,7 @@ export function resolveUpdateStrip(input: ResolveUpdateStripInput): ResolvedUpda
       notesUrl: isSafeHttpsUrl(matchingEntry?.notesUrl) ? matchingEntry.notesUrl : null,
       summary: matchingEntry?.summary ?? null,
       inPlace: u.install.inPlace,
-      page: isSafeHttpsUrl(u.available.page) ? u.available.page : null,
+      page: isSafeHttpsUrl(u.available.page) ? u.available.page : isSafeHttpsUrl(u.page) ? u.page : null,
       progressFraction: null,
       progressText: null,
     };

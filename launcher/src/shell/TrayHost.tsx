@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import * as api from "../api/commands";
 import { useAppInfo, useDistribution, useGame, useGameStatus, useLaunchState, useSettings } from "../api/hooks";
-import { filterAnnouncements, useStatusFeedSnapshot, useStatusFeedStore } from "../api/statusFeed";
+import { currentBuildVersion, filterAnnouncements, useStatusFeedSnapshot, useStatusFeedStore } from "../api/statusFeed";
 import { useUpdate, useUpdateStore } from "../api/update";
 import { checkToast } from "../components/UpdateSettings";
 import { t as tr, useT } from "../i18n";
@@ -119,7 +119,7 @@ export function TrayHost({ ctl }: { ctl: PlayControl }) {
       nowMs: Date.now(),
       channel,
       distribution: dist,
-      version: info.data?.version ?? "",
+      version: currentBuildVersion(info.data?.version, direct ? update?.beta : null),
       dismissedIds: dismissedNoticeIds,
     });
     const send = memory.current.take([

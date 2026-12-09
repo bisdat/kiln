@@ -1,9 +1,14 @@
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 from tools.status import feed
 

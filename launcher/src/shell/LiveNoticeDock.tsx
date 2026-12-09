@@ -4,6 +4,7 @@ import * as api from "../api/commands";
 import type { FeedAnnouncement, NoticeSeverity } from "../api/commands";
 import { useAppInfo, useDistribution, useSettings } from "../api/hooks";
 import {
+  currentBuildVersion,
   filterAnnouncements,
   isSafeHttpsUrl,
   partitionAnnouncements,
@@ -75,7 +76,7 @@ export function LiveNoticeDock({ rootRef }: { rootRef: RefObject<HTMLDivElement>
     return () => clearInterval(id);
   }, []);
 
-  const currentVersion = info.data?.version ?? "";
+  const currentVersion = currentBuildVersion(info.data?.version, distribution === "direct" ? update?.beta : null);
   const channelFromSetting = distribution === "direct" ? settings.data?.updateChannel : null;
   const effectiveChannel =
     (channelFromSetting === "stable" || channelFromSetting === "dev" || channelFromSetting === "beta"

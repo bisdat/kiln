@@ -996,8 +996,8 @@ fn wall_clock_jumped(
 pub fn start(app: AppHandle) {
     STARTED.call_once(|| {
         let _ = std::thread::Builder::new().name("kiln-status-feed".into()).spawn(move || {
-            // Seed automatic focus cooldown at launch so initial window focus does not skip the 5s startup delay.
-            ENGINE.lock().unwrap_or_else(|e| e.into_inner()).last_attempt_at = Some(Instant::now());
+            // Seed automatic focus cooldown at launch without tripping manual refresh debounce before the first fetch.
+            ENGINE.lock().unwrap_or_else(|e| e.into_inner()).last_focus_wake_at = Some(Instant::now());
             std::thread::sleep(STARTUP_DELAY);
             // Catch up counters in case wake()/refresh_now() fired during startup sleep.
             let (mut seen_fetch, mut seen_reset) = {
@@ -1442,10 +1442,14 @@ mod tests {
     fn focus_cooldown_and_sleep_wall_clock_jump_detection() {
         let mut engine = FeedEngine::new(5);
         let t0 = Instant::now();
-        assert!(engine.can_focus_wake(t0));
+        // Startup seeds last_focus_wake_at (suppressing automatic focus wakes for 30s) without setting last_attempt_at.
+        engine.last_focus_wake_at = Some(t0);
+        assert!(engine.last_attempt_at.is_none());
         assert!(!engine.can_focus_wake(t0 + Duration::from_secs(10)));
         assert!(!engine.can_focus_wake(t0 + Duration::from_secs(29)));
         assert!(engine.can_focus_wake(t0 + Duration::from_secs(30)));
+        assert!(!engine.can_focus_wake(t0 + Duration::from_secs(40)));
+        assert!(engine.can_focus_wake(t0 + Duration::from_secs(60)));
 
         let wall0 = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         let mono0 = Instant::now();
