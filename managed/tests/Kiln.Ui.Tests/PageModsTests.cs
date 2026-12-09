@@ -1395,9 +1395,20 @@ public sealed unsafe class RowDoubleClickTests : IDisposable
         ctx.Nav.EndFrame();
         Assert.Null(ctx.Requested);
 
-        // Activation without pointer hover or with pointer outside the row does not count as a mouse double-click.
+        // Activation without pointer hover, with invalid pointer, via nav Active (e.g. Space/KeypadEnter), or with pointer outside the row
+        // does not count as a mouse double-click.
         Step(page, ctx, 4000, Altars, WidgetsNative.Clicked);
         Step(page, ctx, 4150, Altars, WidgetsNative.Clicked);
+        Assert.Null(ctx.Requested);
+
+        _pointerValid = 0;
+        Step(page, ctx, 4500, Altars, WidgetsNative.Clicked | WidgetsNative.Hovered);
+        Step(page, ctx, 4650, Altars, WidgetsNative.Clicked | WidgetsNative.Hovered);
+        Assert.Null(ctx.Requested);
+        _pointerValid = 1;
+
+        Step(page, ctx, 4800, Altars, WidgetsNative.Clicked | WidgetsNative.Hovered | WidgetsNative.Active);
+        Step(page, ctx, 4950, Altars, WidgetsNative.Clicked | WidgetsNative.Hovered | WidgetsNative.Active);
         Assert.Null(ctx.Requested);
 
         _pointerX = 800;
@@ -1433,5 +1444,46 @@ public sealed unsafe class RowDoubleClickTests : IDisposable
         _tabResult = 0;
         Step(page, ctx, 2160, Altars);
         Assert.Null(ctx.Requested);
+
+        // Moving the pointer off the row and back within DoubleClickMs clears the pending click.
+        Step(page, ctx, 3000, Altars);
+        _pointerX = 800;
+        _pointerY = 800;
+        Step(page, ctx, 3080);
+        _pointerX = 100;
+        _pointerY = 140;
+        Step(page, ctx, 3160, Altars);
+        Assert.Null(ctx.Requested);
+
+        // Keyboard nav / modal appearing between two clicks clears the pending click.
+        Step(page, ctx, 4000, Altars);
+        ctx.NavVisible = true;
+        Step(page, ctx, 4050);
+        ctx.NavVisible = false;
+        Step(page, ctx, 4120, Altars);
+        Assert.Null(ctx.Requested);
+    }
+
+    [Fact]
+    public void Already_selected_row_and_clock_zero_or_nonfinite_behave_cleanly()
+    {
+        var page = MakePage(id => id == PlainKiln.Id, PlainKiln, Altars);
+        var ctx = MakeContext(out _);
+
+        // First click at NowMs == 0 on an already-selected row; second click at 150ms opens settings.
+        Step(page, ctx, 0);
+        Assert.Equal(PlainKiln.Id, page.Library.Selected!.Mod.Id);
+        Step(page, ctx, 0, PlainKiln);
+        Assert.Null(ctx.Requested);
+        Step(page, ctx, 150, PlainKiln);
+        Assert.Equal((ShellSection.Settings, "owner:" + PlainKiln.Id), ctx.Requested);
+
+        // Non-finite timestamps neither open settings nor poison subsequent real clicks.
+        Step(page, ctx, double.NaN, PlainKiln);
+        Assert.Null(ctx.Requested);
+        Step(page, ctx, 1000, PlainKiln);
+        Assert.Null(ctx.Requested);
+        Step(page, ctx, 1150, PlainKiln);
+        Assert.Equal((ShellSection.Settings, "owner:" + PlainKiln.Id), ctx.Requested);
     }
 }

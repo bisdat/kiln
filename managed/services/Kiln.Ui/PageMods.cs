@@ -261,12 +261,17 @@ internal sealed partial class PageMods : IKilnPage
     private bool IsRowDoubleClick(UiDraw ui, ShellPageContext ctx, in UiWidgetState st, string key)
     {
         if (ctx.ModalUp || _engineOpen || ctx.Device == ShellDevice.Gamepad || ctx.NavVisible ||
-            ui.KeyPressed(UiKey.Enter) || !PointerOverRow(ui, st))
+            st.Active || ui.KeyPressed(UiKey.Enter) || !PointerOverRow(ui, st))
         {
             ClearClick();
             return false;
         }
         var now = ctx.NowMs;
+        if (!double.IsFinite(now))
+        {
+            ClearClick();
+            return false;
+        }
         if (string.Equals(_lastClickKey, key, StringComparison.Ordinal) &&
             now >= _lastClickMs && now - _lastClickMs <= DoubleClickMs)
         {
@@ -278,15 +283,12 @@ internal sealed partial class PageMods : IKilnPage
         return false;
     }
 
-    private static bool PointerOverRow(UiDraw ui, in UiWidgetState st)
-    {
-        if (st.Width > 0 && st.Height > 0)
-        {
-            if (!st.Hovered) return false;
-            if (ui.Pointer is { } p && (p.X < st.MinX || p.X > st.MaxX || p.Y < st.MinY || p.Y > st.MaxY)) return false;
-        }
-        return true;
-    }
+    private static bool PointerInRowBounds(UiDraw ui, in UiWidgetState st) =>
+        st.Width > 0 && st.Height > 0 &&
+        ui.Pointer is { } p && p.X >= st.MinX && p.X <= st.MaxX && p.Y >= st.MinY && p.Y <= st.MaxY;
+
+    private static bool PointerOverRow(UiDraw ui, in UiWidgetState st) =>
+        st.Hovered && PointerInRowBounds(ui, st);
 
     // ---- the library ----
 
@@ -302,7 +304,11 @@ internal sealed partial class PageMods : IKilnPage
     private void DrawLibrary(UiDraw ui, ShellPageContext ctx, PageRect r, CatalogSnapshot snap)
     {
         Place(ui, r.X, r.Y);
-        if (!ui.BeginGamePanel("##kiln.mods.library", UiPanelStyle.Book, r.Width / _s, r.Height / _s)) return;
+        if (!ui.BeginGamePanel("##kiln.mods.library", UiPanelStyle.Book, r.Width / _s, r.Height / _s))
+        {
+            ClearClick();
+            return;
+        }
         try
         {
             Head(ui, r);
@@ -378,7 +384,7 @@ internal sealed partial class PageMods : IKilnPage
             _searchFocused = true;
             ctx.Focused(FocusList);
         }
-        if (st.Clicked || st.Active) ClearClick();
+        if (st.Clicked || st.Active || st.Changed) ClearClick();
         _searchTyping = st.Active;
 
         var engine = (int)_lib.Engine;
@@ -391,7 +397,7 @@ internal sealed partial class PageMods : IKilnPage
         ui.Dropdown("##kiln.mods.engine", ref engine, _engines);
         st = ui.LastWidget;
         _engineOpen = st.Active;  // its list is open: Esc / B close it (the shell waits by itself), X / S wait (Shortcuts)
-        if (st.Clicked || st.Active) ClearClick();
+        if (st.Clicked || st.Active || st.Changed || st.Cancelled) ClearClick();
         if (st.Focused) ctx.Focused(FocusEngine);
 
         var tab = (int)_lib.Tab;
@@ -427,8 +433,10 @@ internal sealed partial class PageMods : IKilnPage
             ClearClick();
             return;
         }
+        if (ctx.ModalUp || _engineOpen || ctx.Device == ShellDevice.Gamepad || ctx.NavVisible) ClearClick();
         var focused = false;
         var rowClicked = false;
+        var pendingRowKept = false;
         foreach (var i in _list.Visible)
         {
             if ((uint)i >= (uint)rows.Count) break;
@@ -454,10 +462,17 @@ internal sealed partial class PageMods : IKilnPage
                 if (IsRowDoubleClick(ui, ctx, st, row.Key) && SettingsOf(row) is { } owner)
                     OpenSettings(ctx, owner);
             }
+            else if (string.Equals(_lastClickKey, row.Key, StringComparison.Ordinal))
+            {
+                if (PointerInRowBounds(ui, st)) pendingRowKept = true;
+                else ClearClick();
+            }
             if (st.Focused) focused = true;
         }
         _list.End();
-        if (!rowClicked && (_list.SelectionMoved || _list.Selected != _lib.SelectedIndex)) ClearClick();
+        if (!rowClicked && (_list.SelectionMoved || _list.Selected != _lib.SelectedIndex ||
+                (_lastClickKey is not null && !pendingRowKept)))
+            ClearClick();
         if (_list.SelectionMoved || _list.Selected != _lib.SelectedIndex) _lib.SelectIndex(_list.Selected);
         if (focused || _list.Focused) ctx.Focused(FocusList);
     }

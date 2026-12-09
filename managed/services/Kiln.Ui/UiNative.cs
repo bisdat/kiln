@@ -1360,6 +1360,7 @@ internal static unsafe class UiNative
         ClaimBackOverride = null;
         WindowHoveredOverride = null;
         UiNativeDrawScope.ResetForTests();
+        ModIcons.ResetForTests();
 
         SetTextsOverride = null;
         GraphicsOverride = null;
