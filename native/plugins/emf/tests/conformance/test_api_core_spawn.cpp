@@ -18,8 +18,8 @@
 // runs in a child process (fork_child.h; a check in a child is CK()).
 //
 // A case tagged [differs] asserts what kiln-emf does where that is not what EMF does; the tag's text names the row in
-// docs/kiln/emf-parity.md. [differs?] is a difference the parity table does not say is deliberate (the case asserts
-// what kiln-emf does today). `conformance_test_api_core_spawn --test-case="*[differs*" --list-test-cases` lists both.
+// docs/kiln/emf-parity.md.
+// `conformance_test_api_core_spawn --test-case="*[differs*" --list-test-cases` lists them.
 // Where only the log wording differs, the case asserts Kiln's wording.
 #include <doctest.h>
 
@@ -370,7 +370,7 @@ TEST_CASE("api v2: destroy never removes a player (reference.md: \"never a playe
     CHECK(logged("destroy refused: players (1..1023) are never destroyed"));  // EMF: "destroy refused: entity 7 is a player"
 }
 
-TEST_CASE("api v2: destroy refuses an id in 1..1023 by its number, and does not look at what the entity has (this file's own case) [differs?]") {
+TEST_CASE("api v2: destroy refuses an id in 1..1023 by its number, and does not look at what the entity has (this file's own case) [differs] (destroy (2): by design)") {
     // EMF looks for a PlayerState on the entity; kiln-emf (like kiln.spawn's destroy) refuses by number: an entity in the
     // players' range that is no player is refused, and the id of a player above it would not be (the game gives players
     // 1..1023, so the difference does not show in a game).

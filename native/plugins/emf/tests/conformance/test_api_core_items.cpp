@@ -24,8 +24,8 @@
 // (Case 25, the v5 table, is in test_api_core_spawn.cpp: it names spawn_ex too.)
 //
 // A case tagged [differs] asserts what kiln-emf does where that is not what EMF does; the tag's text names the row in
-// docs/kiln/emf-parity.md. [differs?] is a difference the parity table does not say is deliberate (the case asserts
-// what kiln-emf does today). `conformance_test_api_core_items --test-case="*[differs*" --list-test-cases` lists both.
+// docs/kiln/emf-parity.md.
+// `conformance_test_api_core_items --test-case="*[differs*" --list-test-cases` lists them.
 // Where only the log wording differs, the case asserts Kiln's wording. refuse() is a test stub that records every call and
 // whether the call said "once" (the keep-it-to-once rule is util.cpp's, Win32, not linked here).
 #include <doctest.h>
@@ -352,7 +352,7 @@ TEST_CASE("api v29: item_name and game_language through the game's text; nothing
     CHECK(api->game_language(nullptr, 0) == 3);
 }
 
-TEST_CASE("api v5: list, find and describe items through the world's item registry [differs?]") {
+TEST_CASE("api v5: list, find and describe items through the world's item registry [differs] (find_item (5): by design)") {
     // EMF reads the registry singleton of the world it is given, so a world without one has no items. kiln-emf asks
     // kiln.items' one catalog and does not look at the world argument at all (api_game.cpp, api_find_item).
     Fixture f;
@@ -402,7 +402,7 @@ TEST_CASE("api sizes: item_info takes the v5 size (the end of name, not sizeof) 
 }
 
 // ---- v7: item definition writes ----
-TEST_CASE("api v7: item_data gives the ItemInfo and its size; set_item_max_stack changes every live world's registry [differs?]") {
+TEST_CASE("api v7: item_data gives the ItemInfo and its size; set_item_max_stack changes every live world's registry [differs] (item_data, set_item_max_stack (7): by design)") {
     // EMF takes item_data and set_item_max_stack from any thread while a world runs (set_item_max_stack changes the
     // registry of every live world). kiln-emf wants the world's thread for both (item_data on the world passed, the max
     // stack on the tick thread: api_game.cpp) and makes one kiln.content call, as the owner of the calling mod.
@@ -447,7 +447,7 @@ TEST_CASE("api v8: put_items is in the table") {
     CHECK(f.table.put_items);
 }
 
-TEST_CASE("api v8: put_items queues a request for the server world; bad input or no inventory feature is refused [differs?]") {
+TEST_CASE("api v8: put_items queues a request for the server world; bad input or no inventory feature is refused [differs] (put_items (8): by design)") {
     // EMF checks the item against the world's registry at the call (an unknown item is false, "unknown item"). kiln-emf
     // leaves that to kiln.items: an item id the registry does not have is accepted and comes back as done 0 in the result
     // callback (KILN_ITEMS_UNKNOWN_ITEM). The no-service wording differs too (the log only).
@@ -568,7 +568,7 @@ TEST_CASE("api sizes: wheel_open (v10) and put_items_ex / take_items (v11) take 
     CHECK(g_requests.size() == 2);
 }
 
-TEST_CASE("api: repeated put_items refusals are logged at most every 10 s [differs?]") {
+TEST_CASE("api: repeated put_items refusals are logged at most every 10 s [differs] (put_items (8): by design)") {
     // EMF logs a repeated refusal at most every 10 s (a refusal 10 s later is logged again). kiln-emf asks for "once"
     // (util.cpp's refuse keeps one line per mod, function and reason for the life of the process): there is no clock, so a
     // refusal is never logged a second time. The rule itself is util.cpp's (Win32, not linked): the case checks that

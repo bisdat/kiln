@@ -19,8 +19,8 @@
 // registrations, the open wheel and the lines in module statics that have no reset. A check in a child is CK().
 //
 // A case tagged [differs] asserts what kiln-emf does where that is not what EMF does; the tag's text names the row in
-// docs/kiln/emf-parity.md. [differs?] is a difference the parity table does not say is deliberate (the case asserts
-// what kiln-emf does today). `conformance_test_api_core_ui --test-case="*[differs*" --list-test-cases` lists both.
+// docs/kiln/emf-parity.md.
+// `conformance_test_api_core_ui --test-case="*[differs*" --list-test-cases` lists them.
 // Where only the log wording differs, the case asserts Kiln's wording.
 #include <doctest.h>
 
@@ -256,7 +256,7 @@ void wheel_result_cb(EmfWorld* w, int choice, void* user) {
 }  // namespace
 
 // ---- v6: commands ----
-TEST_CASE("api v6: register_command adds a command that replies through command_reply [differs?]") {
+TEST_CASE("api v6: register_command adds a command that replies through command_reply [differs] (register_command (6): by design)") {
     // EMF refuses a second register_command of a name, even for the same function. kiln-emf takes the same function with the
     // same user value again as an update of the first (the help and flags are replaced) and answers true (commands.cpp, add).
     in_child("register_command", [](ChildChecks& ck) {
@@ -301,7 +301,7 @@ TEST_CASE("api v6: register_command adds a command that replies through command_
 }
 
 // ---- v10: radial wheel and notify ----
-TEST_CASE("api v10: wheel_open validates, copies the entries and asks the overlay [differs?]") {
+TEST_CASE("api v10: wheel_open validates, copies the entries and asks the overlay [differs] (wheel_open (10): by design)") {
     // EMF refuses a definition whose items array has a NULL label ("ok", NULL). kiln-emf takes a NULL label as an empty one
     // (v26_model.cpp, copy_wheel_def: "a NULL label is empty") and opens the wheel. Another difference that is kiln-emf's
     // own: it refuses a wheel while one is open (its own record of the one wheel kiln.ui allows), where EMF's overlay hook
@@ -332,7 +332,7 @@ TEST_CASE("api v10: wheel_open validates, copies the entries and asks the overla
         CK(g_wheel.title == "Villager 1025");
         CK((g_wheel.items == std::vector<std::string>{"Mace", "Shield"}));
         CK(g_wheel.hold_key == 0x4A);
-        CK(g_wheel.owner == 7);  // kiln-emf's own owner: kiln.ui sees one plugin's wheel, not the mod's
+        CK(g_wheel.owner == 7);  // kiln-emf's own owner, by design: kiln.ui has one global wheel, owned by the plugin
         // a wheel is open: another one is refused (kiln.ui allows one)
         CK(!api->wheel_open(&w));
         CK(logged("wheel_open refused: another wheel is open"));

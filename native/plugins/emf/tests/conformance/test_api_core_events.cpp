@@ -20,15 +20,15 @@
 //  - 63 "api: a refusal logged once is logged again in a later hosted session (a new world)": the keep-it-to-once rule
 //    is util.cpp's refuse() (Win32, not linked here; the stub of this file records every call). Its key is the mod, the
 //    function and the reason for the life of the process, so a later hosted session does not log it again. EMF logs it
-//    again in a new world. The parity table has no row for that [differs?: refuse(once) is never reset by a session; see the
-//    report of this batch].
+//    again in a new world. This is deliberate (process-scoped log deduplication across ticks and rejoins; parity table, put_items
+//    row): refuse(once) is never reset by a session.
 //
 // Every case runs in a child process (fork_child.h): api_events.cpp keeps its programs, events and the "worlds are set up"
 // latch in module statics that have no reset. A check in a child is CK().
 //
 // A case tagged [differs] asserts what kiln-emf does where that is not what EMF does; the tag's text names the row in
-// docs/kiln/emf-parity.md. [differs?] is a difference the parity table does not say is deliberate (the case asserts
-// what kiln-emf does today). `conformance_test_api_core_events --test-case="*[differs*" --list-test-cases` lists both.
+// docs/kiln/emf-parity.md.
+// `conformance_test_api_core_events --test-case="*[differs*" --list-test-cases` lists them.
 // Where only the log wording differs, the case asserts Kiln's wording.
 #include <doctest.h>
 
@@ -360,7 +360,7 @@ TEST_CASE("api v3: version 3 with the event functions filled in") {
     });
 }
 
-TEST_CASE("api v3: register_program_def queues a program with its event lists [differs?]") {
+TEST_CASE("api v3: register_program_def queues a program with its event lists [differs] (register_program_def (2/16): by design)") {
     // EMF checks a program's event names when it takes the definition ("not valid" is no name: refused at the call).
     // kiln-emf passes the names to kiln.world and does not look at them at the call; kiln.world checks them when the
     // world registers its programs (kiln_world.h, register_program), so the call answers true here.
@@ -493,7 +493,7 @@ void v3b_program(void* ctx, void*) {
 }
 }  // namespace
 
-TEST_CASE("api v3: events without a timestamp are not stamped; odd-sized events are not read [differs?]") {
+TEST_CASE("api v3: events without a timestamp are not stamped; odd-sized events are not read [differs] (read_events (3): by design)") {
     // EMF asks the game's reflection whether an event type has a timestamp, and refuses read_events for an event whose
     // size is not a multiple of 8 (two events of 12 bytes are not read: 0). kiln-emf keeps a list of the seven known
     // event types that have no timestamp (api_events.cpp, has_timestamp) and stamps every other type, and it reads an
@@ -618,7 +618,7 @@ TEST_CASE("api v8: version 8 with program_singleton and program_read_other") {
     });
 }
 
-TEST_CASE("api v8: register_program_def takes singletons and other_read; a v3-sized definition still works [differs?]") {
+TEST_CASE("api v8: register_program_def takes singletons and other_read; a v3-sized definition still works [differs] (register_program_def (2/16): by design)") {
     // An unknown component name ("NoSuchComponent") is refused by EMF at the call. kiln-emf hands the names to kiln.world,
     // which checks them when the world registers its programs, so the call is accepted here.
     in_child("v8 def", [](ChildChecks& ck) {
@@ -647,7 +647,7 @@ TEST_CASE("api v8: register_program_def takes singletons and other_read; a v3-si
     });
 }
 
-TEST_CASE("api v8: program_singleton and program_read_other inside the program; checked once against getComponent [differs?]") {
+TEST_CASE("api v8: program_singleton and program_read_other inside the program; checked once against getComponent [differs] (program_singleton, program_read_other (8): by design)") {
     // EMF cross-checks the other-read accessor of the iterator against getComponent once per world before it trusts it.
     // kiln-emf has no such check: the accessor kiln.world's iterator slot holds goes to kiln.world's read_other as it is
     // (the slot layout is kiln.world's own, see kiln_world.h), so the first call is answered without a "match" check. The
@@ -669,7 +669,7 @@ TEST_CASE("api v8: program_singleton and program_read_other inside the program; 
     });
 }
 
-TEST_CASE("api v8: an accessor that disagrees with getComponent is refused for good in that world [differs?]") {
+TEST_CASE("api v8: an accessor that disagrees with getComponent is refused for good in that world [differs] (program_read_other (8): by design)") {
     // There is no getComponent cross-check in kiln-emf (see the case above): an accessor that points somewhere else than
     // getComponent would is read as it is, and the mod gets that pointer (EMF: null, and the accessor is refused for good).
     in_child("v8 lie", [](ChildChecks& ck) {
@@ -682,7 +682,7 @@ TEST_CASE("api v8: an accessor that disagrees with getComponent is refused for g
     });
 }
 
-TEST_CASE("api v8: a singleton the iterator gives differently from the world's singleton map is refused [differs?]") {
+TEST_CASE("api v8: a singleton the iterator gives differently from the world's singleton map is refused [differs] (program_singleton (8): by design)") {
     // Same: the singleton slot of the iterator is passed on without a look at the world's singleton map.
     in_child("v8 singleton lie", [](ChildChecks& ck) {
         Fixture f;
@@ -820,7 +820,7 @@ TEST_CASE("api v16: a v8-sized program definition has no other_write; writes out
     });
 }
 
-TEST_CASE("api v16: a write with no accessor in its iterator slot is refused and says so [differs?]") {
+TEST_CASE("api v16: a write with no accessor in its iterator slot is refused and says so [differs] (program_write_other (16): by design)") {
     // EMF looks at the slot and does not call the game's writeOther without an accessor ("has no write accessor in slot 2").
     // kiln-emf passes whatever the slot holds to kiln.world's write_other (here the accessor 0, which the fake answers with
     // nothing), so the mod gets null as well but the call is made and no such line is logged.
@@ -848,7 +848,7 @@ TEST_CASE("api v16: a component in both other_read and other_write is written th
     });
 }
 
-TEST_CASE("api v16: the first write is checked through readOther; an accessor that disagrees is never written through [differs?]") {
+TEST_CASE("api v16: the first write is checked through readOther; an accessor that disagrees is never written through [differs] (program_write_other (16): by design)") {
     // No readOther check before the first write: kiln.world's write_other is asked straight away. Where EMF finds the
     // write accessor disagreeing with getComponent (here "lie") it writes nothing; kiln-emf has nothing to disagree with.
     in_child("v16 lie", [](ChildChecks& ck) {
@@ -865,7 +865,7 @@ TEST_CASE("api v16: the first write is checked through readOther; an accessor th
     });
 }
 
-TEST_CASE("api v16: an inconclusive first check (readOther or getComponent gives NULL) writes nothing, checks again [differs?]") {
+TEST_CASE("api v16: an inconclusive first check (readOther or getComponent gives NULL) writes nothing, checks again [differs] (program_write_other (16): by design)") {
     // kiln.world's write_other answers null for an entity it does not have a component for (7 and 43 here); the writes of
     // an entity it has go through at once (42). EMF's "inconclusive check" lines are not written: there is no check.
     in_child("v16 inconclusive", [](ChildChecks& ck) {

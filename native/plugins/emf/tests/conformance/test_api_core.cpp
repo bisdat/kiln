@@ -22,8 +22,8 @@
 // child finished and that none of its checks failed.
 //
 // A case tagged [differs] asserts what kiln-emf does where that is not what EMF does; the tag's text names the row in
-// docs/kiln/emf-parity.md. [differs?] is a difference the parity table does not say is deliberate (the case asserts
-// what kiln-emf does today). `conformance_test_api_core --test-case="*[differs*" --list-test-cases` lists both.
+// docs/kiln/emf-parity.md.
+// `conformance_test_api_core --test-case="*[differs*" --list-test-cases` lists them.
 //
 // ---------------------------------------------------------------------------------------------------------------------
 // All 63 cases of EMF's tests/test_api.cpp, in file order: where each is re-seated, or why it is left out.
@@ -516,7 +516,7 @@ TEST_CASE("api: log of a loaded mod's name goes under that mod's own owner, with
     });
 }
 
-TEST_CASE("api: run_on_world with a world kind that does not exist is refused and logged, a callback runs on its kind's step only (this file's own case) [differs?]") {
+TEST_CASE("api: run_on_world with a world kind that does not exist is refused and logged, a callback runs on its kind's step only (this file's own case) [differs] (run_on_world (1): by design)") {
     // EMF queues a callback for any kind number (one for a kind that never steps stays queued); kiln-emf refuses a kind
     // above EMF_WORLD_CLIENT (api_core.cpp, api_run_on_world) and says so. EMF_WORLD_PREDICTION is accepted by both and
     // never runs (no prediction world steps through kiln-emf's table).
@@ -657,7 +657,7 @@ TEST_CASE("api v9: server_session counts the hosted sessions the core has seen s
     });
 }
 
-TEST_CASE("api: unconfirmed tick fields give 0 and are reported once per core (not once per process) [differs?]") {
+TEST_CASE("api: unconfirmed tick fields give 0 and are reported once per core (not once per process) [differs] (world_tick, ecs_time_ns (1): by design)") {
     // EMF: when the tick fields are not confirmed on the build, world_tick / ecs_time_ns give 0 and the core says so once
     // ("world_tick / ecs_time_ns give 0"). kiln-emf gives 0 as well (a layout constant of the sigdb is missing), but says
     // nothing about it: its one "layout:" line is written once per process, the first time any call needs the layout,
