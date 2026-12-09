@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: MIT
+// The commands against fake sources (no pipe, no game): what each one answers, EMF's limits and error codes, and that a
+// command this bridge does not have is unknown and not advertised.
+#include <doctest.h>
+
+#include <deque>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "json.h"
+#include "protocol.h"
+#include "service.h"
+
+using namespace kiln::devbridge;
+
+namespace {
+
+struct Rig {
+    uint64_t clock = 1000;
+    LogRing ring{50};
+    std::vector<std::pair<ClientId, std::string>> sent;
+    std::vector<ClientId> kicked;
+    bool world = false, player = false;
+    std::function<void(std::string)> state_done;  // a state request waiting for its answer
+    struct Console {
+        std::string text;
+        uint32_t timeout;
+        std::function<void(ConsoleResult)> done;
+    };
+    std::deque<Console> consoles;
+    Refusal quit_answer;
+    int quits = 0;
+    std::unique_ptr<Service> svc;
+
+    Rig() {
+        Sources s;
+        s.hello.kiln_version = "0.2.0-dev.99";
+        s.hello.bridge_version = "kiln-devbridge test";
+        s.hello.api_version = 1;
+        s.hello.exe_sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        s.hello.verified = true;
+        s.hello.hooks_enabled = true;
+        s.hello.pid = 4242;
+        s.now_ms = [this] { return clock; };
+        s.console = [this](const std::string& text, uint32_t timeout, std::function<void(ConsoleResult)> done) {
+            consoles.push_back({text, timeout, std::move(done)});
+        };
+        s.state = [this](std::function<void(std::string)> done) { state_done = std::move(done); };
+        s.mods = [] { return std::string(R"("mods":[{"id":"x"}],"sources":{"mods.json":"ok"})"); };
+        s.log = &ring;
+        s.world_running = [this] { return world; };
+        s.player_exists = [this] { return player; };
+        s.quit = [this] {
+            if (!quit_answer.refused()) ++quits;
+            return quit_answer;
+        };
+        Output o;
+        o.send = [this](ClientId c, std::string line, bool) { sent.emplace_back(c, std::move(line)); };
+        o.disconnect = [this](ClientId c) { kicked.push_back(c); };
+        svc = std::make_unique<Service>(std::move(s), std::move(o));
+        svc->on_connect(1);
+    }
+    json::Value last(ClientId c = 1) {
+        for (auto it = sent.rbegin(); it != sent.rend(); ++it)
+            if (it->first == c) {
+                auto r = json::parse(it->second);
+                REQUIRE_MESSAGE(r.value, it->second);
+                return *r.value;
+            }
+        FAIL("nothing was sent");
+        return {};
+    }
+    void say(const std::string& line, ClientId c = 1) { svc->on_line(c, line); }
+    void advance(uint64_t ms) {
+        clock += ms;
+        svc->poll();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("service hello: EMF's fields, Kiln's values, and exactly the commands this bridge has") {
+    Rig r;
+    r.say(R"({"id":1,"cmd":"hello"})");
+    const auto h = r.last();
+    CHECK(h.get("id")->n == 1);
+    CHECK(h.get("ok")->b);
+    CHECK(h.get("emf")->s == "0.2.0-dev.99");  // the field EMF's client reads; the value is Kiln's version
+    CHECK(h.get("kiln")->s == "0.2.0-dev.99");
+    CHECK(h.get("bridge")->s == "kiln-devbridge test");
+    CHECK(h.get("api")->n == 1);
+    CHECK(h.get("game_build")->s == "sha256:0123456789abcdef");
+    CHECK(h.get("exe_sha256")->s.size() == 64);
+    CHECK(h.get("verified")->b);
+    CHECK(h.get("process")->s == "client");
+    CHECK(h.get("pid")->n == 4242);
+    CHECK(h.get("protocol")->n == 1);
+    CHECK(h.get("max_clients")->n == 8);
+    CHECK(h.get("events")->arr.empty());
+    std::vector<std::string> names;
+    for (const auto& c : h.get("commands")->arr) names.push_back(c.s);
+    CHECK(names == std::vector<std::string>{"hello", "console", "state", "mods", "log", "wait", "quit"});
+    CHECK(names == command_names());
+}
+
+TEST_CASE("service: EMF's other commands are unknown and say which ones there are") {
+    Rig r;
+    for (const char* cmd : {"screenshot", "mod_key", "events", "load_world", "join", "nope"}) {
+        r.say(std::string(R"({"id":"q","cmd":")") + cmd + R"("})");
+        const auto e = r.last();
+        CHECK_FALSE(e.get("ok")->b);
+        CHECK(e.get("code")->s == "unknown_command");
+        CHECK(e.get("error")->s.find("hello, console, state, mods, log, wait, quit") != std::string::npos);
+    }
+}
+
+TEST_CASE("service: a hello for a game without an exe identity says unknown") {
+    Rig r;
+    Sources s;
+    s.hello.pid = 1;
+    std::vector<std::string> out;
+    Output o;
+    o.send = [&](ClientId, std::string line, bool) { out.push_back(line); };
+    Service svc(s, o);
+    svc.on_connect(1);
+    svc.on_line(1, R"({"id":1,"cmd":"hello"})");
+    REQUIRE(out.size() == 1);
+    CHECK(json::parse(out[0]).value->get("game_build")->s == "unknown");
+}
+
+TEST_CASE("service state: the snapshot's members and the log's number") {
+    Rig r;
+    r.ring.push("line");
+    r.say(R"({"id":2,"cmd":"state"})");
+    CHECK(r.sent.empty());  // waiting for the source
+    REQUIRE(r.state_done);
+    r.state_done(R"({"side":"client","world":{"status":"none"}})");
+    const auto s = r.last();
+    CHECK(s.get("ok")->b);
+    CHECK(s.get("world")->get("status")->s == "none");
+    CHECK(s.get("log_seq")->n == 1);
+    r.say(R"({"id":3,"cmd":"state"})");
+    r.state_done("not an object");
+    CHECK(r.last().get("code")->s == "unavailable");
+    r.say(R"({"id":4,"cmd":"state"})");
+    r.advance(2500);  // the source never answered
+    CHECK(r.last().get("code")->s == "timeout");
+}
+
+TEST_CASE("service mods: the source's members are the answer") {
+    Rig r;
+    r.say(R"({"id":2,"cmd":"mods"})");
+    const auto m = r.last();
+    CHECK(m.get("ok")->b);
+    CHECK(m.get("mods")->arr[0].get("id")->s == "x");
+    CHECK(m.get("sources")->get("mods.json")->s == "ok");
+}
+
+TEST_CASE("service wait: for the world, for the player, for a log line, with a timeout") {
+    Rig r;
+    r.say(R"({"id":1,"cmd":"wait","for":"world","timeout_ms":5000})");
+    r.say(R"({"id":2,"cmd":"wait","for":"player","timeout_ms":500})");
+    r.say(R"({"id":3,"cmd":"wait","for":"log","match":"ready","timeout_ms":5000})");
+    CHECK(r.sent.empty());
+    r.ring.push("[I] nothing yet");
+    r.advance(10);
+    CHECK(r.sent.empty());
+    r.ring.push("[I] [x] ready now");
+    r.advance(10);
+    REQUIRE(r.sent.size() == 1);
+    CHECK(r.last().get("id")->n == 3);
+    CHECK(r.last().get("seq")->n == 2);
+    r.world = true;
+    r.advance(10);
+    CHECK(r.last().get("id")->n == 1);
+    r.advance(600);  // the player never came
+    CHECK(r.last().get("id")->n == 2);
+    CHECK(r.last().get("code")->s == "timeout");
+    // the world is already running: answered at once
+    r.say(R"({"id":4,"cmd":"wait","for":"world"})");
+    CHECK(r.last().get("id")->n == 4);
+    CHECK(r.last().get("ok")->b);
+    // a wait for log by default only sees lines from now on
+    r.ring.push("[I] ready again");
+    r.say(R"({"id":5,"cmd":"wait","for":"log","match":"ready","timeout_ms":100})");
+    r.advance(10);
+    CHECK(r.sent.back().second.find("\"id\":5") == std::string::npos);
+    r.say(R"({"id":6,"cmd":"wait","for":"log","match":"ready","since":0,"timeout_ms":100})");
+    CHECK(r.last().get("id")->n == 6);  // since 0 reads the ring from its start
+    // bad requests
+    r.say(R"({"id":7,"cmd":"wait","for":"moon"})");
+    CHECK(r.last().get("code")->s == "bad_request");
+    r.say(R"({"id":8,"cmd":"wait","for":"log"})");
+    CHECK(r.last().get("code")->s == "bad_request");
+}
+
+TEST_CASE("service log: the tail, since, missed lines, follow") {
+    Rig r;
+    for (int i = 1; i <= 120; ++i) r.ring.push("line " + std::to_string(i));  // the ring keeps 50: 71..120
+    r.say(R"({"id":1,"cmd":"log"})");  // by default the newest lines (up to 100, here all 50 kept)
+    auto l = r.last();
+    CHECK(l.get("lines")->arr.size() == 50);
+    CHECK(l.get("last")->n == 120);
+    CHECK_FALSE(l.get("more")->b);
+    CHECK_FALSE(l.get("following")->b);
+    CHECK(l.get("missed") == nullptr);
+    r.say(R"({"id":2,"cmd":"log","since":10,"max":5})");
+    l = r.last();
+    CHECK(l.get("lines")->arr.size() == 5);
+    CHECK(l.get("lines")->arr[0].get("seq")->n == 71);
+    CHECK(l.get("missed")->n == 60);  // 11..70 fell out of the ring
+    CHECK(l.get("more")->b);
+    r.say(R"({"id":3,"cmd":"log","since":120,"follow":true})");
+    l = r.last();
+    CHECK(l.get("lines")->arr.empty());
+    CHECK(l.get("following")->b);
+    r.ring.push("a new line");
+    r.advance(10);
+    auto e = r.last();
+    CHECK(e.get("event")->s == "log");
+    CHECK(e.get("seq")->n == 121);
+    CHECK(e.get("line")->s == "a new line");
+    r.say(R"({"id":4,"cmd":"log","follow":false,"max":1})");
+    CHECK_FALSE(r.last().get("following")->b);
+    const size_t before = r.sent.size();
+    r.ring.push("not pushed any more");
+    r.advance(10);
+    CHECK(r.sent.size() == before);
+    r.say(R"({"id":5,"cmd":"log","max":0})");
+    CHECK(r.last().get("code")->s == "bad_request");
+}
+
+TEST_CASE("service log: bytes that are not UTF-8 go out as U+FFFD") {
+    Rig r;
+    r.ring.push("bad \xFF\xFE bytes");
+    r.say(R"({"id":1,"cmd":"log","since":0})");
+    CHECK(r.last().get("lines")->arr[0].get("line")->s == "bad \xEF\xBF\xBD\xEF\xBF\xBD bytes");
+}
+
+TEST_CASE("service console: validation, the runner's answers, needs_world, timeout") {
+    Rig r;
+    r.say(R"({"id":1,"cmd":"console"})");
+    CHECK(r.last().get("code")->s == "bad_request");
+    r.say(R"({"id":2,"cmd":"console","text":"a\nb"})");
+    CHECK(r.last().get("code")->s == "bad_request");
+    r.say(R"({"id":3,"cmd":"console","text":"// hi"})");
+    CHECK(r.last().get("code")->s == "bad_request");
+    r.say(R"({"id":4,"cmd":"console","text":"x","timeout_ms":0})");
+    CHECK(r.last().get("code")->s == "bad_request");
+    r.say(std::string(R"({"id":5,"cmd":"console","text":")") + std::string(2001, 'x') + "\"}");
+    CHECK(r.last().get("error")->s == "text is longer than 2000 bytes");
+    CHECK(r.consoles.empty());
+
+    r.say(R"({"id":6,"cmd":"console","text":"time set 7","timeout_ms":3000})");
+    REQUIRE(r.consoles.size() == 1);
+    CHECK(r.consoles[0].text == "time set 7");
+    CHECK(r.consoles[0].timeout == 3000);
+    const size_t n = r.sent.size();
+    ConsoleResult ok;
+    ok.status = "ran";
+    ok.ok = true;
+    ok.lines = {"time is 7.0"};
+    r.consoles[0].done(ok);
+    CHECK(r.sent.size() == n + 1);
+    auto a = r.last();
+    CHECK(a.get("id")->n == 6);
+    CHECK(a.get("ok")->b);
+    CHECK(a.get("status")->s == "ran");
+    CHECK(a.get("command_ok")->b);
+    CHECK(a.get("output")->arr[0].s == "time is 7.0");
+    CHECK(a.get("log_seq") != nullptr);
+
+    r.say(R"({"id":7,"cmd":"console","text":"time"})");
+    ConsoleResult nw;
+    nw.status = "needs_world";
+    nw.error = "no world";
+    r.consoles[1].done(nw);
+    a = r.last();
+    CHECK(a.get("ok")->b);  // EMF answers ok with the status
+    CHECK(a.get("status")->s == "needs_world");
+    CHECK(a.get("error")->s == "no world");
+
+    r.say(R"({"id":8,"cmd":"console","text":"slow"})");
+    ConsoleResult to;
+    to.status = "timeout";
+    to.error = "the world took the line but did not answer in time";
+    r.consoles[2].done(to);
+    a = r.last();
+    CHECK_FALSE(a.get("ok")->b);
+    CHECK(a.get("code")->s == "timeout");
+    CHECK(a.get("output") != nullptr);  // what there is comes with the error, as EMF does
+}
+
+TEST_CASE("service console: a runner that never answers is timed out by the service; a late answer is ignored") {
+    Rig r;
+    r.say(R"({"id":1,"cmd":"console","text":"x","timeout_ms":1000})");
+    r.advance(1000 + kConsoleBackstopMs + 10);
+    CHECK(r.last().get("code")->s == "timeout");
+    const size_t n = r.sent.size();
+    ConsoleResult late;
+    late.status = "ran";
+    r.consoles[0].done(late);
+    CHECK(r.sent.size() == n);
+}
+
+TEST_CASE("service console: 8 lines may wait, the ninth is busy, and an answer frees a place") {
+    Rig r;
+    for (int i = 0; i < 8; ++i) r.say("{\"id\":" + std::to_string(i) + ",\"cmd\":\"console\",\"text\":\"x\"}");
+    CHECK(r.consoles.size() == 8);
+    r.say(R"({"id":99,"cmd":"console","text":"x"})");
+    CHECK(r.last().get("code")->s == "busy");
+    ConsoleResult ok;
+    ok.status = "ran";
+    r.consoles[0].done(ok);
+    r.say(R"({"id":100,"cmd":"console","text":"x"})");
+    CHECK(r.consoles.size() == 9);
+}
+
+TEST_CASE("service: 8 requests waiting per client at most") {
+    Rig r;
+    for (int i = 0; i < 8; ++i) r.say("{\"id\":" + std::to_string(i) + ",\"cmd\":\"wait\",\"for\":\"world\"}");
+    r.say(R"({"id":99,"cmd":"wait","for":"world"})");
+    CHECK(r.last().get("code")->s == "busy");
+    r.world = true;
+    r.advance(1);
+    CHECK(r.sent.size() == 9);  // the eight answered, and the busy
+}
+
+TEST_CASE("service quit: answered quitting, or why not") {
+    Rig r;
+    r.say(R"({"id":1,"cmd":"quit"})");
+    CHECK(r.last().get("quitting")->b);
+    CHECK(r.quits == 1);
+    r.quit_answer = Refusal{"unavailable", "the dedicated server is stopped in its own window"};
+    r.say(R"({"id":2,"cmd":"quit"})");
+    CHECK(r.last().get("code")->s == "unavailable");
+}
+
+TEST_CASE("service: five bad lines in a row disconnect; a good one in between starts the count again") {
+    Rig r;
+    for (int i = 0; i < 4; ++i) r.say("garbage");
+    CHECK(r.kicked.empty());
+    r.say(R"({"id":1,"cmd":"hello"})");
+    for (int i = 0; i < 4; ++i) r.say("{}");  // no id, no cmd
+    CHECK(r.kicked.empty());
+    r.say("[1]");
+    CHECK(r.kicked == std::vector<ClientId>{1});
+    CHECK(r.last().get("error")->s.find("5 bad lines in a row: disconnected") != std::string::npos);
+}
+
+TEST_CASE("service: a line over the limit counts as a bad line; blank lines and CRLF are fine") {
+    Rig r;
+    r.svc->on_too_long(1);
+    CHECK(r.last().get("error")->s == "the line is longer than 64 KiB");
+    const size_t n = r.sent.size();
+    r.say("");
+    r.say("   \r");
+    CHECK(r.sent.size() == n);
+    r.say("{\"id\":1,\"cmd\":\"hello\"}\r");
+    CHECK(r.last().get("ok")->b);
+    r.say(R"({"id":"a very long id )" + std::string(300, 'x') + R"(","cmd":"hello"})");
+    CHECK(r.last().get("error")->s == "id is longer than 200 bytes");
+}
+
+TEST_CASE("service: a client that leaves takes its waiting requests with it") {
+    Rig r;
+    r.say(R"({"id":1,"cmd":"wait","for":"world","timeout_ms":100})");
+    r.svc->on_disconnect(1);
+    r.advance(500);
+    CHECK(r.sent.empty());
+    CHECK(r.svc->clients() == 0);
+    r.say(R"({"id":2,"cmd":"hello"})");  // a line from a client that is gone is ignored
+    CHECK(r.sent.empty());
+}
