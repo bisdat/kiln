@@ -167,6 +167,7 @@ struct OwnerOffsets {
     int64_t actor_used_item = -1, actor_ammo_item = -1, actor_break_hier = -1;
     int64_t ctx_iter_ctx = -1, imp_parent = -1, imp_root_override = -1, imp_break_hier = -1;
     int64_t cmd_comp_count = -1, cmd_comps = -1, cmd_world_tag = -1;
+    int64_t storage_next_id = -1;
 } g_owner_offs;
 
 bool seh_actor_hint(uintptr_t actor_iter, const uint8_t* params, uint32_t* spawner, uint32_t* used_item,
@@ -209,7 +210,8 @@ bool seh_impact_hint(uintptr_t ctx, const uint8_t* params, uint32_t* impact_id, 
                           : 0u;
         if (!*parent && !*root_override && ctx && g_owner_offs.ctx_iter_ctx >= 0 && g_current_entity_id) {
             const auto iter_ctx = *reinterpret_cast<const uintptr_t*>(ctx + g_owner_offs.ctx_iter_ctx);
-            if (iter_ctx) g_current_entity_id(iter_ctx, parent);
+            const auto iter = iter_ctx ? *reinterpret_cast<const uintptr_t*>(iter_ctx) : 0;
+            if (iter) g_current_entity_id(iter, parent);
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -287,6 +289,13 @@ uint32_t* __fastcall hk_cmd_create(uintptr_t queue, uint32_t* out_id, uint32_t m
     uint32_t* const res = g_hk_cmd_create.call<uint32_t*>(queue, out_id, meta, id_override, spec);
     if (kspawn::owner::Registry* const reg = g_owner_reg.load(std::memory_order_acquire)) {
         if (world_ready()) {
+            if (g_owner_offs.storage_next_id >= 0) {
+                const uintptr_t s = storage_ptr();
+                if (s) {
+                    const uint64_t swt = static_cast<uint64_t>(s + static_cast<uintptr_t>(g_owner_offs.storage_next_id));
+                    if (reg->fast_server_world_tag() != swt) reg->set_server_world_tag(swt);
+                }
+            }
             kspawn::owner::CaptureIn cap{};
             if (seh_cmd_create_snapshot(queue, out_id, spec, &cap)) {
                 cap.hint = kspawn::owner::thread_hint();
@@ -521,6 +530,8 @@ void init_owner_hooks(const KilnApi* api, KilnOwner owner) {
         !cst(api, "items/cmd_create.comps", &offs.cmd_comps) ||
         !cst(api, "items/cmd_create.world_tag", &offs.cmd_world_tag))
         return;
+    int64_t next_id_off = -1;
+    if (cst(api, "items/storage.next_id", &next_id_off) && next_id_off > 0) offs.storage_next_id = next_id_off;
     g_owner_offs = offs;
     g_current_entity_id = reinterpret_cast<CurrentEntityIdFn>(a_cur);
     if (!g_hk_actor_spawn.install(api, owner, a_actor, reinterpret_cast<void*>(&hk_actor_spawn),
@@ -589,6 +600,11 @@ bool can_list_entities() { return g_have_entities; }
 bool world_ready() { return world_ptr() != 0; }
 bool can_track_owner() { return g_owner_ok.load(std::memory_order_acquire); }
 void attach_owner_registry(kspawn::owner::Registry* reg) { g_owner_reg.store(reg, std::memory_order_release); }
+uint64_t server_world_tag() {
+    if (g_owner_offs.storage_next_id < 0) return 0;
+    const uintptr_t s = storage_ptr();
+    return s ? static_cast<uint64_t>(s + static_cast<uintptr_t>(g_owner_offs.storage_next_id)) : 0;
+}
 bool world_from_core() { return g_core_world != nullptr; }
 
 int64_t ecs_now() {

@@ -151,6 +151,7 @@ int64_t ecs_now() { return 1000000000000ll; }
 int64_t tick_period() { return 16666667; }
 bool can_track_owner() { return g_owner_cap.load(); }
 void attach_owner_registry(kspawn::owner::Registry* reg) { g_reg = reg; }
+uint64_t server_world_tag() { return 0; }
 uint32_t create(const Guid&, const SpawnComponent*, size_t, unsigned long* fault) {
     *fault = 0;
     return 999999;
@@ -200,6 +201,8 @@ std::string entity_map_stats() { return "fake"; }
 }  // namespace kspawn::game
 
 namespace sot {
+std::atomic<uint32_t> g_in_program{0};
+uint32_t KILN_CALL w_in_program() { return g_in_program.load(); }
 uint32_t KILN_CALL w_caps() { return static_cast<uint32_t>(KILN_WORLD_CAP_ECS_READ); }
 KilnResult KILN_CALL w_open(KilnOwner, uint64_t epoch, uint32_t kind, uint64_t expected, KilnEntity e, KilnObjectRef* out) {
     if (!out || kind != KILN_WORLD_SERVER) return KILN_ERR_UNAVAILABLE;
@@ -220,6 +223,7 @@ KilnWorldApi make_world() {
     w.capabilities = &w_caps;
     w.entity_open = &w_open;
     w.ecs_snapshot = &w_snap;
+    w.in_program = &w_in_program;
     return w;
 }
 const KilnWorldApi kWorld = make_world();
@@ -556,6 +560,63 @@ int main() {
         check(kTable.owner_player_of(2002, &op) == KILN_ERR_NOT_FOUND, "ID reused for unowned entity clears stale owner");
     }
 
+    // 5b. Mid-step ECS guard: on tick thread inside world_mid_step, live ECS fallback must be skipped while
+    // hook-recorded ownership still answers.
+    {
+        std::lock_guard lock(g_mu);
+        Ent ecsOnly{};
+        ecsOnly.has_tmpl = true;
+        ecsOnly.tmpl = make_guid(0x3002);
+        ecsOnly.comps.push_back({kspawn::owner::kCompOwnerRelationship, make_owner_rel(4)});
+        g_ents[3002] = ecsOnly;
+    }
+    g_on_tick_flag.store(true);
+    g_in_program.store(1);
+    check(kTable.owner_player_of(3002, &op) == KILN_ERR_NOT_FOUND, "mid-step skips unsafe live ECS traversal");
+    check(kTable.owner_player_of(2003, &op) == KILN_OK && op == 1, "mid-step still answers recorded ownership");
+    g_in_program.store(0);
+    check(kTable.owner_player_of(3002, &op) == KILN_OK && op == 4, "Pre/Post outside mid-step resolves ECS fallback");
+
+    // 5c. Overwriting or reusing an entity whose self_impact_id != hint.impact_id must clear self_impact_id from by_impact_.
+    {
+        kspawn::owner::CaptureIn parentEnt{};
+        parentEnt.world_tag = 0xAAAA;
+        parentEnt.spawned = 2050;
+        parentEnt.session = g_origin_session.load();
+        parentEnt.hint.active = true;
+        parentEnt.hint.source_kind = KILN_SPAWN_OWNER_SOURCE_IMPACT;
+        parentEnt.hint.spawner = 1;
+        parentEnt.hint.impact_id = 700;
+        parentEnt.comps.self_impact_id = 701;
+        g_reg->on_create(parentEnt);
+        check(kTable.owner_player_of(2050, &op) == KILN_OK && op == 1, "entity with self_impact_id != hint.impact_id resolves to Player 1");
+
+        // EntityId 2050 gets reused by a Player 2 spawn without self_impact_id 701.
+        kspawn::owner::CaptureIn reused{};
+        reused.world_tag = 0xAAAA;
+        reused.spawned = 2050;
+        reused.session = g_origin_session.load();
+        reused.hint.active = true;
+        reused.hint.source_kind = KILN_SPAWN_OWNER_SOURCE_ACTOR;
+        reused.hint.spawner = 2;
+        g_reg->on_create(reused);
+
+        // New entity spawned with hint.impact_id = 701 and spawner = 0 must NOT resolve to recycled 2050 (Player 2).
+        kspawn::owner::CaptureIn strayChild{};
+        strayChild.world_tag = 0xAAAA;
+        strayChild.spawned = 2051;
+        strayChild.session = g_origin_session.load();
+        strayChild.hint.active = true;
+        strayChild.hint.source_kind = KILN_SPAWN_OWNER_SOURCE_IMPACT;
+        strayChild.hint.impact_id = 701;
+        g_reg->on_create(strayChild);
+        uint32_t straySp = 999;
+        check(kTable.spawner_of(2051, &straySp) == KILN_ERR_NOT_FOUND,
+              "overwritten self_impact_id is evicted from by_impact_ index");
+        check(kTable.owner_player_of(2051, &op) == KILN_ERR_NOT_FOUND,
+              "recycled entity never inherits stale self_impact_id ownership");
+    }
+
     // 6. Unset listener & world restart clear.
     check(kTable.set_owner_listener(77, nullptr, nullptr) == KILN_OK, "unset listener returns KILN_OK");
     KilnWorldEvent stop{};
@@ -567,6 +628,30 @@ int main() {
     on_world(&stop, nullptr);
     check(kTable.owner_player_of(2003, &op) == KILN_ERR_NOT_FOUND && g_reg->size() == 0,
           "world stop clears all ownership records");
+
+    // 6b. set_server_world_tag purges foreign-world records captured before the server tag was known.
+    {
+        KilnWorldEvent startPre{};
+        startPre.size = sizeof startPre;
+        startPre.event = KILN_WORLD_STARTED;
+        startPre.kind = KILN_WORLD_SERVER;
+        startPre.session = 99;
+        startPre.world = 0x1000;
+        on_world(&startPre, nullptr);
+
+        kspawn::owner::CaptureIn earlyForeign{};
+        earlyForeign.world_tag = 0xBBBB;
+        earlyForeign.spawned = 2098;
+        earlyForeign.session = g_origin_session.load();
+        earlyForeign.hint.active = true;
+        earlyForeign.hint.source_kind = KILN_SPAWN_OWNER_SOURCE_ACTOR;
+        earlyForeign.hint.spawner = 1;
+        g_reg->on_create(earlyForeign);
+        g_reg->set_server_world_tag(0xAAAA);
+        check(kTable.owner_player_of(2098, &op) == KILN_ERR_NOT_FOUND && g_reg->size() == 0,
+              "set_server_world_tag purges pre-lock foreign world_tag entries");
+        on_world(&stop, nullptr);
+    }
 
     // 7. Bounded eviction (65536 slots) + concurrent multi-thread stress.
     KilnWorldEvent start2{};

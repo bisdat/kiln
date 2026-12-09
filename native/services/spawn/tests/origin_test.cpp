@@ -157,6 +157,7 @@ bool entities(std::vector<EntityRow>& out) {
 std::string entity_map_stats() { return "fake"; }
 bool can_track_owner() { return false; }
 void attach_owner_registry(kspawn::owner::Registry*) {}
+uint64_t server_world_tag() { return 0; }
 }  // namespace kspawn::game
 
 namespace ot {

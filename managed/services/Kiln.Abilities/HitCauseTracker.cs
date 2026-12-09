@@ -11,43 +11,47 @@ namespace Kiln;
 internal static class HitCauseTracker
 {
     internal const int MaxSnapshots = 32768;
+    private const int MaxAuxSnapshots = 4096;
 
     private static int _active;
     private static int _nativeBuffObserved;
     private static int _combatResolverWired;
     private static long _lastSession = long.MinValue;
     private static ulong _lastEquipStep = ulong.MaxValue;
+    private static readonly object InitGate = new();
     private static readonly object Lock = new();
 
     private static readonly BoundedMap<uint, SourceSnap> ByEntity = new(MaxSnapshots);
     private static readonly BoundedMap<uint, SourceSnap> ByImpact = new(MaxSnapshots);
-    private static readonly Dictionary<uint, EquipSnap> EquipByEntity = new();
-    private static readonly Dictionary<uint, PerkSnap> PerkByEntity = new();
-    private static readonly Dictionary<uint, GemSnap> GemByEntity = new();
+    private static readonly BoundedMap<uint, EquipSnap> EquipByEntity = new(MaxAuxSnapshots);
+    private static readonly BoundedMap<uint, PerkSnap> PerkByEntity = new(MaxAuxSnapshots);
+    private static readonly BoundedMap<uint, GemSnap> GemByEntity = new(MaxAuxSnapshots);
+    private static readonly BoundedMap<uint, string> ItemNamesCache = new(MaxAuxSnapshots);
 
     // Optional test overrides (reset cleanly in ResetForTest).
+    internal static Func<bool> IsTickThread { get; set; } = static () => Backend.Current.IsTickThread;
     internal static Func<ItemId, string?>? TestItemDisplayNameResolver { get; set; }
     internal static Func<uint, string?>? TestSkillDisplayNameResolver { get; set; }
 
     internal static bool IsActive => Volatile.Read(ref _active) != 0;
 
-    internal sealed class SourceSnap
+    internal sealed record SourceSnap
     {
-        public EntityId Entity;
-        public EntityId Spawner;
-        public EntityId OwnerPlayer;
-        public ItemId Item;
-        public uint SkillId;
-        public uint ImpactId;
-        public uint ProgramId;
-        public string? TemplateName;
-        public uint PerkId;
-        public bool IsDoT;
-        public bool IsProc;
-        public bool IsGem;
-        public bool IsMod;
-        public bool IsSummon;
-        public bool IsAmmo;
+        public EntityId Entity { get; init; }
+        public EntityId Spawner { get; init; }
+        public EntityId OwnerPlayer { get; init; }
+        public ItemId Item { get; init; }
+        public uint SkillId { get; init; }
+        public uint ImpactId { get; init; }
+        public uint ProgramId { get; init; }
+        public string? TemplateName { get; init; }
+        public uint PerkId { get; init; }
+        public bool IsDoT { get; init; }
+        public bool IsProc { get; init; }
+        public bool IsGem { get; init; }
+        public bool IsMod { get; init; }
+        public bool IsSummon { get; init; }
+        public bool IsAmmo { get; init; }
     }
 
     internal readonly record struct EquipSnap(EntityId OwnerPlayer, ItemId Item);
@@ -57,14 +61,21 @@ internal static class HitCauseTracker
     internal static void EnsureActive()
     {
         EnsureSessionCurrent();
-        if (Volatile.Read(ref _active) == 0 && Interlocked.Exchange(ref _active, 1) == 0)
+        if (Volatile.Read(ref _active) == 0)
         {
-            Spawn.EnsureOwnerListener();
-            Spawn.InternalOwnerObserved += OnSpawnOwnerObserved;
-            AbilitiesDispatch.Ensure();
-            AbilitiesDispatch.Tick += OnTick;
-            TryObserveNativeApplyBuff();
+            lock (InitGate)
+            {
+                if (_active == 0)
+                {
+                    Spawn.EnsureOwnerListener();
+                    Spawn.InternalOwnerObserved += OnSpawnOwnerObserved;
+                    AbilitiesDispatch.Ensure();
+                    AbilitiesDispatch.Tick += OnTick;
+                    Volatile.Write(ref _active, 1);
+                }
+            }
         }
+        TryObserveNativeApplyBuff();
         TryWireCombatResolver();
     }
 
@@ -77,36 +88,42 @@ internal static class HitCauseTracker
             EquipByEntity.Clear();
             PerkByEntity.Clear();
             GemByEntity.Clear();
+            ItemNamesCache.Clear();
             _lastSession = Lifecycle.ServerSession;
             _lastEquipStep = ulong.MaxValue;
             TestItemDisplayNameResolver = null;
             TestSkillDisplayNameResolver = null;
+            IsTickThread = static () => Backend.Current.IsTickThread;
         }
-        if (deactivate && Interlocked.Exchange(ref _active, 0) != 0)
+        if (deactivate)
         {
-            Spawn.InternalOwnerObserved -= OnSpawnOwnerObserved;
-            AbilitiesDispatch.Tick -= OnTick;
+            lock (InitGate)
+            {
+                if (Interlocked.Exchange(ref _active, 0) != 0)
+                {
+                    Spawn.InternalOwnerObserved -= OnSpawnOwnerObserved;
+                    AbilitiesDispatch.Tick -= OnTick;
+                }
+            }
         }
     }
 
     private static void TryObserveNativeApplyBuff()
     {
-        if (Volatile.Read(ref _nativeBuffObserved) != 0) return;
+        if (Volatile.Read(ref _nativeBuffObserved) != 0 || !IsTickThread()) return;
         unsafe
         {
             var t = AbilitiesNative.T;
             if (t == null || t->NativeObserve == null) return;
-            if (Interlocked.Exchange(ref _nativeBuffObserved, 1) == 0)
-            {
-                t->NativeObserve(AbilitiesNative.Fnv("applyBuff"), 1);
-            }
+            var rc = t->NativeObserve(AbilitiesNative.Fnv("applyBuff"), 1);
+            if (rc != AbilitiesNative.WrongThread) Interlocked.Exchange(ref _nativeBuffObserved, 1);
         }
     }
 
     // Safely attaches Abilities.OwnerPlayerOf to Kiln.Combat's OwnerPlayerResolver when present (Lane DM-1 seam).
     internal static void TryWireCombatResolver()
     {
-        if (Volatile.Read(ref _combatResolverWired) != 0) return;
+        if (Interlocked.Exchange(ref _combatResolverWired, 1) != 0) return;
         try
         {
             var combatAsm = typeof(EntityDamagedEvent).Assembly;
@@ -117,7 +134,6 @@ internal static class HitCauseTracker
                 {
                     Func<EntityId, EntityId, uint, EntityId> fn = ResolveCombatOwner;
                     prop.SetValue(null, fn);
-                    Interlocked.Exchange(ref _combatResolverWired, 1);
                     return;
                 }
                 var field = type.GetField("OwnerPlayerResolver", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
@@ -125,7 +141,6 @@ internal static class HitCauseTracker
                 {
                     Func<EntityId, EntityId, uint, EntityId> fn = ResolveCombatOwner;
                     field.SetValue(null, fn);
-                    Interlocked.Exchange(ref _combatResolverWired, 1);
                     return;
                 }
             }
@@ -160,6 +175,7 @@ internal static class HitCauseTracker
             EquipByEntity.Clear();
             PerkByEntity.Clear();
             GemByEntity.Clear();
+            ItemNamesCache.Clear();
             _lastSession = sess;
             _lastEquipStep = ulong.MaxValue;
         }
@@ -170,7 +186,9 @@ internal static class HitCauseTracker
         EnsureSessionCurrent();
         if (!IsActive) return;
         TryObserveNativeApplyBuff();
-        if (_lastEquipStep == step || (step % 25 != 0 && EquipByEntity.Count > 0)) return;
+        bool hasEquip;
+        lock (Lock) hasEquip = EquipByEntity.Count > 0;
+        if (_lastEquipStep == step || (step % 25 != 0 && hasEquip)) return;
         _lastEquipStep = step;
         RefreshEquipmentSnapshots();
     }
@@ -184,7 +202,8 @@ internal static class HitCauseTracker
     internal static void RecordSpawnEvent(EntitySpawnedByOwnerEvent ev)
     {
         if (ev.Spawned.IsNone) return;
-        var snap = new SourceSnap
+        CacheItemNameOnTick(ev.Item);
+        var snap = ClassifyFromSpawn(new SourceSnap
         {
             Entity = ev.Spawned,
             Spawner = ev.Spawner,
@@ -196,8 +215,7 @@ internal static class HitCauseTracker
             TemplateName = ev.TemplateName,
             IsAmmo = (ev.Flags & Spawn.OwnerFlagAmmoItem) != 0,
             IsMod = Spawn.WasSpawnedByMod(ev.Spawned),
-        };
-        ClassifyFromSpawn(snap);
+        });
         StoreSnapshot(snap);
     }
 
@@ -206,42 +224,57 @@ internal static class HitCauseTracker
         EnsureSessionCurrent();
         if (!IsActive) return;
 
-        var snap = new SourceSnap
-        {
-            Entity = self,
-            Spawner = !parent.IsNone ? parent : root,
-            OwnerPlayer = root.IsPlayer ? root : (parent.IsPlayer ? parent : EntityId.None),
-            ImpactId = impactId,
-            ProgramId = programId,
-        };
+        var spawner = !parent.IsNone ? parent : root;
+        var ownerPlayer = root.IsPlayer ? root : (parent.IsPlayer ? parent : EntityId.None);
+        var item = ItemId.None;
+        uint skillId = 0;
+        string? templateName = null;
+        var isAmmo = false;
+        var isMod = false;
 
         if (!self.IsNone)
         {
-            snap.IsMod = Spawn.WasSpawnedByMod(self);
+            isMod = Spawn.WasSpawnedByMod(self);
             if (Spawn.TryGetOwnerInfo(self, out var ownerRec))
             {
-                if (!ownerRec.OwnerPlayer.IsNone) snap.OwnerPlayer = ownerRec.OwnerPlayer;
-                if (!ownerRec.Spawner.IsNone) snap.Spawner = ownerRec.Spawner;
-                if (!ownerRec.Item.IsNone) snap.Item = ownerRec.Item;
-                if (ownerRec.SkillId != 0) snap.SkillId = ownerRec.SkillId;
-                if (string.IsNullOrEmpty(snap.TemplateName)) snap.TemplateName = ownerRec.TemplateName;
-                snap.IsAmmo = (ownerRec.Flags & Spawn.OwnerFlagAmmoItem) != 0;
+                if (!ownerRec.OwnerPlayer.IsNone) ownerPlayer = ownerRec.OwnerPlayer;
+                if (!ownerRec.Spawner.IsNone) spawner = ownerRec.Spawner;
+                if (!ownerRec.Item.IsNone) item = ownerRec.Item;
+                if (ownerRec.SkillId != 0) skillId = ownerRec.SkillId;
+                if (string.IsNullOrEmpty(templateName)) templateName = ownerRec.TemplateName;
+                isAmmo = (ownerRec.Flags & Spawn.OwnerFlagAmmoItem) != 0;
             }
-            if (World.Available)
+        }
+
+        var snap = new SourceSnap
+        {
+            Entity = self,
+            Spawner = spawner,
+            OwnerPlayer = ownerPlayer,
+            Item = item,
+            SkillId = skillId,
+            ImpactId = impactId,
+            ProgramId = programId,
+            TemplateName = templateName,
+            IsAmmo = isAmmo,
+            IsMod = isMod,
+        };
+
+        if (!self.IsNone && World.Available)
+        {
+            try
             {
-                try
-                {
-                    ReadImpactEcsInto(self, snap);
-                }
-                catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
-                {
-                    // ECS reads disabled or mid-transition: rely on hook snapshots.
-                }
+                snap = ReadImpactEcsInto(self, snap);
+            }
+            catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
+            {
+                // ECS reads disabled or mid-transition: rely on hook snapshots.
             }
         }
 
         // Resolve owner/item/perk/gem through snapshotted equipment and ancestors before impact vanishes.
-        EnrichFromAncestorsAndEquipment(snap);
+        snap = EnrichFromAncestorsAndEquipment(snap);
+        CacheItemNameOnTick(snap.Item);
         StoreSnapshot(snap);
     }
 
@@ -257,6 +290,7 @@ internal static class HitCauseTracker
         }
         var buffOwner = parentSnap?.OwnerPlayer ?? (!casterEntity.IsNone && casterEntity.IsPlayer ? casterEntity : Spawn.OwnerPlayerOf(casterEntity));
         var item = parentSnap?.Item ?? ItemId.None;
+        CacheItemNameOnTick(item);
 
         var dotSnap = new SourceSnap
         {
@@ -277,9 +311,12 @@ internal static class HitCauseTracker
             {
                 if (ByImpact.TryGet(impactId, out var existing))
                 {
-                    existing.IsDoT = true;
-                    if (existing.OwnerPlayer.IsNone) existing.OwnerPlayer = buffOwner;
-                    if (existing.Item.IsNone) existing.Item = item;
+                    ByImpact.Set(impactId, existing with
+                    {
+                        IsDoT = true,
+                        OwnerPlayer = existing.OwnerPlayer.IsNone ? buffOwner : existing.OwnerPlayer,
+                        Item = existing.Item.IsNone ? item : existing.Item,
+                    });
                 }
                 else
                 {
@@ -294,7 +331,7 @@ internal static class HitCauseTracker
             {
                 if (ByEntity.TryGet(casterEntity.Value, out var cs))
                 {
-                    cs.IsDoT = true;
+                    ByEntity.Set(casterEntity.Value, cs with { IsDoT = true });
                 }
             }
         }
@@ -312,9 +349,9 @@ internal static class HitCauseTracker
         EnsureSessionCurrent();
         lock (Lock)
         {
-            if (!equipEntity.IsNone && !slotItem.IsNone) EquipByEntity[equipEntity.Value] = new EquipSnap(player, slotItem);
-            if (!perkEntity.IsNone && !slotItem.IsNone) PerkByEntity[perkEntity.Value] = new PerkSnap(player, slotItem, perkId);
-            if (!gemEntity.IsNone && !gemItem.IsNone) GemByEntity[gemEntity.Value] = new GemSnap(player, gemItem, slotItem);
+            if (!equipEntity.IsNone && !slotItem.IsNone) EquipByEntity.Set(equipEntity.Value, new EquipSnap(player, slotItem));
+            if (!perkEntity.IsNone && !slotItem.IsNone) PerkByEntity.Set(perkEntity.Value, new PerkSnap(player, slotItem, perkId));
+            if (!gemEntity.IsNone && !gemItem.IsNone) GemByEntity.Set(gemEntity.Value, new GemSnap(player, gemItem, slotItem));
         }
     }
 
@@ -326,9 +363,9 @@ internal static class HitCauseTracker
         lock (Lock)
         {
             if (ByEntity.TryGet(entity.Value, out var s) && !s.OwnerPlayer.IsNone) return s.OwnerPlayer;
-            if (EquipByEntity.TryGetValue(entity.Value, out var eq)) return eq.OwnerPlayer;
-            if (PerkByEntity.TryGetValue(entity.Value, out var pk)) return pk.OwnerPlayer;
-            if (GemByEntity.TryGetValue(entity.Value, out var gm)) return gm.OwnerPlayer;
+            if (EquipByEntity.TryGet(entity.Value, out var eq)) return eq.OwnerPlayer;
+            if (PerkByEntity.TryGet(entity.Value, out var pk)) return pk.OwnerPlayer;
+            if (GemByEntity.TryGet(entity.Value, out var gm)) return gm.OwnerPlayer;
         }
         return EntityId.None;
     }
@@ -350,16 +387,16 @@ internal static class HitCauseTracker
             if (!source.IsNone)
             {
                 ByEntity.TryGet(source.Value, out src);
-                if (EquipByEntity.TryGetValue(source.Value, out var e)) eq = e;
-                if (PerkByEntity.TryGetValue(source.Value, out var p)) pk = p;
-                if (GemByEntity.TryGetValue(source.Value, out var g)) gm = g;
+                if (EquipByEntity.TryGet(source.Value, out var e)) eq = e;
+                if (PerkByEntity.TryGet(source.Value, out var p)) pk = p;
+                if (GemByEntity.TryGet(source.Value, out var g)) gm = g;
             }
             if (!attacker.IsNone && !attacker.IsPlayer && attacker != source)
             {
                 ByEntity.TryGet(attacker.Value, out atk);
-                if (eq is null && EquipByEntity.TryGetValue(attacker.Value, out var e)) eq = e;
-                if (pk is null && PerkByEntity.TryGetValue(attacker.Value, out var p)) pk = p;
-                if (gm is null && GemByEntity.TryGetValue(attacker.Value, out var g)) gm = g;
+                if (eq is null && EquipByEntity.TryGet(attacker.Value, out var e)) eq = e;
+                if (pk is null && PerkByEntity.TryGet(attacker.Value, out var p)) pk = p;
+                if (gm is null && GemByEntity.TryGet(attacker.Value, out var g)) gm = g;
             }
             if (imp is null && src is { ImpactId: > 0 } && ByImpact.TryGet(src.ImpactId, out var srcImp)) imp = srcImp;
         }
@@ -380,24 +417,55 @@ internal static class HitCauseTracker
         var originEntity = !source.IsNone ? source : (!attacker.IsNone && !attacker.IsPlayer ? attacker : EntityId.None);
         var effProg = FirstNonZero(programId, imp?.ProgramId ?? 0, src?.ProgramId ?? 0, atk?.ProgramId ?? 0);
 
-        // Walk ancestor chain for equipment/perk/gem matches if direct lookup did not match.
-        if (eq is null && pk is null && gm is null)
+        // Walk ancestor chain for equipment/perk/gem and any same-step spawned ancestors not yet in ByEntity.
+        var ancOwner = EntityId.None;
+        var ancItem = ItemId.None;
+        var ancSkill = 0u;
+        var ancIsDoT = false;
+        var ancIsProc = false;
+        var ancIsGem = false;
+        var ancIsMod = false;
+        var ancIsSummon = false;
+
+        var hop = src?.Spawner ?? imp?.Spawner ?? atk?.Spawner ?? EntityId.None;
+        for (var depth = 0; depth < 8 && !hop.IsNone && !hop.IsPlayer; depth++)
         {
-            var hop = src?.Spawner ?? imp?.Spawner ?? atk?.Spawner ?? EntityId.None;
-            for (var depth = 0; depth < 8 && !hop.IsNone; depth++)
+            SourceSnap? anc = null;
+            lock (Lock)
             {
-                lock (Lock)
-                {
-                    if (PerkByEntity.TryGetValue(hop.Value, out var p)) { pk = p; break; }
-                    if (GemByEntity.TryGetValue(hop.Value, out var g)) { gm = g; break; }
-                    if (EquipByEntity.TryGetValue(hop.Value, out var e)) { eq = e; break; }
-                    hop = ByEntity.TryGet(hop.Value, out var anc) ? anc.Spawner : EntityId.None;
-                }
+                if (pk is null && PerkByEntity.TryGet(hop.Value, out var p)) pk = p;
+                if (gm is null && GemByEntity.TryGet(hop.Value, out var g)) gm = g;
+                if (eq is null && EquipByEntity.TryGet(hop.Value, out var e)) eq = e;
+                ByEntity.TryGet(hop.Value, out anc);
+            }
+            if (anc is null && Spawn.TryGetOwnerInfo(hop, out var ancRec))
+            {
+                anc = SnapFromOwnerRecord(ancRec);
+                StoreSnapshot(anc);
+            }
+            if (anc is not null)
+            {
+                if (ancOwner.IsNone && anc.OwnerPlayer.IsPlayer) ancOwner = anc.OwnerPlayer;
+                if (ancItem.IsNone && !anc.Item.IsNone) ancItem = anc.Item;
+                if (ancSkill == 0 && anc.SkillId != 0) ancSkill = anc.SkillId;
+                if (anc.IsDoT) ancIsDoT = true;
+                if (anc.IsProc) ancIsProc = true;
+                if (anc.IsGem) ancIsGem = true;
+                if (anc.IsMod) ancIsMod = true;
+                if (anc.IsSummon) ancIsSummon = true;
+                if (pk is not null || gm is not null || eq is not null) break;
+                hop = anc.Spawner;
+            }
+            else
+            {
+                if (pk is not null || gm is not null || eq is not null) break;
+                hop = EntityId.None;
             }
         }
 
         var owner = ResolveOwnerPlayer(attacker, source, imp, src, atk, eq, pk, gm, originEntity);
-        var skillId = FirstNonZero(imp?.SkillId ?? 0, src?.SkillId ?? 0, atk?.SkillId ?? 0, 0);
+        if (owner.IsNone && ancOwner.IsPlayer) owner = ancOwner;
+        var skillId = FirstNonZero(imp?.SkillId ?? 0, src?.SkillId ?? 0, atk?.SkillId ?? 0, ancSkill);
         var item = FirstItem(
             gm?.GemItem ?? ItemId.None,
             imp?.Item ?? ItemId.None,
@@ -405,16 +473,17 @@ internal static class HitCauseTracker
             atk?.Item ?? ItemId.None,
             pk?.CarrierItem ?? ItemId.None,
             eq?.Item ?? ItemId.None);
+        if (item.IsNone) item = ancItem;
 
-        var isMod = (imp?.IsMod ?? false) || (src?.IsMod ?? false) || (atk?.IsMod ?? false) ||
+        var isMod = (imp?.IsMod ?? false) || (src?.IsMod ?? false) || (atk?.IsMod ?? false) || ancIsMod ||
                     (!source.IsNone && Spawn.WasSpawnedByMod(source)) ||
                     (!attacker.IsNone && !attacker.IsPlayer && Spawn.WasSpawnedByMod(attacker));
-        var isDoT = (imp?.IsDoT ?? false) || (src?.IsDoT ?? false) || (atk?.IsDoT ?? false) ||
+        var isDoT = (imp?.IsDoT ?? false) || (src?.IsDoT ?? false) || (atk?.IsDoT ?? false) || ancIsDoT ||
                     LooksLikeBuffTemplate(imp?.TemplateName) || LooksLikeBuffTemplate(src?.TemplateName);
-        var isProc = pk is not null || (imp?.IsProc ?? false) || (src?.IsProc ?? false) || (imp?.PerkId ?? 0) != 0;
-        var isGem = gm is not null || (imp?.IsGem ?? false) || (src?.IsGem ?? false) || (atk?.IsGem ?? false);
+        var isProc = pk is not null || (imp?.IsProc ?? false) || (src?.IsProc ?? false) || ancIsProc || (imp?.PerkId ?? 0) != 0;
+        var isGem = gm is not null || (imp?.IsGem ?? false) || (src?.IsGem ?? false) || (atk?.IsGem ?? false) || ancIsGem;
         var specificTemplate = PickSpecificTemplate(imp, src, atk);
-        var isSummon = (src?.IsSummon ?? false) || (atk?.IsSummon ?? false) || (imp?.IsSummon ?? false) ||
+        var isSummon = (src?.IsSummon ?? false) || (atk?.IsSummon ?? false) || (imp?.IsSummon ?? false) || ancIsSummon ||
                        LooksLikeSummonTemplate(specificTemplate) ||
                        (!attacker.IsNone && !attacker.IsPlayer && !owner.IsNone && !isDoT && !isProc && !isGem && !isMod);
 
@@ -529,57 +598,93 @@ internal static class HitCauseTracker
         };
     }
 
+    private static void CacheItemNameOnTick(ItemId item)
+    {
+        if (item.IsNone || !IsTickThread()) return;
+        lock (Lock)
+            if (ItemNamesCache.TryGet(item.Value, out _)) return;
+        if (!Items.Available) return;
+        if (Items.Get(item) is { DisplayName.Length: > 0 } info)
+        {
+            lock (Lock) ItemNamesCache.Set(item.Value, info.DisplayName);
+        }
+    }
+
     private static string? ResolveLiveItemName(ItemId item)
     {
-        if (Items.Available && Items.Get(item) is { DisplayName.Length: > 0 } info) return info.DisplayName;
-#pragma warning disable KILNX033 // fallback to the game-item catalog when item registry is not loaded
+        lock (Lock)
+            if (ItemNamesCache.TryGet(item.Value, out var cached)) return cached;
+        if (IsTickThread() && Items.Available && Items.Get(item) is { DisplayName.Length: > 0 } info)
+        {
+            lock (Lock) ItemNamesCache.Set(item.Value, info.DisplayName);
+            return info.DisplayName;
+        }
+#pragma warning disable KILNX033 // fallback to thread-safe catalog / DisplayNames when off-tick or item registry not loaded
         if (GameItemCatalog.Get(item) is { DisplayName.Length: > 0 } cat) return cat.DisplayName;
 #pragma warning restore KILNX033
         var fallback = DisplayNames.Item(item.Value, null).Name;
         return string.IsNullOrWhiteSpace(fallback) ? null : fallback;
     }
 
-    private static void ReadImpactEcsInto(EntityId self, SourceSnap snap)
+    private static SourceSnap ReadImpactEcsInto(EntityId self, SourceSnap snap)
     {
+        var item = snap.Item;
+        var isAmmo = snap.IsAmmo;
+        var perkId = snap.PerkId;
+        var isProc = snap.IsProc;
+        var skillId = snap.SkillId;
+        var spawner = snap.Spawner;
+        var ownerPlayer = snap.OwnerPlayer;
+
         if (World.ReadBytes(self, "ImpactItemConfig") is { Length: >= 44 } ic)
         {
             var used = BinaryPrimitives.ReadUInt32LittleEndian(ic.AsSpan(8));
             var ammo = BinaryPrimitives.ReadUInt32LittleEndian(ic.AsSpan(28));
             var perk = BinaryPrimitives.ReadUInt32LittleEndian(ic.AsSpan(40));
-            if (ammo != 0) { snap.Item = new ItemId(ammo); snap.IsAmmo = true; }
-            else if (used != 0) { snap.Item = new ItemId(used); }
-            if (perk != 0) { snap.PerkId = perk; snap.IsProc = true; }
+            if (ammo != 0) { item = new ItemId(ammo); isAmmo = true; }
+            else if (used != 0) { item = new ItemId(used); }
+            if (perk != 0) { perkId = perk; isProc = true; }
         }
         if (World.ReadBytes(self, "SkillIdComponent") is { Length: >= 4 } sk)
         {
             var id = BinaryPrimitives.ReadUInt32LittleEndian(sk);
-            if (id != 0) snap.SkillId = id;
+            if (id != 0) skillId = id;
         }
         if (World.ReadBytes(self, "ImpactHierarchy") is { Length: >= 16 } ih)
         {
             var parent = new EntityId(BinaryPrimitives.ReadUInt32LittleEndian(ih));
             var root = new EntityId(BinaryPrimitives.ReadUInt32LittleEndian(ih.AsSpan(4)));
-            if (snap.Spawner.IsNone && !parent.IsNone) snap.Spawner = parent;
-            if (snap.OwnerPlayer.IsNone && root.IsPlayer) snap.OwnerPlayer = root;
+            if (spawner.IsNone && !parent.IsNone) spawner = parent;
+            if (ownerPlayer.IsNone && root.IsPlayer) ownerPlayer = root;
         }
-        if (snap.Spawner.IsNone && World.ReadBytes(self, "DespawnLink") is { Length: >= 4 } dl)
+        if (spawner.IsNone && World.ReadBytes(self, "DespawnLink") is { Length: >= 4 } dl)
         {
             var p = new EntityId(BinaryPrimitives.ReadUInt32LittleEndian(dl));
-            if (!p.IsNone) snap.Spawner = p;
+            if (!p.IsNone) spawner = p;
         }
-        if (snap.OwnerPlayer.IsNone && World.ReadBytes(self, "OwnerRelationship") is { Length: >= 4 } orRel)
+        if (ownerPlayer.IsNone && World.ReadBytes(self, "OwnerRelationship") is { Length: >= 4 } orRel)
         {
             var o = new EntityId(BinaryPrimitives.ReadUInt32LittleEndian(orRel));
-            if (o.IsPlayer) snap.OwnerPlayer = o;
-            else if (snap.Spawner.IsNone && !o.IsNone) snap.Spawner = o;
+            if (o.IsPlayer) ownerPlayer = o;
+            else if (spawner.IsNone && !o.IsNone) spawner = o;
         }
         if (World.ReadBytes(self, "WeaponReference") is { Length: >= 8 } wr)
         {
             var wEnt = new EntityId(BinaryPrimitives.ReadUInt32LittleEndian(wr));
             var wOwn = new EntityId(BinaryPrimitives.ReadUInt32LittleEndian(wr.AsSpan(4)));
-            if (snap.OwnerPlayer.IsNone && wOwn.IsPlayer) snap.OwnerPlayer = wOwn;
-            if (snap.Spawner.IsNone && !wEnt.IsNone) snap.Spawner = wEnt;
+            if (ownerPlayer.IsNone && wOwn.IsPlayer) ownerPlayer = wOwn;
+            if (spawner.IsNone && !wEnt.IsNone) spawner = wEnt;
         }
+        return snap with
+        {
+            Item = item,
+            IsAmmo = isAmmo,
+            PerkId = perkId,
+            IsProc = isProc,
+            SkillId = skillId,
+            Spawner = spawner,
+            OwnerPlayer = ownerPlayer,
+        };
     }
 
     private static void RefreshEquipmentSnapshots()
@@ -648,9 +753,14 @@ internal static class HitCauseTracker
 
             lock (Lock)
             {
-                foreach (var kv in equipMap) EquipByEntity[kv.Key] = kv.Value;
-                foreach (var kv in perkMap) PerkByEntity[kv.Key] = kv.Value;
-                foreach (var kv in gemMap) GemByEntity[kv.Key] = kv.Value;
+                foreach (var kv in equipMap) EquipByEntity.Set(kv.Key, kv.Value);
+                foreach (var kv in perkMap) PerkByEntity.Set(kv.Key, kv.Value);
+                foreach (var kv in gemMap) GemByEntity.Set(kv.Key, kv.Value);
+            }
+            if (Items.Available)
+            {
+                foreach (var kv in equipMap) CacheItemNameOnTick(kv.Value.Item);
+                foreach (var kv in gemMap) CacheItemNameOnTick(kv.Value.GemItem);
             }
         }
         catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
@@ -688,56 +798,77 @@ internal static class HitCauseTracker
         return null;
     }
 
-    private static void EnrichFromAncestorsAndEquipment(SourceSnap snap)
+    private static SourceSnap EnrichFromAncestorsAndEquipment(SourceSnap snap)
     {
-        lock (Lock)
+        var owner = snap.OwnerPlayer;
+        var item = snap.Item;
+        var skill = snap.SkillId;
+        var perkId = snap.PerkId;
+        var isDoT = snap.IsDoT;
+        var isGem = snap.IsGem;
+        var isProc = snap.IsProc;
+        var isMod = snap.IsMod;
+        var tmpl = snap.TemplateName;
+
+        var cur = snap.Spawner;
+        for (var depth = 0; depth < 8 && !cur.IsNone && !cur.IsPlayer; depth++)
         {
-            var cur = snap.Spawner;
-            for (var depth = 0; depth < 8 && !cur.IsNone && !cur.IsPlayer; depth++)
+            SourceSnap? anc = null;
+            lock (Lock)
             {
-                if (PerkByEntity.TryGetValue(cur.Value, out var pk))
+                if (PerkByEntity.TryGet(cur.Value, out var pk))
                 {
-                    snap.IsProc = true;
-                    if (snap.PerkId == 0) snap.PerkId = pk.PerkId;
-                    if (snap.Item.IsNone) snap.Item = pk.CarrierItem;
-                    if (snap.OwnerPlayer.IsNone) snap.OwnerPlayer = pk.OwnerPlayer;
+                    isProc = true;
+                    if (perkId == 0) perkId = pk.PerkId;
+                    if (item.IsNone) item = pk.CarrierItem;
+                    if (owner.IsNone) owner = pk.OwnerPlayer;
                 }
-                if (GemByEntity.TryGetValue(cur.Value, out var gm))
+                if (GemByEntity.TryGet(cur.Value, out var gm))
                 {
-                    snap.IsGem = true;
-                    if (snap.Item.IsNone) snap.Item = gm.GemItem;
-                    if (snap.OwnerPlayer.IsNone) snap.OwnerPlayer = gm.OwnerPlayer;
+                    isGem = true;
+                    if (item.IsNone) item = gm.GemItem;
+                    if (owner.IsNone) owner = gm.OwnerPlayer;
                 }
-                if (EquipByEntity.TryGetValue(cur.Value, out var eq))
+                if (EquipByEntity.TryGet(cur.Value, out var eq))
                 {
-                    if (snap.Item.IsNone) snap.Item = eq.Item;
-                    if (snap.OwnerPlayer.IsNone) snap.OwnerPlayer = eq.OwnerPlayer;
+                    if (item.IsNone) item = eq.Item;
+                    if (owner.IsNone) owner = eq.OwnerPlayer;
                 }
-                if (ByEntity.TryGet(cur.Value, out var anc))
-                {
-                    if (snap.OwnerPlayer.IsNone) snap.OwnerPlayer = anc.OwnerPlayer;
-                    if (snap.Item.IsNone) snap.Item = anc.Item;
-                    if (snap.SkillId == 0) snap.SkillId = anc.SkillId;
-                    if (anc.IsDoT) snap.IsDoT = true;
-                    if (anc.IsGem) snap.IsGem = true;
-                    if (anc.IsProc) snap.IsProc = true;
-                    if (anc.IsMod) snap.IsMod = true;
-                    if (IsGenericTemplate(snap.TemplateName) && !IsGenericTemplate(anc.TemplateName))
-                        snap.TemplateName = anc.TemplateName;
-                    cur = anc.Spawner;
-                }
-                else
-                {
-                    break;
-                }
+                ByEntity.TryGet(cur.Value, out anc);
             }
+            if (anc is null && Spawn.TryGetOwnerInfo(cur, out var ancRec))
+            {
+                anc = SnapFromOwnerRecord(ancRec);
+                StoreSnapshot(anc);
+            }
+            if (anc is null) break;
+            if (owner.IsNone) owner = anc.OwnerPlayer;
+            if (item.IsNone) item = anc.Item;
+            if (skill == 0) skill = anc.SkillId;
+            if (anc.IsDoT) isDoT = true;
+            if (anc.IsGem) isGem = true;
+            if (anc.IsProc) isProc = true;
+            if (anc.IsMod) isMod = true;
+            if (IsGenericTemplate(tmpl) && !IsGenericTemplate(anc.TemplateName)) tmpl = anc.TemplateName;
+            cur = anc.Spawner;
         }
-        ClassifyFromSpawn(snap);
+        return ClassifyFromSpawn(snap with
+        {
+            OwnerPlayer = owner,
+            Item = item,
+            SkillId = skill,
+            PerkId = perkId,
+            IsDoT = isDoT,
+            IsGem = isGem,
+            IsProc = isProc,
+            IsMod = isMod,
+            TemplateName = tmpl,
+        });
     }
 
     private static SourceSnap SnapFromOwnerRecord(SpawnOwnerRecord rec)
     {
-        var s = new SourceSnap
+        return ClassifyFromSpawn(new SourceSnap
         {
             Entity = rec.Entity,
             Spawner = rec.Spawner,
@@ -749,15 +880,16 @@ internal static class HitCauseTracker
             TemplateName = rec.TemplateName,
             IsAmmo = (rec.Flags & Spawn.OwnerFlagAmmoItem) != 0,
             IsMod = Spawn.WasSpawnedByMod(rec.Entity),
-        };
-        ClassifyFromSpawn(s);
-        return s;
+        });
     }
 
-    private static void ClassifyFromSpawn(SourceSnap snap)
+    private static SourceSnap ClassifyFromSpawn(SourceSnap snap)
     {
-        if (LooksLikeBuffTemplate(snap.TemplateName)) snap.IsDoT = true;
-        if (LooksLikeSummonTemplate(snap.TemplateName)) snap.IsSummon = true;
+        var isDoT = snap.IsDoT || LooksLikeBuffTemplate(snap.TemplateName);
+        var isSummon = snap.IsSummon || LooksLikeSummonTemplate(snap.TemplateName);
+        return (isDoT == snap.IsDoT && isSummon == snap.IsSummon)
+            ? snap
+            : snap with { IsDoT = isDoT, IsSummon = isSummon };
     }
 
     private static void StoreSnapshot(SourceSnap snap)
@@ -802,6 +934,7 @@ internal static class HitCauseTracker
         private readonly Dictionary<TKey, TValue> _map = new();
         private readonly Queue<TKey> _order = new();
 
+        public int Count => _map.Count;
         public bool TryGet(TKey key, out TValue value) => _map.TryGetValue(key, out value!);
 
         public void Set(TKey key, TValue value)

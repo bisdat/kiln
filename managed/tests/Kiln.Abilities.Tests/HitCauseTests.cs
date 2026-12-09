@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+using System.Linq;
+using System.Reflection;
 using Xunit;
 
 namespace Kiln.AbilitiesTests;
@@ -254,5 +256,125 @@ public sealed class HitCauseTests : IDisposable
         HitCauseTracker.ResetForTest(deactivate: true);
         Assert.False(HitCauseTracker.IsActive);
         Assert.Equal(EntityId.None, HitCauseTracker.TryGetCachedOwner(new EntityId(10000 + HitCauseTracker.MaxSnapshots + 250)));
+    }
+
+    [Fact]
+    public void Same_step_impact_before_pre_drain_inherits_parent_totem_from_native_owner_info()
+    {
+        var fireItem = new ItemId(10001);
+        var player1 = new EntityId(1);
+        var fireTotem = new EntityId(2060);
+        var shot = new EntityId(2061);
+        HitCauseTracker.TestItemDisplayNameResolver = id => id == fireItem ? "Fire Totem Spell" : null;
+        Spawn.SetOwnerTestSeams(
+            e => e == fireTotem ? player1 : EntityId.None,
+            e => e == fireTotem ? player1 : EntityId.None,
+            (EntityId e, out SpawnOwnerRecord rec) =>
+            {
+                if (e == fireTotem)
+                {
+                    rec = new SpawnOwnerRecord(fireTotem, player1, player1, 2, 0, fireItem, 51, 0x1eddccf9, 0, 1,
+                        Guid.Empty, "Player_Ally_Totem_Projectile_Fire", 11);
+                    return true;
+                }
+                rec = default;
+                return false;
+            });
+
+        Abilities.EnableOwnerResolution();
+        // Simulate same-step StartImpact before Pre has drained EntitySpawnedByOwnerEvent for fireTotem.
+        // In Combat.OnDamageCalculated, hit.Attacker is root owner player1 (not fireTotem) and Source is EntityId.None.
+        HitCauseTracker.RecordImpactStarted(9001, SharedTotemProgramId, shot, fireTotem, player1);
+
+        var cause = Abilities.CauseOf(player1, EntityId.None, 9001, SharedTotemProgramId);
+        Assert.Equal(player1, cause.OwnerPlayer);
+        Assert.Equal(HitCauseKind.Summon, cause.Kind);
+        Assert.Equal(fireItem, cause.Item);
+        Assert.Equal("Player_Ally_Totem_Projectile_Fire", cause.TemplateName);
+        Assert.Equal("Fire Totem Spell", cause.DisplayName);
+    }
+
+    [Fact]
+    public void SourceSnap_is_immutable_and_concurrent_readers_do_not_race_with_buff_updates()
+    {
+        var nonInitFields = typeof(HitCauseTracker.SourceSnap)
+            .GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Where(f => !f.IsInitOnly)
+            .ToArray();
+        Assert.Empty(nonInitFields);
+
+        var player = new EntityId(5);
+        var fireItem = new ItemId(10001);
+        var totem = new EntityId(2070);
+        HitCauseTracker.TestItemDisplayNameResolver = id => id == fireItem ? "Fire Totem Spell" : null;
+        Abilities.EnableOwnerResolution();
+
+        HitCauseTracker.RecordSyntheticSnapshot(new HitCauseTracker.SourceSnap
+        {
+            Entity = totem,
+            Spawner = player,
+            OwnerPlayer = player,
+            Item = fireItem,
+            TemplateName = "Player_Ally_Totem_Projectile_Fire",
+            IsSummon = true,
+        });
+        HitCauseTracker.RecordBuffApplied(totem, impactId: 601, programId: SharedTotemProgramId, target: new EntityId(9001));
+
+        using var cts = new CancellationTokenSource();
+        Exception? readerError = null;
+        var readers = Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
+        {
+            try
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    var c = Abilities.CauseOf(totem, EntityId.None, 601, SharedTotemProgramId);
+                    if (c.DisplayName is null) throw new InvalidOperationException("DisplayName was null");
+                    var o = Abilities.OwnerPlayerOf(totem);
+                    if (o.IsNone) throw new InvalidOperationException("Owner lost under concurrent reads");
+                }
+            }
+            catch (Exception ex)
+            {
+                Interlocked.CompareExchange(ref readerError, ex, null);
+            }
+        })).ToArray();
+
+        for (var i = 0; i < 200; i++)
+        {
+            HitCauseTracker.RecordBuffApplied(totem, impactId: 601, programId: SharedTotemProgramId, target: new EntityId(9001 + (uint)i));
+            HitCauseTracker.RecordEquipmentForTest(player, fireItem, new EntityId(4300 + (uint)(i % 16)));
+        }
+        cts.Cancel();
+        Task.WaitAll(readers);
+        Assert.Null(readerError);
+    }
+
+    [Fact]
+    public void Off_tick_resolution_skips_tick_only_items_service_calls()
+    {
+        var tickReads = 0;
+        HitCauseTracker.IsTickThread = () =>
+        {
+            Interlocked.Increment(ref tickReads);
+            return false;
+        };
+        var player = new EntityId(1);
+        var item = new ItemId(0x2b0cf1d5u);
+        var ent = new EntityId(4400);
+        Abilities.EnableOwnerResolution();
+        HitCauseTracker.RecordSyntheticSnapshot(new HitCauseTracker.SourceSnap
+        {
+            Entity = ent,
+            Spawner = player,
+            OwnerPlayer = player,
+            Item = item,
+            ImpactId = 441,
+            TemplateName = "Base_Impact_Equipment",
+        });
+        var before = Volatile.Read(ref tickReads);
+        var cause = Abilities.CauseOf(player, ent, 441, 0);
+        Assert.False(string.IsNullOrWhiteSpace(cause.DisplayName));
+        Assert.True(Volatile.Read(ref tickReads) > before, "off-tick check must gate Items.Get path");
     }
 }

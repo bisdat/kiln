@@ -183,6 +183,7 @@ struct Record {
     uint32_t flags = 0;
     uint32_t item_id = 0;
     uint32_t impact_id = 0;
+    uint32_t self_impact_id = 0;
     uint32_t program_id = 0;
     uint32_t skill_id = 0;
     uint32_t hop_count = 0;
@@ -212,6 +213,7 @@ public:
         pending_head_ = 0;
         probes_.clear();
         verified_tag_ = 0;
+        fast_verified_tag_.store(0, std::memory_order_release);
         rejected_tags_.clear();
         sweep_cursor_ = 0;
         session_ = next_session;
@@ -228,13 +230,17 @@ public:
     void set_server_world_tag(uint64_t tag) {
         if (!tag) return;
         std::lock_guard lock(mu_);
-        verified_tag_ = tag;
+        if (verified_tag_ == tag) return;
+        lock_tag_locked(tag);
+        purge_rejected_locked();
     }
 
     uint64_t server_world_tag() const {
         std::lock_guard lock(mu_);
         return verified_tag_;
     }
+
+    uint64_t fast_server_world_tag() const { return fast_verified_tag_.load(std::memory_order_acquire); }
 
     size_t size() const {
         std::lock_guard lock(mu_);
@@ -278,6 +284,7 @@ public:
                                                                  : static_cast<uint32_t>(KILN_SPAWN_OWNER_SOURCE_CREATE);
         rec.flags = in.hint.active ? in.hint.flags : 0u;
         rec.impact_id = (in.hint.active && in.hint.impact_id) ? in.hint.impact_id : in.comps.self_impact_id;
+        rec.self_impact_id = in.comps.self_impact_id;
         rec.program_id = in.comps.impact_program_id ? in.comps.impact_program_id : (in.hint.active ? in.hint.program_id : 0u);
         rec.skill_id = in.comps.skill_id;
 
@@ -441,7 +448,7 @@ public:
                 uint32_t live_parent = 0;
                 if (ecs->fetch_tmpl(ecs->ctx, pe.ev.spawned, &live_tmpl, &live_parent)) {
                     if (same_guid(live_tmpl, pe.ev.tmpl)) {
-                        verified_tag_ = pe.world_tag;
+                        lock_tag_locked(pe.world_tag);
                         break;
                     }
                     reject_tag_locked(pe.world_tag);
@@ -491,7 +498,7 @@ public:
             uint32_t live_parent = 0;
             if (ecs->fetch_tmpl(ecs->ctx, r.entity, &live_tmpl, &live_parent)) {
                 if (same_guid(live_tmpl, r.tmpl)) {
-                    verified_tag_ = r.world_tag;
+                    lock_tag_locked(r.world_tag);
                     break;
                 }
                 reject_tag_locked(r.world_tag);
@@ -606,8 +613,7 @@ private:
             uint32_t live_parent = 0;
             if (ecs->fetch_tmpl(ecs->ctx, p.entity, &live_tmpl, &live_parent)) {
                 if (same_guid(live_tmpl, p.tmpl)) {
-                    verified_tag_ = p.tag;
-                    probes_.clear();
+                    lock_tag_locked(p.tag);
                     return;
                 }
                 reject_tag_locked(p.tag);
@@ -640,13 +646,22 @@ private:
         for (uint32_t id : doomed) erase_locked(id);
     }
 
+    void lock_tag_locked(uint64_t tag) {
+        verified_tag_ = tag;
+        fast_verified_tag_.store(tag, std::memory_order_release);
+        probes_.clear();
+    }
+
     void erase_locked(uint32_t entity) {
         auto it = by_entity_.find(entity);
         if (it == by_entity_.end()) return;
-        if (it->second.impact_id != 0) {
-            auto imp = by_impact_.find(it->second.impact_id);
+        const auto erase_impact = [&](uint32_t id) {
+            if (!id) return;
+            auto imp = by_impact_.find(id);
             if (imp != by_impact_.end() && imp->second == entity) by_impact_.erase(imp);
-        }
+        };
+        erase_impact(it->second.impact_id);
+        erase_impact(it->second.self_impact_id);
         by_entity_.erase(it);
     }
 
@@ -819,6 +834,7 @@ private:
     uint32_t session_ = 0;
     uint64_t next_seq_ = 0;
     uint64_t verified_tag_ = 0;
+    std::atomic<uint64_t> fast_verified_tag_{0};
     size_t sweep_cursor_ = 0;
     std::vector<uint64_t> rejected_tags_;
     std::vector<TagProbe> probes_;

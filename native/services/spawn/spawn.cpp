@@ -1354,8 +1354,12 @@ void drain_spawn_owners() {
     const uint32_t sess = g_origin_session.load(std::memory_order_acquire);
     if (!sess) return;
     const owner::EcsQueryFn* ecs = game::world_ready() ? &kOwnerEcs : nullptr;
-    if (ecs && g_spawn_owners.server_world_tag() == 0) {
-        g_spawn_owners.verify_world_tag(sess, ecs);
+    if (g_spawn_owners.fast_server_world_tag() == 0) {
+        if (const uint64_t swt = game::server_world_tag()) {
+            g_spawn_owners.set_server_world_tag(swt);
+        } else if (ecs) {
+            g_spawn_owners.verify_world_tag(sess, ecs);
+        }
     }
     if (g_spawn_owners.has_listener()) {
         std::vector<KilnSpawnOwnerEvent> events;
@@ -1388,7 +1392,8 @@ KilnResult i_owner_info_query(KilnEntity entity, KilnSpawnOwnerInfo* out) {
     out->size = sz;
     if (!entity) return KILN_ERR_INVALID_ARGUMENT;
     const uint32_t sess = g_origin_session.load(std::memory_order_acquire);
-    const owner::EcsQueryFn* ecs = (on_tick() && game::world_ready()) ? &kOwnerEcs : nullptr;
+    const owner::EcsQueryFn* ecs =
+        (on_tick() && !kspawn::world_mid_step(world_api()) && game::world_ready()) ? &kOwnerEcs : nullptr;
     if (!g_spawn_owners.find_info(entity, sess, ecs, out)) return KILN_ERR_NOT_FOUND;
     out->size = sz;
     resolve_owner_template_name(out->tmpl, out->template_name, sizeof out->template_name);

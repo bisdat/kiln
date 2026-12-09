@@ -8,7 +8,9 @@
 import argparse
 import copy
 import hashlib
+import os
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -65,6 +67,22 @@ def make_suite(path, side, label, want):
                     self.assertEqual(res["rva"], rva, f"{label} {sym}")
             call_probe = self.symbols.get("@spawn/ActorSpawnCall", {})
             self.assertTrue(call_probe.get("ok"), f"{label} @spawn/ActorSpawnCall: {call_probe}")
+            storage_next = self.constants.get("items/storage.next_id", {})
+            self.assertTrue(storage_next.get("ok"), f"{label} items/storage.next_id: {storage_next}")
+            # Verify SpawnFromImpact double-dereferences [ctx + ctx_iter_ctx] -> [rcx] before calling JobCmdBuf/CurrentEntityId.
+            imp_rva = self.symbols["abilities/SpawnFromImpact"]["rva"]
+            ctx_off = self.constants["abilities/impact_ctx.iter_ctx"]["value"]
+            double_deref = bytes([0x49, 0x8B, 0x4F, ctx_off, 0x48, 0x8B, 0x09, 0xE8])
+            self.assertIn(double_deref, self.image.img[imp_rva:imp_rva + 0x2000],
+                          f"{label}: expected double-deref [[ctx+0x{ctx_off:x}]] in SpawnFromImpact")
+            game_src = (ROOT / "native" / "services" / "spawn" / "game.cpp").read_text(encoding="utf-8")
+            m = re.search(r"bool seh_impact_hint\([^\)]*\)\s*\{(.*?)\n\}", game_src, re.S)
+            self.assertIsNotNone(m, "seh_impact_hint missing from game.cpp")
+            body = m.group(1)
+            self.assertNotIn("g_current_entity_id(iter_ctx", body,
+                             "game.cpp passes EcsIterCtx* directly to g_current_entity_id without dereferencing *iter_ctx")
+            self.assertRegex(body, r"\*reinterpret_cast<const uintptr_t\*>\(iter_ctx\)",
+                             "game.cpp seh_impact_hint must dereference EcsIterCtx* -> EcsIter*")
 
         def test_mutation_disables_feature_only(self):
             # Each spawn.owner site turn-off disables spawn.owner; mutations to spawn.owner-only sites leave all
@@ -103,19 +121,34 @@ def make_suite(path, side, label, want):
     return SpawnOwnerSigdbTest
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--exe", action="append", required=True)
-    args = ap.parse_args()
+def _suite_from_paths(paths):
     suite = unittest.TestSuite()
     loader = unittest.TestLoader()
-    for p in args.exe:
+    for p in paths:
         sha = hashlib.sha256(Path(p).read_bytes()).hexdigest()
         if sha not in PINNED:
             raise SystemExit(f"unpinned executable {p}: sha256={sha}")
         side, label, want = PINNED[sha]
         suite.addTests(loader.loadTestsFromTestCase(make_suite(p, side, label, want)))
-    res = unittest.TextTestRunner(verbosity=2).run(suite)
+    return suite
+
+
+def load_tests(loader, tests, pattern):
+    paths = [p for p in (os.environ.get("KILN_SERVER_EXE"), os.environ.get("KILN_CLIENT_EXE")) if p and Path(p).is_file()]
+    if not paths:
+        class SpawnOwnerSigdbSkipped(unittest.TestCase):
+            @unittest.skip("set KILN_SERVER_EXE and/or KILN_CLIENT_EXE to run spawn.owner sigdb qualification")
+            def test_skipped(self):
+                pass
+        return unittest.TestSuite(loader.loadTestsFromTestCase(SpawnOwnerSigdbSkipped))
+    return _suite_from_paths(paths)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--exe", action="append", required=True)
+    args = ap.parse_args()
+    res = unittest.TextTestRunner(verbosity=2).run(_suite_from_paths(args.exe))
     return 0 if res.wasSuccessful() else 1
 
 

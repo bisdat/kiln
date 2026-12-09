@@ -45,10 +45,10 @@
         ],
         "literals": [
           "native/services/spawn/game.cpp:89 keen HashMap: occupancy bits +0x08, keys +0x28, count +0x54 (entity, template and component maps)",
-          "native/services/spawn/game.cpp:402 component type map capacity +0x10, values +0x40",
-          "native/services/spawn/game.cpp:301 entity map hash (0x45d9f3b mix, game function 0x650c50)",
+          "native/services/spawn/game.cpp:411 component type map capacity +0x10, values +0x40",
+          "native/services/spawn/game.cpp:310 entity map hash (0x45d9f3b mix, game function 0x650c50)",
           "native/services/spawn/game.cpp:82 defaults when sigdb lacks the optional constants: record.parent 0x14, template.family 0x20, template.components 0x28, storage.kind 8",
-          "native/services/spawn/game.cpp:455 template name length at template.name + 8",
+          "native/services/spawn/game.cpp:464 template name length at template.name + 8",
           "native/services/spawn/spawn.cpp:690 game log line 'Switching state from LoadEcsScene to Run' = world running",
           "native/services/spawn/spawn.cpp:230 without that line: running after 5900 / 2200 world steps"
         ]
@@ -57,7 +57,7 @@
         {
           "symbol": "SimStep",
           "mode": "observe",
-          "at": "native/services/spawn/game.cpp:581"
+          "at": "native/services/spawn/game.cpp:592"
         }
       ],
       "writes": [
@@ -134,7 +134,7 @@
         "Spawn.Inspect"
       ],
       "evidence": [
-        "native/services/spawn/game.cpp:543-581",
+        "native/services/spawn/game.cpp:554-592",
         "native/services/spawn/spawn.cpp:422-492",
         "native/services/spawn/spawn.cpp:935-981",
         "native/services/spawn/pickup.h:95-108",
@@ -172,7 +172,7 @@
       ],
       "evidence": [
         "managed/services/Kiln.Spawn/SpawnCapabilities.cs:48-49",
-        "native/services/spawn/spawn.cpp:1710",
+        "native/services/spawn/spawn.cpp:1715",
         "native/services/spawn/spawn.cpp:429-435"
       ],
       "confidence": "checked",
@@ -206,10 +206,11 @@
           "abilities/impact_spawn.break_hierarchy",
           "items/cmd_create.comp_count",
           "items/cmd_create.comps",
-          "items/cmd_create.world_tag"
+          "items/cmd_create.world_tag",
+          "items/storage.next_id"
         ],
         "literals": [
-          "native/services/spawn/game.cpp:190 NativeCtx impact_id +0x40 and program_id +0x54 match abilities/engine.h NativeCtx",
+          "native/services/spawn/game.cpp:191 NativeCtx impact_id +0x40 and program_id +0x54 match abilities/engine.h NativeCtx",
           "native/services/spawn/spawn_owner.h:29 component hashes for owner resolution: ImpactHierarchy 0xCD3947E0, DespawnLink 0x7A10128F, OwnerRelationship 0xD7361788, WeaponReference 0xEC39B114, ImpactItemConfig 0x4006F1F8, SkillIdComponent 0x3337A09C"
         ]
       },
@@ -217,17 +218,17 @@
         {
           "symbol": "spawn/ActorSpawnEntity",
           "mode": "observe",
-          "at": "native/services/spawn/game.cpp:526"
+          "at": "native/services/spawn/game.cpp:537"
         },
         {
           "symbol": "abilities/SpawnFromImpact",
           "mode": "observe",
-          "at": "native/services/spawn/game.cpp:529"
+          "at": "native/services/spawn/game.cpp:540"
         },
         {
           "symbol": "items/CommandCreateEntity",
           "mode": "observe",
-          "at": "native/services/spawn/game.cpp:534"
+          "at": "native/services/spawn/game.cpp:545"
         }
       ],
       "api": [
@@ -236,9 +237,9 @@
         "EntitySpawnedByOwnerEvent"
       ],
       "evidence": [
-        "native/services/spawn/game.cpp:507-522",
-        "native/services/spawn/spawn.cpp:1708",
-        "native/services/spawn/tests/spawn_owner_sigdb_test.py:24-25"
+        "native/services/spawn/game.cpp:516-531",
+        "native/services/spawn/spawn.cpp:1713",
+        "native/services/spawn/tests/spawn_owner_sigdb_test.py:26-27"
       ],
       "confidence": "checked",
       "note": "Observe-only spawn hooks recording parent -> child -> owner chains across actor sequences, thrown totems, projectiles, and Impact spawns; resolves ImpactHierarchy/DespawnLink/OwnerRelationship when present without mutating game state."

@@ -112,6 +112,7 @@ std::string entity_map_stats();
 // Deterministic game-spawn ownership hooks (spawn.owner sigdb feature).
 bool can_track_owner();
 void attach_owner_registry(owner::Registry* reg);
+uint64_t server_world_tag();
 
 }  // namespace game
 
