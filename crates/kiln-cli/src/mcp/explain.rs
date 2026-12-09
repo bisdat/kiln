@@ -65,9 +65,9 @@ pub fn homes_in(text: &str) -> Vec<String> {
             from = at;
         }
     }
-    // C:\Users\x, C:\\Users\\x, any drive
+    // C:\Users\x, C:\\Users\\x, C:/Users/x, any drive
     let lower = text.to_ascii_lowercase();
-    for pat in ["\\users\\", "\\\\users\\\\"] {
+    for pat in ["\\users\\", "\\\\users\\\\", "/users/"] {
         let mut from = 0;
         while let Some(j) = lower[from..].find(pat) {
             let at = from + j;
@@ -171,13 +171,23 @@ pub fn explain(text: &str) -> Explained {
     let mut errors_by_mod: std::collections::BTreeMap<String, (usize, String)> = Default::default();
     let mut other_errors = vec![];
     for l in &lines {
-        if is_non_ntfs_line(l) && !f.iter().any(|x| x.id == "non-ntfs-filesystem") {
-            add(&mut f, "non-ntfs-filesystem", "problem", format!("filesystem lacks NTFS hard links or file-ID support: {}", quote(l, &r)),
-                Some("game-folder mod staging requires an NTFS drive (move the game off exFAT/FAT32 to NTFS, or update Kiln >= 0.2.0-dev.32.30 for non-NTFS C# directory scans)"));
+        if is_non_ntfs_line(l) {
+            if !f.iter().any(|x| x.id == "non-ntfs-filesystem") {
+                add(&mut f, "non-ntfs-filesystem", "problem", format!("filesystem lacks NTFS hard links or file-ID support: {}", quote(l, &r)),
+                    Some("game-folder mod staging requires an NTFS drive (move the game off exFAT/FAT32 to NTFS, or update Kiln >= 0.2.0-dev.32.30 for non-NTFS C# directory scans)"));
+            }
+            if parse_line(l).is_some() {
+                continue;
+            }
         }
-        if is_stale_mods_line(l) && !f.iter().any(|x| x.id == "stale-mods-state") {
-            add(&mut f, "stale-mods-state", "warning", format!("mods.json state is stale relative to the current boot: {}", quote(l, &r)),
-                Some("ignore mod statuses from an earlier bootId until Kiln starts cleanly on a matching bootId (or fix the .NET host failure first)"));
+        if is_stale_mods_line(l) {
+            if !f.iter().any(|x| x.id == "stale-mods-state") {
+                add(&mut f, "stale-mods-state", "warning", format!("mods.json state is stale relative to the current boot: {}", quote(l, &r)),
+                    Some("ignore mod statuses from an earlier bootId until Kiln starts cleanly on a matching bootId (or fix the .NET host failure first)"));
+            }
+            if parse_line(l).is_some() {
+                continue;
+            }
         }
         let Some(p) = parse_line(l) else {
             if let Some(m) = missing_member_in(l) {
@@ -207,7 +217,7 @@ pub fn explain(text: &str) -> Explained {
                 Some("check preceding log lines from that native mod for why it stood down (unsupported build, side, or missing symbol) and update the mod for this game build"));
             continue;
         }
-        if m.contains("VK_SUBOPTIMAL_KHR") {
+        if m.contains("VK_SUBOPTIMAL_KHR") && (p.source == "service:kiln-ui.dll" || m.contains("swapchain") || m.contains("present")) {
             if m.contains("continues drawing") {
                 add(&mut f, "vk-suboptimal", "info", "swapchain present returned VK_SUBOPTIMAL_KHR (common on Wine/Proton); Kiln keeps drawing the overlay".into(), None);
             } else {
@@ -378,10 +388,18 @@ fn is_non_ntfs_line(s: &str) -> bool {
         || s.contains("exFAT and FAT32 lack hard links")
         || s.contains("FileIdUnsupported")
         || (s.contains("ERROR_INVALID_PARAMETER") && (s.contains("hard link") || s.contains("FileAttributeTagInfo")))
+        || (s.contains("ModFileDirectory") && (s.contains("The parameter is incorrect") || s.contains("Incorrect function") || s.contains("not supported") || s.contains("GetFileInformationByHandleEx")))
+        || (s.contains("mod file ") && s.contains("The parameter is incorrect"))
 }
 
 fn is_stale_mods_line(s: &str) -> bool {
-    s.contains("mods.json") && (s.contains("bootId") || s.contains("stale") || s.contains("previous run") || s.contains(".NET host failed"))
+    s.contains("mods.json")
+        && (s.contains("stale")
+            || s.contains("previous run")
+            || s.contains(".NET host failed")
+            || s.contains("from bootId")
+            || s.contains("has no bootId")
+            || (s.contains("bootId") && s.contains("!=")))
 }
 
 #[cfg(test)]
@@ -491,5 +509,18 @@ mod tests {
         let vk_warn = old_vk.findings.iter().find(|f| f.id == "vk-suboptimal").unwrap();
         assert_eq!(vk_warn.level, "warning");
         assert!(vk_warn.fix.as_deref().unwrap().contains("0.2.0-dev.32.30"), "{vk_warn:?}");
+
+        // Older runtime ModFileDirectory error on exFAT/FAT32 (ERROR_INVALID_PARAMETER) is detected and redacted.
+        let legacy_exfat = explain("[I 10:00:00.000] [kiln] Kiln 0.2.0-dev.32.29 starting (pid 9)\n[E 10:00:00.500] [host] package preflight failed: System.IO.IOException: mod file D:/Users/Marek/mods/foo: The parameter is incorrect.\n");
+        let legacy_fs = legacy_exfat.findings.iter().find(|f| f.id == "non-ntfs-filesystem").unwrap();
+        assert_eq!(legacy_fs.level, "problem");
+        assert!(!legacy_fs.text.contains("Marek"), "forward-slash path user must be redacted: {legacy_fs:?}");
+        assert!(!legacy_exfat.findings.iter().any(|f| f.id == "errors"), "handled non-ntfs line must not duplicate into errors: {:?}", legacy_exfat.findings);
+
+        // Healthy mention of mods.json + bootId does not false-positive; mismatching bootId does.
+        let healthy = explain("[I 10:00:00.000] [kiln] Kiln 0.2.0-dev.32.30 starting (pid 10)\n[I 10:00:00.100] [kiln] mods.json bootId matches boot.json\n[I 10:00:00.200] [kiln] boot complete\n");
+        assert!(!healthy.findings.iter().any(|f| f.id == "stale-mods-state"), "{:?}", healthy.findings);
+        let mismatch = explain("[I 10:00:00.000] [kiln] Kiln 0.2.0-dev.32.30 starting (pid 11)\nKiln mods (mods.json, 2026-12-09T00:00:00Z): stale from an earlier run (bootId aaa != last start's bbb); skipped.\n");
+        assert!(mismatch.findings.iter().any(|f| f.id == "stale-mods-state"), "{:?}", mismatch.findings);
     }
 }
