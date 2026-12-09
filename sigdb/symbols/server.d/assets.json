@@ -1,7 +1,7 @@
 {
   "format": 1,
   "side": "server",
-  "comment": "kiln.assets: the game's resource service and its content reader (docs/re/resources.md). The resource service object S is created once at app start (creator: 'Could not create resource system!'); its function slots +0x7d0 (list by type), +0x7d8 (key -> handle), +0x7e0 (handle -> key), +0x7e8 (handle -> data) and +0x808 (content submit) hold the functions below; every caller goes through the slots (wrappers: mov rax,[rdx+slot]; call rax). The four resource functions are anchored twice: by their own prologue and by the rel32 captures of the creator's slot table (votes must agree); the slot offsets are captured from the creator and, for key/data, from the wrappers. Content: ContentSubmit's first call is the KFC reader's content-map accessor (mov rax,[rcx+0x60]; add rax,0x30; ret; the service checks those bytes), on the reader the service keeps at S + svc.reader (captured from that call's mov rcx,[r14+d8]; 8 on every build so far, where the resource init stores it); AsyncIoCreate opens the container files (enshrouded_NNN.dat) for the IOCP reader, captured from the resource init's call site too. Same bytes on server svn 1285601 and client 26404966.",
+  "comment": "kiln.assets: the game's resource service and its content reader (docs/re/resources.md). The resource service object S is created once at app start (creator: 'Could not create resource system!'); its function slots +0x7d0 (list by type), +0x7d8 (key -> handle), +0x7e0 (handle -> key), +0x7e8 (handle -> data) and +0x808 (content submit) hold the functions below; every caller goes through the slots (wrappers: mov rax,[rdx+slot]; call rax). The four resource functions are anchored twice: by their own prologue and by the rel32 captures of the creator's slot table (votes must agree); the slot offsets are captured from the creator and, for key/data, from the wrappers. Content: ContentSubmit's first call is the KFC reader's content-map accessor (mov rax,[rcx+0x60]; add rax,0x30; ret; the service checks those bytes), on the reader the service keeps at S + svc.reader (captured from that call's mov rcx,[r14+d8]; 8 on every build so far, where the resource init stores it); AsyncIoCreate opens the container files (enshrouded_NNN.dat) for the IOCP reader, captured from the resource init's call site too. Same bytes on server svn 1285601 and client 26404966. | 08-onboot (dev.28): Mod.OnBoot's definition phase (kiln.boot). One feature row over baseline symbols only: the resource service's init, the item registry's loader and singleton registration, the three boundaries chapter 08 measured the boot order against. No symbol of its own; the client uses this file unchanged (sides.py), as the three symbols resolve there through the assets and content overlays and client.json.",
   "symbols": {
     "assets/ResourceInit": {
       "find": [
@@ -122,6 +122,13 @@
       "constants": [
         "assets/svc.submit",
         "assets/svc.reader"
+      ]
+    },
+    "mods.boot": {
+      "symbols": [
+        "assets/ResourceInit",
+        "content/ItemRegistryUpdate",
+        "RegisterSingleton"
       ]
     }
   }

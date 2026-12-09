@@ -1,7 +1,7 @@
 {
   "format": 1,
   "side": "server",
-  "comment": "kiln.knowledge (native/services/quests, kiln-quests.dll): the game's knowledge registry (G38Knowledge), the KnowledgeTriggerQueue apply, the journal, the NPC registry's unlock state, the dialogue-line knowledge path and the client's knowledge input. Captured from the game's own code: the queue apply 0x9a0830 and its per-operation apply 0x9a0670 (world part) / 0x9a4a80 (player part), the player-block store 0x9a08a0, the change-list append 0x99fa50, update_knowledge_system_server 0x1bdc90, trigger_quest_rewards 0x1bd9e0 (journal getter, query evaluator), npc_unlock_state_server 0x1fa330, unlock_knowledge_from_dialog_option_input 0x1fb380 (FindDialogLine 0x1f0ef0) and handle_knowledge_trigger_input 0x1bc140. Reuses players/KnowledgeQueuePush, players/KnowledgeIndex, players/KnowledgePlayerContext and the players/know.* block layout (players.json, progression.json). Evidence: docs/re/quests.md, docs/kiln/services/knowledge.md. Service: kiln.knowledge.",
+  "comment": "kiln.knowledge (native/services/quests, kiln-quests.dll): the game's knowledge registry (G38Knowledge), the KnowledgeTriggerQueue apply, the journal, the NPC registry's unlock state, the dialogue-line knowledge path and the client's knowledge input. Captured from the game's own code: the queue apply 0x9a0830 and its per-operation apply 0x9a0670 (world part) / 0x9a4a80 (player part), the player-block store 0x9a08a0, the change-list append 0x99fa50, update_knowledge_system_server 0x1bdc90, trigger_quest_rewards 0x1bd9e0 (journal getter, query evaluator), npc_unlock_state_server 0x1fa330, unlock_knowledge_from_dialog_option_input 0x1fb380 (FindDialogLine 0x1f0ef0) and handle_knowledge_trigger_input 0x1bc140. Reuses players/KnowledgeQueuePush, players/KnowledgeIndex, players/KnowledgePlayerContext and the players/know.* block layout (players.json, progression.json). Evidence: docs/re/quests.md, docs/kiln/services/knowledge.md. Service: kiln.knowledge. | The roster's unlock pages (kiln.knowledge in kiln-quests.dll; package 17c, chapter 17.3, audit docs/re/npc-roster.md). NpcEvalUnlocks is the evaluator both npc_unlock_state programs call (ResultU64* (out, knowledge context, u16* seen version, {NpcResource*, u64 count})): it sets one bit per entry with a register BTS, so entry 64 lands on bit 0. NpcIsUnlocked (ResultBool* (out, NpcRegistry*, u32 NpcId)) reads that bit with a register SHR (the same wrap). NpcFind (NpcResource* (NpcRegistry*, u32 NpcId)) is the id map lookup. quests/NpcRegistrySetUnlocks, quests/npcreg.state, quests/npcreg.version and quests/npcreg.npcs are production entries of quests.json, used here, not declared again. npcquery.state and npcfind.npcs are this file's own captures of npcreg.state and npcreg.npcs: kiln.knowledge requires them to be equal (and mask = state + 8) before it hooks anything. All four functions and every constant must resolve together (feature quests.npc_pages), or the roster keeps 64 entries. | Quest-reward XP under the experience guard (0.2.0-dev.32.13, lane kf-quest-xp). trigger_quest_rewards (server 27054986 0x1c0b80, 26430253 0x1bd9e0) pays a finished quest through one helper (27054986 0x1bed50, 26430253 0x1bbbb0; clients 26430625 0x41b7e0, 27054636 and 27063612 0x4208f0, the paid site +0x155 on all five; one call site, captured there): helper(out, program ctx, &player entity, &rewards {data, count}, knowledge id), where the knowledge id is the quest's entry id (the caller passes it through an identity getter). The helper resolves each reward's experience value into a local list of up to three {source u8 +0, amount}, pushes {id, Bool 1} for the player into KnowledgeTriggerQueue (the 'rewarded' mark) and, only when that push succeeded, adds each amount to the player's granted experience and sends XPGainedEvent. quests/QuestRewardPaid is the instruction right after the push succeeded, where rax holds the list's length and rsi/r15 its start: Kiln reads the amounts there and, for a guarded id, sets the length to 0, so the mark is set and nothing is paid or announced. The list's entry size and amount offset are captured from the payment loop's event fill (source read from the entry's first byte). Evidence: docs/re/quests.md section 3 item 4; usage docs/kiln/services/knowledge.md 'Shared progression'. | Shared progression (0.2.0-dev.32.13, lane knowledge-share): what kiln.knowledge needs to grant without the knowledge's XP, and what kiln.progression needs to see the game's XP gains; plus names for the functions a shared-progression mod builds on. The per-player knowledge apply (server 27054986 0x9b6410, 26430253 0x9a4a80) is captured from its one call site in KnowledgeApplyOp's player-mask loop; inside it, the pending XP list it appends to (the third argument of KnowledgeApplyQueue + xp.list: {data, count, capacity, grow}, 8-byte entries {player, experienceGainId}). XPGainedEvent's fields are captured from update_knowledge_system_server's own emit. update_player_level_stats is the program's update (found by its prologue: BasicPlayerInfos walk through IterBegin); GetComponentByHash / GetComponentByHashWrite are the job-storage reads of another entity's component by type hash (the write one marks the change tracker); their component-registry offset is world/registry.components, not captured again here). Hints from the static spec of StlnG's Enshrouded Together (dev32/out/enshrouded-together/RE.md, behaviour only). KnowledgeApplyQueue is quests/KnowledgeApplyQueue (quests.json); the raw queue push 0x9b5630 is byte-identical to players/KnowledgeQueuePush 0x9b55d0 (three copies of one function on one queue layout): no name of its own. The static knowledge maps' id lists (GameKnowledgeResource worldKnowledge / playerKnowledge: {buckets, keys, values} BlobArrays; keys = the ids in entry order) are captured from StaticWorldFind / StaticPlayerFind's key compare (quests/static_map.keys, one value for both maps). Usage: docs/kiln/services/knowledge.md \"Shared progression\".",
   "symbols": {
     "@quests/Apply.world": {
       "find": [
@@ -19,22 +19,50 @@
     "@quests/StaticFind.blob": {
       "comment": "Since 0.2.0-dev.32.15: where a BlobArray header keeps its count, as the game's own static-map lookups read it (StaticWorldFind and StaticPlayerFind: mov ecx, [rcx+count] on the bucket array, then movsxd rax, [rbx], the offset at the field). kiln-quests reads every BlobArray and BlobString of the knowledge, journal, roster and template resources with it (questbuild.h Layout, knowledge.cpp blob, roster.cpp read_span). No feature's input: each part that reads it checks it and refuses alone, with its name (the quest builders, the catalog, NPC unlocks, dialogue, object lists).",
       "find": [
-        { "scope": { "symbol": "quests/StaticWorldFind", "size": 32 }, "pattern": "40 53 48 8B D9 45 33 C0 8B 49 {quests/blob.count:d8} 85 C9 75 ?? 41 8B C0 5B C3 48 63 03" },
-        { "scope": { "symbol": "quests/StaticPlayerFind", "size": 32 }, "pattern": "40 53 48 8B D9 45 33 C0 8B 49 {quests/blob.count:d8} 85 C9 75 ?? 41 8B C0 5B C3 48 63 03" }
+        {
+          "scope": {
+            "symbol": "quests/StaticWorldFind",
+            "size": 32
+          },
+          "pattern": "40 53 48 8B D9 45 33 C0 8B 49 {quests/blob.count:d8} 85 C9 75 ?? 41 8B C0 5B C3 48 63 03"
+        },
+        {
+          "scope": {
+            "symbol": "quests/StaticPlayerFind",
+            "size": 32
+          },
+          "pattern": "40 53 48 8B D9 45 33 C0 8B 49 {quests/blob.count:d8} 85 C9 75 ?? 41 8B C0 5B C3 48 63 03"
+        }
       ]
     },
     "@players/AttrFind.result": {
       "comment": "Since 0.2.0-dev.32.15 (quests.flame): where the game's AttrFind puts the attribute's AttributeInfo in its result, as AttrFind itself stores it on both paths (mov [rbx+info], rcx = 0 when not found; mov [rbx+info], rax, then the status byte at +0). kiln-quests' flame (flame.cpp attr_slot) reads the Level's slot through it.",
       "find": [
-        { "scope": { "symbol": "players/AttrFind", "size": 80 }, "pattern": "33 C9 89 4B 04 48 85 C0 75 ?? 48 89 4B {players/attr_find.info:d8} 48 8B C3 C6 03" },
-        { "scope": { "symbol": "players/AttrFind", "size": 80 }, "pattern": "48 89 43 {players/attr_find.info:d8} 48 8B C3 88 0B 48 83 C4 20 5B C3" }
+        {
+          "scope": {
+            "symbol": "players/AttrFind",
+            "size": 80
+          },
+          "pattern": "33 C9 89 4B 04 48 85 C0 75 ?? 48 89 4B {players/attr_find.info:d8} 48 8B C3 C6 03"
+        },
+        {
+          "scope": {
+            "symbol": "players/AttrFind",
+            "size": 80
+          },
+          "pattern": "48 89 43 {players/attr_find.info:d8} 48 8B C3 88 0B 48 83 C4 20 5B C3"
+        }
       ]
     },
     "@players/AttrInfo.slot": {
       "comment": "Since 0.2.0-dev.32.15 (quests.flame): where an AttributeInfo keeps the attribute's u16 storage slot, as player_level's own pending and need writes read it after AttrFind (movzx eax, word [rax+slot], then the component's Initialized flag and storageOffset, and the store at [storage + slot*4]). The attribute ids are left open: this probe does not vote on players/attr.pending or players/attr.need.",
       "find": [
-        { "pattern": "4C 8B C7 BA ?? ?? ?? ?? E8 ?? ?? ?? ?? 0F B6 4D 40 45 33 FF 84 C9 74 09 41 0F B7 C7 E9 ?? ?? ?? ?? 48 8B 45 48 0F B7 40 {players/attr_info.slot:d8} 0F B7 C8 48 85 DB 0F 84 ?? ?? ?? ?? F6 43 06 01" },
-        { "pattern": "4C 8B C7 BA ?? ?? ?? ?? E8 ?? ?? ?? ?? 0F B6 8D 80 00 00 00 84 C9 74 09 41 0F B7 C7 E9 ?? ?? ?? ?? 48 8B 85 88 00 00 00 0F B7 40 {players/attr_info.slot:d8} 0F B7 C8 48 85 DB 0F 84 ?? ?? ?? ?? F6 43 06 01" }
+        {
+          "pattern": "4C 8B C7 BA ?? ?? ?? ?? E8 ?? ?? ?? ?? 0F B6 4D 40 45 33 FF 84 C9 74 09 41 0F B7 C7 E9 ?? ?? ?? ?? 48 8B 45 48 0F B7 40 {players/attr_info.slot:d8} 0F B7 C8 48 85 DB 0F 84 ?? ?? ?? ?? F6 43 06 01"
+        },
+        {
+          "pattern": "4C 8B C7 BA ?? ?? ?? ?? E8 ?? ?? ?? ?? 0F B6 8D 80 00 00 00 84 C9 74 09 41 0F B7 C7 E9 ?? ?? ?? ?? 48 8B 85 88 00 00 00 0F B7 40 {players/attr_info.slot:d8} 0F B7 C8 48 85 DB 0F 84 ?? ?? ?? ?? F6 43 06 01"
+        }
       ]
     },
     "@quests/Apply.player": {
@@ -176,6 +204,133 @@
           "pattern": "48 8B 4C 24 60 E8 {quests/NpcRegistryVersion:rel32} 48 8B 54 24 60 48 8D 4C 24 40 66 89 84 24 88 00 00 00 E8 {quests/NpcRegistryNpcs:rel32} 48 8B 54 24 58 4C 8D 4C 24 30 4C 8D 84 24 88 00 00 00 48 8D 4C 24 20 0F 10 00 0F 29 44 24 30 E8 ?? ?? ?? ?? 80 7C 24 20 00 75 ?? 44 0F B7 84 24 88 00 00 00 48 8B 54 24 28 48 8B 4C 24 60 E8 {quests/NpcRegistrySetUnlocks:rel32}"
         }
       ]
+    },
+    "quests/NpcEvalUnlocks": {
+      "find": [
+        {
+          "pattern": "4C 89 44 24 18 48 89 4C 24 08 55 57 41 56 41 57 48 81 EC 88 00 00 00 48 8B 42 08 45 33 F6 4C 8B 7A 10 48 8B F9 49 8B 49 08 49 8B 29 48 89 84 24 B8 00 00 00"
+        }
+      ]
+    },
+    "quests/NpcIsUnlocked": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 44 89 44 24 18 57 48 83 EC 20 80 BA {quests/npcquery.state:d32} 00 48 8B FA 48 8B D9 74 ?? C6 41 08 00 48 8B C1 C7 41 04 00 00 00 00 C6 01 {quests/npcquery.invalid:d8} 48 8B 5C 24 30"
+        }
+      ]
+    },
+    "quests/NpcFind": {
+      "find": [
+        {
+          "pattern": "89 54 24 10 53 48 83 EC 20 48 8B 59 {quests/npcfind.npcs:d8} 48 85 DB 74 ?? 48 83 C1 {quests/npcreg.map:d8} 48 8D 54 24 38 E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 63 0B 85 C9 75 ?? 48 69 00 {quests/npc.stride:d32}"
+        }
+      ]
+    },
+    "@quests/NpcPages.fields": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "quests/NpcIsUnlocked",
+            "size": 144
+          },
+          "pattern": "48 8D 4A {quests/npcreg.map:d8} 48 8D 54 24 40 E8"
+        },
+        {
+          "scope": {
+            "symbol": "quests/NpcIsUnlocked",
+            "size": 144
+          },
+          "pattern": "48 8B 87 {quests/npcreg.mask:d32} 8B 09 48 D3 E8 24 01"
+        },
+        {
+          "scope": {
+            "symbol": "quests/NpcEvalUnlocks",
+            "size": 512
+          },
+          "pattern": "48 0F AB F3 48 FF C6 48 81 C5 {quests/npc.stride:d32} 49 83 EC 01"
+        },
+        {
+          "scope": {
+            "symbol": "quests/NpcEvalUnlocks",
+            "size": 512
+          },
+          "pattern": "C6 07 {quests/npceval.error:d8} 4C 89 77 08 EB"
+        }
+      ]
+    },
+    "@quests/QuestReward.call": {
+      "find": [
+        {
+          "pattern": "8B 0B E8 ?? ?? ?? ?? 48 63 4B 24 85 C9 75 04 33 C9 EB 07 48 83 C1 24 48 03 CB 48 89 4D ?? 4C 8D 4D ?? 8B 4B 28 4C 8D 45 ?? 48 89 4D ?? 48 8D 55 ?? 48 8D 4C 24 ?? 89 44 24 20 E8 {quests/QuestReward:rel32} 0F B6 44 24 ?? FE C8 3C 02"
+        }
+      ]
+    },
+    "quests/QuestRewardPaid": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "quests/QuestReward",
+            "size": 848
+          },
+          "pattern": "E8 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ?? 0F B6 C3 48 8D 75 ?? 4C 8D 7D ?? 48 8D 0C 40 48 8D 34 8E 48 8D 45 ?? 48 89 75 ?? 48 3B C6",
+          "offset": 24
+        }
+      ]
+    },
+    "@quests/QuestReward.xp": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "quests/QuestReward",
+            "size": 848
+          },
+          "pattern": "41 0F B6 0F 88 48 ?? 41 8B 4F {quests/qreward.amount:d8} 89 48 ?? 49 83 C7 {quests/qreward.stride:d8} 4C 3B FE"
+        }
+      ]
+    },
+    "@quests/ApplyPlayer.call": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "quests/KnowledgeApplyOp",
+            "size": 512
+          },
+          "pattern": "44 8D 4F 01 4C 8B C6 49 8B D7 48 8B CD E8 {quests/KnowledgeApplyPlayer:rel32} FF C7 83 FF 10"
+        }
+      ]
+    },
+    "@quests/ApplyPlayer.xp": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "quests/KnowledgeApplyPlayer",
+            "size": 384
+          },
+          "pattern": "8B 45 10 85 C0 74 ?? 49 8B 7E {quests/xp.list:d8} 89 5C 24 40 89 44 24 44 48 8B 57 {quests/xplist.count:d8} 48 FF C2 48 3B 57 {quests/xplist.capacity:d8}"
+        }
+      ]
+    },
+    "@quests/StaticWorldFind.keys": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "quests/StaticWorldFind",
+            "size": 160
+          },
+          "pattern": "4C 63 5B {quests/static_map.keys:d8} 48 8D 7B ?? 8B 74 24 ?? 49 8B C0 45 85 DB 74 ?? 4A 8D 04 1F 45 8B D1 42 39 14 90"
+        }
+      ]
+    },
+    "@quests/StaticPlayerFind.keys": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "quests/StaticPlayerFind",
+            "size": 160
+          },
+          "pattern": "4C 63 5B {quests/static_map.keys:d8} 48 8D 7B ?? 8B 74 24 ?? 49 8B C0 45 85 DB 74 ?? 4A 8D 04 1F 45 8B D1 42 39 14 90"
+        }
+      ]
     }
   },
   "constants": {
@@ -230,7 +385,24 @@
     },
     "players/attr_info.slot": {
       "min_votes": 2
-    }
+    },
+    "quests/npcreg.mask": {},
+    "quests/npcreg.map": {
+      "min_votes": 2
+    },
+    "quests/npc.stride": {
+      "min_votes": 2
+    },
+    "quests/npceval.error": {},
+    "quests/npcquery.invalid": {},
+    "quests/npcquery.state": {},
+    "quests/npcfind.npcs": {},
+    "quests/qreward.amount": {},
+    "quests/qreward.stride": {},
+    "quests/xp.list": {},
+    "quests/xplist.count": {},
+    "quests/xplist.capacity": {},
+    "quests/static_map.keys": {}
   },
   "features": {
     "quests.flame": {
@@ -335,6 +507,59 @@
       ],
       "constants": [
         "quests/input.knowledge"
+      ]
+    },
+    "quests.npc_pages": {
+      "symbols": [
+        "quests/NpcEvalUnlocks",
+        "quests/NpcIsUnlocked",
+        "quests/NpcFind",
+        "quests/NpcRegistrySetUnlocks",
+        "@quests/NpcPages.fields"
+      ],
+      "constants": [
+        "quests/npcreg.state",
+        "quests/npcreg.version",
+        "quests/npcreg.npcs",
+        "quests/npcreg.mask",
+        "quests/npcreg.map",
+        "quests/npc.stride",
+        "quests/npceval.error",
+        "quests/npcquery.invalid",
+        "quests/npcquery.state",
+        "quests/npcfind.npcs"
+      ]
+    },
+    "quests.quest_rewards": {
+      "symbols": [
+        "quests/QuestReward",
+        "quests/QuestRewardPaid"
+      ],
+      "constants": [
+        "quests/qreward.amount",
+        "quests/qreward.stride"
+      ]
+    },
+    "quests.grant_no_xp": {
+      "symbols": [
+        "quests/KnowledgeApplyQueue",
+        "quests/KnowledgeApplyOp",
+        "quests/KnowledgeApplyPlayer"
+      ],
+      "constants": [
+        "quests/xp.list",
+        "quests/xplist.count",
+        "quests/xplist.capacity"
+      ]
+    },
+    "quests.objects": {
+      "symbols": [
+        "quests/StaticWorldFind",
+        "quests/StaticPlayerFind"
+      ],
+      "constants": [
+        "quests/data.player_map",
+        "quests/static_map.keys"
       ]
     }
   }

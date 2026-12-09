@@ -591,8 +591,8 @@
         "Knowledge.ShareStatus"
       ],
       "evidence": [
-        "sigdb/symbols/server.d/dev32-knowledge-share.json:17-27",
-        "sigdb/symbols/server.d/dev32-knowledge-share.json:89-100",
+        "sigdb/symbols/server.d/quests.json:302-312",
+        "sigdb/symbols/server.d/quests.json:543-554",
         "native/services/quests/knowledge.cpp:544-609",
         "native/services/quests/knowledge.cpp:636-647"
       ],
@@ -616,8 +616,8 @@
         "Knowledge.Objects"
       ],
       "evidence": [
-        "sigdb/symbols/server.d/dev32-knowledge-share.json:28-49",
-        "sigdb/symbols/server.d/dev32-knowledge-share.json:101-110",
+        "sigdb/symbols/server.d/quests.json:313-334",
+        "sigdb/symbols/server.d/quests.json:555-564",
         "native/services/quests/knowledge.cpp:2281-2307"
       ],
       "confidence": "checked",
@@ -791,7 +791,7 @@
         "KnowledgeShareStatus.QuestRewardGuard"
       ],
       "evidence": [
-        "sigdb/symbols/server.d/dev32-kf-quest-xp.json:1-52",
+        "sigdb/symbols/server.d/quests.json:533-542",
         "native/services/quests/knowledge.cpp:990-1079",
         "native/services/quests/knowledge.cpp:2770-2785",
         "native/services/quests/knowledge.cpp:2822-2832"

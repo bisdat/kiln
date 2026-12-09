@@ -385,7 +385,7 @@
       "producer": "core",
       "class": 1,
       "evidence": [
-        "sigdb/symbols/server.d/world.json:539",
+        "sigdb/symbols/server.d/world.json:620",
         "native/services/world/writes.cpp:564-569",
         "native/services/world/writes.cpp:447-459",
         "native/services/world/writes.cpp:855"
@@ -551,7 +551,7 @@
         "EntitySet"
       ],
       "evidence": [
-        "sigdb/symbols/server.d/world.json:507",
+        "sigdb/symbols/server.d/world.json:588",
         "native/services/world/world.cpp:129",
         "native/services/world/world.cpp:192",
         "native/services/queries/queries.cpp:305"
@@ -656,7 +656,7 @@
         "KilnWorldApi.component_hash"
       ],
       "evidence": [
-        "sigdb/symbols/server.d/world.json:439",
+        "sigdb/symbols/server.d/world.json:520",
         "native/services/world/world.cpp:72",
         "native/services/world/world.cpp:127-129"
       ],
@@ -672,7 +672,7 @@
       "producer": "core",
       "class": 1,
       "evidence": [
-        "sigdb/symbols/server.d/world.json:462",
+        "sigdb/symbols/server.d/world.json:543",
         "native/services/world/world.cpp:74",
         "native/services/world/programs.cpp:895-906"
       ],
@@ -688,7 +688,7 @@
       "producer": "core",
       "class": 1,
       "evidence": [
-        "sigdb/symbols/server.d/world.json:453",
+        "sigdb/symbols/server.d/world.json:534",
         "native/services/world/world.cpp:73",
         "native/services/world/world.cpp:154-162"
       ],

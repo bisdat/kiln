@@ -1,7 +1,7 @@
 {
   "format": 1,
   "side": "server",
-  "comment": "kiln.queries, the path half (docs/re/queries.md): the game's path queries as a world program uses them (create, read the result, destroy), the query's defaults and the fields Kiln sets beside them (the search distances and free space where the game halves them per grid, the target type where the search driver reads it), and the job's realm. The voxel grid entries the feature also needs are dev28-01-world-queries.json's. Pattern leads from EMF's signatures (MIT), resolved and extended against both executables; every pattern matches the dedicated server and the game client once, so the client uses this file unchanged.",
+  "comment": "kiln.queries, the path half (docs/re/queries.md): the game's path queries as a world program uses them (create, read the result, destroy), the query's defaults and the fields Kiln sets beside them (the search distances and free space where the game halves them per grid, the target type where the search driver reads it), and the job's realm. The voxel grid entries the feature also needs are queries-voxel.json's. Pattern leads from EMF's signatures (MIT), resolved and extended against both executables; every pattern matches the dedicated server and the game client once, so the client uses this file unchanged.",
   "symbols": {
     "queries/CreatePathQuery": {
       "find": [

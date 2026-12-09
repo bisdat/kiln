@@ -1,14 +1,17 @@
 {
   "format": 1,
   "side": "server",
-  "comment": "kiln.world: ECS program registration, program-update helpers, entity maps, teleport. Sources: EMF 0.3.3 signature table (MIT; sigs 3, 15, 16, 17, 18, 22, 32, 49) and docs/engine_parts/re_custom_programs.md + re_teleport.md, re-verified and generalised for svn 1285601 (exe c5c9fe50...) with typed holes; evidence in docs/re/world.md.",
+  "comment": "kiln.world: ECS program registration, program-update helpers, entity maps, teleport. Sources: EMF 0.3.3 signature table (MIT; sigs 3, 15, 16, 17, 18, 22, 32, 49) and docs/engine_parts/re_custom_programs.md + re_teleport.md, re-verified and generalised for svn 1285601 (exe c5c9fe50...) with typed holes; evidence in docs/re/world.md. | kiln.world, game-program wraps (0.2.0-dev.28, chapter 06a): the program scheduler's live path and the players mask that decides whether a world's program slices run inline on the world's thread or as tasks on the game's workers. Wraps themselves need no symbol of their own (they swap the update pointer of a program-table entry, entry+0x28, with the world/programs.* constants); these resolve the scheduler for the threads report and the lab's parallel switch. SimStep (it sets storage+0x518 = 1 at entry, so it always takes this path) calls RunInitPrograms, then StepPrograms in a loop: StepPrograms' prologue decides parallel per world kind (server: the u16 players mask at storage+mask != 0; prediction: never; client: always), cuts slices and runs ProgramRunner (types/ProgramRunner) inline or posts SliceTaskFn tasks. The players mask holds bit (id-1) mod 16 for every live player entity (ids 1..1023). Same bytes on server 26430253 (f0d824be) and client 26430625 (5d9ef2f1); svn 1273043 (d7baa768) has another prologue frame size, which the second StepPrograms strategy (the kind dispatch, 0x22 bytes in) does not depend on. world.slice_record (dev.29): the engine slice record's entry, rows and archetype layout, read in types/ProgramRunner, for WhenArchetype's scheduler-stable source.",
   "symbols": {
     "world/RegisterAllPrograms": {
       "find": [
         {
           "pattern": "40 53 48 83 EC 50 48 8B D9 48 8D 15 ?? ?? ?? ?? 48 8D 4C 24 40 41 B8 24"
         },
-        { "pattern": "48 8D 54 24 30 48 8B CB 0F 10 00 0F 11 44 24 30 E8 ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 48 C7 44 24 38 2A 00 00 00", "offset": -32 }
+        {
+          "pattern": "48 8D 54 24 30 48 8B CB 0F 10 00 0F 11 44 24 30 E8 ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 48 C7 44 24 38 2A 00 00 00",
+          "offset": -32
+        }
       ]
     },
     "world/RegisterProgram": {
@@ -341,6 +344,66 @@
           "pattern": "48 8B 07 48 8B D5 48 C1 EA 06 48 8B CD 48 8B 94 D0 {world/registry.saved:d32} 48 D3 EA F6 C2 01"
         }
       ]
+    },
+    "world/StepPrograms": {
+      "find": [
+        {
+          "pattern": "48 89 54 24 10 55 57 41 54 41 56 41 57 48 8D AC 24 B0 FE F7 FF B8 50 02 08 00 E8 ?? ?? ?? ?? 48 2B E0 44 0F B6 41 08 45 33 F6 44 89 B5 ?? ?? ?? ?? 4C 8B FA 44 89 B5 ?? ?? ?? ?? 4C 8B E1 45 85 C0 74 1B 41 83 E8 01 74 10 41 83 F8 01 0F 85 ?? ?? ?? ?? 41 0F B6 F8 EB 11 40 32 FF EB 0C 66 44 39 B1 {world/storage.players_mask:d32} 40 0F 95 C7"
+        },
+        {
+          "pattern": "44 0F B6 41 08 45 33 F6 44 89 B5 ?? ?? ?? ?? 4C 8B FA 44 89 B5 ?? ?? ?? ?? 4C 8B E1 45 85 C0 74 1B 41 83 E8 01 74 10 41 83 F8 01 0F 85 ?? ?? ?? ?? 41 0F B6 F8 EB 11 40 32 FF EB 0C 66 44 39 B1 {world/storage.players_mask:d32} 40 0F 95 C7",
+          "offset": -34
+        },
+        {
+          "comment": "server 27094742 (3eda8e4e): the slice buffer moved from the stack (0x80250-byte frame) to an allocation, so the prologue and the registers changed; the kind dispatch and the players-mask test are the same, 0x178 bytes in.",
+          "pattern": "85 C9 74 17 83 E9 01 74 0E 83 F9 01 0F 85 ?? ?? ?? ?? 0F B6 D9 EB 11 32 DB EB 0D 66 41 83 BC 24 {world/storage.players_mask:d32} 00 0F 95 C3",
+          "offset": -376
+        }
+      ]
+    },
+    "world/RunInitPrograms": {
+      "find": [
+        {
+          "pattern": "48 8B C4 41 56 48 81 EC 90 00 00 00 48 83 B9 F0 01 00 00 00 4C 8B F1 0F 84 ?? ?? ?? ?? 48 89 58 08"
+        }
+      ]
+    },
+    "world/SliceTaskFn": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B F9 33 D2 48 8D 4C 24 20 E8 ?? ?? ?? ?? 8B 47 10"
+        }
+      ]
+    },
+    "@world/ProgramRunner.slice": {
+      "comment": "types/ProgramRunner's prologue (rcx storage, rdx the engine's slice record, r8 index, r9 worker area): the slice record's program-table entry (mov rbx,[rdx+entry]; the runner calls [entry+0x28], the update), its end and first rows (mov r15d,[rdx+end]; sub r15d,[rdx+first]: the job's entity count). The bytes types/ProgramRunner is found by, then the three reads.",
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 4C 89 64 24 20 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 48 8B 5A {world/slice.entry:d8} 45 33 E4 44 8B 7A {world/slice.end:d8} 0F 57 C0 44 2B 7A {world/slice.first:d8}"
+        }
+      ]
+    },
+    "@world/ProgramRunner.layout": {
+      "comment": "types/ProgramRunner hands the slice's archetype layout and group to the column setup (mov r9,[rdi+group]; mov r8,[rdi+layout]; rdi = the slice record): the layout is the archetype object whose bitset is at +0 (the same object as an entity record's world/entity.layout; out/06a-program-wraps/client-static/r5). Then the stores of the column setup's frame.",
+      "find": [
+        {
+          "pattern": "4C 8B 4F {world/slice.group:d8} 4C 8B 47 {world/slice.layout:d8} 48 89 85 F8 00 00 00 48 8D 86 ?? ?? ?? ?? 48 89 85 00 01 00 00 48 8D 83 ?? ?? ?? ?? 0F B6 88 ?? ?? ?? ?? 48 89 8D E8 00 00 00 48 8D 8D 08 01 00 00"
+        }
+      ]
+    },
+    "world/GetComponentByHash": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 10 44 89 44 24 18 57 48 83 EC 20 48 8B F1 48 8B FA 48 8B 0A 41 8B D9 48 81 C1 ?? ?? ?? ?? 48 8D 54 24 40 E8 ?? ?? ?? ?? 4C 8B C0 44 8B CB 48 8B D7 48 8B CE E8 {world/GetComponentByType:rel32}"
+        }
+      ]
+    },
+    "world/GetComponentByHashWrite": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 10 44 89 4C 24 20 57 48 83 EC 30 48 8B F1 48 8B FA 48 8B 0A 49 8B D8 48 81 C1 ?? ?? ?? ?? 48 8D 54 24 58 E8 ?? ?? ?? ?? 4C 8B C8 4C 8B C3 0F B6 44 24 68 48 8B D7 88 44 24 28 48 8B CE 8B 44 24 60 89 44 24 20 E8"
+        }
+      ]
     }
   },
   "constants": {
@@ -403,6 +466,24 @@
     },
     "world/job.storage": {
       "value": 48
+    },
+    "world/storage.players_mask": {
+      "min_votes": 1
+    },
+    "world/slice.entry": {
+      "min_votes": 1
+    },
+    "world/slice.end": {
+      "min_votes": 1
+    },
+    "world/slice.first": {
+      "min_votes": 1
+    },
+    "world/slice.group": {
+      "min_votes": 1
+    },
+    "world/slice.layout": {
+      "min_votes": 1
     }
   },
   "features": {
@@ -544,6 +625,30 @@
         "world/registry.replicated",
         "world/registry.saved",
         "world/registry.components"
+      ]
+    },
+    "world.systems": {
+      "symbols": [
+        "world/StepPrograms",
+        "world/RunInitPrograms",
+        "world/SliceTaskFn"
+      ],
+      "constants": [
+        "world/storage.players_mask"
+      ]
+    },
+    "world.slice_record": {
+      "comment": "kiln.world's archetype source for a wrap stage (0.2.0-dev.29): a checked typed link around types/ProgramRunner keeps the engine's slice record (rdx) on the thread for exactly that runner call (restored on return, a skip by a later hook and unwind); a stage reads the slice's layout from it, checked against the entry and row count the trampoline ran with. Installed when a stage first asks for its slice's archetype.",
+      "symbols": [
+        "types/ProgramRunner",
+        "@world/ProgramRunner.slice",
+        "@world/ProgramRunner.layout"
+      ],
+      "constants": [
+        "world/slice.entry",
+        "world/slice.end",
+        "world/slice.first",
+        "world/slice.layout"
       ]
     }
   }

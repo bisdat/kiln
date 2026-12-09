@@ -12,7 +12,7 @@
       "class": 3,
       "confidence": "guess",
       "evidence": [
-        "sigdb/symbols/server.d/dev28-07-cancelable-events.json:181",
+        "sigdb/symbols/server.d/decisions.json:181",
         "native/services/gameplay/hooks.cpp:455",
         "native/services/gameplay/hooks.cpp:470"
       ],

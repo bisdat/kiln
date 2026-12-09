@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "side": "client",
+  "extends": "server.d/decisions.json",
+  "comment": "Client overrides for kiln.decisions (3 symbols whose client patterns differ from server.d/decisions.json); all other symbols, constants, and features inherit unchanged.",
+  "symbols": {
+    "@events/ManualPickupCall": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "events/LootPickupProgram",
+            "size": 1024
+          },
+          "pattern": "48 89 44 24 28 48 8D 45 F8 48 89 44 24 20 E8 {events/PickupToInventory:rel32}"
+        }
+      ]
+    },
+    "events/BuildFinish": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 10 48 89 6C 24 18 56 57 41 56 48 83 EC 20 4C 8B F1"
+        }
+      ]
+    },
+    "events/PlayerMaskTest": {
+      "find": [
+        {
+          "pattern": "66 44 39 B1 {events/storage.players_mask:d32} 40 0F 95 C7 48 8B 01"
+        },
+        {
+          "pattern": "66 41 83 BC 24 {events/storage.players_mask:d32} 00 0F 95 C3 49 8B 04 24"
+        }
+      ],
+      "comment": "StepPrograms' players-mask test (was the probe @events/PlayerMask; a probe needs every strategy to match); one strategy per build shape: clients 26430625, 27054636 and 27063612, then Client 27093864 (hotfix 12-03, 12360f80): the same test with other registers, as on server 27094742 (world/StepPrograms' third strategy)"
+    }
+  }
+}

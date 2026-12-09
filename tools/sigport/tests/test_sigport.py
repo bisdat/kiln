@@ -227,7 +227,7 @@ class SigCarry(SyntheticPort):
         defs = json.loads((self.d / "tree/server.json").read_text())
         defs["symbols"]["GetThing"]["sig"] = self.SIG
         (self.d / "tree/server.json").write_text(json.dumps(defs, indent=2) + "\n")
-        # a descriptor in a drop-in file's "sigs" section (as the core's dev28-06b-typed-hooks.json has them)
+        # a descriptor in a drop-in file's "sigs" section (as the core's hooks.json has them)
         (self.d / "tree/server.d/typed.json").write_text(json.dumps({"format": 1, "symbols": {}, "sigs": {"Caller": self.CALLER_SIG}}) + "\n")
 
     @staticmethod

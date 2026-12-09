@@ -33,14 +33,14 @@
       "writes": [
         {
           "what": "the VFX capacity raised",
-          "at": "sigdb/symbols/client.d/dev29-17a-vfx-cap.json:110",
+          "at": "sigdb/symbols/client.d/vfx.json:450",
           "literals": [
-            "sigdb/symbols/client.d/dev29-17a-vfx-cap.json:110 expansion sites (see the fragment)"
+            "sigdb/symbols/client.d/vfx.json:450 expansion sites (see the fragment)"
           ]
         }
       ],
       "evidence": [
-        "sigdb/symbols/client.d/dev29-17a-vfx-cap.json:110"
+        "sigdb/symbols/client.d/vfx.json:450"
       ],
       "confidence": "guess",
       "note": "sites of the VFX capacity expansion (dev29 17a); no Kiln code names the feature row"
@@ -186,7 +186,7 @@
         "Vfx.MoveAvailable"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/vfx.json:152",
+        "sigdb/symbols/client.d/vfx.json:262",
         "native/services/vfx/game.cpp:632-635",
         "native/services/vfx/core.cpp:319-325",
         "native/services/vfx/core.cpp:709-729"

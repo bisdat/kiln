@@ -1,396 +1,779 @@
 {
   "format": 1,
   "side": "server",
-  "comment": "kiln.items: the game's inventory transaction (EMF 0.3.3 signatures 26-33, MIT, verified on svn 1285601), program registration for the service's own ECS program, and the item registry. Typed holes cross-check every call target and layout constant the service relies on; see docs/re/items.md.",
+  "comment": "kiln.items: the game's inventory transaction (EMF 0.3.3 signatures 26-33, MIT, verified on svn 1285601), program registration for the service's own ECS program, and the item registry. Typed holes cross-check every call target and layout constant the service relies on; see docs/re/items.md. | kiln.items v6, equipment sets (dev.28 dossier chapter 10; package 10-equipment-sets, built in dev.29): the commit's own rollback conditions, captured from the first bytes of items/InventoryCommit. The commit rolls the whole transaction back by itself when the setup flags byte (tx+0xb0) has bit 0x40, or when the InventoryEmptyState accessor (tx+0xa0) is empty while the touched-inventories count (tx+0x7148) is not 0; a set refuses before calling the commit when either holds. The same bytes on server 26430253 (0x1af874) and client 26430625 (0x40fe44), so the client composes this file unchanged. A game update that changes these conditions stops the pattern from matching and turns items.equip_sets off. Every other symbol is the baseline's (items.json).",
   "symbols": {
     "items/InventoryTxCtor": {
       "find": [
-        { "pattern": "33 D2 33 C0 48 89 11 48 89 51 08 48 89 51 10 48 89 51 18 48 89 51 20 48 89 51 28 48 89 51 30 48 89 51 38 48 89 51 40 48 89 51 48 48 89 51 50 48 89 51 58 48 89 51 60 48 89 51 68 48 89 51 70 48 89 51 78 48" },
-        { "pattern": "33 D2 48 8D 81 18 01 00 00 88 91 8C" }
+        {
+          "pattern": "33 D2 33 C0 48 89 11 48 89 51 08 48 89 51 10 48 89 51 18 48 89 51 20 48 89 51 28 48 89 51 30 48 89 51 38 48 89 51 40 48 89 51 48 48 89 51 50 48 89 51 58 48 89 51 60 48 89 51 68 48 89 51 70 48 89 51 78 48"
+        },
+        {
+          "pattern": "33 D2 48 8D 81 18 01 00 00 88 91 8C"
+        }
       ]
     },
     "items/RecipeApply": {
       "find": [
-        { "pattern": "48 89 5C 24 20 55 56 41 56 48 81 EC 90 00 00 00 4C 8B F2 49 8B F0 4C 8B 84 24 D0 00 00 00 48 8B E9 48 8B 94 24 D8 00 00 00 49 8B CE 49 8B D9 E8" }
+        {
+          "pattern": "48 89 5C 24 20 55 56 41 56 48 81 EC 90 00 00 00 4C 8B F2 49 8B F0 4C 8B 84 24 D0 00 00 00 48 8B E9 48 8B 94 24 D8 00 00 00 49 8B CE 49 8B D9 E8"
+        }
       ]
     },
     "@items/InventoryTxCtor.fields": {
       "find": [
-        { "scope": { "symbol": "items/InventoryTxCtor", "size": 512 }, "pattern": "48 89 81 {items/tx.ops:d32} 48 8D 05 ?? ?? ?? ?? 48 89 81 ?? ?? 00 00 48 8D 81 {items/tx.remap_inline:d32} 48 89 81 {items/tx.remap:d32} 48 8D 05 ?? ?? ?? ?? 48 89 81 ?? ?? 00 00 48 8D 81 {items/tx.touched_inline:d32}" },
-        { "scope": { "symbol": "items/InventoryTxCtor", "size": 512 }, "pattern": "48 8D 81 {items/tx.touched_inline:d32} 48 89 81 {items/tx.touched:d32} 48 8D 05 ?? ?? ?? ?? 48 89 81 ?? ?? 00 00 48 8B C1" },
-        { "scope": { "symbol": "items/InventoryTxCtor", "size": 512 }, "pattern": "48 C7 81 ?? ?? 00 00 {items/tx.touched_capacity:d32} 88 91 {items/tx.result:d32} C3" }
+        {
+          "scope": {
+            "symbol": "items/InventoryTxCtor",
+            "size": 512
+          },
+          "pattern": "48 89 81 {items/tx.ops:d32} 48 8D 05 ?? ?? ?? ?? 48 89 81 ?? ?? 00 00 48 8D 81 {items/tx.remap_inline:d32} 48 89 81 {items/tx.remap:d32} 48 8D 05 ?? ?? ?? ?? 48 89 81 ?? ?? 00 00 48 8D 81 {items/tx.touched_inline:d32}"
+        },
+        {
+          "scope": {
+            "symbol": "items/InventoryTxCtor",
+            "size": 512
+          },
+          "pattern": "48 8D 81 {items/tx.touched_inline:d32} 48 89 81 {items/tx.touched:d32} 48 8D 05 ?? ?? ?? ?? 48 89 81 ?? ?? 00 00 48 8B C1"
+        },
+        {
+          "scope": {
+            "symbol": "items/InventoryTxCtor",
+            "size": 512
+          },
+          "pattern": "48 C7 81 ?? ?? 00 00 {items/tx.touched_capacity:d32} 88 91 {items/tx.result:d32} C3"
+        }
       ]
     },
     "items/InventoryTxInit": {
       "find": [
-        { "pattern": "C6 81 {items/tx.result:d32} 00 48 8B 42 08 48 89 01 48 8B 42 10 48 89 41 08" }
+        {
+          "pattern": "C6 81 {items/tx.result:d32} 00 48 8B 42 08 48 89 01 48 8B 42 10 48 89 41 08"
+        }
       ]
     },
     "@items/InventoryTxInit.fields": {
       "find": [
-        { "scope": { "symbol": "items/InventoryTxInit", "size": 384 }, "pattern": "8B 82 {items/setup.operator:d32} 89 81 {items/tx.operator:d32} 8B 82 ?? ?? 00 00 89 81 ?? ?? 00 00 C3" }
+        {
+          "scope": {
+            "symbol": "items/InventoryTxInit",
+            "size": 384
+          },
+          "pattern": "8B 82 {items/setup.operator:d32} 89 81 {items/tx.operator:d32} 8B 82 ?? ?? 00 00 89 81 ?? ?? 00 00 C3"
+        }
       ]
     },
     "@items/InventoryTxInit.accessors": {
       "comment": "Since 0.2.0-dev.32.15: capture the transaction destinations from InventoryTxInit's setup-to-transaction copies. These are byte offsets, not historical word indices; the empty-state copy also cross-checks CommitGuards.",
       "find": [
-        { "scope": { "symbol": "items/InventoryTxInit", "size": 384 }, "pattern": "48 8B 42 20 48 89 41 {items/tx.attributes:d8} 48 8B 42 30" },
-        { "scope": { "symbol": "items/InventoryTxInit", "size": 384 }, "pattern": "48 8B 42 38 48 89 81 {items/tx.slot_selection:d32} 0F B6 02" },
-        { "scope": { "symbol": "items/InventoryTxInit", "size": 384 }, "pattern": "48 8B 42 48 48 89 81 {items/tx.owner:d32} 48 8B 42 68" },
-        { "scope": { "symbol": "items/InventoryTxInit", "size": 384 }, "pattern": "48 8B 42 58 48 89 81 {items/tx.empty_state:d32} 48 8B 42 60" }
+        {
+          "scope": {
+            "symbol": "items/InventoryTxInit",
+            "size": 384
+          },
+          "pattern": "48 8B 42 20 48 89 41 {items/tx.attributes:d8} 48 8B 42 30"
+        },
+        {
+          "scope": {
+            "symbol": "items/InventoryTxInit",
+            "size": 384
+          },
+          "pattern": "48 8B 42 38 48 89 81 {items/tx.slot_selection:d32} 0F B6 02"
+        },
+        {
+          "scope": {
+            "symbol": "items/InventoryTxInit",
+            "size": 384
+          },
+          "pattern": "48 8B 42 48 48 89 81 {items/tx.owner:d32} 48 8B 42 68"
+        },
+        {
+          "scope": {
+            "symbol": "items/InventoryTxInit",
+            "size": 384
+          },
+          "pattern": "48 8B 42 58 48 89 81 {items/tx.empty_state:d32} 48 8B 42 60"
+        }
       ]
     },
     "@items/InventoryRemoveItems.emptied": {
       "comment": "Since 0.2.0-dev.32.15: InventoryRemoveItems records that a take emptied its source slot. The service checks this byte together with the recorded item entity before accepting a checked take. Not in items.transaction: with the items/op.* captures it gates only the op-list readers (gives, takes, recipes, equipment gives, gear upgrade payments, station fills; transaction_layout.h resolve_op_layout), so a lost op capture leaves moves, transfers and payments on.",
       "find": [
-        { "scope": { "symbol": "items/InventoryRemoveItems", "size": 1536 }, "pattern": "41 2B EF 41 C6 46 {items/op.emptied:d8} 01 33 C0 89 6E 08" }
+        {
+          "scope": {
+            "symbol": "items/InventoryRemoveItems",
+            "size": 1536
+          },
+          "pattern": "41 2B EF 41 C6 46 {items/op.emptied:d8} 01 33 C0 89 6E 08"
+        }
       ]
     },
     "@items/RecipeApply.requirements": {
       "comment": "Since 0.2.0-dev.32.15: the recipe's own requirements checker, not a shared transaction dependency.",
       "find": [
-        { "scope": { "symbol": "items/RecipeApply", "size": 64 }, "pattern": "49 8B CE 49 8B D9 E8 {items/RecipeRequirements:rel32} 84 C0 75 0A B8 04 00 00 00" }
+        {
+          "scope": {
+            "symbol": "items/RecipeApply",
+            "size": 64
+          },
+          "pattern": "49 8B CE 49 8B D9 E8 {items/RecipeRequirements:rel32} 84 C0 75 0A B8 04 00 00 00"
+        }
       ]
     },
     "@items/RecipeRequirements.fields": {
       "find": [
-        { "scope": { "symbol": "items/RecipeRequirements", "size": 320 }, "pattern": "8B 02 4C 8B C9 39 41 {items/recipe.workshop:d8} 0F 85" },
-        { "scope": { "symbol": "items/RecipeRequirements", "size": 320 }, "pattern": "8B 89 {items/recipe.npcs:d32} 85 C9 74 1B 41 80 78 {items/recipe.station_has_npcs:d8} 00 74 07 41 0F B7 40 {items/recipe.station_npcs:d8}" },
-        { "scope": { "symbol": "items/RecipeRequirements", "size": 320 }, "pattern": "45 8B 99 {items/recipe.levels:d32} 48 C1 EA 20" }
+        {
+          "scope": {
+            "symbol": "items/RecipeRequirements",
+            "size": 320
+          },
+          "pattern": "8B 02 4C 8B C9 39 41 {items/recipe.workshop:d8} 0F 85"
+        },
+        {
+          "scope": {
+            "symbol": "items/RecipeRequirements",
+            "size": 320
+          },
+          "pattern": "8B 89 {items/recipe.npcs:d32} 85 C9 74 1B 41 80 78 {items/recipe.station_has_npcs:d8} 00 74 07 41 0F B7 40 {items/recipe.station_npcs:d8}"
+        },
+        {
+          "scope": {
+            "symbol": "items/RecipeRequirements",
+            "size": 320
+          },
+          "pattern": "45 8B 99 {items/recipe.levels:d32} 48 C1 EA 20"
+        }
       ]
     },
     "items/InventoryAddItems": {
       "find": [
-        { "pattern": "4C 89 4C 24 20 48 89 54 24 10 48 89 4C 24 08 55 53 56 57 41 54 41 55 41 56 48 8D AC 24 60 FF FF" }
+        {
+          "pattern": "4C 89 4C 24 20 48 89 54 24 10 48 89 4C 24 08 55 53 56 57 41 54 41 55 41 56 48 8D AC 24 60 FF FF"
+        }
       ]
     },
     "@items/InventoryAddItems.fields": {
       "find": [
-        { "scope": { "symbol": "items/InventoryAddItems", "size": 128 }, "pattern": "8B 8D 00 01 00 00 41 8B F8 E8 {items/ItemRegistryFind:rel32} 4C 8B F0 48 85 C0" },
-        { "scope": { "symbol": "items/InventoryAddItems", "size": 160 }, "pattern": "49 8B 4D 00 49 8B 75 18 48 8B 09 E8 {items/JobStorage:rel32} 48 8B D0 48 8D 4C 24 50 44 8B CF 4C 8B C6 E8 {items/ReadOther:rel32} 48 8B 30 48 85 F6 0F 84 ?? ?? ?? ?? 80 7E {items/setup_c.initialized:d8} 00" },
-        { "scope": { "symbol": "items/InventoryAddItems", "size": 512 }, "pattern": "85 F6 0F 84 ?? ?? ?? ?? 41 F6 86 {items/item.flags:d32} 02 75 ?? 41 F6 85 {items/tx.flags:d32} 80" },
-        { "scope": { "symbol": "items/InventoryAddItems", "size": 768 }, "pattern": "45 39 0C 88 75 0C 41 0F B7 46 {items/item.max_stack:d8} 41 39 44 88 04" },
-        { "scope": { "symbol": "items/InventoryAddItems", "size": 2048 }, "pattern": "41 80 8D {items/tx.result:d32} 10" }
+        {
+          "scope": {
+            "symbol": "items/InventoryAddItems",
+            "size": 128
+          },
+          "pattern": "8B 8D 00 01 00 00 41 8B F8 E8 {items/ItemRegistryFind:rel32} 4C 8B F0 48 85 C0"
+        },
+        {
+          "scope": {
+            "symbol": "items/InventoryAddItems",
+            "size": 160
+          },
+          "pattern": "49 8B 4D 00 49 8B 75 18 48 8B 09 E8 {items/JobStorage:rel32} 48 8B D0 48 8D 4C 24 50 44 8B CF 4C 8B C6 E8 {items/ReadOther:rel32} 48 8B 30 48 85 F6 0F 84 ?? ?? ?? ?? 80 7E {items/setup_c.initialized:d8} 00"
+        },
+        {
+          "scope": {
+            "symbol": "items/InventoryAddItems",
+            "size": 512
+          },
+          "pattern": "85 F6 0F 84 ?? ?? ?? ?? 41 F6 86 {items/item.flags:d32} 02 75 ?? 41 F6 85 {items/tx.flags:d32} 80"
+        },
+        {
+          "scope": {
+            "symbol": "items/InventoryAddItems",
+            "size": 768
+          },
+          "pattern": "45 39 0C 88 75 0C 41 0F B7 46 {items/item.max_stack:d8} 41 39 44 88 04"
+        },
+        {
+          "scope": {
+            "symbol": "items/InventoryAddItems",
+            "size": 2048
+          },
+          "pattern": "41 80 8D {items/tx.result:d32} 10"
+        }
       ]
     },
     "items/InventoryCommit": {
       "find": [
-        { "pattern": "40 55 53 41 55 48 8D AC 24 30 FC FF" }
+        {
+          "pattern": "40 55 53 41 55 48 8D AC 24 30 FC FF"
+        }
       ]
     },
     "items/InventoryRollback": {
       "find": [
-        { "pattern": "4C 8B DC 55 56 41 55 41 56 41 57 49" }
+        {
+          "pattern": "4C 8B DC 55 56 41 55 41 56 41 57 49"
+        }
       ]
     },
     "items/InventoryFreeArrays": {
       "find": [
-        { "pattern": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F9 45 33 C0 48 81 C1 40 71 00 00" }
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F9 45 33 C0 48 81 C1 40 71 00 00"
+        }
       ]
     },
     "items/ReadOther": {
       "find": [
-        { "pattern": "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B C3 48 83 C4 20 5B C3 CC CC CC CC CC CC CC CC CC 4C 8B D1 4D" }
+        {
+          "pattern": "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B C3 48 83 C4 20 5B C3 CC CC CC CC CC CC CC CC CC 4C 8B D1 4D"
+        }
       ]
     },
     "items/InventoryRemoveItems": {
       "find": [
-        { "pattern": "48 89 5C 24 08 48 89 74 24 18 48 89 7C 24 20 48 89 54 24 10 55 41 54 41 55 41 56 41 57 48 8D AC 24 20 FF FF" }
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 18 48 89 7C 24 20 48 89 54 24 10 55 41 54 41 55 41 56 41 57 48 8D AC 24 20 FF FF"
+        }
       ]
     },
     "@items/InventoryRemoveItems.fields": {
       "find": [
-        { "scope": { "symbol": "items/InventoryRemoveItems", "size": 160 }, "pattern": "48 8B 09 E8 {items/JobStorage:rel32} 48 8B D0 48 8D 4D 98 44 8B CE 4C 8B C3 E8 {items/ReadOther:rel32}" }
+        {
+          "scope": {
+            "symbol": "items/InventoryRemoveItems",
+            "size": 160
+          },
+          "pattern": "48 8B 09 E8 {items/JobStorage:rel32} 48 8B D0 48 8D 4D 98 44 8B CE 4C 8B C3 E8 {items/ReadOther:rel32}"
+        }
       ]
     },
     "items/ItemRegistryFind": {
       "find": [
-        { "pattern": "89 4C 24 08 48 83 EC 28 85 C9 74 1B 48 8D 4A {items/registry.items:d8} 48 8D 54 24 30 E8" }
+        {
+          "pattern": "89 4C 24 08 48 83 EC 28 85 C9 74 1B 48 8D 4A {items/registry.items:d8} 48 8D 54 24 30 E8"
+        }
       ]
     },
     "items/GuidToItemId": {
       "find": [
-        { "pattern": "48 89 5C 24 08 8B 01 4C 8B D1 8B D0" }
+        {
+          "pattern": "48 89 5C 24 08 8B 01 4C 8B D1 8B D0"
+        }
       ]
     },
     "items/RegisterProgram": {
       "find": [
-        { "pattern": "48 89 5C 24 08 48 89 74 24 18 55 57 41 54 41 56 41 57 48 8D 6C 24 C9 48 81 EC A0 00" }
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 18 55 57 41 54 41 56 41 57 48 8D 6C 24 C9 48 81 EC A0 00"
+        }
       ]
     },
     "@items/RegisterProgram.fields": {
       "find": [
-        { "scope": { "symbol": "items/RegisterProgram", "size": 160 }, "pattern": "66 3B B9 {items/world.program_count:d32}" },
-        { "scope": { "symbol": "items/RegisterProgram", "size": 512 }, "pattern": "48 69 ?? {items/world.program_stride:d32}" }
+        {
+          "scope": {
+            "symbol": "items/RegisterProgram",
+            "size": 160
+          },
+          "pattern": "66 3B B9 {items/world.program_count:d32}"
+        },
+        {
+          "scope": {
+            "symbol": "items/RegisterProgram",
+            "size": 512
+          },
+          "pattern": "48 69 ?? {items/world.program_stride:d32}"
+        }
       ]
     },
     "items/RegisterAllPrograms": {
       "find": [
-        { "pattern": "40 53 48 83 EC 50 48 8B D9 48 8D 15 ?? ?? ?? ?? 48 8D 4C 24 40 41 B8 24" },
-        { "pattern": "48 8D 54 24 30 48 8B CB 0F 10 00 0F 11 44 24 30 E8 ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 48 C7 44 24 38 2A 00 00 00", "offset": -32 }
+        {
+          "pattern": "40 53 48 83 EC 50 48 8B D9 48 8D 15 ?? ?? ?? ?? 48 8D 4C 24 40 41 B8 24"
+        },
+        {
+          "pattern": "48 8D 54 24 30 48 8B CB 0F 10 00 0F 11 44 24 30 E8 ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 48 C7 44 24 38 2A 00 00 00",
+          "offset": -32
+        }
       ]
     },
     "items/CreatePide": {
       "comment": "createPide (the commit of a put op for an item with HasPIDE): builds the component overrides {u32 hash; ptr data; u64 size} and spawns the item's pide template. Server 26430253 0x1b1920, client 26430625 0x411e20 (docs/re/items.md section 10, docs/re/creative-mode-146.md Part 3 section 2)",
       "find": [
-        { "pattern": "48 89 5C 24 20 55 57 41 54 41 55 41 56 48 8D AC 24 50 FF FF FF 48 81 EC B0 01 00 00 45 33 E4 C6 85 F0 00 00 00 FF" }
+        {
+          "pattern": "48 89 5C 24 20 55 57 41 54 41 55 41 56 48 8D AC 24 50 FF FF FF 48 81 EC B0 01 00 00 45 33 E4 C6 85 F0 00 00 00 FF"
+        }
       ]
     },
     "items/PideSpawn": {
       "comment": "createPide right before it copies the override list (pointer [rbp+(int8)pide.list], count [rbp+(int8)pide.count], capacity after the count) for the spawn of the pide template; rdi = ItemInfo, rdx = ItemInfo.pidEntity (items/item.pid_entity: +0x54c on server 26430253 / client 26430625, +0x550 on server 27054986, which kiln.items needs to qualify the site before it hooks). The mid hook of KILN_ITEMS_UNLOCK / GEM_SLOT goes here. Since 0.2.0-dev.32.16 the pattern holds the whole sequence the hook relies on, through mov r8d,ebx; mov [rbp+0x88],rcx (it was a byte check in kiln.items)",
       "find": [
-        { "scope": { "symbol": "items/CreatePide", "size": 1600 },
-          "pattern": "48 8B 4D {items/pide.list:d8} 48 8D 97 {items/item.pid_entity:d32} 48 89 8D 80 00 00 00 45 8B CC 48 8B 4D {items/pide.count:d8} 44 8B C3 48 89 8D 88 00 00 00" }
+        {
+          "scope": {
+            "symbol": "items/CreatePide",
+            "size": 1600
+          },
+          "pattern": "48 8B 4D {items/pide.list:d8} 48 8D 97 {items/item.pid_entity:d32} 48 89 8D 80 00 00 00 45 8B CC 48 8B 4D {items/pide.count:d8} 44 8B C3 48 89 8D 88 00 00 00"
+        }
       ]
     },
     "items/PideSpawnEnd": {
       "comment": "Since 0.2.0-dev.32.16: the end of the spawn code kiln.items' mid hook at items/PideSpawn relies on (the list's pointer and count copied to [rbp+0x80] and [rbp+0x88] after the hook changed them), the last instructions of items/PideSpawn's pattern. kiln.items checks [items/PideSpawn, items/PideSpawnEnd) for another module's code before it hooks there.",
       "find": [
-        { "scope": { "symbol": "items/PideSpawn", "size": 35 }, "pattern": "44 8B C3 48 89 8D 88 00 00 00", "offset": 10 }
+        {
+          "scope": {
+            "symbol": "items/PideSpawn",
+            "size": 35
+          },
+          "pattern": "44 8B C3 48 89 8D 88 00 00 00",
+          "offset": 10
+        }
       ]
     },
     "items/PideRarity": {
       "comment": "items.gear.rolls: createPide right after it loads the rarity its caller asked for (movzx ebx, word [opts+8]: OptU8 {value, has}; rdi = ItemInfo), before the has test and the type's rule (generateRarity, rarity). kiln.items' mid hook replaces bx with a rolled {rarity, 1} for item types a rule names (kiln_items.h rarity rolls). Server 26430253 0x1b1c27, client 26430625 0x412127 (docs/re/items.md section 10)",
       "find": [
-        { "scope": { "symbol": "items/CreatePide", "size": 1600 },
-          "pattern": "0F B7 5B 08 0F B7 C3 66 C1 E8 08 84 C0 75 ?? 0F B6 4F 17 44 38 67 16", "offset": 4 }
+        {
+          "scope": {
+            "symbol": "items/CreatePide",
+            "size": 1600
+          },
+          "pattern": "0F B7 5B 08 0F B7 C3 66 C1 E8 08 84 C0 75 ?? 0F B6 4F 17 44 38 67 16",
+          "offset": 4
+        }
       ]
     },
     "items/ItemPower": {
       "comment": "items.gear.power: fills one used-item entry of an impact that starts with ImpactItemConfig (impact_initialize's 0x197599, two calls: weapon and ammunition): (entry*, const ItemInstanceInfo*, ctx, job*) copies the 20-byte ItemInstanceInfo (pide at +0x0c), looks the item up (+0x18), reads its level (+0x20) and computes its power (0x91e9d0) into the entry (+0x24, captured). The impact's damage is then (weapon power + ammunition power) x distribution (0x192250, docs/re/abilities.md). kiln.items detours it and multiplies the power of an item entity with a scale (kiln_items.h power and armour scales). Server 26430253 0x1933b0, client 26430625 0x3f2110 (docs/re/items.md section 20)",
       "find": [
-        { "pattern": "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 70 0F 10 02 48 8B DA 48 8B F1 49 8B F9 49 8B E8 0F 11 01 8B 42 10 89 41 10 49 8B 90 C0 00 00 00 8B 4B 08 E8" }
+        {
+          "pattern": "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 70 0F 10 02 48 8B DA 48 8B F1 49 8B F9 49 8B E8 0F 11 01 8B 42 10 89 41 10 49 8B 90 C0 00 00 00 8B 4B 08 E8"
+        }
       ]
     },
     "@items/ItemPower.fields": {
       "comment": "the entry's power: the store of the power function's result (mov [rsi+d8], eax) right before the epilogue",
       "find": [
-        { "scope": { "symbol": "items/ItemPower", "size": 200 },
-          "pattern": "80 7C 24 40 00 75 07 8B 44 24 48 89 46 {items/ItemPower.power:d8} 4C 8D 5C 24 70" }
+        {
+          "scope": {
+            "symbol": "items/ItemPower",
+            "size": 200
+          },
+          "pattern": "80 7C 24 40 00 75 07 8B 44 24 48 89 46 {items/ItemPower.power:d8} 4C 8D 5C 24 70"
+        }
       ]
     },
     "items/ArmorSlot": {
       "comment": "items.gear.armor: apply_armor's per-slot function (0x146cce calls it for nine equipment slots into one zeroed nine-value accumulator, rcx): one worn piece's armour, its type's armorSetup at its base level, then each unlocked perk's perkArmorSetup at base + i + 1 (docs/re/items.md section 20). Server 26430253 0x1428f0, client 26430625 0x383350",
       "find": [
-        { "pattern": "40 56 41 56 41 57 48 81 EC 90 00 00 00 49 8B F0 4D 8B F1 44 0F B6 C2 4C 8B F9 4C 8B 56 08 41 8B 82 BC 00 00 00 44 0F A3 C0 0F 82" }
+        {
+          "pattern": "40 56 41 56 41 57 48 81 EC 90 00 00 00 49 8B F0 4D 8B F1 44 0F B6 C2 4C 8B F9 4C 8B 56 08 41 8B 82 BC 00 00 00 44 0F A3 C0 0F 82"
+        }
       ]
     },
     "items/ArmorSlotBase": {
       "comment": "items.gear.armor: inside items/ArmorSlot after the piece's ItemInfo lookup, right before the base armour (mov r9, [rsi+0x40]; mov rdx, rax: 7 relocatable bytes, no jump lands inside): r15 = the wearer's nine armour values, r14 = the job pointer (the function's fourth argument), [rsp + items/ArmorSlot.pide] = the piece's pide. Server 0x1429de, client 0x38343e",
       "find": [
-        { "scope": { "symbol": "items/ArmorSlot", "size": 512 },
-          "pattern": "48 8B 56 50 8B 4C 24 68 48 89 9C 24 B0 00 00 00 48 89 BC 24 C0 00 00 00 E8 ?? ?? ?? ?? 4C 8B 4E 40 48 8B D0 44 8B 44 24 38 49 8B CF 48 8B F8 E8", "offset": 29 }
+        {
+          "scope": {
+            "symbol": "items/ArmorSlot",
+            "size": 512
+          },
+          "pattern": "48 8B 56 50 8B 4C 24 68 48 89 9C 24 B0 00 00 00 48 89 BC 24 C0 00 00 00 E8 ?? ?? ?? ?? 4C 8B 4E 40 48 8B D0 44 8B 44 24 38 49 8B CF 48 8B F8 E8",
+          "offset": 29
+        }
       ]
     },
     "items/ArmorSlotEnd": {
       "comment": "items.gear.armor: inside items/ArmorSlot where the perk loop's end and the no-perks branch join (mov rbx, [rsp+0xb0]: 8 relocatable bytes, itself the branch's target): the piece's armour has been added. Server 0x142a84, client 0x3834e4",
       "find": [
-        { "scope": { "symbol": "items/ArmorSlot", "size": 512 },
-          "pattern": "48 3B DD 72 C4 48 8B AC 24 B8 00 00 00 48 8B 9C 24 B0 00 00 00 48 8B BC 24 C0 00 00 00 48 81 C4 90 00 00 00", "offset": 13 }
+        {
+          "scope": {
+            "symbol": "items/ArmorSlot",
+            "size": 512
+          },
+          "pattern": "48 3B DD 72 C4 48 8B AC 24 B8 00 00 00 48 8B 9C 24 B0 00 00 00 48 8B BC 24 C0 00 00 00 48 81 C4 90 00 00 00",
+          "offset": 13
+        }
       ]
     },
     "@items/ArmorSlot.fields": {
       "comment": "the piece's pide on the slot function's stack: the PerkContainerNew read's entity argument (mov r9d, [rsp+d8])",
       "find": [
-        { "scope": { "symbol": "items/ArmorSlot", "size": 512 },
-          "pattern": "44 8B 4C 24 {items/ArmorSlot.pide:d8} 48 8D 4C 24 40 48 8B D0 4C 8B C3 E8" }
+        {
+          "scope": {
+            "symbol": "items/ArmorSlot",
+            "size": 512
+          },
+          "pattern": "44 8B 4C 24 {items/ArmorSlot.pide:d8} 48 8D 4C 24 40 48 8B D0 4C 8B C3 E8"
+        }
       ]
     },
     "@items/CreatePide.fields": {
       "comment": "the Level override's value indices (u32 globals: the max, then the current level) and ItemInfo's category (Weapons 2 get the gem slot)",
       "find": [
-        { "scope": { "symbol": "items/CreatePide", "size": 1600 }, "pattern": "8B 05 {items/PideLevelMaxIndex:rel32} 8B 0B 89 4C 84 58 8B 05 {items/PideLevelIndex:rel32} 89 4C 84 58" },
-        { "scope": { "symbol": "items/CreatePide", "size": 1600 }, "pattern": "80 BF {items/item.category:d32} 02 48 8B B5 ?? ?? 00 00 0F 85" }
+        {
+          "scope": {
+            "symbol": "items/CreatePide",
+            "size": 1600
+          },
+          "pattern": "8B 05 {items/PideLevelMaxIndex:rel32} 8B 0B 89 4C 84 58 8B 05 {items/PideLevelIndex:rel32} 89 4C 84 58"
+        },
+        {
+          "scope": {
+            "symbol": "items/CreatePide",
+            "size": 1600
+          },
+          "pattern": "80 BF {items/item.category:d32} 02 48 8B B5 ?? ?? 00 00 0F 85"
+        }
       ]
     },
     "items/IterBegin": {
       "find": [
-        { "pattern": "48 89 5C 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 60 4C 8B 09 48" }
+        {
+          "pattern": "48 89 5C 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 60 4C 8B 09 48"
+        }
       ]
     },
     "@items/FuelWrite.site": {
       "comment": "actor_interaction's TransferFuelEvent: the job's write flag, its tracker and storage, then the tracked other-entity write of Fuel (docs/re/items.md section 12)",
       "find": [
-        { "pattern": "E8 {items/JobWriteFlag:rel32} 49 8B 4D 00 0F B6 D8 E8 {items/JobTracker:rel32} 49 8B 4D 00 48 8B F8 E8 {items/JobStorage:rel32} 4C 8B CE 88 5C 24 28 4C 8B C7 44 89 74 24 20 48 8B D0 48 8D 8D ?? ?? 00 00 E8 {items/WriteOther:rel32}" }
+        {
+          "pattern": "E8 {items/JobWriteFlag:rel32} 49 8B 4D 00 0F B6 D8 E8 {items/JobTracker:rel32} 49 8B 4D 00 48 8B F8 E8 {items/JobStorage:rel32} 4C 8B CE 88 5C 24 28 4C 8B C7 44 89 74 24 20 48 8B D0 48 8D 8D ?? ?? 00 00 E8 {items/WriteOther:rel32}"
+        }
       ]
     },
     "@items/AttrFind.site": {
       "comment": "actor_interaction looks up Fuel_Max (0xa00e2601) in the attribute registry",
       "find": [
-        { "pattern": "BA 01 26 0E A0 E8 {items/AttrFind:rel32} 0F B6 B5 ?? ?? 00 00 40 84 F6" }
+        {
+          "pattern": "BA 01 26 0E A0 E8 {items/AttrFind:rel32} 0F B6 B5 ?? ?? 00 00 40 84 F6"
+        }
       ]
     },
     "@items/AttrChanged.site": {
       "comment": "actor_interaction takes the moved water off the source's Fuel, then re-runs its formulas",
       "find": [
-        { "pattern": "29 3C 8A 48 8B D6 48 8B CB E8 {items/AttrChanged:rel32}" }
+        {
+          "pattern": "29 3C 8A 48 8B D6 48 8B CB E8 {items/AttrChanged:rel32}"
+        }
       ]
     },
     "@items/LevelAdd.site": {
       "comment": "items.gear: the game's add-to-a-UInt32-attribute (server 0x19b7b0, client 0x3fa500; UnlockPerk raises Level with it): the value += delta, then the UInt32 attribute's formulas (server 0xab970, client 0x2c0660; the Level twin of items/AttrChanged). docs/re/items.md section 19",
       "find": [
-        { "pattern": "F6 43 06 01 74 15 0F B7 4B 04 48 03 CB 01 34 91 48 8B D7 48 8B CB E8 {items/AttrChangedU32:rel32}" }
+        {
+          "pattern": "F6 43 06 01 74 15 0F B7 4B 04 48 03 CB 01 34 91 48 8B D7 48 8B CB E8 {items/AttrChangedU32:rel32}"
+        }
       ]
     },
     "@items/UnlockPerk.level": {
       "comment": "items.gear: UnlockPerk (ItemAction 3, server 0x1a0b80, client 0x3ff8a0) reads Level's current and max values after unlockedPerks + 1, to raise max first when the level would pass it",
       "find": [
-        { "pattern": "BA {items/attr.level:d32} E8 {items/AttrFind:rel32} 44 38 74 24 30 74 05 41 8B DE" },
-        { "pattern": "4C 8B 87 E8 00 00 00 48 8D 4C 24 30 BA {items/attr.level_max:d32} E8 {items/AttrFind:rel32} 44 38 74 24 30 75 1A" }
+        {
+          "pattern": "BA {items/attr.level:d32} E8 {items/AttrFind:rel32} 44 38 74 24 30 74 05 41 8B DE"
+        },
+        {
+          "pattern": "4C 8B 87 E8 00 00 00 48 8D 4C 24 30 BA {items/attr.level_max:d32} E8 {items/AttrFind:rel32} 44 38 74 24 30 75 1A"
+        }
       ]
     },
     "@items/GetComponent.fields": {
       "find": [
-        { "scope": { "symbol": "GetComponent", "size": 96 }, "pattern": "48 8B 0F 41 8B D9 48 81 C1 {items/registry.components:d32} E8 {items/ComponentMapFind:rel32} 4C 8B C0 44 8B CB 48 8B D7 48 8B CE E8 {items/ReadOtherImpl:rel32}" }
+        {
+          "scope": {
+            "symbol": "GetComponent",
+            "size": 96
+          },
+          "pattern": "48 8B 0F 41 8B D9 48 81 C1 {items/registry.components:d32} E8 {items/ComponentMapFind:rel32} 4C 8B C0 44 8B CB 48 8B D7 48 8B CE E8 {items/ReadOtherImpl:rel32}"
+        }
       ]
     },
     "items/ReadOtherImpl": {
       "find": [
-        { "pattern": "48 89 5C 24 08 48 89 74 24 10 44 89 4C 24 20 57 48 83 EC 20 48 8D BA {items/storage.entities:d32} 48 8B D9" }
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 10 44 89 4C 24 20 57 48 83 EC 20 48 8D BA {items/storage.entities:d32} 48 8B D9"
+        }
       ]
     },
     "@items/ReadOtherImpl.fields": {
       "find": [
-        { "scope": { "symbol": "items/ReadOtherImpl", "size": 64 }, "pattern": "48 8D BA {items/storage.entities:d32} 48 8B D9 48 8B CF 48 8D 54 24 48 49 8B F0 E8 {items/HashMapFindEntity:rel32} 48 3B 47 {items/hmap.capacity:d8} 0F 83 ?? ?? ?? ?? 48 8B 57 {items/hmap.values:d8}" }
+        {
+          "scope": {
+            "symbol": "items/ReadOtherImpl",
+            "size": 64
+          },
+          "pattern": "48 8D BA {items/storage.entities:d32} 48 8B D9 48 8B CF 48 8D 54 24 48 49 8B F0 E8 {items/HashMapFindEntity:rel32} 48 3B 47 {items/hmap.capacity:d8} 0F 83 ?? ?? ?? ?? 48 8B 57 {items/hmap.values:d8}"
+        }
       ]
     },
     "items/SlotTransfer": {
       "comment": "the game's slot transfer (EMF moveStack, shroudlink `transfer`): (Result12* out, tx, u64 dst, u64 src, i32 mode) moves a stack (mode 0), half (1) or one item (2) between two slots inside the transaction, the item entity with it. Server 26430253 0x1b4550; one of the calls inside quick stack (docs/re/items.md section 13)",
       "find": [
-        { "pattern": "48 89 5C 24 18 55 56 57 41 56 41 57 48 8B EC 48 81 EC 80 00 00 00 49 8B D9 49 8B F8 4C 8B FA 48 8B F1 45 3B C1 75 1F" }
+        {
+          "pattern": "48 89 5C 24 18 55 56 57 41 56 41 57 48 8B EC 48 81 EC 80 00 00 00 49 8B D9 49 8B F8 4C 8B FA 48 8B F1 45 3B C1 75 1F"
+        }
       ]
     },
     "items/QuickStack": {
       "comment": "quick stack (shroudlink hook point `quick_stack`, MIT; a player's R key and, once per chest, a Quick Stack Station): (Result12* out, tx, u32 to, u32 from, feedback*). Server 26430253 0x1b3830",
       "find": [
-        { "pattern": "48 89 5C 24 18 48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 20 FE FF FF 48 81 EC E0 02 00 00 48 8B 72 18" }
+        {
+          "pattern": "48 89 5C 24 18 48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 20 FE FF FF 48 81 EC E0 02 00 00 48 8B 72 18"
+        }
       ]
     },
     "items/AreaDeposit": {
       "comment": "the Quick Stack Station's deposit (shroudlink hook point `area_deposit`): calls quick stack once per chest in range. Checked, not hooked. Server 26430253 0x1b2a70",
       "find": [
-        { "pattern": "48 89 5C 24 18 48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 20 FE FF FF 48 81 EC E0 02 00 00 4C 8B FA" }
+        {
+          "pattern": "48 89 5C 24 18 48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 20 FE FF FF 48 81 EC E0 02 00 00 4C 8B FA"
+        }
       ]
     },
     "items/MoveAll": {
       "comment": "move all (shroudlink hook point `move_all`): (Result12* out, tx, u32 from, u32 to, u32 mode, u8 flag). Server 26430253 0x1b3fb0",
       "find": [
-        { "pattern": "48 89 4C 24 08 55 53 56 57 41 54 41 56 48 8D AC 24 A8 FC FF FF" }
+        {
+          "pattern": "48 89 4C 24 08 55 53 56 57 41 54 41 56 48 8D AC 24 A8 FC FF FF"
+        }
       ]
     },
     "@items/InventoryCommit.events": {
       "comment": "items received (0.2.0-dev.32.11): the commit's one call of the function that sends its events (postCommitEvents, items/CommitEvents) at its end; its only other caller is InventoryRollback, after clearing the pickup bit. Server 26430253 0x1b0947 (+0x10e7) -> 0x1b8820; the same offset on server 27054986 and clients 26430625, 27054636, 27063612 (docs/re/items.md section 25)",
       "find": [
-        { "scope": { "symbol": "items/InventoryCommit", "size": 4608 }, "pattern": "49 8B CD E8 {items/CommitEvents:rel32} 33 C0 48 8D 4D ?? 45 33 C0 49 89 45 00" }
+        {
+          "scope": {
+            "symbol": "items/InventoryCommit",
+            "size": 4608
+          },
+          "pattern": "49 8B CD E8 {items/CommitEvents:rel32} 33 C0 48 8D 4D ?? 45 33 C0 49 89 45 00"
+        }
       ]
     },
     "@items/CommitEvents.arrivals": {
       "comment": "items received: what the game itself counts as an item arriving. CommitEvents' first loop over the op list (tx + items/tx.ops, stride items/op.stride): an op whose kind byte (+items/op.type) is items/op.put_moved (putItems, the second half of a slot transfer) or 0 (test al,al: putStack, a created item) is an arrival (item-obtained knowledge, then PickupEvent). Server 26430253 0x1b8860 / 0x1b8992",
       "find": [
-        { "scope": { "symbol": "items/CommitEvents", "size": 1408 }, "pattern": "48 8B 9F {items/tx.ops:d32} 49 03 DE 0F B6 43 {items/op.type:d8} 3C {items/op.put_moved:d8} 74 08 84 C0 0F 85" },
-        { "scope": { "symbol": "items/CommitEvents", "size": 1408 }, "pattern": "48 FF C6 49 83 C6 {items/op.stride:d8} 48 3B B7 ?? ?? 00 00 0F 82" }
+        {
+          "scope": {
+            "symbol": "items/CommitEvents",
+            "size": 1408
+          },
+          "pattern": "48 8B 9F {items/tx.ops:d32} 49 03 DE 0F B6 43 {items/op.type:d8} 3C {items/op.put_moved:d8} 74 08 84 C0 0F 85"
+        },
+        {
+          "scope": {
+            "symbol": "items/CommitEvents",
+            "size": 1408
+          },
+          "pattern": "48 FF C6 49 83 C6 {items/op.stride:d8} 48 3B B7 ?? ?? 00 00 0F 82"
+        }
       ]
     },
     "@items/CommitEvents.pickup": {
       "comment": "items received / move like a pickup: CommitEvents sends PickupEvent only while the transaction's flags (tx + items/tx.flags) have the pickup bit items/tx.pickup, and only for an arrival (the same kind test). Server 26430253 0x1b8b24",
       "find": [
-        { "scope": { "symbol": "items/CommitEvents", "size": 1408 }, "pattern": "F6 87 {items/tx.flags:d32} {items/tx.pickup:d8} 0F 84 ?? ?? ?? ?? 41 0F B6 46 {items/op.type:d8} 3C {items/op.put_moved:d8} 74 08 84 C0" }
+        {
+          "scope": {
+            "symbol": "items/CommitEvents",
+            "size": 1408
+          },
+          "pattern": "F6 87 {items/tx.flags:d32} {items/tx.pickup:d8} 0F 84 ?? ?? ?? ?? 41 0F B6 46 {items/op.type:d8} 3C {items/op.put_moved:d8} 74 08 84 C0"
+        }
       ]
     },
     "@items/CommitEvents.fields": {
       "comment": "items received: the PickupEvent CommitEvents fills: item = op + items/op.item, count = u16 op + items/op.amount, receiver = tx + items/tx.operator, source = tx + items/tx.source. Server 26430253 0x1b8cc4",
       "find": [
-        { "scope": { "symbol": "items/CommitEvents", "size": 1408 }, "pattern": "41 8B 4E {items/op.item:d8} 89 48 14 41 0F B7 46 {items/op.amount:d8} 89 42 18 8B 87 {items/tx.operator:d32} 89 42 1C 8B 87 {items/tx.source:d32} 89 42 20" }
+        {
+          "scope": {
+            "symbol": "items/CommitEvents",
+            "size": 1408
+          },
+          "pattern": "41 8B 4E {items/op.item:d8} 89 48 14 41 0F B7 46 {items/op.amount:d8} 89 42 18 8B 87 {items/tx.operator:d32} 89 42 1C 8B 87 {items/tx.source:d32} 89 42 20"
+        }
       ]
     },
     "@items/TakeItems.op": {
       "comment": "items received: takeItems (the first half of a slot transfer, quick stack, move all and the sort; it follows InventoryTxInit in the image on every approved build, +0x224..+0x234) queues op kind items/op.take_moved with the item, the amount and, for gear, the item entity (+items/op.pide). Server 26430253 0x1b9534 / 0x1b9586",
       "find": [
-        { "scope": { "symbol": "items/InventoryTxInit", "size": 1024 }, "pattern": "48 89 18 8B 0E 89 48 {items/op.item:d8} 66 44 89 60 {items/op.amount:d8} C6 40 {items/op.type:d8} {items/op.take_moved:d8} 41 F6 85" },
-        { "scope": { "symbol": "items/InventoryTxInit", "size": 1024 }, "pattern": "8B 46 08 41 89 47 {items/op.pide:d8} 8B 46 08 89 44 24" }
+        {
+          "scope": {
+            "symbol": "items/InventoryTxInit",
+            "size": 1024
+          },
+          "pattern": "48 89 18 8B 0E 89 48 {items/op.item:d8} 66 44 89 60 {items/op.amount:d8} C6 40 {items/op.type:d8} {items/op.take_moved:d8} 41 F6 85"
+        },
+        {
+          "scope": {
+            "symbol": "items/InventoryTxInit",
+            "size": 1024
+          },
+          "pattern": "8B 46 08 41 89 47 {items/op.pide:d8} 8B 46 08 89 44 24"
+        }
       ]
     },
     "@items/InventoryRemoveItems.take": {
       "comment": "items received: removeItems' take (takeFromSlotById, +0x3ad on every approved build) queues op kind items/op.take. Server 26430253 0x1b113d",
       "find": [
-        { "scope": { "symbol": "items/InventoryRemoveItems", "size": 1536 }, "pattern": "66 44 89 78 {items/op.amount:d8} C6 40 {items/op.type:d8} {items/op.take:d8} 44 3B BC 24" }
+        {
+          "scope": {
+            "symbol": "items/InventoryRemoveItems",
+            "size": 1536
+          },
+          "pattern": "66 44 89 78 {items/op.amount:d8} C6 40 {items/op.type:d8} {items/op.take:d8} 44 3B BC 24"
+        }
       ]
     },
     "@items/InventoryTxInit.pickup": {
       "comment": "move like a pickup: InventoryTxInit copies the setup's knowledge queue (setup + items/setup.knowledge -> tx + items/tx.knowledge) and its source entity (setup + items/setup.source -> tx + items/tx.source) last, after the operator. Server 26430253 0x1b9436",
       "find": [
-        { "scope": { "symbol": "items/InventoryTxInit", "size": 384 }, "pattern": "48 8B 82 {items/setup.knowledge:d32} 48 89 81 {items/tx.knowledge:d32} 8B 82 ?? ?? 00 00 89 81 ?? ?? 00 00 8B 82 {items/setup.source:d32} 89 81 {items/tx.source:d32} C3" }
+        {
+          "scope": {
+            "symbol": "items/InventoryTxInit",
+            "size": 384
+          },
+          "pattern": "48 8B 82 {items/setup.knowledge:d32} 48 89 81 {items/tx.knowledge:d32} 8B 82 ?? ?? 00 00 89 81 ?? ?? 00 00 8B 82 {items/setup.source:d32} 89 81 {items/tx.source:d32} C3"
+        }
       ]
     },
     "items/SortTxReady": {
       "comment": "the game's sort (gameplay/InventorySort, the SortInventoryAction handler): the instruction after its own transaction's init (items/InventoryTxInit), r14 the program context, the transaction at rbp + items/sort.tx. kiln.items reads the sorted inventory there and which of its slots transfer rules keep (EMBER #1; docs/re/items.md section 13). Server 26430253 0x19f632, client 26430625 0x3fe352",
       "find": [
-        { "scope": { "symbol": "gameplay/InventorySort", "size": 2600 }, "offset": 17, "pattern": "66 0F 7F 85 ?? ?? 00 00 48 89 7D ?? E8 {items/InventoryTxInit:rel32} 48 8B 8D ?? ?? 00 00 0F 57 C0" },
-        { "scope": { "symbol": "gameplay/InventorySort", "size": 2600 }, "offset": 23, "pattern": "66 0F 7F 85 30 01 00 00 88 9D 4C 01 00 00 48 89 7D 68 E8 {items/InventoryTxInit:rel32} 48" }
+        {
+          "scope": {
+            "symbol": "gameplay/InventorySort",
+            "size": 2600
+          },
+          "offset": 17,
+          "pattern": "66 0F 7F 85 ?? ?? 00 00 48 89 7D ?? E8 {items/InventoryTxInit:rel32} 48 8B 8D ?? ?? 00 00 0F 57 C0"
+        },
+        {
+          "scope": {
+            "symbol": "gameplay/InventorySort",
+            "size": 2600
+          },
+          "offset": 23,
+          "pattern": "66 0F 7F 85 30 01 00 00 88 9D 4C 01 00 00 48 89 7D 68 E8 {items/InventoryTxInit:rel32} 48"
+        }
       ]
     },
     "@items/SortTxReady.input": {
       "comment": "the sort's program context word that holds PlayerInput (SortInventoryAction.targetInventoryId at gameplay/pi.sort.target), with r14 = the context for the whole take",
       "find": [
-        { "scope": { "symbol": "gameplay/InventorySort", "size": 96 }, "pattern": "48 8B 5A {items/sort.input:d8} 4C 8B F2 48 8B 92 ?? ?? ?? ?? 48 8B F9 8B 5B {gameplay/pi.sort.target:d8} 44 8B C3 E8" }
+        {
+          "scope": {
+            "symbol": "gameplay/InventorySort",
+            "size": 96
+          },
+          "pattern": "48 8B 5A {items/sort.input:d8} 4C 8B F2 48 8B 92 ?? ?? ?? ?? 48 8B F9 8B 5B {gameplay/pi.sort.target:d8} 44 8B C3 E8"
+        }
       ]
     },
     "items/SortTake": {
       "comment": "the sort's take of one slot: ebx the page entity, dil the slot index (0..7), then takeFromSlot on the sort's transaction; items/SortTakeNext is the next slot (the branch a failed take takes). Kiln skips the take of a kept slot there. Server 26430253 0x19f760, client 26430625 0x3fe480",
       "find": [
-        { "scope": { "symbol": "gameplay/InventorySort", "size": 2600 }, "pattern": "40 0F B6 D7 8B CB E8 ?? ?? ?? ?? 45 33 C9 C6 44 24 20 01 4C 8B C0 48 8D 95 {items/sort.tx:d32} 48 8D 4C 24 30 E8 ?? ?? ?? ?? 80 7C 24 30 00 0F 85 {items/SortTakeNext:rel32}" }
+        {
+          "scope": {
+            "symbol": "gameplay/InventorySort",
+            "size": 2600
+          },
+          "pattern": "40 0F B6 D7 8B CB E8 ?? ?? ?? ?? 45 33 C9 C6 44 24 20 01 4C 8B C0 48 8D 95 {items/sort.tx:d32} 48 8D 4C 24 30 E8 ?? ?? ?? ?? 80 7C 24 30 00 0F 85 {items/SortTakeNext:rel32}"
+        }
       ]
     },
     "items/SortPut": {
       "comment": "the sort's put of its r15-th stack, right after the slot id was made (rax: page r15 / 8 of the page array at rbp + items/sort.pages, slot r15 % 8). Kiln puts it into the r15-th slot that is not kept instead. Server 26430253 0x19fb11, client 26430625 0x3fe831",
       "find": [
-        { "scope": { "symbol": "gameplay/InventorySort", "size": 2600 }, "offset": 29, "pattern": "48 8B 45 {items/sort.pages:d8} 41 0F B6 D7 49 8B CF 80 E2 07 48 C1 E9 03 48 8B 0C C8 8B 09 E8 ?? ?? ?? ?? 89 7C 24 28 48 8D 95 {items/sort.tx:d32}" }
+        {
+          "scope": {
+            "symbol": "gameplay/InventorySort",
+            "size": 2600
+          },
+          "offset": 29,
+          "pattern": "48 8B 45 {items/sort.pages:d8} 41 0F B6 D7 49 8B CF 80 E2 07 48 C1 E9 03 48 8B 0C C8 8B 09 E8 ?? ?? ?? ?? 89 7C 24 28 48 8D 95 {items/sort.tx:d32}"
+        }
       ]
     },
     "items/SetString": {
       "comment": "stores a custom string (a chest's name) in the game's string table: (out, CustomPlayerStringsSystem*, u64 oldId, {char*, u64 len}*) -> id = FNV-1a 64 of the text at out+8. Server 26430253 0x915b80 (shroudlink hook point `set_string`)",
       "find": [
-        { "pattern": "48 89 5C 24 10 55 56 57 41 54 41 57 48 83 EC 30 4D 8B 59 08" }
+        {
+          "pattern": "48 89 5C 24 10 55 56 57 41 54 41 57 48 83 EC 30 4D 8B 59 08"
+        }
       ]
     },
     "@items/SetString.fields": {
       "comment": "the string table's HashMap (the same type as the item registry's): bitmap, capacity, count, keys, values, as set_string's own lookup reads them",
       "find": [
-        { "scope": { "symbol": "items/SetString", "size": 512 }, "pattern": "4C 8B 92 {items/strings.capacity:d32} 4C 89 74 24 ?? 4C 8D B2 {items/strings.bitmap:d32} 44 39 A2 {items/strings.count:d32}" },
-        { "scope": { "symbol": "items/SetString", "size": 512 }, "pattern": "4C 8B 9D {items/strings.keys:d32} 4F 39 04 CB" },
-        { "scope": { "symbol": "items/SetString", "size": 512 }, "pattern": "48 8B 85 {items/strings.values:d32} 48 8B 3C F8 83 87 38 01 00 00 FF" }
+        {
+          "scope": {
+            "symbol": "items/SetString",
+            "size": 512
+          },
+          "pattern": "4C 8B 92 {items/strings.capacity:d32} 4C 89 74 24 ?? 4C 8D B2 {items/strings.bitmap:d32} 44 39 A2 {items/strings.count:d32}"
+        },
+        {
+          "scope": {
+            "symbol": "items/SetString",
+            "size": 512
+          },
+          "pattern": "4C 8B 9D {items/strings.keys:d32} 4F 39 04 CB"
+        },
+        {
+          "scope": {
+            "symbol": "items/SetString",
+            "size": 512
+          },
+          "pattern": "48 8B 85 {items/strings.values:d32} 48 8B 3C F8 83 87 38 01 00 00 FF"
+        }
       ]
     },
     "items/AddComponent": {
       "comment": "adds a component to an existing entity outside a program: (world*, u32 entity, u32 hash, {void*, u64 size}* data). The rename handler calls it for a chest's first name; so do kiln.items' container_rename (feature items.rename) and the lab's self-test (docs/re/items.md section 14). Server 26430253 0x5fc570",
       "find": [
-        { "pattern": "48 83 EC 38 41 0F 10 01 48 81 C1 ?? ?? ?? ?? 4C 8D 4C 24 20 0F 29 44 24 20 E8 ?? ?? ?? ?? 48 83 C4 38 C3" }
+        {
+          "pattern": "48 83 EC 38 41 0F 10 01 48 81 C1 ?? ?? ?? ?? 4C 8D 4C 24 20 0F 29 44 24 20 E8 ?? ?? ?? ?? 48 83 C4 38 C3"
+        }
       ]
     },
     "@items/RenameHandler.site": {
       "comment": "the message dispatcher's case for CustomPlayerStringClientMessage (a player's Rename, docs/re/items.md section 14): the tick-thread tracked write of the CustomPlayerString component, WriteOther with the world's own tracker (replication and the save), (PtrSize* out, world*, u32 hash, u32 entity). kiln.items' container_rename makes the same call (feature items.rename). Server 26430253 call 0x7bde57 -> 0x64edb0; client 26430625 call 0xe61973 -> 0x9b2f20",
       "find": [
-        { "pattern": "44 8B 8D 00 01 00 00 48 8D 4D ?? 44 8B 05 ?? ?? ?? ?? 49 8B ?? D0 01 00 00 E8 {items/WriteComponentTick:rel32} 48 8B 18 48 85 DB 75" }
+        {
+          "pattern": "44 8B 8D 00 01 00 00 48 8D 4D ?? 44 8B 05 ?? ?? ?? ?? 49 8B ?? D0 01 00 00 E8 {items/WriteComponentTick:rel32} 48 8B 18 48 85 DB 75"
+        }
       ]
     },
     "@items/StringsInsert.site": {
       "comment": "set_string inserts a text it does not hold yet through the string table's insert (out, strings, id, text, refs 1). Server 26430253 call 0x916031 -> 0x915700; client 26430625 call 0xe6f001 -> 0xe6e6d0",
       "find": [
-        { "scope": { "symbol": "items/SetString", "size": 1536 }, "pattern": "4D 8B CF C7 44 24 20 01 00 00 00 4C 8B C3 48 8D 4C 24 70 48 8B D5 E8 {items/StringsInsert:rel32}" }
+        {
+          "scope": {
+            "symbol": "items/SetString",
+            "size": 1536
+          },
+          "pattern": "4D 8B CF C7 44 24 20 01 00 00 00 4C 8B C3 48 8D 4C 24 70 48 8B D5 E8 {items/StringsInsert:rel32}"
+        }
       ]
     },
     "@items/StringsInsert.fields": {
       "comment": "the insert's two refusals (error 0x27): the record count against a fixed limit (cmp [strings+used], limit), and the record pool's count against its capacity, relative to the table's map (lea rsi,[strings+map]). container_rename refuses before set_string when the table is full, because set_string releases the old name before it inserts",
       "find": [
-        { "scope": { "symbol": "items/StringsInsert", "size": 256 }, "pattern": "81 BA {items/strings.used:d32} {items/strings.limit:d32} 49 8B D8 48 8B FA 4C 8B F9 0F 83 ?? ?? ?? ?? 48 8D B2 {items/strings.map:d32}" },
-        { "scope": { "symbol": "items/StringsInsert", "size": 256 }, "pattern": "8B 86 {items/strings.pool_cap:d32} 39 46 {items/strings.pool_used:d8} 0F 85" }
+        {
+          "scope": {
+            "symbol": "items/StringsInsert",
+            "size": 256
+          },
+          "pattern": "81 BA {items/strings.used:d32} {items/strings.limit:d32} 49 8B D8 48 8B FA 4C 8B F9 0F 83 ?? ?? ?? ?? 48 8D B2 {items/strings.map:d32}"
+        },
+        {
+          "scope": {
+            "symbol": "items/StringsInsert",
+            "size": 256
+          },
+          "pattern": "8B 86 {items/strings.pool_cap:d32} 39 46 {items/strings.pool_used:d8} 0F 85"
+        }
       ]
     },
     "@items/CreateEntity.next_id": {
       "comment": "createEntity called with id 0 takes the next entity id from the entity storage's counter (lock xadd, +1): the stamps of items.instances rely on that counter only growing within a world (docs/kiln/services/items.md, 'Item instances'). Server 26430253 0x6247be",
       "find": [
         {
-          "scope": { "symbol": "spawn/CreateEntity", "size": 4096 },
+          "scope": {
+            "symbol": "spawn/CreateEntity",
+            "size": 4096
+          },
           "pattern": "B8 01 00 00 00 F0 41 0F C1 84 24 {items/storage.next_id:d32} FF C0"
         }
       ]
@@ -398,166 +781,409 @@
     "@items/QueueSetup.next_id": {
       "comment": "the entity storage's setup gives every job command queue (stride 0x40) a pointer to that same counter, so the queued creates (createPide's item entities) take their ids from it as well. Server 26430253 0x62d556",
       "find": [
-        { "pattern": "4C 8D AF {items/storage.next_id:d32} 0F 1F 00 0F B6 47 08 45 33 C9 48 8B 9F ?? ?? ?? ?? BA 00 00 10 00 41 B8 40 00 00 00 C6 44 24 20 00 48 8B CE 4A 89 74 33 08 42 88 44 33 2C 48 8B 06 FF 50 08 4A 89 44 33 10 49 FF C7 4A C7 44 33 18 00 00 10 00 4E 89 6C 33 {items/queue.next_id:d8}" }
+        {
+          "pattern": "4C 8D AF {items/storage.next_id:d32} 0F 1F 00 0F B6 47 08 45 33 C9 48 8B 9F ?? ?? ?? ?? BA 00 00 10 00 41 B8 40 00 00 00 C6 44 24 20 00 48 8B CE 4A 89 74 33 08 42 88 44 33 2C 48 8B 06 FF 50 08 4A 89 44 33 10 49 FF C7 4A C7 44 33 18 00 00 10 00 4E 89 6C 33 {items/queue.next_id:d8}"
+        }
       ]
     },
     "@items/QueueCreate.next_id": {
       "comment": "the queued create (createPide's spawn): an id of 0 is taken from the queue's counter pointer (lock xadd, +1) at queue time. Server 26430253 0x5fb491",
       "find": [
-        { "pattern": "85 DB 75 0F 48 8B 47 {items/queue.next_id:d8} BB 01 00 00 00 F0 0F C1 18 FF C3 89 5D 0C" }
+        {
+          "pattern": "85 DB 75 0F 48 8B 47 {items/queue.next_id:d8} BB 01 00 00 00 F0 0F C1 18 FF C3 89 5D 0C"
+        }
       ]
     },
     "items/RecordBuild": {
       "comment": "the save record of one stack (world and character saves): count, slot, item id, durability, fuel, level, dye, perks, gem (docs/kiln/services/items.md, 'Item instances'). items.instances reads the same fields the same way. Server 26430253 0x72a9b0",
       "find": [
-        { "pattern": "48 89 4C 24 08 55 53 56 57 41 54 41 55 41 56 48 8D 6C 24 F1 48 81 EC 00 01 00 00 44 88 4A 04 48 8B DA 41 8B 00 89 42 08" }
+        {
+          "pattern": "48 89 4C 24 08 55 53 56 57 41 54 41 55 41 56 48 8D 6C 24 F1 48 81 EC 00 01 00 00 44 88 4A 04 48 8B DA 41 8B 00 89 42 08"
+        }
       ]
     },
     "@items/RecordBuild.fields": {
       "comment": "the attribute ids the record builder looks up in the attribute registry: durability current / max, fuel current / max, level (the low byte of its value is saved)",
       "find": [
         {
-          "scope": { "symbol": "items/RecordBuild", "size": 1536 },
+          "scope": {
+            "symbol": "items/RecordBuild",
+            "size": 1536
+          },
           "pattern": "4C 8B C0 48 8D 4C 24 20 BA {items/attr.durability:d32} E8 {items/AttrFind:rel32} 44 0F B6 74 24 20"
         },
         {
-          "scope": { "symbol": "items/RecordBuild", "size": 1536 },
+          "scope": {
+            "symbol": "items/RecordBuild",
+            "size": 1536
+          },
           "pattern": "4C 8B C0 48 8D 4C 24 20 BA {items/attr.durability_max:d32} E8 {items/AttrFind:rel32} 44 0F B6 44 24 20"
         },
         {
-          "scope": { "symbol": "items/RecordBuild", "size": 1536 },
+          "scope": {
+            "symbol": "items/RecordBuild",
+            "size": 1536
+          },
           "pattern": "4C 8B 45 6F 48 8D 4C 24 20 BA {items/attr.fuel:d32} E8 {items/AttrFind:rel32} 44 0F B6 74 24 20"
         },
         {
-          "scope": { "symbol": "items/RecordBuild", "size": 1536 },
+          "scope": {
+            "symbol": "items/RecordBuild",
+            "size": 1536
+          },
           "pattern": "4C 8B 45 6F 48 8D 4C 24 20 BA {items/attr.fuel_max:d32} E8 {items/AttrFind:rel32} 44 0F B6 44 24 20"
         },
         {
-          "scope": { "symbol": "items/RecordBuild", "size": 1536 },
+          "scope": {
+            "symbol": "items/RecordBuild",
+            "size": 1536
+          },
           "pattern": "48 8D 4C 24 48 4D 8B C6 BA {items/attr.level:d32} E8 {items/AttrFind:rel32} 0F B6 44 24 48"
         }
       ]
     },
     "items/SelectEquipment": {
       "comment": "EquipItem's selection helper (out,tx,u8 remove,u32 player,SlotSelection*,u8 equipmentSlot,u64 cell,ItemInfo*,u32 pide). Queues op7, previous selection at op+0x28; commit applies, rollback restores. Server 26430253 0x1b28f0. Since 0.2.0-dev.30.6; docs/re/items.md section 21.",
-      "find": [{ "pattern": "48 89 6C 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 4C 8B A4 24 98 00 00 00 4C 8D BA 98 00 00 00" }]
+      "find": [
+        {
+          "pattern": "48 89 6C 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 4C 8B A4 24 98 00 00 00 4C 8D BA 98 00 00 00"
+        }
+      ]
     },
     "@items/EquipItem.selection": {
-      "find": [{ "scope": { "symbol": "items/EquipItem", "size": 1536 }, "pattern": "4C 89 6C 24 38 48 89 7C 24 30 88 44 24 28 48 8B 44 24 70 48 89 44 24 20 E8 {items/SelectEquipment:rel32}" }]
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/EquipItem",
+            "size": 1536
+          },
+          "pattern": "4C 89 6C 24 38 48 89 7C 24 30 88 44 24 28 48 8B 44 24 70 48 89 44 24 20 E8 {items/SelectEquipment:rel32}"
+        }
+      ]
     },
     "items/EquipItem": {
       "comment": "the game's equip (EMF's equipItem): (Result12* out, tx, u64 inventorySlotId, u8 keen::EquipmentSlot) moves the stack in that slot into the equipment slot of the program's current entity (the player: ProgramContext +8, not the transaction's operator), inside the transaction; an EquipmentSlot of 24 or more lets the item pick its own slot. Error 0 ok, 0x11 refused (the item's EquipmentSlotType is not the slot's, or a move failed), 0x15 no item there, 0x1f the current entity has no SlotSelection or InventorySetup, or no free slot. Server 26430253 0x1b4e70, client 26430625 0x4152d0 (docs/re/items.md section 16)",
       "find": [
-        { "pattern": "44 88 4C 24 20 48 89 54 24 10 48 89 4C 24 08 55 56 41 54 41 55 41 56 48 8D AC 24 30 FF FF FF 48 81 EC D0 01 00 00 48 8B F2 4C 8B E1" }
+        {
+          "pattern": "44 88 4C 24 20 48 89 54 24 10 48 89 4C 24 08 55 56 41 54 41 55 41 56 48 8D AC 24 30 FF FF FF 48 81 EC D0 01 00 00 48 8B F2 4C 8B E1"
+        }
       ]
     },
     "items/UnequipItem": {
       "comment": "the game's unequip: (Result12* out, tx, u64 inventorySlotId, u8 keen::EquipmentSlot) moves what the current entity's equipment slot holds into a free Generic slot of its inventory (an EquipmentSlot of 24 or more: the equipment slot that holds inventorySlotId). Error codes as items/EquipItem. Server 26430253 0x1b9b80, client 26430625 0x419740",
       "find": [
-        { "pattern": "4C 89 44 24 18 53 55 56 41 55 41 56 41 57 48 83 EC 78 4C 8B FA 48 8B F1 48 8D 94 24 B8 00 00 00 41 0F B6 E9 49 8B D8 49 8B 0F E8" }
+        {
+          "pattern": "4C 89 44 24 18 53 55 56 41 55 41 56 41 57 48 83 EC 78 4C 8B FA 48 8B F1 48 8D 94 24 B8 00 00 00 41 0F B6 E9 49 8B D8 49 8B 0F E8"
+        }
       ]
     },
     "@items/EquipAction.calls": {
       "comment": "equipment_actions' handler of a client's changeEquipmentAction (server 26430253 0x144950): type 1 calls unequip, type 0 equip, both with (out, tx, action.inventorySlotId, action.equipmentSlot). A second vote for both symbols, and the evidence that they are what a player's own equip runs",
       "find": [
-        { "pattern": "0F B6 8B ?? ?? 00 00 85 C9 74 ?? 83 F9 01 75 ?? 44 0F B6 8B ?? ?? 00 00 48 8D 55 ?? 4C 8B 83 ?? ?? 00 00 48 8D 8D ?? ?? 00 00 E8 {items/UnequipItem:rel32} EB ?? 44 0F B6 8B ?? ?? 00 00 48 8D 55 ?? 4C 8B 83 ?? ?? 00 00 48 8D 8D ?? ?? 00 00 E8 {items/EquipItem:rel32} 40 38 30" }
+        {
+          "pattern": "0F B6 8B ?? ?? 00 00 85 C9 74 ?? 83 F9 01 75 ?? 44 0F B6 8B ?? ?? 00 00 48 8D 55 ?? 4C 8B 83 ?? ?? 00 00 48 8D 8D ?? ?? 00 00 E8 {items/UnequipItem:rel32} EB ?? 44 0F B6 8B ?? ?? 00 00 48 8D 55 ?? 4C 8B 83 ?? ?? 00 00 48 8D 8D ?? ?? 00 00 E8 {items/EquipItem:rel32} 40 38 30"
+        }
+      ]
+    },
+    "items/GetItemVolume": {
+      "comment": "OptS32* GetItemVolume(OptS32* out /*hidden*/, const ItemInfo* item): the Volume impact value of an item; actor_interaction's TransferFuelEvent cap (its only caller). A null item gives {18, 1}",
+      "find": [
+        {
+          "pattern": "40 53 48 83 EC 20 48 8B D9 48 85 D2 75 ?? C7 01 12 00 00 00"
+        }
+      ]
+    },
+    "@items/CommitGuards": {
+      "comment": "InventoryCommit: test byte [rcx+guard_flags],0x40; mov r13,rcx; jne rollback; cmp qword [rcx+empty_state],0; lea rbx,[rcx+touched_count] (then cmp qword [rbx],0; je go on; call rollback)",
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/InventoryCommit",
+            "size": 96
+          },
+          "pattern": "F6 81 {items/tx.guard_flags:d32} 40 4C 8B E9 75 ?? 48 83 B9 {items/tx.empty_state:d32} 00 48 8D 99 {items/tx.touched_count:d32} 48 89 9D ?? ?? ?? ?? 75 ?? 48 83 3B 00 74 ?? E8 {items/InventoryRollback:rel32}"
+        }
       ]
     }
   },
   "constants": {
-    "items/sort.tx": { "min_votes": 2 },
-    "items/sort.pages": { "min_votes": 1 },
-    "items/sort.input": { "min_votes": 1 },
-    "items/pide.list": { "min_votes": 1 },
-    "items/pide.count": { "min_votes": 1 },
-    "items/item.pid_entity": { "min_votes": 1 },
-    "items/item.category": { "min_votes": 1 },
-    "items/tx.result": { "min_votes": 3 },
-    "items/recipe.workshop": { "min_votes": 1 },
-    "items/recipe.levels": { "min_votes": 1 },
-    "items/recipe.npcs": { "min_votes": 1 },
-    "items/recipe.station_npcs": { "min_votes": 1 },
-    "items/recipe.station_has_npcs": { "min_votes": 1 },
-    "items/tx.attributes": { "min_votes": 1 },
-    "items/tx.owner": { "min_votes": 1 },
-    "items/tx.slot_selection": { "min_votes": 1 },
-    "items/op.emptied": { "min_votes": 1 },
-    "items/tx.touched": { "value": 28992 },
-    "items/tx.ops": { "value": 240 },
-    "items/tx.ops_inline": { "value": 280 },
-    "items/tx.operator": { "value": 224 },
-    "items/setup.operator": { "value": 200 },
-    "items/tx.flags": { "value": 176 },
-    "items/setup_c.initialized": { "value": 83 },
-    "items/item.flags": { "min_votes": 1 },
-    "items/item.max_stack": { "value": 20 },
-    "items/registry.items": { "value": 56 },
-    "items/registry.components": { "value": 136 },
-    "items/storage.entities": { "value": 328 },
-    "items/hmap.capacity": { "value": 16 },
-    "items/hmap.values": { "value": 64 },
-    "items/hmap.count": { "value": 84 },
-    "items/hmap.bits": { "value": 8 },
-        "items/hmap.keys": { "value": 40 },
-    "items/strings.capacity": { "min_votes": 1 },
-    "items/strings.bitmap": { "min_votes": 1 },
-    "items/strings.count": { "min_votes": 1 },
-    "items/strings.keys": { "min_votes": 1 },
-    "items/strings.values": { "min_votes": 1 },
-    "items/strings.used": { "min_votes": 1 },
-    "items/strings.limit": { "min_votes": 1 },
-    "items/strings.map": { "min_votes": 1 },
-    "items/strings.pool_cap": { "min_votes": 1 },
-    "items/strings.pool_used": { "min_votes": 1 },
-    "items/storage.next_id": { "min_votes": 2 },
-    "items/queue.next_id": { "min_votes": 2 },
-    "items/attr.durability": { "min_votes": 1 },
-    "items/attr.durability_max": { "min_votes": 1 },
-    "items/attr.fuel": { "min_votes": 1 },
-    "items/attr.fuel_max": { "min_votes": 1 },
-    "items/attr.level": { "min_votes": 1 },
-    "items/attr.level_max": { "min_votes": 1 },
-    "items/op.type": { "min_votes": 4 },
-    "items/op.put_moved": { "min_votes": 2 },
-    "items/op.take_moved": { "min_votes": 1 },
-    "items/op.take": { "min_votes": 1 },
-    "items/op.item": { "min_votes": 2 },
-    "items/op.amount": { "min_votes": 3 },
-    "items/op.pide": { "min_votes": 1 },
-    "items/op.stride": { "min_votes": 1 },
-    "items/tx.pickup": { "min_votes": 1 },
-    "items/tx.source": { "min_votes": 2 },
-    "items/setup.source": { "min_votes": 1 },
-    "items/tx.knowledge": { "min_votes": 1 },
-    "items/setup.knowledge": { "min_votes": 1 }
+    "items/sort.tx": {
+      "min_votes": 2
+    },
+    "items/sort.pages": {
+      "min_votes": 1
+    },
+    "items/sort.input": {
+      "min_votes": 1
+    },
+    "items/pide.list": {
+      "min_votes": 1
+    },
+    "items/pide.count": {
+      "min_votes": 1
+    },
+    "items/item.pid_entity": {
+      "min_votes": 1
+    },
+    "items/item.category": {
+      "min_votes": 1
+    },
+    "items/tx.result": {
+      "min_votes": 3
+    },
+    "items/recipe.workshop": {
+      "min_votes": 1
+    },
+    "items/recipe.levels": {
+      "min_votes": 1
+    },
+    "items/recipe.npcs": {
+      "min_votes": 1
+    },
+    "items/recipe.station_npcs": {
+      "min_votes": 1
+    },
+    "items/recipe.station_has_npcs": {
+      "min_votes": 1
+    },
+    "items/tx.attributes": {
+      "min_votes": 1
+    },
+    "items/tx.owner": {
+      "min_votes": 1
+    },
+    "items/tx.slot_selection": {
+      "min_votes": 1
+    },
+    "items/op.emptied": {
+      "min_votes": 1
+    },
+    "items/tx.touched": {
+      "value": 28992
+    },
+    "items/tx.ops": {
+      "value": 240
+    },
+    "items/tx.ops_inline": {
+      "value": 280
+    },
+    "items/tx.operator": {
+      "value": 224
+    },
+    "items/setup.operator": {
+      "value": 200
+    },
+    "items/tx.flags": {
+      "value": 176
+    },
+    "items/setup_c.initialized": {
+      "value": 83
+    },
+    "items/item.flags": {
+      "min_votes": 1
+    },
+    "items/item.max_stack": {
+      "value": 20
+    },
+    "items/registry.items": {
+      "value": 56
+    },
+    "items/registry.components": {
+      "value": 136
+    },
+    "items/storage.entities": {
+      "value": 328
+    },
+    "items/hmap.capacity": {
+      "value": 16
+    },
+    "items/hmap.values": {
+      "value": 64
+    },
+    "items/hmap.count": {
+      "value": 84
+    },
+    "items/hmap.bits": {
+      "value": 8
+    },
+    "items/hmap.keys": {
+      "value": 40
+    },
+    "items/strings.capacity": {
+      "min_votes": 1
+    },
+    "items/strings.bitmap": {
+      "min_votes": 1
+    },
+    "items/strings.count": {
+      "min_votes": 1
+    },
+    "items/strings.keys": {
+      "min_votes": 1
+    },
+    "items/strings.values": {
+      "min_votes": 1
+    },
+    "items/strings.used": {
+      "min_votes": 1
+    },
+    "items/strings.limit": {
+      "min_votes": 1
+    },
+    "items/strings.map": {
+      "min_votes": 1
+    },
+    "items/strings.pool_cap": {
+      "min_votes": 1
+    },
+    "items/strings.pool_used": {
+      "min_votes": 1
+    },
+    "items/storage.next_id": {
+      "min_votes": 2
+    },
+    "items/queue.next_id": {
+      "min_votes": 2
+    },
+    "items/attr.durability": {
+      "min_votes": 1
+    },
+    "items/attr.durability_max": {
+      "min_votes": 1
+    },
+    "items/attr.fuel": {
+      "min_votes": 1
+    },
+    "items/attr.fuel_max": {
+      "min_votes": 1
+    },
+    "items/attr.level": {
+      "min_votes": 1
+    },
+    "items/attr.level_max": {
+      "min_votes": 1
+    },
+    "items/op.type": {
+      "min_votes": 4
+    },
+    "items/op.put_moved": {
+      "min_votes": 2
+    },
+    "items/op.take_moved": {
+      "min_votes": 1
+    },
+    "items/op.take": {
+      "min_votes": 1
+    },
+    "items/op.item": {
+      "min_votes": 2
+    },
+    "items/op.amount": {
+      "min_votes": 3
+    },
+    "items/op.pide": {
+      "min_votes": 1
+    },
+    "items/op.stride": {
+      "min_votes": 1
+    },
+    "items/tx.pickup": {
+      "min_votes": 1
+    },
+    "items/tx.source": {
+      "min_votes": 2
+    },
+    "items/setup.source": {
+      "min_votes": 1
+    },
+    "items/tx.knowledge": {
+      "min_votes": 1
+    },
+    "items/setup.knowledge": {
+      "min_votes": 1
+    }
   },
   "features": {
     "items.give_equip": {
-      "requires": ["items.equip", "items.equip_sets", "items.move", "items.pide_options"],
-      "symbols": ["items/SelectEquipment", "@items/EquipItem.selection"]
+      "requires": [
+        "items.equip",
+        "items.equip_sets",
+        "items.move",
+        "items.pide_options"
+      ],
+      "symbols": [
+        "items/SelectEquipment",
+        "@items/EquipItem.selection"
+      ]
     },
     "items.transaction": {
-      "symbols": ["items/InventoryTxCtor", "items/InventoryTxInit", "items/InventoryAddItems", "items/InventoryCommit",
-                  "items/InventoryRollback", "items/InventoryFreeArrays", "items/ReadOther", "items/InventoryRemoveItems",
-                  "items/ItemRegistryFind", "items/JobStorage", "@items/InventoryTxCtor.fields",
-                  "@items/InventoryTxInit.fields", "@items/InventoryAddItems.fields", "@items/InventoryRemoveItems.fields",
-                  "@items/InventoryTxInit.accessors"],
-      "constants": ["items/tx.result", "items/tx.touched", "items/tx.ops", "items/tx.operator", "items/setup.operator",
-                    "items/tx.flags", "items/item.flags", "items/item.max_stack", "items/setup_c.initialized",
-                    "items/tx.attributes", "items/tx.owner", "items/tx.slot_selection", "items/tx.empty_state"]
+      "symbols": [
+        "items/InventoryTxCtor",
+        "items/InventoryTxInit",
+        "items/InventoryAddItems",
+        "items/InventoryCommit",
+        "items/InventoryRollback",
+        "items/InventoryFreeArrays",
+        "items/ReadOther",
+        "items/InventoryRemoveItems",
+        "items/ItemRegistryFind",
+        "items/JobStorage",
+        "@items/InventoryTxCtor.fields",
+        "@items/InventoryTxInit.fields",
+        "@items/InventoryAddItems.fields",
+        "@items/InventoryRemoveItems.fields",
+        "@items/InventoryTxInit.accessors"
+      ],
+      "constants": [
+        "items/tx.result",
+        "items/tx.touched",
+        "items/tx.ops",
+        "items/tx.operator",
+        "items/setup.operator",
+        "items/tx.flags",
+        "items/item.flags",
+        "items/item.max_stack",
+        "items/setup_c.initialized",
+        "items/tx.attributes",
+        "items/tx.owner",
+        "items/tx.slot_selection",
+        "items/tx.empty_state"
+      ]
     },
     "items.program": {
-      "symbols": ["items/RegisterProgram", "items/RegisterAllPrograms", "items/IterBegin", "@items/RegisterProgram.fields",
-                  "GetComponent", "items/ComponentMapFind", "@items/GetComponent.fields"],
-      "constants": ["items/world.program_count", "items/world.program_stride", "items/registry.components", "world.storage"]
+      "symbols": [
+        "items/RegisterProgram",
+        "items/RegisterAllPrograms",
+        "items/IterBegin",
+        "@items/RegisterProgram.fields",
+        "GetComponent",
+        "items/ComponentMapFind",
+        "@items/GetComponent.fields"
+      ],
+      "constants": [
+        "items/world.program_count",
+        "items/world.program_stride",
+        "items/registry.components",
+        "world.storage"
+      ]
     },
     "items.read": {
-      "symbols": ["GetComponent"],
-      "constants": ["world.storage"]
+      "symbols": [
+        "GetComponent"
+      ],
+      "constants": [
+        "world.storage"
+      ]
     },
     "items.catalog": {
-      "symbols": ["items/ItemRegistryFind"],
-      "constants": ["items/registry.items", "items/item.max_stack", "items/item.flags"]
+      "symbols": [
+        "items/ItemRegistryFind"
+      ],
+      "constants": [
+        "items/registry.items",
+        "items/item.max_stack",
+        "items/item.flags"
+      ]
     },
     "items.recipe": {
       "symbols": [
@@ -575,83 +1201,295 @@
       ]
     },
     "items.pide_options": {
-      "symbols": ["items/CreatePide", "items/PideSpawn", "items/PideSpawnEnd", "@items/CreatePide.fields", "items/PideLevelMaxIndex", "items/PideLevelIndex"],
-      "constants": ["items/pide.list", "items/pide.count", "items/item.category", "items/item.pid_entity"]
+      "symbols": [
+        "items/CreatePide",
+        "items/PideSpawn",
+        "items/PideSpawnEnd",
+        "@items/CreatePide.fields",
+        "items/PideLevelMaxIndex",
+        "items/PideLevelIndex"
+      ],
+      "constants": [
+        "items/pide.list",
+        "items/pide.count",
+        "items/item.category",
+        "items/item.pid_entity"
+      ]
     },
     "items.fuel": {
-      "symbols": ["items/WriteOther", "items/JobTracker", "items/JobWriteFlag", "items/JobStorage", "items/AttrFind",
-                  "items/AttrChanged", "@items/FuelWrite.site", "@items/AttrFind.site", "@items/AttrChanged.site"]
+      "symbols": [
+        "items/WriteOther",
+        "items/JobTracker",
+        "items/JobWriteFlag",
+        "items/JobStorage",
+        "items/AttrFind",
+        "items/AttrChanged",
+        "@items/FuelWrite.site",
+        "@items/AttrFind.site",
+        "@items/AttrChanged.site"
+      ]
     },
     "items.scan": {
-      "symbols": ["GetComponent", "items/ReadOtherImpl", "items/HashMapFindEntity", "@items/ReadOtherImpl.fields"],
-      "constants": ["items/storage.entities", "items/hmap.capacity", "items/hmap.count", "items/hmap.bits", "items/hmap.keys", "world.storage"]
+      "symbols": [
+        "GetComponent",
+        "items/ReadOtherImpl",
+        "items/HashMapFindEntity",
+        "@items/ReadOtherImpl.fields"
+      ],
+      "constants": [
+        "items/storage.entities",
+        "items/hmap.capacity",
+        "items/hmap.count",
+        "items/hmap.bits",
+        "items/hmap.keys",
+        "world.storage"
+      ]
     },
     "items.move": {
-      "symbols": ["items/SlotTransfer", "items/QuickStack", "items/MoveAll"]
+      "symbols": [
+        "items/SlotTransfer",
+        "items/QuickStack",
+        "items/MoveAll"
+      ]
     },
     "items.transfer": {
-      "symbols": ["items/QuickStack", "items/MoveAll", "items/AreaDeposit"]
+      "symbols": [
+        "items/QuickStack",
+        "items/MoveAll",
+        "items/AreaDeposit"
+      ]
     },
     "items.received": {
       "comment": "items received (0.2.0-dev.32.11): a hook on the game's inventory commit reads each committed transaction's op list (arrivals the way CommitEvents counts them, takes) and the commit's own rollback guards (@items/CommitGuards)",
-      "symbols": ["items/InventoryCommit", "@items/InventoryCommit.events", "items/CommitEvents", "@items/CommitEvents.arrivals",
-                  "@items/CommitEvents.pickup", "@items/CommitEvents.fields", "@items/TakeItems.op", "@items/InventoryRemoveItems.take",
-                  "@items/CommitGuards", "items/ReadOther", "items/JobStorage"],
-      "constants": ["items/tx.ops", "items/tx.flags", "items/tx.operator", "items/tx.source", "items/tx.pickup", "items/op.type",
-                    "items/op.put_moved", "items/op.take_moved", "items/op.take", "items/op.item", "items/op.amount", "items/op.pide",
-                    "items/op.stride", "items/tx.guard_flags", "items/tx.empty_state", "items/tx.touched_count"]
+      "symbols": [
+        "items/InventoryCommit",
+        "@items/InventoryCommit.events",
+        "items/CommitEvents",
+        "@items/CommitEvents.arrivals",
+        "@items/CommitEvents.pickup",
+        "@items/CommitEvents.fields",
+        "@items/TakeItems.op",
+        "@items/InventoryRemoveItems.take",
+        "@items/CommitGuards",
+        "items/ReadOther",
+        "items/JobStorage"
+      ],
+      "constants": [
+        "items/tx.ops",
+        "items/tx.flags",
+        "items/tx.operator",
+        "items/tx.source",
+        "items/tx.pickup",
+        "items/op.type",
+        "items/op.put_moved",
+        "items/op.take_moved",
+        "items/op.take",
+        "items/op.item",
+        "items/op.amount",
+        "items/op.pide",
+        "items/op.stride",
+        "items/tx.guard_flags",
+        "items/tx.empty_state",
+        "items/tx.touched_count"
+      ]
     },
     "items.move.pickup": {
       "comment": "move like a pickup (0.2.0-dev.32.11, MoveOptions.AsPickup): a committing move arms the commit's pickup notice (the pickup bit, operator, source, knowledge queue), so CommitEvents sends the game's PickupEvent",
-      "requires": ["items.move"],
-      "symbols": ["@items/InventoryTxInit.fields", "@items/InventoryTxInit.pickup", "@items/InventoryCommit.events", "items/CommitEvents",
-                  "@items/CommitEvents.pickup", "@items/CommitEvents.fields"],
-      "constants": ["items/tx.flags", "items/tx.pickup", "items/tx.operator", "items/tx.source", "items/tx.knowledge", "items/setup.source",
-                    "items/setup.knowledge"]
+      "requires": [
+        "items.move"
+      ],
+      "symbols": [
+        "@items/InventoryTxInit.fields",
+        "@items/InventoryTxInit.pickup",
+        "@items/InventoryCommit.events",
+        "items/CommitEvents",
+        "@items/CommitEvents.pickup",
+        "@items/CommitEvents.fields"
+      ],
+      "constants": [
+        "items/tx.flags",
+        "items/tx.pickup",
+        "items/tx.operator",
+        "items/tx.source",
+        "items/tx.knowledge",
+        "items/setup.source",
+        "items/setup.knowledge"
+      ]
     },
     "items.transfer.sort": {
       "comment": "the game's sort leaves the stacks of transfer keep rules in place (EMBER #1): three mid hooks in its handler, installed with the transfer hooks",
-      "symbols": ["gameplay/InventorySort", "items/SortTxReady", "@items/SortTxReady.input", "items/SortTake", "items/SortTakeNext", "items/SortPut"],
-      "constants": ["items/sort.tx", "items/sort.pages", "items/sort.input", "gameplay/pi.sort.target"]
+      "symbols": [
+        "gameplay/InventorySort",
+        "items/SortTxReady",
+        "@items/SortTxReady.input",
+        "items/SortTake",
+        "items/SortTakeNext",
+        "items/SortPut"
+      ],
+      "constants": [
+        "items/sort.tx",
+        "items/sort.pages",
+        "items/sort.input",
+        "gameplay/pi.sort.target"
+      ]
     },
     "items.names": {
-      "symbols": ["GetComponent", "items/SetString", "@items/SetString.fields"],
-      "constants": ["items/strings.capacity", "items/strings.bitmap", "items/strings.count", "items/strings.keys", "items/strings.values",
-                    "items/hmap.capacity", "items/hmap.count", "items/hmap.bits", "items/hmap.keys", "items/hmap.values", "world.storage"]
+      "symbols": [
+        "GetComponent",
+        "items/SetString",
+        "@items/SetString.fields"
+      ],
+      "constants": [
+        "items/strings.capacity",
+        "items/strings.bitmap",
+        "items/strings.count",
+        "items/strings.keys",
+        "items/strings.values",
+        "items/hmap.capacity",
+        "items/hmap.count",
+        "items/hmap.bits",
+        "items/hmap.keys",
+        "items/hmap.values",
+        "world.storage"
+      ]
     },
     "items.rename": {
-      "symbols": ["GetComponent", "items/SetString", "@items/SetString.fields", "items/AddComponent", "@items/RenameHandler.site",
-                  "items/WriteComponentTick", "@items/StringsInsert.site", "items/StringsInsert", "@items/StringsInsert.fields"],
-      "constants": ["items/strings.capacity", "items/strings.bitmap", "items/strings.count", "items/strings.keys", "items/strings.values",
-                    "items/strings.used", "items/strings.limit", "items/strings.map", "items/strings.pool_cap", "items/strings.pool_used",
-                    "items/hmap.capacity", "items/hmap.count", "items/hmap.bits", "items/hmap.keys", "items/hmap.values", "world.storage"]
+      "symbols": [
+        "GetComponent",
+        "items/SetString",
+        "@items/SetString.fields",
+        "items/AddComponent",
+        "@items/RenameHandler.site",
+        "items/WriteComponentTick",
+        "@items/StringsInsert.site",
+        "items/StringsInsert",
+        "@items/StringsInsert.fields"
+      ],
+      "constants": [
+        "items/strings.capacity",
+        "items/strings.bitmap",
+        "items/strings.count",
+        "items/strings.keys",
+        "items/strings.values",
+        "items/strings.used",
+        "items/strings.limit",
+        "items/strings.map",
+        "items/strings.pool_cap",
+        "items/strings.pool_used",
+        "items/hmap.capacity",
+        "items/hmap.count",
+        "items/hmap.bits",
+        "items/hmap.keys",
+        "items/hmap.values",
+        "world.storage"
+      ]
     },
     "items.instances": {
-      "symbols": ["GetComponent", "spawn/CreateEntity", "@items/CreateEntity.next_id", "@items/QueueSetup.next_id",
-                  "@items/QueueCreate.next_id", "items/RecordBuild", "@items/RecordBuild.fields", "items/AttrFind"],
-      "constants": ["items/storage.next_id", "items/queue.next_id", "items/attr.durability", "items/attr.durability_max",
-                    "items/attr.fuel", "items/attr.fuel_max", "items/attr.level", "world.storage"]
+      "symbols": [
+        "GetComponent",
+        "spawn/CreateEntity",
+        "@items/CreateEntity.next_id",
+        "@items/QueueSetup.next_id",
+        "@items/QueueCreate.next_id",
+        "items/RecordBuild",
+        "@items/RecordBuild.fields",
+        "items/AttrFind"
+      ],
+      "constants": [
+        "items/storage.next_id",
+        "items/queue.next_id",
+        "items/attr.durability",
+        "items/attr.durability_max",
+        "items/attr.fuel",
+        "items/attr.fuel_max",
+        "items/attr.level",
+        "world.storage"
+      ]
     },
     "items.equip": {
-      "symbols": ["items/EquipItem", "items/UnequipItem", "@items/EquipAction.calls"]
+      "symbols": [
+        "items/EquipItem",
+        "items/UnequipItem",
+        "@items/EquipAction.calls"
+      ]
     },
     "items.gear.rolls": {
-      "symbols": ["items/CreatePide", "items/PideRarity"]
+      "symbols": [
+        "items/CreatePide",
+        "items/PideRarity"
+      ]
     },
     "items.gear.power": {
-      "symbols": ["items/ItemPower", "@items/ItemPower.fields"],
-      "constants": ["items/ItemPower.power"]
+      "symbols": [
+        "items/ItemPower",
+        "@items/ItemPower.fields"
+      ],
+      "constants": [
+        "items/ItemPower.power"
+      ]
     },
     "items.gear.armor": {
-      "symbols": ["items/ArmorSlot", "items/ArmorSlotBase", "items/ArmorSlotEnd", "@items/ArmorSlot.fields"],
-      "constants": ["items/ArmorSlot.pide"]
+      "symbols": [
+        "items/ArmorSlot",
+        "items/ArmorSlotBase",
+        "items/ArmorSlotEnd",
+        "@items/ArmorSlot.fields"
+      ],
+      "constants": [
+        "items/ArmorSlot.pide"
+      ]
     },
     "items.gear": {
-      "symbols": ["items/WriteOther", "items/JobTracker", "items/JobWriteFlag", "items/JobStorage", "items/ReadOther", "items/AttrFind",
-                  "items/AttrChanged", "items/AttrChangedU32", "@items/FuelWrite.site", "@items/AttrFind.site", "@items/AttrChanged.site",
-                  "@items/LevelAdd.site", "@items/UnlockPerk.level", "@world/WriteMark.bits"],
-      "constants": ["items/attr.level", "items/attr.level_max", "items/attr.durability", "items/attr.durability_max",
-                    "world/registry.replicated", "world/registry.saved", "items/registry.components"]
+      "symbols": [
+        "items/WriteOther",
+        "items/JobTracker",
+        "items/JobWriteFlag",
+        "items/JobStorage",
+        "items/ReadOther",
+        "items/AttrFind",
+        "items/AttrChanged",
+        "items/AttrChangedU32",
+        "@items/FuelWrite.site",
+        "@items/AttrFind.site",
+        "@items/AttrChanged.site",
+        "@items/LevelAdd.site",
+        "@items/UnlockPerk.level",
+        "@world/WriteMark.bits"
+      ],
+      "constants": [
+        "items/attr.level",
+        "items/attr.level_max",
+        "items/attr.durability",
+        "items/attr.durability_max",
+        "world/registry.replicated",
+        "world/registry.saved",
+        "items/registry.components"
+      ]
+    },
+    "items.volume": {
+      "symbols": [
+        "items/GetItemVolume"
+      ]
+    },
+    "items.equip_sets": {
+      "symbols": [
+        "items/EquipItem",
+        "items/UnequipItem",
+        "@items/EquipAction.calls",
+        "items/InventoryTxCtor",
+        "items/InventoryTxInit",
+        "items/InventoryCommit",
+        "items/InventoryRollback",
+        "items/InventoryFreeArrays",
+        "@items/CommitGuards"
+      ],
+      "constants": [
+        "items/tx.guard_flags",
+        "items/tx.empty_state",
+        "items/tx.touched_count",
+        "items/tx.flags",
+        "items/tx.touched"
+      ]
     }
   }
 }

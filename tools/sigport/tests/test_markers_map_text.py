@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Read-only exact-build checks for kiln.markers' map tooltip text (GitHub issue 160; sigdb feature
-markers.map_tooltip_text in sigdb/symbols/client.d/dev31-markers-map-text.json; docs/re/map.md "The tooltip's name").
+markers.map_tooltip_text in sigdb/symbols/client.d/markers.json; docs/re/map.md "The tooltip's name").
 These tests never execute a game binary.
 
 MapLabel.NativeTooltip puts a marker's Text in the game's own map tooltip. kiln.markers writes the text view of its own
@@ -30,7 +30,7 @@ from sigdb_check import Resolver
 ROOT = Path(__file__).resolve().parents[3]
 ENV = "KILN_MARKERS_CLIENT_EXE"
 SHA = "5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77"  # client 26430625
-FRAGMENT = ROOT / "sigdb/symbols/client.d/dev31-markers-map-text.json"
+FRAGMENT = ROOT / "sigdb/symbols/client.d/markers.json"
 FEATURE = "markers.map_tooltip_text"
 # client 26430625
 MAP_NAME = 0xD3D350       # void(Name* out, const MapEntry*): the map entry name resolver
@@ -58,7 +58,7 @@ class MapTextDefinitions(unittest.TestCase):
     def test_the_feature_names_its_guards_and_the_entry_text_constants(self):
         doc = json.loads(FRAGMENT.read_text())
         self.assertEqual("client", doc["side"])
-        self.assertNotIn("extends", doc)  # a client-only definition: no server twin
+        self.assertEqual("server.d/markers.json", doc["extends"])  # client overlay extending server.d/markers.json
         feature = doc["features"][FEATURE]
         self.assertEqual(
             sorted(["markers/MapName", "@markers/MapName.order", "markers/PlayerText", "markers/PlayerTextEscape",

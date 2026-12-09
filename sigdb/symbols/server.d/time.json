@@ -5,150 +5,443 @@
   "symbols": {
     "time/SetTimeOfDay": {
       "find": [
-        {"pattern": "40 53 48 83 EC 20 48 8B D9 4C 89 41 {time/daytime.anchor_ecs:d8} E8 {time/TodToGameTime:rel32} FF 43 {time/daytime.counter:d8} 48 89 43 {time/daytime.anchor_game:d8} 48 83 C4 20 5B C3"}
+        {
+          "pattern": "40 53 48 83 EC 20 48 8B D9 4C 89 41 {time/daytime.anchor_ecs:d8} E8 {time/TodToGameTime:rel32} FF 43 {time/daytime.counter:d8} 48 89 43 {time/daytime.anchor_game:d8} 48 83 C4 20 5B C3"
+        }
       ]
     },
     "time/TodToGameTime": {
       "find": [
-        {"pattern": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 10 4C 8B 51 {time/daytime.night_start:d8} 48 BE FF FF FF FF FF FF FF 7F 4C 8B 49 {time/daytime.day_start:d8}"}
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 10 4C 8B 51 {time/daytime.night_start:d8} 48 BE FF FF FF FF FF FF FF 7F 4C 8B 49 {time/daytime.day_start:d8}"
+        }
       ]
     },
     "time/GameTimeToTod": {
       "find": [
-        {"pattern": "48 89 5C 24 18 55 48 83 EC 10 4C 8B 59 {time/daytime.day_length:d8} 48 BD FF FF FF FF FF FF FF 7F"}
+        {
+          "pattern": "48 89 5C 24 18 55 48 83 EC 10 4C 8B 59 {time/daytime.day_length:d8} 48 BD FF FF FF FF FF FF FF 7F"
+        }
       ]
     },
     "time/GetGameTime": {
       "find": [
-        {"pattern": "4C 8B 51 {time/daytime.anchor_ecs:d8} 49 B8 FF FF FF FF FF FF FF 7F 45 33 C9 4C 8B D9"}
+        {
+          "pattern": "4C 8B 51 {time/daytime.anchor_ecs:d8} 49 B8 FF FF FF FF FF FF FF 7F 45 33 C9 4C 8B D9"
+        }
       ]
     },
     "time/DaytimeUpdate": {
       "find": [
-        {"pattern": "40 53 57 48 81 EC B8 00 00 00 48 8B"}
+        {
+          "pattern": "40 53 57 48 81 EC B8 00 00 00 48 8B"
+        }
       ]
     },
     "@time.daytime_update": {
       "find": [
-        {"scope": {"symbol": "time/DaytimeUpdate", "size": 1024}, "pattern": "E8 {time/GetGameTime:rel32} 48 8B D0 48 8B CF E8 {time/GameTimeToTod:rel32} 48 89 47 {time/daytime.tod:d8} 49 3B 07"}
+        {
+          "scope": {
+            "symbol": "time/DaytimeUpdate",
+            "size": 1024
+          },
+          "pattern": "E8 {time/GetGameTime:rel32} 48 8B D0 48 8B CF E8 {time/GameTimeToTod:rel32} 48 89 47 {time/daytime.tod:d8} 49 3B 07"
+        }
       ]
     },
     "@time.daytime_fields": {
       "find": [
-        {"pattern": "48 8B 41 {time/daytime.tod:d8} 48 3B 41 {time/daytime.day_start:d8} 7C 09 48 3B 41 {time/daytime.night_start:d8} 7D 03 B0 01 C3"},
-        {"scope": {"symbol": "time/TodToGameTime", "size": 256}, "pattern": "4C 8B 5B {time/daytime.day_length:d8} 0F 57 C9 F2 0F 10 25 ?? ?? ?? ?? F2 49 0F 2A C8 F2 49 0F 2A C3 F2 0F 59 CB F2 0F 59 C3 66 0F 5A F0 0F 57 C0 F2 48 0F 2A C1 48 8B 4B {time/daytime.night_length:d8}"},
-        {"scope": {"symbol": "time/GetGameTime", "size": 256}, "pattern": "F3 0F 59 41 {time/daytime.scale:d8} 0F 5A C8"}
+        {
+          "pattern": "48 8B 41 {time/daytime.tod:d8} 48 3B 41 {time/daytime.day_start:d8} 7C 09 48 3B 41 {time/daytime.night_start:d8} 7D 03 B0 01 C3"
+        },
+        {
+          "scope": {
+            "symbol": "time/TodToGameTime",
+            "size": 256
+          },
+          "pattern": "4C 8B 5B {time/daytime.day_length:d8} 0F 57 C9 F2 0F 10 25 ?? ?? ?? ?? F2 49 0F 2A C8 F2 49 0F 2A C3 F2 0F 59 CB F2 0F 59 C3 66 0F 5A F0 0F 57 C0 F2 48 0F 2A C1 48 8B 4B {time/daytime.night_length:d8}"
+        },
+        {
+          "scope": {
+            "symbol": "time/GetGameTime",
+            "size": 256
+          },
+          "pattern": "F3 0F 59 41 {time/daytime.scale:d8} 0F 5A C8"
+        }
       ]
     },
     "time/SetTimeScale": {
       "comment": "g38_daytime: re-anchors at ecsNow (GetGameTime), bumps the change counter and stores the scale (xmm1); its one caller is the server's sleep program. docs/re/time.md, The clock's speed.",
       "find": [
-        {"pattern": "48 89 5C 24 08 57 48 83 EC 30 0F 29 74 24 20 49 8B D0 0F 28 F1 49 8B D8 48 8B F9 E8 {time/GetGameTime:rel32} FF 47 {time/daytime.counter:d8} F3 0F 11 77 {time/daytime.scale:d8}"}
+        {
+          "pattern": "48 89 5C 24 08 57 48 83 EC 30 0F 29 74 24 20 49 8B D0 0F 28 F1 49 8B D8 48 8B F9 E8 {time/GetGameTime:rel32} FF 47 {time/daytime.counter:d8} F3 0F 11 77 {time/daytime.scale:d8}"
+        }
       ]
     },
     "time/WeatherUpdate": {
       "find": [
-        {"pattern": "48 8B C4 55 57 41 56 48 81 EC 80 00 00 00 48 8B 29 45 33 F6 48 89 58 08"}
+        {
+          "pattern": "48 8B C4 55 57 41 56 48 81 EC 80 00 00 00 48 8B 29 45 33 F6 48 89 58 08"
+        }
       ]
     },
     "@time.weather_update": {
       "find": [
-        {"scope": {"symbol": "time/WeatherUpdate", "size": 512}, "pattern": "83 7B {time/weather.mode:d8} 00 75 ?? 44 3B FE"},
-        {"scope": {"symbol": "time/WeatherUpdate", "size": 512}, "pattern": "4D 8B CD 48 8B D7 48 8B CB E8 {time/WeatherUpdateLayers:rel32} 4C 8B 7C 24"}
+        {
+          "scope": {
+            "symbol": "time/WeatherUpdate",
+            "size": 512
+          },
+          "pattern": "83 7B {time/weather.mode:d8} 00 75 ?? 44 3B FE"
+        },
+        {
+          "scope": {
+            "symbol": "time/WeatherUpdate",
+            "size": 512
+          },
+          "pattern": "4D 8B CD 48 8B D7 48 8B CB E8 {time/WeatherUpdateLayers:rel32} 4C 8B 7C 24"
+        }
       ]
     },
     "time/WeatherUpdateLayers": {
       "find": [
-        {"pattern": "48 8B C4 4C 89 48 20 48 89 48 08 53 55 57 41 57"}
+        {
+          "pattern": "48 8B C4 4C 89 48 20 48 89 48 08 53 55 57 41 57"
+        }
       ]
     },
     "@time.weather_layers": {
       "find": [
-        {"scope": {"symbol": "time/WeatherUpdateLayers", "size": 1024}, "pattern": "48 39 A9 {time/weather.layer_count:d32} 0F 86"},
-        {"scope": {"symbol": "time/WeatherUpdateLayers", "size": 1024}, "pattern": "49 8B B7 {time/weather.layers:d32} 85 C0 75"},
-        {"scope": {"symbol": "time/WeatherUpdateLayers", "size": 1024}, "pattern": "8B 54 ?? {time/weather.layer_prev:d8} 49 8B CF E8 {time/WeatherRemoveInstance:rel32} ?? 89 6C"},
-        {"scope": {"symbol": "time/WeatherUpdateLayers", "size": 1024}, "pattern": "8B 44 ?? {time/weather.layer_cur:d8} 45 32 C9 ?? 89 44 ?? {time/weather.layer_prev:d8}"},
-        {"scope": {"symbol": "time/WeatherUpdateLayers", "size": 1280}, "pattern": "49 83 C4 {time/weather.layer_stride:d8} 48 FF C1 49 81 C6"}
+        {
+          "scope": {
+            "symbol": "time/WeatherUpdateLayers",
+            "size": 1024
+          },
+          "pattern": "48 39 A9 {time/weather.layer_count:d32} 0F 86"
+        },
+        {
+          "scope": {
+            "symbol": "time/WeatherUpdateLayers",
+            "size": 1024
+          },
+          "pattern": "49 8B B7 {time/weather.layers:d32} 85 C0 75"
+        },
+        {
+          "scope": {
+            "symbol": "time/WeatherUpdateLayers",
+            "size": 1024
+          },
+          "pattern": "8B 54 ?? {time/weather.layer_prev:d8} 49 8B CF E8 {time/WeatherRemoveInstance:rel32} ?? 89 6C"
+        },
+        {
+          "scope": {
+            "symbol": "time/WeatherUpdateLayers",
+            "size": 1024
+          },
+          "pattern": "8B 44 ?? {time/weather.layer_cur:d8} 45 32 C9 ?? 89 44 ?? {time/weather.layer_prev:d8}"
+        },
+        {
+          "scope": {
+            "symbol": "time/WeatherUpdateLayers",
+            "size": 1280
+          },
+          "pattern": "49 83 C4 {time/weather.layer_stride:d8} 48 FF C1 49 81 C6"
+        }
       ]
     },
     "@time.weather_start": {
       "comment": "WeatherUpdateLayers' roll ends in the game's start of a phenomenon: (ws, WeatherSystemResource*, now, layer, u8 choice, Optional<Time>* overrideDuration); choice is relative to the layer's phenomenonIndexRange, choice == count is the layer's nothingPhenomenon. The game's own state configurations (SetPhenomenon, 0xa22f50) call it the same way with an override duration. Server 26430253 0xa22830 (docs/re/time.md, Choosing the weather)",
       "find": [
-        {"scope": {"symbol": "time/WeatherUpdateLayers", "size": 1280}, "pattern": "4C 8B 4C 24 ?? 48 8D 44 24 ?? 48 89 44 24 28 4C 8B C3 48 8B D7 44 88 5C 24 20 49 8B CF C6 44 24 ?? 00 E8 {time/WeatherStartPhenomenon:rel32}"}
+        {
+          "scope": {
+            "symbol": "time/WeatherUpdateLayers",
+            "size": 1280
+          },
+          "pattern": "4C 8B 4C 24 ?? 48 8D 44 24 ?? 48 89 44 24 28 4C 8B C3 48 8B D7 44 88 5C 24 20 49 8B CF C6 44 24 ?? 00 E8 {time/WeatherStartPhenomenon:rel32}"
+        }
       ]
     },
     "@time.weather_table": {
       "comment": "the resource layout the start function reads: layers and phenomenons (BlobArrays of WeatherSystemResource), the stride of a WeatherSystemLayerResource and of a WeatherSystemPhenomenonResource, the layer's phenomenonIndexRange {start, count} and its nothingPhenomenon, and the layer state's current-phenomenon field (written as the choice)",
       "find": [
-        {"scope": {"symbol": "time/WeatherStartPhenomenon", "size": 256}, "pattern": "48 8D 42 {time/weather.res_layers:d8} 48 63 08"},
-        {"scope": {"symbol": "time/WeatherStartPhenomenon", "size": 256}, "pattern": "4D 69 F4 {time/weather.res_layer_stride:d32} 43 3A 54 16 {time/weather.res_layer_count:d8} 75 ?? 49 8D 76 {time/weather.res_layer_nothing:d8}"},
-        {"scope": {"symbol": "time/WeatherStartPhenomenon", "size": 256}, "pattern": "49 63 4B {time/weather.res_phenomena:d8} 49 8D 43 ?? 44 0F B6 FA 47 02 7C 16 {time/weather.res_layer_first:d8}"},
-        {"scope": {"symbol": "time/WeatherStartPhenomenon", "size": 256}, "pattern": "48 69 F0 {time/weather.res_phenomenon_stride:d32} 48 03 F1"},
-        {"scope": {"symbol": "time/WeatherStartPhenomenon", "size": 256}, "pattern": "4B 89 54 E9 {time/weather.layer_phenomenon:d8}"}
+        {
+          "scope": {
+            "symbol": "time/WeatherStartPhenomenon",
+            "size": 256
+          },
+          "pattern": "48 8D 42 {time/weather.res_layers:d8} 48 63 08"
+        },
+        {
+          "scope": {
+            "symbol": "time/WeatherStartPhenomenon",
+            "size": 256
+          },
+          "pattern": "4D 69 F4 {time/weather.res_layer_stride:d32} 43 3A 54 16 {time/weather.res_layer_count:d8} 75 ?? 49 8D 76 {time/weather.res_layer_nothing:d8}"
+        },
+        {
+          "scope": {
+            "symbol": "time/WeatherStartPhenomenon",
+            "size": 256
+          },
+          "pattern": "49 63 4B {time/weather.res_phenomena:d8} 49 8D 43 ?? 44 0F B6 FA 47 02 7C 16 {time/weather.res_layer_first:d8}"
+        },
+        {
+          "scope": {
+            "symbol": "time/WeatherStartPhenomenon",
+            "size": 256
+          },
+          "pattern": "48 69 F0 {time/weather.res_phenomenon_stride:d32} 48 03 F1"
+        },
+        {
+          "scope": {
+            "symbol": "time/WeatherStartPhenomenon",
+            "size": 256
+          },
+          "pattern": "4B 89 54 E9 {time/weather.layer_phenomenon:d8}"
+        }
       ]
     },
     "time/WeatherRemoveInstance": {
       "find": [
-        {"pattern": "85 D2 0F 84 ?? ?? ?? ?? 89 54 24 10 53 57 48 83"},
-        {"pattern": "85 D2 0F 84 ?? ?? ?? ?? 53 56 48 83 EC 28 8B DA"}
+        {
+          "pattern": "85 D2 0F 84 ?? ?? ?? ?? 89 54 24 10 53 57 48 83"
+        },
+        {
+          "pattern": "85 D2 0F 84 ?? ?? ?? ?? 53 56 48 83 EC 28 8B DA"
+        }
       ]
     },
     "time/SendServerInfo": {
       "find": [
-        {"pattern": "48 8B C4 55 53 41 54 41 55 41 57 48 8D A8 ?? ?? FF FF 48 81 EC ?? ?? 00 00"}
+        {
+          "pattern": "48 8B C4 55 53 41 54 41 55 41 57 48 8D A8 ?? ?? FF FF 48 81 EC ?? ?? 00 00"
+        }
       ]
     },
     "@time.server_info": {
       "find": [
-        {"scope": {"symbol": "time/SendServerInfo", "size": 256}, "pattern": "8B 83 {time/gs.daytime_synced:d32} 48 8D 95 ?? ?? ?? ?? 4C 8B 83 {time/gs.server_game:d32} 48 8D 4D ?? 89 85 ?? ?? ?? ?? E8 {time/ServerGameDaytimeSync:rel32}"}
+        {
+          "scope": {
+            "symbol": "time/SendServerInfo",
+            "size": 256
+          },
+          "pattern": "8B 83 {time/gs.daytime_synced:d32} 48 8D 95 ?? ?? ?? ?? 4C 8B 83 {time/gs.server_game:d32} 48 8D 4D ?? 89 85 ?? ?? ?? ?? E8 {time/ServerGameDaytimeSync:rel32}"
+        }
       ]
     },
     "time/ServerGameDaytimeSync": {
       "find": [
-        {"pattern": "4D 8B 80 {time/sg.daytime:d32} E9 {time/DaytimeSyncIfChanged:rel32} CC"}
+        {
+          "pattern": "4D 8B 80 {time/sg.daytime:d32} E9 {time/DaytimeSyncIfChanged:rel32} CC"
+        }
       ]
     },
     "time/DaytimeSyncIfChanged": {
       "find": [
-        {"pattern": "41 8B 40 {time/daytime.counter:d8} 39 02 75 03 32 C0 C3 89 02 49 8B 40 {time/daytime.anchor_ecs:d8} 48 89 01 49 8B 40 {time/daytime.anchor_game:d8} 48 89 41 08 41 8B 40 {time/daytime.scale:d8} 89 41 10 B0 01 C3"}
+        {
+          "pattern": "41 8B 40 {time/daytime.counter:d8} 39 02 75 03 32 C0 C3 89 02 49 8B 40 {time/daytime.anchor_ecs:d8} 48 89 01 49 8B 40 {time/daytime.anchor_game:d8} 48 89 41 08 41 8B 40 {time/daytime.scale:d8} 89 41 10 B0 01 C3"
+        }
+      ]
+    },
+    "@weather/SampleAt.site": {
+      "comment": "WeatherSample* SampleAt(WeatherSample* out /*hidden: four floats*/, const WeatherSystem*, const WorldTransform*, s64 now /*a value in r9*/): its prologue differs between the exes, so it is captured from its call in fuel_setup's update (the rain intensity at a well)",
+      "find": [
+        {
+          "pattern": "41 0F 10 48 10 4C 8B CB 4C 8D 45 00 0F 29 45 00 F2 0F 11 4D 10 E8 {weather/SampleAt:rel32}"
+        }
       ]
     }
   },
   "constants": {
-    "time/daytime.anchor_ecs": {"min_votes": 3},
-    "time/daytime.anchor_game": {"min_votes": 2},
-    "time/daytime.counter": {"min_votes": 2},
-    "time/daytime.tod": {"min_votes": 2},
-    "time/daytime.day_start": {"min_votes": 2},
-    "time/daytime.night_start": {"min_votes": 2},
-    "time/daytime.day_length": {"min_votes": 2},
-    "time/daytime.night_length": {"min_votes": 1},
-    "time/daytime.scale": {"min_votes": 2},
-    "time/daytime.is_day": {"value": 88},
-    "time/weather.mode": {"min_votes": 1},
-    "time/weather.layers": {"min_votes": 1},
-    "time/weather.layer_count": {"min_votes": 1},
-    "time/weather.layer_stride": {"min_votes": 1},
-    "time/weather.layer_cur": {"min_votes": 1},
-    "time/weather.layer_prev": {"min_votes": 2},
-    "time/weather.res_layers": {"min_votes": 1},
-    "time/weather.res_phenomena": {"min_votes": 1},
-    "time/weather.res_layer_stride": {"min_votes": 1},
-    "time/weather.res_phenomenon_stride": {"min_votes": 1},
-    "time/weather.res_layer_first": {"min_votes": 1},
-    "time/weather.res_layer_count": {"min_votes": 1},
-    "time/weather.res_layer_nothing": {"min_votes": 1},
-    "time/weather.layer_phenomenon": {"min_votes": 1},
-    "time/gs.daytime_synced": {"min_votes": 1},
-    "time/gs.server_game": {"min_votes": 1},
-    "time/sg.daytime": {"min_votes": 1}
+    "time/daytime.anchor_ecs": {
+      "min_votes": 3
+    },
+    "time/daytime.anchor_game": {
+      "min_votes": 2
+    },
+    "time/daytime.counter": {
+      "min_votes": 2
+    },
+    "time/daytime.tod": {
+      "min_votes": 2
+    },
+    "time/daytime.day_start": {
+      "min_votes": 2
+    },
+    "time/daytime.night_start": {
+      "min_votes": 2
+    },
+    "time/daytime.day_length": {
+      "min_votes": 2
+    },
+    "time/daytime.night_length": {
+      "min_votes": 1
+    },
+    "time/daytime.scale": {
+      "min_votes": 2
+    },
+    "time/daytime.is_day": {
+      "value": 88
+    },
+    "time/weather.mode": {
+      "min_votes": 1
+    },
+    "time/weather.layers": {
+      "min_votes": 1
+    },
+    "time/weather.layer_count": {
+      "min_votes": 1
+    },
+    "time/weather.layer_stride": {
+      "min_votes": 1
+    },
+    "time/weather.layer_cur": {
+      "min_votes": 1
+    },
+    "time/weather.layer_prev": {
+      "min_votes": 2
+    },
+    "time/weather.res_layers": {
+      "min_votes": 1
+    },
+    "time/weather.res_phenomena": {
+      "min_votes": 1
+    },
+    "time/weather.res_layer_stride": {
+      "min_votes": 1
+    },
+    "time/weather.res_phenomenon_stride": {
+      "min_votes": 1
+    },
+    "time/weather.res_layer_first": {
+      "min_votes": 1
+    },
+    "time/weather.res_layer_count": {
+      "min_votes": 1
+    },
+    "time/weather.res_layer_nothing": {
+      "min_votes": 1
+    },
+    "time/weather.layer_phenomenon": {
+      "min_votes": 1
+    },
+    "time/gs.daytime_synced": {
+      "min_votes": 1
+    },
+    "time/gs.server_game": {
+      "min_votes": 1
+    },
+    "time/sg.daytime": {
+      "min_votes": 1
+    }
   },
   "features": {
-    "time.read": {"symbols": ["time/SetTimeOfDay", "time/GetGameTime", "time/GameTimeToTod", "@time.daytime_fields", "@time.daytime_update"], "constants": ["time/daytime.anchor_ecs", "time/daytime.anchor_game", "time/daytime.counter", "time/daytime.tod", "time/daytime.day_start", "time/daytime.night_start", "time/daytime.day_length", "time/daytime.night_length", "time/daytime.scale", "time/daytime.is_day"]},
-    "time.set": {"symbols": ["time/SetTimeOfDay", "time/TodToGameTime", "time/GetGameTime"], "constants": ["time/daytime.anchor_ecs", "time/daytime.anchor_game", "time/daytime.counter", "time/daytime.day_length", "time/daytime.night_length"]},
-    "time.weather": {"symbols": ["time/WeatherUpdate", "time/WeatherRemoveInstance", "@time.weather_update", "@time.weather_layers"], "constants": ["time/weather.mode", "time/weather.layers", "time/weather.layer_count", "time/weather.layer_stride", "time/weather.layer_cur", "time/weather.layer_prev"]},
-    "time.weather_choose": {"symbols": ["time/WeatherUpdate", "time/WeatherUpdateLayers", "time/WeatherRemoveInstance", "time/WeatherStartPhenomenon", "@time.weather_update", "@time.weather_layers", "@time.weather_start", "@time.weather_table"], "constants": ["time/weather.mode", "time/weather.layers", "time/weather.layer_count", "time/weather.layer_stride", "time/weather.layer_cur", "time/weather.layer_prev", "time/weather.res_layers", "time/weather.res_phenomena", "time/weather.res_layer_stride", "time/weather.res_phenomenon_stride", "time/weather.res_layer_first", "time/weather.res_layer_count", "time/weather.res_layer_nothing", "time/weather.layer_phenomenon"]},
-    "time.scale": {"symbols": ["time/SetTimeScale", "time/GetGameTime"], "constants": ["time/daytime.counter", "time/daytime.scale"]},
-    "time.sync_probe": {"symbols": ["time/SendServerInfo", "@time.server_info", "time/ServerGameDaytimeSync", "time/DaytimeSyncIfChanged"], "constants": ["time/gs.daytime_synced", "time/gs.server_game", "time/sg.daytime"]}
+    "time.read": {
+      "symbols": [
+        "time/SetTimeOfDay",
+        "time/GetGameTime",
+        "time/GameTimeToTod",
+        "@time.daytime_fields",
+        "@time.daytime_update"
+      ],
+      "constants": [
+        "time/daytime.anchor_ecs",
+        "time/daytime.anchor_game",
+        "time/daytime.counter",
+        "time/daytime.tod",
+        "time/daytime.day_start",
+        "time/daytime.night_start",
+        "time/daytime.day_length",
+        "time/daytime.night_length",
+        "time/daytime.scale",
+        "time/daytime.is_day"
+      ]
+    },
+    "time.set": {
+      "symbols": [
+        "time/SetTimeOfDay",
+        "time/TodToGameTime",
+        "time/GetGameTime"
+      ],
+      "constants": [
+        "time/daytime.anchor_ecs",
+        "time/daytime.anchor_game",
+        "time/daytime.counter",
+        "time/daytime.day_length",
+        "time/daytime.night_length"
+      ]
+    },
+    "time.weather": {
+      "symbols": [
+        "time/WeatherUpdate",
+        "time/WeatherRemoveInstance",
+        "@time.weather_update",
+        "@time.weather_layers"
+      ],
+      "constants": [
+        "time/weather.mode",
+        "time/weather.layers",
+        "time/weather.layer_count",
+        "time/weather.layer_stride",
+        "time/weather.layer_cur",
+        "time/weather.layer_prev"
+      ]
+    },
+    "time.weather_choose": {
+      "symbols": [
+        "time/WeatherUpdate",
+        "time/WeatherUpdateLayers",
+        "time/WeatherRemoveInstance",
+        "time/WeatherStartPhenomenon",
+        "@time.weather_update",
+        "@time.weather_layers",
+        "@time.weather_start",
+        "@time.weather_table"
+      ],
+      "constants": [
+        "time/weather.mode",
+        "time/weather.layers",
+        "time/weather.layer_count",
+        "time/weather.layer_stride",
+        "time/weather.layer_cur",
+        "time/weather.layer_prev",
+        "time/weather.res_layers",
+        "time/weather.res_phenomena",
+        "time/weather.res_layer_stride",
+        "time/weather.res_phenomenon_stride",
+        "time/weather.res_layer_first",
+        "time/weather.res_layer_count",
+        "time/weather.res_layer_nothing",
+        "time/weather.layer_phenomenon"
+      ]
+    },
+    "time.scale": {
+      "symbols": [
+        "time/SetTimeScale",
+        "time/GetGameTime"
+      ],
+      "constants": [
+        "time/daytime.counter",
+        "time/daytime.scale"
+      ]
+    },
+    "time.sync_probe": {
+      "symbols": [
+        "time/SendServerInfo",
+        "@time.server_info",
+        "time/ServerGameDaytimeSync",
+        "time/DaytimeSyncIfChanged"
+      ],
+      "constants": [
+        "time/gs.daytime_synced",
+        "time/gs.server_game",
+        "time/sg.daytime"
+      ]
+    },
+    "weather.sample": {
+      "symbols": [
+        "@weather/SampleAt.site"
+      ]
+    }
   }
 }

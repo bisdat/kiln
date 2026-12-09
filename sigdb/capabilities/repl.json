@@ -258,7 +258,7 @@
         "native/services/repl/client.cpp:310-327"
       ],
       "confidence": "checked",
-      "note": "ClientStore and Decode detours call the original and copy what was decoded into Kiln's ring; repl/Decode is the client's through its overlay's base (client.d extends server.d/dev28-11-replication-observe.json)"
+      "note": "ClientStore and Decode detours call the original and copy what was decoded into Kiln's ring; repl/Decode is the client's through its overlay's base (client.d/repl.json extends server.d/repl.json)"
     },
     "repl.filter": {
       "kind": "sigdb-feature",

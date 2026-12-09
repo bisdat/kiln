@@ -861,8 +861,8 @@
         "ProgressionStatus.ExperienceGains"
       ],
       "evidence": [
-        "sigdb/symbols/server.d/dev32-knowledge-share.json:50-56",
-        "sigdb/symbols/server.d/dev32-knowledge-share.json:111-119",
+        "sigdb/symbols/server.d/progression.json:129-135",
+        "sigdb/symbols/server.d/progression.json:300-308",
         "native/services/players/progression.cpp:1353-1409",
         "native/services/players/progression.cpp:2100-2103"
       ],

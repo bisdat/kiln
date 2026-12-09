@@ -213,6 +213,5 @@
         "camera/render.client_pose"
       ]
     }
-  },
-  "extends": "server.d/dev28-03-camera.json"
+  }
 }

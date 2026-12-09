@@ -14,16 +14,24 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from peimg import Image
+from sides import compose
 from sigdb_check import Resolver
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def _routines_doc(side):
+    for name, doc, _src in compose(side, ROOT / "sigdb" / "symbols"):
+        if name == "routines.json":
+            return doc
+    raise AssertionError(f"routines.json missing from composed {side} definitions")
 
 
 class KeepHomeDefinitions(unittest.TestCase):
     def test_the_optional_feature_requires_the_adoption_boundary_and_saved_record(self):
         for side in ("server", "client"):
             with self.subTest(side=side):
-                doc = json.loads((ROOT / f"sigdb/symbols/{side}.d/dev28-16g-villager-routines.json").read_text())
+                doc = _routines_doc(side)
                 keep = doc["features"]["routines.keep_home"]
                 for name in ("routines/BaseAdoption", "@routines/AdoptionCall", "@routines/SavedRecord"):
                     self.assertIn(name, keep["symbols"])
@@ -44,7 +52,7 @@ class KeepHomeBinaries(unittest.TestCase):
                 if not exe:
                     self.skipTest(f"set KILN_LVF_{side.upper()}_EXE to the measured binary")
                 img = Image(exe)
-                doc = json.loads((ROOT / f"sigdb/symbols/{side}.d/dev28-16g-villager-routines.json").read_text())
+                doc = _routines_doc(side)
                 syms, consts, features = Resolver(img, doc).run()
                 self.assertTrue(features["routines.decisions"])
                 self.assertTrue(features["routines.keep_home"])

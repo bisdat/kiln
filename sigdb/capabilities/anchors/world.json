@@ -156,10 +156,10 @@
     "sigdb/symbols/server.d/world-area.json:96-113": "\"world.keep_area.relevance",
     "sigdb/symbols/server.d/world-area.json:114-127": "\"world.keep_area.creatures",
     "sigdb/symbols/server.d/world-area.json:128-138": "\"world.keep_area.cells",
-    "sigdb/symbols/server.d/world.json:439": "\"world.names\": {",
-    "sigdb/symbols/server.d/world.json:453": "\"world.names.singletons",
-    "sigdb/symbols/server.d/world.json:462": "\"world.names.events\":",
-    "sigdb/symbols/server.d/world.json:507": "\"world.find\": {",
-    "sigdb/symbols/server.d/world.json:539": "\"world.component_bits"
+    "sigdb/symbols/server.d/world.json:520": "\"world.names\": {",
+    "sigdb/symbols/server.d/world.json:534": "\"world.names.singletons",
+    "sigdb/symbols/server.d/world.json:543": "\"world.names.events\":",
+    "sigdb/symbols/server.d/world.json:588": "\"world.find\": {",
+    "sigdb/symbols/server.d/world.json:620": "\"world.component_bits"
   }
 }

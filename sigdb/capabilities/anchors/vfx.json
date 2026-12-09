@@ -25,7 +25,7 @@
     "native/services/vfx/game.cpp:638": "g_start_hook.install",
     "native/services/vfx/game.cpp:638-639": "g_start_hook.install",
     "native/services/vfx/game.cpp:639": "g_update_hook.install",
-    "sigdb/symbols/client.d/dev29-17a-vfx-cap.json:110": "\"caps.vfx.expansion_sites",
-    "sigdb/symbols/client.d/vfx.json:152": "\"vfx/SetTransform\": {"
+    "sigdb/symbols/client.d/vfx.json:262": "\"vfx/SetTransform\": {",
+    "sigdb/symbols/client.d/vfx.json:450": "\"caps.vfx.expansion_sites"
   }
 }

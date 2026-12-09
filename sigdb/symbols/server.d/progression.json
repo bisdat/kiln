@@ -125,6 +125,20 @@
           "pattern": "40 02 6B {players/know.reward_amount:d8} 48 83 C3 {players/know.reward_stride:d8}"
         }
       ]
+    },
+    "@players/XpGained.fields": {
+      "find": [
+        {
+          "pattern": "BA DB 71 51 5D 41 B8 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 48 85 C0 74 ?? 41 8B 0F 89 48 {players/xp_event.player:d8} 0F B6 4C 24 ?? 88 48 {players/xp_event.source:d8} 8B 4D ?? 89 48 {players/xp_event.amount:d8}"
+        }
+      ]
+    },
+    "players/UpdatePlayerLevelStats": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 18 55 57 41 54 41 56 41 57 48 8D 6C 24 ?? 48 81 EC ?? ?? ?? ?? 41 B8 ?? ?? ?? ?? 48 8D 55 ?? 4C 8B E1 E8 {world/IterBegin:rel32} 48 8B 75 ?? 48 8D 45 ?? 48 89 44 24 20 45 33 F6 48 8D 05 ?? ?? ?? ?? 48 C7 45 ?? 00 00 00 00 48 C7 44 24 28 00 00 00 00 4C 8D BE ?? ?? ?? ?? 48 C7 45 ?? 10 00 00 00"
+        }
+      ]
     }
   },
   "constants": {
@@ -193,7 +207,10 @@
     },
     "players/know.reward_stride": {
       "min_votes": 1
-    }
+    },
+    "players/xp_event.player": {},
+    "players/xp_event.amount": {},
+    "players/xp_event.source": {}
   },
   "features": {
     "players.progression": {
@@ -278,6 +295,15 @@
         "players/know.block_stride",
         "players/know.reward_amount",
         "players/know.reward_stride"
+      ]
+    },
+    "players.xp_gained": {
+      "symbols": [],
+      "constants": [
+        "players/event.xp_gained_size",
+        "players/xp_event.player",
+        "players/xp_event.amount",
+        "players/xp_event.source"
       ]
     }
   }

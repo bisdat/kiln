@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Read-only exact-build checks for kiln.markers' map rows at every client step (GitHub issue 159; sigdb feature
-markers.client_map_steps in sigdb/symbols/client.d/dev28-04-markers.json; docs/re/map.md "The list in a frame"). These
+markers.client_map_steps in sigdb/symbols/client.d/markers.json; docs/re/map.md "The list in a frame"). These
 tests never execute a game binary.
 
 The game clears the native map list and fills it again at every client SimStep, once per frame, while Kiln's Post runs
@@ -28,7 +28,7 @@ from sigdb_check import Resolver
 ROOT = Path(__file__).resolve().parents[3]
 ENV = "KILN_MARKERS_CLIENT_EXE"
 SHA = "5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77"  # client 26430625
-FRAGMENT = ROOT / "sigdb/symbols/client.d/dev28-04-markers.json"
+FRAGMENT = ROOT / "sigdb/symbols/client.d/markers.json"
 CATALOG = ROOT / "sigdb/programs/client" / f"{SHA}.json"
 FEATURE = "markers.client_map_steps"
 # client 26430625

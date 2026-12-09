@@ -118,7 +118,7 @@
     "native/services/gameplay/recipes.cpp:100-136": "void recipes_init() {",
     "native/services/gameplay/zones.cpp:47": "const bool allowed =",
     "native/services/gameplay/zones.cpp:114-127": "// the SMALLEST_WINS",
-    "sigdb/symbols/server.d/dev28-07-cancelable-events.json:181": "\"events.build\": {",
+    "sigdb/symbols/server.d/decisions.json:181": "\"events.build\": {",
     "sigdb/symbols/server.d/gameplay-hammer.json:5-45": "\"symbols\": {"
   }
 }

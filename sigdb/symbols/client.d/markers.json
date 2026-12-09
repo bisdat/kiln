@@ -1,0 +1,305 @@
+{
+  "format": 1,
+  "side": "client",
+  "extends": "server.d/markers.json",
+  "comment": "kiln.markers on the game client (dossier chapter 04 §2.3/§3, docs/re/map.md; client 26430625). markers.client_map: the guards of the native map list kiln.markers appends to in a completed client step, never calling the game's append: the clear program's three count offsets (markers/Clear), the entry layout (two independent strategies of @markers/Entry, and the type id store @markers/EntryType), the four list capacities of 1024 at their offsets (@markers/ListCapacity) and the 0xa0 entry stride (@markers/EntryStride: index*5<<5). The fixed constants must equal their captures: a layout change turns the feature off, it is not followed. markers.anchors.client: the server-world anchor names plus the network create site and its entity/parent stack fields, reused from net.json (net/CreateTemplateCall, @net.create_fields) and not declared again (chapter 04 §4.2). markers.client_map_steps (GitHub issue 159): kiln.markers' link around the core's SimStep (client 0xa2c660; the core set's symbol and constants, not declared again) writes its map rows again after every client-world SimStep returns. The game clears and refills the list at every client SimStep, once per frame (the client world update 0xa1fae0 calls SimStep with ticked 0 on frames without a new step, and SimStep runs StepPrograms either way; StepPrograms waits for the world's jobs at 0x9ae686 before it returns), while the core's Post runs only at the ticked steps; without the feature the rows are written at the Post only (kiln.log says so once). Checked by tools/sigport/tests/test_markers_map_steps.py. Research-only symbols of the proposal (waypoint, boss, compass, canvas, fog) are not shipped. | kiln.markers' map pin colours (GitHub issue 162; docs/re/map.md \"The pin colour\"; client 26430625). markers.map_pin_color: what a Map marker's colour rests on. The map canvas draws each marker-layer item through markers/MapIconDraw (client 0xd7a4c0, called by the canvas's item draw 0xc34650 with the item's entry, read from its slot every frame, and the type the layer kept at its last rebuild). For a custom-pin type (MapMarkerType.isCustomMarkerType, +0x19) it reads the entry's colour byte (markers/entry.color, +0x80: a keen::CustomMapMarkerColorScheme, White 0, Red 1, Green 2, Blue 3, Yellow 4, Purple 5, Turquoise 6, Black 7) and looks it up in the 8 FbUiCustomMarkerColorScheme rows of the UI bundle (FbUiBundle.menu.map.customMarkers.colors, bundle +0xef70, 20 bytes each: scheme byte, baseColor, iconColor; markers/pin_colors.count): the pin's base is drawn in baseColor, its icon in iconColor (a byte not in the table: a black base). Other types never read the byte. The game's own writer is custom_map_markers_ui (0x3087f0), which copies a player pin's registry colour (node +0x18) into the byte (@markers/CustomPins.color). Kiln writes the byte only on its own rows, beyond the game's count; it calls and hooks nothing here: the symbols are guards, and the feature off keeps markers.map_color off (map pins white, as before). Checked by tools/sigport/tests/test_markers_map_color.py. | kiln.markers' map tooltip text (GitHub issue 160; docs/re/map.md \"The tooltip's name\"; client 26430625). markers.map_tooltip_text: what MapLabel.NativeTooltip rests on. The game names a map entry through one resolver, markers/MapName (client 0xd3d350, void(Name* out, const MapEntry*)): when the entry's text view (+0x50 pointer, +0x58 length, the same offsets as markers/entry.label) is not empty it is the name, through the game's own player-text path markers/PlayerText (0xd28af0: the platform's text filter when the game has one, '\\\\' and '<' escaped, a copy in the UI's string buffer); only after that come the custom-pin text (+0x68), the custom-pin types' \"Custom marker\" and the type's own name. The hover tooltip's texts (markers/TooltipTexts, 0xd1df80) start from it, and the map's crosshair window draws no tooltip when the name is empty (@markers/Crosshair.title). The game's append (0x302970) clears both text views of every entry it adds (@markers/Append.label), so a game row never takes over Kiln's text. Kiln writes the view only on its own rows, beyond the game's count, with bytes of its text arena (process lifetime); it calls and hooks nothing here: the symbols are guards, and the feature off keeps markers.map_text off. Checked by tools/sigport/tests/test_markers_map_text.py.",
+  "symbols": {
+    "markers/Clear": {
+      "comment": "clear_map_markers_for_ui (client 0x304470): only its count stores are used, as a guard",
+      "find": [
+        {
+          "pattern": "48 83 EC 38 41 B8 10 00 00 00 48 8D 54 24 20 E8 ?? ?? ?? ?? 48 8B 44 24 28 33 C9 48 89 88 {markers/main.count:d32} 48 89 88 {markers/special.count:d32} 48 89 88 {markers/labels.count:d32} 48 83 C4 38 C3"
+        }
+      ]
+    },
+    "@markers/Entry": {
+      "comment": "replicate_map_markers_for_ui's entry writes (client 0x316534 and 0x31684d)",
+      "find": [
+        {
+          "pattern": "89 46 {markers/entry.tag:d8} 0F 10 07 0F 11 46 {markers/entry.position:d8} F2 0F 10 4F 10 F2 0F 11 4E {markers/entry.z:d8} C6 46 {markers/entry.visibility:d8} 02 4C 8B 54 24"
+        },
+        {
+          "pattern": "0F 11 4E {markers/entry.label:d8} F2 0F 11 46 {markers/entry.label_hash:d8} 48 8B 44 24"
+        }
+      ]
+    },
+    "@markers/ListCapacity": {
+      "comment": "the list constructor (client 0x83761d): each of the four inline lists gets capacity 1024",
+      "find": [
+        {
+          "pattern": "48 C7 83 {markers/main.capacity_offset:d32} {markers/list.capacity:d32} 48 89 BB 18 A0 39 00 48 89 BB 00 A0 39 00 48 C7 83 {markers/custom.capacity_offset:d32} {markers/list.capacity:d32} 48 89 BB 40 20 3C 00 48 89 BB 28 20 3C 00 48 C7 83 {markers/labels.capacity_offset:d32} {markers/list.capacity:d32} 48 89 BB 68 A0 3E 00 48 89 BB 50 A0 3E 00 48 C7 83 {markers/special.capacity_offset:d32} {markers/list.capacity:d32}"
+        }
+      ]
+    },
+    "@markers/EntryStride": {
+      "comment": "the append's index*5<<5 (client 0x3029a9): entries are 0xa0 bytes",
+      "find": [
+        {
+          "pattern": "48 8D 0C 80 48 8B 03 48 C1 E1 05 48 03 C1 33 C9 48 89 50 10 48 89 50 18 48 89 50 20"
+        }
+      ]
+    },
+    "@markers/EntryType": {
+      "comment": "replicate_map_markers_for_ui's store of the marker type id (FNV-1a-32 of MapMarker.markerType, client 0x31667d): the entry offset kiln.markers writes its icon type to",
+      "find": [
+        {
+          "pattern": "41 0F B6 42 1F 69 D1 93 01 00 01 33 D0 69 C2 93 01 00 01 89 46 {markers/entry.type:d8} 4C 8B 44 24 40 4D 85 C0"
+        }
+      ]
+    },
+    "markers/MapIconDraw": {
+      "comment": "the map canvas's draw of one marker-layer item (client 0xd7a4c0, void(canvas, const MapEntry* entry, const ItemDraw* item)): a custom-pin type takes its colours from the entry's colour byte",
+      "find": [
+        {
+          "pattern": "48 8B C4 55 53 48 8D A8 58 FE FF FF 48 81 EC 98 02 00 00 80 BA 9C 00 00 00 00 49 8B D8 F3 0F 10 05 ?? ?? ?? ?? 0F 29 70 B8 0F 29 78 A8 44 0F 29 40 98 44 0F 29 48 88"
+        }
+      ]
+    },
+    "@markers/CanvasItem.draw": {
+      "comment": "the canvas's item draw (client 0xc34650) calls it with the item's entry (rdx, the slot's pointer the layer kept) and the item's draw state (r8, its kept type first)",
+      "find": [
+        {
+          "pattern": "4C 8D 44 24 70 48 8B D7 49 8B CD E8 {markers/MapIconDraw:rel32} 8B 47 08 33 DB"
+        }
+      ]
+    },
+    "@markers/MapIconDraw.color": {
+      "comment": "a custom-pin type (type +0x19): the entry's colour byte (+0x80) looked up in the UI bundle's 8 custom-marker colour schemes (+0xef70, stride 20); the base defaults to black when the byte is not in the table",
+      "find": [
+        {
+          "scope": {
+            "symbol": "markers/MapIconDraw",
+            "size": 512
+          },
+          "pattern": "40 38 78 19 0F 84 ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? 41 0F 28 D8 F3 0F 59 5B 44 41 0F 28 D0 41 0F B6 96 {markers/entry.color:d32} F3 0F 59 53 44 41 0F 28 C8 C7 85 B8 01 00 00 00 00 00 FF F3 0F 5C CB F3 0F 11 5C 24 28 C7 85 BC 01 00 00 00 00 80 3F F3 44 0F 5C C2 F3 0F 11 54 24 2C F3 41 0F 59 C9 F3 45 0F 59 C1 F3 0F 58 CD F3 44 0F 58 C6 F3 0F 11 4C 24 20 F3 44 0F 11 44 24 24 4C 8B 80 C8 00 00 00 8B C7 49 8D 88 ?? ?? ?? ?? 38 11 74 ?? 48 FF C0 48 83 C1 14 48 83 F8 {markers/pin_colors.count:d8}"
+        }
+      ]
+    },
+    "@markers/CustomPins.color": {
+      "comment": "custom_map_markers_ui (client 0x3087f0) writes a player pin's type (+0x30) and colour (+0x80) from its registry node (+0x1c, +0x18)",
+      "find": [
+        {
+          "pattern": "8B 43 1C 41 89 40 30 0F B6 43 18 41 88 80 {markers/entry.color:d32} 8B 83 A8 00 00 00"
+        }
+      ]
+    },
+    "markers/MapName": {
+      "comment": "the map entry name resolver (client 0xd3d350): its first test is the entry's text view, which goes to markers/PlayerText",
+      "find": [
+        {
+          "pattern": "48 89 5C 24 10 48 89 7C 24 18 55 48 8B EC 48 83 EC 70 48 8B FA 48 8B D9 48 85 D2 75 ?? 0F 10 05 ?? ?? ?? ?? 48 B8 25 23 22 84 E4 9C F2 CB 48 89 45 C0 0F 11 01 F2 0F 10 45 C0 F2 0F 11 41 10 E9 ?? ?? ?? ?? 48 83 7A {markers/entry.label_len:d8} 00 74 ?? 48 83 C2 {markers/entry.label:d8} 48 8D 4D E0 E8 {markers/PlayerText:rel32}"
+        },
+        {
+          "pattern": "48 89 5C 24 10 48 89 7C 24 18 55 48 8B EC 48 83 EC 70 48 8B FA 48 8B D9 48 85 D2 75 ?? 0F 10 05 ?? ?? ?? ?? 48 B8 25 23 22 84 E4 9C F2 CB 48 89 45 C0 0F 11 01 F2 0F 10 45 C0 F2 0F 11 41 10 E9 ?? ?? ?? ?? 48 83 7A {markers/entry.label_len:d8} 00 74 ?? 48 83 C2 {markers/entry.label:d8} 48 8D 4D E0 41 B0 01 E8 {markers/PlayerText:rel32}",
+          "comment": "Client 27093864 (hotfix 12-03, 12360f80): the PlayerText call passes r8b 1 (escape, as before)."
+        },
+        {
+          "pattern": "48 83 7A {markers/entry.label_len:d8} 00 74 ?? 48 83 C2 {markers/entry.label:d8} 48 8D 4D E0 E8 {markers/PlayerText:rel32} 0F 10 05 ?? ?? ?? ?? 48 8B C8 48 B8 25 23 22 84 E4 9C F2 CB",
+          "offset": -68
+        },
+        {
+          "pattern": "48 83 7A {markers/entry.label_len:d8} 00 74 ?? 48 83 C2 {markers/entry.label:d8} 48 8D 4D E0 41 B0 01 E8 {markers/PlayerText:rel32} 0F 10 05 ?? ?? ?? ?? 48 8B C8 48 B8 25 23 22 84 E4 9C F2 CB",
+          "offset": -68,
+          "comment": "Client 27093864 (hotfix 12-03, 12360f80): the PlayerText call passes r8b 1 (escape, as before)."
+        }
+      ]
+    },
+    "@markers/MapName.order": {
+      "comment": "after the text view, the custom-pin text view (+0x68 view, +0x78 hash), returned as it is: a custom pin's own name comes second",
+      "find": [
+        {
+          "scope": {
+            "symbol": "markers/MapName",
+            "size": 256
+          },
+          "pattern": "E9 ?? ?? ?? ?? 48 83 7A 70 00 74 16 0F 10 42 68 F2 0F 10 4A 78 0F 11 01 F2 0F 11 49 10 E9"
+        }
+      ]
+    },
+    "markers/PlayerText": {
+      "comment": "the game's player-text path (client 0xd28af0, Result* (Result* out, const StringView* text)): the platform's text filter when the game has one, then the text formatted with '\\\\' and '<' escaped into the UI's string buffer",
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 48 89 7C 24 18 55 48 8D AC 24 30 FC FF FF 48 81 EC D0 04 00 00 48 8D 45 C8 48 C7 45 B0 00 04 00 00 48 89 45 A0 4C 8D 45 A0 48 8D 05 ?? ?? ?? ?? 48 8B D9 48 8B 0D ?? ?? ?? ?? 33 FF 4C 8B CA"
+        },
+        {
+          "comment": "Client 27093864 (hotfix 12-03, 12360f80): a third argument (r8b: escape; 0 = the filter and a plain copy) and a larger frame.",
+          "pattern": "48 89 5C 24 08 48 89 74 24 18 48 89 7C 24 20 55 48 8D AC 24 20 FC FF FF 48 81 EC E0 04 00 00 48 8D 45 D8 48 C7 45 C0 00 04 00 00 48 89 45 B0 41 0F B6 F8"
+        }
+      ]
+    },
+    "markers/PlayerTextEscape": {
+      "comment": "the escape argument of its format: one character set, escaped with '\\\\' (0x5c). Was the probe @markers/PlayerText.escape (a probe needs every strategy to match); one strategy per build shape. Client 27093864 (hotfix 12-03, 12360f80): the same escape values (set 0x27, count 1, '\\\\') behind the new argument's test (test dil,dil; je: taken only for r8b 0), built in other stack slots.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "markers/PlayerText",
+            "size": 368
+          },
+          "pattern": "C7 44 24 20 27 00 00 00 0F 10 44 24 20 48 C7 44 24 58 01 00 00 00 F2 0F 11 4C 24 78 C6 44 24 60 5C"
+        },
+        {
+          "scope": {
+            "symbol": "markers/PlayerText",
+            "size": 368
+          },
+          "pattern": "40 84 FF 0F 84 ?? ?? ?? ?? 0F 10 44 24 40 48 8D 05 ?? ?? ?? ?? C7 44 24 20 27 00 00 00 48 89 45 90 48 8D 05 ?? ?? ?? ?? 48 89 44 24 28 48 8D 45 80 0F 11 45 80 48 89 44 24 30 0F 10 44 24 20 48 C7 45 98 01 00 00 00 F2 0F 10 4C 24 30 F2 0F 11 4C 24 78 C6 45 A0 5C",
+          "offset": 21
+        }
+      ]
+    },
+    "markers/TooltipTexts": {
+      "comment": "the map tooltip's title and line under it for a hovered entry (client 0xd1df80): the title starts as markers/MapName's name",
+      "find": [
+        {
+          "pattern": "48 85 C9 0F 84 ?? ?? ?? ?? 48 89 5C 24 18 56 57 41 56 48 83 EC 40 48 8B F2 48 89 6C 24 60 48 8B D1 4C 89 7C 24 68 48 8B F9 4D 8B F1 48 8D 4C 24 20 49 8B D8 E8 {markers/MapName:rel32}"
+        }
+      ]
+    },
+    "@markers/Crosshair.title": {
+      "comment": "the map's crosshair window (client 0xc2eea0) takes the hovered entry's texts and draws no tooltip when the title is empty (0xc2f4f7)",
+      "find": [
+        {
+          "pattern": "48 8B CF 0F 11 45 80 0F 10 44 24 30 F2 0F 11 4D 90 F2 0F 10 4C 24 40 0F 11 45 A0 0F 57 C0 F2 0F 11 4D B0 0F 11 44 24 30 E8 {markers/TooltipTexts:rel32} 48 39 5D 88 0F 84"
+        }
+      ]
+    },
+    "@markers/Append.label": {
+      "comment": "the game's map list append (client 0x302970) clears the text view, its hash and the custom-pin view of every entry it adds",
+      "find": [
+        {
+          "pattern": "48 C1 E1 05 48 03 C1 33 C9 48 89 50 10 48 89 50 18 48 89 50 20 48 89 50 {markers/entry.label:d8} 48 89 50 {markers/entry.label_len:d8} 48 89 48 {markers/entry.label_hash:d8} 48 89 50 68 48 89 50 70 48 89 48 78"
+        }
+      ]
+    }
+  },
+  "constants": {
+    "markers/list.capacity": {
+      "value": 1024,
+      "min_votes": 4
+    },
+    "markers/main.capacity_offset": {},
+    "markers/custom.capacity_offset": {},
+    "markers/labels.capacity_offset": {},
+    "markers/special.capacity_offset": {},
+    "markers/entry.size": {
+      "value": 160,
+      "comment": "the stride, guarded by @markers/EntryStride (not an immediate)"
+    },
+    "markers/main.count": {},
+    "markers/special.count": {},
+    "markers/labels.count": {},
+    "markers/entry.tag": {
+      "value": 8
+    },
+    "markers/entry.position": {
+      "value": 16
+    },
+    "markers/entry.z": {
+      "value": 32
+    },
+    "markers/entry.visibility": {
+      "value": 52
+    },
+    "markers/entry.label": {
+      "value": 80
+    },
+    "markers/entry.label_hash": {
+      "value": 96
+    },
+    "markers/entry.type": {
+      "value": 48
+    },
+    "markers/entry.color": {
+      "min_votes": 2,
+      "comment": "a map entry's colour byte (u8 keen::CustomMapMarkerColorScheme): read by the draw of custom-pin types, written by the custom-pin copier"
+    },
+    "markers/pin_colors.count": {
+      "comment": "the number of custom-marker colour schemes the draw looks the byte up in (8 on the measured build)"
+    },
+    "markers/entry.label_len": {
+      "value": 88,
+      "comment": "the text view's length (u64), right after its pointer at markers/entry.label"
+    }
+  },
+  "features": {
+    "markers.client_map": {
+      "symbols": [
+        "markers/Clear",
+        "@markers/Entry",
+        "@markers/ListCapacity",
+        "@markers/EntryStride",
+        "@markers/EntryType"
+      ],
+      "constants": [
+        "markers/list.capacity",
+        "markers/main.capacity_offset",
+        "markers/custom.capacity_offset",
+        "markers/labels.capacity_offset",
+        "markers/special.capacity_offset",
+        "markers/entry.size",
+        "markers/main.count",
+        "markers/special.count",
+        "markers/labels.count",
+        "markers/entry.tag",
+        "markers/entry.position",
+        "markers/entry.z",
+        "markers/entry.visibility",
+        "markers/entry.label",
+        "markers/entry.label_hash",
+        "markers/entry.type"
+      ]
+    },
+    "markers.client_map_steps": {
+      "symbols": [
+        "SimStep"
+      ],
+      "constants": [
+        "world.storage",
+        "storage.kind"
+      ]
+    },
+    "markers.anchors.client": {
+      "symbols": [
+        "GetComponent",
+        "spawn/CreateEntity",
+        "spawn/DestroyEntity",
+        "net/CreateTemplateCall",
+        "@net.create_fields"
+      ],
+      "constants": [
+        "world.storage",
+        "net/create.entity",
+        "net/create.parent"
+      ]
+    },
+    "markers.map_pin_color": {
+      "symbols": [
+        "markers/MapIconDraw",
+        "@markers/CanvasItem.draw",
+        "@markers/MapIconDraw.color",
+        "@markers/CustomPins.color"
+      ],
+      "constants": [
+        "markers/entry.color",
+        "markers/pin_colors.count"
+      ]
+    },
+    "markers.map_tooltip_text": {
+      "symbols": [
+        "markers/MapName",
+        "@markers/MapName.order",
+        "markers/PlayerText",
+        "markers/PlayerTextEscape",
+        "markers/TooltipTexts",
+        "@markers/Crosshair.title",
+        "@markers/Append.label"
+      ],
+      "constants": [
+        "markers/entry.label",
+        "markers/entry.label_len",
+        "markers/entry.label_hash"
+      ]
+    }
+  }
+}

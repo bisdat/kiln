@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Read-only exact-build checks for Kiln's notices in the game's own HUD (Living Legends #41; sigdb features ui.hud.lines
-and ui.hud.banner in sigdb/symbols/client.d/dev31-xp-line.json; docs/re/game-ui.md "The HUD's experience line").
+and ui.hud.banner in sigdb/symbols/client.d/ui-game-hud.json; docs/re/game-ui.md "The HUD's experience line").
 These tests never execute a game binary.
 
 NoticePlace.GameLine: kiln-core's mid hooks on LootLogWindow's two calls of the game's experience line (XpLineUpdate at
@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[3]
 ENV = "KILN_XP_LINE_CLIENT_EXE"
 SERVER_ENV = "KILN_XP_LINE_SERVER_EXE"
 SHA = "5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77"  # client 26430625
-FRAGMENT = ROOT / "sigdb/symbols/client.d/dev31-xp-line.json"
+FRAGMENT = ROOT / "sigdb/symbols/client.d/ui-game-hud.json"
 LINES, BANNER = "ui.hud.lines", "ui.hud.banner"
 # client 26430625
 LOOT_LOG = 0xC23DD0       # the HUD's window "LootLog"

@@ -1,0 +1,701 @@
+{
+  "format": 1,
+  "side": "server",
+  "comment": "kiln.repl (dev.28, package 11): the game's ECS replication pipeline, send side, on the server exe (f0d824be, Steam 26430253); the same patterns match the client exe's copy for hosted worlds (client.d overlay). repl.observe = what the inspector hooks (send callback, writer, delta writer, acks, resets) and the send step that gives the GameServer; repl.loopback = the lab harness (fake players on free machine indices, decoded by the server exe's own copy of the client decoder). Reuses net/RelevanceStep (net.json) and net/gs.machines. Evidence: docs/re/network.md (dev.28 replication notes), the dev.28 dossier chapter 11. | kiln.repl.net (dev.31, package 15: mod data on the network) on the server exe (f0d824be, Steam 26430253); the same patterns match the client exe's hosted copy (client.d overlay). repl.filter = the per-peer snapshot site (Snapshot, after the original: that player's state is final) and the queue's enqueue; repl.touch = MarkReplication (the touch itself goes through kiln.world's write_other); repl.schema = the game's message codec; repl.messages.server = the server's receive loop, its two dispatch sites (rax = channel) and the loops' free sites (drop). Evidence: docs/re/network.md (Replication pipeline; Schema and receive sites), the dev.28 dossier chapter 15. | Since 0.2.0-dev.32.15: REPL reader layouts captured from their consumers. Shared unchanged with the client; no fixed-value fallback. Scope anchors are existing bindings, not hook-install changes. Each probe is a dependency of the features that read it only: the writer/unchanged/state-index probes of repl.observe and repl.loopback (repl.client: the state index), the state-map probes (anchored in items' hash-map readers) of repl.filter and repl.loopback, never repl.observe (without them kiln.repl refuses peer_entities alone), the snapshot/pool probes of repl.filter.",
+  "symbols": {
+    "repl/SendStep": {
+      "find": [
+        {
+          "pattern": "4C 8B DC 55 56 57 41 54 41 57 49 8D AB 98 FB FF FF 48 81 EC"
+        }
+      ]
+    },
+    "repl/SendCallback": {
+      "find": [
+        {
+          "pattern": "48 8B C4 53 55 56 57 41 57 48 81 EC 90 00 00 00 48 8B 71 08"
+        }
+      ]
+    },
+    "repl/Prepare": {
+      "find": [
+        {
+          "pattern": "48 83 EC 38 49 8B 00 48 89 44 24 20 49 8B 40 08 4C 8D 44 24 20 48 89 44 24 28 E8 ?? ?? ?? ?? 48 83 C4 38 C3 CC CC CC CC CC CC CC CC CC CC CC CC 48 89 5C 24 08 4C"
+        }
+      ]
+    },
+    "repl/PrepareInner": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 44 88 4C 24 20 55 56 57 41 54 41 55 41 56 41"
+        }
+      ]
+    },
+    "repl/QueueReader": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 4C 89 4C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 90"
+        }
+      ]
+    },
+    "repl/EntityWriter": {
+      "find": [
+        {
+          "pattern": "48 89 4C 24 08 55 53 56 57 41 55 41 57 48 8D AC 24 58 A7 FF"
+        }
+      ]
+    },
+    "repl/SnapshotReturn": {
+      "comment": "the address right after EntityWriter's call of the snapshot builder (rax = &{State*, u8 temp}); an ordinary symbol, since a @ probe never yields an address",
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/EntityWriter",
+            "size": 1024
+          },
+          "offset": 8,
+          "pattern": "88 45 00 E8 ?? ?? ?? ?? 33 D2 48 8D 8D ?? ?? ?? ?? 41 B8 D0 07 00 00 0F 10 30"
+        }
+      ]
+    },
+    "repl/TemplateState": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 20 48 89 54 24 10 48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 A0"
+        }
+      ]
+    },
+    "repl/StateIndex": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 4C 89 44 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 60"
+        }
+      ]
+    },
+    "repl/DeltaWriter": {
+      "find": [
+        {
+          "pattern": "4C 89 4C 24 20 4C 89 44 24 18 48 89 54 24 10 48 89 4C 24 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 08 FB"
+        }
+      ]
+    },
+    "repl/Decode": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 10 4C 89 4C 24 20 48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 00"
+        }
+      ]
+    },
+    "repl/RecordSent": {
+      "find": [
+        {
+          "pattern": "48 89 4C 24 08 55 56 57 41 54 41 55 41 57 48 83 EC 68 41 0F"
+        }
+      ]
+    },
+    "repl/AckReceive": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 20 55 41 54 41 55 41 56 41 57 48 8D 6C 24 C9 48 81 EC B0"
+        }
+      ]
+    },
+    "repl/AckProcess": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 30 0F B6 C2"
+        }
+      ]
+    },
+    "repl/EcsReset": {
+      "find": [
+        {
+          "pattern": "4C 8B DC 49 89 4B 08 55 56 57 41 54 41 55 41 56 49 8D AB 78"
+        }
+      ]
+    },
+    "repl/ResetMachine": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 18 55 56 57 41 56 41 57 48 81 EC 80 00 00 00 48"
+        }
+      ]
+    },
+    "repl/RelevanceDriver": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 18 55 56 57 41 56 41 57 48 81 EC F0 00 00 00 48"
+        }
+      ]
+    },
+    "@repl.layout": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/PrepareInner",
+            "size": 512
+          },
+          "pattern": "48 8D 9E {repl/world.objects:d32} 48 C7 45 C0 20 00 00 00 49 8B FF 4C 89 64 24 20 48 89 5C 24 30 4D 3B FC 0F 84 ?? ?? ?? ?? 4C 8B 03 45 33 C9 0F B6 07 0F B6 4F 01 48 69 D0 {repl/obj.stride:d32} 4D 8D 68 {repl/obj.client_ctx:d8} 4C 03 EA 49 8D 98 {repl/obj.pred_ctx:d32} 48 03 DA"
+        }
+      ]
+    },
+    "@repl.slot_mask": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/PrepareInner",
+            "size": 512
+          },
+          "pattern": "66 D3 E3 48 8D 8E ?? ?? ?? ?? 66 09 9E {repl/world.slot_mask:d32}"
+        }
+      ]
+    },
+    "@repl.tick": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/QueueReader",
+            "size": 1280
+          },
+          "pattern": "45 8B B5 {repl/world.tick:d32}"
+        }
+      ]
+    },
+    "@repl.ctx": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/QueueReader",
+            "size": 96
+          },
+          "pattern": "48 8D B2 {repl/ctx.heap:d32}"
+        }
+      ]
+    },
+    "repl/Snapshot": {
+      "find": [
+        {
+          "pattern": "48 89 54 24 10 48 89 4C 24 08 55 53 57 41 54 41 55 41 57 48"
+        }
+      ]
+    },
+    "repl/Enqueue": {
+      "find": [
+        {
+          "pattern": "44 89 4C 24 20 55 57 41 56 48 83 EC 50 44 8B 99 DC 04 00 00"
+        }
+      ]
+    },
+    "repl/MarkReplication": {
+      "find": [
+        {
+          "pattern": "4C 8B DC 49 89 5B 08 49 89 73 10 57 48 83 EC 50 0F B7 84 24"
+        }
+      ]
+    },
+    "repl/SchemaEncode": {
+      "find": [
+        {
+          "pattern": "4C 8B DC 4D 89 43 18 49 89 53 10 53 57 48 83 EC 58 33 C0 48"
+        }
+      ]
+    },
+    "repl/SchemaDecode": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 4C 89 44 24 18 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 40"
+        }
+      ]
+    },
+    "repl/ServerReceiveFn": {
+      "find": [
+        {
+          "pattern": "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? FF FF 48 81 EC ?? ?? 00 00 4C 8B E9 48 8B 49 ?? E8 ?? ?? ?? ?? 49 8B 55 10"
+        },
+        {
+          "pattern": "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? FF FF 48 81 EC ?? ?? 00 00 4C 8B F9 48 8B 49 ?? E8 ?? ?? ?? ?? 49 8B 57 10"
+        }
+      ]
+    },
+    "repl/ServerMachineDispatch": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/ServerReceiveFn",
+            "size": 4096
+          },
+          "offset": 10,
+          "pattern": "84 C0 0F 85 ?? ?? ?? ?? 8B C6 41 8B 8C 82 ?? ?? ?? ?? 49 03 CA FF E1"
+        }
+      ]
+    },
+    "repl/ServerPlayerDispatch": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/ServerReceiveFn",
+            "size": 4096
+          },
+          "offset": 17,
+          "pattern": "84 C0 0F 85 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 8B C6 8B 8C 82 ?? ?? ?? ?? 48 03 CA FF E1"
+        },
+        {
+          "scope": {
+            "symbol": "repl/ServerReceiveFn",
+            "size": 4096
+          },
+          "offset": 18,
+          "pattern": "84 C0 0F 85 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 41 8B C5 8B 8C 82 ?? ?? ?? ?? 48 03 CA FF E1"
+        }
+      ]
+    },
+    "repl/ServerMachineFree": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/ServerReceiveFn",
+            "size": 4096
+          },
+          "pattern": "49 8B ?? 30 48 8D 55 88 48 8B 09 E8 ?? ?? ?? ?? 0F 10 0D ?? ?? ?? ?? 4C 8D"
+        }
+      ]
+    },
+    "repl/ServerPlayerFree": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/ServerReceiveFn",
+            "size": 4096
+          },
+          "pattern": "49 8B ?? 30 48 8D 55 88 48 8B 09 E8 ?? ?? ?? ?? 0F 10 0D ?? ?? ?? ?? 4C 8B"
+        }
+      ]
+    },
+    "@repl/ServerReceiveFn.players": {
+      "comment": "ServerReceive's player loop finds a player's sockets: and r8d,slot_mask; shl r8,stride_shift; add r8,[set+table]; cmp [r8],edi; jne; test r8,r8; je; mov r8,[r8+sockets]. kiln.repl reads the player table the same way for a player socket's peer (messages.cpp); no feature input: without these the player peers alone are unknown (0.2.0-dev.32.16).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/ServerReceiveFn",
+            "size": 4096
+          },
+          "pattern": "41 83 E0 {repl/players.slot_mask:d8} 49 C1 E0 {repl/players.stride_shift:d8} 4C 03 42 {repl/players.table:d8} 41 39 38 75 ?? 4D 85 C0 74 ?? 4D 8B 40 {repl/players.sockets:d8} 48 8D 4D ?? 48 8B 12"
+        }
+      ]
+    },
+    "@repl/literals.writer": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/EntityWriter",
+            "size": 128
+          },
+          "pattern": "48 8B 42 {repl/writer_args.world:d8} 4C 8B FA 48 8B 52 {repl/writer_args.entry:d8} 48 8B F1"
+        }
+      ]
+    },
+    "@repl/literals.writer_ctx": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/EntityWriter",
+            "size": 128
+          },
+          "pattern": "49 8B 7F {repl/writer_args.ctx:d8} 84 C9"
+        }
+      ]
+    },
+    "@repl/literals.writer_tick": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/EntityWriter",
+            "size": 1600
+          },
+          "pattern": "41 8B 47 {repl/writer_args.tick:d8} 4C 8D A5 ?? ?? ?? ?? 49 8B 3F"
+        }
+      ]
+    },
+    "@repl/literals.writer_seq": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/EntityWriter",
+            "size": 1600
+          },
+          "pattern": "49 8B 0F 49 8D 57 {repl/writer_args.seq:d8} E8 ?? ?? ?? ?? 49 8B 0F 8B D3"
+        }
+      ]
+    },
+    "@repl/literals.ctx_map": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/EntityWriter",
+            "size": 256
+          },
+          "pattern": "48 8D 8F {repl/ctx.state_map:d32} 49 8B 57 18 41 8B 5D 10"
+        }
+      ]
+    },
+    "@repl/literals.ctx_unchanged": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/EntityWriter",
+            "size": 1024
+          },
+          "pattern": "48 FF 80 {repl/ctx.unchanged:d32} 49 8B 4D 20"
+        }
+      ]
+    },
+    "@repl/literals.map": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/HashMapFindEntity",
+            "size": 128
+          },
+          "pattern": "83 79 {repl/map.count:d8} 00 4C 8B C9 4C 8B 59 {repl/map.cap:d8} 74 ?? 8B 1A 8B C3 49 8B 79 {repl/map.bits:d8} C1 E8 10"
+        }
+      ]
+    },
+    "@repl/literals.map_keys": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/HashMapFindEntity",
+            "size": 128
+          },
+          "pattern": "4D 8B 51 {repl/map.keys:d8} 41 39 1C 82"
+        }
+      ]
+    },
+    "@repl/literals.map_values": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/ReadOtherImpl",
+            "size": 128
+          },
+          "pattern": "48 3B 47 10 0F 83 ?? ?? ?? ?? 48 8B 57 {repl/map.values:d8}"
+        }
+      ]
+    },
+    "@repl/literals.index_offsets": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/StateIndex",
+            "size": 1024
+          },
+          "pattern": "66 47 89 94 4C {repl/state_index.offsets:d32}"
+        }
+      ]
+    },
+    "@repl/literals.index_whole": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/StateIndex",
+            "size": 1024
+          },
+          "pattern": "49 8D 8C 24 {repl/state_index.whole_set:d32}"
+        }
+      ]
+    },
+    "@repl/literals.ctx_pool": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/EntityWriter",
+            "size": 768
+          },
+          "pattern": "48 05 {repl/ctx.player_pool:d32} 48 89 4D E8 48 89 45 D0"
+        }
+      ]
+    },
+    "@repl/literals.snap_registry": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/Snapshot",
+            "size": 256
+          },
+          "pattern": "48 8B 48 18 4D 8D 7D {repl/snap_args.registry:d8} 49 8B 17"
+        }
+      ]
+    },
+    "@repl/literals.snap_tick": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/Snapshot",
+            "size": 4096
+          },
+          "pattern": "41 8B 45 {repl/snap_args.tick:d8} 89 42 04"
+        }
+      ]
+    },
+    "@repl/literals.snap_record": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "repl/Snapshot",
+            "size": 256
+          },
+          "pattern": "49 8B 45 {repl/snap_args.record:d8} 48 C7 45 40 00 00 00 00"
+        }
+      ]
+    }
+  },
+  "constants": {
+    "repl/world.objects": {
+      "min_votes": 1
+    },
+    "repl/obj.stride": {
+      "min_votes": 1
+    },
+    "repl/obj.client_ctx": {
+      "min_votes": 1
+    },
+    "repl/obj.pred_ctx": {
+      "min_votes": 1
+    },
+    "repl/world.slot_mask": {
+      "min_votes": 1
+    },
+    "repl/world.tick": {
+      "min_votes": 1
+    },
+    "repl/ctx.heap": {
+      "min_votes": 1
+    },
+    "repl/obj.count": {
+      "value": 17
+    },
+    "repl/players.table": {
+      "min_votes": 1
+    },
+    "repl/players.stride_shift": {
+      "min_votes": 1
+    },
+    "repl/players.sockets": {
+      "min_votes": 1
+    },
+    "repl/players.slot_mask": {
+      "min_votes": 1
+    },
+    "repl/writer_args.world": {
+      "min_votes": 1
+    },
+    "repl/writer_args.entry": {
+      "min_votes": 1
+    },
+    "repl/writer_args.ctx": {
+      "min_votes": 1
+    },
+    "repl/writer_args.tick": {
+      "min_votes": 1
+    },
+    "repl/writer_args.seq": {
+      "min_votes": 1
+    },
+    "repl/ctx.state_map": {
+      "min_votes": 1
+    },
+    "repl/ctx.unchanged": {
+      "min_votes": 1
+    },
+    "repl/map.count": {
+      "min_votes": 1
+    },
+    "repl/map.cap": {
+      "min_votes": 1
+    },
+    "repl/map.bits": {
+      "min_votes": 1
+    },
+    "repl/map.keys": {
+      "min_votes": 1
+    },
+    "repl/map.values": {
+      "min_votes": 1
+    },
+    "repl/state_index.offsets": {
+      "min_votes": 1
+    },
+    "repl/state_index.whole_set": {
+      "min_votes": 1
+    },
+    "repl/ctx.player_pool": {
+      "min_votes": 1
+    },
+    "repl/snap_args.registry": {
+      "min_votes": 1
+    },
+    "repl/snap_args.tick": {
+      "min_votes": 1
+    },
+    "repl/snap_args.record": {
+      "min_votes": 1
+    }
+  },
+  "features": {
+    "repl.observe": {
+      "symbols": [
+        "repl/SendCallback",
+        "repl/SendStep",
+        "repl/EntityWriter",
+        "repl/DeltaWriter",
+        "repl/SnapshotReturn",
+        "repl/StateIndex",
+        "repl/AckReceive",
+        "repl/EcsReset",
+        "@repl.layout",
+        "@repl.tick",
+        "@repl/literals.writer",
+        "@repl/literals.writer_ctx",
+        "@repl/literals.writer_tick",
+        "@repl/literals.writer_seq",
+        "@repl/literals.ctx_unchanged",
+        "@repl/literals.index_offsets",
+        "@repl/literals.index_whole"
+      ],
+      "constants": [
+        "repl/world.objects",
+        "repl/obj.stride",
+        "repl/obj.client_ctx",
+        "repl/obj.pred_ctx",
+        "repl/world.tick",
+        "repl/obj.count",
+        "net/gs.machines",
+        "repl/writer_args.world",
+        "repl/writer_args.entry",
+        "repl/writer_args.ctx",
+        "repl/writer_args.tick",
+        "repl/writer_args.seq",
+        "repl/ctx.unchanged",
+        "repl/state_index.offsets",
+        "repl/state_index.whole_set"
+      ]
+    },
+    "repl.loopback": {
+      "symbols": [
+        "@repl.ctx",
+        "@repl.layout",
+        "@repl.slot_mask",
+        "repl/AckProcess",
+        "repl/AckReceive",
+        "repl/Decode",
+        "repl/DeltaWriter",
+        "repl/EcsReset",
+        "repl/EntityWriter",
+        "repl/Prepare",
+        "repl/RecordSent",
+        "repl/RelevanceDriver",
+        "net/RelevanceStep",
+        "repl/ResetMachine",
+        "repl/SendCallback",
+        "repl/SendStep",
+        "repl/StateIndex",
+        "repl/TemplateState",
+        "@repl/literals.writer",
+        "@repl/literals.writer_ctx",
+        "@repl/literals.writer_tick",
+        "@repl/literals.writer_seq",
+        "@repl/literals.ctx_map",
+        "@repl/literals.ctx_unchanged",
+        "@repl/literals.map",
+        "@repl/literals.map_keys",
+        "@repl/literals.map_values",
+        "@repl/literals.index_offsets",
+        "@repl/literals.index_whole"
+      ],
+      "constants": [
+        "repl/world.objects",
+        "repl/obj.stride",
+        "repl/obj.client_ctx",
+        "repl/obj.pred_ctx",
+        "repl/world.slot_mask",
+        "repl/ctx.heap",
+        "repl/obj.count",
+        "net/gs.machines",
+        "world.storage",
+        "spawn/registry.template_map",
+        "spawn/registry.template_map_cap",
+        "spawn/registry.template_map_values",
+        "repl/writer_args.world",
+        "repl/writer_args.entry",
+        "repl/writer_args.ctx",
+        "repl/writer_args.tick",
+        "repl/writer_args.seq",
+        "repl/ctx.state_map",
+        "repl/ctx.unchanged",
+        "repl/map.count",
+        "repl/map.cap",
+        "repl/map.bits",
+        "repl/map.keys",
+        "repl/map.values",
+        "repl/state_index.offsets",
+        "repl/state_index.whole_set"
+      ]
+    },
+    "repl.filter": {
+      "symbols": [
+        "repl/Snapshot",
+        "repl/EntityWriter",
+        "repl/StateIndex",
+        "repl/Enqueue",
+        "@repl.layout",
+        "@repl/literals.ctx_pool",
+        "@repl/literals.snap_registry",
+        "@repl/literals.snap_tick",
+        "@repl/literals.snap_record",
+        "@repl/literals.ctx_map",
+        "@repl/literals.map",
+        "@repl/literals.map_keys",
+        "@repl/literals.map_values"
+      ],
+      "constants": [
+        "repl/world.objects",
+        "repl/obj.stride",
+        "repl/obj.client_ctx",
+        "repl/obj.pred_ctx",
+        "repl/ctx.player_pool",
+        "repl/snap_args.registry",
+        "repl/snap_args.tick",
+        "repl/snap_args.record",
+        "repl/ctx.state_map",
+        "repl/map.count",
+        "repl/map.cap",
+        "repl/map.bits",
+        "repl/map.keys",
+        "repl/map.values"
+      ]
+    },
+    "repl.touch": {
+      "symbols": [
+        "repl/MarkReplication"
+      ],
+      "constants": []
+    },
+    "repl.schema": {
+      "symbols": [
+        "repl/SchemaEncode",
+        "repl/SchemaDecode"
+      ],
+      "constants": []
+    },
+    "repl.messages.server": {
+      "symbols": [
+        "repl/ServerReceiveFn",
+        "repl/ServerMachineDispatch",
+        "repl/ServerPlayerDispatch",
+        "repl/ServerMachineFree",
+        "repl/ServerPlayerFree"
+      ],
+      "constants": []
+    }
+  }
+}

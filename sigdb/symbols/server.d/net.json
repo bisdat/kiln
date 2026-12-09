@@ -1,242 +1,615 @@
 {
   "format": 1,
   "side": "server",
-  "comment": "kiln.net: Kiln's mod channel rides game channel 12 of the game's own session layer (machine sockets, both directions). Channel 12 is configured 'reliable + large messages' (mode 3) and no vanilla handler reads it: the server warns and drops, the client ignores. Evidence: docs/re/network.md (svn 1285601 server, client build 26404966).",
+  "comment": "kiln.net: Kiln's mod channel rides game channel 12 of the game's own session layer (machine sockets, both directions). Channel 12 is configured 'reliable + large messages' (mode 3) and no vanilla handler reads it: the server warns and drops, the client ignores. Evidence: docs/re/network.md (svn 1285601 server, client build 26404966). | dev.28 15a: the game's own kick of a machine (docs/re/network.md, 'Ending a machine'). SessionKickMachine(session, machine handle, ban) queues session command 3; the session thread sends the machine the session's kick message and, a second later, removes its online peer the way a timed-out peer is removed (Steam CloseConnection). The game calls it from the GameServer thread for an admin's kick (ban 0) and ban (ban 1), with the session at GameServer+0x10. kiln.net calls it with ban 0, only when the login failure cannot be sent to a refused peer.",
   "symbols": {
     "net/CreateTemplateCall": {
       "find": [
-        {"offset": 24, "pattern": "4C 89 75 B0 48 8D 55 A0 48 89 45 A0 48 8D 4D ?? 44 88 6D B8 4C 89 7D A8 E8"}
+        {
+          "offset": 24,
+          "pattern": "4C 89 75 B0 48 8D 55 A0 48 89 45 A0 48 8D 4D ?? 44 88 6D B8 4C 89 7D A8 E8"
+        }
       ]
     },
     "@net.create_fields": {
       "find": [
-        {"scope": {"symbol": "net/CreateEntityReader", "size": 512}, "pattern": "8B 01 89 85 ?? ?? ?? ?? 8B 41 04 89 85 {net/create.entity:d32} 8B 41 08"},
-        {"scope": {"symbol": "net/CreateEntityReader", "size": 512}, "pattern": "0F 10 ?? 0C 89 85 {net/create.parent:d32}"}
+        {
+          "scope": {
+            "symbol": "net/CreateEntityReader",
+            "size": 512
+          },
+          "pattern": "8B 01 89 85 ?? ?? ?? ?? 8B 41 04 89 85 {net/create.entity:d32} 8B 41 08"
+        },
+        {
+          "scope": {
+            "symbol": "net/CreateEntityReader",
+            "size": 512
+          },
+          "pattern": "0F 10 ?? 0C 89 85 {net/create.parent:d32}"
+        }
       ]
     },
     "@net.player_state_map": {
       "find": [
-        {"pattern": "49 8B 45 28 48 8D 8F {net/player.state_map:d32} 49 8B 57 18 41 8B 5D 10"}
+        {
+          "pattern": "49 8B 45 28 48 8D 8F {net/player.state_map:d32} 49 8B 57 18 41 8B 5D 10"
+        }
       ]
     },
     "@net.state_in_heap": {
       "find": [
-        {"scope": {"symbol": "net/ReplicationEnqueue", "size": 256}, "pattern": "80 CA 08 41 88 50 01"}
+        {
+          "scope": {
+            "symbol": "net/ReplicationEnqueue",
+            "size": 256
+          },
+          "pattern": "80 CA 08 41 88 50 01"
+        }
       ]
     },
     "net/CreateEntityReader": {
       "find": [
-        {"pattern": "44 89 4C 24 20 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 98 C3 FF FF B8 68 3D 00 00"},
-        {"pattern": "44 89 4C 24 20 55 53 56 57 41 55 41"}
+        {
+          "pattern": "44 89 4C 24 20 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 98 C3 FF FF B8 68 3D 00 00"
+        },
+        {
+          "pattern": "44 89 4C 24 20 55 53 56 57 41 55 41"
+        }
       ]
     },
     "net/CreateTemplateMiss": {
       "comment": "The server exe's create reader is the client's (unused here; kiln.net's lab_selftest runs the client guard on it): where it sends a create whose template this game lacks, one strategy per reader shape, as client.d/net.json. Server 26430253 (0x5fd857): the call itself (net/CreateTemplateCall, r14 = 0, the GUID in xmm6). Servers 27054986 (0x601420) and 27094742 (0x601380): the game's own branch (the line 'Could not find entity template' and an empty result); its frame slot of the GUID is captured as net/create.guid.",
       "find": [
-        {"scope": {"symbol": "net/CreateEntityReader", "size": 512}, "offset": 258, "pattern": "0F 10 71 0C 89 85 ?? ?? ?? ?? 0F B6 41 1C 4D 8B 97 ?? ?? ?? ?? 88 85 ?? ?? ?? ?? 48 8D 41 1F 48 89 44 24 70 0F B7 41 1D 48 89 44 24 78 45 39 A7 ?? ?? ?? ?? 0F 84 ?? ?? ?? ?? 4D 8B A7 ?? ?? ?? ?? 4D 8D 42 FF 66 49 0F 7E F1 41 8B C1 4C 23 C0 49 8B C0 41 0F B6 C8 48 C1 E8 06 49 8B 14 C4 48 D3 EA F6 C2 01 74 ?? 4D 8B 9F ?? ?? ?? ?? 66 0F 6F C6 66 0F 73 D8 08 0F 1F 40 00 49 8B C8 66 48 0F 7E C2 48 C1 E1 04 49 8B C1 4A 33 54 19 08 4A 33 04 19 48 0B D0 0F 84 ?? ?? ?? ?? 49 8D 40 01 45 33 C0 49 3B C2 4C 0F 42 C0 49 8B C0 41 0F B6 C8 48 C1 E8 06 49 8B 14 C4 48 D3 EA F6 C2 01 75 ?? 45 33 E4 4D 8B F4 48 8D 4D 80 E8 ?? ?? ?? ?? 48 8D 45 80 C6 44 24 68 00 48 89 44 24 40 4C 8D BE ?? ?? ?? ?? 48 8D 44 24 40 4C 89 75 B0 48 8D 55 A0 48 89 45 A0 48 8D 4D 10 44 88 6D B8 4C 89 7D A8 E8 ?? ?? ?? ??"},
-        {"scope": {"symbol": "net/CreateEntityReader", "size": 512}, "offset": 195, "pattern": "0F 10 41 0C 89 85 ?? ?? ?? ?? 66 0F 7F 45 {net/create.guid:d8} 0F B6 41 1C 4C 8B 3B 88 85 ?? ?? ?? ?? 48 8D 41 1F 48 89 45 90 0F B7 41 1D 41 83 BF ?? ?? ?? ?? 00 4D 8B B7 ?? ?? ?? ?? 48 89 45 98 0F 29 45 A0 0F 84 ?? ?? ?? ?? 4D 8B A7 ?? ?? ?? ?? 4D 8D 46 FF 66 49 0F 7E C3 41 8B C3 4C 23 C0 49 8B C0 41 0F B6 C8 48 C1 E8 06 49 8B 14 C4 48 D3 EA F6 C2 01 74 ?? 4D 8B 8F ?? ?? ?? ?? 4C 8B 55 A8 66 0F 1F 44 00 00 49 8B C8 49 8B D2 48 C1 E1 04 49 8B C3 4A 33 54 09 08 4A 33 04 09 48 0B D0 74 ?? 49 8D 40 01 45 33 C0 49 3B C6 4C 0F 42 C0 49 8B C0 41 0F B6 C8 48 C1 E8 06 49 8B 14 C4 48 D3 EA F6 C2 01 75 ?? 0F B6 8E ?? ?? ?? ?? 85 C9 0F 84 ?? ?? ?? ?? 83 E9 01 0F 84 ?? ?? ?? ?? 83 F9 01 0F 84 ?? ?? ?? ?? B0 ?? E9 ?? ?? ?? ??"}
+        {
+          "scope": {
+            "symbol": "net/CreateEntityReader",
+            "size": 512
+          },
+          "offset": 258,
+          "pattern": "0F 10 71 0C 89 85 ?? ?? ?? ?? 0F B6 41 1C 4D 8B 97 ?? ?? ?? ?? 88 85 ?? ?? ?? ?? 48 8D 41 1F 48 89 44 24 70 0F B7 41 1D 48 89 44 24 78 45 39 A7 ?? ?? ?? ?? 0F 84 ?? ?? ?? ?? 4D 8B A7 ?? ?? ?? ?? 4D 8D 42 FF 66 49 0F 7E F1 41 8B C1 4C 23 C0 49 8B C0 41 0F B6 C8 48 C1 E8 06 49 8B 14 C4 48 D3 EA F6 C2 01 74 ?? 4D 8B 9F ?? ?? ?? ?? 66 0F 6F C6 66 0F 73 D8 08 0F 1F 40 00 49 8B C8 66 48 0F 7E C2 48 C1 E1 04 49 8B C1 4A 33 54 19 08 4A 33 04 19 48 0B D0 0F 84 ?? ?? ?? ?? 49 8D 40 01 45 33 C0 49 3B C2 4C 0F 42 C0 49 8B C0 41 0F B6 C8 48 C1 E8 06 49 8B 14 C4 48 D3 EA F6 C2 01 75 ?? 45 33 E4 4D 8B F4 48 8D 4D 80 E8 ?? ?? ?? ?? 48 8D 45 80 C6 44 24 68 00 48 89 44 24 40 4C 8D BE ?? ?? ?? ?? 48 8D 44 24 40 4C 89 75 B0 48 8D 55 A0 48 89 45 A0 48 8D 4D 10 44 88 6D B8 4C 89 7D A8 E8 ?? ?? ?? ??"
+        },
+        {
+          "scope": {
+            "symbol": "net/CreateEntityReader",
+            "size": 512
+          },
+          "offset": 195,
+          "pattern": "0F 10 41 0C 89 85 ?? ?? ?? ?? 66 0F 7F 45 {net/create.guid:d8} 0F B6 41 1C 4C 8B 3B 88 85 ?? ?? ?? ?? 48 8D 41 1F 48 89 45 90 0F B7 41 1D 41 83 BF ?? ?? ?? ?? 00 4D 8B B7 ?? ?? ?? ?? 48 89 45 98 0F 29 45 A0 0F 84 ?? ?? ?? ?? 4D 8B A7 ?? ?? ?? ?? 4D 8D 46 FF 66 49 0F 7E C3 41 8B C3 4C 23 C0 49 8B C0 41 0F B6 C8 48 C1 E8 06 49 8B 14 C4 48 D3 EA F6 C2 01 74 ?? 4D 8B 8F ?? ?? ?? ?? 4C 8B 55 A8 66 0F 1F 44 00 00 49 8B C8 49 8B D2 48 C1 E1 04 49 8B C3 4A 33 54 09 08 4A 33 04 09 48 0B D0 74 ?? 49 8D 40 01 45 33 C0 49 3B C6 4C 0F 42 C0 49 8B C0 41 0F B6 C8 48 C1 E8 06 49 8B 14 C4 48 D3 EA F6 C2 01 75 ?? 0F B6 8E ?? ?? ?? ?? 85 C9 0F 84 ?? ?? ?? ?? 83 E9 01 0F 84 ?? ?? ?? ?? 83 F9 01 0F 84 ?? ?? ?? ?? B0 ?? E9 ?? ?? ?? ??"
+        }
       ]
     },
     "net/RelevanceStep": {
       "find": [
-        {"pattern": "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 60 33 DB 4C 8B EA 48 8B F1"}
+        {
+          "pattern": "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 60 33 DB 4C 8B EA 48 8B F1"
+        }
       ]
     },
     "net/MachineLogin": {
       "find": [
-        {"pattern": "89 54 24 10 55 53 57 48 8D AC 24 70 FF FF FF 48 81 EC 90 01 00 00 48 8B F9 85 D2 0F 84"}
+        {
+          "pattern": "89 54 24 10 55 53 57 48 8D AC 24 70 FF FF FF 48 81 EC 90 01 00 00 48 8B F9 85 D2 0F 84"
+        }
       ]
     },
     "net/ReplicationEnqueue": {
       "find": [
-        {"pattern": "44 89 4C 24 20 55 57 41 56 48 83 EC 50 44 8B 99 DC 04 00 00 4C 8D B2 00 09 00 00 49 8B 06 48 8B FA 41 0F B6 50 01"}
+        {
+          "pattern": "44 89 4C 24 20 55 57 41 56 48 83 EC 50 44 8B 99 DC 04 00 00 4C 8D B2 00 09 00 00 49 8B 06 48 8B FA 41 0F B6 50 01"
+        }
       ]
     },
     "net/ServerReceive": {
       "find": [
-        {"pattern": "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? FF FF 48 81 EC ?? ?? 00 00 4C 8B E9 48 8B 49 {net/gs.sockets:d8} E8 {net/SyncSockets:rel32} 49 8B 55 10"}
+        {
+          "pattern": "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? FF FF 48 81 EC ?? ?? 00 00 4C 8B E9 48 8B 49 {net/gs.sockets:d8} E8 {net/SyncSockets:rel32} 49 8B 55 10"
+        }
       ]
     },
     "net/SyncReturn": {
       "find": [
-        {"scope": {"symbol": "net/ServerReceive", "size": 64}, "offset": 12, "pattern": "4C 8B E9 48 8B 49 ?? E8 ?? ?? ?? ?? 49 8B 55 10"}
+        {
+          "scope": {
+            "symbol": "net/ServerReceive",
+            "size": 64
+          },
+          "offset": 12,
+          "pattern": "4C 8B E9 48 8B 49 ?? E8 ?? ?? ?? ?? 49 8B 55 10"
+        }
       ]
     },
     "net/SyncSockets": {
       "find": [
-        {"pattern": "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 55 41 54 41 55 41 56 41 57 48 8D 6C 24 C9 48 81 EC B0 00 00 00 48 8B 11 48 8D 45 EF 48 89 45 C7 4C"}
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 55 41 54 41 55 41 56 41 57 48 8D 6C 24 C9 48 81 EC B0 00 00 00 48 8B 11 48 8D 45 EF 48 89 45 C7 4C"
+        }
       ]
     },
     "@net.machine_lookup": {
       "find": [
-        {"scope": {"symbol": "net/ServerReceive", "size": 512}, "pattern": "49 8B 55 {net/gs.sockets:d8} 85 C0 74 ?? 45 8B C1 41 83 E0 7F 49 C1 E0 05 4C 03 42 {net/sockets.machines:d8} 41 39 00 75 ?? 4D 85 C0 74 ?? 4D 8B 40 {net/machine.sockets:d8} 48 8D 4D ?? 48 8B 12 4F 8B 04 30 E8 {net/SessionRead:rel32}"}
+        {
+          "scope": {
+            "symbol": "net/ServerReceive",
+            "size": 512
+          },
+          "pattern": "49 8B 55 {net/gs.sockets:d8} 85 C0 74 ?? 45 8B C1 41 83 E0 7F 49 C1 E0 05 4C 03 42 {net/sockets.machines:d8} 41 39 00 75 ?? 4D 85 C0 74 ?? 4D 8B 40 {net/machine.sockets:d8} 48 8D 4D ?? 48 8B 12 4F 8B 04 30 E8 {net/SessionRead:rel32}"
+        }
       ]
     },
     "net/ServerMachineRead": {
       "comment": "ServerReceive's machine loop: the call that reads channel r14/8 of machine r9d (rdx session, r8 socket: SessionRead's arguments). Kiln reads its channel 12 there and hands the game no socket (docs/re/network.md \"The game's loops read channel 12 too\").",
       "find": [
-        {"scope": {"symbol": "net/ServerReceive", "size": 512}, "offset": 48, "pattern": "49 8B 55 {net/gs.sockets:d8} 85 C0 74 ?? 45 8B C1 41 83 E0 7F 49 C1 E0 05 4C 03 42 {net/sockets.machines:d8} 41 39 00 75 ?? 4D 85 C0 74 ?? 4D 8B 40 {net/machine.sockets:d8} 48 8D 4D ?? 48 8B 12 4F 8B 04 30 E8 {net/SessionRead:rel32}"}
+        {
+          "scope": {
+            "symbol": "net/ServerReceive",
+            "size": 512
+          },
+          "offset": 48,
+          "pattern": "49 8B 55 {net/gs.sockets:d8} 85 C0 74 ?? 45 8B C1 41 83 E0 7F 49 C1 E0 05 4C 03 42 {net/sockets.machines:d8} 41 39 00 75 ?? 4D 85 C0 74 ?? 4D 8B 40 {net/machine.sockets:d8} 48 8D 4D ?? 48 8B 12 4F 8B 04 30 E8 {net/SessionRead:rel32}"
+        }
       ]
     },
     "net/SessionRead": {
       "find": [
-        {"pattern": "48 89 5C 24 08 57 48 83 EC 40 0F 10 05 ?? ?? ?? ?? 33 FF 48 8B D9 4D 85 C0 75 20 48 89 79 08 48"}
+        {
+          "pattern": "48 89 5C 24 08 57 48 83 EC 40 0F 10 05 ?? ?? ?? ?? 33 FF 48 8B D9 4D 85 C0 75 20 48 89 79 08 48"
+        }
       ]
     },
     "@net.free_call": {
       "find": [
-        {"scope": {"symbol": "net/ServerReceive", "size": 12288}, "pattern": "E8 ?? ?? ?? ?? EB 07 48 8D 1D ?? ?? ?? ?? 49 8B 4D 30 48 8D 55 ?? 48 8B 09 E8 {net/SessionFree:rel32}"}
+        {
+          "scope": {
+            "symbol": "net/ServerReceive",
+            "size": 12288
+          },
+          "pattern": "E8 ?? ?? ?? ?? EB 07 48 8D 1D ?? ?? ?? ?? 49 8B 4D 30 48 8D 55 ?? 48 8B 09 E8 {net/SessionFree:rel32}"
+        }
       ]
     },
     "net/SessionAlloc": {
       "find": [
-        {"pattern": "40 55 53 57 41 56 48 8D 6C 24 C1 48 81 EC C8 00 00 00 49 8B F9 4D 8B F0 48 8B D9 4D 85 C0 75 32 0F 10 05"}
+        {
+          "pattern": "40 55 53 57 41 56 48 8D 6C 24 C1 48 81 EC C8 00 00 00 49 8B F9 4D 8B F0 48 8B D9 4D 85 C0 75 32 0F 10 05"
+        }
       ]
     },
     "net/SessionCommit": {
       "find": [
-        {"pattern": "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 20 44 8B 42 18 4C 8B F1 48 8B 42 08 41 8B E8"}
+        {
+          "pattern": "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 20 44 8B 42 18 4C 8B F1 48 8B 42 08 41 8B E8"
+        }
       ]
     },
     "@net.abort_call": {
       "find": [
-        {"scope": {"symbol": "net/SendLoginResult", "size": 1024}, "pattern": "48 8B 4B 30 48 8D 54 24 ?? 48 8B 09 E8 {net/SessionAbort:rel32}"}
+        {
+          "scope": {
+            "symbol": "net/SendLoginResult",
+            "size": 1024
+          },
+          "pattern": "48 8B 4B 30 48 8D 54 24 ?? 48 8B 09 E8 {net/SessionAbort:rel32}"
+        }
       ]
     },
     "@net.machines": {
       "find": [
-        {"pattern": "33 FF 8B CF 41 BD {net/gs.machine_count:d32} 4C 8D B6 {net/gs.machines:d32} 45 8B 3E 45 85 FF 0F 84 ?? ?? ?? ?? 41 F6 46 04 01"}
+        {
+          "pattern": "33 FF 8B CF 41 BD {net/gs.machine_count:d32} 4C 8D B6 {net/gs.machines:d32} 45 8B 3E 45 85 FF 0F 84 ?? ?? ?? ?? 41 F6 46 04 01"
+        }
       ]
     },
     "@net.channel_modes": {
       "find": [
-        {"pattern": "C6 41 01 02 C6 41 03 02 C6 41 05 02 C6 41 07 02 C6 41 09 01 C6 41 0B 01 C6 41 0D 00 C6 41 0F 00 C6 41 11 00 C6 41 13 02 C6 41 15 02 C6 41 17 ?? C6 41 19 {net/channel.mode:d8}"}
+        {
+          "pattern": "C6 41 01 02 C6 41 03 02 C6 41 05 02 C6 41 07 02 C6 41 09 01 C6 41 0B 01 C6 41 0D 00 C6 41 0F 00 C6 41 11 00 C6 41 13 02 C6 41 15 02 C6 41 17 ?? C6 41 19 {net/channel.mode:d8}"
+        }
       ]
     },
     "net/SendLoginResult": {
       "find": [
-        {"pattern": "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 55 48 8D AC 24 00 FF FF FF 48 81 EC 00 02 00 00 33 F6 C6 44 24 30 00 48 8B D9 48 8B 49 30 41 0F B6"}
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 55 48 8D AC 24 00 FF FF FF 48 81 EC 00 02 00 00 33 F6 C6 44 24 30 00 48 8B D9 48 8B 49 30 41 0F B6"
+        }
       ]
     },
     "@net.records": {
       "find": [
-        {"pattern": "83 E0 3F 48 69 C8 {net/rec.stride:d32} 48 81 C1 {net/gs.records:d32} 48 03 CF 39 11 0F 85 ?? ?? ?? ?? 48 85 C9 0F 84 ?? ?? ?? ?? 80 79 {net/rec.state:d8} 02 0F 85 ?? ?? ?? ?? 8B 41 {net/rec.peer:d8}"},
-        {"pattern": "48 69 C8 {net/rec.stride:d32} 48 81 C1 {net/gs.records:d32} 48 03 CF 39 11"},
-        {"pattern": "E8 ?? ?? ?? ?? 84 C0 75 ?? 48 8B 44 24 ?? 48 89 47 {net/rec.account:d8} 44 38 67 {net/rec.state:d8} 75"},
-        {"pattern": "49 8D 46 {net/rec.name:d8} 41 B9 01 00 00 00 F2 0F 10 05 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? B1 03 F2 0F 11 45 ?? C7 44 24 ?? 27 00 00 00 48 89 5C 24 ?? 48 89 44 24 ?? E8 ?? ?? ?? ?? 41 8B 56 {net/rec.entity:d8} 45 33 C0"}
+        {
+          "pattern": "83 E0 3F 48 69 C8 {net/rec.stride:d32} 48 81 C1 {net/gs.records:d32} 48 03 CF 39 11 0F 85 ?? ?? ?? ?? 48 85 C9 0F 84 ?? ?? ?? ?? 80 79 {net/rec.state:d8} 02 0F 85 ?? ?? ?? ?? 8B 41 {net/rec.peer:d8}"
+        },
+        {
+          "pattern": "48 69 C8 {net/rec.stride:d32} 48 81 C1 {net/gs.records:d32} 48 03 CF 39 11"
+        },
+        {
+          "pattern": "E8 ?? ?? ?? ?? 84 C0 75 ?? 48 8B 44 24 ?? 48 89 47 {net/rec.account:d8} 44 38 67 {net/rec.state:d8} 75"
+        },
+        {
+          "pattern": "49 8D 46 {net/rec.name:d8} 41 B9 01 00 00 00 F2 0F 10 05 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? B1 03 F2 0F 11 45 ?? C7 44 24 ?? 27 00 00 00 48 89 5C 24 ?? 48 89 44 24 ?? E8 ?? ?? ?? ?? 41 8B 56 {net/rec.entity:d8} 45 33 C0"
+        }
       ]
     },
     "net/PacketPoolAlloc": {
       "comment": "server-stall (dev.32.9): the online layer's packet allocation (online, size): one packet of at most 1500 bytes from the fixed pool at online + net/online.pool, under the lock at online + 8; on an empty pool it logs '[online] Could not allocate network packet, because packet pool is out of memory!' and returns null. Both the session's sends and the Steam receive thread allocate here (docs/re/network.md 'The receive livelock'). d6037fd6 0x9dd390, f0d824be 0x9cb760",
       "find": [
-        {"pattern": "4C 8B DC 49 89 53 10 57 48 81 EC 90 00 00 00 48 8B F9 48 81 FA DC 05 00 00 76 ?? 0F 10 05"}
+        {
+          "pattern": "4C 8B DC 49 89 53 10 57 48 81 EC 90 00 00 00 48 8B F9 48 81 FA DC 05 00 00 76 ?? 0F 10 05"
+        }
       ]
     },
     "@net.packet_pool": {
       "comment": "the pool inside the online object, and the generic pool allocation it calls",
       "find": [
-        {"scope": {"symbol": "net/PacketPoolAlloc", "size": 208}, "pattern": "48 8D 59 08 48 8B CB E8 ?? ?? ?? ?? 48 8D 4F {net/online.pool:d8} E8 {net/PoolAlloc:rel32} 48 8B F8"}
+        {
+          "scope": {
+            "symbol": "net/PacketPoolAlloc",
+            "size": 208
+          },
+          "pattern": "48 8D 59 08 48 8B CB E8 ?? ?? ?? ?? 48 8D 4F {net/online.pool:d8} E8 {net/PoolAlloc:rel32} 48 8B F8"
+        }
       ]
     },
     "net/PoolAlloc": {
       "comment": "the engine's fixed-size pool allocation (pool): pops the free list or the next unused element, counts the elements in use, their peak and every allocation; null when full. Its field offsets are the packet pool's",
       "find": [
-        {"pattern": "48 8B 41 10 4C 8B C1 48 85 C0 74 ?? 48 8B 10 FF 41 {net/pool.used:d8} 48 89 51 10 8B 51 ?? 39 51 {net/pool.peak:d8} 0F 47 51 ?? 48 FF 41 {net/pool.allocs:d8} 89 51 ?? C3 8B 51 ?? 3B 51 {net/pool.capacity:d8} 73 ?? FF 41 ?? 8D 42 01 89 41 ?? 8B 49 ?? 41 39 48 ?? 41 0F 47 48 ?? 41 0F AF 50 {net/pool.stride:d8}"}
+        {
+          "pattern": "48 8B 41 10 4C 8B C1 48 85 C0 74 ?? 48 8B 10 FF 41 {net/pool.used:d8} 48 89 51 10 8B 51 ?? 39 51 {net/pool.peak:d8} 0F 47 51 ?? 48 FF 41 {net/pool.allocs:d8} 89 51 ?? C3 8B 51 ?? 3B 51 {net/pool.capacity:d8} 73 ?? FF 41 ?? 8D 42 01 89 41 ?? 8B 49 ?? 41 39 48 ?? 41 0F 47 48 ?? 41 0F AF 50 {net/pool.stride:d8}"
+        }
       ]
     },
     "@net.session_provider": {
       "comment": "the session's packet send (session in rcx): session + net/session.provider is the online provider wrapper the packet allocation takes; the wrapper's + net/provider.online is the online object",
       "find": [
-        {"pattern": "48 8B 51 {net/session.provider:d8} 4D 8B C4 48 8D 4C 24 30 E8 {net/OnlineAllocPacket:rel32} 80 7C 24 30 00"},
-        {"scope": {"symbol": "net/OnlineAllocPacket", "size": 112}, "pattern": "48 8B 4E {net/provider.online:d8} 48 8B D5 E8 {net/PacketPoolAlloc:rel32} 33 C9 89 4F 04"}
+        {
+          "pattern": "48 8B 51 {net/session.provider:d8} 4D 8B C4 48 8D 4C 24 30 E8 {net/OnlineAllocPacket:rel32} 80 7C 24 30 00"
+        },
+        {
+          "scope": {
+            "symbol": "net/OnlineAllocPacket",
+            "size": 112
+          },
+          "pattern": "48 8B 4E {net/provider.online:d8} 48 8B D5 E8 {net/PacketPoolAlloc:rel32} 33 C9 89 4F 04"
+        }
       ]
     },
     "net/SessionReceiveLoop": {
       "comment": "server-stall (dev.32.9): the session thread's receive step (session in r15). It takes the provider's next received packet without waiting and handles it, again and again, and returns only when none waits; the session sends (acks, replication, kicks) only after it returns. When packets come in at least as fast as the thread handles them it never returns: the receive livelock of 2026-12-01 (docs/re/network.md 'The receive livelock'). kiln.net's receive budget ends a call after a bound (feature net.receive_budget). d6037fd6 0xa232b0, f0d824be 0xa116a0",
       "find": [
-        {"pattern": "40 55 53 56 57 41 54 41 56 41 57 48 8D 6C 24 D0 48 81 EC 30 01 00 00 4C 8B F9 4C 89 AC 24 80 01 00 00 33 DB 0F 1F 40 00 0F 1F 84 00 00 00 00 00 41 0F B6 87 80 00 00 00 84 C0 0F 84 ?? ?? ?? ?? 3C 03 0F 85 ?? ?? ?? ?? 4D 8B 87 ?? ?? ?? ?? 48 8D 4D 98 49 8B 57 10 4C 8B CB E8 ?? ?? ?? ?? 38 5D 98 0F 85 {net/SessionReceiveExit:rel32}"}
+        {
+          "pattern": "40 55 53 56 57 41 54 41 56 41 57 48 8D 6C 24 D0 48 81 EC 30 01 00 00 4C 8B F9 4C 89 AC 24 80 01 00 00 33 DB 0F 1F 40 00 0F 1F 84 00 00 00 00 00 41 0F B6 87 80 00 00 00 84 C0 0F 84 ?? ?? ?? ?? 3C 03 0F 85 ?? ?? ?? ?? 4D 8B 87 ?? ?? ?? ?? 48 8D 4D 98 49 8B 57 10 4C 8B CB E8 ?? ?? ?? ?? 38 5D 98 0F 85 {net/SessionReceiveExit:rel32}"
+        }
       ]
     },
     "net/SessionReceiveEntry": {
       "comment": "mid site, once per call before the loop: xor ebx, ebx; nop (6 bytes, nothing IP-relative)",
       "find": [
-        {"scope": {"symbol": "net/SessionReceiveLoop", "size": 64}, "pattern": "33 DB 0F 1F 40 00 0F 1F 84 00 00 00 00 00 41 0F B6 87 80 00 00 00"}
+        {
+          "scope": {
+            "symbol": "net/SessionReceiveLoop",
+            "size": 64
+          },
+          "pattern": "33 DB 0F 1F 40 00 0F 1F 84 00 00 00 00 00 41 0F B6 87 80 00 00 00"
+        }
       ]
     },
     "net/SessionReceiveNext": {
       "comment": "mid site, at each turn of the loop in the online mode, before the take of the next packet: mov r8, [r15 + ...] (7 bytes, nothing IP-relative). No packet is held here: the turn before freed its own",
       "find": [
-        {"scope": {"symbol": "net/SessionReceiveLoop", "size": 128}, "pattern": "4D 8B 87 ?? ?? ?? ?? 48 8D 4D 98 49 8B 57 10 4C 8B CB E8"}
+        {
+          "scope": {
+            "symbol": "net/SessionReceiveLoop",
+            "size": 128
+          },
+          "pattern": "4D 8B 87 ?? ?? ?? ?? 48 8D 4D 98 49 8B 57 10 4C 8B CB E8"
+        }
       ]
     },
     "@net.receive_exit": {
       "comment": "the loop's own way out when no packet waits (the jne after the take): the function's epilogue, which restores r13 from the frame and pops what the prologue pushed; and each turn frees its packet before it jumps back",
       "find": [
-        {"scope": {"symbol": "net/SessionReceiveExit", "size": 32}, "pattern": "4C 8B AC 24 80 01 00 00 48 81 C4 30 01 00 00 41 5F 41 5E 41 5C 5F 5E 5B 5D C3"},
-        {"scope": {"symbol": "net/SessionReceiveLoop", "size": 1024}, "pattern": "0F B6 87 80 00 00 00 84 C0 74 ?? 3C 03 75 ?? 49 8B 4F 10 49 8B D5 E8 ?? ?? ?? ?? 0F 10 05 ?? ?? ?? ?? 0F 11 45 18 E9"}
+        {
+          "scope": {
+            "symbol": "net/SessionReceiveExit",
+            "size": 32
+          },
+          "pattern": "4C 8B AC 24 80 01 00 00 48 81 C4 30 01 00 00 41 5F 41 5E 41 5C 5F 5E 5B 5D C3"
+        },
+        {
+          "scope": {
+            "symbol": "net/SessionReceiveLoop",
+            "size": 1024
+          },
+          "pattern": "0F B6 87 80 00 00 00 84 C0 74 ?? 3C 03 75 ?? 49 8B 4F 10 49 8B D5 E8 ?? ?? ?? ?? 0F 10 05 ?? ?? ?? ?? 0F 11 45 18 E9"
+        }
+      ]
+    },
+    "net/SessionKickMachine": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 48 89 7C 24 10 55 48 8D AC 24 A0 FA FF FF 48 81 EC 60 06 00 00 33 C0 89 95 24 05 00 00 33 FF 48 89 44 24 34 89 44 24 3C 48 8D 54 24 20 88 44 24 58 0F 57 C0 F3 0F 7F 44 24 40 48 8D 45 88 48 8B D9 66 0F 6F 05 ?? ?? ?? ?? 48 81 C1 C8 78 00 00"
+        }
+      ]
+    },
+    "@net.session_kick_command": {
+      "comment": "the command it queues: type 3 (kick machine), then the queue's count of commands sent",
+      "find": [
+        {
+          "scope": {
+            "symbol": "net/SessionKickMachine",
+            "size": 256
+          },
+          "pattern": "44 88 85 28 05 00 00"
+        },
+        {
+          "scope": {
+            "symbol": "net/SessionKickMachine",
+            "size": 256
+          },
+          "pattern": "C6 44 24 28 03 0F 11 85 08 05 00 00 E8 ?? ?? ?? ?? F0 FF 83 C0 78 00 00"
+        }
+      ]
+    },
+    "@net.account_kick": {
+      "comment": "the game's own callers (account actions, GameServer thread): kick = ban 0 unless the record's flag bit 0 is set, ban = ban 1; the machine handle is the player record's peer (gs.records + rec.peer)",
+      "find": [
+        {
+          "pattern": "41 F6 86 F0 01 00 00 01 75 ?? 41 8B 96 E4 01 00 00 45 33 C0 49 8B 4F {net/gs.session:d8} E8 {net/SessionKickMachine:rel32}"
+        },
+        {
+          "pattern": "49 8B 4F {net/gs.session:d8} 41 B0 01 41 C6 87 ?? ?? 00 00 01 41 8B 96 E4 01 00 00 E8 {net/SessionKickMachine:rel32}"
+        }
       ]
     }
   },
   "constants": {
-    "net/gs.sockets": {"min_votes": 2},
-    "net/sockets.machines": {"min_votes": 1},
-    "net/machine.stride": {"value": 32},
-    "net/machine.sockets": {"min_votes": 1},
-    "net/channel": {"value": 12},
-    "net/gs.machines": {"min_votes": 1},
-    "net/gs.machine_count": {"min_votes": 1},
-    "net/after_sync.gs_register": {"value": 13},
-    "net/channel.mode": {"value": 3},
-    "net/gs.records": {"min_votes": 2},
-    "net/rec.stride": {"min_votes": 2},
-    "net/rec.count": {"value": 16},
-    "net/rec.state": {"min_votes": 2},
-    "net/rec.peer": {"min_votes": 1},
-    "net/rec.account": {"min_votes": 1},
-    "net/rec.name": {"min_votes": 1},
-    "net/rec.entity": {"min_votes": 1},
-    "net/online.pool": {"min_votes": 1, "comment": "online object -> its packet pool (inline; 2048 packets of 1528 bytes on d6037fd6 and f0d824be)"},
-    "net/pool.used": {"min_votes": 1, "comment": "pool -> u32 elements in use"},
-    "net/pool.peak": {"min_votes": 1, "comment": "pool -> u32 the most ever in use"},
-    "net/pool.allocs": {"min_votes": 1, "comment": "pool -> u64 allocations ever"},
-    "net/pool.capacity": {"min_votes": 1, "comment": "pool -> u32 elements"},
-    "net/pool.stride": {"min_votes": 1, "comment": "pool -> u32 bytes per element"},
-    "net/session.provider": {"min_votes": 1, "comment": "session -> the online provider wrapper (the packet allocation's second argument)"},
-    "net/provider.online": {"min_votes": 1, "comment": "online provider wrapper -> the online object"}
+    "net/gs.sockets": {
+      "min_votes": 2
+    },
+    "net/sockets.machines": {
+      "min_votes": 1
+    },
+    "net/machine.stride": {
+      "value": 32
+    },
+    "net/machine.sockets": {
+      "min_votes": 1
+    },
+    "net/channel": {
+      "value": 12
+    },
+    "net/gs.machines": {
+      "min_votes": 1
+    },
+    "net/gs.machine_count": {
+      "min_votes": 1
+    },
+    "net/after_sync.gs_register": {
+      "value": 13
+    },
+    "net/channel.mode": {
+      "value": 3
+    },
+    "net/gs.records": {
+      "min_votes": 2
+    },
+    "net/rec.stride": {
+      "min_votes": 2
+    },
+    "net/rec.count": {
+      "value": 16
+    },
+    "net/rec.state": {
+      "min_votes": 2
+    },
+    "net/rec.peer": {
+      "min_votes": 1
+    },
+    "net/rec.account": {
+      "min_votes": 1
+    },
+    "net/rec.name": {
+      "min_votes": 1
+    },
+    "net/rec.entity": {
+      "min_votes": 1
+    },
+    "net/online.pool": {
+      "min_votes": 1,
+      "comment": "online object -> its packet pool (inline; 2048 packets of 1528 bytes on d6037fd6 and f0d824be)"
+    },
+    "net/pool.used": {
+      "min_votes": 1,
+      "comment": "pool -> u32 elements in use"
+    },
+    "net/pool.peak": {
+      "min_votes": 1,
+      "comment": "pool -> u32 the most ever in use"
+    },
+    "net/pool.allocs": {
+      "min_votes": 1,
+      "comment": "pool -> u64 allocations ever"
+    },
+    "net/pool.capacity": {
+      "min_votes": 1,
+      "comment": "pool -> u32 elements"
+    },
+    "net/pool.stride": {
+      "min_votes": 1,
+      "comment": "pool -> u32 bytes per element"
+    },
+    "net/session.provider": {
+      "min_votes": 1,
+      "comment": "session -> the online provider wrapper (the packet allocation's second argument)"
+    },
+    "net/provider.online": {
+      "min_votes": 1,
+      "comment": "online provider wrapper -> the online object"
+    },
+    "net/gs.session": {
+      "min_votes": 2,
+      "comment": "GameServer -> the session (the same object as the socket set's first word)"
+    }
   },
   "features": {
-    "net.client_guard": {"symbols": ["net/CreateTemplateCall", "@net.create_fields", "net/CreateTemplateMiss"], "constants": ["net/create.entity", "net/create.parent"]},
-    "net.gate": {"symbols": ["net/MachineLogin"], "constants": ["net/gs.machines"]},
-    "net.withhold": {"symbols": ["net/ReplicationEnqueue", "@net.player_state_map", "@net.state_in_heap"], "constants": ["net/player.state_map", "spawn/storage.entity_map", "spawn/storage.entity_map_cap", "spawn/storage.entity_records", "spawn/record.parent", "spawn/record.template", "spawn/record.id"]},
+    "net.client_guard": {
+      "symbols": [
+        "net/CreateTemplateCall",
+        "@net.create_fields",
+        "net/CreateTemplateMiss"
+      ],
+      "constants": [
+        "net/create.entity",
+        "net/create.parent"
+      ]
+    },
+    "net.gate": {
+      "symbols": [
+        "net/MachineLogin"
+      ],
+      "constants": [
+        "net/gs.machines"
+      ]
+    },
+    "net.withhold": {
+      "symbols": [
+        "net/ReplicationEnqueue",
+        "@net.player_state_map",
+        "@net.state_in_heap"
+      ],
+      "constants": [
+        "net/player.state_map",
+        "spawn/storage.entity_map",
+        "spawn/storage.entity_map_cap",
+        "spawn/storage.entity_records",
+        "spawn/record.parent",
+        "spawn/record.template",
+        "spawn/record.id"
+      ]
+    },
     "net.transport": {
-      "symbols": ["@net.machines", "net/ServerReceive", "net/SyncReturn", "net/SyncSockets", "@net.machine_lookup", "net/SessionRead",
-                  "@net.free_call", "net/SessionFree", "net/SessionAlloc", "net/SessionCommit", "net/SendLoginResult", "@net.abort_call", "net/SessionAbort", "@net.channel_modes"],
-      "constants": ["net/gs.machines", "net/gs.machine_count", "net/after_sync.gs_register", "net/gs.sockets", "net/sockets.machines", "net/machine.stride", "net/machine.sockets", "net/channel",
-                    "net/channel.mode"]
+      "symbols": [
+        "@net.machines",
+        "net/ServerReceive",
+        "net/SyncReturn",
+        "net/SyncSockets",
+        "@net.machine_lookup",
+        "net/SessionRead",
+        "@net.free_call",
+        "net/SessionFree",
+        "net/SessionAlloc",
+        "net/SessionCommit",
+        "net/SendLoginResult",
+        "@net.abort_call",
+        "net/SessionAbort",
+        "@net.channel_modes"
+      ],
+      "constants": [
+        "net/gs.machines",
+        "net/gs.machine_count",
+        "net/after_sync.gs_register",
+        "net/gs.sockets",
+        "net/sockets.machines",
+        "net/machine.stride",
+        "net/machine.sockets",
+        "net/channel",
+        "net/channel.mode"
+      ]
     },
     "net.players": {
-      "symbols": ["@net.records"],
-      "constants": ["net/gs.records", "net/rec.stride", "net/rec.count", "net/rec.state", "net/rec.peer", "net/rec.account",
-                    "net/rec.name", "net/rec.entity"]
+      "symbols": [
+        "@net.records"
+      ],
+      "constants": [
+        "net/gs.records",
+        "net/rec.stride",
+        "net/rec.count",
+        "net/rec.state",
+        "net/rec.peer",
+        "net/rec.account",
+        "net/rec.name",
+        "net/rec.entity"
+      ]
     },
-    "net.kick": {"symbols": ["net/SendLoginResult"], "constants": ["net/gs.sockets"]},
-    "net.transport_take": {"symbols": ["net/ServerMachineRead"], "constants": ["net/channel"]},
-    "net.packet_pool": {"symbols": ["net/PacketPoolAlloc", "@net.packet_pool", "net/PoolAlloc", "@net.session_provider"],
-                        "constants": ["net/gs.session", "net/session.provider", "net/provider.online", "net/online.pool", "net/pool.used", "net/pool.peak",
-                                      "net/pool.allocs", "net/pool.capacity", "net/pool.stride"]},
+    "net.kick": {
+      "symbols": [
+        "net/SendLoginResult"
+      ],
+      "constants": [
+        "net/gs.sockets"
+      ]
+    },
+    "net.transport_take": {
+      "symbols": [
+        "net/ServerMachineRead"
+      ],
+      "constants": [
+        "net/channel"
+      ]
+    },
+    "net.packet_pool": {
+      "symbols": [
+        "net/PacketPoolAlloc",
+        "@net.packet_pool",
+        "net/PoolAlloc",
+        "@net.session_provider"
+      ],
+      "constants": [
+        "net/gs.session",
+        "net/session.provider",
+        "net/provider.online",
+        "net/online.pool",
+        "net/pool.used",
+        "net/pool.peak",
+        "net/pool.allocs",
+        "net/pool.capacity",
+        "net/pool.stride"
+      ]
+    },
     "net.receive_budget": {
-      "symbols": ["net/SessionReceiveLoop", "net/SessionReceiveEntry", "net/SessionReceiveNext", "net/SessionReceiveExit", "@net.receive_exit"],
+      "symbols": [
+        "net/SessionReceiveLoop",
+        "net/SessionReceiveEntry",
+        "net/SessionReceiveNext",
+        "net/SessionReceiveExit",
+        "@net.receive_exit"
+      ],
       "qualification": {
         "side": "server",
         "level": "static",
         "builds": [
-          {"exe_sha256": "f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2", "steam_build": 26430253, "constants": {}},
-          {"exe_sha256": "d6037fd60049a7f4a596f8d5015441e27ffa8d607893ed57231d8cb1c08a3605", "steam_build": 27054986, "constants": {}},
-          {"exe_sha256": "3eda8e4e573afc5cea38620d1cc00edfc9944ccab1dc2a9fe8360dfe7c3ed956", "steam_build": 27094742, "constants": {}},
-          {"exe_sha256": "41bef0566eefafc2c40e44d40d3c95249c718958f11a4677980a063e9fa35ea3", "steam_build": 27235125, "constants": {}}
+          {
+            "exe_sha256": "f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2",
+            "steam_build": 26430253,
+            "constants": {}
+          },
+          {
+            "exe_sha256": "d6037fd60049a7f4a596f8d5015441e27ffa8d607893ed57231d8cb1c08a3605",
+            "steam_build": 27054986,
+            "constants": {}
+          },
+          {
+            "exe_sha256": "3eda8e4e573afc5cea38620d1cc00edfc9944ccab1dc2a9fe8360dfe7c3ed956",
+            "steam_build": 27094742,
+            "constants": {}
+          },
+          {
+            "exe_sha256": "41bef0566eefafc2c40e44d40d3c95249c718958f11a4677980a063e9fa35ea3",
+            "steam_build": 27235125,
+            "constants": {}
+          }
         ],
         "runtime_requirement": "kiln.net (init_health, through KilnApi.feature \"qualified/net.receive_budget\", since 0.2.0-dev.32.9) installs the receive budget only on these exact server SHAs. The budget sets rip on the game's session thread, and its safety rests on more than the patterns hold: the take (0xa05fb0) and the free (0x9e3680) each take and drop their own lock, the turn before the take has freed its packet and holds nothing, the caller (0xa22a20) ignores the step's return value and sends right after it, and the session thread's own loop (0xa1b830) calls the next step at once when a step overran. Server 27094742 (3eda8e4e): the take (0xa06540), the free (0x9e3c10), the caller (0xa22fb0), the session thread's loop (0xa1bdc0), the receive loop (0xa23840) and the pool functions are the same bodies as on 27054986 (addresses masked), and so are their callees but for the CRT memset's relocated table. A new build stays on the game's own receive step until that is re-read on its exe and one entry is added here (and in test_net_health.py BUILDS, which checks each entry against its exe)."
       }
+    },
+    "net.disconnect": {
+      "symbols": [
+        "net/SessionKickMachine",
+        "@net.session_kick_command",
+        "@net.account_kick"
+      ],
+      "constants": [
+        "net/gs.session"
+      ]
     }
   }
 }

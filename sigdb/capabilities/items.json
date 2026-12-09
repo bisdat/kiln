@@ -888,7 +888,7 @@
         "Events.On<PlayerEquippingEvent>"
       ],
       "evidence": [
-        "sigdb/symbols/server.d/dev28-07-cancelable-events.json:196",
+        "sigdb/symbols/server.d/decisions.json:196",
         "managed/services/Kiln.Items/EquipDecisions.cs:231-271",
         "managed/services/Kiln.Players/PlayerStateEvents.cs:646-668"
       ],
@@ -2661,7 +2661,7 @@
         "Kiln.Items.GiveRecipeResult"
       ],
       "evidence": [
-        "sigdb/symbols/server.d/items.json:562",
+        "sigdb/symbols/server.d/items.json:1188",
         "native/services/items/items.cpp:2346",
         "native/services/items/engine.cpp:563-603",
         "managed/services/Kiln.Items/Items.cs:319"

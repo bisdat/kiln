@@ -449,7 +449,7 @@
         "native/services/net/game.cpp:247-258"
       ],
       "confidence": "checked",
-      "note": "gs.session is read to find the session argument, not written through. The dedicated server's only (kiln.net: g_side == 0): a hosted world keeps a refused peer blocked, and the client declares none of the feature's names (sigdb/symbols/client.d/dev28-15a-net-admission.json, since 0.2.0-dev.32.14)"
+      "note": "gs.session is read to find the session argument, not written through. The dedicated server's only (kiln.net: g_side == 0): a hosted world keeps a refused peer blocked, and the client declares none of the feature's names (client.d/net.json is standalone without net.disconnect, since 0.2.0-dev.32.14)"
     },
     "net.entity_hold": {
       "kind": "managed-row",

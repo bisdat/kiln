@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Read-only exact-build checks for kiln.markers' map pin colours (GitHub issue 162; sigdb feature markers.map_pin_color
-in sigdb/symbols/client.d/dev31-markers-map-color.json; docs/re/map.md "The pin colour"). These tests never execute a
+in sigdb/symbols/client.d/markers.json; docs/re/map.md "The pin colour"). These tests never execute a
 game binary.
 
 A Map marker's Rgba becomes the nearest of the game's 8 custom-marker colours: kiln.markers writes that colour's scheme
@@ -29,7 +29,7 @@ from sigdb_check import Resolver
 ROOT = Path(__file__).resolve().parents[3]
 ENV = "KILN_MARKERS_CLIENT_EXE"
 SHA = "5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77"  # client 26430625
-FRAGMENT = ROOT / "sigdb/symbols/client.d/dev31-markers-map-color.json"
+FRAGMENT = ROOT / "sigdb/symbols/client.d/markers.json"
 FEATURE = "markers.map_pin_color"
 # client 26430625
 ICON_DRAW = 0xD7A4C0      # void(canvas, const MapEntry* entry, const ItemDraw* item): one marker-layer item on the map
@@ -45,7 +45,7 @@ class MapColorDefinitions(unittest.TestCase):
     def test_the_feature_names_its_guards_and_the_colour_constants(self):
         doc = json.loads(FRAGMENT.read_text())
         self.assertEqual("client", doc["side"])
-        self.assertNotIn("extends", doc)  # a client-only definition: no server twin
+        self.assertEqual("server.d/markers.json", doc["extends"])  # client overlay extending server.d/markers.json
         feature = doc["features"][FEATURE]
         self.assertEqual(sorted(["markers/MapIconDraw", "@markers/CanvasItem.draw", "@markers/MapIconDraw.color",
                                  "@markers/CustomPins.color"]), sorted(feature["symbols"]))

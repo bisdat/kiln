@@ -921,8 +921,8 @@
       "producer": "core",
       "class": 1,
       "evidence": [
-        "sigdb/symbols/server.d/dev28-07-cancelable-events.json:4",
-        "sigdb/symbols/server.d/dev28-07-cancelable-events.json:202"
+        "sigdb/symbols/server.d/decisions.json:4",
+        "sigdb/symbols/server.d/decisions.json:202"
       ],
       "confidence": "checked",
       "note": "leads only: nothing in native/, managed/ or mods/ names events/MarkRecordWritten, events/MarkIteratorWritten or the row (the file's comment: nothing hooks them in v1). A future consumer must reclassify"
@@ -936,7 +936,7 @@
       "producer": "core",
       "class": 1,
       "evidence": [
-        "sigdb/symbols/server.d/dev28-07-cancelable-events.json:154"
+        "sigdb/symbols/server.d/decisions.json:154"
       ],
       "confidence": "checked",
       "note": "no consumer: nothing names the row or events/storage.players_mask; kiln.world's game_programs reads and forces the same offset under its own name world/storage.players_mask (feature world.systems), which is that row's"
@@ -1086,7 +1086,7 @@
         "Hooks.TryModule"
       ],
       "evidence": [
-        "sigdb/symbols/server.d/dev29-xhl-foreign-modules.json:3",
+        "sigdb/symbols/server.d/hooks.json:361",
         "native/core/src/services/hooks.cpp:458",
         "managed/services/Kiln.Hooks/HooksCapabilities.cs:15-17",
         "managed/services/Kiln.Hooks/HooksCapabilities.cs:44"
@@ -1109,7 +1109,7 @@
         ]
       },
       "evidence": [
-        "sigdb/symbols/server.d/dev28-03-camera.json:6",
+        "sigdb/symbols/server.d/hooks.json:355",
         "native/core/src/services/hooks.cpp:794-795",
         "native/services/camera/camera.cpp:379"
       ],
@@ -1164,7 +1164,7 @@
         "Kiln.Sigs.*.Invoke"
       ],
       "evidence": [
-        "sigdb/symbols/server.d/dev28-06b-typed-hooks.json:82",
+        "sigdb/symbols/server.d/hooks.json:358",
         "native/core/src/services/hooks.cpp:743-760",
         "managed/services/Kiln.Hooks/HooksCapabilities.cs:13",
         "managed/services/Kiln.Sigs/Sigs.g.cs:130"
@@ -2317,7 +2317,7 @@
         }
       ],
       "evidence": [
-        "sigdb/symbols/client.d/dev28-16e-cloth-chains.json:4",
+        "sigdb/symbols/client.d/models-physics.json:4",
         "mods/tests/model-physics-client/ModelPhysicsClientMod.cs:21",
         "mods/tests/model-physics-client/ModelPhysicsClientMod.cs:48"
       ],
@@ -2339,7 +2339,7 @@
         }
       ],
       "evidence": [
-        "sigdb/symbols/client.d/dev28-16e-cloth-chains.json:4",
+        "sigdb/symbols/client.d/models-physics.json:4",
         "mods/tests/model-physics-client/ModelPhysicsClientMod.cs:20",
         "mods/tests/model-physics-client/ModelPhysicsClientMod.cs:48"
       ],
@@ -2716,7 +2716,7 @@
         "Ui.Inventory.AddChestButton"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/dev31-ui-native.json:92",
+        "sigdb/symbols/client.d/ui.json:830",
         "native/core/src/services/ui_native_chest.cpp:28-41",
         "native/core/src/services/ui_native_chest.cpp:43-63",
         "native/core/src/services/ui_native_chest.cpp:72-91",
@@ -3595,7 +3595,7 @@
         "Notices.Show"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/dev31-xp-line.json:174",
+        "sigdb/symbols/client.d/ui-game-hud.json:262",
         "native/core/src/services/ui_native_hudline.cpp:169-200",
         "native/core/src/services/ui_native_hudline.cpp:185-264",
         "native/core/src/services/ui_native_hudline.cpp:266-290",
@@ -3678,7 +3678,7 @@
         "Notices.Show"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/dev31-xp-line.json:143",
+        "sigdb/symbols/client.d/ui-game-hud.json:231",
         "native/core/src/services/ui_native_hudline.cpp:10-30",
         "native/core/src/services/ui_native_hudline.cpp:103-117",
         "native/core/src/services/ui_native_hudline.cpp:136-167",
@@ -3788,7 +3788,7 @@
         }
       ],
       "evidence": [
-        "sigdb/symbols/client.d/ui.json:572",
+        "sigdb/symbols/client.d/ui.json:637",
         "native/services/ui/game.cpp:590-600",
         "native/services/ui/game.cpp:538-542",
         "native/services/ui/game.cpp:443-477",
@@ -3890,7 +3890,7 @@
         "Ui.Values.SubscribeSlots"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/dev28-05a-value-providers.json:536",
+        "sigdb/symbols/client.d/ui-values.json:536",
         "native/core/src/services/ui_values_slots.cpp:182-196",
         "native/core/src/services/ui_values_slots.cpp:281-301",
         "native/core/src/services/ui_values_slots.cpp:324-367",
@@ -3952,7 +3952,7 @@
         "Ui.Inventory.TintWhen"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/dev31-ui-native.json:75",
+        "sigdb/symbols/client.d/ui.json:813",
         "native/core/src/services/ui_native_tints.cpp:5-9",
         "native/core/src/services/ui_native_tints.cpp:27-69",
         "native/core/src/services/ui_native_tints.cpp:85-96"
@@ -3989,7 +3989,7 @@
         }
       ],
       "evidence": [
-        "sigdb/symbols/client.d/ui.json:595",
+        "sigdb/symbols/client.d/ui.json:660",
         "native/services/ui/game.cpp:403-423",
         "native/services/ui/game.cpp:609",
         "native/services/ui/game.cpp:636-639"
@@ -4202,7 +4202,7 @@
         "Ui.Values.ItemBar"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/dev28-05a-value-providers.json:401",
+        "sigdb/symbols/client.d/ui-values.json:401",
         "native/core/src/services/ui_values_bars.cpp:72-91",
         "native/core/src/services/ui_values_bars.cpp:160-176",
         "native/core/src/services/ui_values.cpp:534-541",
@@ -4270,7 +4270,7 @@
         "Ui.Values.HeldBar"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/dev28-05a-value-providers.json:475",
+        "sigdb/symbols/client.d/ui-values.json:475",
         "native/core/src/services/ui_values_update.cpp:236-248",
         "native/core/src/services/ui_values_update.cpp:304-315",
         "native/core/src/services/ui_values_update.cpp:362-388",
@@ -4330,7 +4330,7 @@
         "Ui.Values.Hud"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/dev28-05a-value-providers.json:458",
+        "sigdb/symbols/client.d/ui-values.json:458",
         "native/core/src/services/ui_values_update.cpp:236-248",
         "native/core/src/services/ui_values_update.cpp:278-283",
         "native/core/src/services/ui_values_update.cpp:304-315",
@@ -4393,7 +4393,7 @@
         "Ui.Values.SlotBar"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/dev28-05a-value-providers.json:435",
+        "sigdb/symbols/client.d/ui-values.json:435",
         "native/core/src/services/ui_values_bars.cpp:72-91",
         "native/core/src/services/ui_values_bars.cpp:150-153",
         "native/core/src/services/ui_values_bars.cpp:178-186",
@@ -4435,7 +4435,7 @@
         "Ui.Values.CloseTooltipDetails"
       ],
       "evidence": [
-        "sigdb/symbols/client.d/dev28-05a-value-providers.json:514",
+        "sigdb/symbols/client.d/ui-values.json:514",
         "native/core/src/services/ui_values_lines.cpp:5-17",
         "native/core/src/services/ui_values_lines.cpp:216-246",
         "native/core/src/services/ui_values_lines.cpp:285-305",
@@ -4453,8 +4453,8 @@
       "producer": "core",
       "class": 1,
       "evidence": [
-        "sigdb/symbols/server.d/dev28-06b-typed-hooks.json:9-11",
-        "sigdb/symbols/server.d/dev28-06b-typed-hooks.json:84",
+        "sigdb/symbols/server.d/time.json:246-253",
+        "sigdb/symbols/server.d/time.json:441",
         "managed/services/Kiln.Sigs/Sigs.g.cs:1295"
       ],
       "confidence": "checked",

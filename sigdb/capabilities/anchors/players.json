@@ -73,8 +73,8 @@
     "native/services/players/progression.cpp:1902-1905": "int reachable(uint32_t",
     "native/services/players/progression.cpp:2100-2103": "g_xp_seen_ok = feat(\"",
     "native/services/players/progression_internal.h:1-12": "// SPDX-License-Identifier",
-    "sigdb/symbols/server.d/dev32-knowledge-share.json:50-56": "\"@players/XpGained.fields",
-    "sigdb/symbols/server.d/dev32-knowledge-share.json:111-119": "\"players.xp_gained\":",
-    "sigdb/symbols/server.d/progression.json:119": "\"find\": [\n{\n\"scope\": {\n\"symbol\": \"players/KnowledgePoints\","
+    "sigdb/symbols/server.d/progression.json:119": "\"find\": [\n{\n\"scope\": {\n\"symbol\": \"players/KnowledgePoints\",",
+    "sigdb/symbols/server.d/progression.json:129-135": "\"@players/XpGained.fields",
+    "sigdb/symbols/server.d/progression.json:300-308": "\"players.xp_gained\":"
   }
 }
