@@ -1,11 +1,15 @@
-// /saves: save slots and backups of the selected game.
-import { useQuery } from "@tanstack/react-query";
+// /saves: per-profile save isolation status, logical world/character slots with archive-to-free-slot,
+// managed save archives, raw save files, and save backups of the selected game.
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Archive, MoreHorizontal } from "lucide-react";
+import { useState } from "react";
 import * as api from "../api/commands";
-import type { SaveSlot } from "../api/commands";
-import { qk, useGame } from "../api/hooks";
+import type { LogicalSaveSlot, SaveSlot } from "../api/commands";
+import { qk, useGame, useGameStatus } from "../api/hooks";
+import { ArchiveSlotModal, ProfileSavesCard, SaveArchivesCard, formatSlotLabel } from "../components/SaveArchives";
 import { SaveBackups } from "../components/SaveBackups";
 import { useT, type TFunction } from "../i18n";
-import { Badge, Button, Card, EmptyState, Page, PageHeader, Table, errorText, fmtAgo, fmtBytes, toast, type Column } from "../ui";
+import { Badge, Banner, Button, Card, EmptyState, Menu, Page, PageHeader, Table, errorText, fmtAgo, fmtBytes, toast, type Column } from "../ui";
 
 /** A slot's kind as a word (lower case: the Badge capitalizes it). */
 function kindWord(t: TFunction, kind: SaveSlot["kind"]): string {
@@ -19,26 +23,177 @@ function kindWord(t: TFunction, kind: SaveSlot["kind"]): string {
 
 export default function SavesPage() {
   const t = useT();
+  const qc = useQueryClient();
   const { game } = useGame();
-  const slots = useQuery({ queryKey: qk.saves(game?.id ?? ""), queryFn: () => api.savesList(game!.id), enabled: !!game });
+  const status = useGameStatus(game?.id);
+  const rawFiles = useQuery({ queryKey: qk.saves(game?.id ?? ""), queryFn: () => api.savesList(game!.id), enabled: !!game });
+  const logicalSlots = useQuery({ queryKey: qk.saveSlots(game?.id ?? ""), queryFn: () => api.savesSlots(game!.id), enabled: !!game });
+  const profileSaves = useQuery({ queryKey: qk.profileSaves(game?.id ?? ""), queryFn: () => api.savesProfileStatus(game!.id), enabled: !!game });
+  const [archiving, setArchiving] = useState<{ slot: LogicalSaveSlot; freeSlot: boolean } | null>(null);
+
   if (!game) return <Page><PageHeader title={t("saves.title")} sub={t("saves.noGame")} /></Page>;
-  const cols: Column<SaveSlot>[] = [
+  const running = !!status.data?.running;
+
+  const refreshAll = () => {
+    qc.invalidateQueries({ queryKey: qk.saveSlots(game.id) });
+    qc.invalidateQueries({ queryKey: qk.saves(game.id) });
+    qc.invalidateQueries({ queryKey: qk.saveArchives(game.id) });
+    qc.invalidateQueries({ queryKey: qk.profileSaves(game.id) });
+    qc.invalidateQueries({ queryKey: qk.backups(game.id) });
+    void qc.resetQueries({ queryKey: ["saves_archive_slots", game.id] });
+  };
+
+  const slotRows = logicalSlots.data ?? [];
+  const worldCount = slotRows.filter((s) => s.kind === "world").length;
+  const charCount = slotRows.filter((s) => s.kind === "character").length;
+  const hasKsd = slotRows.some((s) => s.format === "ksd");
+  const slotSub = slotRows.length === 0
+    ? undefined
+    : hasKsd
+      ? t("saves.slotUsageKsd", { worlds: worldCount, characters: charCount })
+      : t("saves.slotUsageSimple", { worlds: worldCount, characters: charCount });
+
+  const logicalCols: Column<LogicalSaveSlot>[] = [
+    {
+      key: "name",
+      header: t("saves.col.save"),
+      width: "minmax(0, 1.5fr)",
+      render: (s) => (
+        <span className="k-row" style={{ gap: 6, minWidth: 0 }}>
+          <span className={s.displayName ? "k-ellipsis" : "k-mono k-ellipsis"} style={{ fontWeight: 500 }}>
+            {s.displayName ?? s.primaryFile}
+          </span>
+          {s.displayName && <span className="k-mono k-muted">{s.primaryFile}</span>}
+          {s.fileCount > 1 && <Badge tone="idle">{t("saves.fileCount", { count: s.fileCount })}</Badge>}
+          {s.hasKilnData && <Badge tone="idle">{t("saves.kilnDataBadge")}</Badge>}
+          {s.steamCloud && <Badge tone="idle">{t("saves.steamCloudBadge")}</Badge>}
+        </span>
+      ),
+    },
+    {
+      key: "kind",
+      header: t("saves.col.kind"),
+      width: "110px",
+      render: (s) => <Badge tone={s.kind === "character" ? "ember" : "idle"}>{kindWord(t, s.kind)}</Badge>,
+    },
+    {
+      key: "slot",
+      header: t("saves.col.slot"),
+      width: "minmax(0, 0.9fr)",
+      render: (s) => <span className="k-mono k-muted">{formatSlotLabel(s.kind, s.format, s.slotKey, s.slotIndex)}</span>,
+    },
+    {
+      key: "modified",
+      header: t("saves.col.changed"),
+      width: "120px",
+      sort: (a, b) => a.modified.localeCompare(b.modified),
+      render: (s) => fmtAgo(s.modified),
+    },
+    {
+      key: "size",
+      header: t("saves.col.size"),
+      width: "90px",
+      align: "right",
+      render: (s) => <span className="k-num">{fmtBytes(s.size)}</span>,
+    },
+    {
+      key: "act",
+      header: "",
+      width: "160px",
+      align: "right",
+      render: (s) => (
+        <span className="k-row" style={{ justifyContent: "flex-end", gap: 4 }}>
+          <Button
+            size="s"
+            icon={<Archive />}
+            disabled={running}
+            title={running ? t("saveArchives.closeGame") : undefined}
+            onClick={() => setArchiving({ slot: s, freeSlot: true })}
+          >
+            {t("saveArchives.freeSlot")}
+          </Button>
+          <Menu
+            label={t("saveArchives.more", { name: s.displayName ?? s.primaryFile })}
+            icon={<MoreHorizontal />}
+            items={[
+              {
+                label: t("saveArchives.archiveSlot"),
+                icon: <Archive />,
+                onSelect: () => setArchiving({ slot: s, freeSlot: false }),
+              },
+            ]}
+          />
+        </span>
+      ),
+    },
+  ];
+
+  const fileCols: Column<SaveSlot>[] = [
     { key: "file", header: t("saves.col.file"), width: "minmax(0, 1.4fr)", render: (s) => <span className="k-mono">{s.file}</span> },
     { key: "kind", header: t("saves.col.kind"), width: "110px", render: (s) => <Badge tone={s.kind === "character" ? "ember" : "idle"}>{kindWord(t, s.kind)}</Badge> },
     { key: "modified", header: t("saves.col.changed"), width: "minmax(0, 1fr)", sort: (a, b) => a.modified.localeCompare(b.modified), render: (s) => fmtAgo(s.modified) },
     { key: "size", header: t("saves.col.size"), width: "90px", align: "right", render: (s) => <span className="k-num">{fmtBytes(s.size)}</span> },
   ];
-  const dir = slots.data?.[0]?.path.replace(/[\\/][^\\/]+$/, "");
+
+  const firstPath = rawFiles.data?.[0]?.path ?? slotRows[0]?.primaryPath;
+  const dir = firstPath?.replace(/[\\/][^\\/]+$/, "");
+  const ps = profileSaves.data;
+
   return (
     <Page>
-      <PageHeader title={t("saves.title")} sub={t("saves.sub", { count: slots.data?.length ?? 0 })} />
-      <Card flush title={t("saves.files")} sub={slots.data?.[0]?.steamId ? t("saves.steamUser", { id: slots.data[0].steamId }) : undefined}
-        actions={dir && <Button size="s" onClick={() => api.appOpenPath(dir).catch((e) => toast.error(e))}>{t("saves.openFolder")}</Button>}>
-        {slots.error ? <EmptyState title={t("saves.unavailable")} hint={errorText(slots.error)} /> : (
-          <Table aria-label={t("saves.files")} columns={cols} rows={slots.data ?? []} rowKey={(s) => s.path} rowHeight={42} empty={<EmptyState title={t("saves.none")} />} />
+      <PageHeader
+        title={t("saves.title")}
+        sub={t("saves.sub", { count: rawFiles.data?.length ?? 0 })}
+        meta={ps && (
+          <span className={ps.isolated ? "k-pill k-tone-gold" : "k-pill k-tone-info"} data-testid="saves-profile-mode-pill">
+            {ps.isolated
+              ? t("profileSaves.pillIsolated", { name: ps.activeProfileName ?? ps.activeProfileId ?? "" })
+              : t("profileSaves.pillShared")}
+          </span>
+        )}
+      />
+      <ProfileSavesCard gameId={game.id} />
+      <Card
+        flush
+        title={t("saves.worldsAndChars")}
+        sub={slotSub}
+        actions={dir && <Button size="s" onClick={() => api.appOpenPath(dir).catch((e) => toast.error(e))}>{t("saves.openFolder")}</Button>}
+      >
+        {running && <div style={{ padding: "0 16px 12px" }}><Banner tone="warn">{t("saves.runningSaves")}</Banner></div>}
+        {logicalSlots.error ? (
+          <EmptyState title={t("saves.unavailable")} hint={errorText(logicalSlots.error)} />
+        ) : (
+          <Table
+            aria-label={t("saves.worldsAndChars")}
+            columns={logicalCols}
+            rows={slotRows}
+            rowKey={(s) => s.primaryPath}
+            rowHeight={46}
+            empty={<EmptyState title={t("saves.noneSlots")} />}
+          />
         )}
       </Card>
+      <SaveArchivesCard gameId={game.id} />
       <SaveBackups gameId={game.id} />
+      <Card
+        flush
+        title={t("saves.files")}
+        sub={rawFiles.data?.[0]?.steamId ? t("saves.steamUser", { id: rawFiles.data[0].steamId }) : undefined}
+        actions={dir && <Button size="s" onClick={() => api.appOpenPath(dir).catch((e) => toast.error(e))}>{t("saves.openFolder")}</Button>}
+      >
+        {rawFiles.error ? <EmptyState title={t("saves.unavailable")} hint={errorText(rawFiles.error)} /> : (
+          <Table aria-label={t("saves.files")} columns={fileCols} rows={rawFiles.data ?? []} rowKey={(s) => s.path} rowHeight={42} empty={<EmptyState title={t("saves.none")} />} />
+        )}
+      </Card>
+      <ArchiveSlotModal
+        open={!!archiving}
+        onClose={() => setArchiving(null)}
+        gameId={game.id}
+        slot={archiving?.slot ?? null}
+        defaultFreeSlot={archiving?.freeSlot ?? true}
+        running={running}
+        onDone={refreshAll}
+      />
     </Page>
   );
 }

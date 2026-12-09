@@ -312,7 +312,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 ### KilnCombatDamageApi — 32 bytes
 - kiln_combat_damage.h `KilnCombatDamageApi.set_dispatcher` @8 `0.2.37` — Sets the one dispatcher (fn NULL: none; hits are untouched from the next step on).
 - kiln_combat_damage.h `KilnCombatDamageApi.status` @16 `0.2.37` — What the service is doing now: whether it is available and installed, its counters and why not.
-- kiln_combat_damage.h `KilnCombatDamageApi.event_parts` @24 `0.2.37` — Original post-armour type weights for a held combat event id, available only during the listener call.
+- kiln_combat_damage.h `KilnCombatDamageApi.event_parts` @24 `0.2.37` — Original post-armour type weights for a held or damaged combat event id, available only during the...
 
 ## services/kiln_combat_hostility.h — service `kiln.combat.hostility`
 ### KilnCombatHostilityApi — 72 bytes

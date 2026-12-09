@@ -40,6 +40,8 @@ internal static partial class Compiler
         public readonly List<string> Add = [];
         /// <summary>Components of its starter it does without.</summary>
         public readonly List<string> Remove = [];
+        /// <summary>Components deep-copied whole from donor templates (component type -> donor template).</summary>
+        public readonly Dictionary<string, string> Copy = new();
         /// <summary>The template's own texts, by slot: language -> slot -> text. Its loca fields name them by a tag derived from its GUID.</summary>
         public readonly JsonObject Texts = new();
         /// <summary>A glTF of the mod's own that it shows, in the mod's folder: its box is the default collision.</summary>
@@ -91,7 +93,7 @@ internal static partial class Compiler
         // a prop that provides a crafting prop is made once the game's table has its place: the item would place a thing whose id the game can't read (see ProvideProp)
         if (p.Waiting) return;
         low.Clone("templates", p.Guid, p.Template, p.Starter, p.Fields, addComponents: p.Add.Count > 0 ? p.Add : null, removeComponents: p.Remove.Count > 0 ? p.Remove : null, texts: p.Texts.Count > 0 ? p.Texts : null,
-            growArrays: p.Grow.Count > 0 ? p.Grow : null);
+            growArrays: p.Grow.Count > 0 ? p.Grow : null, copyComponents: p.Copy.Count > 0 ? p.Copy : null);
         p.Item.Refs["equipment.placedEntity"] = p.Guid.ToString();
         p.Item.Commit(b.Name, b.Description);
         if (b.TweakPlaced.Count > 0) low.Tweak(ctx.Block, "templates", p.Template, b.TweakPlaced);

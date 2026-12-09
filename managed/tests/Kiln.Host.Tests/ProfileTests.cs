@@ -186,4 +186,24 @@ public sealed class ProfileTests : ModsFixture
         Assert.True(r.Ok, r.Message);
         Assert.Equal(hello, mods.Find("hello")!.Directory);
     }
+
+    [Fact]
+    public void Boot_id_is_stamped_into_mods_json_when_provided_and_omitted_otherwise()
+    {
+        InstallHello();
+        var host = new FakeHost();
+        using (var withId = new ModManager(host, ModsDir, DataDir, new ModManagerOptions
+        {
+            KilnVersion = host.Version, HasFeature = host.HasFeature, StateFile = Path.Combine(LogsDir, "mods.txt"),
+            Profile = HostProfile.Legacy, ModsJsonFile = _stateFile,
+            BootId = "5f0c2e9a41b7d3e86a1f4c0b9d2e7a35",
+        }))
+        {
+            withId.LoadAll();
+            Assert.Equal("5f0c2e9a41b7d3e86a1f4c0b9d2e7a35", (string?)State()["bootId"]);
+        }
+        using var withoutId = Manager(host, HostProfile.Legacy);
+        withoutId.LoadAll();
+        Assert.False(State().ContainsKey("bootId"));
+    }
 }

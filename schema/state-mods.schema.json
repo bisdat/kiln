@@ -11,6 +11,7 @@
     "pid": { "type": "integer", "minimum": 1 },
     "written": { "$ref": "common.schema.json#/$defs/time" },
     "generation": { "type": "integer", "minimum": 1 },
+    "bootId": { "type": "string", "pattern": "^[0-9a-f]{32}$", "description": "Since 0.2.0-dev.32.30: boot.json's bootId of the run that wrote this file; readers compare it with boot.json to spot a stale file from an earlier run. Omitted when absent or in older builds." },
     "side": { "$ref": "common.schema.json#/$defs/runSide" },
     "api": { "type": "string", "description": "Kiln.Mods.ApiVersion" },
     "profile": {

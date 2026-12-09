@@ -950,6 +950,13 @@ fn kl801_follows_the_nearest_nuget_config() {
     // the config the templates write: nothing
     std::fs::write(dir.join("nuget.config"), &mapped).unwrap();
     assert!(kl801(&dir, &opts()).is_empty());
+    // Kiln's official hosted feed (frostdev.io/kiln/downloads/<version>/sdk/feed/index.json) is allowed too; third-party URLs still warn
+    let hosted = mapped.replace("PUT-THE-KILN-MDK-NUGET-FOLDER-HERE", "https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json");
+    std::fs::write(dir.join("nuget.config"), &hosted).unwrap();
+    assert!(kl801(&dir, &opts()).is_empty());
+    let third_party = mapped.replace("PUT-THE-KILN-MDK-NUGET-FOLDER-HERE", "https://evil.example/v3/index.json");
+    std::fs::write(dir.join("nuget.config"), &third_party).unwrap();
+    assert_eq!(kl801(&dir, &opts()).len(), 1);
     // without <clear />
     std::fs::write(dir.join("nuget.config"), mapped.replace("    <clear />\n", "")).unwrap();
     let f = kl801(&dir, &opts());
@@ -1004,6 +1011,47 @@ fn every_template_writes_a_nuget_config_that_maps_kiln_to_a_folder() {
         assert!(!tj.contains("\"nuget.config\""), "templates/{name}: template.json leaves nuget.config out");
     }
     assert!(seen >= 30, "{seen} templates that restore Kiln packages");
+}
+
+/// kiln#205 follow-up: nuget-publish.yml must default `unlist` to false so `source=release` never unlists a real
+/// release by accident, while `source=placeholders` always unlists automatically.
+#[test]
+fn nuget_publish_workflow_defaults_release_to_listed_and_unlists_placeholders() {
+    let wf = std::fs::read_to_string(repo().join(".github/workflows/nuget-publish.yml")).unwrap();
+    let unlist_idx = wf.find("\n      unlist:\n").expect("unlist workflow input");
+    let unlist_block = &wf[unlist_idx..wf.len().min(unlist_idx + 400)];
+    let after_unlist = unlist_block.split("\npermissions:").next().unwrap_or(unlist_block);
+    assert!(after_unlist.contains("default: false"), "unlist input must default to false:\n{after_unlist}");
+    assert!(!after_unlist.contains("default: true"), "unlist input must not default to true:\n{after_unlist}");
+    // Effective unlist decision must force true for placeholders and respect inputs.unlist for release,
+    // and both Push and Summary must read that resolved value rather than raw inputs.unlist.
+    assert!(wf.contains("SOURCE == placeholders") || wf.contains("inputs.source == 'placeholders'"),
+        "workflow must unlist placeholders automatically");
+    assert!(!wf.contains("UNLIST: ${{ inputs.unlist }}"),
+        "push/summary must use the resolved unlist decision, not raw inputs.unlist");
+    assert!(wf.contains("UNLIST: ${{ steps.check.outputs.unlist }}"),
+        "push/summary must pass steps.check.outputs.unlist");
+    // Verify the check step shell matrix across all 4 (source, unlist) combinations
+    let script_start = wf.find("if [[ $SOURCE == placeholders").expect("unlist matrix branch");
+    let script_end = script_start + wf[script_start..].find("fi").expect("closing fi") + 2;
+    let branch = &wf[script_start..script_end];
+    for (src, inp, want) in [
+        ("placeholders", "false", "unlist=true"),
+        ("placeholders", "true", "unlist=true"),
+        ("release", "false", "unlist=false"),
+        ("release", "true", "unlist=true"),
+        ("release", "True", "unlist=true"),
+        ("release", "", "unlist=false"),
+    ] {
+        let out = std::process::Command::new("bash")
+            .args(["-c", &format!("set -euo pipefail\nGITHUB_OUTPUT=$(mktemp)\ntrap 'rm -f \"$GITHUB_OUTPUT\"' EXIT\n{branch}\ncat \"$GITHUB_OUTPUT\"")])
+            .env("SOURCE", src)
+            .env("UNLIST_INPUT", inp)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "bash failed for ({src}, {inp}): {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), want, "({src}, {inp})");
+    }
 }
 
 /// A very long value is checked whole: the shipped kiln-publish tag pattern on 100,000 characters once aborted the
@@ -1235,4 +1283,307 @@ fn block_shapes_and_relational_bounds_match_compiler_contract() {
         if row["valid"] != c["schemaValid"] { bad.push(format!("{}: AJV {row}", c["name"])); }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Template clones accept copyComponents (donor by name, GUID, 0x id, or item:<name>) and growArrays (integer 1..64 or
+/// {"count": 1..64, "type": "<TypeName>"}) with no unknown-key warnings, and refuse malformed shapes; AJV agrees.
+#[test]
+fn template_clone_copy_components_and_grow_arrays_schema() {
+    let root = repo();
+    let dir = tmp("template-clone-schema");
+    let guid = "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d40";
+    let donor_guid = "82706b40-61b1-4b8f-8b23-dcec6971bda1";
+    let valid_cases = [
+        ("copy_and_grow_full", serde_json::json!({
+            "format": 1,
+            "templates": {
+                "add": [{
+                    "guid": guid,
+                    "name": "Charos_Door_Clone",
+                    "base": "Prop_Door_Base",
+                    "removeComponents": ["SubEntities"],
+                    "addComponents": ["ColliderResourceComponent", "LogicGraphNodeComponent"],
+                    "copyComponents": {
+                        "Destructible": "Prop_Door_Large_Iron_02",
+                        "Interactable": donor_guid,
+                        "Sound": "0x12345678",
+                        "Light": "item:Prop_Door_Large_Iron_02"
+                    },
+                    "growArrays": {
+                        "ColliderResourceComponent.colliders": 1,
+                        "ColliderResourceComponent.colliders[0].dataArray": { "count": 2, "type": "BoxColliderData" },
+                        "ColliderResourceComponent.colliders[0].joltObjects": 1,
+                        "ColliderResourceComponent.colliders[0].joltObjects[0].shapeIndexList": 2
+                    },
+                    "fields": { "LogicGraphNodeComponent.type": "3c69cf61-bf54-434c-8484-a59e96cf945e" }
+                }]
+            }
+        })),
+        ("grow_object_without_type", serde_json::json!({
+            "format": 1,
+            "templates": {
+                "add": [{
+                    "guid": guid,
+                    "name": "Grow_Obj_Count",
+                    "base": "Prop_Door_Base",
+                    "growArrays": { "ColliderResourceComponent.colliders": { "count": 4 } }
+                }]
+            }
+        })),
+    ];
+    let invalid_cases = [
+        ("copy_array", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Copy_Arr", "base": "Base", "copyComponents": ["Destructible"] }] }
+        })),
+        ("copy_empty_donor", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Copy_Empty", "base": "Base", "copyComponents": { "Destructible": "" } }] }
+        })),
+        ("copy_bad_comp_name", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Copy_Comp", "base": "Base", "copyComponents": { "keen::ecs::Destructible": "Donor" } }] }
+        })),
+        ("grow_zero", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_Zero", "base": "Base", "growArrays": { "a.b": 0 } }] }
+        })),
+        ("grow_over_64", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_65", "base": "Base", "growArrays": { "a.b": 65 } }] }
+        })),
+        ("grow_float", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_Float", "base": "Base", "growArrays": { "a.b": 1.5 } }] }
+        })),
+        ("grow_extra_key", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_Extra", "base": "Base", "growArrays": { "a.b": { "count": 2, "extra": 1 } } }] }
+        })),
+        ("grow_empty_type", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_EmptyType", "base": "Base", "growArrays": { "a.b": { "count": 2, "type": "" } } }] }
+        })),
+        ("grow_empty_key", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_EmptyKey", "base": "Base", "growArrays": { "": 2 } }] }
+        })),
+        ("grow_missing_count", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_MissingCount", "base": "Base", "growArrays": { "a.b": { "type": "BoxColliderData" } } }] }
+        })),
+        ("grow_obj_zero", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_ObjZero", "base": "Base", "growArrays": { "a.b": { "count": 0 } } }] }
+        })),
+        ("grow_obj_over_64", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_Obj65", "base": "Base", "growArrays": { "a.b": { "count": 65 } } }] }
+        })),
+        ("grow_obj_float", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_ObjFloat", "base": "Base", "growArrays": { "a.b": { "count": 1.5 } } }] }
+        })),
+        ("grow_string_count", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_Str", "base": "Base", "growArrays": { "a.b": "2" } }] }
+        })),
+        ("grow_array_value", serde_json::json!({
+            "format": 1,
+            "templates": { "add": [{ "guid": guid, "name": "Bad_Grow_Arr", "base": "Base", "growArrays": ["a.b"] }] }
+        })),
+    ];
+
+    let mut files = Vec::new();
+    let mut expected = Vec::new();
+    for (name, doc) in &valid_cases {
+        let text = doc.to_string();
+        let path = dir.join(name).join("content/a.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        let r = lint::lint_text(&path, &text, &opts());
+        let errs = refuses(&r, &[]);
+        assert!(errs.is_empty(), "{name}: unexpected errors {errs:?}");
+        let unknown_keys: Vec<_> = r.diagnostics.iter().filter(|d| d.code == "KL103").map(|d| d.message.clone()).collect();
+        assert!(unknown_keys.is_empty(), "{name}: unexpected unknown-key warnings {unknown_keys:?}");
+        files.push(path);
+        expected.push(true);
+    }
+    for (name, doc) in &invalid_cases {
+        let text = doc.to_string();
+        let path = dir.join(name).join("content/a.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        let r = lint::lint_text(&path, &text, &opts());
+        assert!(!refuses(&r, &[]).is_empty(), "{name}: expected refusal, got {}", r.to_text());
+        files.push(path);
+        expected.push(false);
+    }
+    if let Some(modules) = ajv_modules(&root) {
+        let rows = ajv_check(&root, &modules, "content-pack.schema.json", &files);
+        assert_eq!(rows.len(), expected.len());
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row["valid"].as_bool(), Some(expected[i]), "AJV mismatch on {}: {row}", files[i].display());
+        }
+    }
+
+    let cat_opts = || LintOptions { catalog: Some(fixtures().join("catalog/client.json")), no_catalog: false, ..Default::default() };
+    let cat_valid = serde_json::json!({
+        "format": 1,
+        "templates": {
+            "add": [{
+                "guid": guid,
+                "name": "Catalog_Copy_Valid",
+                "base": "Enemy_Fixture_Wolf",
+                "copyComponents": {
+                    "Health": "Enemy_Fixture_Wolf",
+                    "Faction": "0000d001-0000-4000-8000-000000000001",
+                    "Destructible": "0x0d000001",
+                    "Interactable": "item:Weapon_Fixture_Sword"
+                }
+            }]
+        }
+    }).to_string();
+    let cat_ok_path = dir.join("catalog_valid/content/a.json");
+    std::fs::create_dir_all(cat_ok_path.parent().unwrap()).unwrap();
+    std::fs::write(&cat_ok_path, &cat_valid).unwrap();
+    let cat_ok = lint::lint_text(&cat_ok_path, &cat_valid, &cat_opts());
+    assert!(refuses(&cat_ok, &[]).is_empty(), "expected catalog-valid copyComponents to pass: {}", cat_ok.to_text());
+
+    let cat_missing = serde_json::json!({
+        "format": 1,
+        "templates": {
+            "add": [{
+                "guid": guid,
+                "name": "Catalog_Copy_Missing",
+                "base": "Missing_Template",
+                "copyComponents": {
+                    "Interactable": "item:Missing_Item"
+                }
+            }]
+        }
+    }).to_string();
+    let cat_bad_path = dir.join("catalog_missing/content/a.json");
+    std::fs::create_dir_all(cat_bad_path.parent().unwrap()).unwrap();
+    std::fs::write(&cat_bad_path, &cat_missing).unwrap();
+    let cat_bad = lint::lint_text(&cat_bad_path, &cat_missing, &cat_opts());
+    let kl401: Vec<_> = cat_bad.diagnostics.iter().filter(|d| d.code == "KL401" && d.severity == Severity::Error).map(|d| d.message.as_str()).collect();
+    assert!(kl401.iter().any(|m| m.contains("Missing_Template")), "expected missing base KL401 error: {}", cat_bad.to_text());
+    assert!(kl401.iter().any(|m| m.contains("Missing_Item")), "expected missing item: donor KL401 error: {}", cat_bad.to_text());
+
+    // kiln#198: templates.add[].fields checks field paths via x-kiln-fields ("KL402") and validates DefaultInventory/TransformToLoot
+    // drop-table references ("game:...", "<mod>:<name>", "none", drops GUID).
+    let mut tmpl_cat: Value = serde_json::from_str(&std::fs::read_to_string(fixtures().join("catalog/client.json")).unwrap()).unwrap();
+    tmpl_cat["sections"]["templates"][0]["components"] = serde_json::json!([
+        "Health", "Faction", "Enemy01BehaviorState", "DefaultInventory", "TransformToLoot"
+    ]);
+    tmpl_cat["fields"]["templates"] = serde_json::json!([
+        { "path": "Health.max", "type": "float32" },
+        { "path": "DefaultInventory.defaultInventory", "type": "keen::ecs::DefaultInventoryReference" },
+        { "path": "TransformToLoot.defaultInventory", "type": "keen::ecs::DefaultInventoryReference" }
+    ]);
+    let tmpl_cat_path = dir.join("tmpl_catalog.json");
+    std::fs::write(&tmpl_cat_path, tmpl_cat.to_string()).unwrap();
+    let tmpl_cat_opts = || LintOptions { catalog: Some(tmpl_cat_path.clone()), no_catalog: false, ..Default::default() };
+
+    let fields_bad_mod = dir.join("fields_check_bad");
+    std::fs::create_dir_all(fields_bad_mod.join("content")).unwrap();
+    std::fs::write(fields_bad_mod.join("kiln.mod.json"), r#"{"id":"nightcrops","name":"Nightcrops","version":"1.0.0","apiVersion":"0.2","side":"both","clients":"kiln","license":"MIT"}"#).unwrap();
+    std::fs::write(fields_bad_mod.join("content/a.json"), serde_json::json!({
+        "format": 1,
+        "templates": {
+            "add": [
+                {
+                    "guid": guid,
+                    "name": "Nightcrops_Lily_BadPath",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": { "Health.noSuchLeaf": 1, "DefaultInventory.defaultInventory": "Gentian_BareName" }
+                },
+                {
+                    "guid": "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d41",
+                    "name": "Nightcrops_Lily_MissingTable",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": { "TransformToLoot.defaultInventory": "nightcrops:no_such_table" }
+                },
+                {
+                    "guid": "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d42",
+                    "name": "Nightcrops_Lily_BadGuid",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": { "DefaultInventory.defaultInventory": "0000c001-0000-4000-8000-0000000000ff" }
+                },
+                {
+                    "guid": "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d45",
+                    "name": "Nightcrops_Lily_BadNoneCaseAndIdx",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": {
+                        "DefaultInventory#0.defaultInventory": "None",
+                        "TransformToLoot": { "set": { "defaultInventory": "Nightcrops:no_such_table" } }
+                    }
+                }
+            ]
+        }
+    }).to_string()).unwrap();
+    let fields_bad = run(&[fields_bad_mod], &tmpl_cat_opts());
+    assert!(fields_bad.diagnostics.iter().any(|d| d.code == "KL402" && d.message.contains("Health.noSuchLeaf")),
+        "expected KL402 on templates.add[].fields unknown path: {}", fields_bad.to_text());
+    assert!(fields_bad.diagnostics.iter().any(|d| d.code == "KL401" && d.message.contains("Gentian_BareName")),
+        "expected KL401 on bare drop table name: {}", fields_bad.to_text());
+    assert!(fields_bad.diagnostics.iter().any(|d| d.code == "KL401" && d.message.contains("nightcrops:no_such_table")),
+        "expected KL401 on missing own drops add id: {}", fields_bad.to_text());
+    assert!(fields_bad.diagnostics.iter().any(|d| d.code == "KL401" && d.message.contains("0000c001-0000-4000-8000-0000000000ff")),
+        "expected KL401 on unknown drops GUID: {}", fields_bad.to_text());
+    assert!(fields_bad.diagnostics.iter().any(|d| d.code == "KL401" && d.message.contains("None")),
+        "expected KL401 on wrong-case \"None\" (runtime checks exact \"none\"): {}", fields_bad.to_text());
+    assert!(fields_bad.diagnostics.iter().any(|d| d.code == "KL401" && d.message.contains("Nightcrops:no_such_table")),
+        "expected KL401 on mixed-case mod namespace missing drops add id: {}", fields_bad.to_text());
+
+    let fields_ok_mod = dir.join("fields_check_ok");
+    std::fs::create_dir_all(fields_ok_mod.join("content")).unwrap();
+    std::fs::write(fields_ok_mod.join("kiln.mod.json"), r#"{"id":"nightcrops","name":"Nightcrops","version":"1.0.0","apiVersion":"0.2","side":"both","clients":"kiln","license":"MIT"}"#).unwrap();
+    std::fs::write(fields_ok_mod.join("content/a.json"), serde_json::json!({
+        "format": 1,
+        "registry": {
+            "add": [
+                { "registry": "drops", "entry": "add", "id": "nightcrops:lily_seedling", "like": "game:t5_plant_growth_yellow_gentian_seedling_0" }
+            ]
+        },
+        "templates": {
+            "add": [
+                {
+                    "guid": guid,
+                    "name": "Nightcrops_Lily_ValidOwn",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": { "DefaultInventory#0.defaultInventory": "nightcrops:lily_seedling" }
+                },
+                {
+                    "guid": "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d43",
+                    "name": "Nightcrops_Lily_ValidGameAndNone",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": {
+                        "DefaultInventory.defaultInventory": "game:t5_plant_growth_yellow_gentian_seedling_0",
+                        "TransformToLoot.defaultInventory": "none",
+                        "TransformToLoot#1": { "defaultInventory": "00000000-0000-0000-0000-000000000000" }
+                    }
+                },
+                {
+                    "guid": "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d44",
+                    "name": "Nightcrops_Lily_ValidGuid",
+                    "base": "Enemy_Fixture_Wolf",
+                    "fields": { "DefaultInventory.defaultInventory": "0000c001-0000-4000-8000-000000000001" }
+                }
+            ]
+        }
+    }).to_string()).unwrap();
+    let fields_ok = run(&[fields_ok_mod.clone()], &tmpl_cat_opts());
+    let unexpected: Vec<_> = fields_ok.diagnostics.iter().filter(|d| matches!(d.code.as_str(), "KL401" | "KL402")).collect();
+    assert!(unexpected.is_empty(), "valid drop refs should not fail: {}", fields_ok.to_text());
+
+    // Partial catalog without a "drops" section must skip GUID checks rather than emitting false KL401 warnings.
+    let mut partial_cat = tmpl_cat.clone();
+    partial_cat["sections"].as_object_mut().unwrap().remove("drops");
+    let partial_cat_path = dir.join("partial_tmpl_catalog.json");
+    std::fs::write(&partial_cat_path, partial_cat.to_string()).unwrap();
+    let fields_partial = run(&[fields_ok_mod], &LintOptions { catalog: Some(partial_cat_path), no_catalog: false, ..Default::default() });
+    let partial_err: Vec<_> = fields_partial.diagnostics.iter().filter(|d| matches!(d.code.as_str(), "KL401" | "KL402")).collect();
+    assert!(partial_err.is_empty(), "missing drops section in catalog should skip GUID check: {}", fields_partial.to_text());
 }

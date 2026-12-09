@@ -56,5 +56,7 @@
     <ProjectReference Include="../Kiln.Items/Kiln.Items.csproj" Private="false" />
     <!-- the Network page's Replication section (ReplicationView) -->
     <ProjectReference Include="../Kiln.Replication/Kiln.Replication.csproj" Private="false" />
+    <!-- Ui.DamageNumbers' HitFlags, DamageType, HitReaction -->
+    <ProjectReference Include="../Kiln.Combat/Kiln.Combat.csproj" Private="false" />
   </ItemGroup>
 </Project>

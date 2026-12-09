@@ -57,18 +57,20 @@ public static unsafe partial class Chat
     }
 
     /// <summary>A command's rich reply (category "command reply"): <see cref="TellRich(EntityId, ChatText)"/>.</summary>
-    internal static bool TellReply(EntityId player, ChatText text)
+    internal static bool TellReply(EntityId player, ChatText text, bool serverPrefix = true)
     {
         var t = Require();
         Services.RequireTickThread("CommandContext.Reply");
-        return !player.IsNone && SendRich(t, player, text, ChatLineCategory.CommandReply);
+        return !player.IsNone && SendRich(t, player, text, ChatLineCategory.CommandReply, serverPrefix);
     }
 
-    internal static bool SendRich(Table* t, EntityId player, ChatText text, ChatLineCategory category)
+    internal static bool SendRich(Table* t, EntityId player, ChatText text, ChatLineCategory category, bool serverPrefix = true)
     {
         var owner = ModCalls.Caller?.Info.Id;
-        if (ServerLines == ServerLineStyle.Spoken) return Spoken(t, player, ChatRichSend.Compose(text, owner).Plain);
-        var sent = ChatRichSend.Tell(new NativeOut(t), ChatRichSend.NetRichOut.Instance, player, text, category, owner, RichAllowed);
+        if (ServerLines == ServerLineStyle.Spoken)
+            return Spoken(t, player, ChatRichSend.Compose(text, owner, serverPrefix).Plain, serverPrefix ? ServerPrefix : "");
+        var sent = ChatRichSend.Tell(new NativeOut(t), ChatRichSend.NetRichOut.Instance, player, text, category, owner, RichAllowed,
+            serverPrefix);
         var any = false;
         foreach (var s in sent)
         {

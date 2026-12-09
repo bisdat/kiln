@@ -38,8 +38,16 @@ async fn tokio_sleep(ms: u64) {
 #[tauri::command]
 pub async fn deck_fullscreen(app: AppHandle, on: bool) -> Result<bool, Error> {
     let w = app.get_webview_window("main").ok_or_else(|| Error::new(ErrorCode::Internal, "no main window"))?;
-    w.set_fullscreen(on).map_err(|e| Error::new(ErrorCode::Unsupported, format!("fullscreen: {e}")))?;
-    Ok(w.is_fullscreen().unwrap_or(on))
+    if on {
+        crate::window::before_deck_fullscreen(&w.as_ref().window());
+    }
+    if let Err(e) = w.set_fullscreen(on) {
+        crate::window::set_deck_fullscreen(w.is_fullscreen().unwrap_or(!on));
+        return Err(Error::new(ErrorCode::Unsupported, format!("fullscreen: {e}")));
+    }
+    let actual = w.is_fullscreen().unwrap_or(on);
+    crate::window::set_deck_fullscreen(actual);
+    Ok(actual)
 }
 
 /// Quits the launcher (the Deck UI's Quit: Game Mode has no window buttons).

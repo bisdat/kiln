@@ -80,7 +80,7 @@ int main() {
     static_assert(sizeof(KilnStationEvent) == 112 && offsetof(KilnStationEvent, by) == 64 && offsetof(KilnStationEvent, position) == 72 &&
                   offsetof(KilnStationEvent, base) == 96);
     static_assert(sizeof(KilnStationsStatus) == 188);
-    static_assert(sizeof(KilnStationsApi) == 8 + 43 * 8 && offsetof(KilnStationsApi, set_output_source) == 8 + 21 * 8 &&
+    static_assert(sizeof(KilnStationsApi) == 8 + 45 * 8 && offsetof(KilnStationsApi, set_output_source) == 8 + 21 * 8 &&
                   offsetof(KilnStationsApi, max_chests) == 8 + 23 * 8 && offsetof(KilnStationsApi, collect) == 8 + 24 * 8 &&
                   offsetof(KilnStationsApi, base_stock_with_stations) == 8 + 25 * 8 &&
                   offsetof(KilnStationsApi, set_craft_stock) == 8 + 26 * 8 && offsetof(KilnStationsApi, craft_items) == 8 + 27 * 8 &&
@@ -102,9 +102,14 @@ int main() {
     static_assert(offsetof(KilnStationsApi, base_stock_lists) == 328 && offsetof(KilnStationsApi, set_base_stock_lists) == 336 &&
                   KILN_STATIONS_MAX_BASE_STOCK == 1024);
     // respec-apis (0.2.0-dev.32.11): respec_sources after set_base_stock_lists
-    static_assert(offsetof(KilnStationsApi, respec_sources) == 344 && sizeof(KilnStationsApi) == 352 &&
+    static_assert(offsetof(KilnStationsApi, respec_sources) == 344 &&
                   sizeof(KilnRespecPayInfo) == 32 && offsetof(KilnRespecPayInfo, base) == 12 && sizeof(KilnRespecSource) == 16 &&
                   KILN_RESPEC_SOURCE_BAG == 1 && KILN_RESPEC_SOURCE_BASE_CHEST == 2 && KILN_RESPEC_SOURCE_LINK == 3);
+    // GitHub #210 / #211: set_gem_stock and set_altar_stock after respec_sources
+    static_assert(offsetof(KilnStationsApi, set_gem_stock) == 352 && offsetof(KilnStationsApi, set_altar_stock) == 360 &&
+                  sizeof(KilnStationsApi) == 368 && KILN_CRAFT_SOURCE_GEMS == 16 && KILN_CRAFT_SOURCE_ALTAR == 32 &&
+                  KILN_CRAFT_SOURCE_STOCK_GEMS == 32 && KILN_CRAFT_SOURCE_STOCK_ALTAR == 64 &&
+                  KILN_STATIONS_MAX_GEM_STOCK == 1024 && KILN_STATIONS_MAX_ALTAR_STOCK == 1024);
     static_assert(offsetof(KilnStationRequest, item) == 72 && offsetof(KilnStationRequest, reserved) == 76 && KILN_STATION_FILL_ITEM == 0x200);
     static_assert(KILN_CRAFT_SOURCE_FILLS == 2 && KILN_CRAFT_SOURCE_BUILDING == 4 && KILN_CRAFT_SOURCE_STOCK_FILLS == 4 &&
                   KILN_CRAFT_SOURCE_STOCK_BUILDING == 8 && KILN_STATION_FILL_LINKED == 0x100);

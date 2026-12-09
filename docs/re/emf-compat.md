@@ -52,7 +52,9 @@ opened, independently hashed or executed, so no binary-package equivalence is as
 | `EMF-0.6.22-manual.zip` | 11687703 | `52f18fafe6daaccf0ebacb8b9a0e97d66652281d446e060d0d863c2760831c1e` |
 | `EMF-0.6.22-source.zip` | 57830392 | `fdc0ce7878e9483c85a600463ac4bd3bd8e04eb258dbd92fc70a6da29c3f8dd8` |
 
-The bundled Lua host (`tools/package/stage-emf-lua.py`) is staged from `EMF-0.6.23.zip` (bugs-1206): 13141265
+The bundled Lua host is now built from source in `native/plugins/emf/lua` (`bin/emf-lua/lua.dll`, Lua 1.43.0, v49) and
+staged into `kiln/plugins/emf-lua/` by `tools/package/stage.sh` and `tools/deploy-server.sh`. Previously
+(`tools/package/stage-emf-lua.py`, now deprecated), it was staged from `EMF-0.6.23.zip` (bugs-1206): 13141265
 bytes, SHA-256 `ff84aee790a404bd474ab00d10828c2ffb0a761f5b0dd8a0c3a3a7c6d087fbd5` (hashed from two separate downloads).
 Its `lua.dll` (SHA-256 `6a5e72328856f0ec6bcf57f0383986f203737a019653bb55f35268a33df5aefb`) has the game's type layouts
 from the 2026-12-02 update; 0.6.22's refuses `world:get`/`world:template` on that build. Same Lua manifest 1.43.0, same v49.
@@ -254,6 +256,7 @@ point.
     a trailing newline) are now skipped, as on EMF. Rate policy is unchanged: 30 lines per mod in a rolling 10 s.
     Failed-send budgeting, the Lua host's higher upstream budget
     and connections without spawned entities remain differences ([parity](../kiln/emf-parity.md#c-api)).
+    Follow-up: kiln#215 / #220 dropped the rolling 30-line / 10 s budget, in the C API and the Lua host alike.
   - `player_name` comes from `kiln.chat.find_player`, else `kiln.players`.
   - Upcoming `player_character_name` uses the appended `kiln.players.character_name` at the call on the server's
     thread, not the platform-name snapshot. Native players reuses kiln.items' existing qualified

@@ -176,13 +176,16 @@ retarget a saved selection to a different cell: selection needs explicit re-esta
 storage slot, `PlayerStorage.Activate`, or `PlayerStorage.Client.ProvideAmmo` (below). Automatic external-cell firing,
 debit, and cycling behavior still need real-game verification.
 
-`Items.Equip(player, storage.Slot(player, i), EquipmentSlot.Arrow)` does not equip in place. The game selects an arrow,
-spell or bait where it lies only in a cell of the player's own inventories (`EquipInPlaceOwned`, see
-[items RE](../../re/items.md)), and a storage page is not one. So the game moves the stack out of the storage cell into the
-cell that slot's selection names, or the first free backpack cell, and selects it there. Native kiln.items accepts a
-storage slot only of the acting player's own storage, and checks the storage filter against what the equip puts back.
-Kiln has no way yet to select a stack in place inside a storage cell (requested in kiln#186).
-`PlayerStorage.Activate(player, index)` does the same move on purpose and cleans up after it: it moves the arrow or spell
+By default, `Items.Equip(player, storage.Slot(player, i), EquipmentSlot.Arrow)` does not equip in place. The game's
+`EquipItem` selects an arrow, spell, or bait where it lies only in a cell of the player's own `InventorySetup`
+(`EquipInPlaceOwned`, see [items RE](../../re/items.md)), and a storage page is intentionally unlinked. Without
+`EquipOptions.InPlace`, the game moves the stack out of the storage cell into the cell that slot's selection names, or
+the first free backpack cell, and selects it there (checking the storage filter against anything swapped back).
+
+Since kiln#186, pass `EquipOptions.InPlace` (check `Items.InPlaceEquipsAvailable`) to select a `Generic`-kind item
+(`Arrow`, `Spell`, `FishingBait`, `RangedWeapon`) directly in an owned player-storage cell or Generic player cell without
+moving any stack or consuming backpack slots; `Items.Unequip` also clears storage-selected slots in place.
+`PlayerStorage.Activate(player, index)` does the backpack-swap move on purpose and cleans up after it: it moves the arrow or spell
 stack into the backpack (`Items.Move`), equips it there, and moves the
 stack it activated before for that slot back into the storage (one step each; tick thread; `items.move` and
 `items.equip`). One runs at a time per player and slot (another is `Refused` while it does). When the equip fails after
@@ -268,8 +271,9 @@ of a quiver or spellbook, made in `OnLoad` on both sides:
   item of that storage goes to the server; a hosting game queues it for its own server tick. Without the HUD lists only
   the server half runs; `Shown` and `WhyNotShown` say so.
 - **Server:** after the checks above, the first slot holding the item is equipped with `Items.Equip` as the storage's
-  mod, or swapped in with `PlayerStorage.Activate` when `PlayerStorageAmmoOptions.Activate` is set. The outcome is
-  logged (`player-storage: <key> pick by <player>: ...`).
+  mod (with `EquipOptions.InPlace` when `PlayerStorageAmmoOptions.InPlace` is set), or swapped in with
+  `PlayerStorage.Activate` when `PlayerStorageAmmoOptions.Activate` is set (`Activate` and `InPlace` are mutually
+  exclusive). The outcome is logged (`player-storage: <key> pick by <player>: ...`).
 - A mod provides only its own storages (`<its id>:...`), one provider per storage at a time. Disposing ends both
   halves; unloading the mod does too.
 
@@ -292,8 +296,9 @@ The client copy's tests (`PlayerStorageMirrorTests`) put a loopback in place of 
 copy, server passes and pick checks, and the HUD half on the kit's fake `kiln.ui.ammo`. The kit itself has no network.
 
 Real-game unverified: holder exclusion from world snapshots/restarts; exact capture/rebuild and travel pairing; live
-parked-return metadata tracking/cleanup; death transfers; external-cell ammunition debit and cycling; the client copy
-over a real connection; HUD rows from storage and their picks; `Activate` in a running game.
+parked-return metadata tracking/cleanup; death transfers; external-cell ammunition debit, cycling, and client HUD slot
+mapping (`EquipOptions.InPlace`); the client copy over a real connection; HUD rows from storage and their picks;
+`Activate` and `InPlace` picks in a running game.
 
 ## Changelog
 

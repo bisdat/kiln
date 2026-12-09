@@ -4,6 +4,7 @@
 #include "../src/api_game.cpp"
 
 #include <cstdio>
+#include <cstring>
 
 static int checks = 0, failures = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
@@ -25,6 +26,13 @@ uint64_t now_ms() { return clock_ms; }
 static uint32_t session_id = 1;
 uint32_t server_session() { return session_id; }
 bool windows_want_frame() { return false; }
+void copy_cstr(char* dst, size_t cap, std::string_view s) {  // util.cpp's (Win32 file), cut between UTF-8 characters
+    if (!dst || cap == 0) return;
+    size_t n = s.size() < cap - 1 ? s.size() : cap - 1;
+    while (n > 0 && n < s.size() && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+    std::memcpy(dst, s.data(), n);
+    dst[n] = '\0';
+}
 }  // namespace kemf
 using namespace kemf;
 
@@ -40,6 +48,7 @@ static bool on_tick = true, post_ok = true;
 static uintptr_t server = 0x1000;
 static KilnResult send_rc = KILN_OK, players_rc = KILN_OK;
 static unsigned enumerations = 0;
+static std::map<uint32_t, std::string> platform_names;  // kiln.players' record names by entity
 
 static KilnResult KILN_CALL find_player(KilnEntity entity, KilnChatPlayer* out) {
     for (const auto& p : roster) if (p.entity == entity && entity) { *out = p; return KILN_OK; }
@@ -65,7 +74,7 @@ static KilnResult KILN_CALL say_by(KilnOwner owner, KilnEntity speaker, KilnStr 
 static KilnResult KILN_CALL send_old(KilnEntity to, KilnStr text, uint32_t* n) { return send_by(0, to, text, n); }
 static KilnResult KILN_CALL say_old(KilnEntity speaker, KilnStr text, KilnEntity to) { return say_by(0, speaker, text, to); }
 static void reset() {
-    sent.clear(); posted.clear(); g_rates.clear(); last_why.clear(); g_notes.clear();
+    sent.clear(); posted.clear(); last_why.clear(); g_notes.clear();
     on_tick = post_ok = true; send_rc = players_rc = KILN_OK;
 }
 static void drain() {
@@ -262,7 +271,7 @@ int main() {
     for (const auto& l : sent) CHECK(l.to && l.speaker == l.to);
     roster = saved_roster;
 
-    // Existing splitting, UTF-8 boundary, cleaning and per-mod budget are retained for both modes.
+    // Existing splitting, UTF-8 boundary and cleaning are retained for both modes.
     reset();
     const std::string long_line = std::string(1023, 'a') + "\xc3\xa9";
     CHECK(api_chat_tell_ex(w, 1, long_line.c_str(), 0));
@@ -286,10 +295,52 @@ int main() {
         CHECK(!api_chat_broadcast_ex(nullptr, flags) && sent.empty() && posted.empty());
     }
     reset();
-    for (unsigned i = 0; i < 30; ++i) CHECK(api_chat_tell_ex(w, 1, "budget", i % 2 ? EMF_CHAT_SYSTEM : 0));
-    CHECK(!api_chat_tell(w, 1, "over") && sent.size() == 30);
-    clock_ms += 10001;
-    CHECK(api_chat_tell(w, 1, "fresh") && sent.size() == 31);
+    // No line budget per mod (kiln#215): a burst is sent whole, with no window to wait out.
+    for (unsigned i = 0; i < 200; ++i) CHECK(api_chat_tell_ex(w, 1, "burst", i % 2 ? EMF_CHAT_SYSTEM : 0));
+    CHECK(sent.size() == 200);
+    CHECK(api_chat_broadcast("more") && sent.size() > 200);
+
+    // player_name: the platform name from kiln.chat's record, else kiln.players' (the header: false, buf = "", for a name
+    // with control characters or bidi controls), cut to the buffer between characters
+    KilnPlayersApi players{};
+    players.header = {sizeof players, KILN_PLAYERS_VERSION};
+    players.get = [](KilnEntity entity, KilnPlayer* out) -> KilnResult {
+        auto it = platform_names.find(entity);
+        if (it == platform_names.end()) return KILN_ERR_NOT_FOUND;
+        out->name_len = static_cast<uint32_t>(it->second.size());
+        std::memcpy(out->name, it->second.data(), it->second.size());
+        out->name[it->second.size()] = '\0';
+        return KILN_OK;
+    };
+    S.players = &players;
+    auto chat_name = [&](uint32_t entity, const std::string& name) {
+        KilnChatPlayer p{};
+        p.size = sizeof p; p.entity = entity; p.connection = entity + 100; p.account = entity + 1000;
+        std::memcpy(p.name, name.data(), name.size());
+        roster.push_back(p);
+    };
+    char name[64];
+    const std::string accent = "Zo\xc3\xab", rlo = "Ann\xe2\x80\xae" "lo", ctl = "A\x01" "B", lf = "A\nB";
+    chat_name(11, accent), chat_name(12, rlo), chat_name(13, ctl), chat_name(14, lf), chat_name(15, "\xe2\x80\x8f" "x");
+    CHECK(api_player_name(w, 11, name, sizeof name) && accent == name);
+    CHECK(api_player_name(w, 11, name, 5) && std::string(name) == accent);  // fits: 4 bytes and the NUL
+    CHECK(api_player_name(w, 11, name, 4) && std::string(name) == "Zo");     // cut between characters, not inside the e-umlaut
+    for (uint32_t id : {12u, 13u, 14u, 15u}) {  // U+202E, a control character, a line feed, U+200F in the chat record
+        std::strcpy(name, "stale");
+        CHECK(!api_player_name(w, id, name, sizeof name) && name[0] == '\0');
+    }
+    platform_names[12] = "Fallback";  // the record's own name is bad: no other source's name takes its place
+    CHECK(!api_player_name(w, 12, name, sizeof name) && name[0] == '\0');
+    platform_names[21] = accent, platform_names[22] = rlo, platform_names[23] = ctl, platform_names[24] = "plain";
+    CHECK(api_player_name(w, 21, name, sizeof name) && accent == name);  // kiln.players' fallback for a player kiln.chat lacks
+    CHECK(api_player_name(w, 21, name, 4) && std::string(name) == "Zo");
+    CHECK(api_player_name(w, 24, name, sizeof name) && std::string(name) == "plain");
+    for (uint32_t id : {22u, 23u}) {
+        std::strcpy(name, "stale");
+        CHECK(!api_player_name(w, id, name, sizeof name) && name[0] == '\0');
+    }
+    CHECK(!api_player_name(w, 99, name, sizeof name) && name[0] == '\0');
+    S.players = nullptr;
 
     std::printf("chat_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

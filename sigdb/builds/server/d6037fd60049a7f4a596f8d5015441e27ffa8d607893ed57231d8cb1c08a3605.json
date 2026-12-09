@@ -46,9 +46,9 @@
     }
   },
   "declared": {
-    "symbols": 1122,
-    "constants": 1147,
-    "features": 272
+    "symbols": 1124,
+    "constants": 1150,
+    "features": 274
   },
   "features": {
     "abilities.attributes": true,
@@ -100,8 +100,10 @@
     "content.recipes": true,
     "content.reflection": true,
     "content.stack_guard": true,
+    "crafting.altar_sources": true,
     "crafting.build_sources": true,
     "crafting.dye_sources": true,
+    "crafting.gem_sources": true,
     "crafting.respec_sources": true,
     "crafting.sources": true,
     "creatures.ai": true,
@@ -343,6 +345,7 @@
     "abilities/RegisterNative": "0x9a84d0",
     "abilities/RunImpact": "0x9adb60",
     "abilities/TriggerSequence": "0x37800",
+    "altar/WorkshopCheck": "0x8bedb",
     "assets/AsyncIoCreate": "0x5afa50",
     "assets/ContentSubmit": "0x8368d0",
     "assets/KfcContentMap": "0xa75430",
@@ -1062,6 +1065,9 @@
     "abilities/programs.keys": "0x90",
     "abilities/programs.values": "0xa8",
     "abilities/system.registry": "0x8",
+    "altar/recipe.workshop": "0x24",
+    "altar/workshop.altar": "0xb326e042",
+    "altar/workshop.flame": "0x6f7d5d2f",
     "assets/svc.by_key": "0x7d8",
     "assets/svc.by_type": "0x7d0",
     "assets/svc.data": "0x7e8",
@@ -2280,6 +2286,22 @@
         "abilities.natives": "static",
         "abilities.programs": "static",
         "abilities.sequences": "static"
+      }
+    },
+    "altar-sources": {
+      "level": "static",
+      "date": "2026-12-08",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "altar/WorkshopCheck": "static"
+      },
+      "constants": {
+        "altar/recipe.workshop": "static",
+        "altar/workshop.altar": "static",
+        "altar/workshop.flame": "static"
+      },
+      "features": {
+        "crafting.altar_sources": "static"
       }
     },
     "assets": {
@@ -3693,6 +3715,19 @@
         "gameplay.transfer": "static"
       }
     },
+    "gem-sources": {
+      "level": "static",
+      "date": "2026-12-08",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@gems/PayLines.body": "static",
+        "gems/PayLines": "static"
+      },
+      "constants": {},
+      "features": {
+        "crafting.gem_sources": "static"
+      }
+    },
     "gems-forge": {
       "level": "static",
       "date": "2026-12-01",
@@ -3707,7 +3742,6 @@
         "gems/GemUpgradeCost": "static",
         "gems/MaterialMultiplier": "static",
         "gems/MultiplierOne": "static",
-        "gems/PayLines": "static",
         "gems/PayMaterial": "static",
         "gems/PaySlot": "static",
         "gems/PayUnslot": "static",

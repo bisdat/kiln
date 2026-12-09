@@ -313,6 +313,95 @@ void sources_counted_tests() {
     }
 }
 
+// GitHub #210: linked crafting sources on the Gem Forge's Insert and Upgrade price tests (gemforge_linked_stock), alone
+// and composed with ui.gemforge.sources in either install order.
+void sources_linked_stock_tests() {
+    static_assert(offsetof(KilnUiValuesApi, gemforge_linked_stock) == 152 && sizeof(KilnUiValuesApi) == 160);
+    // 1. Linked stock alone (no OfferChestGems, call shape): raises both Insert and Upgrade price tests for player's own gems.
+    {
+        SourcesFixture f(false, true);  // ui.gemforge.sources row OFF: linked stock must not depend on chest-gem offers
+        CHECK(T()->gemforge_linked_stock != nullptr, "linked gem stock: table slot present");
+        if (!T()->gemforge_linked_stock) return;
+        CHECK(T()->gemforge_linked_stock(2, nullptr, 0) == KILN_ERR_INVALID_ARGUMENT &&
+                  T()->gemforge_linked_stock(1, nullptr, 1) == KILN_ERR_INVALID_ARGUMENT,
+              "linked gem stock: bad arguments refused");
+        const KilnUiGemForgeStock zero[] = {{0, 10}};
+        CHECK(T()->gemforge_linked_stock(1, zero, 1) == KILN_ERR_INVALID_ARGUMENT, "linked gem stock: item 0 refused");
+        const KilnUiGemForgeStock rows[] = {{0x2b0cf1d5, 25}, {0x33333333, 0x7ffffff0}};
+        CHECK(T()->gemforge_linked_stock(1, rows, 2) == KILN_OK, "linked gem stock: installs price hooks alone");
+        CHECK(fake::raws.empty() && fake::mids.size() == 4, "linked gem stock: only the 4 price-test mids installed (no grid/resolve)");
+        CHECK(f.counted_price("ui.values/GemForgeAffordSlot", 0x5000, 2, 0x2b0cf1d5, 0) == 25 &&
+                  f.counted_price("ui.values/GemForgeAffordUpgrade", 0x5000, 2, 0x2b0cf1d5, 5) == 30,
+              "linked gem stock: player's own gem adds linked essence on Insert and Upgrade (also with 0 in bag/base)");
+        CHECK(f.counted_price("ui.values/GemForgeAffordSlot", 0x5000, 2, 0x33333333, 50) == 0x7fffffffu,
+              "linked gem stock: saturates cleanly without overflow");
+        CHECK(f.counted_price("ui.values/GemForgeAffordSlot", 0x5000, 2, 0x99999999, 7) == 7,
+              "linked gem stock: unrelated material keeps the game's count");
+        // Another client world drops stale linked stock
+        fake::client.session = 4;
+        CHECK(f.counted_price("ui.values/GemForgeAffordSlot", 0x5000, 2, 0x2b0cf1d5, 3) == 3,
+              "linked gem stock: world change drops stale linked stock");
+        fake::client.session = 3;
+        CHECK(T()->gemforge_linked_stock(1, rows, 2) == KILN_OK && T()->gemforge_linked_stock(0, nullptr, 0) == KILN_OK &&
+                  f.counted_price("ui.values/GemForgeAffordSlot", 0x5000, 2, 0x2b0cf1d5, 3) == 3,
+              "linked gem stock: on=0 clears back to the game's count");
+        const KilnUiGemForgeStock dup_zero[] = {{0x2b0cf1d5, 25}, {0x2b0cf1d5, 0}};
+        CHECK(T()->gemforge_linked_stock(1, dup_zero, 2) == KILN_OK &&
+                  f.counted_price("ui.values/GemForgeAffordSlot", 0x5000, 2, 0x2b0cf1d5, 3) == 3,
+              "linked gem stock: trailing count 0 clears earlier row for the same item");
+    }
+    // 2. Install order A: linked stock FIRST, then OfferChestGems (must NOT conflict on src_counted_live or double-hook!).
+    {
+        SourcesFixture f(true, true);
+        const KilnUiGemForgeStock linked[] = {{0x2b0cf1d5, 25}};
+        CHECK(T()->gemforge_linked_stock(1, linked, 1) == KILN_OK && fake::mids.size() == 4,
+              "linked + offers (linked first): price hooks go in first");
+        // Simulate SafetyHook's live detour bytes on the already-hooked price sites
+        f.code[0x100 - 5] = 0xE9;
+        f.code[0x100] = 0xE9;
+        CHECK(f.set({SourcesFixture::row(0x9001, 1, 112, 1201, 3, 1), SourcesFixture::row(0x9001, 4, 113, 1202, 7, 0)},
+                    {payer(1, 0x2b0cf1d5, 40)}) == KILN_OK,
+              "linked + offers (linked first): OfferChestGems installs cleanly reusing already-installed price hooks");
+        CHECK(fake::raws.size() == 1 && fake::mids.size() == 5,
+              "linked + offers (linked first): grid + resolve added, price hooks NOT duplicated (5 mids total)");
+        // Offered gem with default payer (group 0) DOES get linked essence; explicit payer (group 1) does NOT!
+        CHECK(f.counted_price("ui.values/GemForgeAffordSlot", 0x9001, 4, 0x2b0cf1d5, 3) == 28 &&
+                  f.counted_price("ui.values/GemForgeAffordUpgrade", 0x9001, 4, 0x2b0cf1d5, 0) == 25,
+              "linked + offers: offered gem with default payer (group 0) counts linked essence");
+        CHECK(f.counted_price("ui.values/GemForgeAffordSlot", 0x9001, 1, 0x2b0cf1d5, 3) == 40 &&
+                  f.counted_price("ui.values/GemForgeAffordUpgrade", 0x9001, 1, 0x2b0cf1d5, 3) == 40,
+              "linked + offers: offered gem with explicit payer (group 1) uses payer only (never adds linked stock)");
+        CHECK(f.counted_price("ui.values/GemForgeAffordSlot", 0x5000, 2, 0x2b0cf1d5, 3) == 28,
+              "linked + offers: player's own gem counts linked essence");
+        // Explicit payer with uncovered material keeps game count (never falls through to linked stock)
+        CHECK(f.counted_price("ui.values/GemForgeAffordSlot", 0x9001, 1, 0x44444444, 3) == 3,
+              "linked + offers: explicit payer with uncovered material keeps game count");
+    }
+    // 3. Install order B: OfferChestGems FIRST, then linked stock.
+    {
+        SourcesFixture f(true, true);
+        CHECK(f.set({SourcesFixture::row(0x9001, 1, 112, 1201, 3, 1), SourcesFixture::row(0x9001, 4, 113, 1202, 7, 0)},
+                    {payer(1, 0x2b0cf1d5, 40)}) == KILN_OK && fake::mids.size() == 5,
+              "linked + offers (offers first): OfferChestGems installs grid, resolve, and 4 price mids");
+        f.code[0x100 - 5] = 0xE9;
+        const KilnUiGemForgeStock linked[] = {{0x2b0cf1d5, 19}};
+        CHECK(T()->gemforge_linked_stock(1, linked, 1) == KILN_OK && fake::mids.size() == 5,
+              "linked + offers (offers first): linked stock reuses installed price hooks with no duplicate mids");
+        CHECK(f.counted_price("ui.values/GemForgeAffordSlot", 0x9001, 4, 0x2b0cf1d5, 2) == 21 &&
+                  f.counted_price("ui.values/GemForgeAffordSlot", 0x9001, 1, 0x2b0cf1d5, 2) == 40 &&
+                  f.counted_price("ui.values/GemForgeAffordUpgrade", 0x5000, 2, 0x2b0cf1d5, 0) == 19,
+              "linked + offers (offers first): default-payer offer + player gem add linked, explicit payer keeps 40");
+    }
+    // 4. Foreign patch on price test refuses linked stock and leaves no hooks installed.
+    {
+        SourcesFixture f(true, true);
+        f.code[0x100] = 0xE9;
+        const KilnUiGemForgeStock linked[] = {{0x2b0cf1d5, 10}};
+        CHECK(T()->gemforge_linked_stock(1, linked, 1) == KILN_ERR_UNAVAILABLE && fake::mids.empty(),
+              "linked gem stock: foreign detour on price test refuses without hooking");
+    }
+}
+
 void sources_tests() {
     static_assert(offsetof(KilnUiValuesApi, gemforge_sources) == 112 && offsetof(KilnUiValuesApi, gemforge_sources_state) == 120);
     static_assert(offsetof(KilnUiValuesApi, tooltip_lines_native) == 128);  // the next slot starts where this one ended
@@ -560,4 +649,5 @@ void sources_tests() {
         CHECK(src_test::seen.header == f.header, "sources: a retired owner's rows go with it");
     }
     sources_counted_tests();
+    sources_linked_stock_tests();
 }

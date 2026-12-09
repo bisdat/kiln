@@ -218,6 +218,7 @@ static bool g_FunctionsLoaded = true;
     IMGUI_VULKAN_FUNC_MAP_MACRO(vkFreeMemory) \
     IMGUI_VULKAN_FUNC_MAP_MACRO(vkGetBufferMemoryRequirements) \
     IMGUI_VULKAN_FUNC_MAP_MACRO(vkGetDeviceQueue) \
+    IMGUI_VULKAN_FUNC_MAP_MACRO(vkGetFenceStatus) \
     IMGUI_VULKAN_FUNC_MAP_MACRO(vkGetImageMemoryRequirements) \
     IMGUI_VULKAN_FUNC_MAP_MACRO(vkGetPhysicalDeviceProperties) \
     IMGUI_VULKAN_FUNC_MAP_MACRO(vkGetPhysicalDeviceMemoryProperties) \
@@ -291,11 +292,28 @@ struct ImGui_ImplVulkan_Texture
     VkImage                     Image;
     VkImageView                 ImageView;
     VkDescriptorSet             DescriptorSet;
-    // Kiln: keep staging ownership if a submitted upload cannot be waited for; device teardown frees it.
-    VkBuffer                    UploadBuffer;
-    VkDeviceMemory              UploadMemory;
+    // Kiln: count of async uploads currently in flight targeting this texture;
+    // deferred destroys wait until all in-flight upload fences signal.
+    uint32_t                    InFlightUploads;
 
     ImGui_ImplVulkan_Texture() { memset((void*)this, 0, sizeof(*this)); }
+};
+
+// Kiln: multi-buffered async texture-upload ring; each slot owns an independent command pool, command buffer,
+// fence, and staging buffer/memory so uploads never block on vkQueueWaitIdle and never reset an in-flight pool.
+static constexpr uint32_t ImGui_ImplVulkan_KilnUploadSlotCount = 16;
+
+struct ImGui_ImplVulkan_UploadSlot
+{
+    VkCommandPool               CommandPool;
+    VkCommandBuffer             CommandBuffer;
+    VkFence                     Fence;
+    VkBuffer                    UploadBuffer;
+    VkDeviceMemory              UploadMemory;
+    ImGui_ImplVulkan_Texture*   TargetTexture;
+    VkQueue                     Queue;          // Kiln: the queue this slot's upload was submitted to
+    bool                        InFlight;
+    bool                        FenceSignalled;
 };
 
 // Vulkan data
@@ -328,8 +346,10 @@ struct ImGui_ImplVulkan_Data
     VkSampler                   SamplerNearest;
     VkDescriptorSet             SamplerLinearDS;
     VkDescriptorSet             SamplerNearestDS;
-    VkCommandPool               TexCommandPool;
-    VkCommandBuffer             TexCommandBuffer;
+    // Kiln: async multi-buffered texture upload ring
+    ImGui_ImplVulkan_UploadSlot TexUploadSlots[ImGui_ImplVulkan_KilnUploadSlotCount];
+    uint32_t                    TexUploadInFlightCount;
+    bool                        TexUploadDrainTimedOut;
 
     // Render buffers for main window
     ImGui_ImplVulkan_WindowRenderBuffers MainWindowRenderBuffers;
@@ -647,6 +667,131 @@ void ImGui_ImplVulkan_DrawCallback_SetSamplerCustom(const ImDrawList*, const ImD
 }
 */
 
+static void ImGui_ImplVulkan_RetireUploadSlot(ImGui_ImplVulkan_Data* bd, ImGui_ImplVulkan_UploadSlot& slot)
+{
+    ImGui_ImplVulkan_InitInfo* v = &bd->VulkanInitInfo;
+    if (slot.UploadBuffer)
+    {
+        vkDestroyBuffer(v->Device, slot.UploadBuffer, v->Allocator);
+        slot.UploadBuffer = VK_NULL_HANDLE;
+    }
+    if (slot.UploadMemory)
+    {
+        vkFreeMemory(v->Device, slot.UploadMemory, v->Allocator);
+        slot.UploadMemory = VK_NULL_HANDLE;
+    }
+    if (slot.TargetTexture)
+    {
+        IM_ASSERT(slot.TargetTexture->InFlightUploads > 0);
+        slot.TargetTexture->InFlightUploads--;
+        slot.TargetTexture = nullptr;
+    }
+    if (slot.InFlight)
+    {
+        IM_ASSERT(bd->TexUploadInFlightCount > 0);
+        bd->TexUploadInFlightCount--;
+        slot.InFlight = false;
+    }
+    slot.FenceSignalled = true;
+}
+
+static void ImGui_ImplVulkan_PollUploads()
+{
+    ImGui_ImplVulkan_Data* bd = ImGui_ImplVulkan_GetBackendData();
+    if (!bd || bd->TexUploadInFlightCount == 0)
+        return;
+    ImGui_ImplVulkan_InitInfo* v = &bd->VulkanInitInfo;
+    for (uint32_t i = 0; i < ImGui_ImplVulkan_KilnUploadSlotCount; i++)
+    {
+        ImGui_ImplVulkan_UploadSlot& slot = bd->TexUploadSlots[i];
+        if (!slot.InFlight || slot.Fence == VK_NULL_HANDLE)
+            continue;
+        VkResult err = vkGetFenceStatus(v->Device, slot.Fence);
+        if (err == VK_SUCCESS)
+            ImGui_ImplVulkan_RetireUploadSlot(bd, slot);
+        else if (err < 0)
+            check_vk_result(err); // Kiln: stop immediately on driver error; in-flight handles stay retained until teardown.
+    }
+}
+
+static ImGui_ImplVulkan_UploadSlot* ImGui_ImplVulkan_AcquireUploadSlot(ImGui_ImplVulkan_Data* bd)
+{
+    for (uint32_t i = 0; i < ImGui_ImplVulkan_KilnUploadSlotCount; i++)
+    {
+        ImGui_ImplVulkan_UploadSlot& slot = bd->TexUploadSlots[i];
+        if (!slot.InFlight && slot.CommandPool != VK_NULL_HANDLE && slot.CommandBuffer != VK_NULL_HANDLE && slot.Fence != VK_NULL_HANDLE)
+            return &slot;
+    }
+    return nullptr;
+}
+
+// Kiln: an upload of this texture is still in flight on another queue than the one this frame submits on. Pipeline
+// barriers order work on one queue only, so the frame neither samples the texture nor uploads to it again until that
+// upload's fence signals (the overlay may present from another queue of the same family).
+static bool ImGui_ImplVulkan_KilnUploadOnOtherQueue(ImGui_ImplVulkan_Data* bd, const ImGui_ImplVulkan_Texture* backend_tex)
+{
+    if (backend_tex == nullptr || backend_tex->InFlightUploads == 0)
+        return false;
+    for (uint32_t i = 0; i < ImGui_ImplVulkan_KilnUploadSlotCount; i++)
+    {
+        const ImGui_ImplVulkan_UploadSlot& slot = bd->TexUploadSlots[i];
+        if (slot.InFlight && slot.TargetTexture == backend_tex && slot.Queue != bd->VulkanInitInfo.Queue)
+            return true;
+    }
+    return false;
+}
+
+void ImGui_ImplVulkan_KilnSetQueue(VkQueue queue)
+{
+    ImGui_ImplVulkan_Data* bd = ImGui_ImplVulkan_GetBackendData();
+    if (bd != nullptr && queue != VK_NULL_HANDLE)
+        bd->VulkanInitInfo.Queue = queue;
+}
+
+bool ImGui_ImplVulkan_KilnDrainUploads(uint64_t timeout_ns)
+{
+    ImGui_ImplVulkan_Data* bd = ImGui_ImplVulkan_GetBackendData();
+    if (!bd || bd->TexUploadInFlightCount == 0)
+        return true;
+    ImGui_ImplVulkan_InitInfo* v = &bd->VulkanInitInfo;
+    ImVector<VkFence> pending;
+    for (uint32_t i = 0; i < ImGui_ImplVulkan_KilnUploadSlotCount; i++)
+    {
+        ImGui_ImplVulkan_UploadSlot& slot = bd->TexUploadSlots[i];
+        if (!slot.InFlight || slot.Fence == VK_NULL_HANDLE)
+            continue;
+        VkResult err = vkGetFenceStatus(v->Device, slot.Fence);
+        if (err == VK_SUCCESS || err == VK_ERROR_DEVICE_LOST)
+            ImGui_ImplVulkan_RetireUploadSlot(bd, slot);
+        else if (err == VK_NOT_READY)
+            pending.push_back(slot.Fence);
+    }
+    if (pending.empty())
+        return bd->TexUploadInFlightCount == 0;
+    if (bd->TexUploadDrainTimedOut)
+        return false;
+
+    VkResult err = vkWaitForFences(v->Device, (uint32_t)pending.Size, pending.Data, VK_TRUE, timeout_ns);
+    if (err == VK_SUCCESS || err == VK_ERROR_DEVICE_LOST)
+    {
+        for (uint32_t i = 0; i < ImGui_ImplVulkan_KilnUploadSlotCount; i++)
+            if (bd->TexUploadSlots[i].InFlight)
+                ImGui_ImplVulkan_RetireUploadSlot(bd, bd->TexUploadSlots[i]);
+        return true;
+    }
+    bd->TexUploadDrainTimedOut = true;
+    for (uint32_t i = 0; i < ImGui_ImplVulkan_KilnUploadSlotCount; i++)
+    {
+        ImGui_ImplVulkan_UploadSlot& slot = bd->TexUploadSlots[i];
+        if (!slot.InFlight || slot.Fence == VK_NULL_HANDLE)
+            continue;
+        VkResult fr = vkGetFenceStatus(v->Device, slot.Fence);
+        if (fr == VK_SUCCESS || fr == VK_ERROR_DEVICE_LOST)
+            ImGui_ImplVulkan_RetireUploadSlot(bd, slot);
+    }
+    return bd->TexUploadInFlightCount == 0;
+}
+
 // Render function
 void ImGui_ImplVulkan_RenderDrawData(ImDrawData* draw_data, VkCommandBuffer command_buffer, VkPipeline pipeline)
 {
@@ -655,6 +800,9 @@ void ImGui_ImplVulkan_RenderDrawData(ImDrawData* draw_data, VkCommandBuffer comm
     int fb_height = (int)(draw_data->DisplaySize.y * draw_data->FramebufferScale.y + 0.5f);
     if (fb_width <= 0 || fb_height <= 0)
         return;
+
+    // Kiln: retire any completed async texture uploads even if no new uploads arrive this frame.
+    ImGui_ImplVulkan_PollUploads();
 
     // Catch up with texture updates. Most of the times, the list will have 1 element with an OK status, aka nothing to do.
     // (This almost always points to ImGui::GetPlatformIO().Textures[] but is part of ImDrawData to allow overriding or disabling texture updates).
@@ -791,6 +939,16 @@ void ImGui_ImplVulkan_RenderDrawData(ImDrawData* draw_data, VkCommandBuffer comm
                 if (clip_max.x <= clip_min.x || clip_max.y <= clip_min.y)
                     continue;
 
+                // Kiln: skip draw commands referencing a texture whose WantCreate upload was deferred (ring full)
+                // so ImDrawCmd::GetTexID() does not assert and VK_NULL_HANDLE is never bound, or whose upload is
+                // still in flight on another queue (no barrier orders this frame after it).
+                if (pcmd->TexRef._TexData != nullptr && (pcmd->TexRef._TexData->TexID == ImTextureID_Invalid ||
+                    ImGui_ImplVulkan_KilnUploadOnOtherQueue(bd, (const ImGui_ImplVulkan_Texture*)pcmd->TexRef._TexData->BackendUserData)))
+                    continue;
+                VkDescriptorSet image_view = (VkDescriptorSet)pcmd->GetTexID();
+                if (image_view == VK_NULL_HANDLE)
+                    continue;
+
                 // Apply scissor/clipping rectangle
                 VkRect2D scissor;
                 scissor.offset.x = (int32_t)(clip_min.x);
@@ -800,7 +958,6 @@ void ImGui_ImplVulkan_RenderDrawData(ImDrawData* draw_data, VkCommandBuffer comm
                 vkCmdSetScissor(command_buffer, 0, 1, &scissor);
 
                 // Bind DescriptorSets for image view (font or user texture) and samplers
-                VkDescriptorSet image_view = (VkDescriptorSet)pcmd->GetTexID();
                 if (image_view != last_image_view)
                 {
                     // Kiln captures retain native PQ/scRGB texels. Do not decode them as sRGB and encode them again.
@@ -845,12 +1002,23 @@ static void ImGui_ImplVulkan_DestroyTexture(ImTextureData* tex)
         IM_ASSERT(backend_tex->DescriptorSet == (VkDescriptorSet)tex->TexID);
         ImGui_ImplVulkan_Data* bd = ImGui_ImplVulkan_GetBackendData();
         ImGui_ImplVulkan_InitInfo* v = &bd->VulkanInitInfo;
-        if (backend_tex->UploadBuffer) vkDestroyBuffer(v->Device, backend_tex->UploadBuffer, v->Allocator);
-        if (backend_tex->UploadMemory) vkFreeMemory(v->Device, backend_tex->UploadMemory, v->Allocator);
-        if (backend_tex->DescriptorSet) ImGui_ImplVulkan_RemoveTexture(backend_tex->DescriptorSet);
-        vkDestroyImageView(v->Device, backend_tex->ImageView, v->Allocator);
-        vkDestroyImage(v->Device, backend_tex->Image, v->Allocator);
-        vkFreeMemory(v->Device, backend_tex->Memory, v->Allocator);
+        // Kiln: wait up to 5s for any in-flight uploads targeting this texture; if wedged, retain GPU handles.
+        if (backend_tex->InFlightUploads > 0)
+            ImGui_ImplVulkan_KilnDrainUploads(5000000000ull);
+        if (backend_tex->InFlightUploads == 0)
+        {
+            if (backend_tex->DescriptorSet) ImGui_ImplVulkan_RemoveTexture(backend_tex->DescriptorSet);
+            vkDestroyImageView(v->Device, backend_tex->ImageView, v->Allocator);
+            vkDestroyImage(v->Device, backend_tex->Image, v->Allocator);
+            vkFreeMemory(v->Device, backend_tex->Memory, v->Allocator);
+        }
+        else
+        {
+            if (backend_tex->DescriptorSet) ImGui_ImplVulkan_KilnSetTextureOutputMode(backend_tex->DescriptorSet, 0);
+            for (uint32_t i = 0; i < ImGui_ImplVulkan_KilnUploadSlotCount; i++)
+                if (bd->TexUploadSlots[i].TargetTexture == backend_tex)
+                    bd->TexUploadSlots[i].TargetTexture = nullptr;
+        }
         IM_DELETE(backend_tex);
 
         // Clear identifiers and mark as destroyed (in order to allow e.g. calling InvalidateDeviceObjects while running)
@@ -862,10 +1030,33 @@ static void ImGui_ImplVulkan_DestroyTexture(ImTextureData* tex)
 
 void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
 {
-    if (tex->Status == ImTextureStatus_OK)
+    if (tex->Status == ImTextureStatus_OK || tex->Status == ImTextureStatus_Destroyed)
         return;
     ImGui_ImplVulkan_Data* bd = ImGui_ImplVulkan_GetBackendData();
     ImGui_ImplVulkan_InitInfo* v = &bd->VulkanInitInfo;
+
+    // Kiln: poll completed upload fences first so retired slots and textures can advance without blocking.
+    ImGui_ImplVulkan_PollUploads();
+
+    if (tex->Status == ImTextureStatus_WantDestroy)
+    {
+        ImGui_ImplVulkan_Texture* backend_tex = (ImGui_ImplVulkan_Texture*)tex->BackendUserData;
+        if (tex->UnusedFrames >= (int)v->ImageCount && (!backend_tex || backend_tex->InFlightUploads == 0))
+            ImGui_ImplVulkan_DestroyTexture(tex);
+        return;
+    }
+
+    if (tex->Status != ImTextureStatus_WantCreate && tex->Status != ImTextureStatus_WantUpdates)
+        return;
+    // Kiln: an update waits (UpdateRect keeps growing) while an earlier upload of this texture is unfinished on another queue.
+    if (tex->Status == ImTextureStatus_WantUpdates && ImGui_ImplVulkan_KilnUploadOnOtherQueue(bd, (const ImGui_ImplVulkan_Texture*)tex->BackendUserData))
+        return;
+
+    // Kiln: acquire an idle ring slot before allocating texture/staging objects; defer cleanly if ring is full.
+    ImGui_ImplVulkan_UploadSlot* slot = ImGui_ImplVulkan_AcquireUploadSlot(bd);
+    if (slot == nullptr)
+        return;
+
     VkResult err;
     const bool creating = tex->Status == ImTextureStatus_WantCreate;
     bool upload_in_flight = false;
@@ -952,17 +1143,21 @@ void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
         const int upload_y = (tex->Status == ImTextureStatus_WantCreate) ? 0 : tex->UpdateRect.y;
         const int upload_w = (tex->Status == ImTextureStatus_WantCreate) ? tex->Width : tex->UpdateRect.w;
         const int upload_h = (tex->Status == ImTextureStatus_WantCreate) ? tex->Height : tex->UpdateRect.h;
+        if (upload_w <= 0 || upload_h <= 0)
+        {
+            tex->SetStatus(ImTextureStatus_OK);
+            cleanup.Done = true;
+            return;
+        }
 
-        // Create the Upload Buffer:
-        VkDeviceMemory& upload_buffer_memory = backend_tex->UploadMemory;
-        VkBuffer& upload_buffer = backend_tex->UploadBuffer;
+        // Create the Upload Buffer (owned locally until vkQueueSubmit succeeds, then transferred to slot):
+        VkDeviceMemory upload_buffer_memory = VK_NULL_HANDLE;
+        VkBuffer upload_buffer = VK_NULL_HANDLE;
         ImGui_ImplVulkan_ScopeExit upload_cleanup{[&]() {
             if (!upload_in_flight)
             {
                 if (upload_buffer) vkDestroyBuffer(v->Device, upload_buffer, v->Allocator);
                 if (upload_buffer_memory) vkFreeMemory(v->Device, upload_buffer_memory, v->Allocator);
-                upload_buffer = VK_NULL_HANDLE;
-                upload_buffer_memory = VK_NULL_HANDLE;
             }
         }};
         VkDeviceSize upload_pitch = upload_w * tex->BytesPerPixel;
@@ -1009,14 +1204,14 @@ void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
             vkUnmapMemory(v->Device, upload_buffer_memory);
         }
 
-        // Start command buffer
+        // Start command buffer on the idle upload slot's command pool
         {
-            err = vkResetCommandPool(v->Device, bd->TexCommandPool, 0);
+            err = vkResetCommandPool(v->Device, slot->CommandPool, 0);
             check_vk_result(err);
             VkCommandBufferBeginInfo begin_info = {};
             begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
             begin_info.flags |= VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-            err = vkBeginCommandBuffer(bd->TexCommandBuffer, &begin_info);
+            err = vkBeginCommandBuffer(slot->CommandBuffer, &begin_info);
             check_vk_result(err);
         }
 
@@ -1043,7 +1238,7 @@ void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
             copy_barrier[0].subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
             copy_barrier[0].subresourceRange.levelCount = 1;
             copy_barrier[0].subresourceRange.layerCount = 1;
-            vkCmdPipelineBarrier(bd->TexCommandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1, upload_barrier, 1, copy_barrier);
+            vkCmdPipelineBarrier(slot->CommandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1, upload_barrier, 1, copy_barrier);
 
             VkBufferImageCopy region = {};
             region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -1053,7 +1248,7 @@ void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
             region.imageExtent.depth = 1;
             region.imageOffset.x = upload_x;
             region.imageOffset.y = upload_y;
-            vkCmdCopyBufferToImage(bd->TexCommandBuffer, upload_buffer, backend_tex->Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            vkCmdCopyBufferToImage(slot->CommandBuffer, upload_buffer, backend_tex->Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
             VkImageMemoryBarrier use_barrier[1] = {};
             use_barrier[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1067,31 +1262,42 @@ void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
             use_barrier[0].subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
             use_barrier[0].subresourceRange.levelCount = 1;
             use_barrier[0].subresourceRange.layerCount = 1;
-            vkCmdPipelineBarrier(bd->TexCommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, use_barrier);
+            vkCmdPipelineBarrier(slot->CommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, use_barrier);
         }
 
-        // End command buffer
+        // End command buffer and submit asynchronously with slot->Fence (never wait on vkQueueWaitIdle).
         {
+            err = vkEndCommandBuffer(slot->CommandBuffer);
+            check_vk_result(err);
+            if (slot->FenceSignalled)
+            {
+                err = vkResetFences(v->Device, 1, &slot->Fence);
+                check_vk_result(err);
+                slot->FenceSignalled = false;
+            }
             VkSubmitInfo end_info = {};
             end_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
             end_info.commandBufferCount = 1;
-            end_info.pCommandBuffers = &bd->TexCommandBuffer;
-            err = vkEndCommandBuffer(bd->TexCommandBuffer);
-            check_vk_result(err);
-            err = vkQueueSubmit(v->Queue, 1, &end_info, VK_NULL_HANDLE);
-            upload_in_flight = err == VK_SUCCESS;
+            end_info.pCommandBuffers = &slot->CommandBuffer;
+            err = vkQueueSubmit(v->Queue, 1, &end_info, slot->Fence);
+            if (err == VK_SUCCESS || err == VK_ERROR_DEVICE_LOST)
+            {
+                upload_in_flight = true;
+                slot->UploadBuffer = upload_buffer;
+                slot->UploadMemory = upload_buffer_memory;
+                slot->TargetTexture = backend_tex;
+                slot->Queue = v->Queue;
+                slot->InFlight = true;
+                backend_tex->InFlightUploads++;
+                bd->TexUploadInFlightCount++;
+            }
             check_vk_result(err);
         }
 
-        err = vkQueueWaitIdle(v->Queue); // FIXME-OPT: Suboptimal!
-        if (err == VK_SUCCESS) upload_in_flight = false;
-        check_vk_result(err);
-
         tex->SetStatus(ImTextureStatus_OK);
+        upload_cleanup.Done = true;
     }
 
-    if (tex->Status == ImTextureStatus_WantDestroy && tex->UnusedFrames >= (int)bd->VulkanInitInfo.ImageCount)
-        ImGui_ImplVulkan_DestroyTexture(tex);
     cleanup.Done = true;
 }
 
@@ -1403,26 +1609,39 @@ bool ImGui_ImplVulkan_CreateDeviceObjects()
     if (create_main_pipeline)
         ImGui_ImplVulkan_CreateMainPipeline(&v->PipelineInfoMain);
 
-    // Create command pool/buffer for texture upload
-    if (!bd->TexCommandPool)
+    // Kiln: create command pools/buffers/fences for the async texture upload ring.
+    for (uint32_t i = 0; i < ImGui_ImplVulkan_KilnUploadSlotCount; i++)
     {
-        VkCommandPoolCreateInfo info = {};
-        info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-        info.flags = 0;
-        info.queueFamilyIndex = v->QueueFamily;
-        err = vkCreateCommandPool(v->Device, &info, v->Allocator, &bd->TexCommandPool);
-        if (err < 0) bd->TexCommandPool = VK_NULL_HANDLE; // a failed output is not an owned resource
-        check_vk_result(err);
-    }
-    if (!bd->TexCommandBuffer)
-    {
-        VkCommandBufferAllocateInfo info = {};
-        info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        info.commandPool = bd->TexCommandPool;
-        info.commandBufferCount = 1;
-        err = vkAllocateCommandBuffers(v->Device, &info, &bd->TexCommandBuffer);
-        if (err < 0) bd->TexCommandBuffer = VK_NULL_HANDLE; // a failed output is not an owned resource
-        check_vk_result(err);
+        ImGui_ImplVulkan_UploadSlot& slot = bd->TexUploadSlots[i];
+        if (!slot.CommandPool)
+        {
+            VkCommandPoolCreateInfo info = {};
+            info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+            info.flags = 0;
+            info.queueFamilyIndex = v->QueueFamily;
+            err = vkCreateCommandPool(v->Device, &info, v->Allocator, &slot.CommandPool);
+            if (err < 0) slot.CommandPool = VK_NULL_HANDLE; // a failed output is not an owned resource
+            check_vk_result(err);
+        }
+        if (!slot.CommandBuffer)
+        {
+            VkCommandBufferAllocateInfo info = {};
+            info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+            info.commandPool = slot.CommandPool;
+            info.commandBufferCount = 1;
+            err = vkAllocateCommandBuffers(v->Device, &info, &slot.CommandBuffer);
+            if (err < 0) slot.CommandBuffer = VK_NULL_HANDLE; // a failed output is not an owned resource
+            check_vk_result(err);
+        }
+        if (!slot.Fence)
+        {
+            VkFenceCreateInfo info = {};
+            info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            err = vkCreateFence(v->Device, &info, v->Allocator, &slot.Fence);
+            if (err < 0) slot.Fence = VK_NULL_HANDLE; // a failed output is not an owned resource
+            check_vk_result(err);
+            slot.FenceSignalled = false;
+        }
     }
 
     return true;
@@ -1471,6 +1690,8 @@ void    ImGui_ImplVulkan_DestroyDeviceObjects()
 {
     ImGui_ImplVulkan_Data* bd = ImGui_ImplVulkan_GetBackendData();
     ImGui_ImplVulkan_InitInfo* v = &bd->VulkanInitInfo;
+    // Kiln: drain in-flight async uploads with a 5 s bound before freeing textures and upload slots.
+    ImGui_ImplVulkan_KilnDrainUploads(5000000000ull);
     ImGui_ImplVulkan_DestroyWindowRenderBuffers(v->Device, &bd->MainWindowRenderBuffers, v->Allocator);
 
     // Destroy all textures
@@ -1478,8 +1699,23 @@ void    ImGui_ImplVulkan_DestroyDeviceObjects()
         if (tex->RefCount == 1)
             ImGui_ImplVulkan_DestroyTexture(tex);
 
-    if (bd->TexCommandBuffer)     { vkFreeCommandBuffers(v->Device, bd->TexCommandPool, 1, &bd->TexCommandBuffer); bd->TexCommandBuffer = VK_NULL_HANDLE; }
-    if (bd->TexCommandPool)       { vkDestroyCommandPool(v->Device, bd->TexCommandPool, v->Allocator); bd->TexCommandPool = VK_NULL_HANDLE; }
+    for (uint32_t i = 0; i < ImGui_ImplVulkan_KilnUploadSlotCount; i++)
+    {
+        ImGui_ImplVulkan_UploadSlot& slot = bd->TexUploadSlots[i];
+        if (slot.InFlight)
+        {
+            // Kiln: wedged GPU timed out drain; leave GPU handles untouched instead of freeing in use.
+            slot.TargetTexture = nullptr;
+            continue;
+        }
+        if (slot.UploadBuffer)  { vkDestroyBuffer(v->Device, slot.UploadBuffer, v->Allocator); slot.UploadBuffer = VK_NULL_HANDLE; }
+        if (slot.UploadMemory)  { vkFreeMemory(v->Device, slot.UploadMemory, v->Allocator); slot.UploadMemory = VK_NULL_HANDLE; }
+        if (slot.Fence)         { vkDestroyFence(v->Device, slot.Fence, v->Allocator); slot.Fence = VK_NULL_HANDLE; }
+        if (slot.CommandBuffer) { vkFreeCommandBuffers(v->Device, slot.CommandPool, 1, &slot.CommandBuffer); slot.CommandBuffer = VK_NULL_HANDLE; }
+        if (slot.CommandPool)   { vkDestroyCommandPool(v->Device, slot.CommandPool, v->Allocator); slot.CommandPool = VK_NULL_HANDLE; }
+        slot.TargetTexture = nullptr;
+    }
+    bd->TexUploadInFlightCount = 0;
     if (bd->SamplerLinear)        { vkDestroySampler(v->Device, bd->SamplerLinear, v->Allocator); bd->SamplerLinear = VK_NULL_HANDLE; }
     if (bd->SamplerNearest)       { vkDestroySampler(v->Device, bd->SamplerNearest, v->Allocator); bd->SamplerNearest = VK_NULL_HANDLE; }
     if (bd->ShaderModuleVert)     { vkDestroyShaderModule(v->Device, bd->ShaderModuleVert, v->Allocator); bd->ShaderModuleVert = VK_NULL_HANDLE; }
@@ -1640,6 +1876,8 @@ void ImGui_ImplVulkan_NewFrame()
     ImGui_ImplVulkan_Data* bd = ImGui_ImplVulkan_GetBackendData();
     IM_ASSERT(bd != nullptr && "Context or backend not initialized! Did you call ImGui_ImplVulkan_Init()?");
     IM_UNUSED(bd);
+    // Kiln: poll and retire finished async upload slots each frame.
+    ImGui_ImplVulkan_PollUploads();
 }
 
 void ImGui_ImplVulkan_SetMinImageCount(uint32_t min_image_count)

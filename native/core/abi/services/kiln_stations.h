@@ -459,6 +459,14 @@ enum { KILN_CRAFT_SOURCE_STOCK_FILLS = 4u, KILN_CRAFT_SOURCE_STOCK_BUILDING = 8u
  * counted apart, as for BUILDING); KILN_ERR_UNAVAILABLE where crafting.respec_sources did not resolve. */
 enum { KILN_CRAFT_SOURCE_RESPEC = 8u };
 enum { KILN_CRAFT_SOURCE_STOCK_RESPEC = 16u };
+/* GitHub #210 / #211: GEMS, the Shroud Forge's Insert and Upgrade count and pay essence from the link (after bag and,
+ * when in a base, base Magic chests; also at a forge outside any base; capability crafting.gem_sources); ALTAR, Flame
+ * Altar upgrades and Flame upgrades count and pay their items from the link (after bag and base Magic chests;
+ * capability crafting.altar_sources). Both default off. source_stock with KILN_CRAFT_SOURCE_STOCK_GEMS returns what
+ * GEMS-opted links hold (excluding base Magic chests); KILN_CRAFT_SOURCE_STOCK_ALTAR returns every input item of the
+ * altar and flame upgrade recipes with what ALTAR-opted links hold (0 when none, excluding base Magic chests). */
+enum { KILN_CRAFT_SOURCE_GEMS = 16u, KILN_CRAFT_SOURCE_ALTAR = 32u };
+enum { KILN_CRAFT_SOURCE_STOCK_GEMS = 32u, KILN_CRAFT_SOURCE_STOCK_ALTAR = 64u };
 /* The request's size before flags: an older caller's request (no flags, no lock use). */
 #define KILN_CRAFT_SOURCE_REQUEST_V1 32u
 typedef struct KilnCraftSourceRequest {
@@ -499,6 +507,9 @@ typedef struct KilnRespecPayInfo {
 
 /* A Kiln client's respec snapshot (GitHub #150): rows the server sends for its respec item, at most this many. */
 #define KILN_STATIONS_MAX_RESPEC_STOCK 16u
+/* A Kiln client's gem-forge and altar-upgrade snapshots (GitHub #210, #211). */
+#define KILN_STATIONS_MAX_GEM_STOCK 1024u
+#define KILN_STATIONS_MAX_ALTAR_STOCK 1024u
 
 typedef struct KilnStationsApi {
     KilnServiceHeader header; /* { sizeof(KilnStationsApi), KILN_STATIONS_VERSION } */
@@ -683,6 +694,19 @@ typedef struct KilnStationsApi {
      * out_count, info->size < sizeof(KilnRespecPayInfo), a player id outside the players' range. */
     KilnResult(KILN_CALL* respec_sources)(KilnEntity player, KilnRespecPayInfo* info, KilnRespecSource* out, uint32_t capacity,
                                           uint32_t* out_count);
+    /* ---- Shroud Forge essence from linked sources (GitHub #210; capability crafting.gem_sources; check header.size) ---- */
+    /* A Kiln client: the server's linked gem-forge stock for the local player while the Shroud Forge is open. on 1:
+     * rows carry extra linked counts (bag and base Magic chests excluded), at most KILN_STATIONS_MAX_GEM_STOCK; on 0
+     * clears it (rows ignored). Forwards to kiln.ui.values gemforge_linked_stock for Insert/Upgrade price tests and
+     * raises the forge's essence display row while open. Any thread. KILN_ERR_INVALID_ARGUMENT: on > 1, count over
+     * the limit, rows null with count > 0, or an item 0. */
+    KilnResult(KILN_CALL* set_gem_stock)(uint32_t on, const KilnStationStack* rows, uint32_t count);
+    /* ---- Flame Altar and Flame upgrades from linked sources (GitHub #211; capability crafting.altar_sources; check header.size) ---- */
+    /* A Kiln client: the server's altar-upgrade snapshot for the local player while AltarUpgrade or FlameUpgrade is
+     * open. on 1: rows carry total available counts (bag + base Magic chests + Altar-opted links) for every input of
+     * the altar and flame upgrade recipes, at most KILN_STATIONS_MAX_ALTAR_STOCK; on 0 clears it (rows ignored). Any
+     * thread. KILN_ERR_INVALID_ARGUMENT: on > 1, count over the limit, rows null with count > 0, or an item 0. */
+    KilnResult(KILN_CALL* set_altar_stock)(uint32_t on, const KilnStationStack* rows, uint32_t count);
 } KilnStationsApi;
 
 #define KILN_STATIONS_MAX_BASE_STOCK 1024u /* templates per list of base_stock_lists / set_base_stock_lists */

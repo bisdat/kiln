@@ -111,6 +111,13 @@ public static class Arg
         return new SuggestArg(suggest, ModCalls.Caller ?? ModContext.OwnerOf(suggest));
     }
 
+    /// <summary>Like <see cref="Suggest"/>, also accepting quoted text with spaces.</summary>
+    internal static ArgumentType SuggestString(Func<string, CommandSource, IEnumerable<string>> suggest)
+    {
+        ArgumentNullException.ThrowIfNull(suggest);
+        return new SuggestArg(suggest, ModCalls.Caller ?? ModContext.OwnerOf(suggest), quotable: true);
+    }
+
     /// <summary>One online player: name (exact, else a unique prefix, any case), entity id, <c>@s</c> (the player
     /// running the command), <c>@p</c> (the nearest player), <c>@r</c> (a random player), or any player selector that
     /// matches one (<c>@a[name=Al*,limit=1]</c>; see <see cref="EntitySelector"/>). Value: <see cref="Player"/>.</summary>
@@ -400,31 +407,37 @@ internal sealed class ChoiceArg(string[] options) : ArgumentType
 /// <summary>Arg.Suggest: one word, as Word(), with a mod's live suggestions (since 0.2.0-dev.32.17). Reads the mod's
 /// whole list as that mod, logs the first exception per argument, and leaves out names that cannot round-trip as one word.
 /// The chat wire's separate limits live in ChatCompletionRules and ChatCompletionReply.Decode, not in this argument.</summary>
-internal sealed class SuggestArg(Func<string, CommandSource, IEnumerable<string>> suggest, ModContext? owner) : ArgumentType
+internal sealed class SuggestArg(Func<string, CommandSource, IEnumerable<string>> suggest, ModContext? owner, bool quotable = false) : ArgumentType
 {
     private static readonly System.Text.UTF8Encoding StrictUtf8 = new(false, true);
     private int _threwLogged;
 
-    public override string Name => "word";
+    public override string Name => quotable ? "string" : "word";
     public override Type ValueType => typeof(string);
-    public override string Describe() => "one word (Tab suggests)";
+    public override string Describe() => quotable ? "word or \"quoted text\" (Tab suggests)" : "one word (Tab suggests)";
 
     internal override JsonObject ToJson()
     {
         var o = base.ToJson();
         o["greedy"] = false;
-        o["quotable"] = false;
+        o["quotable"] = quotable;
         o["suggested"] = true;  // live suggestions while typing; any word parses (no "options": they change)
         return o;
     }
 
     internal override bool TryParse(ArgReader r, out object? value, out string error)
     {
-        var s = r.Token();  // as Word(): a quoted token with a space is refused, anything else is the word
-        if (s.Any(char.IsWhiteSpace))
+        var s = r.Token();
+        if (!quotable && s.Any(char.IsWhiteSpace))
         {
             value = null;
             error = $"'{s}' must be one word";
+            return false;
+        }
+        if (quotable && string.IsNullOrWhiteSpace(s))
+        {
+            value = null;
+            error = "value must not be empty";
             return false;
         }
         value = s;

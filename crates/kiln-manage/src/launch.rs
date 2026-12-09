@@ -415,6 +415,15 @@ fn play_locked(dirs: &DataDirs, install: &GameInstall, request: &LaunchRequest, 
                  then start without mods.")));
         }
     }
+    let _ = match saves {
+        Some(s) => crate::saves::profile_saves::recover_pending_in(
+            dirs,
+            install,
+            s,
+            &|| Ok(crate::proc::find_game(install)?.is_some()),
+        )?,
+        None => crate::saves::profile_saves::recover_pending(dirs, install)?,
+    };
     // A start with mods holds the game's lock until Steam was asked (state::lock_game): no cook writes a mod's files
     // meanwhile (one that runs now is waited for a moment, then the start is refused with a sentence that says so),
     // and a cook asked for right after is refused while the game starts (cook::AFTER_START).

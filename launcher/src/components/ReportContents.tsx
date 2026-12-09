@@ -6,9 +6,9 @@
 import { useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import * as api from "../api/commands";
-import type { LogTarget, ReportContents, ReportContentsFile, ReportFileGroup } from "../api/commands";
+import { isKilnError, type LogTarget, type ReportContents, type ReportContentsFile, type ReportFileGroup } from "../api/commands";
 import { t as tt, useT } from "../i18n";
-import { Banner, Button, Modal, Skeleton, fmtBytes } from "../ui";
+import { Banner, Button, Modal, Skeleton, errorText, fmtBytes } from "../ui";
 import "./report-contents.css";
 
 export const GROUPS: ReportFileGroup[] = ["kiln", "mods", "settings", "listings"];
@@ -119,13 +119,109 @@ export function SummaryText({ text }: { text: string }) {
   return <pre className="krc-summary k-mono" data-testid="krc-summary" tabIndex={0}>{text}</pre>;
 }
 
+export const REPORT_PREVIEW_TIMEOUT_MS = 21_000;
+
+/** Bounds `report_preview` so a stalled backend or game-held handle never leaves Save disabled indefinitely. */
+export async function previewWithTimeout<T>(
+  load: () => Promise<T>,
+  timeoutMs = REPORT_PREVIEW_TIMEOUT_MS,
+  message = tt("reportContents.timedOut"),
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) throw new Error("Report preview aborted.");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      load(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+        if (signal) {
+          onAbort = () => reject(new Error("Report preview aborted."));
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
+export function ReportContentsBody({ contents, error, exclude, onExclude, onView, onRetry }: {
+  contents: ReportContents | undefined;
+  error: unknown;
+  exclude: string[];
+  onExclude: (next: string[]) => void;
+  onView: () => void;
+  onRetry: () => void;
+}) {
+  const t = useT();
+  const replaced = contents ? replacedText(replacedInAll(contents)) : null;
+  const errMsg = error ? (isKilnError(error) && error.code === "timeout" ? t("reportContents.timedOut") : errorText(error)) : "";
+  const handleRetry = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const dlg = e.currentTarget.closest('[role="dialog"]');
+    if (dlg && e.currentTarget === document.activeElement) {
+      dlg.querySelector<HTMLElement>('[data-testid="krc-cancel"]')?.focus();
+    }
+    onRetry();
+  };
+  return (
+    <div className="k-stack" style={{ gap: 12 }} data-testid="krc-dialog">
+      <p className="kc-p">{t("reportContents.intro")}</p>
+      {error ? (
+        <Banner tone="err" title={t("reportContents.failed")} actions={<Button size="s" data-testid="krc-retry" onClick={handleRetry}>{t("common.retry")}</Button>}>
+          {errMsg}
+        </Banner>
+      ) : null}
+      {!contents && !error ? (
+        <>
+          <span className="k-hint" role="status" data-testid="krc-loading">{t("reportContents.loading")}</span>
+          <Skeleton lines={6} />
+        </>
+      ) : contents ? (
+        <>
+          <div className="krc-total">
+            <span data-testid="krc-total">{totalText(contents)}</span>
+            <Button size="s" variant="ghost" data-testid="krc-view" onClick={onView}>{t("reportContents.view")}</Button>
+          </div>
+          {replaced && <span className="k-hint" data-testid="krc-replaced-all">{replaced}</span>}
+          <ReportContentsView contents={contents} exclude={exclude} onExclude={onExclude} />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+export function ReportContentsFooter({ contents, error, onClose, onSave }: {
+  contents: ReportContents | undefined;
+  error: unknown;
+  onClose: () => void;
+  onSave: () => void;
+}) {
+  const t = useT();
+  return (
+    <>
+      <Button data-testid="krc-cancel" onClick={onClose}>{t("common.cancel")}</Button>
+      <Button variant="primary" data-testid="krc-save" disabled={!contents && !error} onClick={onSave}>{t("reportContents.save")}</Button>
+    </>
+  );
+}
+
 /** "Save report...": what the report holds first, then Save (the caller asks where) or Cancel. */
 export function ReportContentsDialog({ target, onSave, onClose }: { target: LogTarget | null; onSave: (exclude: string[]) => void; onClose: () => void }) {
   const t = useT();
   const [exclude, setExclude] = useState<string[]>([]);
   const [view, setView] = useState(false);
-  const q = useQuery({ queryKey: ["report", "preview", target, exclude], queryFn: () => api.reportPreview(target, exclude), placeholderData: keepPreviousData, staleTime: 30_000, retry: false });
+  const q = useQuery({
+    queryKey: ["report", "preview", target, exclude],
+    queryFn: () => previewWithTimeout(() => api.reportPreview(target, exclude), REPORT_PREVIEW_TIMEOUT_MS, t("reportContents.timedOut")),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    retry: false,
+  });
   const c = q.data;
+  const shownError = !c && q.isFetching ? null : q.error;
   if (view && c) {
     return (
       <Modal open onClose={() => setView(false)} title={t("reportContents.viewTitle")} width={760}
@@ -134,24 +230,10 @@ export function ReportContentsDialog({ target, onSave, onClose }: { target: LogT
       </Modal>
     );
   }
-  const replaced = c ? replacedText(replacedInAll(c)) : null;
   return (
     <Modal open onClose={onClose} title={t("reportContents.title")} width={720}
-      footer={<>
-        <Button onClick={onClose}>{t("common.cancel")}</Button>
-        <Button variant="primary" data-testid="krc-save" disabled={!c && !q.error} onClick={() => onSave(exclude)}>{t("reportContents.save")}</Button>
-      </>}>
-      <div className="k-stack" style={{ gap: 12 }} data-testid="krc-dialog">
-        <p className="kc-p">{t("reportContents.intro")}</p>
-        {q.error ? <Banner tone="err" title={t("reportContents.failed")}>{(q.error as { message?: string }).message ?? ""}</Banner> : !c ? <Skeleton lines={6} /> : <>
-          <div className="krc-total">
-            <span data-testid="krc-total">{totalText(c)}</span>
-            <Button size="s" variant="ghost" data-testid="krc-view" onClick={() => setView(true)}>{t("reportContents.view")}</Button>
-          </div>
-          {replaced && <span className="k-hint" data-testid="krc-replaced-all">{replaced}</span>}
-          <ReportContentsView contents={c} exclude={exclude} onExclude={setExclude} />
-        </>}
-      </div>
+      footer={<ReportContentsFooter contents={c} error={shownError} onClose={onClose} onSave={() => onSave(exclude)} />}>
+      <ReportContentsBody contents={c} error={shownError} exclude={exclude} onExclude={setExclude} onView={() => setView(true)} onRetry={() => void q.refetch()} />
     </Modal>
   );
 }

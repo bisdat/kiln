@@ -11,6 +11,7 @@
 #include <deque>
 #include <map>
 
+#include "character_name.h"
 #include "emf_internal.h"
 #include "services/kiln_items_storage.h"
 #include "slow_parts.h"
@@ -435,22 +436,6 @@ bool api_remove_building(EmfWorld* w, EmfRemoveBuilding* req) {
 }
 
 // ============================================================================================= chat ==========
-struct Rate {
-    std::deque<uint64_t> sent;
-};
-std::mutex g_rate_mutex;
-std::map<const Mod*, Rate> g_rates;
-
-bool rate_ok(const Mod* m, size_t lines) {
-    std::lock_guard lock(g_rate_mutex);
-    Rate& r = g_rates[m];
-    const uint64_t now = now_ms();
-    while (!r.sent.empty() && now - r.sent.front() > 10000) r.sent.pop_front();
-    if (r.sent.size() + lines > 30) return false;
-    for (size_t i = 0; i < lines; ++i) r.sent.push_back(now);
-    return true;
-}
-
 std::vector<std::string> chat_lines(std::string_view text) {
     std::vector<std::string> out;
     size_t i = 0;
@@ -571,7 +556,6 @@ bool chat_tell(Mod* m, const char* fn, EmfWorld* w, uint32_t player, const char*
     auto lines = chat_lines(text ? text : "");
     if (lines.empty()) return refuse(m, fn, "no text"), false;
     for (const auto& l : lines) mod_logf(m, KILN_LOG_INFO, "[tell %u] %s", player, l.c_str());
-    if (!rate_ok(m, lines.size())) return refuse(m, fn, "more than 30 lines in 10 s"), false;
     const KilnOwner owner = owner_of(m);
     if (g_api->on_tick_thread()) return send_lines(m, fn, owner, player, lines, system);
     const uint32_t session = server_session();
@@ -591,7 +575,6 @@ bool chat_broadcast(Mod* m, const char* fn, const char* text, bool system = fals
     auto lines = chat_lines(text ? text : "");
     if (lines.empty()) return refuse(m, fn, "no text"), false;
     for (const auto& l : lines) mod_logf(m, KILN_LOG_INFO, "[broadcast] %s", l.c_str());
-    if (!rate_ok(m, lines.size())) return refuse(m, fn, "more than 30 lines in 10 s"), false;
     const KilnOwner owner = owner_of(m);
     if (g_api->on_tick_thread()) return send_lines(m, fn, owner, 0, lines, system);
     const uint32_t session = server_session();
@@ -629,6 +612,7 @@ bool api_player_name(EmfWorld* w, uint32_t player, char* buf, uint32_t size) {
         KilnChatPlayer p{};
         p.size = sizeof p;
         if (S.chat->find_player(player, &p) == KILN_OK && p.name[0]) {
+            if (!kiln::players::character_display_text(p.name)) return false;  // controls, bidi controls, bad UTF-8: not known
             copy_cstr(buf, size, p.name);
             return true;
         }
@@ -637,7 +621,9 @@ bool api_player_name(EmfWorld* w, uint32_t player, char* buf, uint32_t size) {
         KilnPlayer p{};
         p.size = sizeof p;
         if (S.players->get(player, &p) == KILN_OK && p.name_len) {
-            copy_cstr(buf, size, std::string_view(p.name, p.name_len));
+            const std::string_view name(p.name, p.name_len);
+            if (!kiln::players::character_display_text(name)) return false;
+            copy_cstr(buf, size, name);
             return true;
         }
     }

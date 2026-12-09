@@ -189,4 +189,31 @@ public sealed unsafe class CombatHitShapeTests : FakeTableTest
         _ = Combat.Damage(new EntityId(Doll), 5, new EntityId(Player));
         Assert.Equal(new EntityId(Player), Assert.Single(byPlayer).Source);
     }
+
+    [Fact]
+    public void EntityDamagedEvent_exposes_native_impact_id()
+    {
+        Assert.True(Combat.EnsureListener());
+        var got = new List<EntityDamagedEvent>();
+        using var sub = Events.On<EntityDamagedEvent>(got.Add);
+        var ev = new CombatNative.Event
+        {
+            Size = (uint)sizeof(CombatNative.Event),
+            Kind = CombatNative.Damaged,
+            Id = 99,
+            Target = Doll,
+            Part = Doll,
+            Attacker = Player,
+            Source = Swing,
+            Amount = 27,
+            HealthBefore = 100,
+            HealthAfter = 73,
+            HealthMax = 100,
+            ImpactId = 0x1234ABCDu,
+            Step = 7,
+        };
+        ((delegate* unmanaged[Cdecl]<CombatNative.Event*, uint, void*, uint>)_listener)(&ev, 1, null);
+        var damaged = Assert.Single(got);
+        Assert.Equal(0x1234ABCDu, damaged.ImpactId);
+    }
 }

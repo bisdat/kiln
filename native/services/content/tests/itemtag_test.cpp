@@ -89,11 +89,17 @@ TType u8, uint3, bytes_t, model, shape_def, terrain_def, shape_ref, terrain_ref;
 // keen::ecs::DefaultInventoryReference -> ObjectReference<keen::ecs::DefaultInventorySetup> (server 27094742; cooked as
 // keen::ecs::DefaultInventoryResource under the same GUID)
 TType drop_setup, drop_obj_ref, drop_ref;
+// keen::ObjectReference<keen::LogicEntityTypeDefinition>: editor-only type cooked into keen::LogicSystemResource.entityTypes
+// (LogicEntityTypeResource {typeId: LogicEntityTypeId {id: HashKey32 {value: uint32}}, ...}; client 27093864 / server 27094742).
+TType logic_u32, logic_hash32, logic_type_id, logic_entry, logic_entry_list, logic_system, logic_type_def, logic_type_ref;
 std::vector<uint8_t> shape_model(24, 0), terrain_model(24, 0);
 const uint8_t shape_key[16] = {0x5a, 1}, terrain_key[16] = {0x7e, 2};
 std::vector<uint8_t> resource(4096, 0);
+std::vector<uint8_t> logic_resource(4096, 0);
 bool registry_listed = true;
+bool logic_listed = true;
 const uint8_t registry_key[16] = {0x72, 0xab, 0x1c, 0xb6};
+const uint8_t logic_key[16] = {0xb0, 0x02, 0xc9, 0x9c, 0xf2, 0xde, 0x4f, 0x41, 0xa1, 0xf9, 0x7f, 0x7a, 0x9e, 0x79, 0x91, 0x98};
 void types() {
     guid_t.name = "keen::Guid", guid_t.kind = K_GUID, guid_t.size = 16;
     u32.name = "keen::LocaTagId", u32.kind = K_U32, u32.size = 4;
@@ -119,6 +125,36 @@ void types() {
     drop_obj_ref.name = "keen::ObjectReference<keen::ecs::DefaultInventorySetup>", drop_obj_ref.kind = K_REF, drop_obj_ref.size = 16,
     drop_obj_ref.inner_rec = rec(drop_setup);
     drop_ref.name = "keen::ecs::DefaultInventoryReference", drop_ref.kind = K_TYPEDEF, drop_ref.size = 16, drop_ref.inner_rec = rec(drop_obj_ref);
+    logic_u32.name = "keen::uint32", logic_u32.kind = K_U32, logic_u32.size = 4;
+    logic_hash32.name = "keen::HashKey32", logic_hash32.kind = K_STRUCT, logic_hash32.size = 4, logic_hash32.fields = {{"value", rec(logic_u32), 0}};
+    logic_type_id.name = "keen::LogicEntityTypeId", logic_type_id.kind = K_STRUCT, logic_type_id.size = 4, logic_type_id.fields = {{"id", rec(logic_hash32), 0}};
+    logic_entry.name = "keen::LogicEntityTypeResource", logic_entry.kind = K_STRUCT, logic_entry.size = 20, logic_entry.fields = {{"typeId", rec(logic_type_id), 0}};
+    logic_entry_list.name = "keen::BlobArray<keen::LogicEntityTypeResource>", logic_entry_list.kind = K_BLOBARRAY, logic_entry_list.size = 8,
+    logic_entry_list.inner_rec = rec(logic_entry);
+    logic_system.name = "keen::LogicSystemResource", logic_system.kind = K_STRUCT, logic_system.size = 96,
+    logic_system.hash = kc::fnv1a(std::string("keen::LogicSystemResource"));
+    logic_system.fields = {{"entityTypes", rec(logic_entry_list), 0}};
+    logic_type_def.name = "keen::LogicEntityTypeDefinition", logic_type_def.kind = K_STRUCT, logic_type_def.size = 16;
+    logic_type_ref.name = "keen::ObjectReference<keen::LogicEntityTypeDefinition>", logic_type_ref.kind = K_REF, logic_type_ref.size = 16,
+    logic_type_ref.inner_rec = rec(logic_type_def);
+}
+// LogicSystemResource.entityTypes: three logic entity types (vanilla door type 3c69cf61-bf54-434c-8484-a59e96cf945e -> 0x176ac5de among them)
+void lay_out_logic(uint32_t n) {
+    std::fill(logic_resource.begin(), logic_resource.end(), 0);
+    const int32_t rel = 96;  // entityTypes at +0 -> array at +96
+    std::memcpy(logic_resource.data() + 0, &rel, 4);
+    std::memcpy(logic_resource.data() + 4, &n, 4);
+    const char* guids[] = {
+        "e45d428e-01d2-4d62-b57e-c257920ef92b",
+        "3c69cf61-bf54-434c-8484-a59e96cf945e",
+        "19a282ef-0cb6-46d2-8558-a5a5837c98fa",
+    };
+    for (uint32_t i = 0; i < n && i < 3; ++i) {
+        uint8_t g[16]{};
+        kc::guid_parse(guids[i], g);
+        const uint32_t id = kc::fnv1a(g, 16);
+        std::memcpy(logic_resource.data() + 96 + 20 * i, &id, 4);
+    }
 }
 // itemTags: three tags (vanilla Overgrowth's brush tag among them), labels after each GUID
 void lay_out(uint32_t n) {
@@ -136,19 +172,25 @@ void lay_out(uint32_t n) {
 }  // namespace
 
 namespace kc::gd {
-const TType* type_hash(uint32_t h) { return h == item_registry.hash ? &item_registry : nullptr; }
+const TType* type_hash(uint32_t h) { return h == item_registry.hash ? &item_registry : h == logic_system.hash ? &logic_system : nullptr; }
 const TType* type_named(const std::string& n) {
     for (const TType* t : {&item_registry, &tag_ref, &obj_ref, &info, &item_tag, &model, &shape_def, &terrain_def, &shape_ref, &terrain_ref, &drop_setup, &drop_obj_ref,
-                          &drop_ref})
+                          &drop_ref, &logic_u32, &logic_hash32, &logic_type_id, &logic_entry, &logic_entry_list, &logic_system, &logic_type_def, &logic_type_ref})
         if (t->name == n) return t;
     return nullptr;
 }
 bool res_list(uint32_t type, std::vector<std::array<uint8_t, 16>>* out) {
     out->clear();
-    if (type != item_registry.hash || !registry_listed) return true;
-    std::array<uint8_t, 16> k{};
-    std::memcpy(k.data(), registry_key, 16);
-    out->push_back(k);
+    if (type == item_registry.hash && registry_listed) {
+        std::array<uint8_t, 16> k{};
+        std::memcpy(k.data(), registry_key, 16);
+        out->push_back(k);
+    }
+    if (type == logic_system.hash && logic_listed) {
+        std::array<uint8_t, 16> k{};
+        std::memcpy(k.data(), logic_key, 16);
+        out->push_back(k);
+    }
     return true;
 }
 uintptr_t res_data(const uint8_t g[16], uint32_t type, uint64_t* size) {
@@ -158,7 +200,11 @@ uintptr_t res_data(const uint8_t g[16], uint32_t type, uint64_t* size) {
         if (size) *size = m->size();
         return reinterpret_cast<uintptr_t>(m->data());
     }
-    if (type != item_registry.hash || std::memcmp(g, registry_key, 16)) return 0;  // no keen::ItemTag resource exists
+    if (type == logic_system.hash && std::memcmp(g, logic_key, 16) == 0) {
+        if (size) *size = logic_resource.size();
+        return reinterpret_cast<uintptr_t>(logic_resource.data());
+    }
+    if (type != item_registry.hash || std::memcmp(g, registry_key, 16)) return 0;  // no keen::ItemTag or keen::LogicEntityTypeDefinition resource exists
     if (size) *size = resource.size();
     return reinterpret_cast<uintptr_t>(resource.data());
 }
@@ -287,6 +333,57 @@ void tags() {
     check(!encode("08aea6cf-e0e8-4d6c-8a29-a21f4693e006", out), "a build whose registry has no itemTags field: refused, no offset guessed");
     item_registry.fields = {{"itemRefs", rec(info_list), 0}, {"itemTags", rec(info_list), 8}};
 }
+bool encode_logic_type(const std::string& value, uint8_t out[16]) {
+    kc::Field f;
+    f.path = "LogicGraphNodeComponent.type", f.type_name = logic_type_ref.name, f.bytes = 16, f.vt = KILN_CV_GUID, f.ref = true;
+    const uint8_t original[16] = {};
+    bool reset = false;
+    err.clear();
+    return parse_leaf(f, kc::gjson(value), original, out, &reset, &err) && !reset;
+}
+void logic_entity_types() {
+    uint8_t out[16], want[16];
+    lay_out_logic(3);
+    check(kc::guid_parse("3c69cf61-bf54-434c-8484-a59e96cf945e", want) && kc::fnv1a(want, 16) == 0x176ac5deu,
+          "sanity: door logic entity type GUID hashes to 0x176ac5de");
+    check(encode_logic_type("3c69cf61-bf54-434c-8484-a59e96cf945e", out) && !std::memcmp(out, want, 16),
+          "a logic entity type listed in LogicSystemResource.entityTypes is accepted and written as its GUID");
+    check(encode_logic_type("e45d428e-01d2-4d62-b57e-c257920ef92b", out), "the first listed logic entity type is accepted");
+    check(!encode_logic_type("c585cd2f-1111-4222-8333-444455556666", out) &&
+              err.find("is not a logic entity type the game knows") != std::string::npos &&
+              err.find("LogicSystemResource.entityTypes") != std::string::npos,
+          "an unknown GUID (not in LogicSystemResource.entityTypes) is refused, saying why");
+    check(encode_logic_type("none", out) && !std::any_of(out, out + 16, [](uint8_t b) { return b != 0; }),
+          "none clears a LogicEntityTypeDefinition reference");
+    lay_out_logic(2);
+    check(!encode_logic_type("19a282ef-0cb6-46d2-8558-a5a5837c98fa", out),
+          "only entries within entityTypes.count are checked");
+    logic_listed = false;
+    lay_out_logic(3);
+    check(!encode_logic_type("3c69cf61-bf54-434c-8484-a59e96cf945e", out),
+          "no LogicSystemResource loaded: refused");
+    logic_listed = true;
+    logic_system.fields.clear();
+    check(!encode_logic_type("3c69cf61-bf54-434c-8484-a59e96cf945e", out),
+          "a build whose LogicSystemResource has no entityTypes field: refused, no offset guessed");
+    logic_system.fields = {{"entityTypes", rec(logic_entry_list), 0}};
+    logic_entry.fields.clear();
+    check(!encode_logic_type("3c69cf61-bf54-434c-8484-a59e96cf945e", out),
+          "a build whose LogicEntityTypeResource has no typeId field: refused, no offset guessed");
+    logic_entry.fields = {{"typeId", rec(logic_type_id), 0}};
+    {
+        kc::gd::ResourceReadScope outer(shape_model.data(), shape_model.size());
+        check(encode_logic_type("3c69cf61-bf54-434c-8484-a59e96cf945e", out),
+              "valid logic entity type succeeds even when an unrelated ResourceReadScope is active");
+    }
+    {
+        const int32_t oob_rel = 4096;
+        std::memcpy(logic_resource.data() + 0, &oob_rel, 4);
+        check(!encode_logic_type("3c69cf61-bf54-434c-8484-a59e96cf945e", out),
+              "out-of-bounds entityTypes array in LogicSystemResource is refused");
+        lay_out_logic(3);
+    }
+}
 }  // namespace
 
 int main() {
@@ -295,6 +392,7 @@ int main() {
         tags();
         voxel_models();
         drop_tables();
+        logic_entity_types();
         std::printf("itemtag-test: %d checks passed, 0 failed\n", checks);
         return 0;
     } catch (const std::exception& e) {

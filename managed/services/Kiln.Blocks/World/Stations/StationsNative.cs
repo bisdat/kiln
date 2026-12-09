@@ -238,6 +238,10 @@ internal static unsafe class StationsNative
         public delegate* unmanaged[Cdecl]<byte*, uint, byte*, uint, int> SetBaseStockLists;
         // ---- the skill reset's price data (respec-apis, 0.2.0-dev.32.11). Header.Size tells whether it is here. ----
         public delegate* unmanaged[Cdecl]<uint, RespecPayInfo*, RespecSource*, uint, uint*, int> RespecSources;
+        // ---- Shroud Forge Insert/Upgrade essence from linked sources (GitHub #210). Header.Size tells whether it is here. ----
+        public delegate* unmanaged[Cdecl]<uint, Stack*, uint, int> SetGemStock;
+        // ---- Flame Altar and Flame upgrades from linked sources (GitHub #211). Header.Size tells whether it is here. ----
+        public delegate* unmanaged[Cdecl]<uint, Stack*, uint, int> SetAltarStock;
     }
 
     /// <summary>KilnRespecPayInfo (respec-apis, 32 bytes).</summary>
@@ -271,13 +275,15 @@ internal static unsafe class StationsNative
     }
 
     /// <summary>KilnCraftSourceRequest.flags: KILN_CRAFT_SOURCE_LOCKS (GitHub #147), _FILLS and _BUILDING (GitHub #132),
-    /// _RESPEC (GitHub #150).</summary>
-    public const uint SourceLocks = 1, SourceFills = 2, SourceBuilding = 4, SourceRespec = 8;
+    /// _RESPEC (GitHub #150), _GEMS (GitHub #210), _ALTAR (GitHub #211).</summary>
+    public const uint SourceLocks = 1, SourceFills = 2, SourceBuilding = 4, SourceRespec = 8, SourceGems = 16, SourceAltar = 32;
     /// <summary>source_stock's flags: KILN_CRAFT_SOURCE_STOCK_ALL, _LOCKS (GitHub #147), _FILLS and _BUILDING (GitHub #132),
-    /// _RESPEC (GitHub #150: one row, the respec item).</summary>
-    public const uint StockAll = 1, StockLocks = 2, StockFills = 4, StockBuilding = 8, StockRespec = 16;
+    /// _RESPEC (GitHub #150: one row, the respec item), _GEMS (GitHub #210), _ALTAR (GitHub #211).</summary>
+    public const uint StockAll = 1, StockLocks = 2, StockFills = 4, StockBuilding = 8, StockRespec = 16, StockGems = 32, StockAltar = 64;
     /// <summary>KILN_STATIONS_MAX_RESPEC_STOCK (GitHub #150).</summary>
     public const int MaxRespecStock = 16;
+    /// <summary>KILN_STATIONS_MAX_GEM_STOCK (GitHub #210) / KILN_STATIONS_MAX_ALTAR_STOCK (GitHub #211).</summary>
+    public const int MaxGemStock = 1024, MaxAltarStock = 1024;
     /// <summary>KILN_STATIONS_MAX_BASE_STOCK: templates per list of the crafting stock overlay's lists (0.2.0-dev.32.3).</summary>
     public const int MaxBaseStock = 1024;
     /// <summary>KILN_STATIONS_MAX_LOCK_STOCK / KILN_STATIONS_MAX_LOCK_ASKS.</summary>
@@ -339,6 +345,10 @@ internal static unsafe class StationsNative
     public static readonly int TableBaseStock = TableRespec + 2 * sizeof(nint);
     /// <summary>The table size through <see cref="Table.RespecSources"/>: the skill reset's price data (respec-apis, 0.2.0-dev.32.11).</summary>
     public static readonly int TableRespecSources = TableBaseStock + sizeof(nint);
+    /// <summary>The table size through <see cref="Table.SetGemStock"/>: Shroud Forge essence from linked sources (GitHub #210).</summary>
+    public static readonly int TableGems = TableRespecSources + sizeof(nint);
+    /// <summary>The table size through <see cref="Table.SetAltarStock"/>: Flame Altar and Flame upgrades from linked sources (GitHub #211).</summary>
+    public static readonly int TableAltar = TableGems + sizeof(nint);
     /// <summary>The plan's size before 0.2.0-dev.29.17 (no <see cref="Plan.Outputs"/>).</summary>
     public static readonly int PlanV1 = sizeof(Plan) - 3 * MaxInputs * sizeof(uint);
     /// <summary>The plan's size with outputs and without <see cref="Plan.Chests"/>.</summary>

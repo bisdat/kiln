@@ -12,13 +12,13 @@
     },
     "gems/SlotCostCall": {
       "find": [
-        {"scope": {"symbol": "gems/GemAction", "size": 4096}, "pattern": "41 8B 4E 24 E8 {gems/GemSlotCost:rel32} 44 8B 0B 4C 8D 45 60 49 8B D4 89 44 24 20 48 8D 8D 68 72 00 00 E8 ?? ?? ?? ?? 80 38 00 0F 85 ?? ?? ?? ?? 8B 8E {gems/input.weapon:d32} 33 D2 48 8B 9E {gems/input.source:d32}", "offset": 4},
+        {"scope": {"symbol": "gems/GemAction", "size": 4096}, "pattern": "41 8B 4E 24 E8 {gems/GemSlotCost:rel32} 44 8B 0B 4C 8D 45 60 49 8B D4 89 44 24 20 48 8D 8D 68 72 00 00 E8 {gems/PayLines:rel32} 80 38 00 0F 85 ?? ?? ?? ?? 8B 8E {gems/input.weapon:d32} 33 D2 48 8B 9E {gems/input.source:d32}", "offset": 4},
         {"scope": {"symbol": "gems/GemAction", "size": 4096}, "pattern": "41 8B 4E 24 E8 {gems/GemSlotCost:rel32} 44 8B 0B 4C 8D 45 ?? 49 8B D4 89 44 24 20 48 8D 8D ?? ?? 00 00 E8 {gems/PayLines:rel32} 80 38 00 0F 85 ?? ?? ?? ?? 8B 8E {gems/input.weapon:d32} 33 D2 48 8B 9E {gems/input.source:d32} E8", "offset": 4}
       ]
     },
     "gems/UnslotCostCall": {
       "find": [
-        {"scope": {"symbol": "gems/GemAction", "size": 4096}, "pattern": "41 8B 4E 24 E8 {gems/GemUnslotCost:rel32} 44 8B 0B 4C 8D 45 60 49 8B D4 89 44 24 20 48 8D 8D 68 72 00 00 E8 ?? ?? ?? ?? 80 38 00 0F 85 ?? ?? ?? ?? 8B 8E {gems/input.weapon:d32} 33 D2 E8", "offset": 4},
+        {"scope": {"symbol": "gems/GemAction", "size": 4096}, "pattern": "41 8B 4E 24 E8 {gems/GemUnslotCost:rel32} 44 8B 0B 4C 8D 45 60 49 8B D4 89 44 24 20 48 8D 8D 68 72 00 00 E8 {gems/PayLines:rel32} 80 38 00 0F 85 ?? ?? ?? ?? 8B 8E {gems/input.weapon:d32} 33 D2 E8", "offset": 4},
         {"scope": {"symbol": "gems/GemAction", "size": 4096}, "pattern": "41 8B 4E 24 E8 {gems/GemUnslotCost:rel32} 44 8B 0B 4C 8D 45 ?? 49 8B D4 89 44 24 20 48 8D 8D ?? ?? 00 00 E8 {gems/PayLines:rel32} 80 38 00 0F 85 ?? ?? ?? ?? 8B 8E {gems/input.weapon:d32} 33 D2 E8 ?? ?? ?? ?? 49 8B 0C 24", "offset": 4}
       ]
     },

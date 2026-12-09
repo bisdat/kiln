@@ -223,8 +223,9 @@ size_t registry_live_gate_register(const KilnGateInternalApi* t, KilnOwner servi
 void registry_live_world_begin(uint32_t kind = KILN_WORLD_SERVER);
 void registry_live_world_stop();
 void registry_live_owner_gone(KilnOwner owner); // notification thread: mark only, never call the game
-// How the live back-end sizes a game type (type_size; tests replace it).
+// How the live back-end sizes a game type and locates a member (type_size, field_offset; tests replace them).
 extern uint32_t (*g_registry_type_size)(const char* qname);
+extern int64_t (*g_registry_field_offset)(const char* qname, const char* field);
 // A monotonic clock in milliseconds (steady_ms; tests replace it): when registry_live_publish looks again for writes made
 // after the last report.
 uint64_t steady_ms();

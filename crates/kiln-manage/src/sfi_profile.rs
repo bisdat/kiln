@@ -1021,7 +1021,27 @@ pub(crate) fn activate(
         Ok(s) => s,
         Err(e) => return Err(aborted(tx, e)),
     };
-    tx.commit(&staged.bytes)?;
+    let prev_save_owner = if install.kind == crate::game::GameKind::Client {
+        match crate::saves::profile_saves::read_owner_state(dirs, &install.id) {
+            Ok(st) => Some(st.active),
+            Err(e) => return Err(aborted(tx, e)),
+        }
+    } else {
+        None
+    };
+    let (save_notes, synced_saves) =
+        match crate::saves::profile_saves::sync_for_profile_activation(dirs, install, &profile) {
+            Ok(n) => n,
+            Err(e) => return Err(aborted(tx, e)),
+        };
+    if let Err(e) = tx.commit(&staged.bytes) {
+        if synced_saves
+            && let Some(prev_owner) = prev_save_owner
+        {
+            let _ = crate::saves::profile_saves::sync_for_owner(dirs, install, &prev_owner);
+        }
+        return Err(e);
+    }
     crate::kept::crash_point(crate::kept::Step::GameProfileWritten);
     remove_if_there(&install.path.join(crate::paths::game::CHAIN_ONCE))?;
     remove_if_there(&install.path.join(crate::paths::game::PROFILE_ONCE))?;
@@ -1047,6 +1067,7 @@ pub(crate) fn activate(
             .chain(order_notes)
             .chain(xhl_twins(dirs, &profile, &install.path))
             .chain(recovered.iter().cloned())
+            .chain(save_notes)
             .collect(),
         retained: placed
             .retained
@@ -1172,6 +1193,29 @@ pub(crate) fn refresh(
             Err(e) => return Err(aborted(tx, e)),
         }
     };
+    let prev_save_owner = if install.kind == crate::game::GameKind::Client {
+        match crate::saves::profile_saves::read_owner_state(dirs, &install.id) {
+            Ok(st) => Some(st.active),
+            Err(e) => return Err(aborted(tx, e)),
+        }
+    } else {
+        None
+    };
+    let (save_notes, synced_saves) = match crate::saves::profile_saves::needs_sync(
+        dirs,
+        install,
+        Some(&profile),
+    ) {
+        Ok(true) => {
+            match crate::saves::profile_saves::sync_for_profile_activation(dirs, install, &profile)
+            {
+                Ok(n) => n,
+                Err(e) => return Err(aborted(tx, e)),
+            }
+        }
+        Ok(false) => (Vec::new(), false),
+        Err(e) => return Err(aborted(tx, e)),
+    };
     match staged {
         // nothing to publish: the plan the profile pins is current, or no new one can be made for a current profile
         // (the profile keeps what it pinned; the refusal is recorded for the check before Play)
@@ -1200,7 +1244,14 @@ pub(crate) fn refresh(
             tx.release()?;
         }
         Some(s) => {
-            tx.commit(&s.bytes)?;
+            if let Err(e) = tx.commit(&s.bytes) {
+                if synced_saves
+                    && let Some(prev_owner) = prev_save_owner
+                {
+                    let _ = crate::saves::profile_saves::sync_for_owner(dirs, install, &prev_owner);
+                }
+                return Err(e);
+            }
             if !current {
                 // what an activation of a profile that renders otherwise does
                 remove_if_there(&game.join(crate::paths::game::CHAIN_ONCE))?;
@@ -1214,6 +1265,7 @@ pub(crate) fn refresh(
                     .into_iter()
                     .chain(placed.safety_notes.iter().cloned())
                     .chain(order_notes)
+                    .chain(save_notes)
                     .collect()
             } else {
                 skipped_native_loaders(dirs, &profile)
@@ -1222,6 +1274,7 @@ pub(crate) fn refresh(
                     .chain(placed.own_notes)
                     .chain(order_notes)
                     .chain(xhl_twins(dirs, &profile, game))
+                    .chain(save_notes)
                     .collect()
             };
             let a = Activation {
@@ -1258,7 +1311,9 @@ pub(crate) fn refresh(
         && placed.kept_files.is_empty()
         && placed.warnings.is_empty()
         && placed.safety_notes.is_empty()
-        && order_notes.is_empty())
+        && order_notes.is_empty()
+        && save_notes.is_empty()
+        && !synced_saves)
         && let Some(mut a) = active(dirs, install)?
     {
         a.own_loaders = placed.own_loaders;
@@ -1268,6 +1323,7 @@ pub(crate) fn refresh(
             .into_iter()
             .chain(placed.safety_notes.iter().cloned())
             .chain(order_notes)
+            .chain(save_notes)
             .collect();
         a.safety_notes = placed.safety_notes;
         a.retained = placed.retained;

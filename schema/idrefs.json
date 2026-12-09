@@ -1433,11 +1433,46 @@
         "**/content/*.json"
       ],
       "forms": [
+        "item:"
+      ],
+      "pointer": "/templates/add/*/base",
+      "schema": "content-pack.schema.json",
+      "section": "items"
+    },
+    {
+      "files": [
+        "**/content/*.json"
+      ],
+      "forms": [
         "name",
         "id",
         "guid"
       ],
       "pointer": "/templates/add/*/base",
+      "schema": "content-pack.schema.json",
+      "section": "templates"
+    },
+    {
+      "files": [
+        "**/content/*.json"
+      ],
+      "forms": [
+        "item:"
+      ],
+      "pointer": "/templates/add/*/copyComponents/*",
+      "schema": "content-pack.schema.json",
+      "section": "items"
+    },
+    {
+      "files": [
+        "**/content/*.json"
+      ],
+      "forms": [
+        "name",
+        "id",
+        "guid"
+      ],
+      "pointer": "/templates/add/*/copyComponents/*",
       "schema": "content-pack.schema.json",
       "section": "templates"
     },

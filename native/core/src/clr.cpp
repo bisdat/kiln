@@ -2,6 +2,7 @@
 #include "clr.h"
 
 #include "api.h"
+#include "clr_diag.h"
 #include "profile.h"
 #include "kiln_mod_files.hpp"
 #include "log.h"
@@ -59,6 +60,31 @@ std::filesystem::path find_hostfxr(const std::filesystem::path& root) {
     return best;
 }
 
+void log_optiscaler_dbghelp_hint(int32_t rc) {
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const bool under_wine = ntdll && GetProcAddress(ntdll, "wine_get_version") != nullptr;
+    if (!under_wine) return;
+    bool dbghelp_is_opti = false;
+    bool checked_loaded = false;
+    if (const HMODULE mod = GetModuleHandleW(L"dbghelp.dll")) {
+        std::wstring path(32768, L'\0');
+        const DWORD len = GetModuleFileNameW(mod, path.data(), static_cast<DWORD>(path.size()));
+        if (len > 0 && len < path.size()) {
+            path.resize(len);
+            checked_loaded = true;
+            const std::filesystem::path p(path);
+            if (is_dbghelp_dll_name(to_utf8(p.filename().wstring())) && is_optiscaler_pe_file(p))
+                dbghelp_is_opti = true;
+        }
+    }
+    if (!dbghelp_is_opti && !checked_loaded) {
+        const auto p = paths().game / L"dbghelp.dll";
+        if (is_optiscaler_pe_file(p)) dbghelp_is_opti = true;
+    }
+    const std::string msg = clr_optiscaler_dbghelp_warning(true, dbghelp_is_opti, static_cast<uint32_t>(rc));
+    if (!msg.empty()) KLOG_E("%s", msg.c_str());
+}
+
 }  // namespace
 
 bool running() { return g_running; }
@@ -100,6 +126,7 @@ static bool load_host() {
     int rc = init(runtime_config.c_str(), &params, &ctx);
     if (rc < 0 || !ctx) {  // 1 and 2 are success codes (already initialised / different properties)
         KLOG_E("clr: hostfxr_initialize_for_runtime_config failed (0x%08x)", rc);
+        log_optiscaler_dbghelp_hint(rc);
         return false;
     }
     // Preferred: Kiln.Api + Kiln.Host in the default load context. Fallback (seen under Wine: load_assembly returns
@@ -141,6 +168,7 @@ static bool load_host() {
     }
     if (!host_init) {
         KLOG_E("clr: loading Kiln.Host.Entry.Init failed (0x%08x)", rc);
+        log_optiscaler_dbghelp_hint(rc);
         return false;
     }
     KLOG_I("clr: Kiln.Host loaded (%s)", mode);
@@ -174,6 +202,7 @@ bool boot(const KilnApi* api) {
     const int rc = g_host_init(api == kiln::api() ? api_for_managed_host() : api);
     if (rc != 0) {
         KLOG_E("clr: Kiln.Host.Init returned %d", rc);
+        log_optiscaler_dbghelp_hint(rc);
         return false;
     }
     g_running = true;

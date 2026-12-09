@@ -655,6 +655,22 @@ int main() {
         std::filesystem::create_directories(system32);
         std::ofstream(system32 / "dxgi.dll", std::ios::binary) << opti_bytes;
         expect(!detect_optiscaler(root / "empty-game", {system32 / "dxgi.dll"}).found(), "a copy without an ini next to it is not read");
+        // [Menu] ShortcutKey default Insert vs rebound + inline comments + OverlayMenu=0/no + dbghelp.dll filename helper
+        expect(parse_optiscaler_ini("").shortcut_is_insert(), "absent ShortcutKey defaults to Insert");
+        expect(parse_optiscaler_ini("[Menu]\nShortcutKey=auto\n").shortcut_is_insert(), "auto ShortcutKey is Insert");
+        expect(parse_optiscaler_ini("[Menu]\nShortcutKey=0x2D\n").shortcut_is_insert(), "0x2D is Insert");
+        expect(parse_optiscaler_ini("[Menu]\nShortcutKey=0x002d ; Insert\n").shortcut_is_insert(), "0x002d with inline comment is Insert");
+        expect(parse_optiscaler_ini("[Menu]\nShortcutKey = 45 # dec\n").shortcut_is_insert(), "45 with inline comment is Insert");
+        expect(parse_optiscaler_ini("[Menu]\nShortcutKey=VK_INSERT\n").shortcut_is_insert(), "VK_INSERT is Insert");
+        expect(!parse_optiscaler_ini("[Menu]\nShortcutKey=0x24 ; Home\n").shortcut_is_insert(), "Home (0x24) is not Insert");
+        expect(!parse_optiscaler_ini("[Menu]\nShortcutKey=-1 ; off\n").shortcut_is_insert(), "-1 is not Insert");
+        expect(!parse_optiscaler_ini("[Hotfix]\nShortcutKey=0x24\n[Menu]\nShortcutKey=0x7A\n").shortcut_is_insert(), "F11 is not Insert");
+        expect(parse_optiscaler_ini("[Menu]\nOverlayMenu=0 ; off\n").overlay_menu == 0, "OverlayMenu=0 with comment is off");
+        expect(parse_optiscaler_ini("[Menu]\nOverlayMenu=no\n").overlay_menu == 0, "OverlayMenu=no is off");
+        expect(parse_optiscaler_ini("[Menu]\nOverlayMenu=1 # on\n").overlay_menu == 1, "OverlayMenu=1 is on");
+        expect(parse_optiscaler_ini("[Menu]\nOverlayMenu=yes\n").overlay_menu == 1, "OverlayMenu=yes is on");
+        expect(is_dbghelp_name("dbghelp.dll") && is_dbghelp_name("DBGHELP.DLL") && !is_dbghelp_name("dxgi.dll"),
+               "is_dbghelp_name matches dbghelp.dll case-insensitively");
     }
     std::filesystem::remove_all(root);
     std::printf("overlay_guard: %u checks, %u failures\n", checks, failures);

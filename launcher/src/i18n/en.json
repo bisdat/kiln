@@ -2484,7 +2484,16 @@
         "one": "{count} mod load on a server.",
         "other": "{count} mods load on a server."
       },
-      "notLoadingCount": "{count} on but not loading."
+      "notLoadingCount": "{count} on but not loading.",
+      "copyModList": "Copy mod list",
+      "copied": "Copied",
+      "copiedTitle": "Mod list copied",
+      "copiedDetail": {
+        "one": "{count} mod copied to the clipboard.",
+        "other": "{count} mods copied to the clipboard."
+      },
+      "copyFailed": "Could not copy the mod list",
+      "noClipboard": "No clipboard is available here."
     },
     "list": {
       "inGameFolder": "In the game folder",
@@ -5139,7 +5148,9 @@
     "copyOf": "A copy of {name}: its mods, switches and configs.",
     "copyName": "{name} copy",
     "renamed": "Renamed to {name}",
-    "renameTitle": "Rename {name}"
+    "renameTitle": "Rename {name}",
+    "ownSaves": "Own saves",
+    "savesIsolation": "Worlds & characters…"
   },
   "restoreDataOffer": {
     "title": "Restore the game's data",
@@ -5162,7 +5173,8 @@
       "restore": "before restore",
       "withoutMods": "before a start without mods",
       "unverified": "before an unverified start",
-      "newBuild": "before a new game version"
+      "newBuild": "before a new game version",
+      "profileSwap": "before profile swap"
     },
     "title": "Backups",
     "when": "When",
@@ -5208,7 +5220,19 @@
     "title.other": "{count} pairs of mods change the same game code",
     "lastStart": "Seen at the last game start ({when}).",
     "fix": "Kiln does not stop either of them. To be sure both work, switch one of them off.",
-    "switchOff": "Switch {name} off"
+    "switchOff": "Switch {name} off",
+    "markOk": "Works for me, don't show again",
+    "showAgain": "Show again",
+    "hiddenCount": {
+      "one": "{count} pair marked OK.",
+      "other": "{count} pairs marked OK."
+    },
+    "manageMenu": "Hidden clash warnings ({count})",
+    "manageTitle": "Hidden clash warnings",
+    "manageHint": "Warnings for these pairs stay hidden until either mod's version changes.",
+    "manageEmpty": "No pairs are currently marked OK.",
+    "clearAll": "Show all again",
+    "pairItem": "{a} + {b}"
   },
   "reportContents": {
     "title": "What's in this report",
@@ -5222,6 +5246,8 @@
       "other": "{count} files left out"
     },
     "failed": "The report could not be read",
+    "loading": "Checking logs and files for the report...",
+    "timedOut": "Reading the report took too long. Retry, or click Save to write the report directly.",
     "view": "View summary.txt",
     "hideSummary": "Hide summary.txt",
     "viewTitle": "summary.txt",
@@ -6508,7 +6534,9 @@
       "file": "File",
       "kind": "Kind",
       "changed": "Changed",
-      "size": "Size"
+      "size": "Size",
+      "save": "Save",
+      "slot": "Slot"
     },
     "sub": {
       "one": "{count} save file. Kiln backs them up before a start with different mods and keeps the last ones.",
@@ -6518,7 +6546,18 @@
     "steamUser": "Steam user {id}",
     "openFolder": "Open saves folder",
     "unavailable": "Saves unavailable",
-    "none": "No saves found"
+    "none": "No saves found",
+    "worldsAndChars": "Worlds & characters",
+    "slotUsageKsd": "{worlds} / 10 worlds · {characters} / 10 characters",
+    "slotUsageSimple": "{worlds} worlds · {characters} characters",
+    "runningSaves": "Close the game before freeing slots, restoring archives, or changing save isolation.",
+    "noneSlots": "No worlds or characters found in the active save folder",
+    "fileCount": {
+      "one": "{count} file",
+      "other": "{count} files"
+    },
+    "kilnDataBadge": "Kiln data",
+    "steamCloudBadge": "Steam Cloud"
   },
   "ticks": {
     "now": "now",
@@ -8791,5 +8830,93 @@
     "kept": "kiln/data/characters and kiln/data/worlds stay. They keep player storage safe until you install Kiln again.",
     "unreadable": "Some stored records cannot be shown. They are left unchanged.",
     "modItems": "{count} stacks of mod items stay in storage: they need their mod."
+  },
+  "saveArchives": {
+    "title": "Archived worlds & characters",
+    "sub": "Verified snapshots stored by Kiln. Restore into any open slot whenever you want.",
+    "label": "Save archives",
+    "unavailable": "Archives unavailable",
+    "none": "No archived worlds or characters",
+    "noneHint": "Archive a world or character above to store a verified snapshot and optionally free its game slot.",
+    "closeGame": "Close the game first",
+    "archiveSlot": "Archive copy…",
+    "freeSlot": "Archive & free slot",
+    "archiveAction": "Archive copy",
+    "freeSlotAction": "Archive & free slot",
+    "archiveTitle": "Archive {slot}",
+    "archiveName": "Archive name",
+    "archiveNamePlaceholder": "Main survival world",
+    "archiveNote": "Note",
+    "archiveNotePlaceholder": "Before starting a fresh build",
+    "freeSlotToggle": "Free this game slot after verifying the archive",
+    "freeSlotHint": "Kiln writes and verifies every file and checksum in the archive before removing the active slot files.",
+    "steamCloudFreeTitle": "Steam Cloud may re-download deleted saves",
+    "steamCloudFreeWarning": "This save is inside Steam Cloud. Steam can restore removed files on the next launch unless you pause Steam Cloud for Enshrouded or pick local files when Steam asks about a cloud conflict.",
+    "archivedToast": "Archived {name}",
+    "archivedFreedToast": "Archived {name} and freed its slot",
+    "archivedCloudDetail": "If Steam asks about a Cloud conflict on next launch, pick the local files.",
+    "slotWorld": "World slot {n}",
+    "slotCharacter": "Character slot {n}",
+    "slotLegacyWorld": "World slot {n} ({id})",
+    "slotLegacyCharacters": "Legacy characters",
+    "restore": "Restore",
+    "restoreTitle": "Restore {name}",
+    "restoreSlot": "Target slot",
+    "restoreSlotFree": "{slot} (open)",
+    "restoreSlotOriginalFree": "{slot} (original · open)",
+    "restoreSlotOccupied": "{slot} (occupied: {file})",
+    "restoreAllFull": "Every game slot is currently full. Free a slot first, or choose a slot below to replace after backing it up.",
+    "restoreOccupiedBanner": "Slot is currently occupied by {file}. Kiln backs up your current saves before replacing it.",
+    "restoreOverwriteConfirm": "Back up current saves and replace this occupied slot",
+    "restoreSteamCloud": "If Steam Cloud asks which copy to keep on next launch, pick {local}.",
+    "restoredToast": "Restored {name} to {slot}",
+    "more": "More for {name}",
+    "deleteAsk": "Delete archive {name}?",
+    "deleteMessage": "This permanently removes the archived snapshot from Kiln's storage. Active saves in the game folder are not touched.",
+    "deletedToast": "Archive deleted",
+    "col": {
+      "name": "Archive",
+      "kind": "Kind",
+      "originalSlot": "Original slot",
+      "archived": "Archived",
+      "size": "Size"
+    }
+  },
+  "profileSaves": {
+    "title": "Profile saves",
+    "pillShared": "Shared saves",
+    "pillIsolated": "{name}: own saves",
+    "sharedTitle": "Shared worlds & characters",
+    "isolatedTitle": "Own worlds & characters ({name})",
+    "sharedDesc": "{name} uses Enshrouded's shared worlds and characters, like every other non-isolated profile.",
+    "sharedDescNoProfile": "No profile is loaded. Enshrouded uses the shared worlds and characters.",
+    "isolatedDesc": "Switching profiles automatically backs up, stashes, and swaps this profile's worlds, characters, and Kiln save data. Account settings stay shared.",
+    "pendingRecovery": "An interrupted profile save swap was detected. Kiln will recover it safely on the next save or profile action.",
+    "steamCloudHint": "Steam Cloud syncs the active save folder. If Steam asks about a Cloud conflict after switching profiles, pick local files.",
+    "stashedSummary": "Stashed save sets: {list}",
+    "enableAction": "Use own saves…",
+    "disableAction": "Manage isolation…",
+    "configureAction": "Configure…",
+    "fieldLabel": "Worlds & characters",
+    "fieldHint": "Optional: give this profile its own worlds and characters instead of sharing Enshrouded's save slots.",
+    "modalTitle": "Worlds & characters for {name}",
+    "modeLabel": "Save slots for this profile",
+    "modeHint": "Off by default. When enabled, Kiln makes a safety backup and swaps worlds and characters whenever you switch profiles.",
+    "modeShared": "Shared saves",
+    "modeIsolated": "Own saves",
+    "seedLabel": "Starting worlds & characters",
+    "seedCopy": "Copy current worlds & characters",
+    "seedCopyHint": "Keeps a copy of your current saves in this profile while leaving the shared set intact.",
+    "seedEmpty": "Start with empty slots",
+    "seedEmptyHint": "Gives this profile a clean set of empty world and character slots. Your shared saves stay safely stashed.",
+    "seedKeep": {
+      "one": "Keep this profile's existing stashed save ({count} file)",
+      "other": "Keep this profile's existing stashed saves ({count} files)"
+    },
+    "seedKeepHint": "Reuses the worlds and characters previously stashed for this profile.",
+    "disableNotice": "Turning this off returns to the shared worlds and characters. This profile's isolated saves remain stashed so nothing is lost.",
+    "saveAction": "Apply save setting",
+    "enabledToast": "{name} now uses its own worlds & characters",
+    "disabledToast": "{name} now uses shared worlds & characters"
   }
 }

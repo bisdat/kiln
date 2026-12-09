@@ -1,0 +1,316 @@
+{
+  "format": 1,
+  "side": "client",
+  "comment": "kiln.ui.damagenumbers v1 (GitHub issue #217): Enshrouded client floating damage numbers on 27093864 (static RE). GameUiFrame calls DoAllDamagePoints(uiState) once per UI frame. DoAllDamagePoints checks userSettings+dmg.setting_show, iterates queued DamagePoint records (each a keen::ecs::HitEvent with showAtNs at +0 and monotonic u64 instanceId at +dmg.entry_id, or zeroed HitEvent fields + target/flags/healthChange with instanceId 0 for ResourceChangeEvent), and calls DrawDamageNumber(entry, targetUiInfo, instanceId). DrawDamageNumber computes parent UI position (rsp+dmg.parent_pos) and runs DmgAnimEval(animState) to get scale, alpha, offset (anim_x/anim_y) and isImmune (anim_immune). After DmgAnimEval (DmgNumberAfterAnim: test al, al; je out), clearing al skips ChildFrame/NativeTextLine/NativeTextDraw and Crit!/Weakspot tags cleanly; on the normal path DrawDamageNumberValue formats absAmount with '%u' (text_buf at DmgValAfterFormat) and builds/draws the NativeTextLine object (text_obj at DmgValAfterTextLine); on the Immune/Ineffective path DrawDamageNumber builds/draws its NativeTextLine directly (DmgImmuneTextCall and DmgImmuneDrawCall, text at rsp+dmg.imm_view, text_obj at rbp+dmg.imm_text_obj).",
+  "symbols": {
+    "ui/DoAllDamagePoints": {
+      "comment": "UI-frame floating damage number pass called once per UI frame from GameUiFrame.",
+      "find": [
+        {
+          "pattern": "48 89 4C 24 08 55 57 41 57 48 8D AC 24 ?? ?? FF FF 48 81 EC ?? ?? 00 00 48 8B 05 ?? ?? ?? ?? 33 FF 48 8B 90 ?? ?? 00 00 48 39 BA ?? ?? ?? 00 4C 8D BA ?? ?? ?? 00 4C 0F 46 FF 4D 85 FF 74 ?? 41 38 BF {ui/dmg.setting_show:d32} 0F 84"
+        }
+      ]
+    },
+    "@ui/DmgCallDraw": {
+      "comment": "Captures ui/DrawDamageNumber target and ui/dmg.entry_id offset from DoAllDamagePoints.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DoAllDamagePoints",
+            "size": 5376
+          },
+          "pattern": "4C 8B 87 {ui/dmg.entry_id:d32} 48 8B CF E8 {ui/DrawDamageNumber:rel32}"
+        }
+      ]
+    },
+    "@ui/DmgDrawParentPos": {
+      "comment": "Captures stack offset of float[2] parent UI canvas position inside DrawDamageNumber.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumber",
+            "size": 3584
+          },
+          "pattern": "48 8B 54 24 {ui/dmg.parent_pos:d8} 48 8B 4D ?? E8 ?? ?? ?? ?? 48 8B CB E8 ?? ?? ?? ?? 84 C0 0F 84"
+        }
+      ]
+    },
+    "@ui/DmgDrawAnimSetup": {
+      "comment": "Captures stack offsets of AnimState, horizontal spread, anim x/y/immune inside DrawDamageNumber.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumber",
+            "size": 3584
+          },
+          "pattern": "0F 11 45 {ui/dmg.anim_state:d8} C7 45 ?? 00 00 80 3F 8B 40 ?? F3 0F 10 43 {ui/dmg.spread_x:d8} F3 0F 11 45 {ui/dmg.anim_x:d8} C7 45 ?? 00 00 80 3F C7 45 {ui/dmg.anim_y:d8} 00 00 00 00 41 39 86 ?? ?? ?? ?? 74 0C 4D 85 FF 74 07 C7 45 ?? 00 00 A0 C0 48 8D 4D {ui/dmg.anim_state:d8} 40 88 7D {ui/dmg.anim_immune:d8} E8"
+        }
+      ]
+    },
+    "@ui/DmgCallAnimEval": {
+      "comment": "Captures ui/DmgAnimEval target called from DrawDamageNumber.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumber",
+            "size": 3584
+          },
+          "pattern": "48 8D 4D {ui/dmg.anim_state:d8} 40 88 7D {ui/dmg.anim_immune:d8} E8 {ui/DmgAnimEval:rel32}"
+        }
+      ]
+    },
+    "ui/DmgNumberAfterAnim": {
+      "comment": "Mid-hook point inside DrawDamageNumber right after call DmgAnimEval (test al, al; je out).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumber",
+            "size": 3584
+          },
+          "pattern": "48 8D 4D {ui/dmg.anim_state:d8} 40 88 7D {ui/dmg.anim_immune:d8} E8 {ui/DmgAnimEval:rel32} 84 C0 0F 84",
+          "offset": 13
+        }
+      ]
+    },
+    "@ui/DmgAnimDurations": {
+      "comment": "Captures the phase durations in nanoseconds from DmgAnimEval for normal (1.10s) and immune (0.65s) animations.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DmgAnimEval",
+            "size": 1280
+          },
+          "pattern": "41 BE {ui/dmg.imm_p1_ns:d32} 48 C7 45 ?? 00 00 80 3F 41 8B F6 B9 {ui/dmg.norm_p1_ns:d32} 0F 44 F1 BB {ui/dmg.imm_p2_ns:d32} B9 {ui/dmg.norm_p2_ns:d32} 48 BA ?? ?? ?? ?? ?? ?? ?? ?? 0F 44 D9 B9 {ui/dmg.norm_p3_ns:d32}"
+        }
+      ]
+    },
+    "@ui/DmgAnimScale": {
+      "comment": "Captures AnimState.scale offset inside DmgAnimEval.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DmgAnimEval",
+            "size": 1280
+          },
+          "pattern": "C7 45 ?? 00 00 00 3F 0F 28 CE E8 ?? ?? ?? ?? 48 8B 55 ?? 44 8B C7 8B 48 ?? 48 8D 45 ?? 48 89 45 ?? 33 C0 41 89 4C 24 {ui/dmg.anim_scale:d8}"
+        }
+      ]
+    },
+    "@ui/DmgAnimAlphaImmune": {
+      "comment": "Captures rbp-relative AnimState alpha offset read by PushOpacity on the Immune/Ineffective draw path inside DrawDamageNumber.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumber",
+            "size": 3584
+          },
+          "pattern": "40 84 FF 0F 84 ?? ?? ?? ?? F3 0F 10 4D {ui/dmg.anim_alpha_imm_rbp:d8} 48 8D 8D"
+        }
+      ]
+    },
+    "@ui/DmgCallDrawValue": {
+      "comment": "Captures ui/DrawDamageNumberValue target and draw_params stack offset inside DrawDamageNumber.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumber",
+            "size": 3584
+          },
+          "pattern": "48 8D 55 {ui/dmg.draw_params:d8} 48 8D 4D {ui/dmg.anim_state:d8} E8 {ui/DrawDamageNumberValue:rel32}"
+        }
+      ]
+    },
+    "@ui/DmgAnimAlpha": {
+      "comment": "Captures AnimState.alpha offset inside DrawDamageNumberValue.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumberValue",
+            "size": 1024
+          },
+          "pattern": "E8 ?? ?? ?? ?? F3 0F 10 46 {ui/dmg.anim_alpha:d8} 48 8D 55 ?? F3 0F 59 05"
+        }
+      ]
+    },
+    "ui/DmgValAfterFormat": {
+      "comment": "Mid-hook point inside DrawDamageNumberValue immediately after FormatString('%u', amount), before NativeTextLine.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumberValue",
+            "size": 1024
+          },
+          "pattern": "48 8D 4D {ui/dmgval.text_buf:d8} 48 8B D0 4C 8D 05 ?? ?? ?? ?? E8 ?? ?? ?? ?? 0F 10 45 {ui/dmgval.text_buf:d8}",
+          "offset": 19
+        }
+      ]
+    },
+    "ui/DmgValAfterTextLine": {
+      "comment": "Mid-hook point inside DrawDamageNumberValue immediately after NativeTextLine, before NativeTextDraw.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumberValue",
+            "size": 1024
+          },
+          "pattern": "48 8D 8D {ui/dmgval.text_obj:d32} 4C 8B C3 0F 29 44 24 ?? F2 0F 11 4C 24 ?? E8 {ui/NativeTextLine:rel32} 48 8B 8D",
+          "offset": 26
+        }
+      ]
+    },
+    "ui/DmgImmuneTextCall": {
+      "comment": "Mid-hook point at call NativeTextLine on DrawDamageNumber's Immune/Ineffective path.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumber",
+            "size": 3584
+          },
+          "pattern": "48 8D 54 24 {ui/dmg.imm_view:d8} 4C 8B 45 ?? 48 8D 8D {ui/dmg.imm_text_obj:d32} 45 33 C9 F2 0F 11 45 ?? 0F 29 7C 24 {ui/dmg.imm_view:d8} E8 {ui/NativeTextLine:rel32}",
+          "offset": 29
+        }
+      ]
+    },
+    "ui/DmgImmuneDrawCall": {
+      "comment": "Mid-hook point at call NativeTextDraw on DrawDamageNumber's Immune/Ineffective path.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumber",
+            "size": 3584
+          },
+          "pattern": "66 83 8D ?? ?? 00 00 28 F3 41 0F 59 C1 C6 85 ?? ?? 00 00 01 F3 0F 11 85 ?? ?? 00 00 E8 {ui/NativeTextDraw:rel32}",
+          "offset": 28
+        }
+      ]
+    }
+  },
+  "constants": {
+    "ui/dmg.setting_show": {
+      "min_votes": 1
+    },
+    "ui/dmg.entry_id": {
+      "min_votes": 1
+    },
+    "ui/dmg.parent_pos": {
+      "min_votes": 1
+    },
+    "ui/dmg.anim_state": {
+      "min_votes": 1
+    },
+    "ui/dmg.spread_x": {
+      "min_votes": 1
+    },
+    "ui/dmg.anim_x": {
+      "min_votes": 1
+    },
+    "ui/dmg.anim_y": {
+      "min_votes": 1
+    },
+    "ui/dmg.anim_immune": {
+      "min_votes": 1
+    },
+    "ui/dmg.imm_p1_ns": {
+      "min_votes": 1
+    },
+    "ui/dmg.norm_p1_ns": {
+      "min_votes": 1
+    },
+    "ui/dmg.imm_p2_ns": {
+      "min_votes": 1
+    },
+    "ui/dmg.norm_p2_ns": {
+      "min_votes": 1
+    },
+    "ui/dmg.norm_p3_ns": {
+      "min_votes": 1
+    },
+    "ui/dmg.anim_scale": {
+      "min_votes": 1
+    },
+    "ui/dmg.anim_alpha": {
+      "min_votes": 1
+    },
+    "ui/dmg.anim_alpha_imm_rbp": {
+      "min_votes": 1
+    },
+    "ui/dmg.draw_params": {
+      "min_votes": 1
+    },
+    "ui/dmgval.text_buf": {
+      "min_votes": 1
+    },
+    "ui/dmgval.text_obj": {
+      "min_votes": 1
+    },
+    "ui/dmg.imm_view": {
+      "min_votes": 1
+    },
+    "ui/dmg.imm_text_obj": {
+      "min_votes": 1
+    }
+  },
+  "features": {
+    "ui.damage_numbers": {
+      "symbols": [
+        "ui/DoAllDamagePoints",
+        "ui/DrawDamageNumber",
+        "ui/DmgAnimEval",
+        "ui/DmgNumberAfterAnim",
+        "ui/DrawDamageNumberValue",
+        "ui/DmgValAfterFormat",
+        "ui/DmgValAfterTextLine",
+        "ui/DmgImmuneTextCall",
+        "ui/DmgImmuneDrawCall",
+        "@ui/DmgCallDraw",
+        "@ui/DmgDrawParentPos",
+        "@ui/DmgDrawAnimSetup",
+        "@ui/DmgCallAnimEval",
+        "@ui/DmgAnimDurations",
+        "@ui/DmgAnimScale",
+        "@ui/DmgAnimAlpha",
+        "@ui/DmgAnimAlphaImmune",
+        "@ui/DmgCallDrawValue",
+        "ui/UiApp",
+        "ui/NativeTextLine",
+        "ui/NativeTextDraw"
+      ],
+      "constants": [
+        "ui/dmg.setting_show",
+        "ui/dmg.entry_id",
+        "ui/dmg.parent_pos",
+        "ui/dmg.anim_state",
+        "ui/dmg.spread_x",
+        "ui/dmg.anim_x",
+        "ui/dmg.anim_y",
+        "ui/dmg.anim_immune",
+        "ui/dmg.imm_p1_ns",
+        "ui/dmg.norm_p1_ns",
+        "ui/dmg.imm_p2_ns",
+        "ui/dmg.norm_p2_ns",
+        "ui/dmg.norm_p3_ns",
+        "ui/dmg.anim_scale",
+        "ui/dmg.anim_alpha",
+        "ui/dmg.anim_alpha_imm_rbp",
+        "ui/dmg.draw_params",
+        "ui/dmgval.text_buf",
+        "ui/dmgval.text_obj",
+        "ui/dmg.imm_view",
+        "ui/dmg.imm_text_obj",
+        "ui/sys.frame_arg",
+        "ui/sys.viewport",
+        "ui/sys.px_per_unit",
+        "ui/sys.canvas_w",
+        "ui/sys.canvas_h",
+        "ui/footer.text",
+        "ui/footer.text_color",
+        "ui/footer.text_color2",
+        "ui/footer.text_flags",
+        "ui/footer.text_flags2",
+        "ui/footer.text_bits",
+        "chatui/textobj.color_bit",
+        "chatui/textobj.color_flag"
+      ]
+    }
+  }
+}

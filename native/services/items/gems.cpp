@@ -2222,4 +2222,6 @@ KilnResult gems_publish(const KilnApi* api, KilnOwner owner) {
     return api->register_service(owner, str(KILN_GEMCRAFT_SERVICE), &kTable);
 }
 
+bool gems_in_routed_pay() { return t_in_code && t_route.active && t_route.n > 0; }
+
 }  // namespace kitems

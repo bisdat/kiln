@@ -87,6 +87,7 @@ enum {
     KILN_SPAWN_CAP_PICKUP_RARITY = 1u << 2, /* spawn_item_ex can encode rarity on this build (reflection resolved) */
     KILN_SPAWN_CAP_ORIGIN = 1u << 1,     /* since 0.2.0-dev.32.12: origin() can check an entity (kiln.world's entity reads
                                             are on, KILN_WORLD_CAP_ECS_READ), so it can answer KILN_SPAWN_ORIGIN_SPAWNED */
+    KILN_SPAWN_CAP_OWNER = 1u << 3,      /* deterministic game-spawn ownership hooks (spawn.owner sigdb feature) */
 };
 
 /* KilnSpawnOrigin.state (origin(), since 0.2.0-dev.32.12) */
@@ -114,6 +115,62 @@ typedef struct KilnSpawnOrigin {
     char mod[64];     /* the mod id the spawn named: the request's origin (the managed API fills in the calling mod's
                          id; EMF "emf:<package>"), else the owner's mod; "" when it named none. NUL-terminated */
 } KilnSpawnOrigin;
+
+/* Ownership provenance source (KilnSpawnOwnerInfo.source_kind, KilnSpawnOwnerEvent.source_kind) */
+enum {
+    KILN_SPAWN_OWNER_SOURCE_NONE = 0,
+    KILN_SPAWN_OWNER_SOURCE_ACTOR = 1,  /* actor sequence spawn (ActorSpawnEntity) */
+    KILN_SPAWN_OWNER_SOURCE_IMPACT = 2, /* Impact VM spawn (SpawnFromImpact) */
+    KILN_SPAWN_OWNER_SOURCE_CREATE = 3, /* CommandCreateEntity component fallback */
+    KILN_SPAWN_OWNER_SOURCE_ECS = 4,    /* live ECS component chain */
+};
+
+/* KilnSpawnOwnerInfo.flags / KilnSpawnOwnerEvent.flags */
+enum {
+    KILN_SPAWN_OWNER_FLAG_BROKEN_HIERARCHY = 1u << 0, /* engine cleared ImpactHierarchy (e.g. thrown totem) */
+    KILN_SPAWN_OWNER_FLAG_UNBOUND_OUT = 1u << 1,      /* SpawnFromImpact where Impact out-arg args[0] was unbound */
+    KILN_SPAWN_OWNER_FLAG_AMMO_ITEM = 1u << 2,        /* item_id came from ammunitionItem (spell/arrow) */
+};
+
+/* Deterministic spawn-ownership record for an entity (owner_info). */
+typedef struct KilnSpawnOwnerInfo {
+    uint32_t size;           /* in: sizeof(KilnSpawnOwnerInfo) */
+    uint32_t state;          /* 0 = none/unknown, 1 = resolved */
+    uint32_t source_kind;    /* KILN_SPAWN_OWNER_SOURCE_* */
+    uint32_t flags;          /* KILN_SPAWN_OWNER_FLAG_* */
+    KilnEntity entity;       /* queried entity */
+    KilnEntity spawner;      /* immediate spawning entity (0 if none) */
+    KilnEntity owner_player; /* transitive root player EntityId (1..1023, 0 if none) */
+    uint32_t item_id;        /* triggering ItemId (0 if unknown) */
+    uint32_t impact_id;      /* triggering ImpactInstance id (0 if unknown) */
+    uint32_t program_id;     /* triggering Impact program id (FNV-1a of GUID, 0 if unknown) */
+    uint32_t skill_id;       /* triggering SkillId (0 if unknown) */
+    uint32_t hop_count;      /* parent chain depth to owner_player / root */
+    KilnGuid tmpl;           /* spawned entity template GUID (game byte order) */
+    uint64_t step;           /* tick step when recorded */
+    char template_name[128]; /* NUL-terminated resolved template debug name */
+} KilnSpawnOwnerInfo;
+
+/* Observe-only notification posted on the tick thread in Pre when the game spawns an entity with an owner/spawner. */
+typedef struct KilnSpawnOwnerEvent {
+    uint32_t size;           /* sizeof(KilnSpawnOwnerEvent) */
+    uint32_t source_kind;    /* KILN_SPAWN_OWNER_SOURCE_* */
+    uint32_t flags;          /* KILN_SPAWN_OWNER_FLAG_* */
+    uint32_t hop_count;      /* parent chain depth to owner_player / root */
+    KilnEntity owner_player; /* transitive root player EntityId (1..1023, 0 if none) */
+    KilnEntity spawner;      /* immediate spawning entity */
+    KilnEntity spawned;      /* newly created entity */
+    uint32_t item_id;        /* triggering ItemId (0 if unknown) */
+    uint32_t impact_id;      /* triggering ImpactInstance id (0 if unknown) */
+    uint32_t program_id;     /* triggering Impact program id (FNV-1a of GUID, 0 if unknown) */
+    uint32_t skill_id;       /* triggering SkillId (0 if unknown) */
+    uint32_t reserved;       /* 0 */
+    KilnGuid tmpl;           /* spawned entity template GUID (game byte order) */
+    uint64_t step;           /* tick step when the spawn ran */
+    char template_name[128]; /* NUL-terminated resolved template debug name */
+} KilnSpawnOwnerEvent;
+
+typedef void(KILN_CALL* KilnSpawnOwnerListenerFn)(const KilnSpawnOwnerEvent* event, void* user);
 
 typedef struct KilnTemplateInfo {
     uint32_t size; /* sizeof(KilnTemplateInfo) before calling; KILN_TEMPLATE_INFO_V1_SIZE (224) for callers without
@@ -259,6 +316,20 @@ typedef struct KilnSpawnApi {
      * as spawn_item does. Owner 0 is INVALID_ARGUMENT. out is cleared on refusal. No pointers into game memory. */
     KilnResult(KILN_CALL* spawn_item_ex)(KilnOwner owner, uint32_t item_id, uint32_t amount, KilnVec3 position,
         int32_t level, uint32_t rarity, uint32_t flags, KilnStr tag, KilnStr origin, KilnEntity* out);
+    /* Appended: deterministic ownership for game-spawned entities (totems, projectiles, summons, skills, impacts).
+     * Check capabilities() & KILN_SPAWN_CAP_OWNER before relying on hook capture.
+     *
+     * owner_player_of(entity, &out_player): resolves the transitive root player EntityId (1..1023) along recorded
+     *   spawn/impact chains (any thread) and falls back to live ECS components when called on the tick thread.
+     *   Writes 0 and returns KILN_ERR_NOT_FOUND when no owning player can be established.
+     * spawner_of(entity, &out_spawner): writes the immediate spawning EntityId if known (else 0, KILN_ERR_NOT_FOUND).
+     * owner_info(entity, &out): writes full provenance (source_kind, item_id, impact_id, program_id, skill_id, tmpl).
+     * set_owner_listener(owner, fn, user): registers (fn != NULL) or unregisters (fn == NULL) a Pre listener for
+     *   observed game-spawned entities belonging to a known spawner/owner. */
+    KilnResult(KILN_CALL* owner_player_of)(KilnEntity entity, KilnEntity* out_player);
+    KilnResult(KILN_CALL* spawner_of)(KilnEntity entity, KilnEntity* out_spawner);
+    KilnResult(KILN_CALL* owner_info)(KilnEntity entity, KilnSpawnOwnerInfo* out);
+    KilnResult(KILN_CALL* set_owner_listener)(KilnOwner owner, KilnSpawnOwnerListenerFn fn, void* user);
 } KilnSpawnApi;
 
 /* world_state() */
@@ -273,11 +344,23 @@ enum {
 #endif
 
 #ifdef __cplusplus
-static_assert(sizeof(KilnSpawnOrigin) == 96 && offsetof(KilnSpawnOrigin, owner) == 8 && offsetof(KilnSpawnOrigin, stamp) == 16 &&
-                  offsetof(KilnSpawnOrigin, flags) == 24 && offsetof(KilnSpawnOrigin, mod) == 32,
-              "KilnSpawnOrigin layout");
-static_assert(sizeof(void*) != 8 || (offsetof(KilnSpawnApi, spawn_by) == 136 && offsetof(KilnSpawnApi, origin) == 152 &&
-                                     offsetof(KilnSpawnApi, spawn_item_ex) == 160 && sizeof(KilnSpawnApi) == 168),
-              "KilnSpawnApi: origin appended at 152 on x64 (the table was 152 bytes before it)");
+#define KILN_SPAWN_ASSERT static_assert
+#else
+#define KILN_SPAWN_ASSERT _Static_assert
 #endif
+KILN_SPAWN_ASSERT(sizeof(KilnSpawnOrigin) == 96 && offsetof(KilnSpawnOrigin, owner) == 8 && offsetof(KilnSpawnOrigin, stamp) == 16 &&
+                      offsetof(KilnSpawnOrigin, flags) == 24 && offsetof(KilnSpawnOrigin, mod) == 32,
+                  "KilnSpawnOrigin layout");
+KILN_SPAWN_ASSERT(sizeof(KilnSpawnOwnerInfo) == 200 && offsetof(KilnSpawnOwnerInfo, tmpl) == 48 &&
+                      offsetof(KilnSpawnOwnerInfo, step) == 64 && offsetof(KilnSpawnOwnerInfo, template_name) == 72,
+                  "KilnSpawnOwnerInfo layout");
+KILN_SPAWN_ASSERT(sizeof(KilnSpawnOwnerEvent) == 200 && offsetof(KilnSpawnOwnerEvent, tmpl) == 48 &&
+                      offsetof(KilnSpawnOwnerEvent, step) == 64 && offsetof(KilnSpawnOwnerEvent, template_name) == 72,
+                  "KilnSpawnOwnerEvent layout");
+KILN_SPAWN_ASSERT(sizeof(void*) != 8 || (offsetof(KilnSpawnApi, spawn_by) == 136 && offsetof(KilnSpawnApi, origin) == 152 &&
+                                         offsetof(KilnSpawnApi, spawn_item_ex) == 160 && offsetof(KilnSpawnApi, owner_player_of) == 168 &&
+                                         offsetof(KilnSpawnApi, spawner_of) == 176 && offsetof(KilnSpawnApi, owner_info) == 184 &&
+                                         offsetof(KilnSpawnApi, set_owner_listener) == 192 && sizeof(KilnSpawnApi) == 200),
+                  "KilnSpawnApi trailing layout");
+#undef KILN_SPAWN_ASSERT
 #endif

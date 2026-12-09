@@ -252,7 +252,12 @@ internal static class CraftStock
         }
         try
         {
-            if (Client.IsClient) StartClient();
+            if (Client.IsClient)
+            {
+                StartClient();
+                GemStock.StartClient();
+                AltarStock.StartClient();
+            }
         }
         catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or TypeInitializationException)
         {
@@ -287,6 +292,8 @@ internal static class CraftStock
         BuildStock.Attach(channel);  // GitHub #132, 0.2.0-dev.31.12: block placements from linked sources
         RespecStock.Attach(channel);  // GitHub #150: the skill respec from linked sources
         BaseStockNet.Attach(channel);  // 0.2.0-dev.32.3: storage.craftingStock after the start (the overlay's lists)
+        GemStock.Attach(channel);  // GitHub #210: Shroud Forge essence from linked sources (id 13)
+        AltarStock.Attach(channel);  // GitHub #211: Flame Altar and Flame upgrades from linked sources (ids 14, 15)
         return channel;
     }
 

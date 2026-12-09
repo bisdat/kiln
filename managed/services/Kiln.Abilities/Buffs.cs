@@ -97,17 +97,26 @@ public static partial class Abilities
             if (target.IsNone) throw new ArgumentException("no target", nameof(target));
             EnsureBuffProgram();
             var at = World.Position(target) ?? throw new ArgumentException($"entity {target} has no position", nameof(target));
-            return RunProgram(BuffProgram, at, new ImpactOptions
-            {
-                Root = source.IsNone ? target : source,
-                Configs = new ImpactConfigs { ["Buff"] = buff, ["Target"] = target, ["Duration"] = duration ?? TimeSpan.Zero },
-                Tag = "abilities-buff",
-            });
+            return RunTrackedBuffProgram(target, buff, at, duration, source);
         }
         catch (Exception e)
         {
             return Task.FromException<EntityId>(e);
         }
+    }
+
+    private static Task<EntityId> RunTrackedBuffProgram(EntityId target, Guid buff, WorldPosition at, TimeSpan? duration, EntityId source)
+    {
+        var opts = new ImpactOptions
+        {
+            Root = source.IsNone ? target : source,
+            Configs = new ImpactConfigs { ["Buff"] = buff, ["Target"] = target, ["Duration"] = duration ?? TimeSpan.Zero },
+            Tag = "abilities-buff",
+        };
+        if (!GemDamageTracker.HasActiveScope) return RunProgram(BuffProgram, at, opts);
+        var entity = RunProgram(BuffProgram, at, opts).GetAwaiter().GetResult();
+        GemDamageTracker.RecordModAppliedBuff(target, buff, entity);
+        return Task.FromResult(entity);
     }
 
     /// <summary>Applies a buff or debuff by the game's buff id (<c>GameBuffs.Ids.X</c>, <see cref="EntityBuff.Id"/>; Rested
@@ -208,6 +217,7 @@ public static partial class Abilities
                 if (buff.IsNone) return Task.FromResult(Apply(target, buffId, duration, source));
                 if (ReadLifeTime(buff) is not { } previous || !SetLifeTime(buff, duration.Ticks * 100))
                     throw new InvalidOperationException($"RenewBuff: cannot update LifeTime on buff entity {buff}");
+                if (GemDamageTracker.HasActiveScope) GemDamageTracker.RecordModExistingBuff(buff);
                 try
                 {
                     return Task.FromResult(Apply(target, buffId, duration, source));

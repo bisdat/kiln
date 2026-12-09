@@ -30,8 +30,8 @@ __declspec(noinline) bool copy(void* out, const void* in, size_t n, uint32_t* er
         return false;
     }
 }
-void* component(uintptr_t world, uint32_t hash, uint32_t entity, size_t size, uint32_t* error = nullptr,
-                uint64_t* actual_size = nullptr) {
+__declspec(noinline) void* component(uintptr_t world, uint32_t hash, uint32_t entity, size_t size,
+                                        uint32_t* error = nullptr, uint64_t* actual_size = nullptr) {
     PtrSize p{};
     __try {
         E.get_component(&p, world, hash, entity);
@@ -42,29 +42,39 @@ void* component(uintptr_t world, uint32_t hash, uint32_t entity, size_t size, ui
         return nullptr;
     }
 }
+__declspec(noinline) bool create_guarded(uintptr_t world, const CreateDesc* d, uint32_t* value, uint32_t* error) {
+    __try {
+        *value = S.create(world, d);
+        return true;
+    } __except (capture(GetExceptionCode(), error)) {
+        *value = 0;
+        return false;
+    }
+}
 NativeCall make(uintptr_t world, const CreateDesc* d) {
     NativeCall result{};
     result.called = true;
-    __try {
-        result.value = S.create(world, d);
-    } __except (capture(GetExceptionCode(), &result.error)) {
-        result.value = 0;
-    }
+    create_guarded(world, d, &result.value, &result.error);
     return result;
+}
+__declspec(noinline) bool destroy_guarded(void* storage, uint32_t entity, uint32_t* value, uint32_t* error) {
+    __try {
+        *value = S.destroy(storage, entity, 1, 0);
+        return true;
+    } __except (capture(GetExceptionCode(), error)) {
+        *value = 0;
+        return false;
+    }
 }
 bool remove(void* storage, uint32_t entity, NativeCall* out = nullptr) {
     NativeCall result{};
     result.called = true;
-    __try {
-        result.value = S.destroy(storage, entity, 1, 0);
-    } __except (capture(GetExceptionCode(), &result.error)) {
-        result.value = 0;
-    }
+    destroy_guarded(storage, entity, &result.value, &result.error);
     if (out)
         *out = result;
     return !result.error && result.value != 0;
 }
-bool write_record(const uint8_t record[56], uint8_t* out, uint8_t* length) {
+__declspec(noinline) bool write_record(const uint8_t record[56], uint8_t* out, uint8_t* length) {
     __try {
         uint64_t buffer[]{reinterpret_cast<uint64_t>(out), KIS_RECORD_MAX, 0};
         uint64_t ptr = reinterpret_cast<uint64_t>(buffer);
@@ -77,7 +87,8 @@ bool write_record(const uint8_t record[56], uint8_t* out, uint8_t* length) {
         return false;
     }
 }
-bool convert_record(uint8_t record[56], const void* stack, uint8_t slot, void* attrs, void* bindings, EntityRef* ref) {
+__declspec(noinline) bool convert_record(uint8_t record[56], const void* stack, uint8_t slot, void* attrs,
+                                         void* bindings, EntityRef* ref) {
     __try {
         Result8 out{};
         S.convert(&out, record, stack, slot, attrs, bindings, ref);
@@ -86,7 +97,7 @@ bool convert_record(uint8_t record[56], const void* stack, uint8_t slot, void* a
         return false;
     }
 }
-bool read_record(const uint8_t* data, size_t length, uint8_t out[56]) {
+__declspec(noinline) bool read_record(const uint8_t* data, size_t length, uint8_t out[56]) {
     __try {
         uint64_t buffer[]{reinterpret_cast<uint64_t>(data), length, 0, 0, 0, 0, 0};
         uint64_t ptr = reinterpret_cast<uint64_t>(buffer);
@@ -97,18 +108,75 @@ bool read_record(const uint8_t* data, size_t length, uint8_t out[56]) {
         return false;
     }
 }
-uint32_t rebuild_record(const uint8_t record[56], uint32_t owner, const void* info, const void* ctx) {
+__declspec(noinline) uint32_t rebuild_record(const uint8_t record[56], uint32_t owner, const void* info,
+                                             const void* ctx) {
     __try {
         return S.rebuild(record, owner, info, ctx);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
 }
-void* item_info(uint32_t item, void* registry) {
+__declspec(noinline) void* item_info(uint32_t item, void* registry) {
     __try {
         return E.item_find(item, registry);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
+    }
+}
+bool contains_page(const uint32_t* pages, size_t count, uint32_t id) {
+    for (size_t i = 0; i < count; ++i)
+        if (pages[i] == id)
+            return true;
+    return false;
+}
+__declspec(noinline) bool clear_holder_references_guarded(uintptr_t world, uint32_t player, const uint32_t* pages,
+                                                          size_t page_count) {
+    __try {
+        PtrSize ps{};
+        E.get_component(&ps, world, kHashSlotSelection, player);
+        if (!ps.ptr)
+            return true;
+        if (ps.size < 216)
+            return false;
+        bool needed = false;
+        constexpr uint32_t equip[]{12, 14, 15, 16};
+        for (auto slot : equip) {
+            auto cell = read<uint64_t>(ps.ptr, slot * 8);
+            if (contains_page(pages, page_count, KILN_SLOT_INVENTORY(cell)))
+                needed = true;
+        }
+        if (!needed)
+            return true;
+        S.tick_write(&ps, world, kHashSlotSelection, player);
+        if (!ps.ptr || ps.size < 216)
+            return false;
+        for (auto slot : equip) {
+            auto cell = read<uint64_t>(ps.ptr, slot * 8);
+            if (contains_page(pages, page_count, KILN_SLOT_INVENTORY(cell)))
+                put(ps.ptr, slot * 8, uint64_t(0));
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+__declspec(noinline) bool reference_write_guarded(const Access* a, uint32_t player, uint32_t equip, uint64_t slot,
+                                                  bool only_empty, bool has_only_from, const uint32_t* only_from_pages,
+                                                  size_t only_from_count) {
+    __try {
+        PtrSize p{};
+        E.write_other(&p, a->storage, E.job_tracker(a->job), a->acc[A_SLOTSEL], player, E.job_write_flag(a->ctx));
+        if (!p.ptr || p.size < 216)
+            return false;
+        const auto current = read<uint64_t>(p.ptr, equip * 8);
+        if (only_empty && current != 0)
+            return true;
+        if (has_only_from && !contains_page(only_from_pages, only_from_count, KILN_SLOT_INVENTORY(current)))
+            return true;
+        std::memcpy(static_cast<uint8_t*>(p.ptr) + equip * 8, &slot, 8);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
 }
 } // namespace
@@ -499,54 +567,15 @@ bool freeze_holder(const Holder& h, void* attrs, void* bindings, EntityRef* ref,
 bool clear_holder_references(uintptr_t world, uint32_t player, const Holder& h) {
     if (!S.structural_gate || !S.structural_gate() || !S.tick_write)
         return false;
-    __try {
-        PtrSize ps{};
-        E.get_component(&ps, world, kHashSlotSelection, player);
-        if (!ps.ptr)
-            return true;
-        if (ps.size < 216)
-            return false;
-        bool needed = false;
-        constexpr uint32_t equip[]{12, 14, 15, 16};
-        for (auto slot : equip) {
-            auto cell = read<uint64_t>(ps.ptr, slot * 8);
-            if (std::find(h.pages.begin(), h.pages.end(), KILN_SLOT_INVENTORY(cell)) != h.pages.end())
-                needed = true;
-        }
-        if (!needed)
-            return true;
-        S.tick_write(&ps, world, kHashSlotSelection, player);
-        if (!ps.ptr || ps.size < 216)
-            return false;
-        for (auto slot : equip) {
-            auto cell = read<uint64_t>(ps.ptr, slot * 8);
-            if (std::find(h.pages.begin(), h.pages.end(), KILN_SLOT_INVENTORY(cell)) != h.pages.end())
-                put(ps.ptr, slot * 8, uint64_t(0));
-        }
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return clear_holder_references_guarded(world, player, h.pages.data(), h.pages.size());
 }
 bool reference_write(const Access& a, uint32_t player, uint32_t equip, uint64_t slot, bool only_empty,
                      const std::vector<uint32_t>* only_from) {
     if (equip != 12 && equip != 14 && equip != 15 && equip != 16)
         return false;
-    __try {
-        PtrSize p{};
-        E.write_other(&p, a.storage, E.job_tracker(a.job), a.acc[A_SLOTSEL], player, E.job_write_flag(a.ctx));
-        if (!p.ptr || p.size < 216)
-            return false;
-        const auto current = read<uint64_t>(p.ptr, equip * 8);
-        if (only_empty && current != 0)
-            return true;
-        if (only_from &&
-            std::find(only_from->begin(), only_from->end(), KILN_SLOT_INVENTORY(current)) == only_from->end())
-            return true;
-        std::memcpy(static_cast<uint8_t*>(p.ptr) + equip * 8, &slot, 8);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    const bool has_only_from = only_from != nullptr;
+    const uint32_t* pages = has_only_from ? only_from->data() : nullptr;
+    const size_t count = has_only_from ? only_from->size() : 0;
+    return reference_write_guarded(&a, player, equip, slot, only_empty, has_only_from, pages, count);
 }
 } // namespace kitems::storage

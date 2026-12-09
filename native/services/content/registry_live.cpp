@@ -40,6 +40,7 @@
 namespace kc {
 
 uint32_t (*g_registry_type_size)(const char* qname) = &type_size;
+int64_t (*g_registry_field_offset)(const char* qname, const char* field) = &field_offset;
 uint64_t steady_ms() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
@@ -1125,35 +1126,72 @@ Value game_list(const std::vector<DropStackRef>& refs, const std::vector<Field>&
 }
 // v keeps before's first `keep` elements' items in place and has `size` elements.
 bool keeps_stacks(const Value& v, const Value& before, size_t keep, size_t size, std::string* why) {
-    if (v.kind != Value::List || v.list.size() != size || before.list.size() < keep) return *why = kDropKeeps, false;
+    if (v.kind != Value::List || size < keep || v.list.size() != size || before.list.size() < keep) return *why = kDropKeeps, false;
     for (size_t i = 0; i < keep; ++i) {
         const Value *a = v.list[i].leaf("item"), *b = before.list[i].leaf("item");
         if (!a || !b || !(*a == *b)) return *why = kDropKeeps, false;
     }
     return true;
 }
+bool is_live_row(const ChainRow& r) { return r.source.rfind("live:", 0) == 0; }
+
 // What the registry's rows append: generation-0 rows over the game's stacks, then generation-1 rows over that (the bands' order,
-// bind()). items: the appended elements' items, in order; band0: how many the generation-0 rows append; v0: their list.
+// bind()). Within each band, GameStart pack edits apply and may clear/replace a cleared added table (whose base is empty); live
+// edits (WorldLoad/ModLoad, source "live:...") always keep existing stacks and may only adjust fields or append.
 struct DropTail {
     std::vector<Value> items;
     size_t band0 = 0;
     Value v0;
 };
-bool drop_tail(const registry::FieldOutcome& fo, const FieldSpec& spec, const Value& game, DropTail* t, std::string* why) {
-    std::vector<ChainRow> rows[2];
-    for (const ChainRow* r : registry_rows(fo)) rows[r->generation ? 1 : 0].push_back(*r);
-    const size_t n = game.list.size();
-    if (!registry::evaluate(rows[0], game, spec, &t->v0, why)) return false;
-    if (t->v0.kind != Value::List || t->v0.list.size() < n || !keeps_stacks(t->v0, game, n, t->v0.list.size(), why)) return *why = kDropKeeps, false;
-    Value v1;
-    if (!registry::evaluate(rows[1], t->v0, spec, &v1, why)) return false;
-    if (v1.kind != Value::List || !keeps_stacks(v1, t->v0, t->v0.list.size(), v1.list.size(), why)) return *why = kDropKeeps, false;
-    t->band0 = t->v0.list.size() - n;
-    t->items.clear();
-    for (size_t i = n; i < v1.list.size(); ++i) {
-        const Value* item = v1.list[i].leaf("item");
-        t->items.push_back(item ? *item : Value{});
+bool drop_tail(const registry::FieldOutcome& fo, const FieldSpec& spec, const Value& game, DropTail* t, std::string* why,
+               bool allow_band1_failure = false, const ChainRow** failed_row = nullptr) {
+    if (failed_row) *failed_row = nullptr;
+    std::vector<const ChainRow*> rows[2];
+    for (const ChainRow* r : registry_rows(fo)) rows[r->generation ? 1 : 0].push_back(r);
+    auto items_of = [&](const Value& base_val, const Value& after) {
+        t->items.clear();
+        for (size_t i = base_val.list.size(); i < after.list.size(); ++i) {
+            const Value* item = after.list[i].leaf("item");
+            t->items.push_back(item ? *item : Value{});
+        }
+    };
+    auto run_band = [&](size_t b, Value& cur, std::string* err) -> bool {
+        for (const ChainRow* r : rows[b]) {
+            if (is_live_row(*r) && !r->element.on &&
+                (r->list == registry::ListOp::Clear || r->list == registry::ListOp::Remove ||
+                 r->list == registry::ListOp::Replace || r->op.set)) {
+                *err = kDropKeeps;
+                if (failed_row) *failed_row = r;
+                return false;
+            }
+            Value next;
+            if (!registry::evaluate({*r}, cur, spec, &next, err)) {
+                if (failed_row) *failed_row = r;
+                return false;
+            }
+            if (next.kind != Value::List || !keeps_stacks(next, cur, cur.list.size(), next.list.size(), err)) {
+                *err = kDropKeeps;
+                if (failed_row) *failed_row = r;
+                return false;
+            }
+            cur = std::move(next);
+        }
+        return true;
+    };
+
+    t->v0 = game;
+    if (!run_band(0, t->v0, why)) return false;
+    t->band0 = t->v0.list.size() - game.list.size();
+    items_of(game, t->v0);
+
+    Value v1 = t->v0;
+    std::string b1_why;
+    if (!run_band(1, v1, &b1_why)) {
+        if (allow_band1_failure) return true;
+        *why = b1_why;
+        return false;
     }
+    items_of(game, v1);
     return true;
 }
 bool append_items(const std::vector<Value>& items, std::vector<DropAppendItem>* out, std::string* why) {
@@ -1192,7 +1230,7 @@ bool drop_appends_wanted(const Entry& table, std::vector<DropAppendItem>* out) {
     std::vector<Field> fs;
     for (const Field* f : fp) fs.push_back(*f);
     DropTail t;
-    if (!drop_tail(fo->second, *spec, game_list(game_stacks(table.addr), fs, 0), &t, &why) || t.items.empty()) return false;
+    if (!drop_tail(fo->second, *spec, game_list(game_stacks(table.addr), fs, 0), &t, &why, true) || t.items.empty()) return false;
     return append_items(t.items, out, &why);
 }
 [[maybe_unused]] const bool g_drop_appends_wanted_hooked = (registry_live_drop_appends = &drop_appends_wanted, true);
@@ -1220,10 +1258,15 @@ void bind_drops(const std::shared_ptr<Binding>& b, const registry::FieldOutcome&
     // G6b: what the registry appends past the game's stacks, and where kiln.content made those stacks
     DropTail tail;
     std::string why;
-    if (!drop_tail(fo, b->spec, game_list(refs, fs, 0), &tail, &why)) {
+    const ChainRow* bad = nullptr;
+    if (!drop_tail(fo, b->spec, game_list(refs, fs, 0), &tail, &why, b->band == 0, &bad)) {
         // a read binds its placeholder row (no edit) where no other mod's row is left (registry_live_read): it appends nothing,
         // and its slots' evaluations fall back to the value below as before the drop-stack add
-        if (!g.reading) return (void)fail(b, why);
+        if (!g.reading) {
+            if (bad) refuse_rows(b->ref, bad->mod, bad->source, bad->stage, bad->n, why);
+            else fail(b, why);
+            return;
+        }
         tail = DropTail{};
         tail.v0 = game_list(refs, fs, 0);
     }

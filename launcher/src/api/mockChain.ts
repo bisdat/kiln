@@ -4,7 +4,7 @@
 // The "last session" saw XHL-Core hook ChatLogAdd before Kiln, ReShade hook over a ShroudForge target, and
 // ShroudForge refuse SpawnNpc because FPS Unlock patched it first. Rules: the shipped "xhl-after-sf" (fires when the
 // profile runs ShroudForge mods) and a warn on the chat overlap.
-import type { ChainOverlap, ChainView, ChainViewEntry, CompatRuleResult, ForeignClashes, KilnError, LibraryEntry, ModAge, ModAgeView, Profile } from "./commands";
+import type { AcknowledgedClash, ChainOverlap, ChainView, ChainViewEntry, CompatRuleResult, ForeignClashes, KilnError, LibraryEntry, ModAge, ModAgeView, Profile } from "./commands";
 
 type Handler = (args: Record<string, unknown>) => unknown;
 interface Deps {
@@ -85,11 +85,46 @@ function view(p: Profile, library: LibraryEntry[]): ChainView {
  *  Chests patch bytes Zoom Out looks for (foreign_clashes; the Mods page's warning). Without it: none. */
 const CLASH_SEED = typeof location !== "undefined" && new URLSearchParams(location.search).has("clash");
 
-function clashes(p: Profile, library: LibraryEntry[]): ForeignClashes {
-  const none: ForeignClashes = { session: "2026-11-09T11:42:00Z", clashes: [], curated: [], off: [] };
+function normalizeMockPair(
+  aId: string,
+  aVersion: string,
+  bId: string,
+  bVersion: string,
+  reject: Deps["reject"],
+): AcknowledgedClash {
+  const check = (id: string, ver: string) => {
+    const cleanId = id.trim();
+    if (!cleanId || cleanId.length > 512 || cleanId.includes("|") || /[\x00-\x1f\x7f]/.test(cleanId)) {
+      reject("invalid_argument", "invalid mod identifier");
+    }
+    const cleanVer = ver.trim();
+    if (cleanVer.length > 260 || /[\x00-\x1f\x7f]/.test(cleanVer)) {
+      reject("invalid_argument", "invalid mod version");
+    }
+    return [cleanId.toLowerCase(), cleanVer] as const;
+  };
+  const a = check(aId, aVersion);
+  const b = check(bId, bVersion);
+  if (a[0] === b[0]) reject("invalid_argument", "a clash pair must name two distinct mods");
+  const [lo, hi] = a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]) ? [a, b] : [b, a];
+  return { key: `${lo[0]}|${hi[0]}`, aId: lo[0], aVersion: lo[1], bId: hi[0], bVersion: hi[1] };
+}
+
+function normalizePairKey(key: string): string {
+  const parts = key.trim().toLowerCase().split("|");
+  if (parts.length === 2) {
+    const [a, b] = [parts[0].trim(), parts[1].trim()];
+    return a <= b ? `${a}|${b}` : `${b}|${a}`;
+  }
+  return key.trim().toLowerCase();
+}
+
+function clashes(p: Profile, library: LibraryEntry[], ackedByProfile: Map<string, AcknowledgedClash[]>): ForeignClashes {
+  const acknowledged = [...(ackedByProfile.get(p.id) ?? [])];
+  const none: ForeignClashes = { session: "2026-11-09T11:42:00Z", clashes: [], curated: [], off: [], acknowledged };
   const mod = (kind: "shroudforge" | "greeneye", id: string) => {
     const m = (p.mods[kind] ?? []).find((x) => x.id === id);
-    return m ? { kind, id, name: library.find((l) => l.kind === kind && l.id === id)?.name ?? id, modules: [`${id}.dll`], on: m.enabled } : null;
+    return m ? { kind, id, name: library.find((l) => l.kind === kind && l.id === id)?.name ?? id, modules: [`${id}.dll`], on: m.enabled, version: m.version } : null;
   };
   const a = mod("shroudforge", "better-chests"), b = mod("greeneye", "zoom-out");
   if (!CLASH_SEED || !a || !b || !a.on || !b.on) return none;
@@ -111,10 +146,31 @@ function modAge(library: LibraryEntry[]): ModAgeView {
 }
 
 export function chainMockHandlers({ profiles, library, reject }: Deps): Record<string, Handler> {
+  const ackedByProfile = new Map<string, AcknowledgedClash[]>();
   const get = (id: unknown) => profiles.get(String(id ?? "")) ?? reject("not_found", "No such profile.");
   return {
     chain_view: (a) => view(get(a.profileId), library),
-    foreign_clashes: (a) => clashes(get(a.profileId), library),
+    foreign_clashes: (a) => clashes(get(a.profileId), library, ackedByProfile),
+    foreign_clash_ack: (a) => {
+      const p = get(a.profileId);
+      const entry = normalizeMockPair(String(a.aId ?? ""), String(a.aVersion ?? ""), String(a.bId ?? ""), String(a.bVersion ?? ""), reject);
+      const list = (ackedByProfile.get(p.id) ?? []).filter((x) => x.key !== entry.key);
+      list.push(entry);
+      ackedByProfile.set(p.id, list);
+      return [...list];
+    },
+    foreign_clash_unack: (a) => {
+      const p = get(a.profileId);
+      const target = normalizePairKey(String(a.key ?? ""));
+      const list = (ackedByProfile.get(p.id) ?? []).filter((x) => x.key !== target);
+      if (list.length) ackedByProfile.set(p.id, list); else ackedByProfile.delete(p.id);
+      return [...list];
+    },
+    foreign_clash_ack_clear: (a) => {
+      const p = get(a.profileId);
+      ackedByProfile.delete(p.id);
+      return null;
+    },
     mod_age: () => modAge(library),
     chain_set_late: (a) => {
       const p = get(a.profileId);

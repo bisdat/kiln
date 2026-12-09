@@ -241,7 +241,7 @@ static_assert(sizeof(KilnUiChatLogPage) == cl::kPageHeader && sizeof(KilnUiChatL
               "kiln_ui.h's chat log page and record are what chat_log.h writes (Kiln.Ui ChatLogNative.cs reads them)");
 static_assert(cl::kOwn == KILN_UI_CHAT_LOG_OWN && cl::kNamed == KILN_UI_CHAT_LOG_NAMED && cl::kDrawn == KILN_UI_CHAT_LOG_DRAWN &&
                   cl::kLocal == KILN_UI_CHAT_LOG_LOCAL && cl::kRich == KILN_UI_CHAT_LOG_RICH &&
-                  cl::kSeparator == KILN_UI_CHAT_LOG_SEPARATOR,
+                  static_cast<uint32_t>(cl::kSeparator) == static_cast<uint32_t>(KILN_UI_CHAT_LOG_SEPARATOR),
               "chat_log.h's flags are kiln_ui.h's");
 
 }  // namespace kui

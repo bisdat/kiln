@@ -137,4 +137,81 @@ public sealed class CombatFakeTests
                      (typeof(CombatAbi.HitStatus), "HitStatus"), (typeof(CombatAbi.Event), "Event"), (typeof(CombatAbi.Status), "Status"), (typeof(CombatAbi.Table), "Table") })
             Assert.Equal(SizeOf(mine), Mirror.Size(native, theirs));
     }
+
+    [Fact]
+    public void EntityDamagedOnlySubscriptionReceivesHitsWithoutHoldingThemAndEntityHealReportsOverheal()
+    {
+        using var kiln = new KilnHarness();
+        var ada = kiln.Players.Join("Ada", AdaSteam, PlayerPermissions.KickBan, position: new WorldPosition(0, 0, 0));
+        var wolf = kiln.Entities.Create(new WorldPosition(4, 0, 0));
+        kiln.Combat.SetHealth(wolf, 100, 100);
+        kiln.Step(2);
+        kiln.Combat.SetHealth(ada.Entity, 150, 150);
+
+        var damaged = new List<EntityDamagedEvent>();
+        var healed = new List<EntityHealEvent>();
+
+        IDisposable? subDmg = null, subHeal = null;
+        kiln.Run(() => subDmg = Events.On<EntityDamagedEvent>(damaged.Add));
+        try
+        {
+            // Trigger one game hit while ONLY EntityDamagedEvent is subscribed: must apply in 1 step without setting Holding.
+            kiln.Combat.Hit(wolf, 35, ada.Entity);
+            kiln.Step();
+            var status = kiln.Run(() => Combat.Status)!;
+            Assert.False(status.Holding);
+            Assert.Equal(0UL, status.HitsHeld);
+            Assert.Equal(65, kiln.Combat.Health(wolf)!.Current);
+            var ev = Assert.Single(damaged);
+            Assert.Equal(35, ev.Amount);
+            Assert.Equal(0u, ev.ProgramId);
+            Assert.Equal(ada.Entity, ev.OwnerPlayer);
+            Assert.Equal(35, ev.DamageByType.Unattributed);
+
+            // Creature attacker has OwnerPlayer == None.
+            kiln.Combat.Hit(ada.Entity, 10, wolf);
+            kiln.Step();
+            Assert.Equal(EntityId.None, damaged[^1].OwnerPlayer);
+
+            // EntityHealEvent overheal through both Combat.Heal (Kiln) and healing game hit (Hit).
+            kiln.Run(() => subHeal = Events.On<EntityHealEvent>(healed.Add));
+            kiln.Step();  // CombatFake has no hold_filter/widen_interest: refresh _interest before the healing hit
+            kiln.Combat.SetHealth(ada.Entity, 130, 150);
+            kiln.Run(() => Combat.Heal(ada.Entity, 50));
+            var hKiln = Assert.Single(healed);
+            Assert.Equal((HealCause.Kiln, 130, 150, 20, 30), (hKiln.Cause, hKiln.HealthBefore, hKiln.HealthAfter, hKiln.EffectiveAmount, hKiln.Overheal));
+
+            kiln.Combat.Hit(ada.Entity, -40, ada.Entity);  // healing hit at full health -> full overheal
+            kiln.Step();
+            Assert.Equal(2, healed.Count);
+            var hHit = healed[^1];
+            Assert.Equal((HealCause.Hit, 150, 150, 0, 40, ada.Entity), (hHit.Cause, hHit.HealthBefore, hHit.HealthAfter, hHit.EffectiveAmount, hHit.Overheal, hHit.OwnerPlayer));
+        }
+        finally
+        {
+            subHeal?.Dispose();
+            subDmg?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void DamagedEventCarriesImpactIdForGameAndKilnHits()
+    {
+        var (kiln, ada, wolf) = Start();
+        using var _ = kiln;
+        var sword = kiln.Entities.Create();
+        var got = new List<EntityDamagedEvent>();
+        using var sub = Events.On<EntityDamagedEvent>(got.Add);
+
+        kiln.Combat.HitWithImpact(wolf, 12, ada.Entity, sword, 0xCAFE0042u);
+        kiln.Step(2);  // TkFakesMod subscribes to EntityHurtEvent, so game hits apply after the held step
+        var gameDamaged = Assert.Single(got, d => d.Amount == 12);
+        Assert.Equal(0xCAFE0042u, gameDamaged.ImpactId);
+
+        kiln.RunCommand(ada, $"tkf-damage {wolf.Value} 15");
+        kiln.Step();
+        var kilnDamaged = Assert.Single(got, d => d.Amount == 15);
+        Assert.NotEqual(0u, kilnDamaged.ImpactId);
+        Assert.Equal(0xCB000000u, kilnDamaged.ImpactId & 0xFF000000u);
+    }
 }

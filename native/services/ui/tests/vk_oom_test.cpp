@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Real ImGui Vulkan backend, fake driver: allocation failure must unwind without using a partial resource,
 // submitting or waiting. No Vulkan loader, GPU, game or Wine. The callback has Kiln's fail-fast contract.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -29,6 +30,11 @@ bool failed = false;
 VkResult injected_result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
 const char* error_call = nullptr;
 bool upload_in_flight = false;
+bool hold_upload_fence = false;
+std::map<VkFence, bool> fence_in_flight;
+bool any_fence_in_flight() {
+    return std::any_of(fence_in_flight.begin(), fence_in_flight.end(), [](const auto& kv) { return kv.second; });
+}
 uint32_t last_output_mode = 0;
 VkShaderModule last_fragment = VK_NULL_HANDLE;
 VkPipeline bound_pipeline = VK_NULL_HANDLE;
@@ -58,7 +64,11 @@ template<class H, class I> VkResult VKAPI_CALL create(VkDevice, const I*, const 
     return r;
 }
 template<class H> void VKAPI_CALL destroy(VkDevice, H h, const VkAllocationCallbacks*) {
-    if (h) { check(!upload_in_flight, "never free a submitted upload before the game completes it"); check(live.erase(reinterpret_cast<uintptr_t>(h)) == 1, "destroyed handle was live (not twice)"); }
+    if (h) {
+        check(!upload_in_flight && !any_fence_in_flight(), "never free a submitted upload before the game completes it");
+        if constexpr (std::is_same_v<H, VkFence>) fence_in_flight.erase(h);
+        check(live.erase(reinterpret_cast<uintptr_t>(h)) == 1, "destroyed handle was live (not twice)");
+    }
 }
 template<class F> struct Noop;
 template<class R, class... A> struct Noop<R (VKAPI_PTR*)(A...)> {
@@ -131,11 +141,46 @@ VkResult VKAPI_CALL flush(VkDevice, uint32_t, const VkMappedMemoryRange*) { retu
 VkResult VKAPI_CALL reset_pool(VkDevice, VkCommandPool, VkCommandPoolResetFlags) { return maybe_fail("reset_pool"); }
 VkResult VKAPI_CALL begin(VkCommandBuffer, const VkCommandBufferBeginInfo*) { return maybe_fail("begin"); }
 VkResult VKAPI_CALL end(VkCommandBuffer) { return maybe_fail("end"); }
-VkResult VKAPI_CALL submit(VkQueue, uint32_t, const VkSubmitInfo*, VkFence) {
-    const VkResult r = maybe_fail("submit"); if (r == VK_SUCCESS) upload_in_flight = true; return r;
+VkResult VKAPI_CALL submit(VkQueue, uint32_t, const VkSubmitInfo*, VkFence fence) {
+    const VkResult r = maybe_fail("submit");
+    if (r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST) {
+        if (fence) fence_in_flight[fence] = true;
+        upload_in_flight = true;
+    }
+    return r;
+}
+VkResult VKAPI_CALL fence_status(VkDevice, VkFence fence) {
+    const VkResult r = maybe_fail("get_fence_status");
+    if (r != VK_SUCCESS) return r;
+    if (!fence_in_flight[fence]) return VK_SUCCESS;
+    if (hold_upload_fence) return VK_NOT_READY;
+    fence_in_flight[fence] = false;
+    upload_in_flight = any_fence_in_flight();
+    return VK_SUCCESS;
+}
+VkResult VKAPI_CALL wait_fences(VkDevice, uint32_t count, const VkFence* fences, VkBool32, uint64_t) {
+    const VkResult r = maybe_fail("wait_fences");
+    if (r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST) {
+        for (uint32_t i = 0; i < count; ++i) fence_in_flight[fences[i]] = false;
+        upload_in_flight = any_fence_in_flight();
+    }
+    return r;
+}
+VkResult VKAPI_CALL reset_fences(VkDevice, uint32_t count, const VkFence* fences) {
+    const VkResult r = maybe_fail("reset_fences");
+    if (r == VK_SUCCESS) {
+        for (uint32_t i = 0; i < count; ++i) fence_in_flight[fences[i]] = false;
+        upload_in_flight = any_fence_in_flight();
+    }
+    return r;
 }
 VkResult VKAPI_CALL idle(VkQueue) {
-    const VkResult r = maybe_fail("idle"); if (r == VK_SUCCESS) upload_in_flight = false; return r;
+    const VkResult r = maybe_fail("idle");
+    if (r == VK_SUCCESS) {
+        fence_in_flight.clear();
+        upload_in_flight = false;
+    }
+    return r;
 }
 void functions() {
 #define FAKE(n) ImGuiImplVulkanFuncs.pfn_##n = &Noop<PFN_##n>::call;
@@ -151,6 +196,7 @@ void functions() {
     CREATE(vkCreatePipelineLayout, VkPipelineLayout, VkPipelineLayoutCreateInfo)
     CREATE(vkCreateShaderModule, VkShaderModule, VkShaderModuleCreateInfo)
     CREATE(vkCreateCommandPool, VkCommandPool, VkCommandPoolCreateInfo)
+    CREATE(vkCreateFence, VkFence, VkFenceCreateInfo)
 #undef CREATE
 #define DESTROY(n, h) ImGuiImplVulkanFuncs.pfn_##n = &destroy<h>;
     DESTROY(vkDestroyBuffer, VkBuffer)
@@ -163,6 +209,7 @@ void functions() {
     DESTROY(vkDestroyShaderModule, VkShaderModule)
     DESTROY(vkDestroyCommandPool, VkCommandPool)
     DESTROY(vkDestroyPipeline, VkPipeline)
+    DESTROY(vkDestroyFence, VkFence)
     DESTROY(vkFreeMemory, VkDeviceMemory)
 #undef DESTROY
     ImGuiImplVulkanFuncs.pfn_vkGetPhysicalDeviceProperties = properties;
@@ -183,6 +230,9 @@ void functions() {
     ImGuiImplVulkanFuncs.pfn_vkBeginCommandBuffer = begin;
     ImGuiImplVulkanFuncs.pfn_vkEndCommandBuffer = end;
     ImGuiImplVulkanFuncs.pfn_vkQueueSubmit = submit;
+    ImGuiImplVulkanFuncs.pfn_vkGetFenceStatus = fence_status;
+    ImGuiImplVulkanFuncs.pfn_vkWaitForFences = wait_fences;
+    ImGuiImplVulkanFuncs.pfn_vkResetFences = reset_fences;
     ImGuiImplVulkanFuncs.pfn_vkQueueWaitIdle = idle;
     ImGuiImplVulkanFuncs.pfn_vkCmdBindPipeline = bind_pipeline;
     ImGuiImplVulkanFuncs.pfn_vkCmdDrawIndexed = draw_indexed;
@@ -201,11 +251,15 @@ ImGui_ImplVulkan_InitInfo info() {
     i.CheckVkResultFn = callback;
     return i;
 }
-void start() { ImGui::CreateContext(); functions(); reset(0); auto i = info(); ImGui_ImplVulkan_Init(&i); }
+void start() {
+    fence_in_flight.clear(); hold_upload_fence = false; upload_in_flight = false;
+    ImGui::CreateContext(); functions(); reset(0); auto i = info(); ImGui_ImplVulkan_Init(&i);
+}
 void finish() {
-    failed = false;
+    failed = false; hold_upload_fence = false;
     if (ImGui::GetIO().BackendRendererUserData) ImGui_ImplVulkan_Shutdown();
     ImGui::DestroyContext();
+    fence_in_flight.clear(); upload_in_flight = false;
     check(live.empty(), "all backend resources freed"); live.clear();
 }
 // Keep the regression runnable against the old backend too: it silently selected SDR for both HDR outputs.
@@ -371,31 +425,61 @@ void draw_buffer_failure() {
         finish();
     }
 }
-void upload_error(const char* name) {
-    start(); const size_t before = live.size();
-    ImTextureData tex; tex.Create(ImTextureFormat_RGBA32, 16, 16); reset(0); error_call = name;
+void upload_error(const char* name, VkResult inject = VK_ERROR_OUT_OF_DEVICE_MEMORY) {
+    start();
+    if (std::strcmp(name, "reset_fences") == 0) {
+        // Retire one upload so slot 0's fence is marked signalled and the next upload hits vkResetFences.
+        ImTextureData warm; warm.Create(ImTextureFormat_RGBA32, 8, 8);
+        ImGui_ImplVulkan_UpdateTexture(&warm);
+        ImGui_ImplVulkan_NewFrame();
+        ImGui_ImplVulkan_DestroyTexture(&warm);
+        warm.DestroyPixels();
+    }
+    const size_t before = live.size();
+    ImTextureData tex; tex.Create(ImTextureFormat_RGBA32, 16, 16); reset(0); injected_result = inject;
     bool caught = false;
-    try { ImGui_ImplVulkan_UpdateTexture(&tex); } catch (VkResult) { caught = true; }
-    check(caught && after_failure == 0, "bind/map/record/submit/wait errors stop without further driver use");
-    if (std::strcmp(name, "idle") == 0) {
-        check(upload_in_flight && live.size() == before + 5, "a submitted upload is retained, not freed while possibly in flight");
-        upload_in_flight = false; // the game's orderly device teardown has completed its work
+    if (std::strcmp(name, "get_fence_status") == 0) {
+        hold_upload_fence = true;
+        ImGui_ImplVulkan_UpdateTexture(&tex);
+        check(upload_in_flight && live.size() == before + 5, "async upload retains staging before poll failure");
+        error_call = name;
+        try { ImGui_ImplVulkan_NewFrame(); } catch (VkResult) { caught = true; }
+        check(caught && after_failure == 0, "poll fence error stops without further driver use");
+        check(upload_in_flight && live.size() == before + 5, "poll error retains in-flight staging and texture until teardown");
+        error_call = nullptr; hold_upload_fence = false;
         ImGui_ImplVulkan_DestroyTexture(&tex);
+    } else {
+        error_call = name;
+        try { ImGui_ImplVulkan_UpdateTexture(&tex); } catch (VkResult) { caught = true; }
+        check(caught && after_failure == 0, "bind/map/record/submit/fence errors stop without further driver use");
+        if (std::strcmp(name, "submit") == 0 && inject == VK_ERROR_DEVICE_LOST) {
+            check(upload_in_flight && live.size() == before + 5, "a device-lost submitted upload is retained, not freed while possibly in flight");
+            error_call = nullptr;
+            ImGui_ImplVulkan_DestroyTexture(&tex);
+        }
     }
     check(live.size() == before && tex.BackendUserData == nullptr, "failed operation's resources freed without leaking");
-    error_call = nullptr; tex.DestroyPixels(); finish();
+    error_call = nullptr; injected_result = VK_ERROR_OUT_OF_DEVICE_MEMORY; tex.DestroyPixels(); finish();
 }
 void successful_upload() {
     start(); const size_t before = live.size();
     ImTextureData tex; tex.Create(ImTextureFormat_RGBA32, 16, 16); reset(0);
+    hold_upload_fence = true;
     ImGui_ImplVulkan_UpdateTexture(&tex);
     check(tex.Status == ImTextureStatus_OK && tex.TexID != ImTextureID_Invalid, "successful upload still publishes its texture");
-    check(live.size() == before + 3, "successful staging buffer/memory freed, image/memory/view kept");
+    check(upload_in_flight && live.size() == before + 5, "in-flight upload keeps staging buffer/memory and image/memory/view until fence signals");
+    hold_upload_fence = false;
+    ImGui_ImplVulkan_NewFrame();
+    check(!upload_in_flight && live.size() == before + 3, "retired upload frees staging buffer/memory while keeping image/memory/view");
     tex.UpdateRect = {0, 0, 2, 2}; tex.SetStatus(ImTextureStatus_WantUpdates);
+    hold_upload_fence = true;
     kui::vkmem::check_budget = +[](uint64_t bytes, uint32_t type) { check(bytes == 4096 && type == 1, "glyph-update preflight checks staging requirements on the host heap"); return true; };
     ImGui_ImplVulkan_UpdateTexture(&tex);
     kui::vkmem::check_budget = nullptr;
-    check(tex.Status == ImTextureStatus_OK && live.size() == before + 3, "incremental glyph upload preserves texture ownership");
+    check(tex.Status == ImTextureStatus_OK && upload_in_flight && live.size() == before + 5, "incremental glyph upload defers staging free until fence signals");
+    hold_upload_fence = false;
+    ImGui_ImplVulkan_NewFrame();
+    check(!upload_in_flight && live.size() == before + 3, "incremental glyph upload preserves texture ownership after retirement");
     ImGui_ImplVulkan_DestroyTexture(&tex);
     check(live.size() == before, "successful texture ownership is unchanged");
     tex.DestroyPixels(); finish();
@@ -610,7 +694,7 @@ void external_failure() {
 } // namespace
 int main() {
     output_pipelines(); captured_output(); faces_output::test();
-    for (uint32_t mode : {1u, 2u}) for (int at = 1; at <= 15; ++at) {
+    for (uint32_t mode : {1u, 2u}) for (int at = 1; at <= 61; ++at) {
         ImGui::CreateContext(); functions(); reset(at); auto i = info(); output_mode(i.PipelineInfoMain, mode);
         bool caught = false;
         try { ImGui_ImplVulkan_Init(&i); } catch (VkResult) { caught = true; }
@@ -623,9 +707,11 @@ int main() {
         injected_result = r; texture_failure(2);
     }
     injected_result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
-    for (const char* name : {"bind_image", "bind_buffer", "flush", "reset_pool", "begin", "end", "submit", "idle"}) upload_error(name);
+    for (const char* name : {"bind_image", "bind_buffer", "flush", "reset_pool", "begin", "end", "submit", "reset_fences", "get_fence_status"})
+        upload_error(name);
+    upload_error("submit", VK_ERROR_DEVICE_LOST);
     for (int at = 1; at <= 7; ++at) texture_failure(at); // image, memory, view, descriptor, staging buffer/memory, map
-    for (int at = 1; at <= 13; ++at) {
+    for (int at = 1; at <= 59; ++at) {
         ImGui::CreateContext(); functions(); reset(at); auto i = info();
         bool caught = false;
         try { ImGui_ImplVulkan_Init(&i); } catch (VkResult) { caught = true; }

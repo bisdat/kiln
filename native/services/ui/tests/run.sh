@@ -39,6 +39,10 @@ if [[ -f $here/xess_test.cpp ]]; then  # the XeSS backend's test (dev29/upscale-
 fi
 # Vulkan OOM: real ImGui backend over a fake driver, budget preflight and clean failure; no game or GPU.
 bash "$here/vk_oom_test.sh"
+# Vulkan present, swapchain recreation, bounded waits, and VK_SUBOPTIMAL_KHR: production vk.cpp paths over a fake driver.
+bash "$here/vk_vsync_test.sh"
+# Async multi-buffered ImGui texture uploads: slow fences (~3 FPS), full-ring deferral, VUID-00040 pool safety, and teardown drain.
+bash "$here/vk_upload_test.sh"
 # the overlay's image budget: the descriptor pool holds every image Kiln lets exist, uploads spread over frames (image_budget.h)
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$here/image_budget_test.cpp" -o "$out/image_budget_test"
 "$out/image_budget_test" "$here/../vk.cpp"
@@ -139,6 +143,19 @@ if [[ -n ${KILN_CLIENT_EXE:-} ]]; then
 else
     echo "SKIP menu_scroll signatures: supply KILN_CLIENT_EXE (a static client copy)"
 fi
+# native Backpack grid scrolling and >128 slot vector growth (kiln#206; backpack_scroll.h, backpack_scroll.cpp)
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -I"$here/../../../core/abi" -I"$here/../../../third_party" \
+    "$here/backpack_scroll_test.cpp" -o "$out/backpack_scroll_test"
+"$out/backpack_scroll_test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread -I"$here/../../../core/abi" -I"$here/../../../third_party" \
+    "$here/backpack_scroll_test.cpp" -o "$out/backpack_scroll_tsan_test"
+"$out/backpack_scroll_tsan_test"
+bash "$here/run-backpack-scroll-host.sh"
+if [[ -n ${KILN_CLIENT_EXE:-} ]]; then
+    python3 -I "$here/backpack_scroll_sigdb_test.py" --exe "$KILN_CLIENT_EXE" ${KILN_CLIENT_NEW_EXE:+--exe "$KILN_CLIENT_NEW_EXE"}
+else
+    echo "SKIP backpack_scroll signatures: supply KILN_CLIENT_EXE (a static client copy)"
+fi
 # the preview's stock factory/target layouts, the footer's text object and window call from sigdb's captures on read-only
 # client copies: each value as 32.13 compiled in, each lost probe holds its own feature alone (ui_layouts_sigdb_test.py)
 if [[ -n ${KILN_CLIENT_EXE:-} ]]; then
@@ -153,6 +170,11 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$here/mouse_pr
 # (process_windows.h; a mod with its own low-level mouse hook, such as Advanced Terrain Edit): plain logic
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$here/process_windows_test.cpp" -o "$out/process_windows_test"
 "$out/process_windows_test"
+# PreGame focus-steal (WM_ACTIVATE(WA_INACTIVE) / foreground transitions, max 4) and first non-capture pad hide owner diagnostics
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined "$here/pregame_diag_test.cpp" -o "$out/pregame_diag_test"
+"$out/pregame_diag_test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread "$here/pregame_diag_test.cpp" -o "$out/pregame_diag_tsan_test"
+"$out/pregame_diag_tsan_test" >/dev/null
 # a game controller's buttons as key presses (0.2.0-dev.30.5): codes, pad modifiers, order, what the game keeps (pad_keys.h)
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$here/pad_keys_test.cpp" -o "$out/pad_keys_test"
 "$out/pad_keys_test"

@@ -370,8 +370,8 @@ public sealed partial class KeyBinding : IDisposable
     /// <summary>A key that types something (a letter, digit, punctuation or Space, without Ctrl or Alt) fires only during play or
     /// while a Kiln screen is open, because the game's own text fields (chat, a rename, the main menu's name and password
     /// boxes) don't tell Kiln they have the keyboard. True: fire on every game screen too. Function keys and chords with
-    /// Ctrl or Alt always do. The wheel without Ctrl or Alt counts as such a key (the game's screens scroll with it); the
-    /// mouse buttons always fire.</summary>
+    /// Ctrl or Alt always do. The wheel without Ctrl or Alt and game controller buttons (<c>Pad:</c>) count as play-only
+    /// too (the game's menus and screens use them directly); the mouse buttons always fire.</summary>
     public bool OnGameScreens { get; set; }
 
     /// <summary>False: the binding does not fire. Default true.</summary>

@@ -93,6 +93,16 @@ add_executable(items-respec-sources-test tests/respec_sources_test.cpp tests/bas
 target_include_directories(items-respec-sources-test PRIVATE "${CMAKE_SOURCE_DIR}/core/abi" "${CMAKE_SOURCE_DIR}/third_party")
 set_target_properties(items-respec-sources-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/items-tests")
 
+# GitHub #210: Shroud Forge Insert/Upgrade essence from linked sources (wilds + base payment, trampoline scoping, UI stock)
+add_executable(items-gem-sources-test tests/gem_sources_test.cpp received.cpp)
+target_include_directories(items-gem-sources-test PRIVATE "${CMAKE_SOURCE_DIR}/core/abi" "${CMAKE_SOURCE_DIR}/third_party")
+set_target_properties(items-gem-sources-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/items-tests")
+
+# GitHub #211: Flame Altar and Flame upgrades from linked sources (Altar opt-in isolation, payment, preview, UI stock)
+add_executable(items-altar-sources-test tests/altar_sources_test.cpp tests/basestock_stub.cpp received.cpp)
+target_include_directories(items-altar-sources-test PRIVATE "${CMAKE_SOURCE_DIR}/core/abi" "${CMAKE_SOURCE_DIR}/third_party")
+set_target_properties(items-altar-sources-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/items-tests")
+
 # GitHub #132: block placements from linked sources (the cursor hook, the snapshot, the payment's scope, the stand-down)
 add_executable(items-build-sources-test tests/build_sources_test.cpp tests/basestock_stub.cpp)
 target_include_directories(items-build-sources-test PRIVATE "${CMAKE_SOURCE_DIR}/core/abi" "${CMAKE_SOURCE_DIR}/third_party")

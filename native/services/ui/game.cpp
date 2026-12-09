@@ -449,6 +449,7 @@ void after_frame(uintptr_t sys10) {
     footer_after_frame(sys10);  // the canvas for the mark next to Kiln's line in the main menu's footer (menu_footer.cpp)
     scale_after_frame(sys10, g_frame_no);  // the game's canvas: kiln.ui.theme's one UI scale (ui_scale.cpp)
     scroll_after_frame(g_frame_no);  // the scrolling pause menu's crash guard (menu_scroll.cpp)
+    backpack_scroll_after_frame();   // native backpack scrolling's crash guard (backpack_scroll.cpp)
     chat_rich_after_frame();  // rich chat lines: pins, their crash guard (chat_rich.cpp)
     g_ui_thread = GetCurrentThreadId();
     Raw raw{};
@@ -484,6 +485,7 @@ void after_frame(uintptr_t sys10) {
         g_screen = s;
         g_have_prev = true;
     }
+    input_set_ui_state(s.ui_state);
     if (changed && s.ui_state == KILN_UI_STATE_PLAY) start_drawn("the first world frame");  // a start straight into a world
     if (changed) {
         logf(KILN_LOG_DEBUG, "ui: game screen %s hud %u interaction %u crafting %u station %u workshop %08x recipe %08x language %u (frame %llu, thread %lu)",
@@ -639,6 +641,7 @@ bool game_install() {
     }
     if (L.system_menu) scroll_install(true);
     else scroll_install(false);
+    const bool backpack = backpack_scroll_install();  // kiln#206: native Backpack scrolling & >128 slot growth
     if (L.crafting) {
         g_craft_hook.install(g_api, g_owner, craft_fn, reinterpret_cast<void*>(&hk_craft), "ui/CraftingMenu");
         L.crafting = static_cast<bool>(g_craft_hook);
@@ -655,6 +658,7 @@ bool game_install() {
     if (page) gate_game_ui("kiln.ui main-menu page");
     if (popups) gate_game_ui("kiln.ui popup panels");
     if (footer) gate_game_ui("kiln.ui main-menu footer line");
+    if (backpack) gate_game_ui("kiln.ui native backpack scrolling");
     logf(KILN_LOG_INFO, "ui: game UI hooked: screens on, main menu %s, pause menu %s, crafting %s, language %s, main-menu page %s, popups %s",
          L.main_menu ? "on" : "off", L.system_menu ? "on" : "off", L.crafting ? "on" : "off", L.language ? "on" : "off",
          page ? "on" : "off", popups ? "on" : "off");
@@ -667,6 +671,7 @@ void game_ready() {
     g_hud_targets = hud_screens::target_screens(
         [types](std::string_view type, std::string_view name) { return kiln::game_enum::value(types, type, name); });
     g_hud_targets_read.store(true, std::memory_order_release);
+    backpack_scroll_ready();
     if (const int lost = hud_screens::missing(g_hud_targets))
         logf(KILN_LOG_WARN, "ui: %d chest-style HUD screen(s) not in this build's keen::HudScreenType (%s; kiln.types %s): Kiln.Ui "
                             "reports them without their target entity", lost, hud_screens::first_missing(g_hud_targets),

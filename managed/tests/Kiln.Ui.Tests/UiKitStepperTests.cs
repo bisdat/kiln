@@ -176,4 +176,76 @@ public sealed unsafe partial class WidgetsTests
         Assert.Equal(200, v);
         _input = default;
     }
+
+    private static (float X0, float Y0, float X1, float Y1)? _placed;
+    private static bool _skipMode;
+    private static readonly List<(float X0, float Y0, float X1, float Y1, float Thick)> StepperRects = [];
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void StepperPlace(float x0, float y0, float x1, float y1) => _placed = (x0, y0, x1, y1);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint StepperButtonState(NativeStr id, NativeStr label, uint kind, float width, uint flags, NativeStr error)
+    {
+        var p = _placed;
+        _placed = null;
+        if (_skipMode)
+        {
+            _state = new WidgetsNative.State { Size = (uint)sizeof(WidgetsNative.State) };
+        }
+        else if (p is { } r)
+        {
+            _state = new WidgetsNative.State
+            {
+                Size = (uint)sizeof(WidgetsNative.State), Result = 0, X0 = r.X0, Y0 = r.Y0, X1 = r.X1, Y1 = r.Y1,
+                Id = (uint)id.ToString().GetHashCode(StringComparison.Ordinal), Flags = flags,
+            };
+        }
+        return 0u;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void RecordRect(uint layer, float x0, float y0, float x1, float y1, uint c, float r, float t) =>
+        StepperRects.Add((x0, y0, x1, y1, t));
+
+    [Theory]
+    [InlineData(false)]  // clipped / scrolled-away: LastWidget holds the button's off-screen rect with Result = 0
+    [InlineData(true)]   // SkipItems: LastWidget is cleared and StepButton falls back to the placed rect
+    public void ScrolledAndSkippedStepperButtonsPlaceSignsAtTheirOwnRects(bool skipItems)
+    {
+        _placed = null;
+        _skipMode = skipItems;
+        StepperRects.Clear();
+        _table->Place = &StepperPlace;
+        _table->Button = &StepperButtonState;
+        FakeUiTable.Table->Base.DrawRectIn = &RecordRect;
+        FakeUiTable.Table->Base.KeyMods = &HeldMods;
+        _mods = 0;
+
+        // earlier visible widget on screen: must never pull the scrolled-away stepper's -/+ bars onto itself
+        _state = new WidgetsNative.State
+        {
+            Size = (uint)sizeof(WidgetsNative.State), Result = WidgetsNative.Hovered, X0 = 400, Y0 = 500, X1 = 600, Y1 = 540, Id = 999,
+        };
+
+        var k = new UiKit().Begin(_ui);
+        long v = 40;
+        Assert.False(k.Stepper("bh.scrolled", 100, -80, ref v, 1, 100, new UiStepperOptions { Compact = true }));
+
+        // 5 rects in order: minus bar, plate fill, plate border, plus horizontal bar, plus vertical bar
+        Assert.Equal(5, StepperRects.Count);
+        var minus = StepperRects[0];
+        var plusH = StepperRects[3];
+        var plusV = StepperRects[4];
+        Assert.Equal(100 + 58 / 2f, (minus.X0 + minus.X1) / 2f, 2);
+        Assert.Equal(-80 + 40 / 2f, (minus.Y0 + minus.Y1) / 2f, 2);
+        var plusX = 100 + 58 + 6 + 128 + 6;
+        Assert.Equal(plusX + 58 / 2f, (plusH.X0 + plusH.X1) / 2f, 2);
+        Assert.Equal(-80 + 40 / 2f, (plusH.Y0 + plusH.Y1) / 2f, 2);
+        Assert.Equal(plusX + 58 / 2f, (plusV.X0 + plusV.X1) / 2f, 2);
+        Assert.Equal(-80 + 40 / 2f, (plusV.Y0 + plusV.Y1) / 2f, 2);
+        StepperRects.Clear();
+        _placed = null;
+        _skipMode = false;
+    }
 }

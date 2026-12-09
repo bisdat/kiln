@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <system_error>
 #include <vector>
@@ -105,5 +106,15 @@ inline DWORD GetEnvironmentVariableA(const char* name, char* buffer, DWORD size)
     std::memcpy(buffer, v, n + 1);
     return n;
 }
-inline HMODULE GetModuleHandleW(const wchar_t*) { return nullptr; }  // no wrapper DLL loaded
+inline bool g_fake_wine = false;
+inline HMODULE g_fake_ntdll = reinterpret_cast<HMODULE>(0x1);
+inline void* GetProcAddress(HMODULE mod, const char* name) {
+    if (g_fake_wine && mod == g_fake_ntdll && name && std::strcmp(name, "wine_get_version") == 0)
+        return &g_fake_wine;
+    return nullptr;
+}
+inline HMODULE GetModuleHandleW(const wchar_t* name) {
+    if (g_fake_wine && name && std::wcscmp(name, L"ntdll.dll") == 0) return g_fake_ntdll;
+    return nullptr;
+}
 inline DWORD GetModuleFileNameW(HMODULE, wchar_t*, DWORD) { return 0; }

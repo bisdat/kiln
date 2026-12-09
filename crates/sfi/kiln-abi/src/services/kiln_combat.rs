@@ -121,7 +121,8 @@ pub struct KilnCombatEvent {
     pub fall_fraction: f32,
     pub push_back: u8,
     pub cause: u8,
-    pub reserved2: [u8; 6],
+    pub reserved2: [u8; 2],
+    pub program_id: u32,
 }
 
 #[repr(C)]

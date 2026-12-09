@@ -102,6 +102,7 @@ internal static unsafe class UiCaps
         // Ui.GameScreenRows (0.2.0-dev.32.15): kiln-core's kiln.ui.screenrows; each screen's row is its sigdb feature
         // (ui.screen_rows.<screen>), lowered by kiln-core where its sites cannot be (another build, a refused hook, a fault)
         GameScreenRowsNative.ReportRows();
+        DamageNumbersNative.ReportRows();
         // Collected lines have one production consumer: the overlay's Item details window.
         ServiceCaps.LowerFeatures(Service, "ui.values.tooltip_lines");
         if (!RenderNative.Available)

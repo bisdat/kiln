@@ -212,7 +212,9 @@ public readonly struct UiCardContent
     public float Height { get; init; }
 }
 
-/// <summary>The game-look widget drawn last (<see cref="UiDraw.LastWidget"/>; after a scroll list: the list).</summary>
+/// <summary>The game-look widget drawn last (<see cref="UiDraw.LastWidget"/>; after a scroll list: the list). A clipped or
+/// scrolled-away widget still records its real screen-pixel rectangle and id with <see cref="UiWidgetResult.None"/>; when
+/// the current window skips items, all fields are cleared to default.</summary>
 /// <param name="Result">What it did this frame (also its hover, focus and active state).</param>
 /// <param name="MinX">Its left edge, screen pixels.</param>
 /// <param name="MinY">Its top edge (without the error line).</param>

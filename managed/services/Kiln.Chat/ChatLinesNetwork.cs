@@ -338,17 +338,18 @@ internal static class ChatRichSend
     internal readonly record struct Sent(uint To, string Line, uint Tag2, int Rc, uint Delivered);
 
     /// <summary>The whole line: the server prefix, the mod's prefix, the text; and its plain form with the click hints.</summary>
-    internal static (ChatText? Rich, string Plain) Compose(ChatText text, string? ownerId)
+    internal static (ChatText? Rich, string Plain) Compose(ChatText text, string? ownerId, bool serverPrefix = true)
     {
+        var server = serverPrefix ? Chat.ServerPrefix : "";
         var prefix = Chat.PrefixOf(ownerId);
         ChatText? rich = text;
         try
         {
-            if (Chat.ServerPrefix.Length > 0 || prefix is not null)
+            if (server.Length > 0 || prefix is not null)
             {
                 // The caller's root colour is the whole line's exact colour, not a span alias after prefixing.
                 rich = ChatText.Empty.Color(text.Style.Color);
-                if (Chat.ServerPrefix.Length > 0) rich = rich.Append(Chat.ServerPrefix);
+                if (server.Length > 0) rich = rich.Append(server);
                 if (prefix is not null) rich = rich.Append(prefix);
                 rich = rich.Append(text);
             }
@@ -380,16 +381,17 @@ internal static class ChatRichSend
     }
 
     /// <summary>The plain line(s) of <paramref name="plain"/> exactly as <see cref="Chat.Tell(EntityId, string)"/> cuts them.</summary>
-    internal static IEnumerable<string> PlainLines(string plain) => Chat.Lines(Chat.ServerPrefix, plain);
+    internal static IEnumerable<string> PlainLines(string plain, bool serverPrefix = true) =>
+        Chat.Lines(serverPrefix ? Chat.ServerPrefix : "", plain);
 
     /// <summary>Sends <paramref name="text"/> to one player. Returns the lines sent (empty when there was nothing to send).
     /// <paramref name="rich"/>: may this line go rich at all (server setting, line style, a send_tagged_by).</summary>
     internal static List<Sent> Tell(ILineOut o, IRichOut net, EntityId player, ChatText text, ChatLineCategory category, string? ownerId,
-        bool rich)
+        bool rich, bool serverPrefix = true)
     {
-        var (full, plain) = Compose(text, ownerId);
+        var (full, plain) = Compose(text, ownerId, serverPrefix);
         var sent = new List<Sent>();
-        var lines = PlainLines(plain).ToList();
+        var lines = PlainLines(plain, serverPrefix).ToList();
         if (lines.Count == 0) return sent;
         if (rich && full is not null && lines.Count == 1 && o.CanTag && (net.Features(player) & ChatClientFeatures.Rich) != 0)
         {

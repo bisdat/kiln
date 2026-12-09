@@ -276,11 +276,12 @@ internal sealed class NetStorageMirrorLink(NetChannel channel) : IStorageMirrorL
 
 /// <summary>A storage whose mod takes its players' picks of the rows <see cref="PlayerStorage.Client.ProvideAmmo"/>
 /// showed (one per key, on the server).</summary>
-internal sealed class StorageAmmoAcceptor(string key, AmmoKinds kinds, bool activate, ModContext? mod)
+internal sealed class StorageAmmoAcceptor(string key, AmmoKinds kinds, bool activate, bool inPlace, ModContext? mod)
 {
     public readonly string Key = key;
     public readonly AmmoKinds Kinds = kinds;
     public readonly bool Activate = activate;
+    public readonly bool InPlace = inPlace;
     public readonly ModContext? Mod = mod;
 
     // the picks under way, by player and item (lock it): a repeat of one is ignored. Kept with the provider, so a pick
@@ -311,8 +312,8 @@ internal static class PlayerStorageMirror
     /// <summary>Real time in ms; tests set their own.</summary>
     internal static Func<long> Clock = static () => Environment.TickCount64;
 
-    /// <summary>Test hook: the equip a pick runs (player, storage slot, equipment slot, item entity); null: Items.Equip.</summary>
-    internal static Func<EntityId, SlotId, EquipmentSlot, EntityId, Task<EquipResult>>? EquipHook;
+    /// <summary>Test hook: the equip a pick runs (player, storage slot, equipment slot, options, item entity); null: Items.Equip.</summary>
+    internal static Func<EntityId, SlotId, EquipmentSlot, EquipOptions, EntityId, Task<EquipResult>>? EquipHook;
 
     private sealed class View
     {
@@ -694,9 +695,10 @@ internal static class PlayerStorageMirror
             try
             {
                 var slot = kind == AmmoKinds.Arrow ? EquipmentSlot.Arrow : EquipmentSlot.Spell;
+                var equipOptions = acceptor.InPlace ? EquipOptions.InPlace : EquipOptions.None;
                 task = acceptor.Activate ? storage.Activate(player, index)
-                    : EquipHook is { } hook ? hook(player, found.Slot, slot, found.ItemEntity)
-                    : Items.Equip(player, found.Slot, slot, EquipOptions.None, found.ItemEntity);
+                    : EquipHook is { } hook ? hook(player, found.Slot, slot, equipOptions, found.ItemEntity)
+                    : Items.Equip(player, found.Slot, slot, equipOptions, found.ItemEntity);
             }
             catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or ArgumentException)
             {

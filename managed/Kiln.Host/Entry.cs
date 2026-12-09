@@ -284,6 +284,7 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
             Probation = _staged,
             Profile = _profile,
             ModsJsonFile = Path.Combine(state, "mods.json"),
+            BootId = ReadBootId(),
             SettingsBoundsFile = Path.Combine(state, "settings-bounds.json"),
             Side = CurrentSide(),
             HostedServerMods = _config.Hosted,
@@ -729,6 +730,29 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
         var t = PreTiming.Now();
         PaceGc();
         PreTiming.Lap(GcLabel, t);
+    }
+
+    /// <summary>kiln.internal.boot's table (native/core/src/boot_internal.h, KilnBootInternalApi).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BootInternalApi
+    {
+        public uint Size, Version;
+        public delegate* unmanaged[Cdecl]<KilnStr> BootId;
+    }
+
+    private string? ReadBootId()
+    {
+        try
+        {
+            var t = (BootInternalApi*)Service("kiln.internal.boot", 1);
+            if (t == null || t->Version < 1 || t->Size < (uint)sizeof(BootInternalApi) || t->BootId == null) return null;
+            var s = t->BootId().ToString();
+            return string.IsNullOrEmpty(s) ? null : s;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>kiln.internal.tickstats.host's table (native/core/src/tickstats_internal.h, KilnTickStatsHostApi).</summary>

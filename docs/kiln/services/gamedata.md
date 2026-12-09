@@ -116,7 +116,10 @@ which only sizes the search for candidates; see [creatures.md](creatures.md), "S
   checked on a server, which has no VFX; a client without kiln.vfx keeps only the VFX its game has, and a mod's becomes `"none"`. An item tag
   (`ItemInfo.tags[i].tag`, an `ItemTagReference`) is no resource: it takes a GUID that the item registry's tag list
   (`ItemRegistryResource.itemTags`) holds, and any other GUID is refused (since 0.2.0-dev.30.7; before, every tag was
-  refused). A shape's `voxelObject` and a terrain shape's `terrainVoxelObject` take the GUID of a loaded or served
+  refused). A logic entity type (`LogicGraphNodeComponent.type`, `ObjectReference<keen::LogicEntityTypeDefinition>`) is
+  an editor-only type cooked into `keen::LogicSystemResource.entityTypes`: it takes a GUID whose FNV-1a-32 hash is
+  listed in `LogicSystemResource.entityTypes` (or `"none"` to clear), and sibling `LogicGraphNodeComponent.typeId`
+  (`typeId.id`) follows automatically (`FNV-1a(type GUID)`, or `0` when cleared; not redundantly exported by content sync). A shape's `voxelObject` and a terrain shape's `terrainVoxelObject` take the GUID of a loaded or served
   `keen::VoxelModelResource` of their own kind, as the game's data pairs them: `voxelObject` a shape's model
   (`isTerrain` clear), `terrainVoxelObject` a terrain model (`isTerrain` set). A drop table (`DefaultInventory.defaultInventory`,
   `TransformToLoot.defaultInventory`; since 0.2.0-dev.32.25, kiln#198) is set on a template **clone** only, such as a crop's
@@ -125,7 +128,8 @@ which only sizes the search for candidates; see [creatures.md](creatures.md), "S
   has and the ones Kiln serves (tables load when first used, so a table need not be loaded). A game template keeps its own
   table: setting one there is refused (`{"reset": true}` back to the game's value stays allowed); edit the table itself through
   the drops registry instead. This reference is a server-only edit: joined clients receive neither the definition's table
-  reference nor its effective override, so their clone keeps the base template's game table. Other references stay read-only.
+  reference nor its effective override, so their clone keeps the base template's game table (cleared added tables from
+  `Drops.AddLike` with `Entries.Clear()` / `GameStart` `list: clear` / `fields.entries` give cloned plant/harvest stages a clean loot pool with no copied vanilla stacks). Other references stay read-only.
 - **Lists of rows**: `uiValues`, and a buff's `whileApplied` and `onCreate`, take a JSON list in place of the game's: `"whileApplied": [ { "slot": "Chest", "vfx": "<guid>",
   "offset.orientationOffset.w": 1 } ]`. A field a row does not name is zero, so a rotation has to say its `w`.
 
@@ -183,7 +187,10 @@ made here too, under the entry's stable GUID ([registries](../modding/registries
   resource, serves it through kiln.assets as a new resource, and registers it in the running world with the game's
   own template registration (the same call the game makes for every template at world start), then sets the fields.
   kiln.spawn, kiln.creatures and the game spawn it by name like any template (`Spawn.Entity("Kiln_Elite_Vukah", pos)`).
-- The fields are a layer of an internal owner ("gamedata definitions"): the clone's originals are the base's values, so
+- **Forward references**: a clone's `fields` that reference another clone defined later in the same `"add"` batch (for
+  example `Upgrade.levels[2].upgradeEntity` on a plant template before its harvest stage in `templates.add`) or defined in a
+  subsequent `Define` call automatically retry and apply once the target clone registers (`kiln#198`).
+- **The fields are a layer of an internal owner ("gamedata definitions")**: the clone's originals are the base's values, so
   later rules (`"Kiln_Elite_Vukah": {...}`, globs) and mods' code layers work on clones and win over the definition.
 - **Lifecycle**: registered at world load (before the save is read) or at once when defined later; it stays
   registered until the process ends (a template cannot be removed); a pack definition that goes away is listed as
@@ -210,11 +217,53 @@ made here too, under the entry's stable GUID ([registries](../modding/registries
   clone's list (the base's gear, on a creature with a body of its own). A name the base doesn't have is refused, and so are `CurrentTransform`
   and, on an actor, what a puppet needs to live (`Actor`, `ActorInput`, `NetworkActor`, `Velocity`, `LastTransform`, `Faction` and the four
   animation graph components).
-- **A list the base has too short**: `"growArrays": {"ColliderResourceComponent.colliders[0].dataArray": 3}` makes that list (a BlobArray of the base's data, named as a field
-  path is) at least that long: it moves behind the clone's data, and each new element is a copy of the last (a variant gets an object of its own), so the clone's `fields` can set
-  `dataArray[1]` and `dataArray[2]` by index. A list that is long enough stays; one with no element to copy, or no list at that path, is refused by name. A prop block with several
-  `Colliders` uses it. A collider's `joltObjects[0].shapeIndexList` must also grow to include each new shape, with indices `0, 1, 2`: `dataArray` alone does not add those boxes
-  to the physics object. The block compiler sets both lists, and gives the placed compound shape and the cursor's bounding box different cache hashes.
+- **Components deep-copied from another template**: `"copyComponents": {"Destructible": "Prop_Door_Large_Iron_02", "LogicGraphNodeComponent": "Prop_Door_Large_Iron_02"}`
+  deep-copies each named component whole — with all its nested structs, lists, strings, optionals, variants and
+  references — from the donor template (named by template name, GUID, `0x` id, or `item:<name>`, reading the donor's
+  original bytes before other mods' runtime overrides). Added when absent, or replaces the clone's existing component of
+  that type; `CurrentTransform`, actor essentials, missing components and self-copy are refused. Clone structural edits
+  run in order: `removeComponents`, `addComponents`, `copyComponents`, `growArrays`, then `fields`.
+- **Extending or seeding lists (`growArrays`)**: `"growArrays": {"ColliderResourceComponent.colliders[0].dataArray": 3}`
+  makes each listed `BlobArray` (named as a field path, processed in JSON key order) at least that long (1..64) before
+  `fields` apply:
+  - On a **non-empty** list with an integer count, the list moves behind the clone's data and each new element is a copy
+    of the last (a variant gets an independent payload copy; all self-relative offsets are shifted). A list already long
+    enough stays unchanged.
+  - On an **empty** non-variant list (structs, scalars, enums, flags, refs, nested blobs — such as `colliders`,
+    `joltObjects` or `shapeIndexList` on an `addComponents` `ColliderResourceComponent`), an integer count seeds
+    zero-initialized elements (refusing types with non-blob/editor members).
+  - On a **`BlobVariant` list** (empty or non-empty), `{"count": N, "type": "<TypeName>"}` (short name like
+    `"BoxColliderData"` or qualified `"keen::ecs::BoxColliderData"`, verified to derive from the variant's base type)
+    seeds (or appends, preserving earlier elements) zero-initialized instances of that concrete type. Note that zeroed
+    quaternions (`orientation.w`) start at `0` and should be set to `1` in `fields`.
+  - A prop block with several `Colliders` uses `growArrays` for both `dataArray` and `joltObjects[0].shapeIndexList`
+    (indices `0, 1, 2`): `dataArray` alone does not add those boxes to the physics object, and the placed compound shape
+    and cursor bounding box need distinct cache hashes.
+  ```json
+  "templates": {
+    "add": [{
+      "guid": "6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d41",
+      "name": "MyMod_Authored_Door",
+      "base": "Prop_Plain_Base",
+      "addComponents": ["ColliderResourceComponent", "LogicGraphNodeComponent"],
+      "copyComponents": { "Destructible": "Prop_Door_Large_Iron_02" },
+      "growArrays": {
+        "ColliderResourceComponent.colliders": 1,
+        "ColliderResourceComponent.colliders[0].dataArray": { "count": 1, "type": "BoxColliderData" },
+        "ColliderResourceComponent.colliders[0].joltObjects": 1,
+        "ColliderResourceComponent.colliders[0].joltObjects[0].shapeIndexList": 1
+      },
+      "fields": {
+        "LogicGraphNodeComponent.type": "3c69cf61-bf54-434c-8484-a59e96cf945e",
+        "ColliderResourceComponent.colliders[0].dataArray[0].orientation.w": 1,
+        "ColliderResourceComponent.colliders[0].dataArray[0].shape.halfSize.x": 0.5,
+        "ColliderResourceComponent.colliders[0].dataArray[0].shape.halfSize.y": 1.0,
+        "ColliderResourceComponent.colliders[0].dataArray[0].shape.halfSize.z": 0.1,
+        "ColliderResourceComponent.colliders[0].joltObjects[0].shapeIndexList[0]": 0
+      }
+    }]
+  }
+  ```
 - **A reference from an item**: a reference field takes `"item:<name>.<path>"`, what that item has in that field:
   `"ModelResource.model": "item:Prop_Production_T1_Drying_Rack.iconModel"`. A dedicated server has no models or
   sounds, so it carries a model's or a sound's GUID for its clients unchecked.
@@ -378,6 +427,9 @@ Content.OnReady(_ =>
       DisplayName = "Frost", Texts = { ["de"] = new("Frost", "Kälte") },
       Fields = { ["defaultLifeTime"] = JsonValue.Create(6) } });
   ```
+  On `GameDataClone`, template clones can also specify `RemoveComponents`, `AddComponents`, `CopyComponents`
+  (`Dictionary<string, string>`), and `GrowArrays` (`Dictionary<string, GameDataArrayGrow>`, taking an `int` or
+  `new GameDataArrayGrow(count, "BoxColliderData")`).
 - `GameDataEntry`: `Id`, `Name`, `Guid`, `Modified`, `IsClone`, `Address`; `Get(path)` / `Original(path)` →
   `ContentValue`; `GetNumber`; `GetJson(path)` (any node: `{path, type, value, original, writable, address}`, an array
   for `[*]`, `{"absent": true}` for a config not there yet; a config named by its alias or id reads as its value, with

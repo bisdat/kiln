@@ -72,3 +72,12 @@ inline int MultiByteToWideChar(int, int, const char* s, int size, wchar_t* out, 
 }
 inline void Sleep(int) {}
 [[noreturn]] inline void __fastfail(int) { std::abort(); }
+#ifndef __declspec
+#define __declspec(x)
+#endif
+inline void* _aligned_malloc(size_t bytes, size_t alignment) {
+    const size_t a = alignment < alignof(void*) ? alignof(void*) : alignment;
+    const size_t rounded = ((bytes + a - 1) / a) * a;
+    return std::aligned_alloc(a, rounded);
+}
+inline void _aligned_free(void* p) { std::free(p); }

@@ -1103,15 +1103,15 @@ project) from NuGet. Those packages are not on nuget.org: they come with the Kil
 nearest `nuget.config` (the one next to the project, else the nearest one in a folder above it) does not keep them there,
 NuGet also asks nuget.org, and anyone can publish a package under a Kiln name. `Kiln.Sdk` is an MSBuild SDK: its code runs
 when you build. KL801 says so when that file is missing, has no `<clear />` in `<packageSources>`, or does not send `Kiln.*`
-to a folder source only (a package source mapping, [mdk.md](mdk.md#package-sources)). Projects made from the templates since
+to a folder source or Kiln's hosted feed (`https://frostdev.io/kiln/downloads/<version>/sdk/feed/index.json`) only (a package source mapping, [mdk.md](mdk.md#package-sources)). Projects made from the templates since
 0.2.0-dev.32.28 have the right file; older projects need it added. `kiln build` prints the same warning (and never stops
 for it); the build itself runs as before.
 ```text
 MyMod.csproj:1:1: warning KL801: no nuget.config next to this project or in a folder above it, so NuGet may restore Kiln.Sdk, Kiln.Api or Kiln.TestKit from nuget.org instead of your MDK folder (Kiln's packages are not on nuget.org, and anyone can publish one under that name). Add a nuget.config with `<clear />` in `<packageSources>`, your MDK folder as a source, and a `<packageSourceMapping>` that sends `Kiln.*` to that folder only: https://frostdev.io/kiln/api/modding/mdk.html#package-sources
 ```
 Fix: put the file from [mdk.md](mdk.md#package-sources) next to the project (or in a folder above it) and set `kiln-local`
-to your MDK folder. A project with no source that is not a folder (only local folders after `<clear />`) needs no mapping
-and gets no warning. Turn it off with `--off KL801`.
+to your MDK folder (or Kiln's hosted feed URL on `frostdev.io`). A project whose sources after `<clear />` are only local
+folders or Kiln's hosted feed needs no mapping and gets no warning. Turn it off with `--off KL801`.
 
 ## KL9xx: the linter itself
 

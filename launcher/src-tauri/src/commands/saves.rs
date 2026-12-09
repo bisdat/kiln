@@ -1,9 +1,15 @@
 //! Tauri commands: saves. Names and arguments: docs/kiln/launcher/contracts.md section 9.
-//! Save slots and backups on kiln_manage::saves; restore refuses while the game runs.
+//! Save slots, archives, per-profile save isolation, and backups on kiln_manage::saves;
+//! destructive slot freeing, restore, and active save swaps refuse while the game runs.
 
 use crate::state::{blocking, dirs};
 use kiln_manage::Error;
+use kiln_manage::saves::archive::{
+    self, ArchiveSlotResult, LogicalSaveSlot, RestoreArchiveResult, SaveArchive, SlotOccupancy,
+};
+use kiln_manage::saves::profile_saves::{self, ProfileSavesStatus, SeedMode, SetIsolationResult};
 use kiln_manage::saves::{self, BackupReason, SaveBackup, SaveSlot};
+use tauri::AppHandle;
 
 #[tauri::command]
 pub async fn saves_list(game_id: String) -> Result<Vec<SaveSlot>, Error> {
@@ -37,4 +43,115 @@ pub async fn saves_restore(game_id: String, backup_id: String) -> Result<(), Err
 #[tauri::command]
 pub async fn saves_delete(game_id: String, backup_id: String) -> Result<(), Error> {
     blocking(move || saves::delete(&dirs()?, &crate::state::game(&game_id)?, &backup_id)).await
+}
+
+#[tauri::command]
+pub async fn saves_slots(game_id: String) -> Result<Vec<LogicalSaveSlot>, Error> {
+    blocking(move || archive::list_slots(&crate::state::game(&game_id)?)).await
+}
+
+#[tauri::command]
+pub async fn saves_archives(game_id: String) -> Result<Vec<SaveArchive>, Error> {
+    blocking(move || archive::list_archives(&dirs()?, &crate::state::game(&game_id)?)).await
+}
+
+#[tauri::command]
+pub async fn saves_archive(
+    game_id: String,
+    path: String,
+    name: String,
+    note: Option<String>,
+    free_slot: bool,
+) -> Result<ArchiveSlotResult, Error> {
+    blocking(move || {
+        let g = crate::state::game(&game_id)?;
+        if free_slot {
+            crate::state::refuse_running(&g)?;
+        }
+        let res = archive::archive_slot(&dirs()?, &g, &path, &name, note.as_deref(), free_slot)?;
+        crate::commands::app::launcher_log(
+            "saves",
+            &format!(
+                "archived {:?} ({}) for {} as {}{}",
+                res.archive.name,
+                res.archive.original_slot,
+                g.id,
+                res.archive.id,
+                if free_slot { "; slot freed" } else { "" }
+            ),
+        );
+        Ok(res)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn saves_archive_slots(game_id: String, archive_id: String) -> Result<Vec<SlotOccupancy>, Error> {
+    blocking(move || archive::slot_options(&dirs()?, &crate::state::game(&game_id)?, &archive_id)).await
+}
+
+#[tauri::command]
+pub async fn saves_archive_restore(
+    game_id: String,
+    archive_id: String,
+    target_slot: Option<String>,
+    allow_overwrite: bool,
+) -> Result<RestoreArchiveResult, Error> {
+    blocking(move || {
+        let g = crate::state::game(&game_id)?;
+        crate::state::refuse_running(&g)?;
+        let res = archive::restore_archive(&dirs()?, &g, &archive_id, target_slot.as_deref(), allow_overwrite)?;
+        crate::commands::app::launcher_log(
+            "saves",
+            &format!("restored archive {} into {} for {}", res.archive_id, res.restored_slot, g.id),
+        );
+        Ok(res)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn saves_archive_delete(game_id: String, archive_id: String) -> Result<(), Error> {
+    blocking(move || archive::delete_archive(&dirs()?, &crate::state::game(&game_id)?, &archive_id)).await
+}
+
+#[tauri::command]
+pub async fn saves_profile_status(game_id: String) -> Result<ProfileSavesStatus, Error> {
+    blocking(move || {
+        let st = profile_saves::status(&dirs()?, &crate::state::game(&game_id)?)?;
+        if let Some(note) = &st.recovery_note {
+            crate::commands::app::launcher_log("saves", note);
+        }
+        Ok(st)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn saves_profile_set_isolation(
+    app: AppHandle,
+    profile_id: String,
+    game_id: Option<String>,
+    isolated: bool,
+    seed_mode: Option<SeedMode>,
+) -> Result<SetIsolationResult, Error> {
+    let emit_gid = game_id.clone();
+    let res = blocking(move || {
+        let d = dirs()?;
+        let g = game_id.as_deref().map(crate::state::game).transpose()?;
+        let res = profile_saves::set_profile_isolation(&d, &profile_id, g.as_ref(), isolated, seed_mode)?;
+        crate::commands::app::launcher_log(
+            "saves",
+            &format!(
+                "profile {} isolated_saves={isolated} (seed={seed_mode:?})",
+                res.profile.id
+            ),
+        );
+        Ok(res)
+    })
+    .await?;
+    if let Some(gid) = emit_gid {
+        crate::commands::profile::emit_status_later(app, gid);
+    }
+    Ok(res)
 }

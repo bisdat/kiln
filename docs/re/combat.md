@@ -394,6 +394,36 @@ store is **not** a safe 14-byte hook site: no-hit branches enter the following i
 The player-attacker flag also reads the game's own entity-range operand (`combat/dmg.player_limit`, 1022 on these
 five exes; `@combat/DamageHit.player`): `(rootSource - 1) <= limit`. No 1023 ceiling is compiled into this reader.
 
+**Spell preview follow-up (kiln#209; static, server 27094742 / all 7 pinned server & client builds):**
+- **Whole-number damage kinds (`wood`, `stone`, `metal`, `explosion`)**: `DamageWriter` (`0x1956dd..0x19570c` on 27094742;
+  `preview/DamageWriterWhole`) sums weapon + ammo signed `int32`s for kinds 9..12 (never reading ammo perks or weapon perks'
+  whole-number kinds) and calls `0x9478d0` (`preview/DamageScaleTail` at `0x947980`), which scales floats 0..8 by
+  `(float)(uint32)totalPower` and copies 9..12 verbatim without scaling. `applyDamage` converts `DamageSetup[9..12]` via
+  `|(float)(int32)|`, skips them in `Step` (`0x1828f0`), `Magic` (`0x182a60`) and `Armour` (`0x17f190`), multiplies them by
+  `DamageSusceptibility_{Wood,Stone,Metal,Explosion}` in `0x183710`, and includes them in `Sum` (`0x189f00`). Across all
+  1,523 `Actor`/`Health` templates in the 27094742 KFC, 100% of all 435 `Enemy_`/`Boss_`/`NPC_` and Player templates have
+  `Wood = Stone = Metal = 0.0` (terrain/prop mining damage only) and `Explosion >= 1.0` (424 of 435 enemies = `1.0`, 11 =
+  `1.5..6.0`, 0 = `0.0`).
+- **Equipment impact slots (`equipment_impacts`, `0x145590` on 27094742)**: `ImpactEquippedItems` has 11 slots (`0=MainHand`,
+  `1=Shield`, `2..6=Armour`, `7..8=Rings`, `9=Arrow`, `10=Spell`). When a weapon is sheathed or disabled, slot 0 and slot 10
+  are cleared cleanly while `SlotSelection` still reports the selected item; slot 9 (`Arrow`) is populated only for
+  `ammunitionType == 1` (bow) and slot 10 (`Spell`) only for `ammunitionType == 2` (staff).
+- **Consecutive-hit filtering & zero-damage stun triggers**: per-hit apply (`0x194190` on 27094742) inserts
+  `(impactId, target, worldTime)` into the impact's hit set (`0x9aafd0` at `0x1943e8`) unconditionally (no branch on
+  `ignoreConsecutiveHits`), and `filterConsecutiveHits` (`0x185b60 -> 0x9a69e0` `combat/AlreadyHit`) strips already-hit
+  targets from the collision stream before `applyDamage`, so `clearConsecutiveHits(T)` + `filterConsecutiveHits` enforces the
+  same `floor(lifeNs / T) + 1` hit ceiling as `ignoreConsecutiveHits` (e.g. `Projectile_Player_Staff_LightningBall_3`
+  `c27c41b9`: 8 s / 0.5 s -> at most 17 hits). Its spawned stamina-break child `Base_Player_ApplyStaminaDamage_IntScaling`
+  (`1704a6f1`) calls `createDamageSetup` with 13 constant zeros immediately before `applyDamage` (0-damage stun trigger).
+  `applyDamage` `args[8]` (`noiseRange`) is read only after damage math to emit AI noise (`applydamage-new.c:1658`).
+- **Ranged cast re-entry (`ranged_weapon::StateMachine::update`, `0x214880` / `preview/CastReentry` `0x214924` on 27094742)**:
+  `isChanneling` (`0x214200`) reads item bool config `0xd2a76272` (true on all 28 channelled spells, absent/false on all
+  non-channelled spells). When `Fire (3)` completes (`isStateDone` `0x214650`: `elapsed >= fireDuration`), only
+  `isChanneling != 0` enters `FireEaseOut (4)`; non-channelled spells skip `FireEaseOut` and re-enter `AimAndCharge (2)`
+  directly, proving `ChargeTime + FireTime` as a strict lower bound for `CastInterval` (exact time depends on simulation
+  step rounding and input timing).
+
+
 ## Maximum health (kiln.combat, since 0.2.0-dev.32.11; server 27054986, exe `d6037fd6…`)
 
 Static reads of the copy in sfi/out/binaries and the 27054986 lab base's data (tools/kfc); the lane's notes:

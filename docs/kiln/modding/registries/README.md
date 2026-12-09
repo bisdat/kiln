@@ -69,7 +69,7 @@ pack edits it, how C# edits it, its views, a worked example, what multiplayer do
 | `items` | every item: stacks, rarity, levels, power, speed, damage, armour, costs, perks, sockets; what it launches: speed and lift; a gem's damage and debuff, a food's buff time and bonuses, a potion's or bandage's restore; its category, equipment slot and placed and visual templates read-only | fields; add, hide | [items.md](items.md) |
 | `recipes` | every crafting recipe: inputs, outputs, duration, unlock; its station read-only | fields; add, hide | [recipes.md](recipes.md) |
 | `loot` | random loot per item: stack sizes, rarities | fields; hide | [loot.md](loot.md) |
-| `drops` | the game's drop tables (default inventories): counts, chances, weights | fields, stacks | [drops.md](drops.md) |
+| `drops` | the game's drop tables (default inventories): counts, chances, weights | fields, stacks; add | [drops.md](drops.md) |
 | `balance` | the balance table: experience, levels, flame, durability, sockets, perk costs, what a salvage gives back (one entry, restart) | fields | [balance.md](balance.md) |
 | `creatures` | every creature (enemies, wildlife, farm animals, villagers): level, faction, size, health and damage scaling, resistances, speeds, loot, sight, taming steps | fields | [creatures.md](creatures.md) |
 | `arsenals` | the enemies' arsenals: each attack's chance, threat and ranges | fields | [arsenals.md](arsenals.md) |

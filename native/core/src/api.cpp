@@ -36,6 +36,7 @@
 #include "services/kiln_hooks.h"
 #include "services/service.h"
 #include "tasks_host.h"
+#include "boot_internal.h"
 #include "hooks_protect_internal.h"
 #include "owners_internal.h"
 #include "mod_values_host.h"
@@ -96,6 +97,7 @@ const void* backend_table();
 }  // namespace kiln::mod_values
 
 namespace kiln {
+const KilnBootInternalApi* boot_internal_table();  // kiln.internal.boot v1 (boot.cpp, boot_internal.h)
 namespace {
 
 bool g_verified = false;
@@ -311,7 +313,7 @@ const void* KILN_CALL api_service_services(KilnStr name, uint32_t min_version) {
 // even a Kiln service.
 bool managed_host_name(std::string_view name) {
     return name == KILN_TASKS_HOST_SERVICE || name == KILN_MOD_VALUES_BACKEND_SERVICE ||
-           name == KILN_TICKSTATS_HOST_SERVICE;
+           name == KILN_TICKSTATS_HOST_SERVICE || name == KILN_BOOT_INTERNAL_SERVICE;
 }
 
 // Registration is split like lookup. The owner is whatever the caller passes (owner IDs are small sequential integers),
@@ -378,6 +380,8 @@ const void* KILN_CALL api_service_managed_host(KilnStr name, uint32_t min_versio
     // of a step for tick-stats.jsonl's worst step; the core's own table (the services' view has it too since dev.32.25)
     if (sv(name) == KILN_TICKSTATS_HOST_SERVICE)
         return min_version <= KILN_TICKSTATS_HOST_VERSION ? tick::tickstats_host_table() : nullptr;
+    if (sv(name) == KILN_BOOT_INTERNAL_SERVICE)
+        return min_version <= KILN_BOOT_INTERNAL_VERSION ? boot_internal_table() : nullptr;
     if (sv(name) == KILN_OWNERS_INTERNAL_SERVICE)  // the managed host grants a mod's owner what its manifest opts into
         return min_version <= KILN_OWNERS_INTERNAL_VERSION ? reg::owners_internal_table() : nullptr;
     // kiln.internal.gate (gate_internal.h): the core's own in-core table, so Kiln.Host can hand the Gate its load order with

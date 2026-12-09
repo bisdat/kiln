@@ -4,7 +4,7 @@
 // the main menu in the order Kiln resolves, then what starts with the player's own world. Then what is on but will not
 // load, and what is off. A client or a server side. Native order inside a phase is set on Native and DLLs.
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MoreHorizontal } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import * as api from "../../api/commands";
@@ -14,11 +14,112 @@ import { KIND_NAME, KIND_PLUGIN, KIND_SHORT, KIND_TONE, MOD_KINDS, NOT_RUNNING_K
 import { IconSwitch, ModIcon, iconRef } from "../../shell/modIcons";
 import { fromGameFolder, type ModRow } from "../../shell/mods";
 import { useMods } from "../../shell/useMods";
-import { Badge, Button, Menu, Segmented, Skeleton, errorText } from "../../ui";
+import { Badge, Button, Menu, Segmented, Skeleton, errorText, toast } from "../../ui";
 import { ProfileAside, useActivation, useOpenSettings } from "../profiles/ProfileLayout";
 import { rich, t, useT } from "../../i18n";
 
-interface Step { id: string; title: string; hint: string; rows: { row: ModRow; num?: number; note?: string }[]; groups?: { kind: ModKind; rows: ModRow[] }[] }
+interface Step { id: string; title: string; hint: string; rows: { row: ModRow; num?: number; note?: string; tag?: "placedByKiln" | "gameFolder" }[]; groups?: { kind: ModKind; rows: ModRow[] }[] }
+
+/** English loader names for the copied plain-text mod list (shared in bug reports across locales). */
+const LOADER_LABEL: Record<ModKind, string> = {
+  kiln: "Kiln", native: "Native", plugin: "Plugin", emf: "EMF", eml: "EML", xhl: "XHL",
+  shroudforge: "ShroudForge", set: "SET", greeneye: "Greeneye", flame: "Flame",
+  shroudtopia: "Shroudtopia", enshwick: "Enshwick", shroudlink: "shroudlink", ember: "Ember", dllmod: "ModLoader",
+};
+
+const STEP_LABEL = (id: string, side: RunSide): string => {
+  switch (id) {
+    case "dllmain": return "In the proxy, before Kiln";
+    case "early": return "As Kiln starts";
+    case "plugins": return "Kiln's plugins";
+    case "boot": return "After the plugins";
+    case "menu": return side === "client" ? "At the main menu" : "When the server world starts";
+    case "world": return side === "client" ? "With your world" : "At the first world";
+    case "folder": return "From the game folder";
+    default: return id;
+  }
+};
+
+const oneLine = (s: string | null | undefined): string => (s ?? "").replace(/[\r\n]+/g, " ").trim();
+
+function whyNotLoading(r: ModRow, preview: ResolvePreview | null): string {
+  const rej = r.kind === "kiln" ? preview?.kiln.rejected.find((x) => x.id === r.id) : undefined;
+  const natRej = r.kind === "native" ? preview?.native.find((n) => n.id === r.id)?.reason ?? undefined : undefined;
+  return rej?.reason ?? natRej ?? r.note?.title ?? r.wontRun ?? r.note?.text ?? "";
+}
+
+function formatModLine(r: ModRow, status: string, num?: number): string {
+  const prefix = num !== undefined ? `${num}. ` : "- ";
+  const rawVer = oneLine(r.version);
+  const ver = rawVer ? ` ${rawVer}` : "";
+  const kind = r.kind ?? r.found?.kind ?? null;
+  const loader = kind ? ` [${LOADER_LABEL[kind] ?? kind}]` : "";
+  const name = oneLine(r.name) || oneLine(r.id);
+  return `${prefix}${name}${ver}${loader} (${status})`;
+}
+
+export interface ModListFormatOptions {
+  profileName?: string | null;
+  side: RunSide;
+  rows: ModRow[];
+  preview: ResolvePreview | null;
+}
+
+/** Plain-text mod list in exact load order, suitable for pasting into bug reports for mod authors. */
+export function formatModList({ profileName, side, rows, preview }: ModListFormatOptions): string {
+  const { steps: list, notLoading, off } = steps(rows, preview, side);
+  if (!list.length && !notLoading.length && !off.length) return "";
+  const name = oneLine(profileName);
+  const blocks: string[] = [name ? `Profile: ${name} (${side})` : `Mod list (${side})`];
+  for (const s of list) {
+    const lines: string[] = [`${STEP_LABEL(s.id, side)}:`];
+    for (const x of s.rows) {
+      const status = x.tag === "placedByKiln" ? "enabled, placed by Kiln" : x.tag === "gameFolder" ? "enabled, game folder" : "enabled";
+      lines.push(formatModLine(x.row, status, x.num));
+    }
+    for (const g of s.groups ?? []) {
+      for (const r of g.rows) lines.push(formatModLine(r, "enabled"));
+    }
+    blocks.push(lines.join("\n"));
+  }
+  if (notLoading.length) {
+    const lines = ["On, but not loading:"];
+    for (const r of notLoading) {
+      const why = oneLine(whyNotLoading(r, preview));
+      lines.push(formatModLine(r, why ? `enabled, not loading: ${why}` : "enabled, not loading"));
+    }
+    blocks.push(lines.join("\n"));
+  }
+  if (off.length) {
+    const lines = ["Off:"];
+    for (const r of off) lines.push(formatModLine(r, "disabled"));
+    blocks.push(lines.join("\n"));
+  }
+  return `${blocks.join("\n\n")}\n`;
+}
+
+/** Copies the formatted load order to the clipboard and reports the result via toast. */
+export async function copyLoadOrder(
+  text: string,
+  count: number,
+  write?: ((s: string) => Promise<void>) | null,
+): Promise<boolean> {
+  if (!text) return false;
+  try {
+    const writer = write === undefined
+      ? (typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function"
+          ? (s: string) => navigator.clipboard.writeText(s)
+          : null)
+      : write;
+    if (!writer) throw new Error(t("mods.order.noClipboard"));
+    await writer(text);
+    toast.ok(t("mods.order.copiedTitle"), t("mods.order.copiedDetail", { count }));
+    return true;
+  } catch (e) {
+    toast.error(e, t("mods.order.copyFailed"));
+    return false;
+  }
+}
 
 function engineHint(kind: ModKind): string | undefined {
   switch (kind) {
@@ -52,7 +153,10 @@ export function steps(rows: ModRow[], preview: ResolvePreview | null, side: RunS
     { id: "world", title: side === "client" ? t("mods.order.worldTitleClient") : t("mods.order.worldTitleServer"), hint: side === "client" ? t("mods.order.worldHintClient") : t("mods.order.worldHintServer"),
       rows: [...world.map((row) => ({ row })), ...numbered(nat("world"))] },
     { id: "folder", title: t("mods.order.folderTitle"), hint: t("mods.order.folderHint"),
-      rows: [...kilnPlaced.map((row) => ({ row, note: t("mods.order.placedByKiln") })), ...rows.filter((r) => r.found?.state === "loads").map((row) => ({ row, note: t("mods.order.gameFolder") }))] },
+      rows: [
+        ...kilnPlaced.map((row) => ({ row, note: t("mods.order.placedByKiln"), tag: "placedByKiln" as const })),
+        ...rows.filter((r) => r.found?.state === "loads").map((row) => ({ row, note: t("mods.order.gameFolder"), tag: "gameFolder" as const })),
+      ] },
   ];
   return { steps: s.filter((x) => x.rows.length || x.groups?.length), notLoading, off: rows.filter((r) => !r.on && !r.found) };
 }
@@ -64,19 +168,34 @@ export default function LoadOrder() {
   const mods = useMods(game);
   const active = useActiveProfile(game?.id);
   const [side, setSide] = useState<RunSide>("client");
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyGen = useRef(0);
   const act = useActivation();
   const openSettings = useOpenSettings();
   const pid = mods.profileId;
   const preview = useQuery({ queryKey: qk.resolve(pid ?? "", side, game?.id ?? null), queryFn: () => api.profileResolve(pid!, side, game?.id ?? null), enabled: !!pid });
+  useEffect(() => {
+    copyGen.current += 1;
+    setCopied(false);
+    if (copiedTimer.current) {
+      clearTimeout(copiedTimer.current);
+      copiedTimer.current = null;
+    }
+    return () => {
+      copyGen.current += 1;
+      if (copiedTimer.current) {
+        clearTimeout(copiedTimer.current);
+        copiedTimer.current = null;
+      }
+    };
+  }, [pid, side, game?.id]);
   if (!game) return null;
   if (mods.loading) return <Skeleton lines={6} />;
   // where the game reads Kiln mods from (profile::render): players look for them in the game folder and find nothing
   const asideHint = (active.data?.pathMode ?? game.pathMode) === "copy" ? t("mods.order.asideHintCopy") : t("mods.order.asideHintLibrary");
   const { steps: list, notLoading, off } = steps(mods.rows, preview.data ?? null, side);
-  const why = (r: ModRow) => {
-    const rej = preview.data?.kiln.rejected.find((x) => x.id === r.id && r.kind === "kiln");
-    return rej?.reason ?? r.note?.title ?? r.wontRun ?? r.note?.text ?? "";
-  };
+  const why = (r: ModRow) => whyNotLoading(r, preview.data ?? null);
   // "Kiln plugins" or "<kind> mods", ", by <plugin>" when a plugin runs them, then the engine's note
   const groupLine = (kind: ModKind): ReactNode => {
     const name = kind === "plugin" ? t("mods.order.kilnPlugins") : t("mods.order.kindMods", { kind: KIND_NAME[kind] });
@@ -86,6 +205,20 @@ export default function LoadOrder() {
     return hint ? rich("mods.order.withHint", { group: <>{label}</>, hint }) : label;
   };
   const loads = list.reduce((n, s) => n + s.rows.length + (s.groups ?? []).reduce((m, g) => m + g.rows.length, 0), 0);
+  const total = loads + notLoading.length + off.length;
+  const handleCopy = async () => {
+    const gen = ++copyGen.current;
+    const text = formatModList({ profileName: mods.profile?.name, side, rows: mods.rows, preview: preview.data ?? null });
+    if (await copyLoadOrder(text, total)) {
+      if (gen !== copyGen.current) return;
+      setCopied(true);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => {
+        setCopied(false);
+        copiedTimer.current = null;
+      }, 2000);
+    }
+  };
   const row = (r: ModRow, num?: number, note?: string): ReactNode => (
     <li key={r.key} className={"k-mod k-order-mod" + (r.on ? " on" : "")} data-kind={r.kind ?? undefined}>
       <span className="k-order-n" aria-hidden>{num ?? ""}</span>
@@ -148,7 +281,12 @@ export default function LoadOrder() {
           </p>
         )}
         <p className="k-hint" style={{ fontSize: 16 }}>{asideHint}</p>
-        <div className="k-row" style={{ marginTop: "auto", gap: 8 }}>
+        <div className="k-row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <Button data-testid="copy-mod-list" disabled={!total || preview.isLoading || !!preview.error} onClick={() => void handleCopy()}>
+            {copied ? t("mods.order.copied") : t("mods.order.copyModList")}
+          </Button>
+        </div>
+        <div className="k-row" style={{ marginTop: "auto", gap: 8, flexWrap: "wrap" }}>
           {act.button}
           <Button onClick={openSettings}>{t("mods.foldersAndNotes")}</Button>
         </div>

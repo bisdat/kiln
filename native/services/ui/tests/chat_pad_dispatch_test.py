@@ -42,7 +42,9 @@ struct CallbackLifetime {
     std::atomic<bool> active{true};
     struct Invocation { explicit Invocation(CallbackLifetime*) {} };
 };
-struct KeySub : CallbackLifetime { uint32_t flags = KILN_UI_KEYS_PAD; int fn = 0; void* user = nullptr; };
+struct KeySub : CallbackLifetime { uint32_t flags = KILN_UI_KEYS_PAD; uint64_t owner = 0; int fn = 0; void* user = nullptr; };
+using KilnOwner = uint64_t;
+void note_pad_keep(uint8_t, uint64_t, uint32_t) {}
 std::mutex g_mu;
 std::vector<std::shared_ptr<KeySub>> g_subs{std::make_shared<KeySub>()};
 thread_local CallbackLifetime* t_callback = nullptr;

@@ -143,8 +143,12 @@ Chat.TellRich(player, ChatText.Of("Your reward is ready: ")
   through the same handler, in-process.
 - **`/help` in pages.** A player whose client draws and clicks rich lines (`Rich | Click`) gets `/help` as pages: a header,
   8 commands (click one to put it in the chat field), and `[< prev] [next >]` (they run `/help N`) and `[browse]` (opens the
-  Kiln menu on Commands). `/help N` shows page N for them. Everyone else (vanilla clients, other loaders, a Kiln without
-  clickable lines, the console) gets `/help` exactly as before, and `/help 2` stays an unknown command for them.
+  Kiln menu on Commands). `/help N` shows page N for them. Single-slash (`/`) commands are listed alphabetically before
+  doubled-prefix (`//`) commands so large `//` mod packs do not crowd out core commands on the first pages. `/help`
+  output omits `[Server] ` (`Chat.ServerPrefix`) for the local hosting player in a hosted/singleplayer session while keeping
+  it for remote players and dedicated servers. Everyone else (vanilla clients, other loaders, a Kiln without
+  clickable lines, the console) gets `/help` as plain lines (with the same ordering and local-host prefix rule), and
+  `/help 2` stays an unknown command for them.
 
 ### kiln:chatlines (version 1)
 An optional channel (`required: false`, `maxMessageBytes: 32 * 1024`), opened with `kiln:chat` (the server console's start,
@@ -355,7 +359,9 @@ Commands.Register("time", ctx =>
   the line is not shown. `/help [command]` is built in.
 - A slash line naming **no Kiln command** passes through untouched (default since 0.2.0-dev.29.17): the game's chat and
   whatever else reads chat (EMF Lua mods, Shroudtopia, Flame, a native mod) get it exactly as if Kiln weren't there, with
-  no reply from Kiln. Kiln never swallows other loaders' commands. Kiln's "Unknown command '/x'. Type /help for a
+  no reply from Kiln. Kiln logs the pass-through at `INFO` level (rate-limited, logging only the first whitespace-delimited
+  token, never the rest of the message) and logs one `INFO` summary line per world start with the registered command and
+  `//` counts. Kiln never swallows other loaders' commands. Kiln's "Unknown command '/x'. Type /help for a
   list." reply, which eats the line, is a server setting: `"unknownCommands": "reply"` in `kiln/config/chat.json`
   ([Server settings](#server-settings)). `Commands.UnknownCommands` (`UnknownCommandPolicy.PassThrough` /
   `Reply`) reads the value in effect; a mod may set it in code, but the server's chat.json, when it sets the key, wins.

@@ -104,6 +104,8 @@ public abstract class PendingHitEvent : CancelableEvent, IEntityEvent
         Origin = (CombatOrigin)e.Origin;
         IsPlayer = e.IsPlayer != 0;
         ImpactId = e.ImpactId;
+        ProgramId = e.ProgramId;
+        OwnerPlayer = Combat.ResolveOwnerPlayer(Attacker, Source, ImpactId);
         Position = new WorldPosition(e.Position.X, e.Position.Y, e.Position.Z);
         Step = e.Step;
     }
@@ -120,6 +122,7 @@ public abstract class PendingHitEvent : CancelableEvent, IEntityEvent
         HealthMax = healthMax;
         Origin = CombatOrigin.Kiln;
         IsPlayer = isPlayer;
+        OwnerPlayer = Combat.ResolveOwnerPlayer(Attacker, Source, ImpactId);
     }
 
     /// <summary>The entity whose health changes (a creature, not its weakspot).</summary>
@@ -162,6 +165,10 @@ public abstract class PendingHitEvent : CancelableEvent, IEntityEvent
     public bool IsPlayer { get; }
     /// <summary>The engine's impact instance id (one swing or projectile).</summary>
     public uint ImpactId { get; }
+    /// <summary>Program hash for the engine damage calculation call when <c>kiln.combat.damage</c> is active; 0 for Kiln true damage or when unavailable.</summary>
+    public uint ProgramId { get; }
+    /// <summary>Player entity responsible for the hit (<see cref="Attacker"/> when it is a player, or a resolved summon owner); <see cref="EntityId.None"/> otherwise.</summary>
+    public EntityId OwnerPlayer { get; }
     /// <summary>Hit point (metres).</summary>
     public WorldPosition Position { get; }
     /// <summary>Sim step in which the engine produced the hit.</summary>
@@ -183,6 +190,7 @@ public abstract class PendingHitEvent : CancelableEvent, IEntityEvent
 public sealed class EntityHurtEvent : PendingHitEvent
 {
     private readonly DamageVector _damageParts;
+    internal DamageVector DamageParts => _damageParts;
 
     internal EntityHurtEvent(in CombatNative.Event e) : this(e, DamageNative.Parts(e.Id)) { }
 
@@ -237,6 +245,34 @@ public sealed class EntityHealEvent : PendingHitEvent
     /// <summary>What heals the entity: a healing hit, <see cref="Combat.Heal"/>, natural regeneration or an effect that adds
     /// health directly.</summary>
     public HealCause Cause { get; }
+
+    /// <summary>Projected health after the heal applies, capped at <see cref="PendingHitEvent.HealthMax"/> when positive
+    /// (and never below <see cref="PendingHitEvent.HealthBefore"/> if already above max); returns
+    /// <see cref="PendingHitEvent.HealthBefore"/> when <see cref="KilnEvent.Canceled"/>, or -1 when health is unknown.
+    /// Recomputed dynamically as handlers change <see cref="PendingHitEvent.Amount"/> or cancel.</summary>
+    public int HealthAfter
+    {
+        get
+        {
+            if (HealthBefore < 0) return -1;
+            if (Canceled) return HealthBefore;
+            var sum = (long)HealthBefore + Math.Max(0, Amount);
+            if (HealthMax > 0) return (int)Math.Max((long)HealthBefore, Math.Min((long)HealthMax, sum));
+            return sum > int.MaxValue ? int.MaxValue : (int)sum;
+        }
+    }
+
+    /// <summary>Actual health points gained after the maximum-health cap (0 when <see cref="KilnEvent.Canceled"/>; equals
+    /// <see cref="PendingHitEvent.Amount"/> when health is unknown). Recomputed dynamically.</summary>
+    public int EffectiveAmount => HealthBefore >= 0 && HealthAfter >= 0
+        ? Math.Max(0, HealthAfter - HealthBefore)
+        : (Canceled ? 0 : Math.Max(0, Amount));
+
+    /// <summary>Healing points lost above <see cref="PendingHitEvent.HealthMax"/> (0 when <see cref="KilnEvent.Canceled"/>).
+    /// Note that for <see cref="HealCause.Attribute"/> the engine clamps before Kiln reads the delta, so
+    /// <see cref="Overheal"/> starts at 0 unless a handler increases <see cref="PendingHitEvent.Amount"/>. Recomputed
+    /// dynamically.</summary>
+    public int Overheal => Canceled ? 0 : Math.Max(0, Amount - EffectiveAmount);
 }
 
 /// <summary>A hit is about to push an entity back or make it stagger (Forge: LivingKnockBackEvent). Posted after the
@@ -390,10 +426,14 @@ public sealed class EntityFallEvent : CancelableEvent, IEntityEvent
 /// changed: a hit on a weakspot that propagates to its creature reports the creature.</summary>
 public sealed class EntityDamagedEvent : KilnEvent, IEntityEvent
 {
+    private readonly DamageVector _damageParts;
+
     /// <summary>For event filters (<see cref="EventFilter"/>): the target, the attacker or the source. Since 0.2.0-dev.27.</summary>
     public bool Involves(EntityId entity) => !entity.IsNone && (Target == entity || Attacker == entity || Source == entity);
 
-    internal EntityDamagedEvent(in CombatNative.Event e)
+    internal EntityDamagedEvent(in CombatNative.Event e) : this(e, default) { }
+
+    internal EntityDamagedEvent(in CombatNative.Event e, DamageVector damageParts)
     {
         Target = new EntityId(e.Target);
         Attacker = new EntityId(e.Attacker);
@@ -405,8 +445,13 @@ public sealed class EntityDamagedEvent : KilnEvent, IEntityEvent
         Flags = (HitFlags)e.HitFlags;
         Origin = (CombatOrigin)e.Origin;
         IsPlayer = e.IsPlayer != 0;
+        ImpactId = e.ImpactId;
+        ProgramId = e.ProgramId;
+        _damageParts = damageParts;
+        OwnerPlayer = Combat.ResolveOwnerPlayer(Attacker, Source, ImpactId);
         Position = new WorldPosition(e.Position.X, e.Position.Y, e.Position.Z);
         Step = e.Step;
+        RawLethal = e.Lethal != 0;
         Reaction = (HitReaction)e.Reaction;
         PushBack = e.PushBack;
     }
@@ -417,12 +462,23 @@ public sealed class EntityDamagedEvent : KilnEvent, IEntityEvent
     public EntityId Attacker { get; }
     /// <summary>The direct source: weapon, projectile, spell or the attacker itself.</summary>
     public EntityId Source { get; }
+    /// <summary>Player entity responsible for the hit (<see cref="Attacker"/> when it is a player, or a resolved summon owner); <see cref="EntityId.None"/> otherwise.</summary>
+    public EntityId OwnerPlayer { get; }
     /// <summary>The hit reaction the hit applied with (after <see cref="EntityKnockbackEvent"/> handlers).</summary>
     public HitReaction Reaction { get; }
     /// <summary>The push-back force the hit applied with (after <see cref="EntityKnockbackEvent"/> handlers).</summary>
     public int PushBack { get; }
     /// <summary>Health lost (positive) or gained (negative).</summary>
     public int Amount { get; }
+    /// <summary>The engine's impact instance id (one swing or projectile); 0 when none.</summary>
+    public uint ImpactId { get; }
+    /// <summary>Program hash for the engine damage calculation call when <c>kiln.combat.damage</c> is active; 0 for Kiln true damage or when unavailable.</summary>
+    public uint ProgramId { get; }
+    /// <summary>Read-only whole damage points per type, scaled from post-armour proportions to actual health lost
+    /// (<see cref="Amount"/>, including overkill clamping). Returns 0 when <see cref="Amount"/> is 0 or negative or when
+    /// <see cref="Flags"/> includes <see cref="HitFlags.Healing"/>; <see cref="DamageAmounts.Unattributed"/> for Kiln true
+    /// damage or when <c>kiln.combat.damage</c> is unavailable.</summary>
+    public DamageAmounts DamageByType => DamageAmounts.Scale(_damageParts, (Flags & HitFlags.Healing) != 0 ? 0 : Amount);
     /// <summary>The target's health before the hit.</summary>
     public int HealthBefore { get; }
     /// <summary>The target's health after the hit.</summary>
@@ -441,6 +497,7 @@ public sealed class EntityDamagedEvent : KilnEvent, IEntityEvent
     public WorldPosition Position { get; }
     /// <summary>The sim step the hit was reported for.</summary>
     public ulong Step { get; }
+    internal bool RawLethal { get; }
 }
 
 /// <summary>An entity died (Forge: LivingDeathEvent; here observe only): the game's EntityDiedEvent, posted in the

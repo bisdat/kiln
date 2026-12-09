@@ -258,7 +258,6 @@ struct Device {
     static constexpr size_t max_signals = 128; // includes active reservations: never evict an unproven wait
     std::vector<RetiredSignal> retired_signals;
     bool final_wait_said = false;
-    VkFence upload_wait = VK_NULL_HANDLE;        // a timed-out upload's completion fence, likewise retained
 };
 
 struct Swap {
@@ -281,6 +280,7 @@ struct Swap {
     uint32_t submitted_images = 0; // at most 16 swapchain images
     bool mixed_queues = false, reacquired = false;
     bool wait_said = false; // at most one frame-timeout diagnostic per swapchain
+    bool suboptimal_said = false; // at most one VK_SUBOPTIMAL_KHR diagnostic per swapchain
     VkRenderPass pass = VK_NULL_HANDLE;
     std::vector<VkImage> images;
     std::vector<VkImageView> views;
@@ -449,37 +449,10 @@ struct DeviceOps final : vkext::Ops {
     }
 };
 
-// ImGui uploads used vkQueueWaitIdle from inside present. A stuck earlier queue wait must not freeze the game here.
-// An empty submit's fence covers earlier submissions, without waiting for the presentation engine to become idle.
-VkResult VKAPI_CALL bounded_upload_wait(VkQueue queue) {
-    if (!g_dev || g_failed.load(std::memory_order_acquire)) return VK_ERROR_UNKNOWN;
-    Device& d = *g_dev;
-    VkFenceCreateInfo ci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    VkFence fence = VK_NULL_HANDLE;
-    VkResult r = d.fn.vkCreateFence(d.device, &ci, nullptr, &fence);
-    if (r != VK_SUCCESS) return r;
-    const VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    r = d.fn.vkQueueSubmit(queue, 1, &si, fence);
-    if (r != VK_SUCCESS) {
-        d.fn.vkDestroyFence(d.device, fence, nullptr);
-        return r;
-    }
-    r = d.fn.vkWaitForFences(d.device, 1, &fence, VK_TRUE, 100000000ull);
-    if (r == VK_SUCCESS) d.fn.vkDestroyFence(d.device, fence, nullptr);
-    else {
-        d.upload_wait = fence;
-        fail(KILN_LOG_WARN, "its Vulkan texture upload did not finish",
-             "the overlay's texture upload wait returned %d (%s) after at most 100 ms; drawing is off and submitted upload resources are retained until device teardown",
-             static_cast<int>(r), vk_name(r));
-    }
-    // The backend's failure boundary throws only negative results, retaining its submitted staging resources.
-    return r == VK_SUCCESS || r < 0 ? r : VK_ERROR_UNKNOWN;
-}
-
 // ImGui's function loader: instance functions through the real vkGetInstanceProcAddr, the rest through the device,
-// last the module's exports (on Wine every function is exported by winevulkan).
+// last the module's exports (on Wine every function is exported by winevulkan). Texture uploads use the async
+// multi-buffered upload ring in imgui_impl_vulkan.cpp and never invoke vkQueueWaitIdle.
 PFN_vkVoidFunction imgui_loader(const char* name, void*) {
-    if (std::strcmp(name, "vkQueueWaitIdle") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&bounded_upload_wait);
     PFN_vkVoidFunction f = nullptr;
     if (g_dev && g_dev->gdpa) f = g_dev->gdpa(g_dev->device, name);
     if (HMODULE m = g_vulkan.load(); !f && m) f = reinterpret_cast<PFN_vkVoidFunction>(GetProcAddress(m, name));
@@ -798,6 +771,9 @@ bool draw(VkQueue queue, const VkPresentInfoKHR* info, VkSemaphore* out_wait, ui
     if (steps) logf(KILN_LOG_INFO, "ui: first draw: resources ready, creating ImGui");
     if (!imgui_ready() && !imgui_create(s->hwnd, dpi)) return fail(KILN_LOG_ERROR, "ImGui could not start", "ImGui's Win32 backend could not start");
     if (!ensure_imgui_vulkan(d, *s, queue, family)) return fail(KILN_LOG_ERROR, "ImGui could not start", "ImGui's Vulkan backend could not start");
+    // texture uploads go to this frame's queue (ensure_pool kept its family): barriers order the frame after them only
+    // there; a texture still uploading on another queue is neither drawn nor updated until that upload finishes
+    ImGui_ImplVulkan_KilnSetQueue(queue);
     input_attach(s->hwnd);
     if (steps) logf(KILN_LOG_INFO, "ui: first draw: ImGui backends ready, building the frame");
     if (g_overlay_vk.load(std::memory_order_acquire) != 1 || g_overlay_device.load(std::memory_order_acquire) != d.device)
@@ -1284,11 +1260,12 @@ void VKAPI_CALL hk_destroy_device(VkDevice dev, const VkAllocationCallbacks* a) 
                     } else ++it;
                 }
                 if (d.imgui_vk) {
+                    if (!ImGui_ImplVulkan_KilnDrainUploads(5000000000ull))
+                        logf(KILN_LOG_WARN, "ui: ImGui texture upload drain at device teardown did not finish within five seconds; retaining in-flight upload resources");
                     ImGui_ImplVulkan_Shutdown();
                     d.imgui_vk = false;
                 }
                 for (auto signal : d.retired_signals) d.fn.vkDestroySemaphore(dev, signal.sem, nullptr);
-                if (d.upload_wait) d.fn.vkDestroyFence(dev, d.upload_wait, nullptr);
                 if (d.imgui_pass) d.fn.vkDestroyRenderPass(dev, d.imgui_pass, nullptr);
                 if (d.pool) d.fn.vkDestroyCommandPool(dev, d.pool, nullptr);
             }
@@ -1605,17 +1582,23 @@ void guarded_collect_external() {
     g_mu.unlock();
 }
 
-// Present waits may still be pending when it returns (OUT_OF_DATE still enqueues them). Leave changed targets
-// alone until recreation; a fresh swapchain gets fresh per-image semaphores and resumes drawing.
+// Present waits may still be pending when it returns (OUT_OF_DATE still enqueues them). Leave error targets
+// alone until recreation; a fresh swapchain gets fresh per-image semaphores and resumes drawing. VK_SUBOPTIMAL_KHR
+// is a success code (presentation succeeded and image ownership returns on reacquire), so the overlay keeps drawing.
 void present_result(const VkPresentInfoKHR* info, VkResult result, VkQueue queue, VkSemaphore replacement) {
+    static_assert(vk_present::kVkSuccess == VK_SUCCESS &&
+                  vk_present::kVkSuboptimalKhr == VK_SUBOPTIMAL_KHR &&
+                  vk_present::kVkErrorOutOfHostMemory == VK_ERROR_OUT_OF_HOST_MEMORY &&
+                  vk_present::kVkErrorOutOfDeviceMemory == VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+                  vk_present::kVkErrorDeviceLost == VK_ERROR_DEVICE_LOST &&
+                  vk_present::kVkErrorSurfaceLostKhr == VK_ERROR_SURFACE_LOST_KHR &&
+                  vk_present::kVkErrorOutOfDateKhr == VK_ERROR_OUT_OF_DATE_KHR &&
+                  vk_present::kVkErrorPresentTimingQueueFullExt == VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT &&
+                  vk_present::kVkErrorFullScreenExclusiveModeLostExt == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT);
     if (!info || result == VK_SUCCESS) return; // aggregate success means every swapchain succeeded
-    const bool per_swap = info->pResults && (result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR ||
-        result == VK_ERROR_SURFACE_LOST_KHR || result == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT ||
-        result == VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT);
+    const bool per_swap = vk_present::uses_per_swap_results(static_cast<int32_t>(result), info->pResults != nullptr);
     std::lock_guard<std::mutex> lk(g_mu);
-    // Only the two OOM results guarantee nothing was enqueued. DEVICE_LOST makes no such promise;
-    // OUT_OF_DATE, SURFACE_LOST, fullscreen loss and presentation-timing queue-full still enqueue waits.
-    if (replacement && (result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY)) {
+    if (replacement && vk_present::should_restore_present_waits(static_cast<int32_t>(result))) {
         VkResult restored = VK_ERROR_INITIALIZATION_FAILED;
         for (uint32_t i = 0; i < info->swapchainCount; ++i) {
             auto s = g_swaps.find(info->pSwapchains[i]);
@@ -1640,7 +1623,16 @@ void present_result(const VkPresentInfoKHR* info, VkResult result, VkQueue queue
         if (r == VK_SUCCESS) continue;
         auto it = g_swaps.find(info->pSwapchains[i]);
         if (it == g_swaps.end() || !it->second.drawable) continue;
-        it->second.drawable = false;
+        const auto outcome = vk_present::apply_present_result(it->second.drawable, static_cast<int32_t>(r));
+        if (outcome == vk_present::PresentOutcome::ok) continue;
+        if (outcome == vk_present::PresentOutcome::suboptimal) {
+            if (!it->second.suboptimal_said) {
+                it->second.suboptimal_said = true;
+                logf(KILN_LOG_INFO, "ui: present of swapchain %p returned %d (%s); overlay continues drawing",
+                     reinterpret_cast<void*>(it->first), static_cast<int>(r), vk_name(r));
+            }
+            continue;
+        }
         logf(KILN_LOG_WARN, "ui: present of swapchain %p returned %d (%s); overlay skips it until recreation and retains its semaphores", reinterpret_cast<void*>(it->first), static_cast<int>(r), vk_name(r));
     }
 }
@@ -1718,7 +1710,7 @@ VkResult VKAPI_CALL hk_present(VkQueue queue, const VkPresentInfoKHR* info) {
     p.pWaitSemaphores = waits.semaphores;
     const VkResult result = R.present.load()(queue, submitted ? &p : info);
     present_result(game, result, queue, submitted ? wait : pre_overlay_wait);
-    if (drew && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)) overlay_guard_drawn();
+    if (drew && result >= 0) overlay_guard_drawn();
     if (!g_failed.load(std::memory_order_acquire)) {
         rtex::after_present();
         faces::after_present();

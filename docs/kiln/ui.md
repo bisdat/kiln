@@ -390,8 +390,8 @@ var now = Ui.Crafting.Current;   // CraftingScreen?: AtStation, Workshop (keen::
   slider's typed number of the panel takes that press first), as do a click outside the panel, the panel not drawn
   (`When` said no), the screen closing and the panel disposed; `Ui.Crafting.ReturnFocus()` does it from code and
   `Ui.Crafting.PanelFocused(panel)` tells. False when the panel is not shown now or is not `Interactive`. Call it from a
-  key of yours registered with `OnGameScreens = true` (a key works on the game's screens only with it) or from a
-  controller button:
+  key or controller button of yours registered with `OnGameScreens = true` (a key or controller button works on the
+  game's screens only with it):
   ```csharp
   var panel = Ui.Crafting.AddPanel("Recipe info", Draw, new CraftingPanelOptions { AtFactories = true });
   var key = KeyBindings.Register("mymod.panel", "F7", () => Ui.Crafting.FocusPanel(panel), "Use the recipe panel");
@@ -683,6 +683,30 @@ two chest screens (before 0.2.0-dev.30: factories only).
 
 **Not in this version:** a button inside the game's chest screen where Enlarge sits (drawn by the game's own button
 renderer), the game's own slot colours (marks are drawn over the slot), the gamepad's focused slot.
+
+### Native Backpack scrolling (kiln#206)
+
+When a mod increases backpack capacities (for example through `OnBoot` resource patches to `InventorySetup.genericSlotCount`
+and `InventorySetup.availableSlotCount`), stock Kiln automatically keeps the native Backpack tab usable on builds where
+feature `ui.backpack_scroll` resolves (contributed by sdfox945; `native/services/ui/backpack_scroll.{h,cpp}`,
+`sigdb/symbols/client.d/backpack-scroll.json`):
+
+- **Full slot counts (>128).** The client's local inventory model holds two 128-entry inline vectors (generic slot indices and
+  item views) and the Backpack tab collects filtered views into a third 128-entry stack vector, all without an allocator.
+  Kiln equips those fresh inline vectors with a bounded tagged allocator (capped at 512 items) through the game's own
+  allocator vtable so the game's resize and frame-teardown paths grow and free them naturally while preserving native slot
+  identities, tooltips, focus and item transfers. Vanilla inventories (<=128) stay inline and never allocate.
+- **Bounded scroll viewport.** The Backpack builder draws its slot grid in a single call before separately drawing the two
+  action bars. When the grid's row height exceeds the space left above the action bars, Kiln wraps only that grid draw in
+  the game's own scroll view with a fixed viewport height (`ui/BackpackNodeFixedHeight`). Mouse wheel, scrollbar thumb and
+  controller/keyboard focus-follow stay native, while content drag and input consumption are turned off so native item
+  drag-and-drop works normally. Backpacks that fit, as well as the action-bar groups themselves, are left unwrapped.
+- **Switch and crash guard.** Enabled by default; switch off with `"ui": {"backpackScroll": false}` in `kiln.json` or
+  `KILN_BACKPACK_SCROLL=0` (`KILN_BACKPACK_SCROLL=1` wins over `kiln.json`; [client.md](client.md)). Guarded by the same
+  48-frame trial crash guard as the scrolling pause menu (`kiln/state/backpack-scroll.trying`, `backpack-scroll.off`,
+  `backpack-scroll.gave-up`): cleared once 48 wrapped frames pass, 8 UI frames after closing the backpack, on orderly world
+  stop, or on normal exit; a start that finds a leftover `.trying` moves it to `.off` for that Kiln version and game build.
+  Capability row: `ui.backpack_scroll`.
 
 ## The HUD's ammunition and spell lists (0.2.0-dev.30.6)
 
@@ -1456,8 +1480,9 @@ b.OnRelease = …;  b.IsDown;  b.TakePresses();  b.Consume = false;  b.WhileCapt
   shoulder buttons and triggers held: `Pad:LB+A`, `Pad:LT+RS`, `Pad:LB+RB+Y`. `KeyBindings.Register("fav.mark", "Pad:LS", …)`
   works like a key; the player can put any binding on the pad on the Keys page.
   - Kiln reads the pad where the game does (XInput: an Xbox pad, or any pad Steam Input presents as one), every
-    controller, at each poll of the game. A binding fires on the thread the game polls the pad from, during play and on
-    the game's own screens (the inventory too), never while a Kiln screen has the input (the pad navigates the screen).
+    controller, at each poll of the game. A binding fires on the thread the game polls the pad from, during play or while
+    a Kiln screen is open (never while a Kiln screen has the input, when the pad navigates the screen); set
+    `OnGameScreens = true` to fire it on the game's own menus and screens too.
   - A matching binding keeps the button from the game (`Consume`) until it is let go: the game reads it as not pressed (a
     trigger as not pulled). The buttons held for a combination (LB, RB, LT, RT) reach the game: `Pad:LB+A` keeps A, not LB.
   - `KeyChord.IsPad`; pad chords use `KeyMods.PadLB`, `PadRB`, `PadLT`, `PadRT` and never mix with Ctrl, Shift or Alt
@@ -1479,7 +1504,7 @@ b.OnRelease = …;  b.IsDown;  b.TakePresses();  b.Consume = false;  b.WhileCapt
   mouse: the raw record and the window message, each press counted once although the game's window gets both).
 - **A key that types** (a letter, digit, punctuation or Space, without Ctrl or Alt) fires only during play or while a Kiln screen is open. The
   game's own text fields (chat, a rename, the main menu's boxes) don't tell Kiln they have the keyboard, so a tree bound to K used to open inside
-  chat and take the rest of the line. `b.OnGameScreens = true` fires it on every game screen too. Function keys and Ctrl/Alt chords always
+  chat and take the rest of the line. The wheel without Ctrl or Alt and game controller buttons (`Pad:`) follow the same rule (`b.OnGameScreens = true` fires them on every game screen too). Function keys and Ctrl/Alt chords always
   fire. Without the game UI hooks (an unknown build) the screen isn't known and they fire as before.
 - `kiln.creative` (default **F7**) opens Kiln's creative menu (items with level, rarity, upgrades and gem slot, a
   backpack grid to place them in a chosen slot, time of day, the day and night cycle, map reveal, character flight; also
@@ -2036,10 +2061,12 @@ token of an ended scope or of another frame does nothing; a scope never ended is
 - Something to draw: one ImGui frame and one command buffer (one render pass over the swapchain image) per present.
   `Ui.Status.FrameMs` is the CPU cost of the last overlay frame.
 - Resize, minimise, V-sync and SDR↔HDR swapchain changes are handled, including colour-space changes at the same format.
-  Cached mod images and world-face handles survive normal recreation without reloading them. Frame, upload and
-  recreation waits are bounded to 100 ms each: a slow frame skips its overlay draw; a stuck upload or old-swapchain
-  teardown turns overlay drawing off for the session while the game's presents continue. A swapchain reporting OUT_OF_DATE/SUBOPTIMAL is left
-  alone until recreated, without reusing its presentation semaphore. When the game actually destroys a swapchain,
+  Cached mod images and world-face handles survive normal recreation without reloading them. Texture uploads use an
+  async 16-slot ring (`vkGetFenceStatus` polling without blocking presents, deferring new uploads under backpressure
+  and draining up to 5 s at teardown); frame and recreation waits are bounded to 100 ms each, so a slow frame skips its
+  overlay draw and a stuck old-swapchain teardown turns overlay drawing off for the session while the game's presents
+  continue. A swapchain reporting a present error (such as `OUT_OF_DATE` or `SURFACE_LOST`) is left
+  alone until recreated, without reusing its presentation semaphore; `VK_SUBOPTIMAL_KHR` is a Vulkan success result (the present succeeded and image ownership returns on reacquire) so the overlay keeps drawing without waiting for recreation (needed on Wine/Proton when `winevulkan` reports it continuously). When the game actually destroys a swapchain,
   Kiln gives its submitted draws up to five seconds to finish before forwarding the destroy. If rapid recreations
   exhaust its semaphore reserve before it can prove the older pictures finished, it stops drawing rather than blocking the game.
   ImGui menus, HUD, windows and world-face batches use 200-nit paper white on HDR10 (sRGB decoded to linear, converted
@@ -2452,7 +2479,10 @@ builds come from; not yet seen on a PC with OptiScaler):
 
 With `OverlayMenu=false` and no frame generation OptiScaler makes none of the device, present or window patches, so
 Kiln's overlay works as it does without OptiScaler. Its upscaling still works; set it up in OptiScaler.ini instead of
-its menu.
+its menu. Under Wine/Proton, avoid naming OptiScaler `dbghelp.dll` (it blocks Kiln's .NET host with `0x8007013d` —
+prefer `dxgi.dll` with `WINEDLLOVERRIDES="dxgi=n,b"`). When forcing `ui.overlay="on"` while OptiScaler's menu is active
+and both default to `Insert`, rebind one menu key (for example `ShortcutKey=0x24` for Home in OptiScaler.ini, or Kiln's
+Keys tab) or turn one overlay off.
 
 Detection, by contents and never by a name alone (`dxgi.dll`, `winmm.dll`, `version.dll` and `dbghelp.dll` are ReShade's,
 ShroudForge's, EML's and Shroudtopia's names too): a file under one of OptiScaler's names (those four, `d3d12.dll`,
@@ -2997,6 +3027,13 @@ Not verified in a real game (static analysis of clients 26430625, 27054636, 2706
 - the screen's hints (the NPC screen's own prompts), and the game's back closing the screen (`Closed`);
 - the look of a `SwitchTo` between survivors, and between an NPC's screen and a station's.
 
+## Floating damage numbers
+
+Client mods can change text and colour on floating damage numbers before they draw (`Ui.DamageNumbers.Subscribe`), hide
+the game's numbers globally (`Ui.DamageNumbers.Hidden`) or per hit (`DamageNumberEvent.Hide`), and read live per-frame
+positions, ages, scale, alpha and hit metadata (`Ui.DamageNumbers.Live` / `CopyLive`). Requires capability
+`ui.damage_numbers` (`kiln.ui.damagenumbers` v1). See [services/damage-numbers.md](services/damage-numbers.md).
+
 ## Game-look foundation (experimental)
 
 Since 0.2.0-dev.32.2, experimental (`KILNX033`, opt in with `<NoWarn>$(NoWarn);KILNX033</NoWarn>`). The foundation of
@@ -3020,7 +3057,11 @@ Since 0.2.0-dev.32.2 (`KILNX033`): the widget set Kiln's menu is drawn with, for
 `ui.KeyHint`, `ui.HintBar`, `ui.ListRow` in a `UiScrollList`, `ui.Card`, `ui.ItemSlotTile`, `ui.ValueRow`,
 `ui.StateBadge`, `ui.InfoTip`, `ui.InfoLine`, `ui.Meter`, `ui.SectionDivider`, `ui.FocusRing`, `ui.BeginGamePanel` /
 `ui.EndGamePanel`, with `UiWidgetOptions`, `ui.PlaceNextWidget`, `ui.LastWidget` and `UiWidgets.Available`; and
-`UiLetterBoard` for typing with a controller. One section each, with examples:
+`UiLetterBoard` for typing with a controller. A widget clipped or scrolled out of its window or child still records its
+real screen-space bounds, id and flags in `ui.LastWidget` (native `kiln.ui.widgets` `state()`) with `Result = None` so
+layouts that chain from `LastWidget.MaxY` and overlays drawn over `LastWidget` never read a stale earlier widget; when
+the current window skips items (`SkipItems`), `LastWidget` is cleared to `default` and `InfoTip` draws nothing. One
+section each, with examples:
 [modding/game-look-ui.md](modding/game-look-ui.md#the-widget-set). Native plugins: `kiln.ui.widgets`
 (`native/core/abi/services/kiln_ui_widgets.h`). Since 0.2.0-dev.32.9 the table also has `item_slot_look` (the item slot
 drawn only, for a page that handles its slots' drag and drop; managed: `UiKit.ItemSlot`) and `hint_bar_size` (the hint
