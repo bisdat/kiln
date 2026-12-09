@@ -151,7 +151,8 @@ load it instead of failing at the first call. Pages: `docs/kiln/modding/game-loo
   per mod, refused with a reason on the handle (`Added`, `RefusedReason`) and never thrown; `Ui.OpenMenuSection(modId)` opens it.
   `await Ui.Confirm(title, body, yes, no, token)` asks a yes or no (the safe choice focused). `Ui.OpenEntityScreen`,
   `Ui.CreateCharacterPreview` and `Ui.CharacterPreviewCapability` open the game's own screens and draw a character (check their
-  capabilities first).
+  capabilities first). Since 0.2.0-dev.32.30, `UiCharacterPreview.Rotation` gets or sets the preview's yaw angle in radians from
+  any thread without invalidating `Ready` (non-finite values throw `ArgumentOutOfRangeException`).
 - **`UiKit` (mod API 0.2.37): a page that looks like Kiln's own.** Keep one `UiKit` per window and start it at the top of each frame:
   `var k = _kit.Begin(ui)` (in a menu section: `Begin(ui, page)`, which takes the shell's scale and navigation state). Then lay
   the page out in `k.ContentArea`: `k.Split(area)` gives the list book and the framed inspector; `BookHead`, `BookLayout` (search,
@@ -205,7 +206,7 @@ Kiln.Ui, client only; not yet seen in a running game. Page: `docs/kiln/services/
   `Remove(id)`, `Clear()`, unload removes all. Rows show one frame after their screen opens. Native: `kiln.ui.screenrows` v1.
 
 ## Floating damage numbers
-Kiln.Ui, client only; not yet seen in a running game. Page: `docs/kiln/services/damage-numbers.md`.
+Kiln.Ui (dev.32.30+), client only; not yet seen in a running game. Page: `docs/kiln/services/damage-numbers.md`.
 - **Change text/colour or hide per hit.** Check `Ui.DamageNumbers.Available` (capability `ui.damage_numbers`), then
   `Ui.DamageNumbers.Subscribe(ev => { ev.Text = ...; ev.Color = ...; ev.Hide = ...; }, order: 0)`. Runs once on the UI
   thread on a number's first draw with `HitEvent` metadata (`Target`, `Part`, `Attacker`, `Source`, `ImpactId`, `Amount`,
@@ -255,10 +256,12 @@ Ui.Tooltip.AddValues(myItem, (in UiValueContext c, in UiItemView v) => UiTooltip
   server's id for the local player's slots and the open container. `VisibleSlot.Rarity` and `Level` (30.5; also on
   `SlotClick`) are what the slot's tooltip shows, so a `MarkWhen` rule can tell a Legendary staff from an Uncommon one
   without `Items.Read`. `SlotClick.Pointer` is the press position in `UiDraw`'s pixels.
-- **`Ui.Tooltip`** draws lines into the game's **own** item detail view (`TooltipPlace.End` or `AfterStats`; colours
+- **`Ui.Tooltip`** draws lines into the game's **own** item detail view (`TooltipPlace.End` or `TooltipPlace.AfterStats`; colours
   `TooltipColor`: the rarity colours, `Positive`, `Negative`, `Muted`) and scales its stats numbers (`AddValues`, a picture on
-  this client only). Lines also list in Kiln's Item details window, which is the fallback where the game's view cannot take
-  them. 16 lines per view for all providers. Rows `ui.values.tooltip_lines`, `ui.tooltip.lines`, `ui.tooltip.values`.
+  this client only). Since 0.2.0-dev.32.30, compact hover popups also draw `TooltipPlace.AfterStats` lines before
+  `TooltipPlace.End` lines (same order as the full item detail panel). Lines also list in Kiln's Item details window, which is
+  the fallback where the game's view cannot take them. 16 lines per view for all providers. Rows `ui.values.tooltip_lines`,
+  `ui.tooltip.lines`, `ui.tooltip.values`.
 - **`Ui.Values.ItemDetail(entity | item, level?, rarity?)`** (30.5, row `ui.item_detail`) reads the text and numbers the game
   built for an item panel the player **has inspected**: `UiItemDetailResult` (`Ok`, `Reason`, `Snapshot` with `Lines`). It
   computes nothing: an uninspected item answers `Ok = false`. Any thread; presentation data, never gameplay authority.
@@ -275,6 +278,32 @@ Ui.Tooltip.AddValues(myItem, (in UiValueContext c, in UiItemView v) => UiTooltip
   else `KilnUnavailableException`); `GlowIntensity` (0..1] scales its halo, fill and edge. `WorldOutline.SilhouetteShown`
   (Mesh, Box or null) and `SilhouetteReason` say what the last frame drew and why not. Client only; not yet seen in a
   running game. `docs/kiln/render.md`.
+
+## Visual overrides and transmog (Kiln.Visuals, dev.32.30+)
+Add `<KilnServices>Visuals</KilnServices>` (page: `docs/kiln/services/visuals.md`). Visual overrides change what an actor wears or
+glides with visually on players and NPCs without modifying inventory or stats.
+- **Capabilities & replication.** Guard appearance overrides with `Visuals.Available` (`Visuals.EquipmentCapability`,
+  `visuals.equipment`) and glider overrides with `Visuals.GliderAvailable` (`Visuals.GliderCapability`, `visuals.glider`). Check
+  `Visuals.SyncCapability` (`visuals.sync`) when you need to know whether `kiln:visuals` v1 client sync is active. Vanilla joined
+  clients already see weapon, shield, and glider overrides via game state replication; armour slots and dyes replicate to joined
+  Kiln clients over `kiln:visuals`.
+- **Slots, priority, and flags.** `VisualSlot` covers `Head`, `UpperBody`, `Arms`, `LowerBody`, `Feet`, `Shield`, `MainHand`, and
+  `Glider`. Build entries with `VisualOverride.Show(slot, item, dye, flags, priority)`, `VisualOverride.Hide(slot, priority)`, or
+  `VisualOverride.Clear(slot)`. Higher `Priority` wins across mods, and entries with identical priority break ties deterministically
+  by slot and mod id. `VisualOverrideFlags` supports `ApplyWhenEmpty`, `ClearDye`, and `PreserveAnimationSets` (for instance,
+  keeping fist/weapon animations when replacing or hiding held gear).
+- **World actors vs. client previews.** Server or tick code calls `Visuals.Set(entity, ...)` / `Visuals.Clear(entity, slot)` /
+  `Visuals.ClearAll(entity)`, and reads the winning entry via `Visuals.Effective(entity, slot)` (watch updates with
+  `Visuals.EffectiveChanged`). Client UIs (such as wardrobe or dye pickers) can preview unconfirmed looks locally with
+  `Visuals.SetLocalPreview`, `Visuals.ClearLocalPreview`, and `Visuals.ClearAllLocalPreview`; local previews apply on this client
+  without network replication and are automatically reflected inside `UiCharacterPreview`. All overrides owned by a mod are
+  cleared automatically when that mod unloads.
+
+## Native backpack scrolling (dev.32.30+)
+Client capability `ui.backpack_scroll` automatically adds native vertical scrolling to the backpack grid above the action bars when
+an `InventorySetup` mod enlarges the player backpack past the game's vanilla 128-slot panel limit (up to 512 items). There is no C#
+API to call. Players or servers can disable it via `"ui": { "backpackScroll": false }` in `kiln.json` or `KILN_BACKPACK_SCROLL=0`,
+and Kiln's crash guard writes `kiln/state/backpack-scroll.trying` (auto-disabling to `.off` if rendering faults within 48 frames).
 
 ## Render textures and world images (dev.32.14+)
 Kiln.Ui, client only; not yet seen in a running game. Page: `docs/kiln/services/render-textures.md`.

@@ -81,7 +81,10 @@ Wiki [stations](https://frostdev.io/kiln/wiki/stations); page `docs/kiln/service
   is on; the server checks every press again. Not yet seen in a real game.
 - dev.29.14+: an automated station's craft fires `ItemCraftedEvent` once, at its end.
 - dev.30.6+: `Crafting.AddSource(player, container, options)` makes a player's crafts (and dye tinting) pay from a linked
-  container in any base: [api-items.md](api-items.md#crafting-from-linked-containers-306-mod-api-0215).
+  container in any base: [api-items.md](api-items.md#crafting-from-linked-containers-306-mod-api-0215). Since 0.2.0-dev.32.30,
+  `CraftSourceOptions.Gems` (`Crafting.GemSourcesCapability`, `crafting.gem_sources`) also includes linked chests in wilds/base
+  Shroud Forge gem Insert and Upgrade payments, and `CraftSourceOptions.Altar` (`Crafting.AltarSourcesCapability`,
+  `crafting.altar_sources`) includes them in Flame Altar upgrades and altar strengthening.
 
 ## Gems and the Shroud Forge (Kiln.Abilities, dev.29.11+)
 Wiki [gems](https://frostdev.io/kiln/wiki/gems); pages `docs/kiln/services/gems.md`, `gems-new.md`, `gems-forge.md`,
@@ -94,3 +97,13 @@ Wiki [gems](https://frostdev.io/kiln/wiki/gems); pages `docs/kiln/services/gems.
   `GemCraftingEvent` can refuse a player's action. Every action needs a forge.
 - Sockets: `Gems.AllowSockets(kinds, rollChance)`, `Gems.AddSocket(item)`, `Gems.ReturnSocketedGems(owner)`.
   dev.29.15+ `Gems.OfferChestGems(player, chest)` puts a chest's gems into the forge's list on Kiln clients.
+- Gem damage attribution (dev.32.30+, server/host; `docs/kiln/services/gems.md`):
+  - `GemDamageEvent` fires on the tick thread after a gem-attributed hit lands, with `Gem` (`EquippedGem`), `Info` (`GemInfo?`),
+    `Player`, `Target`, `Amount`, `DamageByType`, `Kind` (`GemDamageKind`: `Direct`, `Buff`, `Spawned`, `Summon`, `ModHandler`),
+    `OriginEntity`, `DisplayName`, `ImpactId`, and `Attribution`.
+  - Query attribution on demand via `Gems.Attribute(hit)` (`EntityDamagedEvent`, `EntityHurtEvent`, or `in DamageCalculation`),
+    `Gems.AttributeHit(attacker, source, impactId)`, `Gems.AttributeEntity(entity)`, or `Gems.AttributeClientImpact(impactId)`.
+  - Inside C# `GemTrigger` handlers that spawn delayed damage or buffs, wrap with `Gems.WithAttribution(context, action)` or
+    `using (Gems.BeginAttribution(context))` so downstream hits attribute back to that gem. Call
+    `Gems.EnableClientDamageAttribution()` to relay gem attribution to joined Kiln clients over `kiln:gemdmg` for
+    `Ui.DamageNumbers` handlers (`Gems.AttributeClientImpact(ev.ImpactId)`).
