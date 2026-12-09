@@ -3386,7 +3386,7 @@
     "ui/detail.compact": "0xbc",
     "ui/detail.contentScope": "0x40",
     "ui/detail.headerModel": "0x250",
-    "ui/detail.mode": "0x58",
+    "ui/detail.mode": "0x180",
     "ui/detail.scrollScope": "0x1048",
     "ui/detail.unlocked": "0x2e",
     "ui/detail.view": "0x18",
