@@ -23,9 +23,10 @@ confirmed with a real player. dev.29+ events a mod can refuse (`EntityDyingEvent
 `PlayerEquippingEvent`) and component watches: [gameplay.md](gameplay.md). Since 0.2.0-dev.32.30, subscribing only to
 `EntityDamagedEvent` captures `ImpactId`, `ProgramId`, `DamageByType`, and `OwnerPlayer` without enabling `kiln.combat`'s
 1-step hit hold, and `EntitySpawnedByOwnerEvent` (`Kiln.Spawn`, `[ServerOnly]`) fires for engine-spawned summons/totems
-with `OwnerPlayer` and `Spawner` resolved. All combat events, `EntitySpawnedByOwnerEvent`, and `GemDamageEvent` run on
-the server / co-op host only; joined clients receive none of them (use `Kiln.Network`, `Ui.DamageNumbers`, `Ui.Values`, or
-`Gems.EnableClientDamageAttribution`).
+with `OwnerPlayer` and `Spawner` resolved. All `Kiln.Combat` events and `EntitySpawnedByOwnerEvent` run on the server /
+co-op host only; joined clients receive none of them (use `Kiln.Network`, `Ui.DamageNumbers`, `Ui.Values`, or
+`Gems.EnableClientDamageAttribution`). `GemDamageEvent` fires on the server / co-op host and on subscribed joined Kiln
+clients over `kiln:gemdmg`.
 
 ## Configs
 ```csharp

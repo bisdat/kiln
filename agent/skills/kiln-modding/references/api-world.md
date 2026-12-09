@@ -136,8 +136,9 @@ combat hooks or spawn-owner resolution; send totals with `Kiln.Network`, or read
   `EntityDamagedEvent`, `EntityHurtEvent`, `in DamageCalculation`, or `(attacker, source, impactId, programId)` to classify a
   hit into a `HitCause` (`OwnerPlayer`, `Kind` as `HitCauseKind`: `Unknown`, `Direct`, `Summon`, `DoT`, `Proc`, `Skill`, `Gem`,
   `Mod`; plus `Item`, `SkillId`, `ProgramId`, `TemplateName`, `DisplayName`, `OriginEntity`). Use
-  `Abilities.OwnerPlayerOf(entity)` and `Abilities.EnableOwnerResolution()` (kept active automatically when `CauseOf`, `Gems`,
-  or damage/hurt handlers use it) to resolve non-player hit sources back to a player.
+  `Abilities.OwnerPlayerOf(entity)` (activated lazily on first `CauseOf` / `OwnerPlayerOf` call) or call
+  `Abilities.EnableOwnerResolution()` eagerly so `EntityDamagedEvent.OwnerPlayer` and `EntityHurtEvent.OwnerPlayer` also
+  include impact and buff snapshot attribution for non-player hit sources.
 - **Unheld `EntityDamagedEvent`, `PendingHitEvent`, and `EntityHealEvent` overheal (`Kiln.Combat`, `docs/kiln/services/combat.md`).**
   - Subscribing only to `EntityDamagedEvent` captures `ImpactId`, `ProgramId`, `DamageByType` (`DamageAmounts` scaled from
     post-armour proportions to actual health lost), and `OwnerPlayer` **without** enabling `kiln.combat`'s 1-step hit hold.

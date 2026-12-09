@@ -97,13 +97,15 @@ Wiki [gems](https://frostdev.io/kiln/wiki/gems); pages `docs/kiln/services/gems.
   `GemCraftingEvent` can refuse a player's action. Every action needs a forge.
 - Sockets: `Gems.AllowSockets(kinds, rollChance)`, `Gems.AddSocket(item)`, `Gems.ReturnSocketedGems(owner)`.
   dev.29.15+ `Gems.OfferChestGems(player, chest)` puts a chest's gems into the forge's list on Kiln clients.
-- Gem damage attribution (dev.32.30+, server/host; `docs/kiln/services/gems.md`):
-  - `GemDamageEvent` fires on the tick thread after a gem-attributed hit lands, with `Gem` (`EquippedGem`), `Info` (`GemInfo?`),
-    `Player`, `Target`, `Amount`, `DamageByType`, `Kind` (`GemDamageKind`: `Direct`, `Buff`, `Spawned`, `Summon`, `ModHandler`),
-    `OriginEntity`, `DisplayName`, `ImpactId`, and `Attribution`.
+- Gem damage attribution (dev.32.30+, server/host plus opt-in `kiln:gemdmg` client relay; `docs/kiln/services/gems.md`):
+  - `GemDamageEvent` fires on the server tick thread (and on subscribed joined Kiln clients over `kiln:gemdmg`) after a
+    gem-attributed hit lands, with `Gem` (`EquippedGem`), `Info` (`GemInfo?`, tick thread only), `Player`, `Target`, `Amount`,
+    `DamageByType`, `Kind` (`GemDamageKind`: `Direct`, `Buff`, `Spawned`, `Summon`, `ModHandler`), `OriginEntity`,
+    `DisplayName`, `ImpactId`, and `Attribution`.
   - Query attribution on demand via `Gems.Attribute(hit)` (`EntityDamagedEvent`, `EntityHurtEvent`, or `in DamageCalculation`),
-    `Gems.AttributeHit(attacker, source, impactId)`, `Gems.AttributeEntity(entity)`, or `Gems.AttributeClientImpact(impactId)`.
+    `Gems.AttributeHit(attacker, source, impactId)`, `Gems.AttributeEntity(entity)`, or on joined clients
+    `Gems.AttributeClientImpact(impactId)`.
   - Inside C# `GemTrigger` handlers that spawn delayed damage or buffs, wrap with `Gems.WithAttribution(context, action)` or
-    `using (Gems.BeginAttribution(context))` so downstream hits attribute back to that gem. Call
-    `Gems.EnableClientDamageAttribution()` to relay gem attribution to joined Kiln clients over `kiln:gemdmg` for
-    `Ui.DamageNumbers` handlers (`Gems.AttributeClientImpact(ev.ImpactId)`).
+    `using (Gems.BeginAttribution(context))` so downstream hits attribute back to that gem. On joined clients, call
+    `Gems.EnableClientDamageAttribution()` to opt into `kiln:gemdmg` for `Ui.DamageNumbers` handlers
+    (`Gems.AttributeClientImpact(ev.ImpactId)`) without subscribing to `GemDamageEvent`.

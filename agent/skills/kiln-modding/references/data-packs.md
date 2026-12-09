@@ -101,7 +101,7 @@ into config values (`"impactValues.ManaCost": 30`).
   clones for all mods together; a pack publishes its buffs in one batch.
 - dev.29.11+: a gem can be cloned through kiln.content with its own `impactValues`, and `"gemSlotOverride": true` lets any
   gear hold a socket ([gameplay.md](gameplay.md#gems-and-the-shroud-forge-kilnabilities-dev2911)).
-- dev.32.25+ (#198): **cloned crop drop tables** use a `drops` registry `"add"` / `"like"` rule (C# `Drops.AddLike`) to clone
+- dev.32.25+ (#198): **cloned crop drop tables** use a `drops` registry `"add"` / `"like"` rule (C# `stage.Drops.AddLike`) to clone
   a vanilla table under `<mod>:<name>`, then **clear** its copied vanilla entries at `GameStart` (via `"fields": { "entries": [...] }`,
   `"list": { "clear": true }` + `"list": { "append": [...] }`, or C# `Entries.Clear()`), because plant harvests read direct
   root stacks and check bag space on `entries[0]`. Point the cloned harvest template's `DefaultInventory.defaultInventory` to

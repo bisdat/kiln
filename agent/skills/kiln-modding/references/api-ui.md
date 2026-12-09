@@ -209,7 +209,7 @@ Kiln.Ui, client only; not yet seen in a running game. Page: `docs/kiln/services/
 Kiln.Ui (dev.32.30+), client only; not yet seen in a running game. Page: `docs/kiln/services/damage-numbers.md`.
 - **Change text/colour or hide per hit.** Check `Ui.DamageNumbers.Available` (capability `ui.damage_numbers`), then
   `Ui.DamageNumbers.Subscribe(ev => { ev.Text = ...; ev.Color = ...; ev.Hide = ...; }, order: 0)`. Runs once on the UI
-  thread on a number's first draw with `HitEvent` metadata (`Target`, `Part`, `Attacker`, `Source`, `ImpactId`, `Amount`,
+  thread on a number's first draw with hit metadata (`Target`, `Part`, `Attacker`, `Source`, `ImpactId`, `Amount`,
   `HealthChange`, `Flags`, `DamageTypes`, `HasDamageType`, `WeaponCategory`, `AttackCategory`, `Reaction`, `WorldPosition`,
   `OriginalText`, `IsImmune`, `IsResourceChange`, `IsCritical`, `IsWeakspot`, etc.). Five consecutive faults isolate the
   handler; dispose or unload to unregister.
@@ -289,21 +289,23 @@ glides with visually on players and NPCs without modifying inventory or stats.
   Kiln clients over `kiln:visuals`.
 - **Slots, priority, and flags.** `VisualSlot` covers `Head`, `UpperBody`, `Arms`, `LowerBody`, `Feet`, `Shield`, `MainHand`, and
   `Glider`. Build entries with `VisualOverride.Show(slot, item, dye, flags, priority)`, `VisualOverride.Hide(slot, priority)`, or
-  `VisualOverride.Clear(slot)`. Higher `Priority` wins across mods, and entries with identical priority break ties deterministically
-  by slot and mod id. `VisualOverrideFlags` supports `ApplyWhenEmpty`, `ClearDye`, and `PreserveAnimationSets` (for instance,
-  keeping fist/weapon animations when replacing or hiding held gear).
-- **World actors vs. client previews.** Server or tick code calls `Visuals.Set(entity, ...)` / `Visuals.Clear(entity, slot)` /
-  `Visuals.ClearAll(entity)`, and reads the winning entry via `Visuals.Effective(entity, slot)` (watch updates with
-  `Visuals.EffectiveChanged`). Client UIs (such as wardrobe or dye pickers) can preview unconfirmed looks locally with
-  `Visuals.SetLocalPreview`, `Visuals.ClearLocalPreview`, and `Visuals.ClearAllLocalPreview`; local previews apply on this client
-  without network replication and are automatically reflected inside `UiCharacterPreview`. All overrides owned by a mod are
-  cleared automatically when that mod unloads.
+  `VisualOverride.Clear(slot)`. Within each `(entity, slot)`, higher `Priority` wins across mods, and equal priorities break
+  deterministically by native owner id. `VisualOverrideFlags` supports `ApplyWhenEmpty`, `ClearDye`, and `PreserveAnimationSets`
+  (for instance, keeping fist/weapon animations when replacing or hiding held gear).
+- **World actors vs. client previews.** Server tick-thread code calls `Visuals.Set(entity, ...)` / `Visuals.Clear(entity, slot)` /
+  `Visuals.ClearAll(entity)` (single entry or `ReadOnlySpan<VisualOverride>`), and any thread can read the winning entry via
+  `Visuals.Effective(entity, slot)` (watch server-authoritative changes with `Visuals.EffectiveChanged`). Client UIs (such as
+  wardrobe or dye pickers) can preview unconfirmed looks locally from any thread with `Visuals.SetLocalPreview`,
+  `Visuals.ClearLocalPreview`, and `Visuals.ClearAllLocalPreview`; local previews always win locally over synced server overrides
+  regardless of `Priority`, do not replicate over the network, clear automatically on disconnect/world change, and are reflected
+  inside `UiCharacterPreview`. All overrides owned by a mod are cleared automatically when that mod unloads.
 
 ## Native backpack scrolling (dev.32.30+)
 Client capability `ui.backpack_scroll` automatically adds native vertical scrolling to the backpack grid above the action bars when
 an `InventorySetup` mod enlarges the player backpack past the game's vanilla 128-slot panel limit (up to 512 items). There is no C#
-API to call. Players or servers can disable it via `"ui": { "backpackScroll": false }` in `kiln.json` or `KILN_BACKPACK_SCROLL=0`,
-and Kiln's crash guard writes `kiln/state/backpack-scroll.trying` (auto-disabling to `.off` if rendering faults within 48 frames).
+API to call. Players can disable it via `"ui": { "backpackScroll": false }` in the game folder's `kiln.json` or
+`KILN_BACKPACK_SCROLL=0` (`KILN_BACKPACK_SCROLL=1` overrides `kiln.json`), and Kiln's crash guard writes
+`kiln/state/backpack-scroll.trying` (auto-disabling to `.off` if rendering faults within 48 frames).
 
 ## Render textures and world images (dev.32.14+)
 Kiln.Ui, client only; not yet seen in a running game. Page: `docs/kiln/services/render-textures.md`.
