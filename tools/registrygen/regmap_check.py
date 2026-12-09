@@ -395,7 +395,7 @@ def client_local_rows(root):
     """The client-local rows (schema side client, joinedClient localOnly, as registrygen walks them): each player's own game
     authors them, they are never compared at the join and no server proof covers them."""
     model = rg.load(root)
-    return {r.qualified for reg in model.registries.values() if not (reg.instance or reg.assets) for r in reg.rows
+    return {r.qualified for reg in model.registries.values() if not (reg.instance or reg.assets or reg.function) for r in reg.rows
             if r.spec.get("side", "both") == "client" and r.spec.get("joinedClient") == "localOnly"}
 
 
@@ -778,6 +778,10 @@ def check(root, db):
         if reg.assets:  # the Gate's asset registry: kiln.assets' binder names and serves its entries (DESIGN 6.1), no rows
             if m is not None:
                 res.errors.append(f"{name}: the asset registry has no regmap rows (regmap/common/{name}.json): kiln.assets is its binder")
+            continue
+        if reg.function:  # the Gate's function registry: kiln.gate.functions uses sigdb/symbols/, no regmap rows
+            if m is not None:
+                res.errors.append(f"{name}: a function registry has no regmap rows (regmap/common/{name}.json): its symbols live in sigdb/symbols/")
             continue
         if m is None:
             res.errors.append(f"{name}: no regmap/common/{name}.json")

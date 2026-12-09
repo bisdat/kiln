@@ -11,6 +11,7 @@
 
 #include "../hooks_protect_internal.h"
 #include "hooks_chain.h"
+#include "services/kiln_gate_functions.h"
 
 namespace kiln::hooks {
 
@@ -116,5 +117,12 @@ uintptr_t native_world(const void* caller, uint32_t kind);  // KilnApi.world, ki
 // api.cpp's loader: a kiln/services DLL of this build (internal access granted) is Kiln's own binder code: its kiln.hooks
 // reads and writes keep the plain bodies (no raw entry, no view)
 void native_own_module(uintptr_t module_base);
+
+// SEH-guarded leaf wrappers for kiln.gate.functions (hooks_seh.cpp).
+namespace seh {
+bool call_gf_sub(KilnGameFuncFn fn, KilnGameFuncCall* call, void* user, volatile const bool* in_original = nullptr);
+bool call_gf_tap(KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller, void* user);
+bool call_gf_frame(void* fn, KilnCallFrame* frame, uint64_t nstack);
+}  // namespace seh
 
 }  // namespace kiln::hooks

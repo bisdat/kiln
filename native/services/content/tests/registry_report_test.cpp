@@ -404,8 +404,20 @@ int main(int argc, char** argv) {
         const json actions = json::parse(R"({"actions":[{"action":"creatureState.damage","who":"oldcombat","calls":5,"noted":5,"refused":0,"pending":0,"lastStep":70,"slow":0,"maxUs":9},
                                                        {"action":"creatureState.damage","who":"newcombat","calls":2,"noted":0,"refused":1,"pending":0,"lastStep":71,"slow":0,"maxUs":4}],"recent":[]})");
         const json declared = json::parse(R"([{"registry":"mymod:quests","declaredBy":"mymod","source":"registries/quests.json","backend":"kiln","version":"1.0.0","fields":3,"entries":2,"provided":false}])");
+        const json game_functions = json::parse(R"({
+            "format": 1,
+            "counts": {"registered": 2, "resolved": 2, "hooked": 1, "subscribers": 2, "overrides": 2, "conflicts": 1, "calls": 3, "faults": 0},
+            "functions": [
+                {"id": "ui.gameUiFrame", "stableId": 1, "displayName": "Game UI Frame", "symbol": "ui.gameUiFrame", "capability": "ui", "side": "client", "stability": "stable", "state": "hooked", "rva": "0x1000", "hooked": true, "calls": 3, "faults": 0, "subscribers": [{"owner": "mod.a", "phase": "override", "priority": 0, "label": "a"}, {"owner": "mod.b", "phase": "override", "priority": 0, "label": "b"}]},
+                {"id": "ui.mapWidget", "stableId": 2, "displayName": "Map Widget", "symbol": "ui.mapWidget", "capability": "ui", "side": "client", "stability": "stable", "state": "resolved", "rva": "0x2000", "hooked": false, "calls": 0, "faults": 0, "subscribers": []}
+            ],
+            "conflicts": [
+                {"function": "ui.gameUiFrame", "displayName": "Game UI Frame", "symbol": "ui.gameUiFrame", "kind": "override", "winner": "mod.b", "winnerLabel": "b", "losers": [{"owner": "mod.a", "label": "a"}]},
+                {"function": "ui.mapWidget", "displayName": "Map Widget", "symbol": "ui.mapWidget", "kind": "override", "winner": "mod.d", "winnerLabel": "d", "losers": [{"owner": "mod.c", "label": "c"}]}
+            ]
+        })");
         GateInputs in;
-        in.gate = g, in.actions = actions, in.declared = declared, in.written = "2026-11-29T12:00:00Z";
+        in.gate = g, in.actions = actions, in.declared = declared, in.game_functions = game_functions, in.written = "2026-11-29T12:00:00Z";
         const json m = gate_members(in);
         CHECK(m.contains("gate") && m["gate"].value("written", "") == "2026-11-29T12:00:00Z" && m["gate"]["worlds"]["server"].value("holds", 0) == 2 &&
                   m["gate"].value("holdsEnabled", false) && m["gate"]["owners"].size() == 3,
@@ -433,6 +445,11 @@ int main(int argc, char** argv) {
                   m["actions"][0]["writers"][0].value("noted", 0) == 5,
               "actions: from kiln.gate.actions' records (per action, the mods that call it; noted calls of old APIs counted)");
         CHECK(m["loaders"].size() == 2 && m["declared"].size() == 1 && m["declared"][0].value("registry", "") == "mymod:quests", "loaders and declared registries as given");
+        CHECK(m.contains("gameFunctions") && m["gameFunctions"].value("format", 0) == 1 &&
+                  m["gameFunctions"]["counts"].value("conflicts", 0) == 1 &&
+                  m["gameFunctions"]["functions"].size() == 2 && m["gameFunctions"]["conflicts"].size() == 2 &&
+                  m["gameFunctions"]["conflicts"][0].value("winner", "") == "mod.b",
+              "gameFunctions: report counts, functions and conflicts propagated");
         GateInputs older = in;
         older.actions = nullptr;
         const json mo = gate_members(older);
@@ -445,12 +462,20 @@ int main(int argc, char** argv) {
         CHECK(cut["gate"]["removals"].size() == 1 && cut["gate"]["truncated"].value("removals", 0) == 6 && cut["instance"].size() == 1 &&
                   cut["gate"]["truncated"].value("instance", 0) == 1 && cut["gate"]["counts"].value("kept", 0) == 2,
               "caps: rows cut and counted under gate.truncated, counts over every row");
+        CHECK(cut.contains("gameFunctions") && cut["gameFunctions"]["functions"].size() == 1 &&
+                  cut["gameFunctions"]["conflicts"].size() == 1 &&
+                  cut["gameFunctions"]["truncated"].value("functions", 0) == 1 &&
+                  cut["gameFunctions"]["truncated"].value("conflicts", 0) == 1,
+              "caps: gameFunctions functions and conflicts cut and counted under gameFunctions.truncated");
         GateInputs later = in;
         later.written = "2026-11-29T12:00:05Z";
         later.gate["gate"]["server"]["turns"] = 95;
         CHECK(gate_members_key(gate_members(later)) == gate_members_key(m), "the refresh key leaves out the read time and the turn counters");
         later.gate["instance"][0]["keys"] = 3;
         CHECK(gate_members_key(gate_members(later)) != gate_members_key(m), "the refresh key moves with a row");
+        GateInputs gf_changed = in;
+        gf_changed.game_functions["counts"]["conflicts"] = 2;
+        CHECK(gate_members_key(gate_members(gf_changed)) != gate_members_key(m), "the refresh key moves when gameFunctions changes");
         CHECK(removal_outcome("removed: kept") == std::make_pair(std::string("kept"), std::string("removed")) &&
                   removal_outcome("dropped: the key names nothing now") == std::make_pair(std::string("dropped"), std::string("the key names nothing now")) &&
                   removal_outcome("something else") == std::make_pair(std::string("other"), std::string("something else")),
@@ -459,7 +484,9 @@ int main(int argc, char** argv) {
         const std::string text = report_json(s, r, meta).dump(1);
         const std::string spliced = splice_members(text, m);
         gate_doc = json::parse(spliced, nullptr, false);
-        CHECK(!gate_doc.is_discarded() && gate_doc.contains("gate") && gate_doc.contains("declared") && gate_doc["fields"] == doc["fields"] &&
+        CHECK(!gate_doc.is_discarded() && gate_doc.contains("gate") && gate_doc.contains("declared") && gate_doc.contains("gameFunctions") &&
+                  gate_doc["gameFunctions"]["conflicts"][0].value("function", "") == "ui.gameUiFrame" &&
+                  gate_doc["fields"] == doc["fields"] &&
                   spliced.compare(0, text.find_last_of('}'), text, 0, text.find_last_of('}')) == 0,
               "splice_members: the members after the stage's own, its text unchanged before them");
         CHECK(splice_members(text, json::object()) == text && splice_members("no brace", m) == "no brace", "splice_members: nothing to add or no brace: as it is");

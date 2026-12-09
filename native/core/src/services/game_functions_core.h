@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: MIT
+// gate: binder raw (kiln.gate.functions portable core multiplexer; no game memory access directly)
+// Portable C++20 core multiplexer engine for kiln.gate.functions v1 (abi/services/kiln_gate_functions.h).
+// Zero Win32 dependencies: compiles into kiln-core.dll (wired by game_functions_service.cpp) and runs directly on Linux
+// under ASan+UBSan and TSan (tests/gate_functions_test.cpp).
+//
+// Locking order: install_mu_ < mu_.
+//  - install_mu_: serializes physical hook installation (never taken by dispatch_entry / dispatch_tap / unsubscribe / revoke).
+//  - mu_: short leaf mutex protecting subscriptions, plans, handles, fakes, and resolved addresses; never held across
+//    user callbacks, destroy_user, install_*_hook, or notify_changed.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+
+#include "../gate_functions_schema.g.h"
+#include "services/kiln_gate_functions.h"
+#include "services/kiln_hooks.h"
+
+namespace kiln::gate {
+
+// Copies only the register fields enabled in `mask` (KILN_GF_REG_*) from `src` into `dst`.
+void apply_reg_write_mask(KilnRegisters* dst, const KilnRegisters& src, uint64_t mask) noexcept;
+
+struct GameFunctionsEnv {
+    uint32_t side = KILN_SIDE_SERVER;  // KILN_SIDE_SERVER | KILN_SIDE_CLIENT
+    uintptr_t image_base = 0;
+    size_t image_size = 0;
+    bool (*resolve_symbol)(void* ctx, std::string_view name, uintptr_t* out) = nullptr;
+    bool (*feature_on)(void* ctx, std::string_view capability) = nullptr;
+    bool (*on_thread)(void* ctx, uint32_t thread_kind) = nullptr;
+    std::string (*owner_name)(void* ctx, KilnOwner owner) = nullptr;
+    bool (*owner_alive)(void* ctx, KilnOwner owner) = nullptr;
+    bool (*owner_is_advanced_mod)(void* ctx, KilnOwner owner) = nullptr;
+    KilnResult (*install_entry_hook)(void* ctx, uint32_t func_idx, uintptr_t target, uint32_t nstack,
+                                     uint32_t sret_size, bool checked, KilnTypedFn trampoline, void* trampoline_user,
+                                     KilnHandle* out) = nullptr;
+    KilnResult (*install_tap_hook)(void* ctx, uint32_t func_idx, uint32_t tap_idx, uintptr_t target, bool checked,
+                                   KilnMidFn trampoline, void* trampoline_user, KilnHandle* out) = nullptr;
+    KilnResult (*call_original_frame)(void* ctx, KilnCallFrame* frame) = nullptr;
+    uintptr_t (*caller_of)(void* ctx, KilnHandle link) = nullptr;
+    bool (*call_with_frame)(void* ctx, uintptr_t target, KilnCallFrame* frame, uint32_t nstack) = nullptr;
+    bool (*guarded_invoke_sub)(void* ctx, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
+                               volatile const bool* in_original) = nullptr;
+    bool (*guarded_invoke_tap)(void* ctx, KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller,
+                               void* user) = nullptr;
+    void (*notify_changed)(void* ctx) = nullptr;
+    void* ctx = nullptr;
+};
+
+class GameFunctionsCore {
+public:
+    using Env = GameFunctionsEnv;
+
+    explicit GameFunctionsCore(const Env& env);
+    GameFunctionsCore(const Env& env, const functions_schema::FuncDesc* funcs, size_t count,
+                      const KilnSig* sigs = nullptr);
+    ~GameFunctionsCore();
+
+    GameFunctionsCore(const GameFunctionsCore&) = delete;
+    GameFunctionsCore& operator=(const GameFunctionsCore&) = delete;
+
+    // Re-runs symbol resolution for unresolved functions and taps (e.g. after sigdb fragment load).
+    void refresh_resolution();
+
+    // ---- kiln.gate.functions v1 ----
+    KilnResult find(KilnStr id, KilnGameFuncInfo* out);
+    KilnResult find_by_symbol(KilnStr symbol, KilnGameFuncInfo* out);
+    KilnResult info(uint32_t stable_id, KilnGameFuncInfo* out);
+    uint32_t count() const noexcept;
+    KilnResult at(uint32_t index, KilnGameFuncInfo* out);
+    KilnResult tap_info(uint32_t stable_id, uint32_t tap_index, KilnGameFuncTapInfo* out);
+
+    KilnResult subscribe(KilnOwner owner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user,
+                         KilnHandle* out);
+    KilnResult subscribe_tap(KilnOwner owner, const KilnGameFuncTapDesc* desc, KilnGameTapFn fn, void* user,
+                             KilnHandle* out);
+    KilnResult unsubscribe(KilnHandle h);
+    uint32_t revoke_owner(KilnOwner owner);
+
+    KilnResult call(KilnOwner owner, uint32_t stable_id, KilnCallFrame* frame);
+    KilnResult call_original(KilnGameFuncCall* call);
+
+    KilnResult set_fake(uint32_t stable_id, KilnGameFuncFakeFn fn, void* user, KilnHandle* out);
+    KilnResult clear_fake(KilnHandle h);
+    KilnResult invoke_hook_for_test(uint32_t stable_id, KilnCallFrame* frame, uintptr_t caller);
+    KilnResult trigger_tap_for_test(uint32_t stable_id, uint32_t tap_index, KilnRegisters* regs, uintptr_t caller);
+
+    KilnResult resolve_address(uintptr_t addr, char* buf, size_t cap, size_t* out_len);
+    KilnResult report_json(char* buf, size_t cap, size_t* out_len);
+
+    // ---- host helpers ----
+    std::string resolve_address_string(uintptr_t addr);
+    std::string resolve_symbol_label(std::string_view symbol);
+    std::string report_json_string();
+
+    // Direct dispatch entry points (used by physical trampolines and offline tests).
+    KilnResult dispatch_entry(uint32_t func_idx, KilnCallFrame* frame, uintptr_t caller);
+    void dispatch_tap(uint32_t func_idx, uint32_t tap_idx, KilnRegisters* regs, uintptr_t caller);
+
+    // Returns a C ABI table bound to this instance (intended for portable tests and single-instance hosts).
+    const KilnGateFunctionsApi* table() noexcept;
+
+    struct Impl;
+
+private:
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace kiln::gate

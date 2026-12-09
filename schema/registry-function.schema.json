@@ -1,0 +1,303 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "registry-function.schema.json",
+  "title": "Kiln function registry schema (schema/registry/<registry>.json, kind: function), registrySchema 1",
+  "description": "Canonical catalog of game functions and mid-function taps for kiln.gate.functions. tools/registrygen/registrygen.py validates symbols against sigdb/symbols/, reflected types against sigdb/types/, and Win64 ABI registers, locks stable ids under schema/registry/ids.lock.json, and emits native/core/src/gate_functions_schema.g.h, native/core/abi/game_functions/{common,<area>}.g.h, native/core/abi/game_functions.g.h, and docs/kiln/modding/registries/<registry>.md.",
+  "type": "object",
+  "required": [
+    "registrySchema",
+    "registry",
+    "version",
+    "stability",
+    "doc",
+    "kind",
+    "entries"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "registrySchema": {
+      "const": 1
+    },
+    "registry": {
+      "type": "string",
+      "pattern": "^[a-z][A-Za-z0-9]*$",
+      "description": "Registry name in lower camel case (gameFunctions)."
+    },
+    "typeName": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Za-z0-9]*$",
+      "description": "PascalCase type name for generated references."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "Schema version: 0.x while experimental (0.<minor> breaking line), 1.0.0+ additive only."
+    },
+    "stability": {
+      "enum": [
+        "experimental",
+        "stable"
+      ]
+    },
+    "experimentalId": {
+      "type": "string",
+      "pattern": "^KILNX[0-9]{3}$"
+    },
+    "kind": {
+      "const": "function"
+    },
+    "doc": {
+      "type": "string",
+      "minLength": 1
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "stability": {
+            "const": "experimental"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "experimentalId"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "typeRef": {
+      "type": "string",
+      "pattern": "^(void|bool|s8|u8|s16|u16|s32|u32|s64|u64|f32|f64|xmm128|opaquePtr|constOpaquePtr|sretPtr|entityId|slotId|(enum|struct|ptr|constPtr|byval):[A-Za-z_][A-Za-z0-9_:<>,]*)$"
+    },
+    "regName": {
+      "type": "string",
+      "pattern": "^(r(ax|bx|cx|dx|si|di|bp|sp|8|9|10|11|12|13|14|15|flags|ip)|e(ax|bx|cx|dx|si|di|bp|sp)|[abcd]x|[abcd]l|(si|di|bp|sp)l?|r(8|9|10|11|12|13|14|15)[dwb]|xmm([0-9]|1[0-5])|trampoline_rsp|stack([0-9]|1[0-5]))$"
+    },
+    "param": {
+      "type": "object",
+      "required": [
+        "name",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9_]*$"
+        },
+        "type": {
+          "$ref": "#/$defs/typeRef"
+        },
+        "reg": {
+          "$ref": "#/$defs/regName"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "mutable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "regBinding": {
+      "type": "object",
+      "required": [
+        "name",
+        "reg",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9_]*$"
+        },
+        "reg": {
+          "$ref": "#/$defs/regName"
+        },
+        "type": {
+          "$ref": "#/$defs/typeRef"
+        }
+      }
+    },
+    "tap": {
+      "type": "object",
+      "required": [
+        "name",
+        "symbol",
+        "mode",
+        "reads"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]*$"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "enum": [
+            "observe",
+            "modify"
+          ]
+        },
+        "checked": {
+          "type": "boolean"
+        },
+        "mutatesMemory": {
+          "type": "boolean",
+          "description": "True when a tap with mode 'observe' (write_mask = 0) mutates pointed-to game or stack memory rather than CPU registers."
+        },
+        "capability": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/regBinding"
+          }
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/regBinding"
+          }
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "id",
+        "side",
+        "thread",
+        "symbol",
+        "callingConvention",
+        "stability",
+        "modes",
+        "params",
+        "returns"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]*\\.[a-z][A-Za-z0-9]*$"
+        },
+        "stableId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "side": {
+          "enum": [
+            "client",
+            "server",
+            "both"
+          ]
+        },
+        "thread": {
+          "enum": [
+            "serverTick",
+            "clientMain",
+            "render",
+            "jobWorker",
+            "any"
+          ]
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 1
+        },
+        "callingConvention": {
+          "enum": [
+            "win64"
+          ]
+        },
+        "stability": {
+          "enum": [
+            "internal",
+            "service",
+            "advanced"
+          ]
+        },
+        "modes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "call",
+              "observe",
+              "before",
+              "after",
+              "cancel",
+              "override"
+            ]
+          }
+        },
+        "capability": {
+          "type": "string",
+          "minLength": 1
+        },
+        "doc": {
+          "type": "string"
+        },
+        "stackArgs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/param"
+          }
+        },
+        "returns": {
+          "$ref": "#/$defs/typeRef"
+        },
+        "sret": {
+          "type": "boolean"
+        },
+        "returnSize": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "taps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tap"
+          }
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

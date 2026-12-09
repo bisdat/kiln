@@ -8643,6 +8643,112 @@
         }
       },
       "retired": {}
+    },
+    "gameFunctions": {
+      "id": 54,
+      "version": "0.1.0",
+      "since": "0.1.0",
+      "history": [
+        {
+          "version": "0.1.0"
+        }
+      ],
+      "fields": {
+        "ui.gameUiFrame": {
+          "id": 1,
+          "since": "0.1.0",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "ui/GameUiFrame",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": [
+            "slotLoaded",
+            "confirmInsert"
+          ]
+        },
+        "ui.recordFrame": {
+          "id": 2,
+          "since": "0.1.0",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "preview/RecordFrame",
+          "modes": [],
+          "taps": [
+            "entry",
+            "recordHook"
+          ]
+        },
+        "ui.dispatchCommand": {
+          "id": 3,
+          "since": "0.1.0",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "clientitems/UiDispatch",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "ui.commandLoop": {
+          "id": 4,
+          "since": "0.1.0",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "clientitems/UiCommandLoop",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": []
+        },
+        "items.equipItem": {
+          "id": 5,
+          "since": "0.1.0",
+          "kind": "function",
+          "side": "both",
+          "stability": "advanced",
+          "symbol": "items/EquipItem",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
+        },
+        "combat.applyDamage": {
+          "id": 6,
+          "since": "0.1.0",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "combat/ApplyDamage",
+          "modes": [],
+          "taps": [
+            "damageRaw",
+            "damageHit",
+            "damageTarget",
+            "damageFinal",
+            "damageQueued",
+            "damageQueuedFallback"
+          ]
+        }
+      },
+      "retired": {},
+      "kind": "function"
     }
   },
   "retiredRegistries": {}

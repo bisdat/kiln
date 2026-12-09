@@ -180,7 +180,7 @@ endforeach()
 # seam (core/tests/abi_headers/map_layers.c), so MSVC checks them on Windows.
 add_library(kiln-abi-headers OBJECT core/tests/abi_headers/world_first.c core/tests/abi_headers/abilities_first.c
             core/tests/abi_headers/both.cpp core/tests/abi_headers/items_storage.c
-            core/tests/abi_headers/map_layers.c)
+            core/tests/abi_headers/map_layers.c core/tests/abi_headers/gate_functions.c)
 target_include_directories(kiln-abi-headers PRIVATE core/abi)
 
 add_library(kiln-native-hello SHARED samples/native-hello/plugin.cpp)

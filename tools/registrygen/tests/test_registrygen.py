@@ -992,6 +992,8 @@ class Repository(unittest.TestCase):
         self.assertLessEqual({"balance", "drops", "items", "loot", "recipes", "skills", "stations", "buffs", "abilities", "world", "difficulty",
                               "limits", "lootRules", "randomLoot", "impacts"}, set(m.registries))
         for r in m.registries.values():
+            if r.function:
+                continue
             for f in r.rows:
                 self.assertIn(f.applies, ("now", "worldLoad", "restart"), f.qualified)
                 self.assertIn(f.spec.get("joinedClient"), rg.JOINED_CLIENT, f.qualified)

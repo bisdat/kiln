@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: MIT
+// gate: binder raw (kiln.gate.functions: canonical game-function registry and single-hook multiplexer)
+// In-core service publishing kiln.gate.functions v1 (abi/services/kiln_gate_functions.h): wires the portable
+// GameFunctionsCore engine (game_functions_core.cpp) to live sigdb, tick thread checks, owner registry,
+// kiln.hooks v2 typed/mid chains, SEH wrappers (hooks_seh.cpp), and state/hooks.json map extensions.
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <string_view>
+
+#include "../api.h"
+#include "../common.h"
+#include "../gates.h"
+#include "../image.h"
+#include "../log.h"
+#include "../registry.h"
+#include "../sigdb.h"
+#include "../tick.h"
+#include "game_functions_core.h"
+#include "game_functions_host.h"
+#include "hooks_chain.h"
+#include "hooks_internal.h"
+#include "hooks_patch_policy.h"
+#include "nlohmann/json.hpp"
+#include "service.h"
+
+namespace kiln::gate::game_functions {
+namespace {
+
+GameFunctionsCore* g_core = nullptr;
+KilnOwner g_owner = 0;
+KilnHandle g_retiring = 0;
+DWORD g_main_tid = 0;
+
+template <class R, class F>
+R guarded(const char* what, std::atomic<bool>& once, R fallback, F&& f) noexcept {
+    try {
+        return f();
+    } catch (const std::exception& e) {
+        if (!once.exchange(true)) {
+            try {
+                KLOG_E("game_functions: %s failed: %s", what, e.what());
+            } catch (...) {
+            }
+        }
+    } catch (...) {
+        if (!once.exchange(true)) {
+            try {
+                KLOG_E("game_functions: %s failed: unknown exception", what);
+            } catch (...) {
+            }
+        }
+    }
+    return fallback;
+}
+
+#define GF_GUARD(what, fallback, ...)                                                                                  \
+    do {                                                                                                               \
+        static std::atomic<bool> once_{false};                                                                         \
+        return guarded(what, once_, (fallback), [&] { __VA_ARGS__ });                                                  \
+    } while (0)
+
+// ---- Env wiring to kiln-core ----------------------------------------------------------------------------------------
+
+bool env_resolve_symbol(void*, std::string_view name, uintptr_t* out) {
+    return sigdb::symbol(name, out);
+}
+
+bool env_feature_on(void*, std::string_view capability) {
+    return sigdb::feature(capability) && !gates::is_held(capability);
+}
+
+bool env_on_thread(void*, uint32_t thread_kind) {
+    switch (thread_kind) {
+        case KILN_GF_THREAD_ANY: return true;
+        case KILN_GF_THREAD_SERVER_TICK: return tick::on_tick_thread();
+        case KILN_GF_THREAD_CLIENT_MAIN:
+            return tick::on_world_thread(KILN_WORLD_CLIENT) || tick::on_world_thread(KILN_WORLD_PREDICTION) ||
+                   (g_main_tid != 0 && GetCurrentThreadId() == g_main_tid);
+        case KILN_GF_THREAD_RENDER: return true;
+        case KILN_GF_THREAD_JOB_WORKER: return true;
+        default: return true;
+    }
+}
+
+std::string env_owner_name(void*, KilnOwner owner) {
+    return reg::owner_name(owner);
+}
+
+bool env_owner_alive(void*, KilnOwner owner) {
+    return owner == 0 || reg::owner_alive(owner);
+}
+
+bool env_owner_is_advanced_mod(void*, KilnOwner owner) {
+    if (owner == 0) return false;
+    if (kiln::service_owner(owner)) return false;
+    const std::string name = reg::owner_name(owner);
+    if (name.starts_with("kiln.")) return false;
+    return true;
+}
+
+KilnResult env_install_entry_hook(void*, uint32_t func_idx, uintptr_t target, uint32_t nstack, uint32_t sret_size,
+                                  bool checked, KilnTypedFn trampoline, void* trampoline_user, KilnHandle* out) {
+    if (!hooks::ensure_ready()) return KILN_ERR_UNAVAILABLE;
+    hooks::chain::Order order;
+    if (func_idx < functions_schema::kFunctionCount && functions_schema::kFunctions[func_idx].id) {
+        order.label = functions_schema::kFunctions[func_idx].id;
+    }
+    if (checked) {
+        uint32_t unchecked = 0;
+        const KilnResult rc = hooks::chain::install_typed(0, target, order, nstack, trampoline, trampoline_user, out,
+                                                          sret_size, &unchecked);
+        return hooks::chain::checked_install_result(rc, unchecked);
+    }
+    return hooks::chain::install_typed(0, target, order, nstack, trampoline, trampoline_user, out, sret_size, nullptr);
+}
+
+KilnResult env_install_tap_hook(void*, uint32_t func_idx, uint32_t tap_idx, uintptr_t target, bool checked,
+                                KilnMidFn trampoline, void* trampoline_user, KilnHandle* out) {
+    if (!hooks::ensure_ready()) return KILN_ERR_UNAVAILABLE;
+    hooks::chain::Order order;
+    if (func_idx < functions_schema::kFunctionCount) {
+        const auto& fd = functions_schema::kFunctions[func_idx];
+        if (fd.id && fd.taps && tap_idx < fd.tap_count && fd.taps[tap_idx].name) {
+            order.label = std::string(fd.id) + "#" + fd.taps[tap_idx].name;
+        }
+    }
+    if (checked) {
+        uint32_t unchecked = 0;
+        const KilnResult rc =
+            hooks::chain::install_mid(0, target, order, trampoline, trampoline_user, out, &unchecked);
+        return hooks::chain::checked_install_result(rc, unchecked);
+    }
+    return hooks::chain::install_mid(0, target, order, trampoline, trampoline_user, out, nullptr);
+}
+
+KilnResult env_call_original_frame(void*, KilnCallFrame* frame) {
+    return hooks::chain::call_original_frame(frame);
+}
+
+uintptr_t env_caller_of(void*, KilnHandle link) {
+    return hooks::chain::caller_of(link);
+}
+
+bool env_call_with_frame(void*, uintptr_t target, KilnCallFrame* frame, uint32_t nstack) {
+    return hooks::seh::call_gf_frame(reinterpret_cast<void*>(target), frame, nstack);
+}
+
+bool env_guarded_invoke_sub(void*, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
+                            volatile const bool* in_original) {
+    return hooks::seh::call_gf_sub(fn, call, user, in_original);
+}
+
+bool env_guarded_invoke_tap(void*, KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller, void* user) {
+    return hooks::seh::call_gf_tap(fn, regs, caller, user);
+}
+
+void env_notify_changed(void*) {
+    hooks::mark_map_dirty();
+}
+
+void KILN_CALL on_retiring(KilnOwner retiring, void*) {
+    if (!g_core) return;
+    static std::atomic<bool> once{false};
+    (void)guarded("on_retiring", once, uint32_t{0}, [retiring] {
+        const uint32_t removed = g_core->revoke_owner(retiring);
+        if (removed > 0) {
+            KLOG_I("game_functions: revoked %u subscription(s) of retiring owner %llu", removed,
+                   static_cast<unsigned long long>(retiring));
+        }
+        return removed;
+    });
+}
+
+// ---- hooks.json map extensions --------------------------------------------------------------------------------------
+
+bool parse_hex_rva(const nlohmann::ordered_json& v, uintptr_t* out) {
+    if (!v.is_string()) return false;
+    const std::string s = v.get<std::string>();
+    if (s.empty()) return false;
+    char* end = nullptr;
+    const unsigned long long parsed = std::strtoull(s.c_str(), &end, 16);
+    if (!end || *end != '\0') return false;
+    *out = static_cast<uintptr_t>(parsed);
+    return true;
+}
+
+void map_extension(void* json_ptr, const char* phase) {
+    if (!g_core || !json_ptr) return;
+    try {
+        annotate_map_targets(json_ptr, phase);
+        auto& doc = *static_cast<nlohmann::ordered_json*>(json_ptr);
+        const uintptr_t base = image().base;
+        if (doc.contains("codePatches") && doc["codePatches"].is_object() &&
+            doc["codePatches"].contains("rows") && doc["codePatches"]["rows"].is_array()) {
+            for (auto& row : doc["codePatches"]["rows"]) {
+                if (!row.is_object() || row.contains("gameFunction")) continue;
+                std::string label;
+                uintptr_t rva = 0;
+                if (base != 0 && row.contains("rva") && parse_hex_rva(row["rva"], &rva)) {
+                    label = g_core->resolve_address_string(base + rva);
+                }
+                if (label.empty() && row.contains("symbol") && row["symbol"].is_string()) {
+                    label = g_core->resolve_symbol_label(row["symbol"].get<std::string>());
+                }
+                if (!label.empty()) row["gameFunction"] = label;
+            }
+        }
+        const std::string text = g_core->report_json_string();
+        auto parsed = nlohmann::ordered_json::parse(text, nullptr, false);
+        if (parsed.is_object()) doc["gameFunctions"] = std::move(parsed);
+    } catch (const std::exception& e) {
+        static std::atomic<bool> once{false};
+        if (!once.exchange(true)) KLOG_W("game_functions: hooks.json section skipped: %s", e.what());
+    } catch (...) {
+        static std::atomic<bool> once{false};
+        if (!once.exchange(true)) KLOG_W("game_functions: hooks.json section skipped");
+    }
+}
+
+// ---- C ABI Table ----------------------------------------------------------------------------------------------------
+
+KilnResult KILN_CALL t_find(KilnStr id, KilnGameFuncInfo* out) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("find", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->find(id, out););
+}
+KilnResult KILN_CALL t_find_by_symbol(KilnStr sym, KilnGameFuncInfo* out) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("find_by_symbol", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->find_by_symbol(sym, out););
+}
+KilnResult KILN_CALL t_info(uint32_t sid, KilnGameFuncInfo* out) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("info", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->info(sid, out););
+}
+uint32_t KILN_CALL t_count(void) {
+    return g_core ? g_core->count() : 0u;
+}
+KilnResult KILN_CALL t_at(uint32_t index, KilnGameFuncInfo* out) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("at", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->at(index, out););
+}
+KilnResult KILN_CALL t_tap_info(uint32_t sid, uint32_t ti, KilnGameFuncTapInfo* out) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("tap_info", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->tap_info(sid, ti, out););
+}
+KilnResult KILN_CALL t_subscribe(KilnOwner o, const KilnGameFuncSubDesc* d, KilnGameFuncFn fn, void* u,
+                                 KilnHandle* out) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("subscribe", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->subscribe(o, d, fn, u, out););
+}
+KilnResult KILN_CALL t_subscribe_tap(KilnOwner o, const KilnGameFuncTapDesc* d, KilnGameTapFn fn, void* u,
+                                     KilnHandle* out) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("subscribe_tap", static_cast<KilnResult>(KILN_ERR_INTERNAL),
+             return g_core->subscribe_tap(o, d, fn, u, out););
+}
+KilnResult KILN_CALL t_unsubscribe(KilnHandle h) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("unsubscribe", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->unsubscribe(h););
+}
+uint32_t KILN_CALL t_revoke_owner(KilnOwner o) {
+    if (!g_core) return 0u;
+    GF_GUARD("revoke_owner", uint32_t{0}, return g_core->revoke_owner(o););
+}
+KilnResult KILN_CALL t_call(KilnOwner o, uint32_t sid, KilnCallFrame* f) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("call", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->call(o, sid, f););
+}
+KilnResult KILN_CALL t_call_original(KilnGameFuncCall* call) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("call_original", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->call_original(call););
+}
+KilnResult KILN_CALL t_set_fake(uint32_t sid, KilnGameFuncFakeFn fn, void* u, KilnHandle* out) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("set_fake", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->set_fake(sid, fn, u, out););
+}
+KilnResult KILN_CALL t_clear_fake(KilnHandle h) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("clear_fake", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->clear_fake(h););
+}
+KilnResult KILN_CALL t_invoke_hook_for_test(uint32_t sid, KilnCallFrame* f, uintptr_t caller) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("invoke_hook_for_test", static_cast<KilnResult>(KILN_ERR_INTERNAL),
+             return g_core->invoke_hook_for_test(sid, f, caller););
+}
+KilnResult KILN_CALL t_trigger_tap_for_test(uint32_t sid, uint32_t ti, KilnRegisters* r, uintptr_t caller) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("trigger_tap_for_test", static_cast<KilnResult>(KILN_ERR_INTERNAL),
+             return g_core->trigger_tap_for_test(sid, ti, r, caller););
+}
+KilnResult KILN_CALL t_resolve_address(uintptr_t addr, char* buf, size_t cap, size_t* out_len) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("resolve_address", static_cast<KilnResult>(KILN_ERR_INTERNAL),
+             return g_core->resolve_address(addr, buf, cap, out_len););
+}
+KilnResult KILN_CALL t_report_json(char* buf, size_t cap, size_t* out_len) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("report_json", static_cast<KilnResult>(KILN_ERR_INTERNAL),
+             return g_core->report_json(buf, cap, out_len););
+}
+
+const KilnGateFunctionsApi kTable = {
+    {sizeof(KilnGateFunctionsApi), KILN_GATE_FUNCTIONS_VERSION},
+    &t_find,
+    &t_find_by_symbol,
+    &t_info,
+    &t_count,
+    &t_at,
+    &t_tap_info,
+    &t_subscribe,
+    &t_subscribe_tap,
+    &t_unsubscribe,
+    &t_revoke_owner,
+    &t_call,
+    &t_call_original,
+    &t_set_fake,
+    &t_clear_fake,
+    &t_invoke_hook_for_test,
+    &t_trigger_tap_for_test,
+    &t_resolve_address,
+    &t_report_json,
+};
+
+bool init() {
+    if (g_core) return true;
+    g_main_tid = GetCurrentThreadId();
+    GameFunctionsEnv env{};
+    env.side = image().side;
+    env.image_base = image().base;
+    env.image_size = image().size;
+    env.resolve_symbol = &env_resolve_symbol;
+    env.feature_on = &env_feature_on;
+    env.on_thread = &env_on_thread;
+    env.owner_name = &env_owner_name;
+    env.owner_alive = &env_owner_alive;
+    env.owner_is_advanced_mod = &env_owner_is_advanced_mod;
+    env.install_entry_hook = &env_install_entry_hook;
+    env.install_tap_hook = &env_install_tap_hook;
+    env.call_original_frame = &env_call_original_frame;
+    env.caller_of = &env_caller_of;
+    env.call_with_frame = &env_call_with_frame;
+    env.guarded_invoke_sub = &env_guarded_invoke_sub;
+    env.guarded_invoke_tap = &env_guarded_invoke_tap;
+    env.notify_changed = &env_notify_changed;
+    env.ctx = nullptr;
+
+    g_core = new GameFunctionsCore(env);  // process lifetime: consumers hold the table until exit
+    g_owner = reg::owner_create(KILN_GATE_FUNCTIONS_SERVICE);
+    if (reg::add_owner_retiring(g_owner, &on_retiring, nullptr, &g_retiring) != KILN_OK) {
+        KLOG_W("game_functions: no owner-retiring observer: removed owners' subscriptions are not auto-revoked");
+    }
+    hooks::add_map_extension(&map_extension);
+    KLOG_I("game_functions: ready (%u cataloged functions)", g_core->count());
+    return true;
+}
+
+}  // namespace
+
+// ---- game_functions_host.h ------------------------------------------------------------------------------------------
+
+const KilnGateFunctionsApi* table() { return g_core ? &kTable : nullptr; }
+
+std::string resolve_address_label(uintptr_t addr) {
+    return g_core ? g_core->resolve_address_string(addr) : std::string();
+}
+
+std::string report_json_text() {
+    return g_core ? g_core->report_json_string() : std::string();
+}
+
+void annotate_map_targets(void* json_ptr, const char*) {
+    if (!g_core || !json_ptr) return;
+    try {
+        auto& doc = *static_cast<nlohmann::ordered_json*>(json_ptr);
+        if (!doc.contains("targets") || !doc["targets"].is_array()) return;
+        const uintptr_t base = image().base;
+        for (auto& t : doc["targets"]) {
+            if (!t.is_object() || t.contains("gameFunction")) continue;
+            if (t.contains("module") && t["module"].is_string()) continue;
+            std::string label;
+            uintptr_t rva = 0;
+            if (base != 0 && t.contains("rva") && parse_hex_rva(t["rva"], &rva)) {
+                label = g_core->resolve_address_string(base + rva);
+            }
+            if (label.empty() && t.contains("symbol") && t["symbol"].is_string()) {
+                label = g_core->resolve_symbol_label(t["symbol"].get<std::string>());
+            }
+            if (!label.empty()) t["gameFunction"] = label;
+        }
+    } catch (...) {
+    }
+}
+
+KILN_SERVICE(game_functions, KILN_GATE_FUNCTIONS_SERVICE, KILN_GATE_FUNCTIONS_VERSION, &kTable, &init);
+
+}  // namespace kiln::gate::game_functions

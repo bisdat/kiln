@@ -519,6 +519,21 @@ json gate_members(const GateInputs& in, const GateCaps& caps) {
             if (d.is_object() && declared.size() < caps.rows) declared.push_back(d);
         out["declared"] = std::move(declared);
     }
+    if (in.game_functions.is_object()) {
+        const json& gf = in.game_functions;
+        json out_gf = {{"format", gf.value("format", 1)}};
+        out_gf["counts"] = gf.contains("counts") && gf["counts"].is_object() ? gf["counts"] : json::object();
+        size_t fn_cut = 0, cf_cut = 0;
+        out_gf["functions"] = first_rows(gf, "functions", caps.rows, &fn_cut);
+        out_gf["conflicts"] = first_rows(gf, "conflicts", caps.rows, &cf_cut);
+        if (fn_cut || cf_cut) {
+            json gf_trunc = json::object();
+            if (fn_cut) gf_trunc["functions"] = fn_cut;
+            if (cf_cut) gf_trunc["conflicts"] = cf_cut;
+            out_gf["truncated"] = std::move(gf_trunc);
+        }
+        out["gameFunctions"] = std::move(out_gf);
+    }
     return out;
 }
 
@@ -534,7 +549,7 @@ std::string splice_members(const std::string& text, const json& members) {
     const size_t before = close == 0 ? std::string::npos : text.find_last_not_of(" \t\r\n", close - 1);
     bool empty = before == std::string::npos || text[before] == '{';
     std::string add;
-    for (const char* name : {"gate", "instance", "raw", "events", "actions", "loaders", "declared"}) {
+    for (const char* name : {"gate", "instance", "raw", "events", "actions", "loaders", "declared", "gameFunctions"}) {
         const auto it = members.find(name);
         if (it == members.end()) continue;
         add += std::string(empty ? "" : ",") + "\"" + name + "\":" + it->dump(-1, ' ', false, json::error_handler_t::replace);

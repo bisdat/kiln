@@ -1,0 +1,1723 @@
+// SPDX-License-Identifier: MIT
+// gate: binder raw (kiln.gate.functions portable core multiplexer engine)
+// Portable C++20 core multiplexer for kiln.gate.functions v1 (game_functions_core.h).
+#include "game_functions_core.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "nlohmann/json.hpp"
+
+namespace kiln::gate {
+
+void apply_reg_write_mask(KilnRegisters* dst, const KilnRegisters& src, uint64_t mask) noexcept {
+    if (!dst || mask == 0) return;
+    if (mask & KILN_GF_REG_XMM0) dst->xmm0 = src.xmm0;
+    if (mask & KILN_GF_REG_XMM1) dst->xmm1 = src.xmm1;
+    if (mask & KILN_GF_REG_XMM2) dst->xmm2 = src.xmm2;
+    if (mask & KILN_GF_REG_XMM3) dst->xmm3 = src.xmm3;
+    if (mask & KILN_GF_REG_XMM4) dst->xmm4 = src.xmm4;
+    if (mask & KILN_GF_REG_XMM5) dst->xmm5 = src.xmm5;
+    if (mask & KILN_GF_REG_XMM6) dst->xmm6 = src.xmm6;
+    if (mask & KILN_GF_REG_XMM7) dst->xmm7 = src.xmm7;
+    if (mask & KILN_GF_REG_XMM8) dst->xmm8 = src.xmm8;
+    if (mask & KILN_GF_REG_XMM9) dst->xmm9 = src.xmm9;
+    if (mask & KILN_GF_REG_XMM10) dst->xmm10 = src.xmm10;
+    if (mask & KILN_GF_REG_XMM11) dst->xmm11 = src.xmm11;
+    if (mask & KILN_GF_REG_XMM12) dst->xmm12 = src.xmm12;
+    if (mask & KILN_GF_REG_XMM13) dst->xmm13 = src.xmm13;
+    if (mask & KILN_GF_REG_XMM14) dst->xmm14 = src.xmm14;
+    if (mask & KILN_GF_REG_XMM15) dst->xmm15 = src.xmm15;
+    if (mask & KILN_GF_REG_RAX) dst->rax = src.rax;
+    if (mask & KILN_GF_REG_RBX) dst->rbx = src.rbx;
+    if (mask & KILN_GF_REG_RCX) dst->rcx = src.rcx;
+    if (mask & KILN_GF_REG_RDX) dst->rdx = src.rdx;
+    if (mask & KILN_GF_REG_RSI) dst->rsi = src.rsi;
+    if (mask & KILN_GF_REG_RDI) dst->rdi = src.rdi;
+    if (mask & KILN_GF_REG_RBP) dst->rbp = src.rbp;
+    if (mask & KILN_GF_REG_RSP) dst->rsp = src.rsp;
+    if (mask & KILN_GF_REG_R8) dst->r8 = src.r8;
+    if (mask & KILN_GF_REG_R9) dst->r9 = src.r9;
+    if (mask & KILN_GF_REG_R10) dst->r10 = src.r10;
+    if (mask & KILN_GF_REG_R11) dst->r11 = src.r11;
+    if (mask & KILN_GF_REG_R12) dst->r12 = src.r12;
+    if (mask & KILN_GF_REG_R13) dst->r13 = src.r13;
+    if (mask & KILN_GF_REG_R14) dst->r14 = src.r14;
+    if (mask & KILN_GF_REG_R15) dst->r15 = src.r15;
+    if (mask & KILN_GF_REG_RFLAGS) dst->rflags = src.rflags;
+    if (mask & KILN_GF_REG_TRAMPOLINE_RSP) dst->trampoline_rsp = src.trampoline_rsp;
+    if (mask & KILN_GF_REG_RIP) dst->rip = src.rip;
+}
+
+namespace {
+
+constexpr uintptr_t kTapOverlapBytes = 5u;
+constexpr uintptr_t kFuncBodyWindow = 0x4000u;
+constexpr uint32_t kKnownSubFlags = KILN_GF_SUB_CHECKED | KILN_GF_SUB_ADVANCED_MOD;
+
+inline std::string_view sv(KilnStr s) noexcept {
+    return s.ptr && s.len ? std::string_view(s.ptr, s.len) : std::string_view();
+}
+
+inline bool str_valid(KilnStr s) noexcept { return s.len == 0 || s.ptr != nullptr; }
+
+inline std::string safe_cstr(const char* p) { return p ? std::string(p) : std::string(); }
+
+inline bool side_matches(uint32_t env_side, uint32_t func_side_mask) noexcept {
+    const uint32_t bit = (env_side == KILN_SIDE_SERVER) ? KILN_GF_SIDE_SERVER
+                         : (env_side == KILN_SIDE_CLIENT) ? KILN_GF_SIDE_CLIENT
+                                                          : 0u;
+    return (func_side_mask & bit) != 0;
+}
+
+inline uintptr_t compute_rva(uintptr_t addr, uintptr_t base, size_t size) noexcept {
+    if (!addr || !base || addr < base) return 0;
+    if (size != 0 && addr >= base + size) return 0;
+    return addr - base;
+}
+
+template <size_t N>
+void copy_field(char (&dst)[N], std::string_view src) noexcept {
+    const size_t n = std::min(src.size(), N - 1);
+    if (n) std::memcpy(dst, src.data(), n);
+    dst[n] = '\0';
+}
+
+KilnResult copy_out(const std::string& text, char* buf, size_t cap, size_t* out_len) noexcept {
+    if (!buf && cap > 0) return KILN_ERR_INVALID_ARGUMENT;
+    if (out_len) *out_len = text.size();
+    if (cap > 0) {
+        const size_t n = std::min(text.size(), cap - 1);
+        if (n) std::memcpy(buf, text.data(), n);
+        buf[n] = '\0';
+    }
+    return text.size() + 1 <= cap ? KILN_OK : KILN_ERR_BUFFER_TOO_SMALL;
+}
+
+std::string hex_str(uintptr_t v) {
+    char b[32];
+    std::snprintf(b, sizeof(b), "0x%llx", static_cast<unsigned long long>(v));
+    return b;
+}
+
+const char* side_name_of(uint32_t side_mask) noexcept {
+    if (side_mask == KILN_GF_SIDE_SERVER) return "server";
+    if (side_mask == KILN_GF_SIDE_CLIENT) return "client";
+    if (side_mask == KILN_GF_SIDE_BOTH) return "both";
+    return "unknown";
+}
+
+const char* stability_name_of(uint32_t st) noexcept {
+    switch (st) {
+        case KILN_GF_STABILITY_INTERNAL: return "internal";
+        case KILN_GF_STABILITY_SERVICE: return "service";
+        case KILN_GF_STABILITY_ADVANCED: return "advanced";
+        default: return "unknown";
+    }
+}
+
+const char* state_name_of(uint32_t st) noexcept {
+    switch (st) {
+        case KILN_GF_STATE_UNRESOLVED: return "unresolved";
+        case KILN_GF_STATE_RESOLVED: return "resolved";
+        case KILN_GF_STATE_HOOKED: return "hooked";
+        case KILN_GF_STATE_FAULTED: return "faulted";
+        case KILN_GF_STATE_UNAVAILABLE: return "unavailable";
+        default: return "unknown";
+    }
+}
+
+const char* phase_name_of(uint32_t ph) noexcept {
+    switch (ph) {
+        case KILN_GF_PHASE_OBSERVE: return "observe";
+        case KILN_GF_PHASE_BEFORE: return "before";
+        case KILN_GF_PHASE_AFTER: return "after";
+        case KILN_GF_PHASE_OVERRIDE: return "override";
+        default: return "unknown";
+    }
+}
+
+const char* tap_mode_name_of(uint32_t m) noexcept {
+    return m == KILN_GF_TAP_MODIFY ? "modify" : "observe";
+}
+
+uint32_t phase_required_mode(uint32_t phase) noexcept {
+    switch (phase) {
+        case KILN_GF_PHASE_OBSERVE: return KILN_GF_MODE_OBSERVE;
+        case KILN_GF_PHASE_BEFORE: return KILN_GF_MODE_BEFORE;
+        case KILN_GF_PHASE_AFTER: return KILN_GF_MODE_AFTER;
+        case KILN_GF_PHASE_OVERRIDE: return KILN_GF_MODE_OVERRIDE;
+        default: return 0u;
+    }
+}
+
+struct SubRecord {
+    KilnHandle handle = 0;
+    KilnOwner owner = 0;
+    uint32_t phase = 0;
+    int32_t priority = 0;
+    uint64_t seq = 0;
+    std::string owner_name;
+    std::string label;
+    KilnGameFuncFn fn = nullptr;
+    void* user = nullptr;
+    KilnGameFuncDestroyFn destroy_user = nullptr;
+    std::atomic<bool> active{true};
+    std::atomic<bool> faulted{false};
+
+    ~SubRecord() {
+        if (destroy_user) destroy_user(user);
+    }
+};
+
+struct TapSubRecord {
+    KilnHandle handle = 0;
+    KilnOwner owner = 0;
+    uint32_t mode = 0;
+    int32_t priority = 0;
+    uint64_t seq = 0;
+    std::string owner_name;
+    std::string label;
+    KilnGameTapFn fn = nullptr;
+    void* user = nullptr;
+    KilnGameFuncDestroyFn destroy_user = nullptr;
+    std::atomic<bool> active{true};
+    std::atomic<bool> faulted{false};
+
+    ~TapSubRecord() {
+        if (destroy_user) destroy_user(user);
+    }
+};
+
+struct FakeRecord {
+    KilnHandle handle = 0;
+    KilnGameFuncFakeFn fn = nullptr;
+    void* user = nullptr;
+};
+
+struct EntryPlan {
+    std::vector<std::shared_ptr<SubRecord>> before;     // priority DESC, seq ASC
+    std::vector<std::shared_ptr<SubRecord>> overrides;  // seq ASC (back() = later-wins)
+    std::vector<std::shared_ptr<SubRecord>> after;      // priority ASC, seq DESC (LIFO)
+    std::vector<std::shared_ptr<SubRecord>> observe;    // priority DESC, seq ASC
+};
+
+struct TapPlan {
+    std::vector<std::shared_ptr<TapSubRecord>> subs;  // priority DESC, seq ASC
+};
+
+struct OrigContext {
+    static constexpr uint64_t kMagic = 0x4B47464F52494731ull;
+    uint64_t magic = kMagic;
+    GameFunctionsCore* core = nullptr;
+    KilnGameFuncCall* expected_call = nullptr;
+    KilnCallFrame* frame = nullptr;
+    std::shared_ptr<FakeRecord> fake;
+    bool from_live_hook = true;
+    bool called = false;
+    volatile bool in_original = false;
+    uint64_t saved_rax = 0;
+    uint8_t saved_xmm0r[16]{};
+    OrigContext* prev = nullptr;
+};
+
+thread_local OrigContext* t_orig_top = nullptr;
+
+struct OrigScope {
+    OrigContext& ctx;
+    explicit OrigScope(OrigContext& c) noexcept : ctx(c) {
+        ctx.prev = t_orig_top;
+        t_orig_top = &ctx;
+    }
+    ~OrigScope() {
+        t_orig_top = ctx.prev;
+        ctx.magic = 0;
+    }
+    OrigScope(const OrigScope&) = delete;
+    OrigScope& operator=(const OrigScope&) = delete;
+};
+
+enum class HandleKind : uint8_t { Entry, Tap };
+
+struct HandleEntry {
+    HandleKind kind = HandleKind::Entry;
+    uint32_t func_idx = 0;
+    uint32_t tap_idx = 0;
+};
+
+// Active instance for GameFunctionsCore::table().
+std::atomic<GameFunctionsCore*> g_bound_core{nullptr};
+
+}  // namespace
+
+struct GameFunctionsCore::Impl {
+    struct TapState {
+        GameFunctionsCore* core = nullptr;
+        uint32_t func_idx = 0;
+        uint32_t tap_idx = 0;
+        functions_schema::TapDesc desc{};
+        std::string name;
+        std::string symbol;
+        std::string capability;
+        uintptr_t address = 0;
+        uintptr_t rva = 0;
+        bool hooked = false;
+        std::atomic<KilnHandle> hook_handle{0};
+        std::atomic<uint64_t> fault_count{0};
+        std::vector<std::shared_ptr<TapSubRecord>> subs;
+        std::shared_ptr<const TapPlan> plan = std::make_shared<TapPlan>();
+    };
+
+    struct FuncState {
+        GameFunctionsCore* core = nullptr;
+        uint32_t index = 0;
+        functions_schema::FuncDesc desc{};
+        bool has_sig = false;
+        KilnSig sig{};
+        std::string id;
+        std::string display_name;
+        std::string symbol;
+        std::string capability;
+        uintptr_t address = 0;
+        uintptr_t rva = 0;
+        bool hooked = false;
+        std::atomic<KilnHandle> hook_handle{0};
+        std::atomic<uint64_t> call_count{0};
+        std::atomic<uint64_t> fault_count{0};
+        std::vector<std::shared_ptr<SubRecord>> subs;
+        std::shared_ptr<const EntryPlan> plan = std::make_shared<EntryPlan>();
+        std::shared_ptr<FakeRecord> fake;
+        std::deque<TapState> taps;  // deque: pointers stay stable for mid-hook trampoline user data
+    };
+
+    GameFunctionsCore* owner_core = nullptr;
+    Env env;
+    std::deque<FuncState> funcs;  // deque: pointers stay stable for typed-hook trampoline user data
+    std::unordered_map<std::string, uint32_t> by_id;
+    std::unordered_map<std::string, uint32_t> by_symbol;
+    std::unordered_map<uint32_t, uint32_t> by_stable_id;
+    std::unordered_map<std::string, std::pair<uint32_t, uint32_t>> tap_by_symbol;
+
+    std::mutex install_mu;  // lock order: install_mu < mu
+    std::mutex mu;
+    uint64_t next_handle = 1;
+    uint64_t next_seq = 1;
+    std::unordered_map<KilnHandle, HandleEntry> handles;
+    std::unordered_map<KilnHandle, uint32_t> fake_handles;
+
+    // Static trampolines installed into kiln.hooks (one per function / one per tap).
+    static uintptr_t KILN_CALL entry_trampoline(KilnCallFrame* frame, void* user) {
+        auto* fn = static_cast<FuncState*>(user);
+        if (!fn || !fn->core || !frame) return KILN_TYPED_CONTINUE;
+        uintptr_t caller = 0;
+        if (fn->core->impl_->env.caller_of) {
+            const KilnHandle link = frame->slot ? frame->slot : fn->hook_handle.load(std::memory_order_acquire);
+            if (link) caller = fn->core->impl_->env.caller_of(fn->core->impl_->env.ctx, link);
+        }
+        (void)fn->core->dispatch_entry(fn->index, frame, caller);
+        return KILN_TYPED_SKIP;
+    }
+
+    static void KILN_CALL tap_trampoline(KilnRegisters* regs, void* user) {
+        auto* tap = static_cast<TapState*>(user);
+        if (!tap || !tap->core || !regs) return;
+        uintptr_t caller = 0;
+        if (tap->core->impl_->env.caller_of) {
+            const KilnHandle link = tap->hook_handle.load(std::memory_order_acquire);
+            if (link) caller = tap->core->impl_->env.caller_of(tap->core->impl_->env.ctx, link);
+        }
+        tap->core->dispatch_tap(tap->func_idx, tap->tap_idx, regs, caller);
+    }
+
+    bool owner_is_alive(KilnOwner o) const {
+        if (o == 0) return true;
+        return !env.owner_alive || env.owner_alive(env.ctx, o);
+    }
+
+    bool owner_is_adv_mod(KilnOwner o) const {
+        if (o == 0) return false;
+        return env.owner_is_advanced_mod && env.owner_is_advanced_mod(env.ctx, o);
+    }
+
+    std::string name_of_owner(KilnOwner o) const {
+        if (env.owner_name) {
+            std::string n = env.owner_name(env.ctx, o);
+            if (!n.empty()) return n;
+        }
+        return o == 0 ? std::string("kiln") : ("owner:" + std::to_string(o));
+    }
+
+    bool capability_enabled(std::string_view cap) const {
+        if (cap.empty()) return true;
+        return !env.feature_on || env.feature_on(env.ctx, cap);
+    }
+
+    static std::shared_ptr<const EntryPlan> build_entry_plan(const std::vector<std::shared_ptr<SubRecord>>& subs) {
+        auto p = std::make_shared<EntryPlan>();
+        for (const auto& s : subs) {
+            if (!s->active.load(std::memory_order_acquire)) continue;
+            switch (s->phase) {
+                case KILN_GF_PHASE_BEFORE: p->before.push_back(s); break;
+                case KILN_GF_PHASE_OVERRIDE: p->overrides.push_back(s); break;
+                case KILN_GF_PHASE_AFTER: p->after.push_back(s); break;
+                case KILN_GF_PHASE_OBSERVE: p->observe.push_back(s); break;
+                default: break;
+            }
+        }
+        // before: priority DESC, seq ASC (outermost first: 110 -> 100 -> 90 -> 0)
+        std::sort(p->before.begin(), p->before.end(), [](const auto& a, const auto& b) {
+            return a->priority != b->priority ? a->priority > b->priority : a->seq < b->seq;
+        });
+        // overrides: seq ASC (overrides.back() is later-wins)
+        std::sort(p->overrides.begin(), p->overrides.end(), [](const auto& a, const auto& b) {
+            return a->seq < b->seq;
+        });
+        // after: priority ASC, seq DESC (LIFO nesting: 0 -> 90 -> 100 -> 110)
+        std::sort(p->after.begin(), p->after.end(), [](const auto& a, const auto& b) {
+            return a->priority != b->priority ? a->priority < b->priority : a->seq > b->seq;
+        });
+        // observe: priority DESC, seq ASC
+        std::sort(p->observe.begin(), p->observe.end(), [](const auto& a, const auto& b) {
+            return a->priority != b->priority ? a->priority > b->priority : a->seq < b->seq;
+        });
+        return p;
+    }
+
+    static std::shared_ptr<const TapPlan> build_tap_plan(const std::vector<std::shared_ptr<TapSubRecord>>& subs) {
+        auto p = std::make_shared<TapPlan>();
+        for (const auto& s : subs) {
+            if (!s->active.load(std::memory_order_acquire)) continue;
+            p->subs.push_back(s);
+        }
+        std::sort(p->subs.begin(), p->subs.end(), [](const auto& a, const auto& b) {
+            return a->priority != b->priority ? a->priority > b->priority : a->seq < b->seq;
+        });
+        return p;
+    }
+
+    uint32_t compute_func_state(const FuncState& fn, bool cap_on) const noexcept {
+        if (!side_matches(env.side, fn.desc.side)) return KILN_GF_STATE_UNAVAILABLE;
+        if (fn.hooked) return KILN_GF_STATE_HOOKED;
+        if (!cap_on) return KILN_GF_STATE_UNAVAILABLE;
+        if (fn.address != 0) return KILN_GF_STATE_RESOLVED;
+        return KILN_GF_STATE_UNRESOLVED;
+    }
+
+    uint32_t compute_tap_state(const FuncState& fn, const TapState& tap, bool cap_on) const noexcept {
+        if (!side_matches(env.side, fn.desc.side)) return KILN_GF_STATE_UNAVAILABLE;
+        if (tap.hooked) return KILN_GF_STATE_HOOKED;
+        if (!cap_on) return KILN_GF_STATE_UNAVAILABLE;
+        if (tap.address != 0) return KILN_GF_STATE_RESOLVED;
+        return KILN_GF_STATE_UNRESOLVED;
+    }
+
+    void fill_func_info(uint32_t idx, KilnGameFuncInfo* out) {
+        const FuncState& fn = funcs[idx];
+        const bool cap_on = capability_enabled(fn.capability);
+        std::memset(out, 0, sizeof(KilnGameFuncInfo));
+        out->size = sizeof(KilnGameFuncInfo);
+        out->stable_id = fn.desc.stable_id;
+        out->side = fn.desc.side;
+        out->thread = fn.desc.thread;
+        out->stability = fn.desc.stability;
+        out->modes = fn.desc.modes;
+        out->tap_count = static_cast<uint32_t>(fn.taps.size());
+        {
+            std::lock_guard l(mu);
+            out->state = compute_func_state(fn, cap_on);
+            uint32_t sub_cnt = 0;
+            uint32_t ov_cnt = 0;
+            for (const auto& s : fn.subs) {
+                if (!s->active.load(std::memory_order_acquire)) continue;
+                ++sub_cnt;
+                if (s->phase == KILN_GF_PHASE_OVERRIDE) ++ov_cnt;
+            }
+            out->subscriber_count = sub_cnt;
+            out->override_count = ov_cnt;
+            out->conflict_count = ov_cnt >= 2 ? 1u : 0u;
+            out->address = fn.address;
+            out->rva = fn.rva;
+        }
+        copy_field(out->id, fn.id);
+        copy_field(out->symbol, fn.symbol);
+        copy_field(out->capability, fn.capability);
+        copy_field(out->display_name, fn.display_name);
+    }
+
+    void fill_tap_info(uint32_t func_idx, uint32_t tap_idx, KilnGameFuncTapInfo* out) {
+        const FuncState& fn = funcs[func_idx];
+        const TapState& tap = fn.taps[tap_idx];
+        const bool cap_on = capability_enabled(tap.capability);
+        std::memset(out, 0, sizeof(KilnGameFuncTapInfo));
+        out->size = sizeof(KilnGameFuncTapInfo);
+        out->func_id = fn.desc.stable_id;
+        out->tap_index = tap_idx;
+        out->mode = tap.desc.mode;
+        out->checked = tap.desc.checked ? 1u : 0u;
+        out->read_mask = tap.desc.read_mask;
+        out->write_mask = tap.desc.write_mask;
+        {
+            std::lock_guard l(mu);
+            out->state = compute_tap_state(fn, tap, cap_on);
+            uint32_t sub_cnt = 0;
+            for (const auto& s : tap.subs) {
+                if (s->active.load(std::memory_order_acquire)) ++sub_cnt;
+            }
+            out->subscriber_count = sub_cnt;
+            out->address = tap.address;
+            out->rva = tap.rva;
+        }
+        copy_field(out->name, tap.name);
+        copy_field(out->symbol, tap.symbol);
+        copy_field(out->capability, tap.capability);
+    }
+
+    uintptr_t ensure_func_resolved(uint32_t func_idx) {
+        FuncState& fn = funcs[func_idx];
+        {
+            std::lock_guard l(mu);
+            if (fn.address != 0) return fn.address;
+        }
+        if (!env.resolve_symbol || fn.symbol.empty() || !side_matches(env.side, fn.desc.side)) return 0;
+        uintptr_t addr = 0;
+        if (!env.resolve_symbol(env.ctx, fn.symbol, &addr) || addr == 0) return 0;
+        std::lock_guard l(mu);
+        if (fn.address == 0) {
+            fn.address = addr;
+            fn.rva = compute_rva(addr, env.image_base, env.image_size);
+        }
+        return fn.address;
+    }
+
+    uintptr_t ensure_tap_resolved(uint32_t func_idx, uint32_t tap_idx) {
+        FuncState& fn = funcs[func_idx];
+        TapState& tap = fn.taps[tap_idx];
+        {
+            std::lock_guard l(mu);
+            if (tap.address != 0) return tap.address;
+        }
+        if (!env.resolve_symbol || tap.symbol.empty() || !side_matches(env.side, fn.desc.side)) return 0;
+        uintptr_t addr = 0;
+        if (!env.resolve_symbol(env.ctx, tap.symbol, &addr) || addr == 0) return 0;
+        std::lock_guard l(mu);
+        if (tap.address == 0) {
+            tap.address = addr;
+            tap.rva = compute_rva(addr, env.image_base, env.image_size);
+        }
+        return tap.address;
+    }
+
+    void remove_faulted_sub(uint32_t func_idx, KilnHandle handle) {
+        std::shared_ptr<SubRecord> dropped;
+        std::shared_ptr<const EntryPlan> old_plan;
+        bool changed = false;
+        {
+            std::lock_guard l(mu);
+            FuncState& fn = funcs[func_idx];
+            auto it = std::find_if(fn.subs.begin(), fn.subs.end(),
+                                   [handle](const auto& s) { return s->handle == handle; });
+            if (it != fn.subs.end()) {
+                dropped = std::move(*it);
+                fn.subs.erase(it);
+                handles.erase(handle);
+                old_plan = std::move(fn.plan);
+                fn.plan = build_entry_plan(fn.subs);
+                changed = true;
+            }
+        }
+        old_plan.reset();
+        dropped.reset();
+        if (changed && env.notify_changed) env.notify_changed(env.ctx);
+    }
+
+    void remove_faulted_tap_sub(uint32_t func_idx, uint32_t tap_idx, KilnHandle handle) {
+        std::shared_ptr<TapSubRecord> dropped;
+        std::shared_ptr<const TapPlan> old_plan;
+        bool changed = false;
+        {
+            std::lock_guard l(mu);
+            TapState& tap = funcs[func_idx].taps[tap_idx];
+            auto it = std::find_if(tap.subs.begin(), tap.subs.end(),
+                                   [handle](const auto& s) { return s->handle == handle; });
+            if (it != tap.subs.end()) {
+                dropped = std::move(*it);
+                tap.subs.erase(it);
+                handles.erase(handle);
+                old_plan = std::move(tap.plan);
+                tap.plan = build_tap_plan(tap.subs);
+                changed = true;
+            }
+        }
+        old_plan.reset();
+        dropped.reset();
+        if (changed && env.notify_changed) env.notify_changed(env.ctx);
+    }
+
+    bool invoke_sub(KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
+                    volatile const bool* in_original = nullptr) const {
+        if (env.guarded_invoke_sub) return env.guarded_invoke_sub(env.ctx, fn, call, user, in_original);
+        fn(call, user);
+        return true;
+    }
+
+    bool invoke_tap(KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller, void* user) const {
+        if (env.guarded_invoke_tap) return env.guarded_invoke_tap(env.ctx, fn, regs, caller, user);
+        fn(regs, caller, user);
+        return true;
+    }
+
+    KilnResult run_original(const std::shared_ptr<FakeRecord>& fake, KilnCallFrame* frame,
+                            bool from_live_hook) const {
+        if (fake && fake->fn) return fake->fn(frame, fake->user);
+        if (from_live_hook && env.call_original_frame) return env.call_original_frame(env.ctx, frame);
+        return KILN_OK;
+    }
+
+    // Returns true if `target` sits strictly inside (0, kTapOverlapBytes) of any other active hook (entry or tap).
+    // Exact same address (diff == 0) is explicitly allowed because kiln.hooks chains links at one address cleanly.
+    bool has_overlapping_hook_locked(uintptr_t target, uint32_t skip_func, uint32_t skip_tap,
+                                     bool skip_is_tap) const noexcept {
+        if (target == 0) return false;
+        auto overlaps = [target](uintptr_t other) noexcept -> bool {
+            if (other == 0 || other == target) return false;
+            const uintptr_t diff = target > other ? (target - other) : (other - target);
+            return diff < kTapOverlapBytes;
+        };
+        for (uint32_t fi = 0; fi < funcs.size(); ++fi) {
+            const auto& fn = funcs[fi];
+            if (!(!skip_is_tap && fi == skip_func)) {
+                if ((fn.hooked || !fn.subs.empty()) && overlaps(fn.address)) return true;
+            }
+            for (uint32_t ti = 0; ti < fn.taps.size(); ++ti) {
+                if (skip_is_tap && fi == skip_func && ti == skip_tap) continue;
+                const auto& other = fn.taps[ti];
+                if ((other.hooked || !other.subs.empty()) && overlaps(other.address)) return true;
+            }
+        }
+        return false;
+    }
+
+    KilnResult dispatch_entry_impl(uint32_t func_idx, KilnCallFrame* frame, uintptr_t caller, bool from_live_hook);
+};
+
+// ---- Construction / Destruction -------------------------------------------------------------------------------------
+
+GameFunctionsCore::GameFunctionsCore(const Env& env)
+    : GameFunctionsCore(env, functions_schema::kFunctions, functions_schema::kFunctionCount, functions_schema::kSigs) {}
+
+GameFunctionsCore::GameFunctionsCore(const Env& env, const functions_schema::FuncDesc* funcs, size_t count,
+                                     const KilnSig* sigs)
+    : impl_(std::make_unique<Impl>()) {
+    impl_->owner_core = this;
+    impl_->env = env;
+    if (!funcs) count = 0;
+
+    for (size_t i = 0; i < count; ++i) {
+        const auto& fd = funcs[i];
+        auto& fs = impl_->funcs.emplace_back();
+        fs.core = this;
+        fs.index = static_cast<uint32_t>(i);
+        fs.desc = fd;
+        if (sigs) {
+            fs.has_sig = true;
+            fs.sig = sigs[i];
+        }
+        fs.id = safe_cstr(fd.id);
+        fs.display_name = safe_cstr(fd.display_name);
+        fs.symbol = safe_cstr(fd.symbol);
+        fs.capability = safe_cstr(fd.capability);
+
+        if (!fs.id.empty()) impl_->by_id.emplace(fs.id, fs.index);
+        const bool this_side = side_matches(impl_->env.side, fd.side);
+        if (!fs.symbol.empty()) {
+            auto [it, inserted] = impl_->by_symbol.emplace(fs.symbol, fs.index);
+            if (!inserted && this_side && !side_matches(impl_->env.side, impl_->funcs[it->second].desc.side)) {
+                it->second = fs.index;
+            }
+        }
+        if (fd.stable_id != 0) impl_->by_stable_id.emplace(fd.stable_id, fs.index);
+
+        const uint32_t tcount = fd.taps ? fd.tap_count : 0u;
+        for (uint32_t ti = 0; ti < tcount; ++ti) {
+            const auto& td = fd.taps[ti];
+            auto& ts = fs.taps.emplace_back();
+            ts.core = this;
+            ts.func_idx = fs.index;
+            ts.tap_idx = ti;
+            ts.desc = td;
+            ts.name = safe_cstr(td.name);
+            ts.symbol = safe_cstr(td.symbol);
+            ts.capability = safe_cstr(td.capability);
+            if (ts.capability.empty()) ts.capability = fs.capability;
+            if (!ts.symbol.empty()) {
+                auto [tit, tinserted] = impl_->tap_by_symbol.emplace(ts.symbol, std::make_pair(fs.index, ti));
+                if (!tinserted && this_side &&
+                    !side_matches(impl_->env.side, impl_->funcs[tit->second.first].desc.side)) {
+                    tit->second = std::make_pair(fs.index, ti);
+                }
+            }
+        }
+    }
+
+    refresh_resolution();
+}
+
+GameFunctionsCore::~GameFunctionsCore() {
+    GameFunctionsCore* expected = this;
+    g_bound_core.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
+}
+
+void GameFunctionsCore::refresh_resolution() {
+    if (!impl_->env.resolve_symbol) return;
+
+    struct Pending {
+        bool is_tap = false;
+        uint32_t func_idx = 0;
+        uint32_t tap_idx = 0;
+        std::string symbol;
+    };
+    std::vector<Pending> todo;
+    {
+        std::lock_guard l(impl_->mu);
+        for (uint32_t i = 0; i < impl_->funcs.size(); ++i) {
+            const auto& fn = impl_->funcs[i];
+            if (!side_matches(impl_->env.side, fn.desc.side)) continue;
+            if (fn.address == 0 && !fn.symbol.empty()) todo.push_back({false, i, 0, fn.symbol});
+            for (uint32_t t = 0; t < fn.taps.size(); ++t) {
+                const auto& tap = fn.taps[t];
+                if (tap.address == 0 && !tap.symbol.empty()) todo.push_back({true, i, t, tap.symbol});
+            }
+        }
+    }
+    if (todo.empty()) return;
+
+    std::vector<std::pair<Pending, uintptr_t>> resolved;
+    resolved.reserve(todo.size());
+    for (const auto& item : todo) {
+        uintptr_t addr = 0;
+        if (impl_->env.resolve_symbol(impl_->env.ctx, item.symbol, &addr) && addr != 0) {
+            resolved.emplace_back(item, addr);
+        }
+    }
+    if (resolved.empty()) return;
+
+    std::lock_guard l(impl_->mu);
+    for (const auto& [item, addr] : resolved) {
+        const uintptr_t rva = compute_rva(addr, impl_->env.image_base, impl_->env.image_size);
+        if (!item.is_tap) {
+            auto& fn = impl_->funcs[item.func_idx];
+            if (fn.address == 0) {
+                fn.address = addr;
+                fn.rva = rva;
+            }
+        } else {
+            auto& tap = impl_->funcs[item.func_idx].taps[item.tap_idx];
+            if (tap.address == 0) {
+                tap.address = addr;
+                tap.rva = rva;
+            }
+        }
+    }
+}
+
+// ---- Lookup & Enumeration -------------------------------------------------------------------------------------------
+
+KilnResult GameFunctionsCore::find(KilnStr id, KilnGameFuncInfo* out) {
+    if (!out || out->size < sizeof(KilnGameFuncInfo) || !str_valid(id) || id.len == 0)
+        return KILN_ERR_INVALID_ARGUMENT;
+    const auto it = impl_->by_id.find(std::string(sv(id)));
+    if (it == impl_->by_id.end()) return KILN_ERR_NOT_FOUND;
+    impl_->fill_func_info(it->second, out);
+    return KILN_OK;
+}
+
+KilnResult GameFunctionsCore::find_by_symbol(KilnStr symbol, KilnGameFuncInfo* out) {
+    if (!out || out->size < sizeof(KilnGameFuncInfo) || !str_valid(symbol) || symbol.len == 0)
+        return KILN_ERR_INVALID_ARGUMENT;
+    const auto it = impl_->by_symbol.find(std::string(sv(symbol)));
+    if (it == impl_->by_symbol.end()) return KILN_ERR_NOT_FOUND;
+    impl_->fill_func_info(it->second, out);
+    return KILN_OK;
+}
+
+KilnResult GameFunctionsCore::info(uint32_t stable_id, KilnGameFuncInfo* out) {
+    if (!out || out->size < sizeof(KilnGameFuncInfo)) return KILN_ERR_INVALID_ARGUMENT;
+    const auto it = impl_->by_stable_id.find(stable_id);
+    if (it == impl_->by_stable_id.end()) return KILN_ERR_NOT_FOUND;
+    impl_->fill_func_info(it->second, out);
+    return KILN_OK;
+}
+
+uint32_t GameFunctionsCore::count() const noexcept { return static_cast<uint32_t>(impl_->funcs.size()); }
+
+KilnResult GameFunctionsCore::at(uint32_t index, KilnGameFuncInfo* out) {
+    if (!out || out->size < sizeof(KilnGameFuncInfo)) return KILN_ERR_INVALID_ARGUMENT;
+    if (index >= impl_->funcs.size()) return KILN_ERR_NOT_FOUND;
+    impl_->fill_func_info(index, out);
+    return KILN_OK;
+}
+
+KilnResult GameFunctionsCore::tap_info(uint32_t stable_id, uint32_t tap_index, KilnGameFuncTapInfo* out) {
+    if (!out || out->size < sizeof(KilnGameFuncTapInfo)) return KILN_ERR_INVALID_ARGUMENT;
+    const auto it = impl_->by_stable_id.find(stable_id);
+    if (it == impl_->by_stable_id.end()) return KILN_ERR_NOT_FOUND;
+    const auto& fn = impl_->funcs[it->second];
+    if (tap_index >= fn.taps.size()) return KILN_ERR_NOT_FOUND;
+    impl_->fill_tap_info(it->second, tap_index, out);
+    return KILN_OK;
+}
+
+// ---- Subscriptions & Multiplexing -----------------------------------------------------------------------------------
+
+KilnResult GameFunctionsCore::subscribe(KilnOwner owner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn,
+                                        void* user, KilnHandle* out) {
+    if (!desc || desc->size < sizeof(KilnGameFuncSubDesc) || !fn || !str_valid(desc->label))
+        return KILN_ERR_INVALID_ARGUMENT;
+    if ((desc->flags & ~kKnownSubFlags) != 0) return KILN_ERR_INVALID_ARGUMENT;
+    const uint32_t req_mode = phase_required_mode(desc->phase);
+    if (req_mode == 0u) return KILN_ERR_INVALID_ARGUMENT;
+
+    if (!impl_->owner_is_alive(owner)) return KILN_ERR_REVOKED;
+
+    const auto it = impl_->by_stable_id.find(desc->func_id);
+    if (it == impl_->by_stable_id.end()) return KILN_ERR_NOT_FOUND;
+    const uint32_t func_idx = it->second;
+    auto& fs = impl_->funcs[func_idx];
+
+    if (!side_matches(impl_->env.side, fs.desc.side)) return KILN_GF_ERR_WRONG_SIDE;
+
+    const bool adv_mod = ((desc->flags & KILN_GF_SUB_ADVANCED_MOD) != 0) || impl_->owner_is_adv_mod(owner);
+    if (adv_mod && fs.desc.stability != KILN_GF_STABILITY_ADVANCED) return KILN_GF_ERR_STABILITY_DENIED;
+
+    if ((fs.desc.modes & req_mode) == 0) return KILN_GF_ERR_MODE_DENIED;
+
+    const std::string owner_label = impl_->name_of_owner(owner);
+    const std::string sub_label = desc->label.len ? std::string(sv(desc->label)) : fs.id;
+
+    std::shared_ptr<const EntryPlan> old_plan;
+    KilnHandle handle = 0;
+    {
+        // Serialize physical hook installation on first subscriber without holding mu_ during hook install,
+        // and release install_mu_ before destroying old_plan (which may invoke destroy_user) or notify_changed.
+        std::lock_guard ilock(impl_->install_mu);
+
+        bool first_on_func = false;
+        bool need_install = false;
+        {
+            std::lock_guard l(impl_->mu);
+            first_on_func = !fs.hooked && fs.subs.empty();
+            need_install = !fs.hooked && impl_->env.install_entry_hook != nullptr;
+        }
+
+        uintptr_t target = 0;
+        if (first_on_func || need_install) {
+            target = impl_->ensure_func_resolved(func_idx);
+        }
+
+        if (first_on_func && target != 0) {
+            std::lock_guard l(impl_->mu);
+            if (impl_->has_overlapping_hook_locked(target, func_idx, 0u, false)) return KILN_ERR_UNAVAILABLE;
+        }
+
+        if (need_install) {
+            if (!impl_->capability_enabled(fs.capability)) return KILN_ERR_UNAVAILABLE;
+            if (target == 0) return KILN_ERR_UNAVAILABLE;
+            const bool checked = (desc->flags & KILN_GF_SUB_CHECKED) != 0;
+            const uint32_t sret_size = fs.desc.sret ? fs.desc.ret_size : 0u;
+            KilnHandle link_h = 0;
+            const KilnResult hrc = impl_->env.install_entry_hook(
+                impl_->env.ctx, func_idx, target, fs.desc.stack_args, sret_size, checked,
+                &Impl::entry_trampoline, &fs, &link_h);
+            if (hrc != KILN_OK) return hrc;
+            fs.hook_handle.store(link_h, std::memory_order_release);
+            std::lock_guard l(impl_->mu);
+            fs.hooked = true;
+        }
+
+        // Build subscriber record; assign destroy_user only at final commit so errors never invoke destroy_user.
+        auto rec = std::make_shared<SubRecord>();
+        rec->owner = owner;
+        rec->phase = desc->phase;
+        rec->priority = desc->priority;
+        rec->owner_name = owner_label;
+        rec->label = sub_label;
+        rec->fn = fn;
+        rec->user = user;
+
+        std::lock_guard l(impl_->mu);
+        if (!impl_->owner_is_alive(owner)) return KILN_ERR_REVOKED;
+        handle = impl_->next_handle++;
+        rec->handle = handle;
+        rec->seq = impl_->next_seq++;
+        fs.subs.push_back(rec);
+        try {
+            impl_->handles.emplace(handle, HandleEntry{HandleKind::Entry, func_idx, 0});
+            auto new_plan = Impl::build_entry_plan(fs.subs);
+            old_plan = std::move(fs.plan);
+            fs.plan = std::move(new_plan);
+        } catch (...) {
+            fs.subs.pop_back();
+            impl_->handles.erase(handle);
+            throw;
+        }
+        // Final non-throwing commit point: transfer user destructor ownership now that KILN_OK is guaranteed.
+        rec->destroy_user = desc->destroy_user;
+    }
+    old_plan.reset();
+    if (out) *out = handle;
+    if (impl_->env.notify_changed) impl_->env.notify_changed(impl_->env.ctx);
+    return KILN_OK;
+}
+
+KilnResult GameFunctionsCore::subscribe_tap(KilnOwner owner, const KilnGameFuncTapDesc* desc, KilnGameTapFn fn,
+                                            void* user, KilnHandle* out) {
+    if (!desc || desc->size < sizeof(KilnGameFuncTapDesc) || !fn || !str_valid(desc->label))
+        return KILN_ERR_INVALID_ARGUMENT;
+    if ((desc->flags & ~kKnownSubFlags) != 0) return KILN_ERR_INVALID_ARGUMENT;
+    if (desc->mode != KILN_GF_TAP_OBSERVE && desc->mode != KILN_GF_TAP_MODIFY) return KILN_ERR_INVALID_ARGUMENT;
+
+    if (!impl_->owner_is_alive(owner)) return KILN_ERR_REVOKED;
+
+    const auto it = impl_->by_stable_id.find(desc->func_id);
+    if (it == impl_->by_stable_id.end()) return KILN_ERR_NOT_FOUND;
+    const uint32_t func_idx = it->second;
+    auto& fs = impl_->funcs[func_idx];
+    if (desc->tap_index >= fs.taps.size()) return KILN_ERR_NOT_FOUND;
+    auto& tap = fs.taps[desc->tap_index];
+
+    if (!side_matches(impl_->env.side, fs.desc.side)) return KILN_GF_ERR_WRONG_SIDE;
+
+    const bool adv_mod = ((desc->flags & KILN_GF_SUB_ADVANCED_MOD) != 0) || impl_->owner_is_adv_mod(owner);
+    if (adv_mod && fs.desc.stability != KILN_GF_STABILITY_ADVANCED) return KILN_GF_ERR_STABILITY_DENIED;
+
+    // KILN_GF_TAP_MODIFY requires tap.mode == MODIFY; KILN_GF_TAP_OBSERVE is allowed on both observe and modify taps.
+    if (desc->mode == KILN_GF_TAP_MODIFY && tap.desc.mode != KILN_GF_TAP_MODIFY) return KILN_GF_ERR_MODE_DENIED;
+
+    const std::string owner_label = impl_->name_of_owner(owner);
+    const std::string sub_label = desc->label.len ? std::string(sv(desc->label)) : (fs.id + "#" + tap.name);
+
+    std::shared_ptr<const TapPlan> old_plan;
+    KilnHandle handle = 0;
+    {
+        std::lock_guard ilock(impl_->install_mu);
+
+        bool first_on_tap = false;
+        bool need_install = false;
+        {
+            std::lock_guard l(impl_->mu);
+            first_on_tap = !tap.hooked && tap.subs.empty();
+            need_install = !tap.hooked && impl_->env.install_tap_hook != nullptr;
+        }
+
+        uintptr_t target = 0;
+        if (first_on_tap || need_install) {
+            target = impl_->ensure_tap_resolved(func_idx, desc->tap_index);
+        }
+
+        // Refuse overlapping patch bytes (0 < abs_diff(target, other) < 5) with any other active tap or hooked entry.
+        // Exact same address (target == other) is explicitly allowed (kiln.hooks chains cleanly on one physical MidHook).
+        if (first_on_tap && target != 0) {
+            std::lock_guard l(impl_->mu);
+            if (impl_->has_overlapping_hook_locked(target, func_idx, desc->tap_index, true)) return KILN_ERR_UNAVAILABLE;
+        }
+
+        if (need_install) {
+            if (!impl_->capability_enabled(tap.capability)) return KILN_ERR_UNAVAILABLE;
+            if (target == 0) return KILN_ERR_UNAVAILABLE;
+            const bool checked = tap.desc.checked || ((desc->flags & KILN_GF_SUB_CHECKED) != 0);
+            KilnHandle link_h = 0;
+            const KilnResult hrc = impl_->env.install_tap_hook(
+                impl_->env.ctx, func_idx, desc->tap_index, target, checked,
+                &Impl::tap_trampoline, &tap, &link_h);
+            if (hrc != KILN_OK) return hrc;
+            tap.hook_handle.store(link_h, std::memory_order_release);
+            std::lock_guard l(impl_->mu);
+            tap.hooked = true;
+        }
+
+        auto rec = std::make_shared<TapSubRecord>();
+        rec->owner = owner;
+        rec->mode = desc->mode;
+        rec->priority = desc->priority;
+        rec->owner_name = owner_label;
+        rec->label = sub_label;
+        rec->fn = fn;
+        rec->user = user;
+
+        std::lock_guard l(impl_->mu);
+        if (!impl_->owner_is_alive(owner)) return KILN_ERR_REVOKED;
+        handle = impl_->next_handle++;
+        rec->handle = handle;
+        rec->seq = impl_->next_seq++;
+        tap.subs.push_back(rec);
+        try {
+            impl_->handles.emplace(handle, HandleEntry{HandleKind::Tap, func_idx, desc->tap_index});
+            auto new_plan = Impl::build_tap_plan(tap.subs);
+            old_plan = std::move(tap.plan);
+            tap.plan = std::move(new_plan);
+        } catch (...) {
+            tap.subs.pop_back();
+            impl_->handles.erase(handle);
+            throw;
+        }
+        rec->destroy_user = desc->destroy_user;
+    }
+    old_plan.reset();
+    if (out) *out = handle;
+    if (impl_->env.notify_changed) impl_->env.notify_changed(impl_->env.ctx);
+    return KILN_OK;
+}
+
+KilnResult GameFunctionsCore::unsubscribe(KilnHandle h) {
+    if (h == 0) return KILN_ERR_NOT_FOUND;
+
+    std::shared_ptr<SubRecord> dropped_entry;
+    std::shared_ptr<TapSubRecord> dropped_tap;
+    std::shared_ptr<const EntryPlan> old_entry_plan;
+    std::shared_ptr<const TapPlan> old_tap_plan;
+    {
+        std::lock_guard l(impl_->mu);
+        const auto hit = impl_->handles.find(h);
+        if (hit == impl_->handles.end()) return KILN_ERR_NOT_FOUND;
+        const HandleEntry he = hit->second;
+        impl_->handles.erase(hit);
+
+        if (he.kind == HandleKind::Entry) {
+            auto& fs = impl_->funcs[he.func_idx];
+            auto it = std::find_if(fs.subs.begin(), fs.subs.end(), [h](const auto& s) { return s->handle == h; });
+            if (it != fs.subs.end()) {
+                (*it)->active.store(false, std::memory_order_release);
+                dropped_entry = std::move(*it);
+                fs.subs.erase(it);
+                old_entry_plan = std::move(fs.plan);
+                fs.plan = Impl::build_entry_plan(fs.subs);
+            }
+        } else {
+            auto& tap = impl_->funcs[he.func_idx].taps[he.tap_idx];
+            auto it = std::find_if(tap.subs.begin(), tap.subs.end(), [h](const auto& s) { return s->handle == h; });
+            if (it != tap.subs.end()) {
+                (*it)->active.store(false, std::memory_order_release);
+                dropped_tap = std::move(*it);
+                tap.subs.erase(it);
+                old_tap_plan = std::move(tap.plan);
+                tap.plan = Impl::build_tap_plan(tap.subs);
+            }
+        }
+    }
+    // Destroy records & plans outside mu_ so destroy_user never runs under lock.
+    old_entry_plan.reset();
+    old_tap_plan.reset();
+    dropped_entry.reset();
+    dropped_tap.reset();
+    if (impl_->env.notify_changed) impl_->env.notify_changed(impl_->env.ctx);
+    return KILN_OK;
+}
+
+uint32_t GameFunctionsCore::revoke_owner(KilnOwner owner) {
+    if (owner == 0) return 0;
+
+    std::vector<std::shared_ptr<SubRecord>> dropped_entries;
+    std::vector<std::shared_ptr<TapSubRecord>> dropped_taps;
+    std::vector<std::shared_ptr<const EntryPlan>> old_entry_plans;
+    std::vector<std::shared_ptr<const TapPlan>> old_tap_plans;
+    uint32_t removed = 0;
+
+    {
+        std::lock_guard l(impl_->mu);
+        for (auto& fs : impl_->funcs) {
+            bool fn_changed = false;
+            for (auto it = fs.subs.begin(); it != fs.subs.end();) {
+                if ((*it)->owner == owner) {
+                    (*it)->active.store(false, std::memory_order_release);
+                    impl_->handles.erase((*it)->handle);
+                    dropped_entries.push_back(std::move(*it));
+                    it = fs.subs.erase(it);
+                    fn_changed = true;
+                    ++removed;
+                } else {
+                    ++it;
+                }
+            }
+            if (fn_changed) {
+                old_entry_plans.push_back(std::move(fs.plan));
+                fs.plan = Impl::build_entry_plan(fs.subs);
+            }
+            for (auto& tap : fs.taps) {
+                bool tap_changed = false;
+                for (auto it = tap.subs.begin(); it != tap.subs.end();) {
+                    if ((*it)->owner == owner) {
+                        (*it)->active.store(false, std::memory_order_release);
+                        impl_->handles.erase((*it)->handle);
+                        dropped_taps.push_back(std::move(*it));
+                        it = tap.subs.erase(it);
+                        tap_changed = true;
+                        ++removed;
+                    } else {
+                        ++it;
+                    }
+                }
+                if (tap_changed) {
+                    old_tap_plans.push_back(std::move(tap.plan));
+                    tap.plan = Impl::build_tap_plan(tap.subs);
+                }
+            }
+        }
+    }
+
+    old_entry_plans.clear();
+    old_tap_plans.clear();
+    dropped_entries.clear();
+    dropped_taps.clear();
+    if (removed > 0 && impl_->env.notify_changed) impl_->env.notify_changed(impl_->env.ctx);
+    return removed;
+}
+
+// ---- Direct Call & Original Invocation ------------------------------------------------------------------------------
+
+KilnResult GameFunctionsCore::call(KilnOwner owner, uint32_t stable_id, KilnCallFrame* frame) {
+    if (!frame) return KILN_ERR_INVALID_ARGUMENT;
+    if (!impl_->owner_is_alive(owner)) return KILN_ERR_REVOKED;
+
+    const auto it = impl_->by_stable_id.find(stable_id);
+    if (it == impl_->by_stable_id.end()) return KILN_ERR_NOT_FOUND;
+    const uint32_t func_idx = it->second;
+    auto& fs = impl_->funcs[func_idx];
+
+    if ((fs.desc.modes & KILN_GF_MODE_CALL) == 0) return KILN_GF_ERR_MODE_DENIED;
+    if (!side_matches(impl_->env.side, fs.desc.side)) return KILN_GF_ERR_WRONG_SIDE;
+    if (impl_->owner_is_adv_mod(owner) && fs.desc.stability != KILN_GF_STABILITY_ADVANCED)
+        return KILN_GF_ERR_STABILITY_DENIED;
+    if (fs.desc.thread != KILN_GF_THREAD_ANY && impl_->env.on_thread &&
+        !impl_->env.on_thread(impl_->env.ctx, fs.desc.thread)) {
+        return KILN_ERR_WRONG_THREAD;
+    }
+
+    std::shared_ptr<FakeRecord> fake;
+    {
+        std::lock_guard l(impl_->mu);
+        fake = fs.fake;
+    }
+    if (fake && fake->fn) {
+        fs.call_count.fetch_add(1, std::memory_order_relaxed);
+        return fake->fn(frame, fake->user);
+    }
+
+    if (!impl_->capability_enabled(fs.capability)) return KILN_ERR_UNAVAILABLE;
+    const uintptr_t target = impl_->ensure_func_resolved(func_idx);
+    if (target == 0) return KILN_ERR_UNAVAILABLE;
+    if (fs.desc.stack_args > 0 && !frame->stack) return KILN_ERR_INVALID_ARGUMENT;
+    if (!impl_->env.call_with_frame) return KILN_ERR_UNAVAILABLE;
+
+    fs.call_count.fetch_add(1, std::memory_order_relaxed);
+    if (!impl_->env.call_with_frame(impl_->env.ctx, target, frame, fs.desc.stack_args)) {
+        fs.fault_count.fetch_add(1, std::memory_order_relaxed);
+        return KILN_GF_ERR_FAULTED;
+    }
+    return KILN_OK;
+}
+
+KilnResult GameFunctionsCore::call_original(KilnGameFuncCall* call) {
+    if (!call || !call->reserved) return KILN_ERR_INVALID_ARGUMENT;
+    OrigContext* found = nullptr;
+    for (OrigContext* cur = t_orig_top; cur != nullptr; cur = cur->prev) {
+        if (cur == call->reserved) {
+            found = cur;
+            break;
+        }
+    }
+    if (!found || found->magic != OrigContext::kMagic || found->core != this ||
+        found->expected_call != call || found->frame != call->frame) {
+        return KILN_ERR_INVALID_ARGUMENT;
+    }
+    if (found->called) return KILN_OK;
+    found->called = true;
+    call->flags |= KILN_GF_CALL_ORIG_CALLED;
+    struct InOriginalGuard {
+        volatile bool& flag;
+        explicit InOriginalGuard(volatile bool& f) noexcept : flag(f) { flag = true; }
+        ~InOriginalGuard() { flag = false; }
+    } orig_guard(found->in_original);
+    const KilnResult rc = impl_->run_original(found->fake, found->frame, found->from_live_hook);
+    found->saved_rax = found->frame->rax;
+    std::memcpy(found->saved_xmm0r, found->frame->xmm0r, sizeof(found->saved_xmm0r));
+    return rc;
+}
+
+// ---- Dispatch Engines -----------------------------------------------------------------------------------------------
+
+KilnResult GameFunctionsCore::dispatch_entry(uint32_t func_idx, KilnCallFrame* frame, uintptr_t caller) {
+    return impl_->dispatch_entry_impl(func_idx, frame, caller, true);
+}
+
+KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnCallFrame* frame, uintptr_t caller,
+                                                        bool from_live_hook) {
+    if (func_idx >= funcs.size() || !frame) return KILN_ERR_INVALID_ARGUMENT;
+    auto& fs = funcs[func_idx];
+
+    std::shared_ptr<const EntryPlan> plan;
+    std::shared_ptr<FakeRecord> fake;
+    {
+        std::lock_guard l(mu);
+        plan = fs.plan;
+        fake = fs.fake;
+    }
+
+    KilnGameFuncCall call{};
+    call.size = sizeof(call);
+    call.flags = 0;
+    call.func_id = fs.desc.stable_id;
+    call.frame = frame;
+    call.caller = caller;
+
+    const bool cancel_allowed = (fs.desc.modes & KILN_GF_MODE_CANCEL) != 0;
+
+    // 1. BEFORE: priority DESC, seq ASC
+    for (const auto& sub : plan->before) {
+        if (!sub->active.load(std::memory_order_acquire)) continue;
+        call.handle = sub->handle;
+        call.reserved = nullptr;
+        const uint32_t prev_flags = call.flags;
+        const KilnCallFrame saved_frame = *frame;
+        if (!invoke_sub(sub->fn, &call, sub->user)) {
+            call.flags = prev_flags;
+            std::memcpy(frame->gpr, saved_frame.gpr, sizeof(frame->gpr));
+            std::memcpy(frame->xmm, saved_frame.xmm, sizeof(frame->xmm));
+            frame->rax = saved_frame.rax;
+            std::memcpy(frame->xmm0r, saved_frame.xmm0r, sizeof(frame->xmm0r));
+            sub->faulted.store(true, std::memory_order_release);
+            sub->active.store(false, std::memory_order_release);
+            fs.fault_count.fetch_add(1, std::memory_order_relaxed);
+            remove_faulted_sub(func_idx, sub->handle);
+            continue;
+        }
+        if (cancel_allowed) {
+            if ((call.flags & KILN_GF_CALL_CANCELLED) != 0) break;
+        } else {
+            call.flags &= ~KILN_GF_CALL_CANCELLED;
+        }
+    }
+
+    // 2. ORIGINAL / OVERRIDE (when not cancelled)
+    KilnResult orig_rc = KILN_OK;
+    if ((call.flags & KILN_GF_CALL_CANCELLED) == 0) {
+        std::shared_ptr<SubRecord> winner;
+        for (auto it = plan->overrides.rbegin(); it != plan->overrides.rend(); ++it) {
+            if ((*it)->active.load(std::memory_order_acquire)) {
+                winner = *it;
+                break;
+            }
+        }
+        if (winner) {
+            call.flags |= KILN_GF_CALL_OVERRIDDEN;
+            call.handle = winner->handle;
+            OrigContext orig_ctx{};
+            orig_ctx.core = owner_core;
+            orig_ctx.expected_call = &call;
+            orig_ctx.frame = frame;
+            orig_ctx.fake = fake;
+            orig_ctx.from_live_hook = from_live_hook;
+            bool ok = false;
+            {
+                OrigScope scope(orig_ctx);
+                call.reserved = &orig_ctx;
+                ok = invoke_sub(winner->fn, &call, winner->user, &orig_ctx.in_original);
+                call.reserved = nullptr;
+            }
+            if (!ok) {
+                winner->faulted.store(true, std::memory_order_release);
+                winner->active.store(false, std::memory_order_release);
+                fs.fault_count.fetch_add(1, std::memory_order_relaxed);
+                remove_faulted_sub(func_idx, winner->handle);
+                if (orig_ctx.called) {
+                    frame->rax = orig_ctx.saved_rax;
+                    std::memcpy(frame->xmm0r, orig_ctx.saved_xmm0r, sizeof(frame->xmm0r));
+                } else {
+                    call.flags |= KILN_GF_CALL_ORIG_CALLED;
+                    orig_rc = run_original(fake, frame, from_live_hook);
+                }
+            }
+        } else {
+            orig_rc = run_original(fake, frame, from_live_hook);
+        }
+    }
+
+    // 3. AFTER: priority ASC, seq DESC (LIFO nesting)
+    for (const auto& sub : plan->after) {
+        if (!sub->active.load(std::memory_order_acquire)) continue;
+        call.handle = sub->handle;
+        call.reserved = nullptr;
+        const uint64_t saved_rax = frame->rax;
+        uint8_t saved_xmm0r[16];
+        std::memcpy(saved_xmm0r, frame->xmm0r, sizeof(saved_xmm0r));
+        if (!invoke_sub(sub->fn, &call, sub->user)) {
+            frame->rax = saved_rax;
+            std::memcpy(frame->xmm0r, saved_xmm0r, sizeof(frame->xmm0r));
+            sub->faulted.store(true, std::memory_order_release);
+            sub->active.store(false, std::memory_order_release);
+            fs.fault_count.fetch_add(1, std::memory_order_relaxed);
+            remove_faulted_sub(func_idx, sub->handle);
+        }
+    }
+
+    // 4. OBSERVE: priority DESC, seq ASC on a read-only snapshot copy of *frame
+    if (!plan->observe.empty()) {
+        uint64_t saved_stack[KILN_SIG_MAX_ARGS]{};
+        const uint32_t nstack =
+            (frame->stack && fs.desc.stack_args > 0) ? std::min<uint32_t>(fs.desc.stack_args, KILN_SIG_MAX_ARGS - 4) : 0u;
+        if (nstack > 0) std::memcpy(saved_stack, frame->stack, nstack * sizeof(uint64_t));
+
+        for (const auto& sub : plan->observe) {
+            if (!sub->active.load(std::memory_order_acquire)) continue;
+            KilnCallFrame snap = *frame;
+            uint64_t obs_stack[KILN_SIG_MAX_ARGS]{};
+            if (nstack > 0) {
+                std::memcpy(obs_stack, saved_stack, nstack * sizeof(uint64_t));
+                snap.stack = obs_stack;
+            } else {
+                snap.stack = nullptr;
+            }
+            KilnGameFuncCall obs_call = call;
+            obs_call.frame = &snap;
+            obs_call.handle = sub->handle;
+            obs_call.reserved = nullptr;
+            if (!invoke_sub(sub->fn, &obs_call, sub->user)) {
+                sub->faulted.store(true, std::memory_order_release);
+                sub->active.store(false, std::memory_order_release);
+                fs.fault_count.fetch_add(1, std::memory_order_relaxed);
+                remove_faulted_sub(func_idx, sub->handle);
+            }
+        }
+    }
+
+    return orig_rc;
+}
+
+void GameFunctionsCore::dispatch_tap(uint32_t func_idx, uint32_t tap_idx, KilnRegisters* regs, uintptr_t caller) {
+    if (func_idx >= impl_->funcs.size() || !regs) return;
+    auto& fs = impl_->funcs[func_idx];
+    if (tap_idx >= fs.taps.size()) return;
+    auto& tap = fs.taps[tap_idx];
+
+    std::shared_ptr<const TapPlan> plan;
+    {
+        std::lock_guard l(impl_->mu);
+        plan = tap.plan;
+    }
+
+    for (const auto& sub : plan->subs) {
+        if (!sub->active.load(std::memory_order_acquire)) continue;
+        if (sub->mode == KILN_GF_TAP_OBSERVE) {
+            KilnRegisters snap = *regs;
+            if (!impl_->invoke_tap(sub->fn, &snap, caller, sub->user)) {
+                sub->faulted.store(true, std::memory_order_release);
+                sub->active.store(false, std::memory_order_release);
+                tap.fault_count.fetch_add(1, std::memory_order_relaxed);
+                impl_->remove_faulted_tap_sub(func_idx, tap_idx, sub->handle);
+            }
+        } else {
+            KilnRegisters work = *regs;
+            if (!impl_->invoke_tap(sub->fn, &work, caller, sub->user)) {
+                sub->faulted.store(true, std::memory_order_release);
+                sub->active.store(false, std::memory_order_release);
+                tap.fault_count.fetch_add(1, std::memory_order_relaxed);
+                impl_->remove_faulted_tap_sub(func_idx, tap_idx, sub->handle);
+            } else {
+                apply_reg_write_mask(regs, work, tap.desc.write_mask);
+            }
+        }
+    }
+}
+
+// ---- Test Seams -----------------------------------------------------------------------------------------------------
+
+KilnResult GameFunctionsCore::set_fake(uint32_t stable_id, KilnGameFuncFakeFn fn, void* user, KilnHandle* out) {
+    if (!fn || !out) return KILN_ERR_INVALID_ARGUMENT;
+    const auto it = impl_->by_stable_id.find(stable_id);
+    if (it == impl_->by_stable_id.end()) return KILN_ERR_NOT_FOUND;
+    const uint32_t func_idx = it->second;
+
+    std::shared_ptr<FakeRecord> old_fake;
+    KilnHandle h = 0;
+    {
+        std::lock_guard l(impl_->mu);
+        auto& fs = impl_->funcs[func_idx];
+        h = impl_->next_handle++;
+        if (fs.fake) {
+            impl_->fake_handles.erase(fs.fake->handle);
+            old_fake = std::move(fs.fake);
+        }
+        fs.fake = std::make_shared<FakeRecord>(FakeRecord{h, fn, user});
+        impl_->fake_handles.emplace(h, func_idx);
+    }
+    old_fake.reset();
+    *out = h;
+    return KILN_OK;
+}
+
+KilnResult GameFunctionsCore::clear_fake(KilnHandle h) {
+    if (h == 0) return KILN_ERR_NOT_FOUND;
+    std::shared_ptr<FakeRecord> old_fake;
+    {
+        std::lock_guard l(impl_->mu);
+        const auto it = impl_->fake_handles.find(h);
+        if (it == impl_->fake_handles.end()) return KILN_ERR_NOT_FOUND;
+        auto& fs = impl_->funcs[it->second];
+        if (fs.fake && fs.fake->handle == h) old_fake = std::move(fs.fake);
+        impl_->fake_handles.erase(it);
+    }
+    old_fake.reset();
+    return KILN_OK;
+}
+
+KilnResult GameFunctionsCore::invoke_hook_for_test(uint32_t stable_id, KilnCallFrame* frame, uintptr_t caller) {
+    if (!frame) return KILN_ERR_INVALID_ARGUMENT;
+    const auto it = impl_->by_stable_id.find(stable_id);
+    if (it == impl_->by_stable_id.end()) return KILN_ERR_NOT_FOUND;
+    if (impl_->funcs[it->second].desc.stack_args > 0 && !frame->stack) return KILN_ERR_INVALID_ARGUMENT;
+    return impl_->dispatch_entry_impl(it->second, frame, caller, false);
+}
+
+KilnResult GameFunctionsCore::trigger_tap_for_test(uint32_t stable_id, uint32_t tap_index, KilnRegisters* regs,
+                                                   uintptr_t caller) {
+    if (!regs) return KILN_ERR_INVALID_ARGUMENT;
+    const auto it = impl_->by_stable_id.find(stable_id);
+    if (it == impl_->by_stable_id.end()) return KILN_ERR_NOT_FOUND;
+    if (tap_index >= impl_->funcs[it->second].taps.size()) return KILN_ERR_NOT_FOUND;
+    dispatch_tap(it->second, tap_index, regs, caller);
+    return KILN_OK;
+}
+
+// ---- Diagnostics & Reporting ----------------------------------------------------------------------------------------
+
+std::string GameFunctionsCore::resolve_address_string(uintptr_t addr) {
+    if (addr == 0) return {};
+    std::lock_guard l(impl_->mu);
+
+    // 1. Exact function entry match
+    for (const auto& fn : impl_->funcs) {
+        if (fn.address != 0 && fn.address == addr) return fn.id;
+    }
+    // 2. Exact tap address match
+    for (const auto& fn : impl_->funcs) {
+        for (const auto& tap : fn.taps) {
+            if (tap.address != 0 && tap.address == addr) return fn.id + "#" + tap.name;
+        }
+    }
+    // 3. Closest preceding registered function within kFuncBodyWindow
+    const Impl::FuncState* best = nullptr;
+    uintptr_t best_diff = kFuncBodyWindow;
+    for (const auto& fn : impl_->funcs) {
+        if (fn.address != 0 && addr > fn.address) {
+            const uintptr_t diff = addr - fn.address;
+            if (diff < best_diff) {
+                best_diff = diff;
+                best = &fn;
+            }
+        }
+    }
+    if (best) return best->id + "+" + hex_str(best_diff);
+    return {};
+}
+
+std::string GameFunctionsCore::resolve_symbol_label(std::string_view symbol) {
+    if (symbol.empty()) return {};
+    const std::string key(symbol);
+    if (const auto it = impl_->by_symbol.find(key); it != impl_->by_symbol.end()) {
+        return impl_->funcs[it->second].id;
+    }
+    if (const auto it = impl_->tap_by_symbol.find(key); it != impl_->tap_by_symbol.end()) {
+        const auto& fn = impl_->funcs[it->second.first];
+        const auto& tap = fn.taps[it->second.second];
+        return fn.id + "#" + tap.name;
+    }
+    return {};
+}
+
+KilnResult GameFunctionsCore::resolve_address(uintptr_t addr, char* buf, size_t cap, size_t* out_len) {
+    if (!buf && cap > 0) return KILN_ERR_INVALID_ARGUMENT;
+    const std::string label = resolve_address_string(addr);
+    if (label.empty()) {
+        if (out_len) *out_len = 0;
+        if (buf && cap > 0) buf[0] = '\0';
+        return KILN_ERR_NOT_FOUND;
+    }
+    return copy_out(label, buf, cap, out_len);
+}
+
+std::string GameFunctionsCore::report_json_string() {
+    using ojson = nlohmann::ordered_json;
+
+    // Evaluate capability flags outside mu_ so env_.feature_on is never called under lock.
+    std::vector<bool> fn_caps(impl_->funcs.size(), true);
+    std::vector<std::vector<bool>> tap_caps(impl_->funcs.size());
+    for (size_t i = 0; i < impl_->funcs.size(); ++i) {
+        fn_caps[i] = impl_->capability_enabled(impl_->funcs[i].capability);
+        tap_caps[i].resize(impl_->funcs[i].taps.size(), true);
+        for (size_t t = 0; t < impl_->funcs[i].taps.size(); ++t) {
+            tap_caps[i][t] = impl_->capability_enabled(impl_->funcs[i].taps[t].capability);
+        }
+    }
+
+    uint64_t cnt_registered = impl_->funcs.size();
+    uint64_t cnt_resolved = 0;
+    uint64_t cnt_hooked = 0;
+    uint64_t cnt_subscribers = 0;
+    uint64_t cnt_overrides = 0;
+    uint64_t cnt_conflicts = 0;
+    uint64_t cnt_calls = 0;
+    uint64_t cnt_faults = 0;
+
+    ojson jfuncs = ojson::array();
+    ojson jconflicts = ojson::array();
+
+    {
+        std::lock_guard l(impl_->mu);
+        for (size_t i = 0; i < impl_->funcs.size(); ++i) {
+            const auto& fn = impl_->funcs[i];
+            if (fn.address != 0) ++cnt_resolved;
+            if (fn.hooked) ++cnt_hooked;
+
+            const uint64_t fcalls = fn.call_count.load(std::memory_order_relaxed);
+            const uint64_t ffaults = fn.fault_count.load(std::memory_order_relaxed);
+            cnt_calls += fcalls;
+            cnt_faults += ffaults;
+
+            std::vector<const SubRecord*> active_subs;
+            std::vector<const SubRecord*> active_overrides;
+            for (const auto& s : fn.subs) {
+                if (!s->active.load(std::memory_order_acquire)) continue;
+                active_subs.push_back(s.get());
+                if (s->phase == KILN_GF_PHASE_OVERRIDE) active_overrides.push_back(s.get());
+            }
+            std::sort(active_overrides.begin(), active_overrides.end(),
+                      [](const SubRecord* a, const SubRecord* b) { return a->seq < b->seq; });
+
+            cnt_subscribers += active_subs.size();
+            cnt_overrides += active_overrides.size();
+
+            const bool has_conflict = active_overrides.size() >= 2;
+            if (has_conflict) {
+                ++cnt_conflicts;
+                const SubRecord* win = active_overrides.back();
+                ojson losers = ojson::array();
+                for (size_t k = 0; k + 1 < active_overrides.size(); ++k) {
+                    losers.push_back({{"owner", active_overrides[k]->owner_name},
+                                      {"label", active_overrides[k]->label}});
+                }
+                jconflicts.push_back({
+                    {"function", fn.id},
+                    {"displayName", fn.display_name},
+                    {"symbol", fn.symbol},
+                    {"kind", "override"},
+                    {"winner", win->owner_name},
+                    {"winnerLabel", win->label},
+                    {"losers", std::move(losers)},
+                });
+            }
+
+            ojson jtaps = ojson::array();
+            bool any_tap_active = false;
+            for (size_t ti = 0; ti < fn.taps.size(); ++ti) {
+                const auto& tap = fn.taps[ti];
+                if (tap.hooked) ++cnt_hooked;
+                const uint64_t tfaults = tap.fault_count.load(std::memory_order_relaxed);
+                cnt_faults += tfaults;
+
+                ojson jtsubs = ojson::array();
+                for (const auto& ts : tap.subs) {
+                    if (!ts->active.load(std::memory_order_acquire)) continue;
+                    ++cnt_subscribers;
+                    jtsubs.push_back({
+                        {"owner", ts->owner_name},
+                        {"mode", tap_mode_name_of(ts->mode)},
+                        {"priority", ts->priority},
+                        {"label", ts->label},
+                    });
+                }
+                if (tap.hooked || !jtsubs.empty() || tfaults > 0) {
+                    any_tap_active = true;
+                    ojson jt;
+                    jt["name"] = tap.name;
+                    jt["symbol"] = tap.symbol;
+                    jt["mode"] = tap_mode_name_of(tap.desc.mode);
+                    jt["state"] = state_name_of(impl_->compute_tap_state(fn, tap, tap_caps[i][ti]));
+                    if (tap.rva != 0) jt["rva"] = hex_str(tap.rva);
+                    jt["hooked"] = tap.hooked;
+                    jt["faults"] = tfaults;
+                    jt["subscribers"] = std::move(jtsubs);
+                    jtaps.push_back(std::move(jt));
+                }
+            }
+
+            if (fn.hooked || !active_subs.empty() || fcalls > 0 || ffaults > 0 || has_conflict || any_tap_active) {
+                ojson jsubs = ojson::array();
+                for (const SubRecord* s : active_subs) {
+                    jsubs.push_back({
+                        {"owner", s->owner_name},
+                        {"phase", phase_name_of(s->phase)},
+                        {"priority", s->priority},
+                        {"label", s->label},
+                    });
+                }
+                ojson jf;
+                jf["id"] = fn.id;
+                jf["stableId"] = fn.desc.stable_id;
+                jf["displayName"] = fn.display_name;
+                jf["symbol"] = fn.symbol;
+                jf["capability"] = fn.capability;
+                jf["side"] = side_name_of(fn.desc.side);
+                jf["stability"] = stability_name_of(fn.desc.stability);
+                jf["state"] = state_name_of(impl_->compute_func_state(fn, fn_caps[i]));
+                if (fn.rva != 0) jf["rva"] = hex_str(fn.rva);
+                jf["hooked"] = fn.hooked;
+                jf["calls"] = fcalls;
+                jf["faults"] = ffaults;
+                jf["subscribers"] = std::move(jsubs);
+                if (!jtaps.empty()) jf["taps"] = std::move(jtaps);
+                jfuncs.push_back(std::move(jf));
+            }
+        }
+    }
+
+    ojson doc;
+    doc["format"] = 1;
+    doc["counts"] = {
+        {"registered", cnt_registered},
+        {"resolved", cnt_resolved},
+        {"hooked", cnt_hooked},
+        {"subscribers", cnt_subscribers},
+        {"overrides", cnt_overrides},
+        {"conflicts", cnt_conflicts},
+        {"calls", cnt_calls},
+        {"faults", cnt_faults},
+    };
+    doc["functions"] = std::move(jfuncs);
+    doc["conflicts"] = std::move(jconflicts);
+    return doc.dump(-1, ' ', false, ojson::error_handler_t::replace);
+}
+
+KilnResult GameFunctionsCore::report_json(char* buf, size_t cap, size_t* out_len) {
+    if (!buf && cap > 0) return KILN_ERR_INVALID_ARGUMENT;
+    return copy_out(report_json_string(), buf, cap, out_len);
+}
+
+// ---- Bound C ABI Table Helper ---------------------------------------------------------------------------------------
+
+namespace {
+
+inline GameFunctionsCore* active_core() noexcept { return g_bound_core.load(std::memory_order_acquire); }
+
+KilnResult KILN_CALL b_find(KilnStr id, KilnGameFuncInfo* out) {
+    auto* c = active_core();
+    return c ? c->find(id, out) : KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL b_find_by_symbol(KilnStr sym, KilnGameFuncInfo* out) {
+    auto* c = active_core();
+    return c ? c->find_by_symbol(sym, out) : KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL b_info(uint32_t sid, KilnGameFuncInfo* out) {
+    auto* c = active_core();
+    return c ? c->info(sid, out) : KILN_ERR_UNAVAILABLE;
+}
+uint32_t KILN_CALL b_count(void) {
+    auto* c = active_core();
+    return c ? c->count() : 0u;
+}
+KilnResult KILN_CALL b_at(uint32_t index, KilnGameFuncInfo* out) {
+    auto* c = active_core();
+    return c ? c->at(index, out) : KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL b_tap_info(uint32_t sid, uint32_t ti, KilnGameFuncTapInfo* out) {
+    auto* c = active_core();
+    return c ? c->tap_info(sid, ti, out) : KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL b_subscribe(KilnOwner o, const KilnGameFuncSubDesc* d, KilnGameFuncFn fn, void* u,
+                                 KilnHandle* out) {
+    auto* c = active_core();
+    return c ? c->subscribe(o, d, fn, u, out) : KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL b_subscribe_tap(KilnOwner o, const KilnGameFuncTapDesc* d, KilnGameTapFn fn, void* u,
+                                     KilnHandle* out) {
+    auto* c = active_core();
+    return c ? c->subscribe_tap(o, d, fn, u, out) : KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL b_unsubscribe(KilnHandle h) {
+    auto* c = active_core();
+    return c ? c->unsubscribe(h) : KILN_ERR_UNAVAILABLE;
+}
+uint32_t KILN_CALL b_revoke_owner(KilnOwner o) {
+    auto* c = active_core();
+    return c ? c->revoke_owner(o) : 0u;
+}
+KilnResult KILN_CALL b_call(KilnOwner o, uint32_t sid, KilnCallFrame* f) {
+    auto* c = active_core();
+    return c ? c->call(o, sid, f) : KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL b_call_original(KilnGameFuncCall* call) {
+    auto* c = active_core();
+    return c ? c->call_original(call) : KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL b_set_fake(uint32_t sid, KilnGameFuncFakeFn fn, void* u, KilnHandle* out) {
+    auto* c = active_core();
+    return c ? c->set_fake(sid, fn, u, out) : KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL b_clear_fake(KilnHandle h) {
+    auto* c = active_core();
+    return c ? c->clear_fake(h) : KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL b_invoke_hook_for_test(uint32_t sid, KilnCallFrame* f, uintptr_t caller) {
+    auto* c = active_core();
+    return c ? c->invoke_hook_for_test(sid, f, caller) : KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL b_trigger_tap_for_test(uint32_t sid, uint32_t ti, KilnRegisters* r, uintptr_t caller) {
+    auto* c = active_core();
+    return c ? c->trigger_tap_for_test(sid, ti, r, caller) : KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL b_resolve_address(uintptr_t addr, char* buf, size_t cap, size_t* out_len) {
+    auto* c = active_core();
+    return c ? c->resolve_address(addr, buf, cap, out_len) : KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL b_report_json(char* buf, size_t cap, size_t* out_len) {
+    auto* c = active_core();
+    return c ? c->report_json(buf, cap, out_len) : KILN_ERR_UNAVAILABLE;
+}
+
+const KilnGateFunctionsApi kBoundTable = {
+    {sizeof(KilnGateFunctionsApi), KILN_GATE_FUNCTIONS_VERSION},
+    &b_find,
+    &b_find_by_symbol,
+    &b_info,
+    &b_count,
+    &b_at,
+    &b_tap_info,
+    &b_subscribe,
+    &b_subscribe_tap,
+    &b_unsubscribe,
+    &b_revoke_owner,
+    &b_call,
+    &b_call_original,
+    &b_set_fake,
+    &b_clear_fake,
+    &b_invoke_hook_for_test,
+    &b_trigger_tap_for_test,
+    &b_resolve_address,
+    &b_report_json,
+};
+
+}  // namespace
+
+const KilnGateFunctionsApi* GameFunctionsCore::table() noexcept {
+    g_bound_core.store(this, std::memory_order_release);
+    return &kBoundTable;
+}
+
+}  // namespace kiln::gate

@@ -47,6 +47,7 @@
 #include "stop_facts.h"
 #include "tick.h"
 #include "unverified_prompt.h"
+#include "services/game_functions_host.h"
 #include "services/hooks_internal.h"
 #include "services/service.h"
 
@@ -914,6 +915,7 @@ void boot() {
     staged_boot();  // before kiln.json, the profile and every mod: kiln/mods/<folder> is the new version from here on
     load_config();
     profile::load();
+    hooks::add_map_extension(&kiln::gate::game_functions::annotate_map_targets);  // tag targets with canonical gameFunction before compat computes overlaps
     compat::init();  // compat-rules.json (shipped, then the player's); adds overlaps and rules to state/hooks.json
     hooks::add_map_extension(&sigdb::code_patch_map);  // state/hooks.json "codePatches": who changed which code (inbox 39)
     if (profile::state().mode == KILN_PROFILE_INVALID)

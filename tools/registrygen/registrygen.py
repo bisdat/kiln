@@ -45,6 +45,11 @@ GATE_CS_DIR = "managed/services/Kiln.Gate/Generated"
 GATE_NATIVE = "native/core/src/gate_schema.g.h"
 # The Gate's asset registry ("kind": "assets", DESIGN 6.1): kiln.assets' binder descriptors, apart from the instance kinds'
 GATE_ASSETS_NATIVE = "native/core/src/gate_assets_schema.g.h"
+# The Gate's function registry ("kind": "function"): canonical game functions & mid-function taps
+GATE_FUNCTIONS_NATIVE = "native/core/src/gate_functions_schema.g.h"
+GATE_FUNCTIONS_ABI = "native/core/abi/game_functions.g.h"
+GATE_FUNCTIONS_ABI_DIR = "native/core/abi/game_functions"
+GATE_FUNCTIONS_ABI_COMMON = f"{GATE_FUNCTIONS_ABI_DIR}/common.g.h"
 HAND_PAGES = ("README.md", "views.md", "declared.md")  # pages of the registries' folder that no schema makes (declared.md: G13)
 # A registry page ends with the hand-written part of schema/registry/<registry>.guide.md. Every guide has these sections, in this
 # order, and no other "##" section: every registry page then has the same shape (what it holds, ids and fields from the schema,
@@ -170,6 +175,11 @@ class Registry:
         asset ids, no regmap rows, no stage; its binder is kiln.assets (a LAYERED kind)."""
         return self.doc.get("kind") == "assets"
 
+    @property
+    def function(self):
+        """The Gate's function registry ("kind": "function"): canonical game functions and mid-function taps."""
+        return self.doc.get("kind") == "function"
+
 
 @dataclass
 class Model:
@@ -223,6 +233,8 @@ def load(root):
             walk(reg, d.get("fields") or {}, "", None, None, False, errors, known)
             errors += check_assets_fields(reg)
             errors += check_gate_cs_names(reg)
+        elif reg.function:
+            errors += check_function(reg, root)
         else:
             reg.guide, guide_errs = read_guide(root, name)
             errors += guide_errs
@@ -265,7 +277,8 @@ def read_guide(root, name):
 def missing_guides(model):
     """The registries with no guide file: in a real tree every registry page has the same shape (tests may use bare trees)."""
     return [f"{SCHEMA_DIR}/{name}.guide.md is missing: every registry page ends with the sections {', '.join(GUIDE_SECTIONS)}"
-            for name, reg in sorted(model.registries.items()) if not reg.guide and not reg.instance and not reg.assets]
+            for name, reg in sorted(model.registries.items())
+            if not reg.guide and not reg.instance and not reg.assets and not reg.function]
 
 
 def check_lengths(regs):
@@ -332,6 +345,8 @@ def enum_owners(model_regs, order=None):
 def check_type_names(regs):
     errs, seen, enums = [], {}, {}
     for reg in regs.values():
+        if reg.function:
+            continue
         for r in reg.rows:
             if r.enum_type and r.kind != "list":
                 enums.setdefault(r.enum_type, set()).add(enum_values(r))
@@ -406,6 +421,8 @@ def check_kiln_names(regs, kiln):
     beside Kiln.Rarity): Kiln.Registry's types are used with `using Kiln;` in the same file."""
     errs = []
     for reg in regs.values():
+        if reg.function:
+            continue
         for n, what in type_names(reg):
             if n in kiln:
                 errs.append(f"{reg.name}: the C# type {n} ({what}) has the name of Kiln.{n} ({kiln[n]}): a mod with "
@@ -444,6 +461,8 @@ def check_game_words(regs, words):
     errs = []
     pat = re.compile(r"\b(" + "|".join(sorted(map(re.escape, words), key=len, reverse=True)) + r")\b") if words else None
     for reg in regs.values():
+        if reg.function:
+            continue
         d = reg.doc
         texts = [("doc", d.get("doc")), ("ids.rule", (d.get("ids") or {}).get("rule")),
                  ("entry.addDoc", (d.get("entry") or {}).get("addDoc")),
@@ -475,8 +494,8 @@ def check_registry(d, name):
         if k not in d:
             errs.append(f"{name}: \"{k}\" is missing")
     allowed = set(need) | {"$schema", "experimentalId", "traits", "typeName", "editsPerCall", "kind", "aliases", "side"}
-    if d.get("kind", "definitions") not in ("definitions", "instance", "assets"):
-        errs.append(f"{name}: kind is definitions or instance, or assets (the Gate's asset registry)")
+    if d.get("kind", "definitions") not in ("definitions", "instance", "assets", "function"):
+        errs.append(f"{name}: kind is definitions or instance, or assets (the Gate's asset registry), or function")
     for k in d:
         if k not in allowed:
             errs.append(f"{name}: unknown key \"{k}\"")
@@ -1072,6 +1091,16 @@ def is_breaking_step(was, ver):
 
 def contract(row):
     """What a field promises: kind, applies, ops, ranges, shape and effective availability/ownership."""
+    if row.kind == "function":
+        s = row.spec
+        return {
+            "kind": "function",
+            "side": s.get("side", "both"),
+            "stability": s.get("stability", "internal"),
+            "symbol": s.get("symbol", ""),
+            "modes": list(s.get("modes") or []),
+            "taps": [t.get("name", "") for t in (s.get("taps") or []) if isinstance(t, dict)],
+        }
     s, el = row.spec, scalar_spec(row)
     c = {"kind": row.kind, "applies": row.applies, "ops": row.ops, "readOnly": row.read_only}
     if s.get("side", "both") != "both":
@@ -1097,10 +1126,45 @@ def contract(row):
 
 CONTRACT_KEYS = ("kind", "applies", "ops", "readOnly", "element", "min", "max", "values", "optional", "maxItems",
                  "fixedLength", "lengthField", "lengthOffset", "keys", "tier", "side", "joinedClient")
+FUNCTION_CONTRACT_KEYS = ("kind", "side", "stability", "symbol", "modes", "taps")
+GF_STABILITY_RANK = {"internal": 0, "service": 1, "advanced": 2}
 
 
 def contract_change(old, new):
     """(additive changes, breaking changes) between two contracts of one field, in words."""
+    if old.get("kind") == "function" or new.get("kind") == "function":
+        add, brk = [], []
+        if old.get("kind") != new.get("kind"):
+            brk.append(f"kind {old.get('kind')!r} -> {new.get('kind')!r}")
+            return add, brk
+        os, ns = old.get("side", "both"), new.get("side", "both")
+        if os != ns:
+            if ns == "both" and os in ("server", "client"):
+                add.append(f"side {os} -> {ns}")
+            else:
+                brk.append(f"side {os!r} -> {ns!r}")
+        ost, nst = old.get("stability", "internal"), new.get("stability", "internal")
+        if ost != nst:
+            if GF_STABILITY_RANK.get(nst, -1) > GF_STABILITY_RANK.get(ost, -1):
+                add.append(f"stability {ost} -> {nst}")
+            else:
+                brk.append(f"stability {ost!r} -> {nst!r}")
+        if old.get("symbol") != new.get("symbol"):
+            brk.append(f"symbol {old.get('symbol')!r} -> {new.get('symbol')!r}")
+        om, nm = list(old.get("modes") or []), list(new.get("modes") or [])
+        if om != nm:
+            if set(om).issubset(set(nm)):
+                added = [m for m in nm if m not in om]
+                add.append(f"modes + {', '.join(added)}" if added else "modes reordered")
+            else:
+                brk.append(f"modes {om!r} -> {nm!r}")
+        ot, nt = list(old.get("taps") or []), list(new.get("taps") or [])
+        if ot != nt:
+            if nt[:len(ot)] == ot and len(nt) > len(ot):
+                add.append(f"taps + {', '.join(nt[len(ot):])}")
+            else:
+                brk.append(f"taps {ot!r} -> {nt!r}")
+        return add, brk
     add, brk = [], []
     for k in CONTRACT_KEYS:
         a, b = old.get(k), new.get(k)
@@ -1199,7 +1263,13 @@ def transition(model, lock):
                 changed = True
                 pending.append(f"{r.qualified}: not in ids.lock.json (run tools/registrygen/registrygen.py lock)")
             else:
-                old = {k: v for k, v in fields[r.path].items() if k in CONTRACT_KEYS}
+                ckeys = FUNCTION_CONTRACT_KEYS if r.kind == "function" else CONTRACT_KEYS
+                old = {k: v for k, v in fields[r.path].items() if k in ckeys}
+                if r.kind == "function" and r.spec.get("stableId") is not None:
+                    expected_sid = (lr["id"] << 16) | fields[r.path]["id"]
+                    if r.spec["stableId"] != expected_sid:
+                        refuse.append(f"{r.qualified}: stableId {r.spec['stableId']} does not match locked id "
+                                      f"{expected_sid} (0x{expected_sid:08x})")
                 add, brk = contract_change(old, contract(r))
                 if brk and not step:
                     refuse.append(f"{r.qualified}: {'; '.join(brk)} is a breaking change: it needs version "
@@ -1249,6 +1319,8 @@ def update_lock(root):
             lr["kind"] = "instance"  # the Gate's instance registry (no regmap rows, not the stage's)
         elif reg.assets:
             lr["kind"] = "assets"  # the Gate's asset registry (kiln.assets' binder; no regmap rows, not the stage's)
+        elif reg.function:
+            lr["kind"] = "function"  # the Gate's function registry (kiln.gate.functions; no regmap rows)
         fields, retired = lr.setdefault("fields", {}), lr.setdefault("retired", {})
         history = lr.setdefault("history", [{"version": lr.get("version", reg.version)}])
         used = [f["id"] for f in fields.values()] + [f["id"] for f in retired.values()]
@@ -1258,9 +1330,14 @@ def update_lock(root):
                 nid = max(used, default=0) + 1
                 used.append(nid)
                 fields[r.path] = {"id": nid, "since": reg.version}
+            if r.kind == "function" and r.spec.get("stableId") is not None:
+                expected_sid = (lr["id"] << 16) | fields[r.path]["id"]
+                if r.spec["stableId"] != expected_sid:
+                    raise LockError(f"{r.qualified}: stableId {r.spec['stableId']} does not match locked id "
+                                    f"{expected_sid} (0x{expected_sid:08x})")
             entry = {"id": fields[r.path]["id"], "since": fields[r.path]["since"]}
             current = contract(r)
-            if previous is not None and "joinedClient" not in previous and "side" not in previous:
+            if r.kind != "function" and previous is not None and "joinedClient" not in previous and "side" not in previous:
                 if not contract_change(previous, current)[1]:
                     current.pop("joinedClient", None)
             entry.update(current)
@@ -2250,8 +2327,9 @@ def render_hints(model, root):
     """RegistryHints.g.cs: every old data path a registry field covers, for KILN124 and its fix, and every game function a
     hooks registry's field covers, for KILN125. Made from the schemas and regmap/common, so a new registry is in it once its
     files are; nothing here is kept by hand."""
-    # the Gate's registries (instance, assets) have no old paths: the table is the definitions registries' (as render passes them)
-    model = Model({n: r for n, r in model.registries.items() if not r.instance and not r.assets}, model.errors, model.root)
+    # the Gate's registries (instance, assets, function) have no old paths: the table is the definitions registries'
+    model = Model({n: r for n, r in model.registries.items() if not r.instance and not r.assets and not r.function},
+                  model.errors, model.root)
     docs = regmap_docs(root)
     aliases = config_aliases(root)
     paths, hooks, sections = [], [], dict(GAMEDATA_SECTIONS)
@@ -2355,8 +2433,9 @@ def render_hints(model, root):
 # ---------------------------------------------------------------- driver
 
 def render(model, lock):
-    # the definitions registries (the stage's, data packs', Kiln.Registry's); the Gate's instance registries apart
-    defs = Model({n: r for n, r in model.registries.items() if not r.instance and not r.assets}, model.errors, model.root)
+    # the definitions registries (the stage's, data packs', Kiln.Registry's); the Gate's instance/assets/function registries apart
+    defs = Model({n: r for n, r in model.registries.items() if not r.instance and not r.assets and not r.function},
+                 model.errors, model.root)
     out = {NATIVE: render_native(defs, lock),
            f"{CS_DIR}/RegistrySchema.gen.cs": render_cs_catalog(defs, lock),
            SECTION: render_section(defs, lock),
@@ -2376,6 +2455,12 @@ def render(model, lock):
         for reg in assets:
             out[f"{GATE_CS_DIR}/{reg.type_name}.gen.cs"] = render_gate_assets_cs(reg)
             out[f"{DOCS}/{reg.name}.md"] = render_gate_assets_doc(reg, lock)
+    funcs = [r for r in ordered(model, lock) if r.function]
+    if funcs:
+        out[GATE_FUNCTIONS_NATIVE] = render_gate_functions_native(funcs, lock, model.root)
+        out.update(render_gate_functions_abi_files(funcs, lock, model.root))
+        for reg in funcs:
+            out[f"{DOCS}/{reg.name}.md"] = render_gate_functions_doc(reg, lock)
     return out
 
 
@@ -2794,18 +2879,1760 @@ def render_gate_assets_doc(reg, lock):
     return "\n".join(lines) + "\n"
 
 
+# ---------------------------------------------------------------- the Gate's function registry ("kind": "function")
+
+GF_ENTRY_ID = re.compile(r"^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$")
+GF_PARAM_NAME = re.compile(r"^[a-z][A-Za-z0-9_]*$")
+GF_TAP_NAME = re.compile(r"^[a-z][A-Za-z0-9]*$")
+GF_REL32_HOLE = re.compile(r"\{([A-Za-z0-9_./-]+):rel32\}")
+GF_STACK_REG = re.compile(r"^stack([0-9]|1[0-5])$")
+GF_REFLECTED_PREFIXES = ("enum:", "struct:", "ptr:", "constPtr:", "byval:")
+GF_REFLECTED_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_:<>,]*$")
+
+GF_SIDES = {"server": "KILN_GF_SIDE_SERVER", "client": "KILN_GF_SIDE_CLIENT", "both": "KILN_GF_SIDE_BOTH"}
+GF_THREADS = {
+    "any": "KILN_GF_THREAD_ANY",
+    "serverTick": "KILN_GF_THREAD_SERVER_TICK",
+    "clientMain": "KILN_GF_THREAD_CLIENT_MAIN",
+    "render": "KILN_GF_THREAD_RENDER",
+    "jobWorker": "KILN_GF_THREAD_JOB_WORKER",
+}
+GF_STABILITIES = {
+    "internal": "KILN_GF_STABILITY_INTERNAL",
+    "service": "KILN_GF_STABILITY_SERVICE",
+    "advanced": "KILN_GF_STABILITY_ADVANCED",
+}
+GF_MODES = {
+    "call": "KILN_GF_MODE_CALL",
+    "observe": "KILN_GF_MODE_OBSERVE",
+    "before": "KILN_GF_MODE_BEFORE",
+    "after": "KILN_GF_MODE_AFTER",
+    "cancel": "KILN_GF_MODE_CANCEL",
+    "override": "KILN_GF_MODE_OVERRIDE",
+}
+GF_TAP_MODES = {"observe": "KILN_GF_TAP_OBSERVE", "modify": "KILN_GF_TAP_MODIFY"}
+
+# Primitive canonical type -> (C++ type, KILN_SIG_* macro, byte size, is_float)
+GF_PRIMITIVES = {
+    "void": ("void", "KILN_SIG_VOID", 0, False),
+    "bool": ("bool", "KILN_SIG_BOOL", 1, False),
+    "s8": ("int8_t", "KILN_SIG_S8", 1, False),
+    "u8": ("uint8_t", "KILN_SIG_U8", 1, False),
+    "s16": ("int16_t", "KILN_SIG_S16", 2, False),
+    "u16": ("uint16_t", "KILN_SIG_U16", 2, False),
+    "s32": ("int32_t", "KILN_SIG_S32", 4, False),
+    "u32": ("uint32_t", "KILN_SIG_U32", 4, False),
+    "s64": ("int64_t", "KILN_SIG_S64", 8, False),
+    "u64": ("uint64_t", "KILN_SIG_U64", 8, False),
+    "f32": ("float", "KILN_SIG_F32", 4, True),
+    "f64": ("double", "KILN_SIG_F64", 8, True),
+    "xmm128": ("KilnXmm", "KILN_SIG_BYVAL", 16, False),
+    "opaquePtr": ("void*", "KILN_SIG_PTR", 8, False),
+    "constOpaquePtr": ("const void*", "KILN_SIG_PTR", 8, False),
+    "sretPtr": ("void*", "KILN_SIG_PTR", 8, False),
+    "entityId": ("uint32_t", "KILN_SIG_U32", 4, False),
+    "slotId": ("uint64_t", "KILN_SIG_U64", 8, False),
+}
+
+# x86-64 register table: name -> (KilnRegisters field, KILN_GF_REG_* macro, bit, width_bytes, is_xmm)
+GF_REGS = {}
+for _i in range(16):
+    GF_REGS[f"xmm{_i}"] = (f"xmm{_i}", f"KILN_GF_REG_XMM{_i}", _i, 16, True)
+for _bit, (_r64, _r32, _r16, _r8) in enumerate([
+    ("rax", "eax", "ax", "al"),
+    ("rbx", "ebx", "bx", "bl"),
+    ("rcx", "ecx", "cx", "cl"),
+    ("rdx", "edx", "dx", "dl"),
+    ("rsi", "esi", "si", "sil"),
+    ("rdi", "edi", "di", "dil"),
+    ("rbp", "ebp", "bp", "bpl"),
+    ("rsp", "esp", "sp", "spl"),
+    ("r8", "r8d", "r8w", "r8b"),
+    ("r9", "r9d", "r9w", "r9b"),
+    ("r10", "r10d", "r10w", "r10b"),
+    ("r11", "r11d", "r11w", "r11b"),
+    ("r12", "r12d", "r12w", "r12b"),
+    ("r13", "r13d", "r13w", "r13b"),
+    ("r14", "r14d", "r14w", "r14b"),
+    ("r15", "r15d", "r15w", "r15b"),
+], start=16):
+    _macro = f"KILN_GF_REG_{_r64.upper()}"
+    GF_REGS[_r64] = (_r64, _macro, _bit, 8, False)
+    GF_REGS[_r32] = (_r64, _macro, _bit, 4, False)
+    GF_REGS[_r16] = (_r64, _macro, _bit, 2, False)
+    GF_REGS[_r8] = (_r64, _macro, _bit, 1, False)
+GF_REGS["rflags"] = ("rflags", "KILN_GF_REG_RFLAGS", 32, 8, False)
+GF_REGS["trampoline_rsp"] = ("trampoline_rsp", "KILN_GF_REG_TRAMPOLINE_RSP", 33, 8, False)
+GF_REGS["rip"] = ("rip", "KILN_GF_REG_RIP", 34, 8, False)
+
+GF_WIN64_GPR_POS = (
+    ("rcx", "ecx", "cx", "cl"),
+    ("rdx", "edx", "dx", "dl"),
+    ("r8", "r8d", "r8w", "r8b"),
+    ("r9", "r9d", "r9w", "r9b"),
+)
+
+GF_RESERVED_PARAM_NAMES = {
+    "caller", "cancelled", "result", "cancel", "set_result",
+    "call_original", "original_called", "sret_out", "flush_", "api_", "call_",
+}
+GF_RESERVED_TAP_NAMES = {"caller", "from_regs_", "flush_"}
+
+CPP_KEYWORDS = {
+    "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break", "case", "catch", "char",
+    "char8_t", "char16_t", "char32_t", "class", "compl", "concept", "const", "consteval", "constexpr", "constinit",
+    "const_cast", "continue", "co_await", "co_return", "co_yield", "decltype", "default", "delete", "do", "double",
+    "dynamic_cast", "else", "enum", "explicit", "export", "extern", "false", "float", "for", "friend", "goto", "if",
+    "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or",
+    "or_eq", "private", "protected", "public", "register", "reinterpret_cast", "requires", "return", "short", "signed",
+    "sizeof", "static", "static_assert", "static_cast", "struct", "switch", "template", "this", "thread_local", "throw",
+    "true", "try", "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile",
+    "wchar_t", "while", "xor", "xor_eq",
+}
+
+
+def _gf_sides_list(side):
+    return ("server", "client") if side == "both" else (side,)
+
+
+def _compose_sigdb_symbols(root):
+    """Compose sigdb/symbols/{server,client}.json + .d overlays matching tools/sigport/sides.py.
+    Returns None when sigdb/symbols/ is not present (bare synthetic test trees)."""
+    sym_dir = Path(root) / "sigdb" / "symbols"
+    if not sym_dir.is_dir():
+        return None
+    out = {}
+    for side in ("server", "client"):
+        base_file = sym_dir / f"{side}.json"
+        if not base_file.is_file():
+            out[side] = set()
+            continue
+        docs = [json.loads(base_file.read_text(encoding="utf-8"))]
+        own_dir = sym_dir / f"{side}.d"
+        own = {p.name: p for p in sorted(own_dir.glob("*.json"))} if own_dir.is_dir() else {}
+        if side == "server":
+            docs += [json.loads(p.read_text(encoding="utf-8")) for p in own.values()]
+        else:
+            srv_dir = sym_dir / "server.d"
+            shared = {p.name: p for p in sorted(srv_dir.glob("*.json"))} if srv_dir.is_dir() else {}
+            for fname in sorted(set(shared) | set(own)):
+                if fname in own:
+                    over = json.loads(own[fname].read_text(encoding="utf-8"))
+                    ext = over.get("extends")
+                    if ext and (sym_dir / ext).is_file():
+                        base = json.loads((sym_dir / ext).read_text(encoding="utf-8"))
+                        merged_doc = {}
+                        for sec in ("symbols", "constants", "features"):
+                            dst = dict(base.get(sec) or {})
+                            for k, v in (over.get(sec) or {}).items():
+                                dst[k] = v
+                            for k in (over.get("remove") or {}).get(sec, []):
+                                dst.pop(k, None)
+                            merged_doc[sec] = dst
+                        docs.append(merged_doc)
+                    else:
+                        docs.append(over)
+                else:
+                    docs.append(json.loads(shared[fname].read_text(encoding="utf-8")))
+        names = set()
+        for doc in docs:
+            syms = doc.get("symbols") or {}
+            names.update(syms.keys())
+            for defn in syms.values():
+                if isinstance(defn, dict):
+                    for finder in defn.get("find") or []:
+                        if isinstance(finder, dict):
+                            for m in GF_REL32_HOLE.finditer(str(finder.get("pattern") or "")):
+                                names.add(m.group(1))
+        out[side] = names
+    return out
+
+
+def _load_reflected_types(root):
+    """Load the latest schema-2 sigdb/types/{server,client}/*.json dump per side.
+    Returns None when sigdb/types/ is absent (bare test trees)."""
+    types_dir = Path(root) / "sigdb" / "types"
+    if not types_dir.is_dir():
+        return None
+    builds_dir = Path(root) / "sigdb" / "builds"
+    out = {}
+    for side in ("server", "client"):
+        sdir = types_dir / side
+        if not sdir.is_dir():
+            out[side] = {}
+            continue
+        candidates = []
+        for p in sorted(sdir.glob("*.json")):
+            try:
+                doc = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if doc.get("schema") != 2:
+                continue
+            sb = 0
+            bfile = builds_dir / side / p.name
+            if bfile.is_file():
+                try:
+                    sb = int(json.loads(bfile.read_text(encoding="utf-8")).get("steam_build", 0) or 0)
+                except (OSError, ValueError, TypeError):
+                    sb = 0
+            candidates.append((sb, p.name, doc))
+        if not candidates:
+            out[side] = {}
+            continue
+        _, _, best = max(candidates, key=lambda x: (x[0], x[1]))
+        tmap = {}
+        tlist = best.get("types")
+        if isinstance(tlist, list):
+            for t in tlist:
+                if isinstance(t, dict) and isinstance(t.get("qualifiedName"), str):
+                    tmap[t["qualifiedName"]] = t
+        elif isinstance(tlist, dict):
+            for k, v in tlist.items():
+                tmap[k] = v if isinstance(v, dict) else {"qualifiedName": k}
+        for extra_sec in ("components", "events"):
+            for qn in best.get(extra_sec) or []:
+                if isinstance(qn, str) and qn not in tmap:
+                    tmap[qn] = {"qualifiedName": qn}
+        out[side] = tmap
+    return out
+
+
+def _gf_parse_type(tref):
+    """Returns (kind_tag, payload) or (None, None) if invalid.
+    kind_tag is 'primitive' or one of 'enum', 'struct', 'ptr', 'constPtr', 'byval'."""
+    if not isinstance(tref, str) or not tref:
+        return None, None
+    if tref in GF_PRIMITIVES:
+        return "primitive", tref
+    for pref in GF_REFLECTED_PREFIXES:
+        if tref.startswith(pref):
+            qname = tref[len(pref):]
+            if qname and GF_REFLECTED_NAME.match(qname):
+                return pref[:-1], qname
+            return None, None
+    return None, None
+
+
+def _gf_type_info(tref, reflected_by_side, side, reg=None, explicit_size=None, is_return=False, sret=False):
+    """Resolve canonical type string to (cpp_type, kiln_sig_kind, byte_size, is_float)."""
+    tag, payload = _gf_parse_type(tref)
+    if tag == "primitive":
+        return GF_PRIMITIVES[payload]
+    # Look up reflected type metadata if available
+    tinfo = None
+    if reflected_by_side:
+        for s in _gf_sides_list(side):
+            if payload in reflected_by_side.get(s, {}):
+                tinfo = reflected_by_side[s][payload]
+                break
+    if tag == "ptr":
+        return ("void*", "KILN_SIG_PTR", 8, False)
+    if tag == "constPtr":
+        return ("const void*", "KILN_SIG_PTR", 8, False)
+    if tag == "enum":
+        size = explicit_size or (int(tinfo["size"]) if isinstance(tinfo, dict) and tinfo.get("size") else None)
+        if size is None and reg and reg in GF_REGS and not GF_REGS[reg][4]:
+            size = GF_REGS[reg][3]
+        size = size or 4
+        inner = str(tinfo.get("inner", "")) if isinstance(tinfo, dict) else ""
+        signed = "sint" in inner or inner.startswith("int")
+        table = {
+            (1, False): ("uint8_t", "KILN_SIG_U8", 1, False),
+            (1, True): ("int8_t", "KILN_SIG_S8", 1, False),
+            (2, False): ("uint16_t", "KILN_SIG_U16", 2, False),
+            (2, True): ("int16_t", "KILN_SIG_S16", 2, False),
+            (4, False): ("uint32_t", "KILN_SIG_U32", 4, False),
+            (4, True): ("int32_t", "KILN_SIG_S32", 4, False),
+            (8, False): ("uint64_t", "KILN_SIG_U64", 8, False),
+            (8, True): ("int64_t", "KILN_SIG_S64", 8, False),
+        }
+        return table.get((size, signed), ("uint32_t", "KILN_SIG_U32", 4, False))
+    if tag == "struct":
+        size = explicit_size or (int(tinfo["size"]) if isinstance(tinfo, dict) and tinfo.get("size") else 0)
+        if is_return:
+            return ("void*" if sret else "uint64_t", "KILN_SIG_STRUCT", size, False)
+        return ("void*", "KILN_SIG_PTR", 8, False)
+    if tag == "byval":
+        size = explicit_size or (int(tinfo["size"]) if isinstance(tinfo, dict) and tinfo.get("size") else 8)
+        cpp = "uint64_t" if size in (1, 2, 4, 8) else "const void*"
+        return (cpp, "KILN_SIG_BYVAL", size, False)
+    return ("uint64_t", "KILN_SIG_U64", 8, False)
+
+
+def _gf_check_type(where, tref, allow_void, allow_sret_ptr, side, reflected, errs, allow_xmm128=False):
+    tag, payload = _gf_parse_type(tref)
+    if tag is None:
+        errs.append(f"{where}: invalid type {tref!r}")
+        return False
+    if tag == "primitive":
+        if payload == "void" and not allow_void:
+            errs.append(f"{where}: type 'void' is valid for returns only")
+            return False
+        if payload == "sretPtr" and not allow_sret_ptr:
+            errs.append(f"{where}: type 'sretPtr' is valid for parameters only")
+            return False
+        if payload == "xmm128" and not allow_xmm128:
+            errs.append(f"{where}: type 'xmm128' is valid for XMM tap bindings only")
+            return False
+        return True
+    if reflected is not None:
+        for s in _gf_sides_list(side):
+            if payload not in reflected.get(s, {}):
+                errs.append(f"{where}: reflected type {payload!r} not found in sigdb/types/{s}/")
+                return False
+    return True
+
+
+def check_function(reg, root):
+    """Validate a 'kind': 'function' registry against schema rules, sigdb/symbols/, sigdb/types/, and Win64 ABI."""
+    d, name = reg.doc, reg.name
+    errs = []
+    need = ["registrySchema", "registry", "version", "stability", "doc", "kind", "entries"]
+    for k in need:
+        if k not in d:
+            errs.append(f"{name}: \"{k}\" is missing")
+    allowed = set(need) | {"$schema", "experimentalId", "typeName"}
+    for k in d:
+        if k not in allowed:
+            errs.append(f"{name}: unknown key \"{k}\"")
+    if d.get("registrySchema") != 1:
+        errs.append(f"{name}: registrySchema must be 1")
+    if not NAME.match(name or ""):
+        errs.append(f"{name}: a registry name is lower camel case")
+    if not re.match(r"^[0-9]+\.[0-9]+\.[0-9]+$", str(d.get("version", ""))):
+        errs.append(f"{name}: version must be <major>.<minor>.<patch>")
+    if d.get("stability") not in ("experimental", "stable"):
+        errs.append(f"{name}: stability is experimental or stable")
+    if d.get("stability") == "experimental" and not re.match(r"^KILNX[0-9]{3}$", str(d.get("experimentalId", ""))):
+        errs.append(f"{name}: an experimental registry needs its experimentalId (KILNX0nn)")
+    if "typeName" in d and not TYPE_NAME.match(str(d["typeName"])):
+        errs.append(f"{name}: typeName must be a PascalCase type name")
+    if not isinstance(d.get("doc"), str) or not d["doc"].strip():
+        errs.append(f"{name}: doc must be a non-empty string")
+
+    entries = d.get("entries")
+    if not isinstance(entries, list) or not entries:
+        if "entries" in d:
+            errs.append(f"{name}: entries must be a non-empty list")
+        return errs
+
+    sigdb_syms = _compose_sigdb_symbols(root)
+    reflected = _load_reflected_types(root)
+
+    entry_allowed = {
+        "id", "stableId", "displayName", "side", "thread", "symbol", "callingConvention", "stability",
+        "modes", "capability", "doc", "stackArgs", "params", "returns", "sret", "returnSize", "taps", "notes",
+    }
+    entry_req = ("id", "side", "thread", "symbol", "callingConvention", "stability", "modes", "params", "returns")
+    param_allowed = {"name", "type", "reg", "size", "mutable"}
+    tap_allowed = {"name", "symbol", "mode", "checked", "mutatesMemory", "capability", "reads", "writes", "notes"}
+    binding_allowed = {"name", "reg", "type"}
+
+    seen_ids = set()
+    # (side_one, symbol) -> entry_id for top-level functions
+    func_sym_owners = {}
+    # (side_one, symbol) -> (entry_id, tap_name) for taps
+    tap_sym_owners = {}
+    # Track entries with their modes so we can cross-check taps vs functions
+    entry_meta = []
+
+    for idx, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            errs.append(f"{name}.entries[{idx}]: entry must be an object")
+            continue
+        eid = entry.get("id")
+        where = f"{name}.{eid}" if isinstance(eid, str) and eid else f"{name}.entries[{idx}]"
+        for k in entry_req:
+            if k not in entry:
+                errs.append(f"{where}: \"{k}\" is missing")
+        for k in entry:
+            if k not in entry_allowed:
+                errs.append(f"{where}: unknown key \"{k}\"")
+        if not isinstance(eid, str) or not GF_ENTRY_ID.match(eid):
+            errs.append(f"{where}: id must match <area>.<name> (lower camel case)")
+        else:
+            area, fn_name = eid.split(".", 1)
+            if area in CPP_KEYWORDS or fn_name in CPP_KEYWORDS:
+                errs.append(f"{where}: id parts must not be C++ keywords")
+            if eid in seen_ids:
+                errs.append(f"{where}: duplicate function id {eid!r}")
+            else:
+                seen_ids.add(eid)
+                reg.rows.append(Row(reg.name, eid, "function", "now", "none", False, entry))
+        if "stableId" in entry:
+            sid = entry["stableId"]
+            if type(sid) is not int or not 1 <= sid <= 0xFFFFFFFF:
+                errs.append(f"{where}: stableId must be an integer in 1..0xffffffff")
+        side = entry.get("side")
+        if side not in GF_SIDES:
+            errs.append(f"{where}: side must be one of {', '.join(GF_SIDES)}")
+            side = "both"
+        if entry.get("thread") not in GF_THREADS:
+            errs.append(f"{where}: thread must be one of {', '.join(GF_THREADS)}")
+        if entry.get("callingConvention") != "win64":
+            errs.append(f"{where}: callingConvention must be 'win64'")
+        if entry.get("stability") not in GF_STABILITIES:
+            errs.append(f"{where}: stability must be one of {', '.join(GF_STABILITIES)}")
+        modes = entry.get("modes")
+        if not isinstance(modes, list) or any(not isinstance(m, str) or m not in GF_MODES for m in modes) \
+                or len(set(modes)) != len(modes):
+            errs.append(f"{where}: modes must be a list of unique values from {', '.join(GF_MODES)}")
+            modes = []
+        if "cancel" in modes and "before" not in modes:
+            errs.append(f"{where}: mode 'cancel' requires 'before' in modes")
+        if "stackArgs" in entry and (type(entry["stackArgs"]) is not int or not 0 <= entry["stackArgs"] <= 16):
+            errs.append(f"{where}: stackArgs must be an integer in 0..16")
+        if "sret" in entry and not isinstance(entry["sret"], bool):
+            errs.append(f"{where}: sret must be true or false")
+        if "returnSize" in entry and (type(entry["returnSize"]) is not int or entry["returnSize"] < 0):
+            errs.append(f"{where}: returnSize must be a non-negative integer")
+        for opt_str in ("capability", "displayName", "doc", "notes"):
+            if opt_str in entry and not isinstance(entry[opt_str], str):
+                errs.append(f"{where}: {opt_str} must be a string")
+        for non_empty in ("capability", "displayName"):
+            if non_empty in entry and isinstance(entry[non_empty], str) and not entry[non_empty].strip():
+                errs.append(f"{where}: {non_empty} must not be empty")
+
+        sym = entry.get("symbol")
+        if not isinstance(sym, str) or not sym.strip():
+            errs.append(f"{where}: symbol must be a non-empty string")
+        else:
+            for s in _gf_sides_list(side):
+                if (s, sym) in func_sym_owners:
+                    errs.append(f"{where}: duplicate (side={s}, symbol={sym!r}), already owned by {func_sym_owners[(s, sym)]}")
+                else:
+                    func_sym_owners[(s, sym)] = eid or where
+                if sigdb_syms is not None and sym not in sigdb_syms.get(s, set()):
+                    errs.append(f"{where}: symbol {sym!r} not found in composed sigdb/symbols/ for side {s}")
+
+        # Validate returns
+        _gf_check_type(f"{where}.returns", entry.get("returns"), True, False, side, reflected, errs)
+
+        # Validate params and Win64 register positions
+        params = entry.get("params")
+        sret = bool(entry.get("sret", False))
+        if sret and entry.get("returns") == "void":
+            errs.append(f"{where}: sret=true cannot be combined with returns='void'")
+        if not isinstance(params, list):
+            errs.append(f"{where}: params must be a list")
+            params = []
+        if len(params) + (1 if sret else 0) > 20:
+            errs.append(f"{where}: at most 20 Win64 argument positions (including sret)")
+        min_stack = max(0, len(params) + (1 if sret else 0) - 4)
+        if "stackArgs" in entry and type(entry["stackArgs"]) is int and entry["stackArgs"] < min_stack:
+            errs.append(f"{where}: stackArgs ({entry['stackArgs']}) cannot be less than declared stack parameters ({min_stack})")
+        seen_pnames = set()
+        for pi, p in enumerate(params):
+            pw = f"{where}.params[{pi}]"
+            if not isinstance(p, dict):
+                errs.append(f"{pw}: param must be an object")
+                continue
+            for k in ("name", "type"):
+                if k not in p:
+                    errs.append(f"{pw}: \"{k}\" is missing")
+            for k in p:
+                if k not in param_allowed:
+                    errs.append(f"{pw}: unknown key \"{k}\"")
+            pn = p.get("name")
+            if not isinstance(pn, str) or not GF_PARAM_NAME.match(pn):
+                errs.append(f"{pw}: name {pn!r} is invalid")
+            elif pn in CPP_KEYWORDS or pn in GF_RESERVED_PARAM_NAMES:
+                errs.append(f"{pw}: param name {pn!r} is reserved in C++ event bindings")
+            elif pn in seen_pnames:
+                errs.append(f"{pw}: duplicate param name {pn!r}")
+            else:
+                seen_pnames.add(pn)
+            if "size" in p and (type(p["size"]) is not int or p["size"] < 1):
+                errs.append(f"{pw}: size must be a positive integer")
+            if "mutable" in p and not isinstance(p["mutable"], bool):
+                errs.append(f"{pw}: mutable must be true or false")
+            ptype = p.get("type")
+            type_ok = _gf_check_type(pw, ptype, False, True, side, reflected, errs)
+            if sret and pi == 0 and ptype == "sretPtr":
+                errs.append(f"{pw}: sret=true already reserves rcx; do not also declare params[0] as sretPtr")
+            preg = p.get("reg")
+            if preg is not None:
+                if not isinstance(preg, str) or (preg not in GF_REGS and not GF_STACK_REG.match(preg)):
+                    errs.append(f"{pw}: unknown register {preg!r}")
+                elif type_ok:
+                    pos = pi + (1 if sret else 0)
+                    _, _, _, is_flt = _gf_type_info(ptype, reflected, side, reg=preg, explicit_size=p.get("size"))
+                    if pos < 4:
+                        if is_flt:
+                            expected = f"xmm{pos}"
+                            if preg != expected:
+                                errs.append(f"{pw}: Win64 float param at position {pos} expects register {expected!r}, got {preg!r}")
+                        else:
+                            expected_set = GF_WIN64_GPR_POS[pos]
+                            if preg not in expected_set:
+                                errs.append(f"{pw}: Win64 param at position {pos} expects one of {expected_set}, got {preg!r}")
+                    else:
+                        expected = f"stack{pos - 4}"
+                        if preg != expected:
+                            errs.append(f"{pw}: Win64 param at position {pos} expects {expected!r}, got {preg!r}")
+
+        # Validate taps
+        taps = entry.get("taps")
+        if taps is not None and not isinstance(taps, list):
+            errs.append(f"{where}: taps must be a list")
+            taps = []
+        seen_taps = set()
+        for ti, tap in enumerate(taps or []):
+            tw = f"{where}.taps[{ti}]"
+            if not isinstance(tap, dict):
+                errs.append(f"{tw}: tap must be an object")
+                continue
+            for k in ("name", "symbol", "mode", "reads"):
+                if k not in tap:
+                    errs.append(f"{tw}: \"{k}\" is missing")
+            for k in tap:
+                if k not in tap_allowed:
+                    errs.append(f"{tw}: unknown key \"{k}\"")
+            tn = tap.get("name")
+            if not isinstance(tn, str) or not GF_TAP_NAME.match(tn):
+                errs.append(f"{tw}: tap name {tn!r} must be lower camel case")
+            elif tn in seen_taps:
+                errs.append(f"{tw}: duplicate tap name {tn!r} in {where}")
+            else:
+                seen_taps.add(tn)
+            if "checked" in tap and not isinstance(tap["checked"], bool):
+                errs.append(f"{tw}: checked must be true or false")
+            if "mutatesMemory" in tap and not isinstance(tap["mutatesMemory"], bool):
+                errs.append(f"{tw}: mutatesMemory must be true or false")
+            if "capability" in tap and (not isinstance(tap["capability"], str) or not tap["capability"].strip()):
+                errs.append(f"{tw}: capability must be a non-empty string")
+            if "notes" in tap and not isinstance(tap["notes"], str):
+                errs.append(f"{tw}: notes must be a string")
+            tmode = tap.get("mode")
+            if tmode not in GF_TAP_MODES:
+                errs.append(f"{tw}: mode must be 'observe' or 'modify'")
+            tsym = tap.get("symbol")
+            if not isinstance(tsym, str) or not tsym.strip():
+                errs.append(f"{tw}: symbol must be a non-empty string")
+            else:
+                for s in _gf_sides_list(side):
+                    if (s, tsym) in tap_sym_owners:
+                        prev_e, prev_t = tap_sym_owners[(s, tsym)]
+                        errs.append(f"{tw}: duplicate tap symbol {tsym!r} on side {s} (already used by {prev_e}.{prev_t})")
+                    else:
+                        tap_sym_owners[(s, tsym)] = (eid or where, tn or str(ti))
+                    if sigdb_syms is not None and tsym not in sigdb_syms.get(s, set()):
+                        errs.append(f"{tw}: tap symbol {tsym!r} not found in composed sigdb/symbols/ for side {s}")
+            reads = tap.get("reads")
+            writes = tap.get("writes")
+            if not isinstance(reads, list):
+                errs.append(f"{tw}: reads must be a list")
+                reads = []
+            if writes is not None and not isinstance(writes, list):
+                errs.append(f"{tw}: writes must be a list")
+                writes = []
+            if tmode == "observe" and writes:
+                errs.append(f"{tw}: observe tap must not declare writes")
+            if tmode == "modify" and not writes:
+                errs.append(f"{tw}: modify tap must declare non-empty writes")
+
+            read_map = {}
+            for ri, b in enumerate(reads):
+                bw = f"{tw}.reads[{ri}]"
+                if not isinstance(b, dict):
+                    errs.append(f"{bw}: binding must be an object")
+                    continue
+                for k in ("name", "reg", "type"):
+                    if k not in b:
+                        errs.append(f"{bw}: \"{k}\" is missing")
+                for k in b:
+                    if k not in binding_allowed:
+                        errs.append(f"{bw}: unknown key \"{k}\"")
+                bn, breg, btype = b.get("name"), b.get("reg"), b.get("type")
+                if not isinstance(bn, str) or not GF_PARAM_NAME.match(bn) or bn in CPP_KEYWORDS or bn in GF_RESERVED_TAP_NAMES:
+                    errs.append(f"{bw}: invalid binding name {bn!r}")
+                elif bn in read_map:
+                    errs.append(f"{bw}: duplicate read name {bn!r}")
+                else:
+                    read_map[bn] = (breg, btype)
+                if not isinstance(breg, str) or breg not in GF_REGS:
+                    errs.append(f"{bw}: invalid tap register {breg!r}")
+                elif btype == "xmm128" and not GF_REGS[breg][4]:
+                    errs.append(f"{bw}: type 'xmm128' requires an xmm0..xmm15 register, got {breg!r}")
+                _gf_check_type(bw, btype, False, False, side, reflected, errs, allow_xmm128=True)
+
+            write_seen = set()
+            for wi, b in enumerate(writes or []):
+                bw = f"{tw}.writes[{wi}]"
+                if not isinstance(b, dict):
+                    errs.append(f"{bw}: binding must be an object")
+                    continue
+                for k in ("name", "reg", "type"):
+                    if k not in b:
+                        errs.append(f"{bw}: \"{k}\" is missing")
+                for k in b:
+                    if k not in binding_allowed:
+                        errs.append(f"{bw}: unknown key \"{k}\"")
+                bn, breg, btype = b.get("name"), b.get("reg"), b.get("type")
+                if not isinstance(bn, str) or not GF_PARAM_NAME.match(bn) or bn in CPP_KEYWORDS or bn in GF_RESERVED_TAP_NAMES:
+                    errs.append(f"{bw}: invalid binding name {bn!r}")
+                elif bn in write_seen:
+                    errs.append(f"{bw}: duplicate write name {bn!r}")
+                else:
+                    write_seen.add(bn)
+                if not isinstance(breg, str) or breg not in GF_REGS:
+                    errs.append(f"{bw}: invalid tap register {breg!r}")
+                elif GF_REGS[breg][0] == "rsp":
+                    errs.append(f"{bw}: register {breg!r} (rsp) is read-only and cannot appear in tap writes")
+                elif btype == "xmm128" and not GF_REGS[breg][4]:
+                    errs.append(f"{bw}: type 'xmm128' requires an xmm0..xmm15 register, got {breg!r}")
+                _gf_check_type(bw, btype, False, False, side, reflected, errs, allow_xmm128=True)
+                if bn in read_map and read_map[bn] != (breg, btype):
+                    errs.append(f"{bw}: write {bn!r} disagrees with read {bn!r} ({read_map[bn]} vs {(breg, btype)})")
+
+        entry_meta.append((eid or where, side, sym, modes, taps or []))
+
+    # Cross-check tap symbols against top-level function symbols:
+    # A tap may share its OWN parent function's symbol ONLY when parent has modes == [].
+    for eid, side, _sym, modes, taps in entry_meta:
+        for tap in taps:
+            if not isinstance(tap, dict):
+                continue
+            tsym = tap.get("symbol")
+            tn = tap.get("name", "?")
+            if not isinstance(tsym, str):
+                continue
+            for s in _gf_sides_list(side):
+                owner = func_sym_owners.get((s, tsym))
+                if owner is None:
+                    continue
+                if owner != eid:
+                    errs.append(f"{name}.{eid}.taps.{tn}: symbol {tsym!r} collides with function {owner} on side {s}")
+                elif modes:
+                    errs.append(f"{name}.{eid}.taps.{tn}: tap shares parent symbol {tsym!r} while parent declares entry modes {modes}")
+
+    return errs
+
+
+def _gf_reg_mask_expr(bindings):
+    """Build a C++ uint64_t bitmask expression of KILN_GF_REG_* constants for tap reads or writes."""
+    macros = []
+    seen = set()
+    for b in bindings or []:
+        r = b.get("reg")
+        if r in GF_REGS:
+            m = GF_REGS[r][1]
+            if m not in seen:
+                seen.add(m)
+                macros.append(m)
+    return " | ".join(macros) if macros else "0ull"
+
+
+def _gf_entry_ident(entry_id):
+    area, fn = entry_id.split(".", 1)
+    return f"{pascal(area)}_{pascal(fn)}"
+
+
+def _gf_stack_args(entry):
+    total = len(entry.get("params") or []) + (1 if entry.get("sret") else 0)
+    min_stack = max(0, total - 4)
+    if "stackArgs" in entry:
+        return max(int(entry["stackArgs"]), min_stack)
+    return min_stack
+
+
+def render_gate_functions_native(regs, lock, root):
+    reflected = _load_reflected_types(root)
+    out = [
+        "// SPDX-License-Identifier: MIT",
+        "// gate: binder raw (generated game-function catalog schema; symbol strings are catalog descriptors, no game access)",
+        "// Generated by tools/registrygen/registrygen.py from schema/registry/gameFunctions.json and ids.lock.json. Do not edit.",
+        "#pragma once",
+        "#include <cstddef>",
+        "#include <cstdint>",
+        "",
+        '#include "services/kiln_gate_functions.h"',
+        '#include "services/kiln_hooks.h"',
+        "",
+        "namespace kiln::gate::functions_schema {",
+        "",
+        "struct TapDesc {",
+        "    const char* name;",
+        "    const char* symbol;",
+        "    const char* capability;",
+        "    uint32_t mode;",
+        "    bool checked;",
+        "    uint64_t read_mask;",
+        "    uint64_t write_mask;",
+        "};",
+        "",
+        "struct FuncDesc {",
+        "    const char* id;",
+        "    const char* display_name;",
+        "    const char* symbol;",
+        "    const char* capability;",
+        "    uint32_t stable_id;",
+        "    uint32_t side;",
+        "    uint32_t thread;",
+        "    uint32_t stability;",
+        "    uint32_t modes;",
+        "    uint32_t param_count;",
+        "    uint32_t stack_args;",
+        "    uint32_t ret_kind;",
+        "    uint32_t ret_size;",
+        "    bool sret;",
+        "    const TapDesc* taps;",
+        "    uint32_t tap_count;",
+        "};",
+        "",
+    ]
+
+    func_rows = []
+    sig_rows = []
+    for reg in regs:
+        for r in reg.rows:
+            entry = r.spec
+            eid = entry["id"]
+            ident_name = _gf_entry_ident(eid)
+            sid = field_id(lock, r)
+            side = entry["side"]
+            sret = bool(entry.get("sret", False))
+            params = entry.get("params") or []
+            taps = entry.get("taps") or []
+            parent_cap = entry.get("capability") or ""
+
+            if taps:
+                out.append(f"inline constexpr TapDesc kTaps_{ident_name}[] = {{")
+                for tap in taps:
+                    tcap = tap.get("capability") or parent_cap
+                    tmode = GF_TAP_MODES[tap["mode"]]
+                    tchk = "true" if tap.get("checked") else "false"
+                    rmask = _gf_reg_mask_expr(tap.get("reads"))
+                    wmask = _gf_reg_mask_expr(tap.get("writes"))
+                    out.append(f"    {{{cstr(tap['name'])}, {cstr(tap['symbol'])}, {cstr(tcap)}, {tmode}, {tchk}, {rmask}, {wmask}}},")
+                out.append("};")
+                out.append("")
+
+            if params:
+                out.append(f"inline constexpr KilnSigArg kParams_{ident_name}[] = {{")
+                for p in params:
+                    _, sig_kind, bsize, _ = _gf_type_info(
+                        p["type"], reflected, side, reg=p.get("reg"), explicit_size=p.get("size")
+                    )
+                    out.append(f"    {{{cks(p['name'])}, {sig_kind}, {bsize}u}},")
+                out.append("};")
+                out.append("")
+
+            _, ret_kind, ret_size, _ = _gf_type_info(
+                entry["returns"], reflected, side,
+                explicit_size=entry.get("returnSize"), is_return=True, sret=sret
+            )
+            modes_expr = " | ".join(GF_MODES[m] for m in (entry.get("modes") or [])) or "0u"
+            dname = entry.get("displayName") or eid
+            nstack = _gf_stack_args(entry)
+            taps_ptr = f"kTaps_{ident_name}" if taps else "nullptr"
+            func_rows.append(
+                f"    {{{cstr(eid)}, {cstr(dname)}, {cstr(entry['symbol'])}, {cstr(parent_cap)}, "
+                f"0x{sid:08x}u, {GF_SIDES[side]}, {GF_THREADS[entry['thread']]}, {GF_STABILITIES[entry['stability']]}, "
+                f"{modes_expr}, {len(params)}u, {nstack}u, {ret_kind}, {ret_size}u, "
+                f"{'true' if sret else 'false'}, {taps_ptr}, {len(taps)}u}},"
+            )
+            params_ptr = f"kParams_{ident_name}" if params else "nullptr"
+            sig_rows.append(
+                f"    {{sizeof(KilnSig), {len(params)}u, {params_ptr}, {ret_kind}, {ret_size}u, "
+                f"{'1u' if sret else '0u'}, {{0, 0, 0, 0, 0, 0, 0}}}},"
+            )
+
+    out.append("inline constexpr FuncDesc kFunctions[] = {")
+    out += func_rows
+    out += [
+        "};",
+        "",
+        "inline constexpr uint32_t kFunctionCount = static_cast<uint32_t>(sizeof(kFunctions) / sizeof(kFunctions[0]));",
+        "",
+        "inline constexpr KilnSig kSigs[] = {",
+    ]
+    out += sig_rows
+    out += [
+        "};",
+        "",
+        "static_assert(sizeof(kSigs) / sizeof(kSigs[0]) == kFunctionCount, \"kSigs matches kFunctions\");",
+        "",
+        "}  // namespace kiln::gate::functions_schema",
+    ]
+    return "\n".join(out) + "\n"
+
+
+def _gf_read_tap_reg_expr(reg, cpp_type, regs_var="regs"):
+    field, _, _, width, is_xmm = GF_REGS[reg]
+    if is_xmm:
+        if cpp_type == "KilnXmm":
+            return f"kiln::gate::functions::detail::read_xmm128({regs_var}->{field})"
+        return f"kiln::gate::functions::detail::read_xmm<{cpp_type}>({regs_var}->{field})"
+    return f"kiln::gate::functions::detail::read_gpr<{cpp_type}, {width}>({regs_var}->{field})"
+
+
+def _gf_write_tap_reg_stmt(reg, cpp_type, val_expr, regs_var="regs"):
+    field, _, _, width, is_xmm = GF_REGS[reg]
+    if is_xmm:
+        if cpp_type == "KilnXmm":
+            return f"kiln::gate::functions::detail::write_xmm128({regs_var}->{field}, {val_expr});"
+        return f"kiln::gate::functions::detail::write_xmm({regs_var}->{field}, {val_expr});"
+    return f"kiln::gate::functions::detail::write_gpr<{width}>({regs_var}->{field}, {val_expr});"
+
+
+def render_gate_functions_abi_common():
+    out = [
+        "// SPDX-License-Identifier: MIT",
+        "// gate: binder raw (generated C++20 runtime helpers for kiln.gate.functions; no game access)",
+        "// Generated by tools/registrygen/registrygen.py from schema/registry/gameFunctions.json and ids.lock.json. Do not edit.",
+        "// Shared C++20 runtime helpers for per-area headers in native/core/abi/game_functions/<area>.g.h.",
+        "#ifndef KILN_GAME_FUNCTIONS_COMMON_G_H",
+        "#define KILN_GAME_FUNCTIONS_COMMON_G_H",
+        "",
+        "#ifndef __cplusplus",
+        '#error "game_functions/common.g.h requires C++20"',
+        "#endif",
+        "",
+        "#include <atomic>",
+        "#include <concepts>",
+        "#include <cstddef>",
+        "#include <cstdint>",
+        "#include <cstring>",
+        "#include <type_traits>",
+        "#include <utility>",
+        "",
+        '#include "kiln_api.h"',
+        '#include "services/kiln_gate_functions.h"',
+        "",
+        "namespace kiln::gate::functions {",
+        "",
+        "template <typename Ret>",
+        "struct CallResult {",
+        "    KilnResult status = KILN_ERR_UNAVAILABLE;",
+        "    Ret value{};",
+        "    bool ok() const noexcept { return status == KILN_OK; }",
+        "    explicit operator bool() const noexcept { return ok(); }",
+        "};",
+        "",
+        "template <>",
+        "struct CallResult<void> {",
+        "    KilnResult status = KILN_ERR_UNAVAILABLE;",
+        "    bool ok() const noexcept { return status == KILN_OK; }",
+        "    explicit operator bool() const noexcept { return ok(); }",
+        "};",
+        "",
+        "class Subscription {",
+        "public:",
+        "    Subscription() = default;",
+        "    Subscription(const KilnGateFunctionsApi* api, KilnHandle handle, KilnResult status = KILN_OK) noexcept",
+        "        : api_(api), handle_(handle), status_(status) {}",
+        "    ~Subscription() { reset(); }",
+        "    Subscription(const Subscription&) = delete;",
+        "    Subscription& operator=(const Subscription&) = delete;",
+        "    Subscription(Subscription&& other) noexcept",
+        "        : api_(other.api_), handle_(other.handle_), status_(other.status_) {",
+        "        other.api_ = nullptr;",
+        "        other.handle_ = 0;",
+        "        other.status_ = KILN_ERR_UNAVAILABLE;",
+        "    }",
+        "    Subscription& operator=(Subscription&& other) noexcept {",
+        "        if (this != &other) {",
+        "            reset();",
+        "            api_ = other.api_;",
+        "            handle_ = other.handle_;",
+        "            status_ = other.status_;",
+        "            other.api_ = nullptr;",
+        "            other.handle_ = 0;",
+        "            other.status_ = KILN_ERR_UNAVAILABLE;",
+        "        }",
+        "        return *this;",
+        "    }",
+        "    void reset() noexcept {",
+        "        if (api_ && handle_ != 0 && api_->unsubscribe) api_->unsubscribe(handle_);",
+        "        api_ = nullptr;",
+        "        handle_ = 0;",
+        "    }",
+        "    KilnHandle release() noexcept {",
+        "        KilnHandle h = handle_;",
+        "        api_ = nullptr;",
+        "        handle_ = 0;",
+        "        return h;",
+        "    }",
+        "    KilnHandle detach() noexcept { return release(); }",
+        "    KilnHandle handle() const noexcept { return handle_; }",
+        "    KilnResult status() const noexcept { return status_; }",
+        "    bool ok() const noexcept { return status_ == KILN_OK && handle_ != 0; }",
+        "    explicit operator bool() const noexcept { return ok(); }",
+        "",
+        "private:",
+        "    const KilnGateFunctionsApi* api_ = nullptr;",
+        "    KilnHandle handle_ = 0;",
+        "    KilnResult status_ = KILN_ERR_UNAVAILABLE;",
+        "};",
+        "",
+        "class ScopedFake {",
+        "public:",
+        "    ScopedFake() = default;",
+        "    ScopedFake(const KilnGateFunctionsApi* api, KilnHandle handle, void* user, void (*deleter)(void*),",
+        "               KilnResult status = KILN_OK) noexcept",
+        "        : api_(api), handle_(handle), user_(user), deleter_(deleter), status_(status) {}",
+        "    ~ScopedFake() { reset(); }",
+        "    ScopedFake(const ScopedFake&) = delete;",
+        "    ScopedFake& operator=(const ScopedFake&) = delete;",
+        "    ScopedFake(ScopedFake&& other) noexcept",
+        "        : api_(other.api_), handle_(other.handle_), user_(other.user_), deleter_(other.deleter_), status_(other.status_) {",
+        "        other.api_ = nullptr;",
+        "        other.handle_ = 0;",
+        "        other.user_ = nullptr;",
+        "        other.deleter_ = nullptr;",
+        "        other.status_ = KILN_ERR_UNAVAILABLE;",
+        "    }",
+        "    ScopedFake& operator=(ScopedFake&& other) noexcept {",
+        "        if (this != &other) {",
+        "            reset();",
+        "            api_ = other.api_;",
+        "            handle_ = other.handle_;",
+        "            user_ = other.user_;",
+        "            deleter_ = other.deleter_;",
+        "            status_ = other.status_;",
+        "            other.api_ = nullptr;",
+        "            other.handle_ = 0;",
+        "            other.user_ = nullptr;",
+        "            other.deleter_ = nullptr;",
+        "            other.status_ = KILN_ERR_UNAVAILABLE;",
+        "        }",
+        "        return *this;",
+        "    }",
+        "    void reset() noexcept {",
+        "        if (api_ && handle_ != 0 && api_->clear_fake) api_->clear_fake(handle_);",
+        "        if (user_ && deleter_) deleter_(user_);",
+        "        api_ = nullptr;",
+        "        handle_ = 0;",
+        "        user_ = nullptr;",
+        "        deleter_ = nullptr;",
+        "    }",
+        "    KilnHandle handle() const noexcept { return handle_; }",
+        "    KilnResult status() const noexcept { return status_; }",
+        "    bool ok() const noexcept { return status_ == KILN_OK && handle_ != 0; }",
+        "    explicit operator bool() const noexcept { return ok(); }",
+        "",
+        "private:",
+        "    const KilnGateFunctionsApi* api_ = nullptr;",
+        "    KilnHandle handle_ = 0;",
+        "    void* user_ = nullptr;",
+        "    void (*deleter_)(void*) = nullptr;",
+        "    KilnResult status_ = KILN_ERR_UNAVAILABLE;",
+        "};",
+        "",
+        "namespace detail {",
+        "",
+        "inline std::atomic<const KilnGateFunctionsApi*>& global_api() noexcept {",
+        "    static std::atomic<const KilnGateFunctionsApi*> api{nullptr};",
+        "    return api;",
+        "}",
+        "",
+        "template <typename... Ts>",
+        "struct TypeList {};",
+        "",
+        "template <typename T>",
+        "inline uint64_t encode_u64(T v) noexcept {",
+        "    if constexpr (std::is_pointer_v<T>) {",
+        "        return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(v));",
+        "    } else if constexpr (std::is_same_v<T, bool>) {",
+        "        return v ? 1ull : 0ull;",
+        "    } else {",
+        "        using U = std::make_unsigned_t<T>;",
+        "        return static_cast<uint64_t>(static_cast<U>(v));",
+        "    }",
+        "}",
+        "",
+        "template <typename T>",
+        "inline T decode_u64(uint64_t raw) noexcept {",
+        "    if constexpr (std::is_pointer_v<T>) {",
+        "        return reinterpret_cast<T>(static_cast<uintptr_t>(raw));",
+        "    } else if constexpr (std::is_same_v<T, bool>) {",
+        "        return (raw & 0xFFull) != 0;",
+        "    } else {",
+        "        return static_cast<T>(raw);",
+        "    }",
+        "}",
+        "",
+        "template <typename T, size_t Pos>",
+        "inline T read_arg(const KilnCallFrame* f) noexcept {",
+        "    if constexpr (std::is_floating_point_v<T>) {",
+        "        T v{};",
+        "        if constexpr (Pos < 4) {",
+        "            std::memcpy(&v, f->xmm[Pos], sizeof(T));",
+        "        } else if (f->stack) {",
+        "            std::memcpy(&v, &f->stack[Pos - 4], sizeof(T));",
+        "        }",
+        "        return v;",
+        "    } else {",
+        "        uint64_t raw = 0;",
+        "        if constexpr (Pos < 4) {",
+        "            raw = f->gpr[Pos];",
+        "        } else if (f->stack) {",
+        "            raw = f->stack[Pos - 4];",
+        "        }",
+        "        return decode_u64<T>(raw);",
+        "    }",
+        "}",
+        "",
+        "template <size_t Pos, typename T>",
+        "inline void write_arg(KilnCallFrame* f, T v) noexcept {",
+        "    if constexpr (std::is_floating_point_v<T>) {",
+        "        if constexpr (Pos < 4) {",
+        "            std::memset(f->xmm[Pos], 0, 16);",
+        "            std::memcpy(f->xmm[Pos], &v, sizeof(T));",
+        "        } else if (f->stack) {",
+        "            uint64_t raw = 0;",
+        "            std::memcpy(&raw, &v, sizeof(T));",
+        "            f->stack[Pos - 4] = raw;",
+        "        }",
+        "    } else {",
+        "        const uint64_t raw = encode_u64(v);",
+        "        if constexpr (Pos < 4) {",
+        "            f->gpr[Pos] = raw;",
+        "        } else if (f->stack) {",
+        "            f->stack[Pos - 4] = raw;",
+        "        }",
+        "    }",
+        "}",
+        "",
+        "template <typename T>",
+        "inline T read_ret(const KilnCallFrame* f) noexcept {",
+        "    if constexpr (std::is_floating_point_v<T>) {",
+        "        T v{};",
+        "        std::memcpy(&v, f->xmm0r, sizeof(T));",
+        "        return v;",
+        "    } else {",
+        "        return decode_u64<T>(f->rax);",
+        "    }",
+        "}",
+        "",
+        "template <typename T>",
+        "inline void write_ret(KilnCallFrame* f, T v) noexcept {",
+        "    if constexpr (std::is_floating_point_v<T>) {",
+        "        std::memset(f->xmm0r, 0, 16);",
+        "        std::memcpy(f->xmm0r, &v, sizeof(T));",
+        "    } else {",
+        "        f->rax = encode_u64(v);",
+        "    }",
+        "}",
+        "",
+        "template <typename T>",
+        "inline T read_xmm(const KilnXmm& x) noexcept {",
+        '    static_assert(sizeof(T) <= sizeof(KilnXmm), "read_xmm type exceeds 16 bytes");',
+        "    T v{};",
+        "    std::memcpy(&v, x.bytes, sizeof(T));",
+        "    return v;",
+        "}",
+        "",
+        "template <typename T>",
+        "inline void write_xmm(KilnXmm& x, T v) noexcept {",
+        '    static_assert(sizeof(T) <= sizeof(KilnXmm), "write_xmm type exceeds 16 bytes");',
+        "    std::memcpy(x.bytes, &v, sizeof(T));",
+        "}",
+        "",
+        "inline KilnXmm read_xmm128(const KilnXmm& x) noexcept {",
+        "    KilnXmm v{};",
+        "    std::memcpy(v.bytes, x.bytes, sizeof(v.bytes));",
+        "    return v;",
+        "}",
+        "",
+        "inline void write_xmm128(KilnXmm& x, const KilnXmm& v) noexcept {",
+        "    std::memcpy(x.bytes, v.bytes, sizeof(x.bytes));",
+        "}",
+        "",
+        "template <typename T, size_t Width>",
+        "inline T read_gpr(uintptr_t reg) noexcept {",
+        "    uint64_t raw = static_cast<uint64_t>(reg);",
+        "    if constexpr (Width == 1) raw &= 0xFFull;",
+        "    else if constexpr (Width == 2) raw &= 0xFFFFull;",
+        "    else if constexpr (Width == 4) raw &= 0xFFFFFFFFull;",
+        "    return decode_u64<T>(raw);",
+        "}",
+        "",
+        "template <size_t Width, typename T>",
+        "inline void write_gpr(uintptr_t& reg, T v) noexcept {",
+        "    const uint64_t bits = encode_u64(v);",
+        "    if constexpr (Width == 8) {",
+        "        reg = static_cast<uintptr_t>(bits);",
+        "    } else if constexpr (Width == 4) {",
+        "        reg = static_cast<uintptr_t>(bits & 0xFFFFFFFFull);",
+        "    } else if constexpr (Width == 2) {",
+        "        reg = (reg & ~uintptr_t{0xFFFFu}) | static_cast<uintptr_t>(bits & 0xFFFFull);",
+        "    } else if constexpr (Width == 1) {",
+        "        reg = (reg & ~uintptr_t{0xFFu}) | static_cast<uintptr_t>(bits & 0xFFull);",
+        "    }",
+        "}",
+        "",
+        "template <typename Fn>",
+        "struct CallbackBox {",
+        "    const KilnGateFunctionsApi* api;",
+        "    Fn fn;",
+        "};",
+        "",
+        "template <typename Fn>",
+        "inline void KILN_CALL destroy_box(void* p) {",
+        "    delete static_cast<CallbackBox<Fn>*>(p);",
+        "}",
+        "",
+        "template <typename Fn>",
+        "inline void destroy_fake_box(void* p) {",
+        "    delete static_cast<Fn*>(p);",
+        "}",
+        "",
+        "template <typename EventT, bool PassApi, bool FlushAfter, typename Fn>",
+        "inline Subscription subscribe_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,",
+        "                                   uint32_t phase, int32_t priority, uint32_t flags, const char* label,",
+        "                                   size_t label_len, Fn&& cb) {",
+        "    if (!api || !api->subscribe) return Subscription{nullptr, 0, KILN_ERR_UNAVAILABLE};",
+        "    using DecayFn = std::decay_t<Fn>;",
+        "    using Box = CallbackBox<DecayFn>;",
+        "    auto* box = new Box{api, std::forward<Fn>(cb)};",
+        "    auto thunk = [](KilnGameFuncCall* c, void* u) {",
+        "        auto* b = static_cast<Box*>(u);",
+        "        if constexpr (PassApi) {",
+        "            EventT ev(b->api, c);",
+        "            b->fn(ev);",
+        "            if constexpr (FlushAfter) ev.flush_();",
+        "        } else {",
+        "            EventT ev(c);",
+        "            b->fn(ev);",
+        "            if constexpr (FlushAfter) ev.flush_();",
+        "        }",
+        "    };",
+        "    KilnGameFuncSubDesc desc{};",
+        "    desc.size = sizeof(desc);",
+        "    desc.func_id = stable_id;",
+        "    desc.phase = phase;",
+        "    desc.priority = priority;",
+        "    desc.flags = flags;",
+        "    desc.label = KilnStr{label, label_len};",
+        "    desc.destroy_user = &destroy_box<DecayFn>;",
+        "    KilnHandle h = 0;",
+        "    const KilnResult rc = api->subscribe(owner, &desc, +thunk, box, &h);",
+        "    if (rc != KILN_OK) {",
+        "        delete box;",
+        "        return Subscription{nullptr, 0, rc};",
+        "    }",
+        "    return Subscription{api, h, KILN_OK};",
+        "}",
+        "",
+        "template <typename EventT, bool FlushAfter, typename Fn>",
+        "inline Subscription subscribe_tap_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,",
+        "                                       uint32_t tap_index, uint32_t mode, bool checked, int32_t priority,",
+        "                                       uint32_t flags, const char* label, size_t label_len, Fn&& cb) {",
+        "    if (!api || !api->subscribe_tap) return Subscription{nullptr, 0, KILN_ERR_UNAVAILABLE};",
+        "    using DecayFn = std::decay_t<Fn>;",
+        "    using Box = CallbackBox<DecayFn>;",
+        "    auto* box = new Box{api, std::forward<Fn>(cb)};",
+        "    auto thunk = [](KilnRegisters* regs, uintptr_t caller, void* u) {",
+        "        auto* b = static_cast<Box*>(u);",
+        "        using RawEv = std::remove_const_t<EventT>;",
+        "        EventT ev = RawEv::from_regs_(regs, caller);",
+        "        b->fn(ev);",
+        "        if constexpr (FlushAfter) ev.flush_(regs);",
+        "    };",
+        "    KilnGameFuncTapDesc desc{};",
+        "    desc.size = sizeof(desc);",
+        "    desc.func_id = stable_id;",
+        "    desc.tap_index = tap_index;",
+        "    desc.mode = mode;",
+        "    desc.priority = priority;",
+        "    desc.flags = flags | (checked ? KILN_GF_SUB_CHECKED : 0u);",
+        "    desc.label = KilnStr{label, label_len};",
+        "    desc.destroy_user = &destroy_box<DecayFn>;",
+        "    KilnHandle h = 0;",
+        "    const KilnResult rc = api->subscribe_tap(owner, &desc, +thunk, box, &h);",
+        "    if (rc != KILN_OK) {",
+        "        delete box;",
+        "        return Subscription{nullptr, 0, rc};",
+        "    }",
+        "    return Subscription{api, h, KILN_OK};",
+        "}",
+        "",
+        "template <typename Ret, size_t NStack, size_t... Pos, typename... Args>",
+        "inline CallResult<Ret> call_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,",
+        "                                 std::index_sequence<Pos...>, Args... args) noexcept {",
+        "    CallResult<Ret> res{};",
+        "    if (!api || !api->call) {",
+        "        res.status = KILN_ERR_UNAVAILABLE;",
+        "        return res;",
+        "    }",
+        "    KilnCallFrame frame{};",
+        "    [[maybe_unused]] uint64_t stack_buf[NStack > 0 ? NStack : 1]{};",
+        "    if constexpr (NStack > 0) frame.stack = stack_buf;",
+        "    (write_arg<Pos>(&frame, args), ...);",
+        "    res.status = api->call(owner, stable_id, &frame);",
+        "    if constexpr (!std::is_void_v<Ret>) {",
+        "        if (res.status == KILN_OK) res.value = read_ret<Ret>(&frame);",
+        "    }",
+        "    return res;",
+        "}",
+        "",
+        "template <typename Ret, size_t NStack, size_t... Pos, typename... Args>",
+        "inline CallResult<Ret> invoke_test_impl(const KilnGateFunctionsApi* api, uint32_t stable_id,",
+        "                                        uintptr_t caller, std::index_sequence<Pos...>, Args... args) noexcept {",
+        "    CallResult<Ret> res{};",
+        "    if (!api || !api->invoke_hook_for_test) {",
+        "        res.status = KILN_ERR_UNAVAILABLE;",
+        "        return res;",
+        "    }",
+        "    KilnCallFrame frame{};",
+        "    [[maybe_unused]] uint64_t stack_buf[NStack > 0 ? NStack : 1]{};",
+        "    if constexpr (NStack > 0) frame.stack = stack_buf;",
+        "    (write_arg<Pos>(&frame, args), ...);",
+        "    res.status = api->invoke_hook_for_test(stable_id, &frame, caller);",
+        "    if constexpr (!std::is_void_v<Ret>) {",
+        "        if (res.status == KILN_OK) res.value = read_ret<Ret>(&frame);",
+        "    }",
+        "    return res;",
+        "}",
+        "",
+        "template <typename Ret, typename... Args, size_t... Pos, typename Fn>",
+        "inline ScopedFake set_fake_impl(const KilnGateFunctionsApi* api, uint32_t stable_id,",
+        "                                TypeList<Args...>, std::index_sequence<Pos...>, Fn&& fn) {",
+        "    if (!api || !api->set_fake) return ScopedFake{nullptr, 0, nullptr, nullptr, KILN_ERR_UNAVAILABLE};",
+        "    using DecayFn = std::decay_t<Fn>;",
+        "    auto* box = new DecayFn(std::forward<Fn>(fn));",
+        "    auto thunk = [](KilnCallFrame* f, void* u) -> KilnResult {",
+        "        (void)f;",
+        "        auto& cb = *static_cast<DecayFn*>(u);",
+        "        using R = std::invoke_result_t<DecayFn&, Args...>;",
+        "        if constexpr (std::is_void_v<Ret>) {",
+        "            if constexpr (std::is_same_v<R, KilnResult>) {",
+        "                return cb(read_arg<Args, Pos>(f)...);",
+        "            } else {",
+        "                cb(read_arg<Args, Pos>(f)...);",
+        "                return KILN_OK;",
+        "            }",
+        "        } else {",
+        "            if constexpr (std::is_same_v<R, CallResult<Ret>>) {",
+        "                auto r = cb(read_arg<Args, Pos>(f)...);",
+        "                if (r.status == KILN_OK) write_ret(f, r.value);",
+        "                return r.status;",
+        "            } else {",
+        "                write_ret(f, static_cast<Ret>(cb(read_arg<Args, Pos>(f)...)));",
+        "                return KILN_OK;",
+        "            }",
+        "        }",
+        "    };",
+        "    KilnHandle h = 0;",
+        "    const KilnResult rc = api->set_fake(stable_id, +thunk, box, &h);",
+        "    if (rc != KILN_OK) {",
+        "        delete box;",
+        "        return ScopedFake{nullptr, 0, nullptr, nullptr, rc};",
+        "    }",
+        "    return ScopedFake{api, h, box, &destroy_fake_box<DecayFn>, KILN_OK};",
+        "}",
+        "",
+        "inline KilnResult trigger_tap_test_impl(const KilnGateFunctionsApi* api, uint32_t stable_id,",
+        "                                        uint32_t tap_index, KilnRegisters& regs, uintptr_t caller) noexcept {",
+        "    if (!api || !api->trigger_tap_for_test) return KILN_ERR_UNAVAILABLE;",
+        "    return api->trigger_tap_for_test(stable_id, tap_index, &regs, caller);",
+        "}",
+        "",
+        "}  // namespace detail",
+        "",
+        "inline void bind(const KilnGateFunctionsApi* table) noexcept {",
+        "    detail::global_api().store(table, std::memory_order_release);",
+        "}",
+        "",
+        "inline const KilnGateFunctionsApi* bound() noexcept {",
+        "    return detail::global_api().load(std::memory_order_acquire);",
+        "}",
+        "",
+        "inline const KilnGateFunctionsApi* bind_from(const KilnApi* api) noexcept {",
+        "    if (!api || api->size < offsetof(KilnApi, service) + sizeof(api->service) || !api->service) {",
+        "        bind(nullptr);",
+        "        return nullptr;",
+        "    }",
+        "    const auto* t = static_cast<const KilnGateFunctionsApi*>(",
+        "        api->service(KilnStr{KILN_GATE_FUNCTIONS_SERVICE, sizeof(KILN_GATE_FUNCTIONS_SERVICE) - 1},",
+        "                     KILN_GATE_FUNCTIONS_VERSION));",
+        "    if (!t || t->header.version < KILN_GATE_FUNCTIONS_VERSION || t->header.size < sizeof(KilnGateFunctionsApi)) {",
+        "        bind(nullptr);",
+        "        return nullptr;",
+        "    }",
+        "    bind(t);",
+        "    return t;",
+        "}",
+        "",
+        "}  // namespace kiln::gate::functions",
+        "",
+        "#endif /* KILN_GAME_FUNCTIONS_COMMON_G_H */",
+    ]
+    return "\n".join(out) + "\n"
+
+
+def _render_gate_functions_area_abi(area, items, reflected):
+    guard = f"KILN_GAME_FUNCTIONS_AREA_{re.sub(r'[^A-Za-z0-9]', '_', area).upper()}_G_H"
+    out = [
+        "// SPDX-License-Identifier: MIT",
+        "// gate: binder raw (generated C++20 typed bindings for kiln.gate.functions; symbol literals are catalog metadata, no game access)",
+        "// Generated by tools/registrygen/registrygen.py from schema/registry/gameFunctions.json and ids.lock.json. Do not edit.",
+        f"#ifndef {guard}",
+        f"#define {guard}",
+        "",
+        '#include "common.g.h"',
+        "",
+        "namespace kiln::gate::functions {",
+        "",
+    ]
+
+    for entry, sid in items:
+        eid = entry["id"]
+        _, fn_name = eid.split(".", 1)
+        side = entry["side"]
+        modes = set(entry.get("modes") or [])
+        sret = bool(entry.get("sret", False))
+        params = entry.get("params") or []
+        taps = entry.get("taps") or []
+        nstack = _gf_stack_args(entry)
+        ret_cpp, _, _, _ = _gf_type_info(
+            entry["returns"], reflected, side,
+            explicit_size=entry.get("returnSize"), is_return=True, sret=sret
+        )
+        ret_void = (ret_cpp == "void")
+        modes_expr = " | ".join(GF_MODES[m] for m in (entry.get("modes") or [])) or "0u"
+        eid_len = len(eid.encode("utf-8"))
+
+        # Event param descriptors: (name, cpp_type, pos, is_mutable)
+        pinfo = []
+        for pi, p in enumerate(params):
+            pcpp, _, _, _ = _gf_type_info(p["type"], reflected, side, reg=p.get("reg"), explicit_size=p.get("size"))
+            pos = pi + (1 if sret else 0)
+            pinfo.append((p["name"], pcpp, pos, p.get("mutable", True)))
+
+        # Call/fake argument list includes hidden sret buffer at Pos=0 when sret=true.
+        call_pinfo = list(pinfo)
+        if sret:
+            sret_param = "sretOut" if all(n != "sretOut" for n, _, _, _ in pinfo) else "sretOut_"
+            call_pinfo.insert(0, (sret_param, "void*", 0, False))
+
+        call_sig = ", ".join(f"{t} {n}" for n, t, _, _ in call_pinfo)
+        call_names = ", ".join(n for n, _, _, _ in call_pinfo)
+        call_types = ", ".join(t for _, t, _, _ in call_pinfo)
+        call_pos_seq = ", ".join(str(pos) for _, _, pos, _ in call_pinfo)
+
+        out += [
+            f"namespace {area}::{fn_name} {{",
+            "",
+            f"inline constexpr const char* kId = {cstr(eid)};",
+            f"inline constexpr uint32_t kStableId = 0x{sid:08x}u;",
+            f"inline constexpr const char* kSymbol = {cstr(entry['symbol'])};",
+            f"inline constexpr uint32_t kSide = {GF_SIDES[side]};",
+            f"inline constexpr uint32_t kThread = {GF_THREADS[entry['thread']]};",
+            f"inline constexpr uint32_t kModes = {modes_expr};",
+            f"inline constexpr uint32_t kStability = {GF_STABILITIES[entry['stability']]};",
+            "",
+        ]
+
+        # Read-only Event struct
+        out.append("struct Event {")
+        for n, t, _, _ in pinfo:
+            out.append(f"    {t} const {n};")
+        out += [
+            "    uintptr_t caller() const noexcept { return caller_; }",
+            "    bool cancelled() const noexcept { return (flags_ & KILN_GF_CALL_CANCELLED) != 0; }",
+        ]
+        if sret:
+            out.append("    void* sret_out() const noexcept { return sret_out_; }")
+        if not ret_void:
+            out.append(f"    {ret_cpp} result() const noexcept {{ return result_; }}")
+        init_items = [f"{n}(detail::read_arg<{t}, {pos}>(call->frame))" for n, t, pos, _ in pinfo]
+        init_items += ["caller_(call->caller)", "flags_(call->flags)"]
+        if sret:
+            init_items.append("sret_out_(detail::read_arg<void*, 0>(call->frame))")
+        if not ret_void:
+            init_items.append(f"result_(detail::read_ret<{ret_cpp}>(call->frame))")
+        out += [
+            "    explicit Event(const KilnGameFuncCall* call) noexcept",
+            f"        : {', '.join(init_items)} {{}}",
+            "",
+            "private:",
+            "    uintptr_t caller_;",
+            "    uint32_t flags_;",
+        ]
+        if sret:
+            out.append("    void* sret_out_;")
+        if not ret_void:
+            out.append(f"    {ret_cpp} result_;")
+        out += ["};", ""]
+
+        # BeforeEvent struct
+        if "before" in modes:
+            out.append("struct BeforeEvent {")
+            for n, t, _, mut in pinfo:
+                qual = "" if mut else " const"
+                out.append(f"    {t}{qual} {n};")
+            out += [
+                "    uintptr_t caller() const noexcept { return call_->caller; }",
+                "    bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }",
+            ]
+            if sret:
+                out.append("    void* sret_out() const noexcept { return detail::read_arg<void*, 0>(call_->frame); }")
+            if "cancel" in modes:
+                out.append("    void cancel() noexcept { call_->flags |= KILN_GF_CALL_CANCELLED; }")
+                if not ret_void:
+                    out.append(f"    void set_result({ret_cpp} value) noexcept {{ detail::write_ret(call_->frame, value); }}")
+                    out.append(f"    void cancel({ret_cpp} value) noexcept {{ set_result(value); cancel(); }}")
+            binit = [f"{n}(detail::read_arg<{t}, {pos}>(call->frame))" for n, t, pos, _ in pinfo] + ["call_(call)"]
+            out += [
+                "    explicit BeforeEvent(KilnGameFuncCall* call) noexcept",
+                f"        : {', '.join(binit)} {{}}",
+                "    void flush_() const noexcept {",
+            ]
+            for n, _, pos, mut in pinfo:
+                if mut:
+                    out.append(f"        detail::write_arg<{pos}>(call_->frame, {n});")
+            out += ["    }", "", "private:", "    KilnGameFuncCall* call_;", "};", ""]
+
+        # AfterEvent struct
+        if "after" in modes:
+            out.append("struct AfterEvent {")
+            for n, t, _, _ in pinfo:
+                out.append(f"    {t} const {n};")
+            out += [
+                "    uintptr_t caller() const noexcept { return call_->caller; }",
+                "    bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }",
+            ]
+            if sret:
+                out.append("    void* sret_out() const noexcept { return detail::read_arg<void*, 0>(call_->frame); }")
+            if not ret_void:
+                out.append(f"    {ret_cpp} result() const noexcept {{ return detail::read_ret<{ret_cpp}>(call_->frame); }}")
+                out.append(f"    void set_result({ret_cpp} value) noexcept {{ detail::write_ret(call_->frame, value); }}")
+            ainit = [f"{n}(detail::read_arg<{t}, {pos}>(call->frame))" for n, t, pos, _ in pinfo] + ["call_(call)"]
+            out += [
+                "    explicit AfterEvent(KilnGameFuncCall* call) noexcept",
+                f"        : {', '.join(ainit)} {{}}",
+                "",
+                "private:",
+                "    KilnGameFuncCall* call_;",
+                "};",
+                "",
+            ]
+
+        # OverrideEvent struct
+        if "override" in modes:
+            out.append("struct OverrideEvent {")
+            for n, t, _, mut in pinfo:
+                qual = "" if mut else " const"
+                out.append(f"    {t}{qual} {n};")
+            out += [
+                "    uintptr_t caller() const noexcept { return call_->caller; }",
+                "    bool original_called() const noexcept { return (call_->flags & KILN_GF_CALL_ORIG_CALLED) != 0; }",
+                "    KilnResult call_original() noexcept {",
+                "        flush_();",
+                "        if (!api_ || !api_->call_original) return KILN_ERR_UNAVAILABLE;",
+                "        return api_->call_original(call_);",
+                "    }",
+            ]
+            if sret:
+                out.append("    void* sret_out() const noexcept { return detail::read_arg<void*, 0>(call_->frame); }")
+            if not ret_void:
+                out.append(f"    {ret_cpp} result() const noexcept {{ return detail::read_ret<{ret_cpp}>(call_->frame); }}")
+                out.append(f"    void set_result({ret_cpp} value) noexcept {{ detail::write_ret(call_->frame, value); }}")
+            oinit = [f"{n}(detail::read_arg<{t}, {pos}>(call->frame))" for n, t, pos, _ in pinfo] + ["api_(api)", "call_(call)"]
+            out += [
+                "    OverrideEvent(const KilnGateFunctionsApi* api, KilnGameFuncCall* call) noexcept",
+                f"        : {', '.join(oinit)} {{}}",
+                "    void flush_() const noexcept {",
+            ]
+            for n, _, pos, mut in pinfo:
+                if mut:
+                    out.append(f"        detail::write_arg<{pos}>(call_->frame, {n});")
+            out += ["    }", "", "private:", "    const KilnGateFunctionsApi* api_;", "    KilnGameFuncCall* call_;", "};", ""]
+
+        # call() when "call" in modes
+        if "call" in modes:
+            comma_sig = f", {call_sig}" if call_sig else ""
+            comma_args = f", {call_names}" if call_names else ""
+            out += [
+                f"inline CallResult<{ret_cpp}> call(const KilnGateFunctionsApi* api, KilnOwner owner{comma_sig}) noexcept {{",
+                f"    return detail::call_impl<{ret_cpp}, {nstack}>(api, owner, kStableId, std::index_sequence<{call_pos_seq}>{{}}{comma_args});",
+                "}",
+                f"inline CallResult<{ret_cpp}> call(KilnOwner owner{comma_sig}) noexcept {{",
+                f"    return call(bound(), owner{comma_args});",
+                "}",
+                "",
+            ]
+
+        # Entry hook subscriptions: observe / before / after / override_fn
+        def emit_sub(fn_method, phase_macro, ev_type, ev_arg_type, flush_after, pass_api):
+            pa = "true" if pass_api else "false"
+            fa = "true" if flush_after else "false"
+            out.append(f"template <typename Fn> requires std::invocable<Fn&, {ev_arg_type}>")
+            out.append(f"inline Subscription {fn_method}(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0) {{")
+            out.append(f"    return detail::subscribe_impl<{ev_type}, {pa}, {fa}>(api, owner, kStableId, {phase_macro}, priority, flags, kId, {eid_len}u, std::forward<Fn>(cb));")
+            out.append("}")
+            out.append(f"template <typename Fn> requires std::invocable<Fn&, {ev_arg_type}>")
+            out.append(f"inline Subscription {fn_method}(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0) {{")
+            out.append(f"    return {fn_method}(bound(), owner, std::forward<Fn>(cb), priority, flags);")
+            out.append("}")
+            out.append("")
+
+        if "observe" in modes:
+            emit_sub("observe", "KILN_GF_PHASE_OBSERVE", "const Event", "const Event&", False, False)
+        if "before" in modes:
+            emit_sub("before", "KILN_GF_PHASE_BEFORE", "BeforeEvent", "BeforeEvent&", True, False)
+        if "after" in modes:
+            emit_sub("after", "KILN_GF_PHASE_AFTER", "AfterEvent", "AfterEvent&", False, False)
+        if "override" in modes:
+            emit_sub("override_fn", "KILN_GF_PHASE_OVERRIDE", "OverrideEvent", "OverrideEvent&", True, True)
+
+        # set_fake when entry-hookable or callable
+        if modes:
+            out += [
+                f"template <typename Fn> requires std::invocable<Fn&{(', ' + call_types) if call_types else ''}>",
+                "inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {",
+                f"    return detail::set_fake_impl<{ret_cpp}>(api, kStableId, detail::TypeList<{call_types}>{{}}, std::index_sequence<{call_pos_seq}>{{}}, std::forward<Fn>(fn));",
+                "}",
+                f"template <typename Fn> requires std::invocable<Fn&{(', ' + call_types) if call_types else ''}>",
+                "inline ScopedFake set_fake(Fn&& fn) {",
+                "    return set_fake(bound(), std::forward<Fn>(fn));",
+                "}",
+                "",
+            ]
+
+        # invoke_for_test (always emitted)
+        sig_with_caller = f"{call_sig}, uintptr_t caller = 0" if call_sig else "uintptr_t caller = 0"
+        args_with_caller = f"{call_names}, caller" if call_names else "caller"
+        comma_call_names = f", {call_names}" if call_names else ""
+        out += [
+            f"inline CallResult<{ret_cpp}> invoke_for_test(const KilnGateFunctionsApi* api, {sig_with_caller}) noexcept {{",
+            f"    return detail::invoke_test_impl<{ret_cpp}, {nstack}>(api, kStableId, caller, std::index_sequence<{call_pos_seq}>{{}}{comma_call_names});",
+            "}",
+            f"inline CallResult<{ret_cpp}> invoke_for_test({sig_with_caller}) noexcept {{",
+            f"    return invoke_for_test(bound(), {args_with_caller});",
+            "}",
+            "",
+        ]
+
+        # Per-tap structs
+        for ti, tap in enumerate(taps):
+            tname = tap["name"]
+            tmode = tap["mode"]
+            tchk = bool(tap.get("checked", False))
+            tmut_mem = bool(tap.get("mutatesMemory", False))
+            rmask = _gf_reg_mask_expr(tap.get("reads"))
+            wmask = _gf_reg_mask_expr(tap.get("writes"))
+            reads = tap.get("reads") or []
+            writes = tap.get("writes") or []
+            tlabel = f"{eid}.{tname}"
+            tlabel_len = len(tlabel.encode("utf-8"))
+
+            out += [
+                f"struct tap_{tname} {{",
+                f"    static constexpr const char* kName = {cstr(tname)};",
+                f"    static constexpr uint32_t kTapIndex = {ti}u;",
+                f"    static constexpr const char* kSymbol = {cstr(tap['symbol'])};",
+                f"    static constexpr uint32_t kMode = {GF_TAP_MODES[tmode]};",
+                f"    static constexpr bool kChecked = {'true' if tchk else 'false'};",
+                f"    static constexpr bool kMutatesMemory = {'true' if tmut_mem else 'false'};",
+                f"    static constexpr uint64_t kReadMask = {rmask};",
+                f"    static constexpr uint64_t kWriteMask = {wmask};",
+                "",
+                "    struct Event {",
+            ]
+            ev_inits = []
+            for rb in reads:
+                rcpp, _, _, _ = _gf_type_info(rb["type"], reflected, side, reg=rb["reg"])
+                out.append(f"        {rcpp} const {rb['name']};")
+                ev_inits.append(_gf_read_tap_reg_expr(rb["reg"], rcpp, "regs"))
+            ev_inits.append("caller")
+            out += [
+                "        const uintptr_t caller;",
+                "        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {",
+                "            (void)regs;",
+                f"            return Event{{{', '.join(ev_inits)}}};",
+                "        }",
+                "    };",
+                "",
+                "    template <typename Fn> requires std::invocable<Fn&, const Event&>",
+                "    static Subscription observe(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0) {",
+                f"        return detail::subscribe_tap_impl<const Event, false>(api, owner, kStableId, kTapIndex, KILN_GF_TAP_OBSERVE, kChecked, priority, flags, {cstr(tlabel)}, {tlabel_len}u, std::forward<Fn>(cb));",
+                "    }",
+                "    template <typename Fn> requires std::invocable<Fn&, const Event&>",
+                "    static Subscription observe(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0) {",
+                "        return observe(bound(), owner, std::forward<Fn>(cb), priority, flags);",
+                "    }",
+            ]
+
+            if tmode == "modify":
+                write_names = {wb["name"] for wb in writes}
+                ro_reads = [rb for rb in reads if rb["name"] not in write_names]
+                out += ["", "    struct ModifyEvent {"]
+                mev_inits = []
+                for rb in ro_reads:
+                    rcpp, _, _, _ = _gf_type_info(rb["type"], reflected, side, reg=rb["reg"])
+                    out.append(f"        {rcpp} const {rb['name']};")
+                    mev_inits.append(_gf_read_tap_reg_expr(rb["reg"], rcpp, "regs"))
+                for wb in writes:
+                    wcpp, _, _, _ = _gf_type_info(wb["type"], reflected, side, reg=wb["reg"])
+                    out.append(f"        {wcpp} {wb['name']};")
+                    mev_inits.append(_gf_read_tap_reg_expr(wb["reg"], wcpp, "regs"))
+                mev_inits.append("caller")
+                out += [
+                    "        const uintptr_t caller;",
+                    "        static ModifyEvent from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {",
+                    "            (void)regs;",
+                    f"            return ModifyEvent{{{', '.join(mev_inits)}}};",
+                    "        }",
+                    "        void flush_(KilnRegisters* regs) const noexcept {",
+                ]
+                for wb in writes:
+                    wcpp, _, _, _ = _gf_type_info(wb["type"], reflected, side, reg=wb["reg"])
+                    out.append("            " + _gf_write_tap_reg_stmt(wb["reg"], wcpp, wb["name"], "regs"))
+                out += [
+                    "        }",
+                    "    };",
+                    "",
+                    "    template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>",
+                    "    static Subscription modify(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0) {",
+                    f"        return detail::subscribe_tap_impl<ModifyEvent, true>(api, owner, kStableId, kTapIndex, KILN_GF_TAP_MODIFY, kChecked, priority, flags, {cstr(tlabel)}, {tlabel_len}u, std::forward<Fn>(cb));",
+                    "    }",
+                    "    template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>",
+                    "    static Subscription modify(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0) {",
+                    "        return modify(bound(), owner, std::forward<Fn>(cb), priority, flags);",
+                    "    }",
+                ]
+
+            out += [
+                "",
+                "    static KilnResult trigger_for_test(const KilnGateFunctionsApi* api, KilnRegisters& regs, uintptr_t caller = 0) noexcept {",
+                "        return detail::trigger_tap_test_impl(api, kStableId, kTapIndex, regs, caller);",
+                "    }",
+                "    static KilnResult trigger_for_test(KilnRegisters& regs, uintptr_t caller = 0) noexcept {",
+                "        return trigger_for_test(bound(), regs, caller);",
+                "    }",
+                "};",
+                "",
+            ]
+
+        out += [f"}}  // namespace {area}::{fn_name}", ""]
+
+    out += [
+        "}  // namespace kiln::gate::functions",
+        "",
+        f"#endif /* {guard} */",
+    ]
+    return "\n".join(out) + "\n"
+
+
+def render_gate_functions_abi_files(regs, lock, root):
+    reflected = _load_reflected_types(root)
+    by_area = {}
+    for reg in regs:
+        for r in reg.rows:
+            entry = r.spec
+            area = entry["id"].split(".", 1)[0]
+            by_area.setdefault(area, []).append((entry, field_id(lock, r)))
+
+    areas = sorted(by_area)
+    files = {GATE_FUNCTIONS_ABI_COMMON: render_gate_functions_abi_common()}
+    for area in areas:
+        files[f"{GATE_FUNCTIONS_ABI_DIR}/{area}.g.h"] = _render_gate_functions_area_abi(area, by_area[area], reflected)
+
+    umbrella = [
+        "// SPDX-License-Identifier: MIT",
+        "// gate: binder raw (generated umbrella include for kiln.gate.functions; no game access)",
+        "// Generated by tools/registrygen/registrygen.py from schema/registry/gameFunctions.json and ids.lock.json. Do not edit.",
+        "// Umbrella header including every per-area binding under native/core/abi/game_functions/<area>.g.h.",
+        "// Prefer including game_functions/<area>.g.h directly in translation units that only touch one area.",
+        "#ifndef KILN_GAME_FUNCTIONS_G_H",
+        "#define KILN_GAME_FUNCTIONS_G_H",
+        "",
+        '#include "game_functions/common.g.h"',
+    ]
+    for area in areas:
+        umbrella.append(f'#include "game_functions/{area}.g.h"')
+    umbrella += ["", "#endif /* KILN_GAME_FUNCTIONS_G_H */"]
+    files[GATE_FUNCTIONS_ABI] = "\n".join(umbrella) + "\n"
+    return files
+
+
+def render_gate_functions_doc(reg, lock):
+    q = "\x60"
+    lines = [
+        f"# {reg.name} (function registry)",
+        "",
+        f"<!-- Generated from schema/registry/{reg.src} by tools/registrygen/registrygen.py. Do not edit. -->",
+        "",
+        reg.doc.get("doc", ""),
+        "",
+        f"- Version: {reg.version}"
+        + (f", experimental ({reg.doc.get('experimentalId')})" if reg.doc.get("stability") == "experimental" else ", stable"),
+        f"- C ABI service: {q}kiln.gate.functions{q} ({q}native/core/abi/services/kiln_gate_functions.h{q})",
+        f"- C++20 typed bindings: per-area headers {q}native/core/abi/game_functions/<area>.g.h{q} or umbrella {q}native/core/abi/game_functions.g.h{q} ({q}namespace kiln::gate::functions{q})",
+        "",
+        "## Functions",
+        "",
+        "| Id | Display name | Side | Thread | Stability | Modes | Capability | Symbol | Taps |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in reg.rows:
+        e = r.spec
+        modes = ", ".join(e.get("modes") or []) or "taps only"
+        taps = ", ".join(t["name"] for t in (e.get("taps") or [])) or "-"
+        cap = e.get("capability") or "-"
+        dname = e.get("displayName") or e["id"]
+        lines.append(
+            f"| {q}{e['id']}{q} | {dname} | {e['side']} | {e['thread']} | {e['stability']} | "
+            f"{modes} | {q}{cap}{q} | {q}{e['symbol']}{q} | {taps} |"
+        )
+    lines += ["", "## Signatures and taps", ""]
+    for r in reg.rows:
+        e = r.spec
+        sid = field_id(lock, r)
+        params_txt = ", ".join(
+            f"{p['name']}: {p['type']}" + (f" ({p['reg']})" if p.get("reg") else "")
+            for p in (e.get("params") or [])
+        ) or "none"
+        lines.append(f"### {q}{e['id']}{q}")
+        lines.append("")
+        if e.get("doc"):
+            lines.append(e["doc"])
+            lines.append("")
+        lines.append(f"- Stable id: {q}0x{sid:08x}{q}")
+        lines.append(f"- Symbol: {q}{e['symbol']}{q} ({e['side']}, {e['thread']}, {e['callingConvention']})")
+        lines.append(f"- Stability: {e['stability']}; capability: {q}{e.get('capability') or '-'}{q}")
+        lines.append(f"- Parameters: {params_txt}")
+        lines.append(f"- Returns: {q}{e['returns']}{q}")
+        taps = e.get("taps") or []
+        if taps:
+            lines += ["", "| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |", "|---|---|---|---|---|---|---|"]
+            for t in taps:
+                tcap = t.get("capability") or e.get("capability") or "-"
+                reads_txt = ", ".join(f"{b['name']}:{b['type']} ({b['reg']})" for b in (t.get("reads") or [])) or "-"
+                writes_txt = ", ".join(f"{b['name']}:{b['type']} ({b['reg']})" for b in (t.get("writes") or [])) or "-"
+                mode_txt = f"{t['mode']} (mutates memory)" if t.get("mutatesMemory") else t["mode"]
+                lines.append(
+                    f"| {q}{t['name']}{q} | {q}{t['symbol']}{q} | {mode_txt} | "
+                    f"{'yes' if t.get('checked') else 'no'} | {q}{tcap}{q} | {reads_txt} | {writes_txt} |"
+                )
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
 def write_outputs(root, outputs):
     for rel, text in outputs.items():
         p = Path(root) / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         if not p.is_file() or p.read_text(encoding="utf-8") != text:
             p.write_text(text, encoding="utf-8")
+    if GATE_FUNCTIONS_ABI in outputs:
+        gf_dir = Path(root) / GATE_FUNCTIONS_ABI_DIR
+        if gf_dir.is_dir():
+            for existing in sorted(gf_dir.glob("*.g.h")):
+                rel = f"{GATE_FUNCTIONS_ABI_DIR}/{existing.name}"
+                if rel not in outputs:
+                    existing.unlink()
 
 
 def stale(root, outputs):
     bad = [rel for rel, text in sorted(outputs.items())
            if not (Path(root) / rel).is_file() or (Path(root) / rel).read_text(encoding="utf-8") != text]
-    for d, pat in ((CS_DIR, "*.cs"), (DOCS, "*.md"), (GATE_CS_DIR, "*.gen.cs")):
+    for d, pat in ((CS_DIR, "*.cs"), (DOCS, "*.md"), (GATE_CS_DIR, "*.gen.cs"), (GATE_FUNCTIONS_ABI_DIR, "*.g.h")):
         folder = Path(root) / d
         for p in sorted(folder.glob(pat)) if folder.is_dir() else []:
             rel = f"{d}/{p.name}"

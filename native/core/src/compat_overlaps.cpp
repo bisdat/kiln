@@ -242,6 +242,7 @@ ojson compute_overlaps(const ojson& map, const std::vector<ChainRow>& chain, con
         if (owners.empty()) continue;  // nothing Kiln-hosted is left on it
         std::string label = json_text(t, "label");
         if (label.empty()) label = "?";
+        const std::string game_fn = json_text(t, "gameFunction");
         for (const char* kind : {"foreign-before", "foreign-over"}) {
             const bool before = std::string(kind) == "foreign-before";
             const char* key = before ? "foreignBefore" : "foreignOver";
@@ -253,6 +254,7 @@ ojson compute_overlaps(const ojson& map, const std::vector<ChainRow>& chain, con
             ojson o;
             o["symbol"] = t.contains("symbol") && t["symbol"].is_string() ? t["symbol"] : ojson(nullptr);
             o["rva"] = t.contains("rva") && t["rva"].is_string() ? t["rva"] : ojson(nullptr);
+            if (!game_fn.empty()) o["gameFunction"] = game_fn;
             o["kind"] = kind;
             ojson fo;
             fo["module"] = module;
@@ -269,7 +271,8 @@ ojson compute_overlaps(const ojson& map, const std::vector<ChainRow>& chain, con
             std::string msg;
             const std::string hooks = links_text(t, label);
             if (before) {
-                msg = module_at(f) + " hooked the function before Kiln did; Kiln's " + hooks + " chained over it. ";
+                const std::string fn_subject = game_fn.empty() ? std::string("the function") : ("function " + game_fn);
+                msg = module_at(f) + " hooked " + fn_subject + " before Kiln did; Kiln's " + hooks + " chained over it. ";
                 if (std::string(fix) == "late")
                     msg += "Load " + module + " late (kiln/chain.ini [late], or the launcher's \"Load after Kiln and ShroudForge\"): "
                            "Kiln then hooks first and " + module + " hooks over it.";
@@ -278,7 +281,9 @@ ojson compute_overlaps(const ojson& map, const std::vector<ChainRow>& chain, con
                 else
                     msg += why_not_late(row, module) + " Add a rule to compat-rules.json or switch one side off.";
             } else {
-                msg = module_at(f) + " hooked over Kiln's " + hooks + ". Kiln cannot tell if its hook still runs.";
+                const std::string over_target =
+                    (game_fn.empty() || hooks.find(game_fn) != std::string::npos) ? hooks : (hooks + " on " + game_fn);
+                msg = module_at(f) + " hooked over Kiln's " + over_target + ". Kiln cannot tell if its hook still runs.";
             }
             o["message"] = msg;
             out.push_back(std::move(o));

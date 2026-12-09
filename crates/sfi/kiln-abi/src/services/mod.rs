@@ -39,6 +39,7 @@ pub mod kiln_gameplay_hammer;
 pub mod kiln_gameplay_protect;
 pub mod kiln_gate;
 pub mod kiln_gate_actions;
+pub mod kiln_gate_functions;
 pub mod kiln_gemcraft;
 pub mod kiln_hooks;
 pub mod kiln_item_costs;

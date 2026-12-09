@@ -54,6 +54,24 @@ fi
 # kiln.hooks: the appended members' offsets and the table's size, as C11 and C++20
 "$cc" -std=c11 -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" -include services/kiln_hooks.h -x c /dev/null; n=$((n + 1))
 "$cxx" -std=c++20 -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" -include services/kiln_hooks.h -x c++ /dev/null; n=$((n + 1))
+# kiln.gate.functions v1: every size, offset, constant and error code, as C11, C++20, C++23, and Windows x64 (clang),
+# plus the generated C++20 typed bindings header game_functions.g.h
+"$cc" -std=c11 -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" "$here/abi_headers/gate_functions.c"; n=$((n + 1))
+"$cxx" -std=c++20 -x c++ -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" "$here/abi_headers/gate_functions.c"; n=$((n + 1))
+"$cxx" -std=c++23 -x c++ -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" "$here/abi_headers/gate_functions.c"; n=$((n + 1))
+if [[ $("$cc" --version) == *clang* ]]; then
+  "$cc" --target=x86_64-pc-windows-msvc -ffreestanding -std=c11 -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" \
+      "$here/abi_headers/gate_functions.c"; n=$((n + 1))
+  "$cc" --target=x86_64-pc-windows-msvc -ffreestanding -x c++ -std=c++20 -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" \
+      "$here/abi_headers/gate_functions.c"; n=$((n + 1))
+fi
+"$cxx" -std=c++20 -x c++ -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" -include game_functions.g.h /dev/null; n=$((n + 1))
+"$cxx" -std=c++23 -x c++ -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" -include game_functions.g.h /dev/null; n=$((n + 1))
+for gf_hdr in "$here/../abi"/game_functions/*.g.h; do
+  rel="game_functions/$(basename "$gf_hdr")"
+  "$cxx" -std=c++20 -x c++ -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" -include "$rel" /dev/null; n=$((n + 1))
+  "$cxx" -std=c++23 -x c++ -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" -include "$rel" /dev/null; n=$((n + 1))
+done
 # kiln.build: grid_for_session appended at 152 (160 bytes) and KilnBuildGridSpec's layout, as C11 and C++20
 "$cc" -std=c11 -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" -include services/kiln_build.h -x c /dev/null; n=$((n + 1))
 "$cxx" -std=c++20 -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" -include services/kiln_build.h -x c++ /dev/null; n=$((n + 1))

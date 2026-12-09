@@ -41,6 +41,7 @@
 #include "services/kiln_eml.h"
 #include "services/kiln_gate.h"
 #include "services/kiln_gate_actions.h"
+#include "services/kiln_gate_functions.h"
 #include "services/kiln_launch.h"
 #include "services/kiln_registry.h"
 #include "services/kiln_registry_live.h"
@@ -479,6 +480,12 @@ registry::json gate_members_now() {
         if (in.gate.is_object() && a && a->header.size >= offsetof(KilnGateActionsApi, records_json) + sizeof(void*) && table_text(a->records_json, &text)) {
             in.actions = registry::json::parse(text, nullptr, false);
             if (in.actions.is_discarded() || !in.actions.is_object()) in.actions = nullptr;
+        }
+        const auto* gf = static_cast<const KilnGateFunctionsApi*>(
+            g_api->service(KilnStr{KILN_GATE_FUNCTIONS_SERVICE, sizeof(KILN_GATE_FUNCTIONS_SERVICE) - 1}, KILN_GATE_FUNCTIONS_VERSION));
+        if (gf && gf->header.size >= offsetof(KilnGateFunctionsApi, report_json) + sizeof(void*) && table_text(gf->report_json, &text)) {
+            in.game_functions = registry::json::parse(text, nullptr, false);
+            if (in.game_functions.is_discarded() || !in.game_functions.is_object()) in.game_functions = nullptr;
         }
     }
     in.declared = declared::host().report_json();

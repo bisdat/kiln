@@ -3991,6 +3991,125 @@
       },
       "sha256": "42602160f7b2a43e2e70c85c673d1cacd619547dbf95787d83367038afad3187"
     },
+    "native/core/abi/services/kiln_gate_functions.h": {
+      "function_macros": [],
+      "inline_helpers": [],
+      "layouts": {
+        "KilnGameFuncCall": {
+          "align": 8,
+          "fields": {
+            "caller": 24,
+            "flags": 4,
+            "frame": 16,
+            "func_id": 8,
+            "handle": 32,
+            "pad": 12,
+            "reserved": 40,
+            "size": 0
+          },
+          "size": 48
+        },
+        "KilnGameFuncInfo": {
+          "align": 8,
+          "fields": {
+            "address": 48,
+            "capability": 256,
+            "conflict_count": 40,
+            "display_name": 320,
+            "flags": 44,
+            "id": 64,
+            "modes": 20,
+            "override_count": 36,
+            "rva": 56,
+            "side": 8,
+            "size": 0,
+            "stability": 16,
+            "stable_id": 4,
+            "state": 28,
+            "subscriber_count": 32,
+            "symbol": 160,
+            "tap_count": 24,
+            "thread": 12
+          },
+          "size": 416
+        },
+        "KilnGameFuncSubDesc": {
+          "align": 8,
+          "fields": {
+            "destroy_user": 40,
+            "flags": 16,
+            "func_id": 4,
+            "label": 24,
+            "pad": 20,
+            "phase": 8,
+            "priority": 12,
+            "size": 0
+          },
+          "size": 48
+        },
+        "KilnGameFuncTapDesc": {
+          "align": 8,
+          "fields": {
+            "destroy_user": 40,
+            "flags": 20,
+            "func_id": 4,
+            "label": 24,
+            "mode": 12,
+            "priority": 16,
+            "size": 0,
+            "tap_index": 8
+          },
+          "size": 48
+        },
+        "KilnGameFuncTapInfo": {
+          "align": 8,
+          "fields": {
+            "address": 48,
+            "capability": 224,
+            "checked": 16,
+            "func_id": 4,
+            "mode": 12,
+            "name": 64,
+            "pad": 28,
+            "read_mask": 32,
+            "rva": 56,
+            "size": 0,
+            "state": 20,
+            "subscriber_count": 24,
+            "symbol": 128,
+            "tap_index": 8,
+            "write_mask": 40
+          },
+          "size": 288
+        },
+        "KilnGateFunctionsApi": {
+          "align": 8,
+          "fields": {
+            "at": 40,
+            "call": 88,
+            "call_original": 96,
+            "clear_fake": 112,
+            "count": 32,
+            "find": 8,
+            "find_by_symbol": 16,
+            "header": 0,
+            "info": 24,
+            "invoke_hook_for_test": 120,
+            "report_json": 144,
+            "resolve_address": 136,
+            "revoke_owner": 80,
+            "set_fake": 104,
+            "subscribe": 56,
+            "subscribe_tap": 64,
+            "tap_info": 48,
+            "trigger_tap_for_test": 128,
+            "unsubscribe": 72
+          },
+          "size": 152
+        }
+      },
+      "sha256": "3bc25bfa674b3102aa5193387fe39bc598e4d920fc16dff94d5e7ad033b6c619"
+    },
     "native/core/abi/services/kiln_gemcraft.h": {
       "function_macros": [],
       "inline_helpers": [],
@@ -14355,7 +14474,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "4cdf83866eda1ba40e09d9d02a97ae01a8706ced2fda7323052689a45ec7b6ec",
+    "src/layout.rs": "e5e6bd078117801faaaa43b9b44dd5ff662ac2d1e7ced25016bff156c1422f1c",
     "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
     "src/services/kiln_action_speed.rs": "a06289a6762a788439d26ef4beb86f3918103f0db1492a41f3e1441dfef246b2",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -14395,6 +14514,7 @@
     "src/services/kiln_gameplay_protect.rs": "cf43aa4d732e3bdb496616dc5944bf4132e3b6f09f73bdbdb9c283089a3995c3",
     "src/services/kiln_gate.rs": "1d9360b674cad67f27f6866a2ffeea18ed79e2fa4f48cf52018061991b97e7ad",
     "src/services/kiln_gate_actions.rs": "84d9d285174c4a4f5ca8c18636c1472e7057c882adad72d42422b3005b2b1ce5",
+    "src/services/kiln_gate_functions.rs": "ab4dcee305bbbf744bf525f0790094069647c3c4ba7366562cc1d5fd33307f3c",
     "src/services/kiln_gemcraft.rs": "07cb3321ad95f3ec8b694f78a02d561a14002338c8ee536b2df6fe17c8f1a4e6",
     "src/services/kiln_hooks.rs": "e753bb3c895c620ba747dfd33fe44b666ad763d160f356cbc9ea696e2cb3634d",
     "src/services/kiln_item_costs.rs": "03ee279dcc3e9f4d9ac01b84bc12943d37cfa7bdbf2c0a8b03b20e780582e43e",
@@ -14484,7 +14604,7 @@
     "src/services/kiln_world_area.rs": "dd53fafd521a4c1e9e8de84f1c1c9e4e5c724c10de8c32772911aa5dc8697f30",
     "src/services/kiln_world_budget.rs": "b196426492d0525df1317c08e4927f3f3ff35817990bed8f2b58c02d174bab98",
     "src/services/kiln_worldtables.rs": "3d423bb8cfd5235f82230a1942bbc334d86b55d343e5e5880c671a57d1469fce",
-    "src/services/mod.rs": "2495ef2872aa0f58a240eefaeea96e2d09cef2b073157184f1129f504830491c"
+    "src/services/mod.rs": "d11d0bedc78368c397f6b6b1b299197e52567a1db966d79438023f44c5282647"
   },
   "schema": 1,
   "target": "x86_64-pc-windows-msvc"

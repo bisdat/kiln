@@ -119,18 +119,19 @@ bool complete_name(const char* buf, size_t capacity, size_t length);
 // it changed): what mods hold and wrote on live values, what became of a removed mod's values, the raw tier, event kinds and
 // actions, the loaders Kiln hosts or only sees, and the registries mods declared. Pure: no Kiln call, no file, no lock.
 struct GateInputs {
-    json gate = nullptr;      // kiln.gate report_json (gate_core.cpp Gate::report_json); null: no kiln.gate
-    json actions = nullptr;   // kiln.gate.actions records_json ({"actions", "recent"}); null: none
-    json declared = nullptr;  // the declared registries' report (declared.h Host::report_json); null or empty: none
-    std::string written;      // RFC 3339 UTC: when these were read
+    json gate = nullptr;            // kiln.gate report_json (gate_core.cpp Gate::report_json); null: no kiln.gate
+    json actions = nullptr;         // kiln.gate.actions records_json ({"actions", "recent"}); null: none
+    json declared = nullptr;        // the declared registries' report (declared.h Host::report_json); null or empty: none
+    json game_functions = nullptr;  // kiln.gate.functions report_json (game_functions_core.cpp); null: none
+    std::string written;            // RFC 3339 UTC: when these were read
 };
 struct GateCaps {
-    size_t rows = 2000;    // rows per list (instance, raw, events, actions, removals, owners, sameTurn, refusals, declared)
+    size_t rows = 2000;    // rows per list (instance, raw, events, actions, removals, owners, sameTurn, refusals, declared, gameFunctions)
     size_t writers = 64;   // writers per row (instance, events, actions)
 };
 // The members, in this order: "gate" (worlds, holds switch, owners, removals with their outcome, same-turn lines, refusals,
-// counts, truncated), "instance", "raw", "events", "actions", "loaders", "declared". A member whose source is missing is
-// left out (an older core: no "gate", the file stays the stage's).
+// counts, truncated), "instance", "raw", "events", "actions", "loaders", "declared", "gameFunctions". A member whose source
+// is missing is left out (an older core: no "gate", the file stays the stage's).
 json gate_members(const GateInputs& in, const GateCaps& caps = {});
 // What a refresh compares: the members without their read time and the turn counters (gate.worlds, gate.written).
 std::string gate_members_key(const json& members);

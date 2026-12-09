@@ -52,7 +52,8 @@ add_executable(hooks_gate_test
     ../../core/src/services/hooks_fingerprint.cpp
     ../../core/src/services/hooks_seh.cpp
     ../../core/src/services/gate_core.cpp
-    ../../core/src/services/gate_service.cpp)
+    ../../core/src/services/gate_service.cpp
+    ../../core/src/services/game_functions_core.cpp)
 target_include_directories(hooks_gate_test PRIVATE ../../core/abi ../../core/src ../../third_party "${KILN_GENERATED_DIR}")
 target_link_libraries(hooks_gate_test PRIVATE kiln-safetyhook)
 set_target_properties(hooks_gate_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/hooksv2")

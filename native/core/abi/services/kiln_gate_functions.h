@@ -1,0 +1,322 @@
+/* SPDX-License-Identifier: MIT
+ * kiln.gate.functions v1: the Gate's canonical registry of game functions and mid-function taps.
+ *
+ * Every Kiln service, plugin, or advanced native mod that calls or hooks a cataloged game function goes through this
+ * service (or the generated C++20 typed bindings in native/core/abi/game_functions.g.h) instead of duplicating raw
+ * sigdb lookups, function-pointer casts, and physical hooks.
+ *
+ * Functions and taps:
+ *  - Each cataloged function has a permanent stable_id ((registry_id << 16) | entry_id from schema/registry/ids.lock.json),
+ *    canonical id ("<area>.<name>"), sigdb symbol, side (server, client, or both), expected thread, stability tier
+ *    (internal, service, or advanced), allowed entry modes (call, observe, before, after, cancel, override), and zero
+ *    or more mid-function taps (observe or modify, with explicit register read_mask and write_mask).
+ *  - Entry subscriptions run in phase order: BEFORE (priority DESC; may mutate args or cancel when allowed) ->
+ *    OVERRIDE (later-wins; may call call_original at most once) / ORIGINAL (real function or active fake) ->
+ *    AFTER (priority ASC, LIFO nesting) -> OBSERVE (priority DESC on a read-only snapshot copy of the call frame).
+ *  - Tap subscriptions receive the mid-hook register snapshot (KilnRegisters*). For KILN_GF_TAP_OBSERVE or
+ *    KILN_GF_TAP_MODIFY, the runtime enforces write_mask: any register outside write_mask is restored to its pre-tap
+ *    value after the callback returns.
+ *  - Every subscription is owner-scoped. revoke_owner(owner) removes every entry and tap subscription of that owner.
+ *    If destroy_user is provided in KilnGameFuncSubDesc / KilnGameFuncTapDesc, Kiln invokes destroy_user(user) only
+ *    after the subscription is removed and all in-flight invocations referencing it have completed.
+ *
+ * Testing:
+ *  - set_fake / clear_fake replace the underlying call target with a test fake without installing live hooks.
+ *  - invoke_hook_for_test / trigger_tap_for_test drive the full subscription dispatch chain offline in host tests.
+ *
+ * Text out (resolve_address, report_json): copied into buf, NUL-terminated, truncated to cap - 1 bytes; *out_len
+ * (may be NULL) receives the full length without the NUL; returns KILN_ERR_BUFFER_TOO_SMALL when cap <= *out_len.
+ * buf may be NULL only when cap is 0.
+ *
+ * This table is append-only from v1 on: check header.size before calling a member added later than your build.
+ * gate: binder raw (kiln.gate.functions v1 ABI; comments mention example sigdb names, no game access)
+ */
+#ifndef KILN_GATE_FUNCTIONS_H
+#define KILN_GATE_FUNCTIONS_H
+
+#include "../kiln_api.h"
+#include "kiln_hooks.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define KILN_GATE_FUNCTIONS_SERVICE "kiln.gate.functions"
+#define KILN_GATE_FUNCTIONS_VERSION 1u
+
+/* Process side where a function exists (KilnGameFuncInfo.side). */
+#define KILN_GF_SIDE_SERVER 1u
+#define KILN_GF_SIDE_CLIENT 2u
+#define KILN_GF_SIDE_BOTH 3u
+
+/* Expected execution thread (KilnGameFuncInfo.thread). */
+#define KILN_GF_THREAD_ANY 0u
+#define KILN_GF_THREAD_SERVER_TICK 1u
+#define KILN_GF_THREAD_CLIENT_MAIN 2u
+#define KILN_GF_THREAD_RENDER 3u
+#define KILN_GF_THREAD_JOB_WORKER 4u
+
+/* Stability / access tier (KilnGameFuncInfo.stability). */
+#define KILN_GF_STABILITY_INTERNAL 1u
+#define KILN_GF_STABILITY_SERVICE 2u
+#define KILN_GF_STABILITY_ADVANCED 3u
+
+/* Allowed entry hook / call modes bitmask (KilnGameFuncInfo.modes). */
+#define KILN_GF_MODE_CALL (1u << 0)
+#define KILN_GF_MODE_OBSERVE (1u << 1)
+#define KILN_GF_MODE_BEFORE (1u << 2)
+#define KILN_GF_MODE_AFTER (1u << 3)
+#define KILN_GF_MODE_CANCEL (1u << 4)
+#define KILN_GF_MODE_OVERRIDE (1u << 5)
+
+/* Entry hook subscription phase (KilnGameFuncSubDesc.phase). */
+#define KILN_GF_PHASE_OBSERVE 1u
+#define KILN_GF_PHASE_BEFORE 2u
+#define KILN_GF_PHASE_AFTER 3u
+#define KILN_GF_PHASE_OVERRIDE 4u
+
+/* Mid-function tap mode (KilnGameFuncTapInfo.mode, KilnGameFuncTapDesc.mode). */
+#define KILN_GF_TAP_OBSERVE 1u
+#define KILN_GF_TAP_MODIFY 2u
+
+/* Runtime state of a function or tap (KilnGameFuncInfo.state, KilnGameFuncTapInfo.state). */
+#define KILN_GF_STATE_UNRESOLVED 0u
+#define KILN_GF_STATE_RESOLVED 1u
+#define KILN_GF_STATE_HOOKED 2u
+#define KILN_GF_STATE_FAULTED 3u
+#define KILN_GF_STATE_UNAVAILABLE 4u
+
+/* Function-specific KilnResult error codes (distinct from kiln_hooks.h 100..102). */
+#define KILN_GF_ERR_FAULTED 200
+#define KILN_GF_ERR_MODE_DENIED 201
+#define KILN_GF_ERR_WRONG_SIDE 202
+#define KILN_GF_ERR_STABILITY_DENIED 203
+
+/* Register bitmask covering KilnRegisters (read_mask / write_mask enforcement). */
+#define KILN_GF_REG_XMM0 ((uint64_t)1u << 0)
+#define KILN_GF_REG_XMM1 ((uint64_t)1u << 1)
+#define KILN_GF_REG_XMM2 ((uint64_t)1u << 2)
+#define KILN_GF_REG_XMM3 ((uint64_t)1u << 3)
+#define KILN_GF_REG_XMM4 ((uint64_t)1u << 4)
+#define KILN_GF_REG_XMM5 ((uint64_t)1u << 5)
+#define KILN_GF_REG_XMM6 ((uint64_t)1u << 6)
+#define KILN_GF_REG_XMM7 ((uint64_t)1u << 7)
+#define KILN_GF_REG_XMM8 ((uint64_t)1u << 8)
+#define KILN_GF_REG_XMM9 ((uint64_t)1u << 9)
+#define KILN_GF_REG_XMM10 ((uint64_t)1u << 10)
+#define KILN_GF_REG_XMM11 ((uint64_t)1u << 11)
+#define KILN_GF_REG_XMM12 ((uint64_t)1u << 12)
+#define KILN_GF_REG_XMM13 ((uint64_t)1u << 13)
+#define KILN_GF_REG_XMM14 ((uint64_t)1u << 14)
+#define KILN_GF_REG_XMM15 ((uint64_t)1u << 15)
+#define KILN_GF_REG_RAX ((uint64_t)1u << 16)
+#define KILN_GF_REG_RBX ((uint64_t)1u << 17)
+#define KILN_GF_REG_RCX ((uint64_t)1u << 18)
+#define KILN_GF_REG_RDX ((uint64_t)1u << 19)
+#define KILN_GF_REG_RSI ((uint64_t)1u << 20)
+#define KILN_GF_REG_RDI ((uint64_t)1u << 21)
+#define KILN_GF_REG_RBP ((uint64_t)1u << 22)
+#define KILN_GF_REG_RSP ((uint64_t)1u << 23)
+#define KILN_GF_REG_R8 ((uint64_t)1u << 24)
+#define KILN_GF_REG_R9 ((uint64_t)1u << 25)
+#define KILN_GF_REG_R10 ((uint64_t)1u << 26)
+#define KILN_GF_REG_R11 ((uint64_t)1u << 27)
+#define KILN_GF_REG_R12 ((uint64_t)1u << 28)
+#define KILN_GF_REG_R13 ((uint64_t)1u << 29)
+#define KILN_GF_REG_R14 ((uint64_t)1u << 30)
+#define KILN_GF_REG_R15 ((uint64_t)1u << 31)
+#define KILN_GF_REG_RFLAGS ((uint64_t)1u << 32)
+#define KILN_GF_REG_TRAMPOLINE_RSP ((uint64_t)1u << 33)
+#define KILN_GF_REG_RIP ((uint64_t)1u << 34)
+
+/* KilnGameFuncCall.flags */
+#define KILN_GF_CALL_CANCELLED (1u << 0)
+#define KILN_GF_CALL_OVERRIDDEN (1u << 1)
+#define KILN_GF_CALL_ORIG_CALLED (1u << 2)
+
+/* KilnGameFuncSubDesc.flags and KilnGameFuncTapDesc.flags */
+#define KILN_GF_SUB_CHECKED (1u << 0)      /* require checked hook installation */
+#define KILN_GF_SUB_ADVANCED_MOD (1u << 1) /* caller is an external advanced mod (requires stability == ADVANCED) */
+
+/* Optional user-data destructor invoked once the subscription is removed and no invocations remain in flight. */
+typedef void(KILN_CALL* KilnGameFuncDestroyFn)(void* user);
+
+/* Active call context passed to entry hook callbacks. */
+typedef struct KilnGameFuncCall {
+    uint32_t size;        /* sizeof(KilnGameFuncCall) (48) */
+    uint32_t flags;       /* KILN_GF_CALL_* */
+    uint32_t func_id;     /* stable_id of the function */
+    uint32_t pad;         /* 0 */
+    KilnCallFrame* frame; /* call arguments and return storage */
+    uintptr_t caller;     /* return address of the game caller (0 if unknown) */
+    uint64_t handle;      /* KilnHandle of the running subscription */
+    void* reserved;       /* opaque dispatch cursor; pass unchanged to call_original */
+} KilnGameFuncCall;
+
+/* Runtime metadata and state of one cataloged game function. */
+typedef struct KilnGameFuncInfo {
+    uint32_t size;             /* in: sizeof(KilnGameFuncInfo) (416); out: bytes filled */
+    uint32_t stable_id;        /* permanent (registry_id << 16) | entry_id */
+    uint32_t side;             /* KILN_GF_SIDE_* */
+    uint32_t thread;           /* KILN_GF_THREAD_* */
+    uint32_t stability;        /* KILN_GF_STABILITY_* */
+    uint32_t modes;            /* bitmask of KILN_GF_MODE_* */
+    uint32_t tap_count;        /* number of declared mid-function taps */
+    uint32_t state;            /* KILN_GF_STATE_* */
+    uint32_t subscriber_count; /* active entry hook subscribers */
+    uint32_t override_count;   /* active override subscribers */
+    uint32_t conflict_count;   /* recorded conflict count (e.g. multiple overrides) */
+    uint32_t flags;            /* reserved (0) */
+    uintptr_t address;         /* resolved live address (0 if unresolved) */
+    uintptr_t rva;             /* resolved image RVA (0 if unresolved) */
+    char id[96];               /* canonical id ("ui.gameUiFrame"), NUL-terminated */
+    char symbol[96];           /* sigdb symbol ("ui/GameUiFrame"), NUL-terminated */
+    char capability[64];       /* capability row ("ui.screens"), NUL-terminated */
+    char display_name[96];     /* human-readable display name, NUL-terminated */
+} KilnGameFuncInfo;
+
+/* Runtime metadata and state of one mid-function tap. */
+typedef struct KilnGameFuncTapInfo {
+    uint32_t size;             /* in: sizeof(KilnGameFuncTapInfo) (288); out: bytes filled */
+    uint32_t func_id;          /* parent function's stable_id */
+    uint32_t tap_index;        /* 0-based tap index within parent function */
+    uint32_t mode;             /* KILN_GF_TAP_OBSERVE or KILN_GF_TAP_MODIFY */
+    uint32_t checked;          /* 1 if checked mid-hook installation is required */
+    uint32_t state;            /* KILN_GF_STATE_* */
+    uint32_t subscriber_count; /* active tap subscribers */
+    uint32_t pad;              /* 0 */
+    uint64_t read_mask;        /* KILN_GF_REG_* registers declared as read */
+    uint64_t write_mask;       /* KILN_GF_REG_* registers declared as writable */
+    uintptr_t address;         /* resolved live address (0 if unresolved) */
+    uintptr_t rva;             /* resolved image RVA (0 if unresolved) */
+    char name[64];             /* tap name ("damageFinal"), NUL-terminated */
+    char symbol[96];           /* sigdb symbol ("combat/DamageFinal"), NUL-terminated */
+    char capability[64];       /* effective capability row ("combat.damage_calc"), NUL-terminated */
+} KilnGameFuncTapInfo;
+
+/* Entry hook subscription descriptor. */
+typedef struct KilnGameFuncSubDesc {
+    uint32_t size;                      /* sizeof(KilnGameFuncSubDesc) (48) */
+    uint32_t func_id;                   /* stable_id of target function */
+    uint32_t phase;                     /* KILN_GF_PHASE_* */
+    int32_t priority;                   /* higher runs first */
+    uint32_t flags;                     /* KILN_GF_SUB_* */
+    uint32_t pad;                       /* 0 */
+    KilnStr label;                      /* diagnostic label (copied by Kiln; may be empty) */
+    KilnGameFuncDestroyFn destroy_user; /* optional destructor for user data; NULL if caller-managed */
+} KilnGameFuncSubDesc;
+
+/* Mid-function tap subscription descriptor. */
+typedef struct KilnGameFuncTapDesc {
+    uint32_t size;                      /* sizeof(KilnGameFuncTapDesc) (48) */
+    uint32_t func_id;                   /* parent function's stable_id */
+    uint32_t tap_index;                 /* 0-based tap index */
+    uint32_t mode;                      /* KILN_GF_TAP_OBSERVE or KILN_GF_TAP_MODIFY */
+    int32_t priority;                   /* higher runs first */
+    uint32_t flags;                     /* KILN_GF_SUB_* */
+    KilnStr label;                      /* diagnostic label (copied by Kiln; may be empty) */
+    KilnGameFuncDestroyFn destroy_user; /* optional destructor for user data; NULL if caller-managed */
+} KilnGameFuncTapDesc;
+
+/* Callback signatures. */
+typedef void(KILN_CALL* KilnGameFuncFn)(KilnGameFuncCall* call, void* user);
+typedef void(KILN_CALL* KilnGameTapFn)(KilnRegisters* regs, uintptr_t caller, void* user);
+typedef KilnResult(KILN_CALL* KilnGameFuncFakeFn)(KilnCallFrame* frame, void* user);
+
+typedef struct KilnGateFunctionsApi {
+    KilnServiceHeader header; /* { sizeof(KilnGateFunctionsApi), KILN_GATE_FUNCTIONS_VERSION } */
+
+    /* Lookup and enumeration (any thread). */
+    KilnResult(KILN_CALL* find)(KilnStr id, KilnGameFuncInfo* out);
+    KilnResult(KILN_CALL* find_by_symbol)(KilnStr symbol, KilnGameFuncInfo* out);
+    KilnResult(KILN_CALL* info)(uint32_t stable_id, KilnGameFuncInfo* out);
+    uint32_t(KILN_CALL* count)(void);
+    KilnResult(KILN_CALL* at)(uint32_t index, KilnGameFuncInfo* out);
+    KilnResult(KILN_CALL* tap_info)(uint32_t stable_id, uint32_t tap_index, KilnGameFuncTapInfo* out);
+
+    /* Owner-scoped entry and tap subscriptions. */
+    KilnResult(KILN_CALL* subscribe)(KilnOwner owner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user,
+                                     KilnHandle* out);
+    KilnResult(KILN_CALL* subscribe_tap)(KilnOwner owner, const KilnGameFuncTapDesc* desc, KilnGameTapFn fn,
+                                         void* user, KilnHandle* out);
+    KilnResult(KILN_CALL* unsubscribe)(KilnHandle h);
+    uint32_t(KILN_CALL* revoke_owner)(KilnOwner owner);
+
+    /* Invocation through the registry (runs through the active fake or real target). */
+    KilnResult(KILN_CALL* call)(KilnOwner owner, uint32_t stable_id, KilnCallFrame* frame);
+    KilnResult(KILN_CALL* call_original)(KilnGameFuncCall* call);
+
+    /* Offline / host testing seams. */
+    KilnResult(KILN_CALL* set_fake)(uint32_t stable_id, KilnGameFuncFakeFn fn, void* user, KilnHandle* out);
+    KilnResult(KILN_CALL* clear_fake)(KilnHandle h);
+    KilnResult(KILN_CALL* invoke_hook_for_test)(uint32_t stable_id, KilnCallFrame* frame, uintptr_t caller);
+    KilnResult(KILN_CALL* trigger_tap_for_test)(uint32_t stable_id, uint32_t tap_index, KilnRegisters* regs,
+                                                uintptr_t caller);
+
+    /* Diagnostics and reporting (any thread). */
+    KilnResult(KILN_CALL* resolve_address)(uintptr_t addr, char* buf, size_t cap, size_t* out_len);
+    KilnResult(KILN_CALL* report_json)(char* buf, size_t cap, size_t* out_len);
+} KilnGateFunctionsApi;
+
+#ifdef __cplusplus
+}
+#define KILN_GF_ASSERT static_assert
+#else
+#define KILN_GF_ASSERT _Static_assert
+#endif
+
+KILN_GF_ASSERT(sizeof(KilnGameFuncCall) == 48 && offsetof(KilnGameFuncCall, flags) == 4 &&
+               offsetof(KilnGameFuncCall, func_id) == 8 && offsetof(KilnGameFuncCall, pad) == 12 &&
+               offsetof(KilnGameFuncCall, frame) == 16 && offsetof(KilnGameFuncCall, caller) == 24 &&
+               offsetof(KilnGameFuncCall, handle) == 32 && offsetof(KilnGameFuncCall, reserved) == 40,
+               "KilnGameFuncCall v1");
+
+KILN_GF_ASSERT(sizeof(KilnGameFuncInfo) == 416 && offsetof(KilnGameFuncInfo, stable_id) == 4 &&
+               offsetof(KilnGameFuncInfo, side) == 8 && offsetof(KilnGameFuncInfo, thread) == 12 &&
+               offsetof(KilnGameFuncInfo, stability) == 16 && offsetof(KilnGameFuncInfo, modes) == 20 &&
+               offsetof(KilnGameFuncInfo, tap_count) == 24 && offsetof(KilnGameFuncInfo, state) == 28 &&
+               offsetof(KilnGameFuncInfo, subscriber_count) == 32 && offsetof(KilnGameFuncInfo, override_count) == 36 &&
+               offsetof(KilnGameFuncInfo, conflict_count) == 40 && offsetof(KilnGameFuncInfo, flags) == 44 &&
+               offsetof(KilnGameFuncInfo, address) == 48 && offsetof(KilnGameFuncInfo, rva) == 56 &&
+               offsetof(KilnGameFuncInfo, id) == 64 && offsetof(KilnGameFuncInfo, symbol) == 160 &&
+               offsetof(KilnGameFuncInfo, capability) == 256 && offsetof(KilnGameFuncInfo, display_name) == 320,
+               "KilnGameFuncInfo v1");
+
+KILN_GF_ASSERT(sizeof(KilnGameFuncTapInfo) == 288 && offsetof(KilnGameFuncTapInfo, func_id) == 4 &&
+               offsetof(KilnGameFuncTapInfo, tap_index) == 8 && offsetof(KilnGameFuncTapInfo, mode) == 12 &&
+               offsetof(KilnGameFuncTapInfo, checked) == 16 && offsetof(KilnGameFuncTapInfo, state) == 20 &&
+               offsetof(KilnGameFuncTapInfo, subscriber_count) == 24 && offsetof(KilnGameFuncTapInfo, pad) == 28 &&
+               offsetof(KilnGameFuncTapInfo, read_mask) == 32 && offsetof(KilnGameFuncTapInfo, write_mask) == 40 &&
+               offsetof(KilnGameFuncTapInfo, address) == 48 && offsetof(KilnGameFuncTapInfo, rva) == 56 &&
+               offsetof(KilnGameFuncTapInfo, name) == 64 && offsetof(KilnGameFuncTapInfo, symbol) == 128 &&
+               offsetof(KilnGameFuncTapInfo, capability) == 224,
+               "KilnGameFuncTapInfo v1");
+
+KILN_GF_ASSERT(sizeof(KilnGameFuncSubDesc) == 48 && offsetof(KilnGameFuncSubDesc, func_id) == 4 &&
+               offsetof(KilnGameFuncSubDesc, phase) == 8 && offsetof(KilnGameFuncSubDesc, priority) == 12 &&
+               offsetof(KilnGameFuncSubDesc, flags) == 16 && offsetof(KilnGameFuncSubDesc, pad) == 20 &&
+               offsetof(KilnGameFuncSubDesc, label) == 24 && offsetof(KilnGameFuncSubDesc, destroy_user) == 40,
+               "KilnGameFuncSubDesc v1");
+
+KILN_GF_ASSERT(sizeof(KilnGameFuncTapDesc) == 48 && offsetof(KilnGameFuncTapDesc, func_id) == 4 &&
+               offsetof(KilnGameFuncTapDesc, tap_index) == 8 && offsetof(KilnGameFuncTapDesc, mode) == 12 &&
+               offsetof(KilnGameFuncTapDesc, priority) == 16 && offsetof(KilnGameFuncTapDesc, flags) == 20 &&
+               offsetof(KilnGameFuncTapDesc, label) == 24 && offsetof(KilnGameFuncTapDesc, destroy_user) == 40,
+               "KilnGameFuncTapDesc v1");
+
+KILN_GF_ASSERT(sizeof(KilnGateFunctionsApi) == 152 && offsetof(KilnGateFunctionsApi, find) == 8 &&
+               offsetof(KilnGateFunctionsApi, find_by_symbol) == 16 && offsetof(KilnGateFunctionsApi, info) == 24 &&
+               offsetof(KilnGateFunctionsApi, count) == 32 && offsetof(KilnGateFunctionsApi, at) == 40 &&
+               offsetof(KilnGateFunctionsApi, tap_info) == 48 && offsetof(KilnGateFunctionsApi, subscribe) == 56 &&
+               offsetof(KilnGateFunctionsApi, subscribe_tap) == 64 && offsetof(KilnGateFunctionsApi, unsubscribe) == 72 &&
+               offsetof(KilnGateFunctionsApi, revoke_owner) == 80 && offsetof(KilnGateFunctionsApi, call) == 88 &&
+               offsetof(KilnGateFunctionsApi, call_original) == 96 && offsetof(KilnGateFunctionsApi, set_fake) == 104 &&
+               offsetof(KilnGateFunctionsApi, clear_fake) == 112 &&
+               offsetof(KilnGateFunctionsApi, invoke_hook_for_test) == 120 &&
+               offsetof(KilnGateFunctionsApi, trigger_tap_for_test) == 128 &&
+               offsetof(KilnGateFunctionsApi, resolve_address) == 136 &&
+               offsetof(KilnGateFunctionsApi, report_json) == 144,
+               "KilnGateFunctionsApi v1");
+
+#undef KILN_GF_ASSERT
+#endif /* KILN_GATE_FUNCTIONS_H */

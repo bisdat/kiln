@@ -42,11 +42,36 @@
               "by": { "type": "string", "description": "`call redirected to <module>+<offset>`, `jmp to <module>+<offset>` or `bytes changed in place`." },
               "called": { "type": "string", "description": "A redirected call: RVA of the function it called in the file." },
               "calledSymbol": { "type": "string" },
-              "symbol": { "type": "string", "description": "The sigdb symbol at the place, when there is one." }
+              "symbol": { "type": "string", "description": "The sigdb symbol at the place, when there is one." },
+              "gameFunction": { "type": "string", "description": "Canonical gameFunctions registry id (or id#tap / id+0xoff) matching this code patch, when resolved." }
             }
           }
         }
       }
+    },
+    "gameFunctions": {
+      "type": "object",
+      "description": "Snapshot from kiln.gate.functions (game_functions_core.cpp): registered game-function catalog counts, active hooked/subscribed/called/faulted functions and taps, and override conflicts. Absent in an older core.",
+      "properties": {
+        "format": { "const": 1 },
+        "counts": {
+          "type": "object",
+          "properties": {
+            "registered": { "type": "integer", "minimum": 0 },
+            "resolved": { "type": "integer", "minimum": 0 },
+            "hooked": { "type": "integer", "minimum": 0 },
+            "subscribers": { "type": "integer", "minimum": 0 },
+            "overrides": { "type": "integer", "minimum": 0 },
+            "conflicts": { "type": "integer", "minimum": 0 },
+            "calls": { "type": "integer", "minimum": 0 },
+            "faults": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": true
+        },
+        "functions": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
+        "conflicts": { "type": "array", "items": { "type": "object", "additionalProperties": true } }
+      },
+      "additionalProperties": true
     }
   },
   "additionalProperties": true,
@@ -82,6 +107,7 @@
       "properties": {
         "rva": { "$ref": "#/$defs/hex" },
         "symbol": { "type": ["string", "null"], "description": "The sigdb name of the address, null when it has none." },
+        "gameFunction": { "type": "string", "description": "Canonical gameFunctions registry id (or id#tap / id+0xoff) matching this hooked target, when registered." },
         "label": { "type": "string", "description": "The symbol, else the first link's label, else `rva 0x...`." },
         "links": { "type": "array", "items": { "$ref": "#/$defs/link" }, "description": "In chain order: the first one runs first." },
         "foreignBefore": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/foreignDest" }], "description": "Another module's jump was on the function when Kiln hooked it: Kiln's detour sits in front, the call goes on into it." },
@@ -116,6 +142,7 @@
       "required": ["symbol", "rva", "kind", "foreign", "owners"],
       "properties": {
         "symbol": { "type": ["string", "null"], "description": "The sigdb symbol of the contested function. null for a `refused` hook that has no sigdb symbol (see `hook`)." },
+        "gameFunction": { "type": "string", "description": "Canonical gameFunctions registry id (or id#tap / id+0xoff) copied from the contested target, when registered." },
         "rva": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/hex" }] },
         "kind": {
           "enum": ["foreign-before", "foreign-over", "refused"],

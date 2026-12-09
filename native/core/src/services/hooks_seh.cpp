@@ -9,7 +9,10 @@
 
 #include <intrin.h>
 
+#include "services/kiln_gate_functions.h"
 #include "services/kiln_hooks.h"
+
+extern "C" void kiln_hk_call_frame(void* fn, KilnCallFrame* frame, uint64_t nstack);
 
 namespace kiln::hooks::seh {
 
@@ -73,6 +76,34 @@ bool call_mid(KilnMidFn fn, KilnRegisters* regs, void* user, unsigned long* code
 bool copy(void* dst, const void* src, size_t n) {
     __try {
         __movsb(static_cast<unsigned char*>(dst), static_cast<const unsigned char*>(src), n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool call_gf_sub(KilnGameFuncFn fn, KilnGameFuncCall* call, void* user, volatile const bool* in_original) {
+    unsigned long code = 0;
+    __try {
+        fn(call, user);
+        return true;
+    } __except (filter(GetExceptionCode(), in_original, &code)) {
+        return false;
+    }
+}
+
+bool call_gf_tap(KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller, void* user) {
+    __try {
+        fn(regs, caller, user);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool call_gf_frame(void* fn, KilnCallFrame* frame, uint64_t nstack) {
+    __try {
+        kiln_hk_call_frame(fn, frame, nstack);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;

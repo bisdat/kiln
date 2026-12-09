@@ -1583,6 +1583,52 @@
           }
         }
       }
+    },
+    "gameFunctions": {
+      "type": "object",
+      "description": "Snapshot from kiln.gate.functions (game_functions_core.cpp): registered game-function catalog counts, active functions/taps, and override conflicts. Absent when kiln.gate.functions is unavailable.",
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "counts": {
+          "type": "object",
+          "properties": {
+            "registered": { "type": "integer", "minimum": 0 },
+            "resolved": { "type": "integer", "minimum": 0 },
+            "hooked": { "type": "integer", "minimum": 0 },
+            "subscribers": { "type": "integer", "minimum": 0 },
+            "overrides": { "type": "integer", "minimum": 0 },
+            "conflicts": { "type": "integer", "minimum": 0 },
+            "calls": { "type": "integer", "minimum": 0 },
+            "faults": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": true
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "truncated": {
+          "type": "object",
+          "properties": {
+            "functions": { "type": "integer", "minimum": 0 },
+            "conflicts": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": true
     }
   },
   "additionalProperties": false,

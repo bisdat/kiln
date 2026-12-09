@@ -41,7 +41,7 @@ def client_offline_rows(root):
     out = {}
     for name, reg in sorted(model.registries.items()):
         m = maps.get(name)
-        if reg.instance or reg.assets or m is None:
+        if reg.instance or reg.assets or reg.function or m is None:
             continue
         e = m.get("entries") or {}
         if not rc.applicable(e.get("side", "both"), "client") or e.get("kind") not in KINDS:

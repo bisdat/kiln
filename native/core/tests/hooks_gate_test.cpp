@@ -54,6 +54,7 @@
 #include "image.h"
 #include "log.h"
 #include "registry.h"
+#include "services/game_functions_core.h"
 #include "services/gate_host.h"
 #include "services/hooks_chain.h"
 #include "services/hooks_internal.h"
@@ -1113,6 +1114,229 @@ void test_cost(const Mod& mod, const Mod& own, const Mod& plug, bool after_unloa
     VirtualFree(page, 0, MEM_RELEASE);
 }
 
+// ---- Live kiln.gate.functions end-to-end test under Wine (real safetyhook, kiln_hk_typed, kiln_hk_mid, SEH) ---------
+
+extern "C" int64_t gf_asm_tap_target(int64_t x);
+extern "C" unsigned char gf_asm_tap_site[];
+__asm__(
+    ".intel_syntax noprefix\n"
+    ".text\n"
+    ".balign 32, 0xCC\n"
+    ".globl gf_asm_tap_target\n.def gf_asm_tap_target; .scl 2; .type 32; .endef\n"
+    "gf_asm_tap_target:\n"
+    "  mov rax, rcx\n"
+    "  mov r10d, 0x100\n"
+    "  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n"
+    ".globl gf_asm_tap_site\n"
+    "gf_asm_tap_site:\n"
+    "  add rax, 10\n"
+    "  add rax, r10\n"
+    "  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n"
+    "  ret\n"
+    "  .balign 32, 0xCC\n"
+);
+
+__declspec(noinline) int64_t gf_live_entry_target(int64_t a, int64_t b, float scale, int64_t c, int64_t stack0) {
+    volatile int64_t va = a;
+    volatile int64_t vb = b;
+    volatile int64_t vc = c;
+    volatile int64_t vs = stack0;
+    if (va == 0x777777) throw 12345;
+    if (va == 0xDEAD01) return *reinterpret_cast<volatile int64_t*>(uintptr_t{0x10});
+    volatile int64_t acc = va + vb * 2 + vc * 3 + vs * 5;
+    return static_cast<int64_t>(static_cast<float>(acc) * scale);
+}
+
+void test_game_functions_live() {
+    using namespace kiln::gate;
+    using namespace kiln::gate::functions_schema;
+
+    static const TapDesc kLiveTaps[] = {
+        {"midEdit", "gf/TapSite", "", KILN_GF_TAP_MODIFY, false,
+         KILN_GF_REG_RAX | KILN_GF_REG_R10, KILN_GF_REG_RAX},
+    };
+    static const FuncDesc kLiveFuncs[] = {
+        {"live.entryTarget", "Live Entry Target", "gf/EntryTarget", "", 0x00880001u,
+         KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_ADVANCED,
+         KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER |
+             KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE,
+         5u, 1u, KILN_SIG_S64, 8u, false, nullptr, 0u},
+        {"live.tapTarget", "Live Tap Target", "gf/TapTarget", "", 0x00880002u,
+         KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE,
+         0u, 1u, 0u, KILN_SIG_S64, 8u, false, kLiveTaps, 1u},
+    };
+
+    const KilnOwner gf_owner = kiln::reg::owner_create("kiln.gate.functions");
+    struct LiveEnvCtx {
+        KilnOwner hook_owner;
+        uintptr_t entry_addr;
+        uintptr_t tap_fn_addr;
+        uintptr_t tap_site_addr;
+    } lctx{
+        gf_owner,
+        reinterpret_cast<uintptr_t>(&gf_live_entry_target),
+        reinterpret_cast<uintptr_t>(&gf_asm_tap_target),
+        reinterpret_cast<uintptr_t>(&gf_asm_tap_site[0]),
+    };
+
+    GameFunctionsEnv env{};
+    env.side = KILN_SIDE_SERVER;
+    env.image_base = kiln::image().base;
+    env.image_size = kiln::image().size;
+    env.ctx = &lctx;
+    env.resolve_symbol = [](void* c, std::string_view name, uintptr_t* out) -> bool {
+        auto* l = static_cast<LiveEnvCtx*>(c);
+        if (name == "gf/EntryTarget") { *out = l->entry_addr; return true; }
+        if (name == "gf/TapTarget") { *out = l->tap_fn_addr; return true; }
+        if (name == "gf/TapSite") { *out = l->tap_site_addr; return true; }
+        return false;
+    };
+    env.owner_name = [](void*, KilnOwner o) { return kiln::reg::owner_name(o); };
+    env.owner_alive = [](void*, KilnOwner o) { return o == 0 || kiln::reg::owner_alive(o); };
+    env.install_entry_hook = [](void* c, uint32_t, uintptr_t target, uint32_t nstack, uint32_t sret_size, bool,
+                                KilnTypedFn tramp, void* user, KilnHandle* out) -> KilnResult {
+        auto* l = static_cast<LiveEnvCtx*>(c);
+        kiln::hooks::chain::Order order;
+        order.label = "live.entryTarget";
+        return kiln::hooks::chain::install_typed(l->hook_owner, target, order, nstack, tramp, user, out, sret_size, nullptr);
+    };
+    env.install_tap_hook = [](void* c, uint32_t, uint32_t, uintptr_t target, bool, KilnMidFn tramp, void* user,
+                              KilnHandle* out) -> KilnResult {
+        auto* l = static_cast<LiveEnvCtx*>(c);
+        kiln::hooks::chain::Order order;
+        order.label = "live.tapTarget#midEdit";
+        return kiln::hooks::chain::install_mid(l->hook_owner, target, order, tramp, user, out, nullptr);
+    };
+    env.call_original_frame = [](void*, KilnCallFrame* f) -> KilnResult {
+        return kiln::hooks::chain::call_original_frame(f);
+    };
+    env.caller_of = [](void*, KilnHandle link) -> uintptr_t { return kiln::hooks::chain::caller_of(link); };
+    env.call_with_frame = [](void*, uintptr_t target, KilnCallFrame* f, uint32_t nstack) -> bool {
+        return kiln::hooks::seh::call_gf_frame(reinterpret_cast<void*>(target), f, nstack);
+    };
+    env.guarded_invoke_sub = [](void*, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
+                                volatile const bool* in_orig) -> bool {
+        return kiln::hooks::seh::call_gf_sub(fn, call, user, in_orig);
+    };
+    env.guarded_invoke_tap = [](void*, KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller, void* user) -> bool {
+        return kiln::hooks::seh::call_gf_tap(fn, regs, caller, user);
+    };
+
+    GameFunctionsCore core(env, kLiveFuncs, 2);
+    const KilnGateFunctionsApi* api = core.table();
+    const KilnOwner mod_a = kiln::reg::owner_create("mod:liveA");
+    const KilnOwner mod_b = kiln::reg::owner_create("mod:liveB");
+
+    // 1. Direct call() before hooking: 5 args including xmm2 float and stack0, plus SEH fault check!
+    {
+        KilnCallFrame f{};
+        uint64_t stack_buf[1] = {4};
+        f.gpr[0] = 10;
+        f.gpr[1] = 2;
+        const float sc = 2.0f;
+        std::memcpy(f.xmm[2], &sc, sizeof(sc));
+        f.gpr[3] = 3;
+        f.stack = stack_buf;
+        // acc = 10 + 4 + 9 + 20 = 43, * 2.0f = 86
+        check(api->call(mod_a, 0x00880001u, &f) == KILN_OK && static_cast<int64_t>(f.rax) == 86,
+              "gf-live: direct call() through kiln_hk_call_frame (mixed GPR+XMM+stack0)");
+
+        f.gpr[0] = 0xDEAD01;
+        check(api->call(mod_a, 0x00880001u, &f) == KILN_GF_ERR_FAULTED,
+              "gf-live: direct call() catches real Win64 AV via SEH -> KILN_GF_ERR_FAULTED");
+    }
+
+    // 2. Single-hook multiplexing on live x64 function (before + after + observe -> 1 physical hook)
+    struct ObsSeen {
+        int64_t rax = 0;
+        uintptr_t caller = 0;
+        int runs = 0;
+    } obs;
+    KilnGameFuncSubDesc d{};
+    d.size = sizeof(d);
+    d.func_id = 0x00880001u;
+    d.phase = KILN_GF_PHASE_BEFORE;
+    KilnHandle h_before = 0, h_after = 0, h_obs = 0;
+    check(api->subscribe(mod_a, &d, [](KilnGameFuncCall* c, void*) {
+        c->frame->gpr[0] += 1;     // 10 -> 11
+        c->frame->stack[0] += 1;   // 4 -> 5
+    }, nullptr, &h_before) == KILN_OK, "gf-live: subscribe before");
+    d.phase = KILN_GF_PHASE_AFTER;
+    check(api->subscribe(mod_a, &d, [](KilnGameFuncCall* c, void*) {
+        c->frame->rax += 100;
+    }, nullptr, &h_after) == KILN_OK, "gf-live: subscribe after");
+    d.phase = KILN_GF_PHASE_OBSERVE;
+    check(api->subscribe(mod_b, &d, [](KilnGameFuncCall* c, void* u) {
+        auto* o = static_cast<ObsSeen*>(u);
+        o->rax = static_cast<int64_t>(c->frame->rax);
+        o->caller = c->caller;
+        ++o->runs;
+        c->frame->rax = 0xBADBAD;  // read-only snapshot; must not leak!
+    }, &obs, &h_obs) == KILN_OK, "gf-live: subscribe observe");
+
+    check(kiln::hooks::chain::chain_of(lctx.entry_addr).size() == 1,
+          "gf-live: 3 subscribers installed exactly 1 physical kiln_hk_typed link");
+
+    // Call real x64 function directly: acc = 11 + 4 + 9 + 25 = 49, * 2.0f = 98, + 100 = 198
+    const int64_t r1 = gf_live_entry_target(10, 2, 2.0f, 3, 4);
+    check(r1 == 198 && obs.runs == 1 && obs.rax == 198 && obs.caller != 0,
+          "gf-live: live before+orig+after+observe chain returned 198 with non-zero caller and isolated observe");
+
+    // 3. Override + call_original + C++ exception propagation through call_original + SEH fault in override
+    d.phase = KILN_GF_PHASE_OVERRIDE;
+    KilnHandle h_ov = 0;
+    check(api->subscribe(mod_a, &d, [](KilnGameFuncCall* c, void* u) {
+        auto* a = static_cast<const KilnGateFunctionsApi*>(u);
+        a->call_original(c);
+        c->frame->rax += 1000;
+    }, const_cast<KilnGateFunctionsApi*>(api), &h_ov) == KILN_OK, "gf-live: subscribe override");
+
+    const int64_t r2 = gf_live_entry_target(10, 2, 2.0f, 3, 4);
+    check(r2 == 1198, "gf-live: live override + call_original + after returned 1198");
+
+    // Original throws C++ int(12345) while called through override::call_original:
+    // call_gf_sub MUST let it unwind (in_original == true) and MUST NOT disable h_ov!
+    int caught = 0;
+    try {
+        (void)gf_live_entry_target(0x777777 - 1, 0, 1.0f, 0, 0);
+    } catch (int e) {
+        caught = e;
+    }
+    KilnGameFuncInfo fi{};
+    fi.size = sizeof(fi);
+    check(caught == 12345 && api->info(0x00880001u, &fi) == KILN_OK && fi.override_count == 1,
+          "gf-live: C++ exception from original unwound through override::call_original without blaming override");
+
+    // Faulting higher-seq override: real Win64 AV caught by call_gf_sub SEH, disabled, fallback runs original!
+    KilnHandle h_bad_ov = 0;
+    check(api->subscribe(mod_b, &d, [](KilnGameFuncCall*, void*) {
+        volatile int* p = reinterpret_cast<volatile int*>(uintptr_t{0x10});
+        *p = 1;
+    }, nullptr, &h_bad_ov) == KILN_OK, "gf-live: subscribe faulting override");
+    const int64_t r3 = gf_live_entry_target(10, 2, 2.0f, 3, 4);
+    check(r3 == 198 && api->info(0x00880001u, &fi) == KILN_OK && fi.override_count == 1,
+          "gf-live: faulting override caught by Win64 SEH, disabled, fell back to original (198)");
+
+    // 4. Live mid-function tap via safetyhook MidHook + write_mask enforcement!
+    check(gf_asm_tap_target(5) == 271, "gf-live: unhooked tap target returns 5 + 10 + 0x100 = 271");
+    KilnGameFuncTapDesc td{};
+    td.size = sizeof(td);
+    td.func_id = 0x00880002u;
+    td.tap_index = 0;
+    td.mode = KILN_GF_TAP_MODIFY;
+    KilnHandle h_tap = 0;
+    check(api->subscribe_tap(mod_a, &td, [](KilnRegisters* r, uintptr_t, void*) {
+        r->rax = 1000;     // IN write_mask -> committed
+        r->r10 = 0x9999;   // NOT in write_mask -> discarded!
+    }, nullptr, &h_tap) == KILN_OK, "gf-live: subscribe_tap on live x64 mid-site");
+    check(gf_asm_tap_target(5) == 1266,
+          "gf-live: live MidHook tap committed rax=1000 and discarded r10 (1000 + 10 + 0x100 = 1266)");
+
+    api->revoke_owner(mod_a);
+    api->revoke_owner(mod_b);
+    check(gf_asm_tap_target(5) == 271, "gf-live: after revoke_owner, dormant tap forwards original cleanly (271)");
+}
+
 }  // namespace
 
 int main() {
@@ -1156,6 +1380,7 @@ int main() {
     test_cost(mod, own, plug, false);
     test_module_unload();
     test_cost(mod, own, plug, true);  // a tombstone live now (review-mu)
+    test_game_functions_live();
     test_image_over_private();  // last: module_at keeps the unmapped image in its table (no loader notification tells)
     std::printf("hooks_gate_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

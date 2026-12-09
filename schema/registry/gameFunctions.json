@@ -1,0 +1,395 @@
+{
+  "$schema": "../registry-function.schema.json",
+  "registrySchema": 1,
+  "registry": "gameFunctions",
+  "typeName": "GameFunctions",
+  "version": "0.1.0",
+  "stability": "experimental",
+  "experimentalId": "KILNX035",
+  "kind": "function",
+  "doc": "Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.",
+  "entries": [
+    {
+      "id": "ui.gameUiFrame",
+      "displayName": "Game UI Frame",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "ui/GameUiFrame",
+      "callingConvention": "win64",
+      "stability": "service",
+      "modes": [
+        "observe",
+        "before",
+        "after"
+      ],
+      "capability": "ui.screens",
+      "doc": "Client per-frame game UI update pass (native/services/ui/game.cpp). Runs on the client main UI thread once per frame.",
+      "params": [
+        {
+          "name": "uiSystem",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "arg2",
+          "type": "opaquePtr",
+          "reg": "rdx"
+        }
+      ],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "slotLoaded",
+          "symbol": "preview/UiSlotHook",
+          "mode": "observe",
+          "capability": "ui.character_preview_backend",
+          "reads": [
+            {
+              "name": "uiSlot",
+              "reg": "rcx",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Mid-site at GameUiFrame+0x47 where RCX holds the persistent GameUiData pointer."
+        },
+        {
+          "name": "confirmInsert",
+          "symbol": "ui/ConfirmFrameInsert",
+          "mode": "observe",
+          "capability": "ui.confirm",
+          "reads": [],
+          "notes": "Mid-site at GameUiFrame+0x69b after UI pieces are built with the outer layout scope still open."
+        }
+      ]
+    },
+    {
+      "id": "ui.recordFrame",
+      "displayName": "Render Frame Recording",
+      "side": "client",
+      "thread": "render",
+      "symbol": "preview/RecordFrame",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [],
+      "capability": "ui.character_preview_backend",
+      "doc": "Client render-frame recording entry (native/services/ui/character_preview.cpp). Mid-hooked via taps at entry and +0x5ef so stack arguments are never disturbed.",
+      "params": [
+        {
+          "name": "application",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        }
+      ],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "entry",
+          "symbol": "preview/RecordFrame",
+          "mode": "observe",
+          "reads": [
+            {
+              "name": "application",
+              "reg": "rcx",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Entry mid-hook capturing the application pointer in RCX for the recording frame."
+        },
+        {
+          "name": "recordHook",
+          "symbol": "preview/RecordHook",
+          "mode": "observe",
+          "reads": [
+            {
+              "name": "optionsSlot",
+              "reg": "r14",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Mid-site at RecordFrame+0x5ef before the frame context load and finalizer."
+        }
+      ]
+    },
+    {
+      "id": "ui.dispatchCommand",
+      "displayName": "UI Command Dispatch",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "clientitems/UiDispatch",
+      "callingConvention": "win64",
+      "stability": "service",
+      "modes": [
+        "call",
+        "observe",
+        "before",
+        "after"
+      ],
+      "capability": "items.client_moves",
+      "doc": "Dispatches a client UI inventory or equipment command packet to the game client (native/services/items/client_items.cpp).",
+      "params": [
+        {
+          "name": "client",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "cmd",
+          "type": "opaquePtr",
+          "reg": "rdx"
+        }
+      ],
+      "returns": "void"
+    },
+    {
+      "id": "ui.commandLoop",
+      "displayName": "UI Command Loop",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "clientitems/UiCommandLoop",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "observe",
+        "before",
+        "after"
+      ],
+      "capability": "items.client_moves",
+      "doc": "Per-frame client UI command pump entered on the main thread (native/services/items/client_items.cpp).",
+      "params": [
+        {
+          "name": "application",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        }
+      ],
+      "returns": "void"
+    },
+    {
+      "id": "items.equipItem",
+      "displayName": "Equip Item",
+      "side": "both",
+      "thread": "jobWorker",
+      "symbol": "items/EquipItem",
+      "callingConvention": "win64",
+      "stability": "advanced",
+      "modes": [
+        "call",
+        "observe",
+        "before",
+        "after",
+        "cancel"
+      ],
+      "capability": "items.equip",
+      "doc": "Equips an item from an inventory slot into a keen::EquipmentSlot inside an inventory transaction (native/services/items/engine.h).",
+      "params": [
+        {
+          "name": "resultOut",
+          "type": "sretPtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "tx",
+          "type": "opaquePtr",
+          "reg": "rdx"
+        },
+        {
+          "name": "fromSlot",
+          "type": "slotId",
+          "reg": "r8"
+        },
+        {
+          "name": "equipSlot",
+          "type": "enum:keen::EquipmentSlot",
+          "reg": "r9b"
+        }
+      ],
+      "returns": "opaquePtr"
+    },
+    {
+      "id": "combat.applyDamage",
+      "displayName": "Apply Damage",
+      "side": "both",
+      "thread": "jobWorker",
+      "symbol": "combat/ApplyDamage",
+      "callingConvention": "win64",
+      "stability": "service",
+      "modes": [],
+      "capability": "combat.damage_calc",
+      "doc": "Scope anchor for the game's damage computation (native/services/combat/damage.cpp). Observed through six checked read-only mid-function taps.",
+      "params": [
+        {
+          "name": "resultOut",
+          "type": "sretPtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "args",
+          "type": "opaquePtr",
+          "reg": "rdx"
+        },
+        {
+          "name": "ctx",
+          "type": "opaquePtr",
+          "reg": "r8"
+        }
+      ],
+      "returns": "opaquePtr",
+      "taps": [
+        {
+          "name": "damageRaw",
+          "symbol": "combat/DamageRaw",
+          "mode": "observe",
+          "checked": true,
+          "reads": [
+            {
+              "name": "rawSum",
+              "reg": "eax",
+              "type": "s32"
+            },
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "After raw damage vector sum; RBP anchors the Damage config and AttackMod slots."
+        },
+        {
+          "name": "damageHit",
+          "symbol": "combat/DamageHit",
+          "mode": "observe",
+          "checked": true,
+          "reads": [
+            {
+              "name": "hitSum",
+              "reg": "eax",
+              "type": "s32"
+            },
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "critChance",
+              "reg": "xmm11",
+              "type": "f32"
+            },
+            {
+              "name": "critFactor",
+              "reg": "xmm13",
+              "type": "f32"
+            },
+            {
+              "name": "weaponScale",
+              "reg": "xmm14",
+              "type": "f32"
+            },
+            {
+              "name": "statScale",
+              "reg": "xmm15",
+              "type": "f32"
+            }
+          ],
+          "notes": "After hit sum with crit and scale factors live in XMM11, XMM13, XMM14, and XMM15."
+        },
+        {
+          "name": "damageTarget",
+          "symbol": "combat/DamageTarget",
+          "mode": "observe",
+          "checked": true,
+          "reads": [
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Before target susceptibility step; RBP holds the hit + crit + backstab vector."
+        },
+        {
+          "name": "damageFinal",
+          "symbol": "combat/DamageFinal",
+          "mode": "observe",
+          "checked": true,
+          "reads": [
+            {
+              "name": "finalSum",
+              "reg": "eax",
+              "type": "s32"
+            },
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "stackPtr",
+              "reg": "rsp",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "attacker",
+              "reg": "r12d",
+              "type": "entityId"
+            },
+            {
+              "name": "target",
+              "reg": "r15d",
+              "type": "entityId"
+            },
+            {
+              "name": "attackCategory",
+              "reg": "sil",
+              "type": "u8"
+            }
+          ],
+          "notes": "After final damage sum; R12D attacker, R15D target, SIL attack category, RSP crit/immune flags."
+        },
+        {
+          "name": "damageQueued",
+          "symbol": "combat/DamageQueued",
+          "mode": "observe",
+          "checked": true,
+          "reads": [
+            {
+              "name": "hitRecord",
+              "reg": "rax",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Primary pending-hit allocation handoff binding computed parts to the allocated hit record in RAX."
+        },
+        {
+          "name": "damageQueuedFallback",
+          "symbol": "combat/DamageQueuedFallback",
+          "mode": "observe",
+          "checked": true,
+          "reads": [
+            {
+              "name": "hitRecord",
+              "reg": "rax",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Fallback pending-hit allocation handoff when the pool grows."
+        }
+      ]
+    }
+  ]
+}
