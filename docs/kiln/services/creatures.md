@@ -64,7 +64,7 @@ c.Command.Guard(player, new GuardOptions { CatchUpDistance = 40, Assist = false 
 foreach (var o in Creatures.GuardOrders) { /* o.Guard -> o.Target, o.CatchUps, o.Resent, o.ThreatsSent */ }
 c.Command.Stay(); c.Command.MoveTo(pos); c.Command.Heal(seconds: 3);
 
-// asks for Kiln's admin command /creature (see "Commands")
+// shares Kiln's built-in admin command /creature (see "Commands")
 CreatureAdminCommands.Register();
 ```
 
@@ -79,7 +79,7 @@ CreatureAdminCommands.Register();
   EliteVukah turned a level-20 elite back into a level-1 Vukah with the template's view range, 0 layers, 0 copies.
 - **Data packs** own layers under a named owner (`"pack:<mod id>"`): `Creatures.RevertJson(owner)` reverts them.
 - **`/creature`** changes are layers of its own named owner (`"kiln.creatures:command"`), not of a mod: `/creature
-  reset` drops them on one creature, and they are reverted when the command goes away (see "Commands").
+  reset` drops them on one creature, and another mod's unload never reverts them (see "Commands").
 - **Despawn**: every Pre, each creature with state is checked by its engine record (the TemplateInfo pointer of its
   entity record); when it is gone (or its id now names another entity) its state is dropped without touching the world.
   Private copies are freed 250 steps (~10 s) after their slot stopped pointing at them.
@@ -473,12 +473,13 @@ So the step's own time shows no difference above run-to-run noise, which is 1 ms
 
 ## Commands (`/creature`, admins)
 
-`/creature` belongs to Kiln (owner `kiln`, permission node `kiln.command.creature`, level Admin). A mod that wants it
-calls `CreatureAdminCommands.Register()` (EliteVukah and RuleVukah do): the first call adds the command, later calls
-share it, and it stays while one of those registrations is held. It goes when the last one is disposed or its mod
-unloads. What the commands change (values, AI overrides, attack overrides, the AI switch, held targets, guard orders)
-belongs to the command's own owner `kiln.creatures:command`, so another mod's unload never reverts it. `/creature reset`
-drops it on one creature; when `/creature` goes away, all of it is reverted.
+`/creature` belongs to Kiln (owner `kiln`, permission node `kiln.command.creature`, level Admin) and is registered
+automatically from the first service tick, so it works out-of-the-box in solo play, co-op chat, and the server console
+(and `kiln/control/console/*.cmd`). A mod may still call `CreatureAdminCommands.Register()` (EliteVukah and RuleVukah
+do): it shares Kiln's registration, and disposing that registration or unloading the mod leaves `/creature` active. What
+the commands change (values, AI overrides, attack overrides, the AI switch, held targets, guard orders) belongs to the
+command's own owner `kiln.creatures:command`, so another mod's unload never reverts it; `/creature reset` drops it on one
+creature.
 
 | Command | Does |
 |---|---|
@@ -488,7 +489,7 @@ drops it on one creature; when `/creature` goes away, all of it is reverted.
 | `/creature set <entity> <field> <value>` | `level`, `faction`, `scale`, `xp`, `speed`, `damage`, `home`, `loot-labels`, `loot-slots`, `loot-off`, `feature-on`, `feature-off`, `arsenal`, `resist:<kind>` |
 | `/creature ai <entity> <path> [value]` | reads / sets a private AI setting |
 | `/creature reset <entity>` | drops what /creature changed |
-| `/creature spawn <variant|template> [x y z]` | spawns (tag `admin`: `Spawn.CleanupTracked("admin")` removes them) |
+| `/creature spawn <template> [count] [player]` / `<template> [count] <x y z>` | spawns 1 or `count` (1..100) creatures from a variant id, template name, display name, or GUID near you, `<player>` (name, prefix, SteamID64, `#entityId`, or `@s`), or at `x y z`, spreading groups around the anchor (tag `admin`: `Spawn.CleanupTracked("admin")` removes them) |
 | `/creature variants`, `/creature catalog <filter>` | variants and rules; catalog search |
 | `/creature cmd <entity> attack|guard|stopguard|stay|heal|moveto [...]` | commands; `guard [target] [eventonly] [nocatchup] [nodefend]` |
 | `/creature watch <entity> [seconds]` | logs its AI state, position, guard distance, path walker state and Kiln guard order every ~0.4 s (`Kiln.Creatures: watch ...`; 0 stops) |

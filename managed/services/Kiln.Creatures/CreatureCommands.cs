@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// The /creature commands (admins). They are Kiln's, not a mod's: a mod that wants them calls
-// CreatureAdminCommands.Register() (the EliteVukah and RuleVukah samples do). The first call adds /creature (owner "kiln",
-// permission node kiln.command.creature), later calls share it, and it goes when the last mod that asked lets go of it or
-// unloads. What the commands change is a layer of the command's own owner, not of a mod: /creature reset drops it on one
-// creature, and all of it is reverted when /creature goes away.
+// The /creature commands (admins). Kiln registers /creature automatically from the first service tick (owner "kiln",
+// permission node kiln.command.creature, Admin) so solo hosts, co-op players, and dedicated servers have it out of the
+// box. A mod that also calls CreatureAdminCommands.Register() shares Kiln's registration, and disposing or unloading
+// that mod never removes /creature. What the commands change on creatures is a layer of the command's own owner, not
+// of a mod: /creature reset drops it on one creature.
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Kiln;
@@ -19,13 +20,56 @@ public static class CreatureAdminCommands
     /// <summary>Who owns the layers, AI overrides, attack overrides and guard orders the commands make.</summary>
     internal static readonly Creatures.OwnerKey Owner = Creatures.OwnerKey.Named("kiln.creatures:command");
 
-    /// <summary>Asks for <c>/creature</c> on behalf of the calling mod. The command is Kiln's and shared: it is added
-    /// once, however many mods ask, stays while one of them holds its registration, and goes when the last one is
-    /// disposed or its mod unloads. Then what it changed on creatures is reverted.</summary>
+    /// <summary>Asks for <c>/creature</c> on behalf of the calling mod. Kiln holds a built-in registration from the first
+    /// service tick, so mod calls share the same command and their dispose or unload leaves <c>/creature</c> active.</summary>
     public static CommandRegistration Register() =>
         Commands.RegisterShared("creature", Tree, CommandPermission.Admin, "Kiln creatures (kiln.creatures)", Released);
 
-    // The last mod that asked let go: the command's changes and guard orders end with it.
+    internal static void Start()
+    {
+        try
+        {
+            BuiltInHolder.Ensure();
+        }
+        catch (Exception e) when (e is FileNotFoundException or FileLoadException or TypeLoadException or InvalidOperationException)
+        {
+            Backend.Current.Log(0, LogLevel.Warn, $"kiln.creatures: /creature is not available: {e.Message}");
+        }
+    }
+
+    private const int MaxSpawnCount = 100;
+
+    private static class BuiltInHolder
+    {
+        private static readonly object Gate = new();
+        private static int _generation = -1;
+        internal static CommandRegistration? Registration { get; private set; }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void Ensure()
+        {
+            lock (Gate)
+            {
+                var gen = ServiceTick.Generation;
+                if (Registration is not null && ReferenceEquals(Commands.Find("creature"), Registration.Info))
+                {
+                    _generation = gen;
+                    return;
+                }
+                var outer = ModContext.CurrentMod;
+                ModContext.CurrentMod = null;
+                try
+                {
+                    Registration = Register();
+                    Chat.EnsureSubscribedFor("creature");
+                    _generation = gen;
+                }
+                finally { ModContext.CurrentMod = outer; }
+            }
+        }
+    }
+
+    // Called only if every registration on /creature (including Kiln's built-in hold) is released.
     private static unsafe void Released()
     {
         Guarding.Retire(Owner);
@@ -57,9 +101,13 @@ public static class CreatureAdminCommands
                         .Then(Commands.Argument("value", Arg.Greedy()).Executes(AiSet)))))
             .Then(Commands.Literal("reset").Describe("drops what /creature changed on a creature")
                 .Then(Commands.Argument("entity", Arg.Entity()).Executes(Reset)))
-            .Then(Commands.Literal("spawn").Describe("spawns a variant or template at you (or x y z)")
-                .Then(Commands.Argument("what", Arg.Word()).Executes(SpawnCmd)
-                    .Then(Commands.Argument("at", Arg.Position()).Executes(SpawnCmd))))
+            .Then(Commands.Literal("spawn").Describe("spawns a variant or template at you, a player, or x y z")
+                .Then(Commands.Argument("template", Arg.SuggestString(SuggestTemplates)).Describe("variant id, template name, display name, or GUID").Executes(SpawnCmd)
+                    .Then(Commands.Argument("count", Arg.Int()).Describe($"how many to spawn (1..{MaxSpawnCount})").Executes(SpawnCmd)
+                        .Then(Commands.Argument("player", Arg.SuggestString(SuggestPlayers)).Describe("online player name, SteamID64, #entityId, or @s").Executes(SpawnCmd))
+                        .Then(Commands.Argument("at", Arg.Position()).Describe("world position x y z").Executes(SpawnCmd)))
+                    .Then(Commands.Argument("player", Arg.SuggestString(SuggestPlayers)).Describe("online player name, SteamID64, #entityId, or @s").Executes(SpawnCmd))
+                    .Then(Commands.Argument("at", Arg.Position()).Describe("world position x y z").Executes(SpawnCmd))))
             .Then(Commands.Literal("variants").Describe("registered variants and spawn rules").Executes(Variants))
             .Then(Commands.Literal("catalog").Describe("creature templates matching a filter")
                 .Then(Commands.Argument("filter", Arg.Word()).Executes(Catalog)))
@@ -98,7 +146,7 @@ public static class CreatureAdminCommands
     private static WorldPosition Here(CommandContext c)
     {
         if (c.TryGet<WorldPosition>("at", out var at)) return at;
-        if (c.Source.IsPlayer && World.TryGetPosition(c.Source.Player, out var p)) return p;
+        if (!c.Source.Player.IsNone && TryGetPlayerLocation(c.Source.Player, null, out var p, out _)) return p;
         throw new CommandException("give a position (x y z): the console has none");
     }
 
@@ -337,12 +385,458 @@ public static class CreatureAdminCommands
 
     private static void SpawnCmd(CommandContext c)
     {
-        Require();
-        var what = c.Get<string>("what");
-        var at = Here(c);
-        var t = Creatures.Spawn(what, at, 0, new CreatureSpawnOptions { Tag = "admin", DespawnOnUnload = false });
-        if (t.IsFaulted) throw new CommandException(t.Exception!.InnerException?.Message ?? "spawn failed");
-        c.Reply($"spawned {what} as {t.Result} at {at}");
+        var what = c.Get<string>("template");
+        var count = c.TryGet<int>("count", out var n) ? n : 1;
+        if (count < 1) throw new CommandException($"count must be at least 1 (got {count})");
+        if (count > MaxSpawnCount) throw new CommandException($"count must be between 1 and {MaxSpawnCount} (got {count})");
+        if (!Spawn.Available)
+            throw new CommandException(!Creatures.Available
+                ? "kiln.creatures and kiln.spawn are not available on this server"
+                : "kiln.spawn is not available on this server");
+
+        var resolved = ResolveSpawnWhat(what);
+        if (resolved.NeedsCreatures && !Creatures.Available)
+            throw new CommandException("kiln.creatures is not available on this server (cannot apply creature variant)");
+
+        WorldPosition anchor;
+        float? anchorYaw = null;
+        bool nearPlayer;
+        string targetDesc;
+
+        if (c.TryGet<WorldPosition>("at", out var at))
+        {
+            anchor = at;
+            nearPlayer = false;
+            targetDesc = at.ToString();
+        }
+        else if (c.TryGet<string>("player", out var playerSpec))
+        {
+            if (string.Equals(playerSpec, "@s", StringComparison.OrdinalIgnoreCase))
+            {
+                if (c.Source.Player.IsNone)
+                    throw new CommandException(c.Source.Kind == CommandSourceKind.Console
+                        ? "console has no @s player"
+                        : $"'{c.Source.Name}' has no @s player");
+                Player? self = null;
+                if (TryIsPlayersAvailable())
+                {
+                    try
+                    {
+                        self = Players.All.FirstOrDefault(p => p.Entity == c.Source.Player)
+                               ?? throw new CommandException("calling player is no longer in game");
+                    }
+                    catch (KilnUnavailableException) { }
+                }
+                if (!TryGetPlayerLocation(c.Source.Player, self, out anchor, out anchorYaw))
+                    throw new CommandException($"position of '{self?.Name ?? c.Source.Name}' is currently unknown (give x y z)");
+                nearPlayer = true;
+                targetDesc = $"{self?.Name ?? c.Source.Name} ({anchor})";
+            }
+            else
+            {
+                var target = ResolvePlayer(playerSpec);
+                if (!TryGetPlayerLocation(target.Entity, target, out anchor, out anchorYaw))
+                    throw new CommandException($"position of player '{target.Name}' is currently unknown (give x y z)");
+                nearPlayer = true;
+                targetDesc = $"{target.Name} ({anchor})";
+            }
+        }
+        else if (!c.Source.Player.IsNone)
+        {
+            Player? self = null;
+            if (TryIsPlayersAvailable())
+                try { self = Players.Find(c.Source.Player); }
+                catch (KilnUnavailableException) { }
+            if (!TryGetPlayerLocation(c.Source.Player, self, out anchor, out anchorYaw))
+                throw new CommandException($"position of '{c.Source.Name}' is currently unknown (give [player] or x y z)");
+            nearPlayer = true;
+            targetDesc = $"{self?.Name ?? c.Source.Name} ({anchor})";
+        }
+        else
+        {
+            throw new CommandException(c.Source.Kind == CommandSourceKind.Console
+                ? "give [player] or <x y z>: the console has no position"
+                : $"give [player] or <x y z>: '{c.Source.Name}' has no position");
+        }
+
+        var spawned = new List<EntityId>(Math.Min(count, 16));
+        var opts = new CreatureSpawnOptions { Tag = "admin", DespawnOnUnload = false };
+        for (var i = 0; i < count; i++)
+        {
+            var (pos, yaw) = ComputeSpawnSlot(anchor, anchorYaw, i, count, nearPlayer);
+            string? error = null;
+            EntityId id = EntityId.None;
+            try
+            {
+                var t = Creatures.Spawn(resolved.Target, pos, yaw, opts);
+                if (t.IsFaulted)
+                    error = t.Exception?.InnerException?.Message ?? "spawn failed";
+                else if (t.IsCanceled)
+                    error = "spawn was canceled";
+                else if (!t.IsCompleted)
+                    error = "spawn did not complete on this tick";
+                else
+                    id = t.Result;
+            }
+            catch (Exception ex) when (ex is SpawnException or NotSupportedException or ArgumentException or InvalidOperationException)
+            {
+                error = ex.Message;
+            }
+            if (error is not null)
+            {
+                if (spawned.Count == 0)
+                    throw new CommandException(error);
+                throw new CommandException($"spawned {spawned.Count} of {count} x {resolved.Label} ({FormatEntityList(spawned)}) before failing: {error}");
+            }
+            spawned.Add(id);
+        }
+
+        if (count == 1)
+        {
+            c.Reply(nearPlayer
+                ? $"spawned {resolved.Label} as {spawned[0]} near {targetDesc}"
+                : $"spawned {resolved.Label} as {spawned[0]} at {targetDesc}");
+            return;
+        }
+
+        c.Reply($"spawned {count} x {resolved.Label} as {FormatEntityList(spawned)} {(nearPlayer ? "near" : "at")} {targetDesc}");
+    }
+
+    private static string FormatEntityList(IReadOnlyList<EntityId> ids) =>
+        ids.Count <= 10
+            ? string.Join(", ", ids)
+            : string.Join(", ", ids.Take(10)) + $", ... ({ids.Count} total)";
+
+    private static IEnumerable<string> SuggestTemplates(string prefix, CommandSource _)
+    {
+        var names = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var v in CreatureVariants.All)
+            if (!string.IsNullOrWhiteSpace(v.Id) && seen.Add(v.Id))
+                names.Add(v.Id);
+
+        TryAddCreaturesTemplates(names, seen);
+        TryAddSpawnTemplates(names, seen);
+
+        names.Sort(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(prefix)) return names;
+
+        var starts = names.Where(n => n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (starts.Count > 0) return starts;
+        return names.Where(n => n.Contains(prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void TryAddCreaturesTemplates(List<string> names, HashSet<string> seen)
+    {
+        try
+        {
+            if (!Creatures.Available) return;
+            foreach (var t in Creatures.Templates)
+                if (!string.IsNullOrWhiteSpace(t.Name) && seen.Add(t.Name))
+                    names.Add(t.Name);
+        }
+        catch (Exception ex) when (ex is KilnUnavailableException or InvalidOperationException or FileNotFoundException or FileLoadException or TypeLoadException) { }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void TryAddSpawnTemplates(List<string> names, HashSet<string> seen)
+    {
+        try
+        {
+            if (!Spawn.Available) return;
+            var all = Spawn.Templates;
+            var anyTyped = all.Any(t => t.Kind != TemplateKind.Unknown);
+            foreach (var t in all)
+                if ((!anyTyped || t.Kind == TemplateKind.Creature) && !string.IsNullOrWhiteSpace(t.Name) && seen.Add(t.Name))
+                    names.Add(t.Name);
+        }
+        catch (Exception ex) when (ex is KilnUnavailableException or InvalidOperationException or FileNotFoundException or FileLoadException or TypeLoadException) { }
+    }
+
+    private static IEnumerable<string> SuggestPlayers(string prefix, CommandSource source)
+    {
+        var names = new List<string>();
+        TryAddPlayerNames(names);
+        names.Sort(StringComparer.OrdinalIgnoreCase);
+        if (!source.Player.IsNone) names.Add("@s");
+        if (string.IsNullOrEmpty(prefix)) return names;
+
+        var starts = names.Where(n => n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (starts.Count > 0) return starts;
+        return names.Where(n => n.Contains(prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void TryAddPlayerNames(List<string> names)
+    {
+        try
+        {
+            if (!Players.Available) return;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in Players.All)
+                if (!string.IsNullOrWhiteSpace(p.Name) && seen.Add(p.Name))
+                    names.Add(p.Name);
+        }
+        catch (Exception ex) when (ex is KilnUnavailableException or InvalidOperationException or FileNotFoundException or FileLoadException or TypeLoadException) { }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool TryIsPlayersAvailable()
+    {
+        try { return Players.Available; }
+        catch (Exception ex) when (ex is KilnUnavailableException or InvalidOperationException or FileNotFoundException or FileLoadException or TypeLoadException) { return false; }
+    }
+
+    private readonly record struct ResolvedWhat(string Target, string Label, bool NeedsCreatures);
+
+    private static ResolvedWhat ResolveSpawnWhat(string what)
+    {
+        if (CreatureVariants.EntryOf(what) is { } variant)
+            return new(variant.Variant.Id, variant.Variant.Id, VariantHasOverrides(variant.Variant));
+
+        if (Spawn.Available && Spawn.Lookup(what) is { } tpl)
+        {
+            var name = tpl.Name.Length > 0 ? tpl.Name : tpl.Id != Guid.Empty ? tpl.Id.ToString("D") : what;
+            return new(name, name, false);
+        }
+
+        if (Creatures.Available)
+        {
+            Guid.TryParse(what, out var parsedGuid);
+            foreach (var ct in Creatures.Templates)
+            {
+                if (string.Equals(ct.Name, what, StringComparison.OrdinalIgnoreCase) ||
+                    (ct.DisplayName.Length > 0 && string.Equals(ct.DisplayName, what, StringComparison.OrdinalIgnoreCase)) ||
+                    (parsedGuid != Guid.Empty && ct.Id == parsedGuid))
+                {
+                    var name = ct.Name.Length > 0 ? ct.Name : ct.Id.ToString("D");
+                    return new(name, name, false);
+                }
+            }
+        }
+
+        var suggestions = CloseTemplateMatches(what);
+        var hint = suggestions.Count > 0 ? $" (did you mean: {string.Join(", ", suggestions)}?)" : "";
+        throw new CommandException($"unknown creature template or variant '{what}'{hint}");
+    }
+
+    private static bool VariantHasOverrides(CreatureVariant v) =>
+        v.Level is not null || v.Faction is not null || v.Scale is not null || v.XpFactor is not null ||
+        v.SpeedFactor is not null || v.DamageFactor is not null || v.Resistances.Count > 0 ||
+        v.LootLabels is not null || v.LootSlots is not null || v.LootDisabled is not null ||
+        v.EnableFeatures != 0 || v.DisableFeatures != 0 || v.Ai.Count > 0 || v.Persist;
+
+    private static List<string> CloseTemplateMatches(string query)
+    {
+        var pool = new List<(string Name, string Display)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var v in CreatureVariants.All)
+            if (!string.IsNullOrWhiteSpace(v.Id) && seen.Add(v.Id))
+                pool.Add((v.Id, v.Name));
+
+        try
+        {
+            if (Spawn.Available)
+            {
+                var all = Spawn.Templates;
+                var anyTyped = all.Any(t => t.Kind != TemplateKind.Unknown);
+                foreach (var t in all)
+                    if ((!anyTyped || t.Kind == TemplateKind.Creature) && !string.IsNullOrWhiteSpace(t.Name) && seen.Add(t.Name))
+                        pool.Add((t.Name, t.DisplayName));
+            }
+        }
+        catch (Exception ex) when (ex is KilnUnavailableException or InvalidOperationException) { }
+
+        try
+        {
+            if (Creatures.Available)
+                foreach (var t in Creatures.Templates)
+                    if (!string.IsNullOrWhiteSpace(t.Name) && seen.Add(t.Name))
+                        pool.Add((t.Name, t.DisplayName));
+        }
+        catch (Exception ex) when (ex is KilnUnavailableException or InvalidOperationException) { }
+
+        var maxDist = Math.Max(3, query.Length / 3);
+        var scored = new List<(int Bucket, int Dist, string Name)>();
+        foreach (var (name, display) in pool)
+        {
+            if (name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                (display.Length > 0 && display.Contains(query, StringComparison.OrdinalIgnoreCase)))
+            {
+                var d = EditDistance(query, name);
+                scored.Add((0, d, name));
+                continue;
+            }
+
+            var dist = EditDistance(query, name);
+            if (display.Length > 0) dist = Math.Min(dist, EditDistance(query, display));
+            if (dist <= maxDist) scored.Add((1, dist, name));
+        }
+
+        return scored
+            .OrderBy(x => x.Bucket)
+            .ThenBy(x => x.Dist)
+            .ThenBy(x => x.Name.Length)
+            .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+            .Take(5)
+            .Select(x => x.Name)
+            .ToList();
+    }
+
+    private static int EditDistance(string a, string b)
+    {
+        if (a.Length == 0) return b.Length;
+        if (b.Length == 0) return a.Length;
+        if (Math.Abs(a.Length - b.Length) > 24 && Math.Min(a.Length, b.Length) > 0)
+            return Math.Abs(a.Length - b.Length) + 10;
+
+        var prev = new int[b.Length + 1];
+        var curr = new int[b.Length + 1];
+        for (var j = 0; j <= b.Length; j++) prev[j] = j;
+
+        for (var i = 1; i <= a.Length; i++)
+        {
+            curr[0] = i;
+            var ca = char.ToLowerInvariant(a[i - 1]);
+            for (var j = 1; j <= b.Length; j++)
+            {
+                var cb = char.ToLowerInvariant(b[j - 1]);
+                var cost = ca == cb ? 0 : 1;
+                curr[j] = Math.Min(Math.Min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            (prev, curr) = (curr, prev);
+        }
+        return prev[b.Length];
+    }
+
+    private static Player ResolvePlayer(string spec)
+    {
+        if (!TryIsPlayersAvailable())
+            throw new CommandException("kiln.players is not available on this server");
+
+        IReadOnlyList<Player> online;
+        try { online = Players.All; }
+        catch (KilnUnavailableException) { throw new CommandException("kiln.players is not available on this server"); }
+
+        if (spec.StartsWith('#'))
+        {
+            if (!uint.TryParse(spec.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var eid) || eid == 0)
+                throw new CommandException($"invalid entity id '{spec}'");
+            return online.FirstOrDefault(p => p.Entity.Value == eid)
+                   ?? throw new CommandException($"no online player with entity #{eid}");
+        }
+
+        var exact = online.Where(p => string.Equals(p.Name, spec, StringComparison.Ordinal)).ToList();
+        if (exact.Count == 0)
+            exact = online.Where(p => string.Equals(p.Name, spec, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (exact.Count == 1) return exact[0];
+        if (exact.Count > 1)
+            throw new CommandException($"player '{spec}' is ambiguous ({exact.Count} online: {string.Join(", ", exact.Select(p => $"{p.Name} (#{p.Entity.Value})"))})");
+
+        if (ulong.TryParse(spec, NumberStyles.None, CultureInfo.InvariantCulture, out var num) && num != 0)
+        {
+            var bySteam = online.Where(p => p.SteamId == num).ToList();
+            if (bySteam.Count == 1) return bySteam[0];
+            if (bySteam.Count > 1)
+                throw new CommandException($"SteamID {num} is ambiguous ({bySteam.Count} online: {string.Join(", ", bySteam.Select(p => $"{p.Name} (#{p.Entity.Value})"))})");
+            var byEntity = online.Where(p => p.Entity.Value == num).ToList();
+            if (byEntity.Count == 1) return byEntity[0];
+        }
+
+        var prefix = online.Where(p => p.Name.StartsWith(spec, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (prefix.Count == 1) return prefix[0];
+        if (prefix.Count > 1)
+            throw new CommandException($"'{spec}' matches {prefix.Count} players: {string.Join(", ", prefix.Select(p => p.Name))}");
+
+        var looksLikeCoord = spec.StartsWith('~') ||
+            (double.TryParse(spec, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && double.IsFinite(d));
+        if (looksLikeCoord)
+            throw new CommandException($"no player '{spec}' is online (for coordinates, give all three: x y z)");
+
+        throw new CommandException($"no player '{spec}' is online");
+    }
+
+    private static bool TryGetPlayerLocation(EntityId entity, Player? player, out WorldPosition pos, out float? yawDegrees)
+    {
+        yawDegrees = null;
+        if (World.Available)
+        {
+            if (World.Transform(entity) is { } tr && IsFinite(tr.Position))
+            {
+                pos = tr.Position;
+                if (double.IsFinite(tr.YawDegrees)) yawDegrees = (float)tr.YawDegrees;
+                return true;
+            }
+            if (World.TryGetPosition(entity, out pos) && IsFinite(pos)) return true;
+        }
+        if (TryIsPlayersAvailable())
+        {
+            try
+            {
+                if (Players.PositionOf(entity) is { } pp && IsFinite(pp))
+                {
+                    pos = pp;
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is KilnUnavailableException or InvalidOperationException) { }
+        }
+        if (player?.Position is { } sp && IsFinite(sp))
+        {
+            pos = sp;
+            return true;
+        }
+        pos = default;
+        return false;
+    }
+
+    private static bool IsFinite(WorldPosition p) =>
+        double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z);
+
+    private static (WorldPosition Position, float Yaw) ComputeSpawnSlot(WorldPosition anchor, float? anchorYaw, int index, int count, bool nearPlayer)
+    {
+        var validYaw = anchorYaw is { } y && float.IsFinite(y) ? y : (float?)null;
+        if (count <= 1)
+        {
+            if (!nearPlayer) return (anchor, 0f);
+            if (validYaw is { } yaw)
+            {
+                var rad = yaw * (Math.PI / 180.0);
+                var pos = new WorldPosition(anchor.X + Math.Sin(rad) * 3.0, anchor.Y, anchor.Z + Math.Cos(rad) * 3.0);
+                var face = (float)((yaw + 180.0) % 360.0);
+                if (face < 0f) face += 360f;
+                return (pos, face);
+            }
+            return (new WorldPosition(anchor.X, anchor.Y, anchor.Z + 3.0), 180f);
+        }
+
+        const int PerRing = 16;
+        var ring = index / PerRing;
+        var inRing = index % PerRing;
+        var ringCount = Math.Max(1, Math.Min(PerRing, count - ring * PerRing));
+        var radius = (nearPlayer ? 2.5 : 2.0) + ring * 2.5;
+        var baseAngle = validYaw is { } ay ? ay * (Math.PI / 180.0) : 0.0;
+
+        var center = anchor;
+        if (nearPlayer && validYaw is { } py)
+        {
+            var maxRingRadius = 2.5 + ((count - 1) / PerRing) * 2.5;
+            var fwdRad = py * (Math.PI / 180.0);
+            var dist = maxRingRadius + 2.5;
+            center = new WorldPosition(anchor.X + Math.Sin(fwdRad) * dist, anchor.Y, anchor.Z + Math.Cos(fwdRad) * dist);
+        }
+
+        var angle = baseAngle + (2.0 * Math.PI * inRing / ringCount);
+        var dx = Math.Cos(angle) * radius;
+        var dz = Math.Sin(angle) * radius;
+        var spawnPos = new WorldPosition(center.X + dx, center.Y, center.Z + dz);
+        var lookRad = Math.Atan2(-dx, -dz);
+        var yawDeg = (float)(lookRad * (180.0 / Math.PI));
+        if (yawDeg < 0f) yawDeg += 360f;
+        return (spawnPos, yawDeg);
     }
 
     private static void Variants(CommandContext c)
