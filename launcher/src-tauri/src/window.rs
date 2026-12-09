@@ -36,6 +36,7 @@ const TITLE_BAR_STRIP_LOGICAL_PX: f64 = 40.0;
 const MIN_TITLE_BAR_OVERLAP_LOGICAL_PX: f64 = 16.0;
 
 const DEBOUNCE_DELAY: Duration = Duration::from_millis(400);
+const STARTUP_MAXIMIZE_SETTLE_DELAY: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,7 +111,7 @@ pub struct WindowSample {
     pub visible: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StartupPlan {
     pub width: u32,
     pub height: u32,
@@ -118,6 +119,7 @@ pub struct StartupPlan {
     pub min_height: u32,
     pub position: Option<(i32, i32)>,
     pub target_physical_size: Option<(u32, u32)>,
+    pub target_scale_factor: Option<f64>,
     pub maximized: bool,
     pub center: bool,
     pub prevent_overflow: bool,
@@ -459,6 +461,7 @@ pub fn plan_startup_window(
             min_height: bounds.min_height,
             position: None,
             target_physical_size: None,
+            target_scale_factor: None,
             maximized: false,
             center: false,
             prevent_overflow: false,
@@ -487,6 +490,7 @@ pub fn plan_startup_window(
             min_height,
             position: pos,
             target_physical_size: phys_size,
+            target_scale_factor: Some(target_area.scale_factor),
             maximized: raw.maximized,
             center: false,
             // Do not let wry's builder clamp against primary_monitor() when opening on a secondary monitor.
@@ -513,6 +517,7 @@ pub fn plan_startup_window(
         min_height,
         position: None,
         target_physical_size: None,
+        target_scale_factor: None,
         maximized: raw.maximized,
         center: position_supported && has_work_area,
         prevent_overflow: has_work_area,
@@ -569,6 +574,17 @@ pub fn apply_sample(current: WindowState, sample: WindowSample) -> Option<Window
     (next != current).then_some(next)
 }
 
+fn apply_sample_with_startup(
+    current: WindowState,
+    sample: WindowSample,
+    awaiting_startup_maximize: bool,
+) -> Option<WindowState> {
+    if awaiting_startup_maximize && sample.visible && !sample.minimized && !sample.fullscreen && !sample.maximized {
+        return None;
+    }
+    apply_sample(current, sample)
+}
+
 // ---------------------------------------------------------------- runtime tracker & Tauri hooks
 
 struct Tracker {
@@ -578,6 +594,7 @@ struct Tracker {
     persisted: Option<WindowState>,
     dirty: bool,
     pending_deadline: Option<Instant>,
+    startup_maximize_deadline: Option<Instant>,
     worker_spawned: bool,
     worker_gen: u64,
     save_requested: bool,
@@ -597,6 +614,7 @@ static TRACKER: LazyLock<TrackerHandle> = LazyLock::new(|| TrackerHandle {
         persisted: None,
         dirty: false,
         pending_deadline: None,
+        startup_maximize_deadline: None,
         worker_spawned: false,
         worker_gen: 0,
         save_requested: false,
@@ -622,9 +640,7 @@ fn read_startup_ui_mode(dirs: Option<&DataDirs>) -> Option<String> {
 
 #[cfg(any(target_os = "linux", test))]
 fn is_wayland_env(wayland_display: Option<&str>, gdk_backend: Option<&str>) -> bool {
-    if let Some(backend) = gdk_backend.and_then(|v| v.split(',').next()).map(str::trim)
-        && !backend.is_empty()
-    {
+    if let Some(backend) = gdk_backend.and_then(|v| v.split(',').map(str::trim).find(|s| !s.is_empty())) {
         if backend.eq_ignore_ascii_case("x11") {
             return false;
         }
@@ -730,6 +746,16 @@ fn plan_post_build_clamp(
     (min_size.is_some() || size.is_some() || center).then_some(PostBuildClamp { min_size, size, center })
 }
 
+fn startup_position_for_platform(x: i32, y: i32, target_scale_factor: Option<f64>, is_macos: bool) -> tauri::Position {
+    // On macOS, tao's set_outer_position(Physical) divides by the window's current screen scale factor instead of the
+    // target screen's scale factor before the move takes effect, so pass global logical points computed from the target.
+    if is_macos && let Some(scale) = target_scale_factor {
+        tauri::Position::Logical(tauri::LogicalPosition::new(f64::from(x) / scale, f64::from(y) / scale))
+    } else {
+        tauri::Position::Physical(tauri::PhysicalPosition::new(x, y))
+    }
+}
+
 /// Creates the `"main"` window in Tauri's `setup` hook with restored, bounds-clamped geometry before first paint.
 pub fn create_main_window<R: tauri::Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
     let base = app
@@ -757,9 +783,12 @@ pub fn create_main_window<R: tauri::Runtime>(app: &mut tauri::App<R>) -> tauri::
     let deck = crate::deck::detect::current();
     let plan = plan_startup_window(loaded, bounds, &monitors, &deck, ui_mode.as_deref(), position_supported);
 
+    let enable = !plan.deck_mode && !deck.gamescope;
     {
         let mut t = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
-        t.enabled = !plan.deck_mode && !deck.gamescope;
+        // Keep tracking disabled while building and configuring the window so synchronous startup geometry calls
+        // do not arm a debounce timer or sample intermediate state before show()/maximize() settle.
+        t.enabled = false;
         t.deck_fullscreen = false;
         t.current = plan.initial_state;
         t.persisted = match outcome {
@@ -767,8 +796,9 @@ pub fn create_main_window<R: tauri::Runtime>(app: &mut tauri::App<R>) -> tauri::
             LoadOutcome::Missing => Some(WindowState::default_with(bounds)),
             LoadOutcome::Invalid => None,
         };
-        t.dirty = outcome == LoadOutcome::Invalid && t.enabled;
+        t.dirty = outcome == LoadOutcome::Invalid && enable;
         t.pending_deadline = None;
+        t.startup_maximize_deadline = None;
         t.save_requested = false;
         t.exiting = false;
     }
@@ -782,8 +812,8 @@ pub fn create_main_window<R: tauri::Runtime>(app: &mut tauri::App<R>) -> tauri::
     cfg.width = f64::from(plan.width);
     cfg.height = f64::from(plan.height);
     if defer_show {
-        // Position via PhysicalPosition after build so mixed-DPI monitors do not use LogicalPosition, and apply
-        // normal position + normal size before showing or maximizing so unmaximize restores to the target monitor.
+        // Position after build so mixed-DPI monitors do not use primary LogicalPosition, and apply normal position +
+        // normal size before showing or maximizing so unmaximize restores to the target monitor.
         cfg.min_width = None;
         cfg.min_height = None;
         cfg.center = false;
@@ -802,11 +832,18 @@ pub fn create_main_window<R: tauri::Runtime>(app: &mut tauri::App<R>) -> tauri::
 
     let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?.build()?;
     if let Some((x, y)) = plan.position {
-        let _ = w.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)));
+        let target_pos = startup_position_for_platform(x, y, plan.target_scale_factor, cfg!(target_os = "macos"));
+        let _ = w.set_position(target_pos);
         if cfg!(windows)
             && let Some((pw, ph)) = plan.target_physical_size
         {
-            let _ = w.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(pw, ph)));
+            let phys_size = tauri::PhysicalSize::new(pw, ph);
+            let _ = w.set_size(tauri::Size::Physical(phys_size));
+            // If `set_position` left the window straddling monitors across DPIs until `set_size` shrank it onto the
+            // target monitor, Windows may have sent `WM_DPICHANGED` during `set_size` and rescaled/shifted the rect.
+            if w.inner_size().ok() != Some(phys_size) {
+                let _ = w.set_size(tauri::Size::Physical(phys_size));
+            }
         } else {
             let _ = w.set_size(tauri::LogicalSize::new(f64::from(plan.width), f64::from(plan.height)));
         }
@@ -814,6 +851,12 @@ pub fn create_main_window<R: tauri::Runtime>(app: &mut tauri::App<R>) -> tauri::
             f64::from(plan.min_width),
             f64::from(plan.min_height),
         )));
+        if cfg!(windows) {
+            let phys_pos = tauri::PhysicalPosition::new(x, y);
+            if w.outer_position().ok() != Some(phys_pos) {
+                let _ = w.set_position(tauri::Position::Physical(phys_pos));
+            }
+        }
         if want_visible {
             let _ = w.show();
             if plan.maximized {
@@ -839,6 +882,16 @@ pub fn create_main_window<R: tauri::Runtime>(app: &mut tauri::App<R>) -> tauri::
                 let _ = w.center();
             }
         }
+    }
+
+    {
+        let mut t = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
+        t.enabled = enable;
+        t.pending_deadline = None;
+        t.save_requested = false;
+        t.startup_maximize_deadline =
+            (enable && want_visible && plan.maximized && !w.is_maximized().unwrap_or(false))
+                .then(|| Instant::now() + STARTUP_MAXIMIZE_SETTLE_DELAY);
     }
     Ok(())
 }
@@ -886,7 +939,14 @@ fn sample_window<R: tauri::Runtime>(window: &tauri::Window<R>) -> bool {
     if !t.enabled || t.deck_fullscreen || t.exiting {
         return false;
     }
-    if let Some(next) = apply_sample(t.current, sample) {
+    let now = Instant::now();
+    if t.startup_maximize_deadline.is_some_and(|d| now >= d) {
+        t.startup_maximize_deadline = None;
+    }
+    if sample.visible && !sample.minimized && !sample.fullscreen && sample.maximized {
+        t.startup_maximize_deadline = None;
+    }
+    if let Some(next) = apply_sample_with_startup(t.current, sample, t.startup_maximize_deadline.is_some()) {
         t.current = next;
         t.dirty = t.persisted != Some(next);
         return t.dirty;
@@ -1003,6 +1063,15 @@ fn worker_loop<R: tauri::Runtime>(app: tauri::AppHandle<R>, gen_id: u64) {
             Action::Sample => {
                 let a = app.clone();
                 let _ = app.run_on_main_thread(move || {
+                    if TRACKER
+                        .state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .pending_deadline
+                        .is_some()
+                    {
+                        return;
+                    }
                     if let Some(w) = a.get_webview_window("main")
                         && sample_window(&w.as_ref().window())
                     {
@@ -1029,6 +1098,13 @@ pub fn on_window_event<R: tauri::Runtime>(window: &tauri::Window<R>, event: &tau
         | tauri::WindowEvent::ScaleFactorChanged { .. } => {
             if matches!(event, tauri::WindowEvent::Moved(_)) && is_wayland_window(window) {
                 return;
+            }
+            if matches!(event, tauri::WindowEvent::Resized(_)) && window.is_maximized().unwrap_or(false) {
+                TRACKER
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .startup_maximize_deadline = None;
             }
             use tauri::Manager;
             schedule_debounce(window.app_handle());
@@ -1918,6 +1994,7 @@ mod tests {
             tr.persisted = Some(WindowState::default());
             tr.dirty = true;
             tr.pending_deadline = None;
+            tr.startup_maximize_deadline = None;
             tr.save_requested = false;
             tr.exiting = false;
         }
@@ -1962,7 +2039,149 @@ mod tests {
             let mut tr = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
             tr.enabled = false;
             tr.dirty = false;
+            tr.startup_maximize_deadline = None;
             tr.exiting = false;
         }
+    }
+
+    #[test]
+    fn small_work_area_below_min_size_pins_position_without_panic() {
+        let bounds = WindowBounds::default();
+
+        // 720p monitor at 1.5x -> 853x480 logical (< 1024x640): size, min_size, and position must clamp cleanly.
+        let small_720p = [mon(1920, 0, 1280, 720, 1.5)];
+        let saved_on_720p = WindowState {
+            format: FORMAT,
+            width: 1280,
+            height: 800,
+            x: Some(2100),
+            y: Some(100),
+            maximized: false,
+        };
+        let plan_720p = plan_startup_window(Some(saved_on_720p), bounds, &small_720p, &desktop_info(), None, true);
+        assert_eq!((plan_720p.width, plan_720p.height, plan_720p.min_width, plan_720p.min_height), (853, 480, 853, 480));
+        assert_eq!(plan_720p.position, Some((1920, 0)));
+
+        // Negative-origin 1080p monitor at 2.0x -> 960x520 logical (< 1024x640).
+        let neg_2x = [mon(-1920, -1080, 1920, 1040, 2.0)];
+        let saved_neg = WindowState {
+            format: FORMAT,
+            width: 1280,
+            height: 800,
+            x: Some(-1800),
+            y: Some(-900),
+            maximized: false,
+        };
+        let plan_neg = plan_startup_window(Some(saved_neg), bounds, &neg_2x, &desktop_info(), None, true);
+        assert_eq!((plan_neg.width, plan_neg.height, plan_neg.min_width, plan_neg.min_height), (960, 520, 960, 520));
+        assert_eq!(plan_neg.position, Some((-1920, -1080)));
+
+        // Direct clamp_position_to_work_area when physical window exceeds monitor physical dimensions.
+        assert_eq!(clamp_position_to_work_area(500, 500, 1000, 900, mon(100, 200, 800, 600, 1.0)), (100, 200));
+    }
+
+    #[test]
+    fn negative_and_boundary_coordinates_do_not_overflow() {
+        let bounds = WindowBounds::default();
+        let monitors = [
+            mon(0, 0, 1920, 1040, 1.0),
+            mon(-29_999, -29_999, 30_000, 30_000, 1.0),
+        ];
+        // Saved at MIN_VALID_POS_PX on a large negative monitor spanning across 0 without i32 overflow.
+        let extreme_neg = WindowState {
+            format: FORMAT,
+            width: 1280,
+            height: 800,
+            x: Some(MIN_VALID_POS_PX),
+            y: Some(MIN_VALID_POS_PX),
+            maximized: false,
+        };
+        let plan_neg = plan_startup_window(Some(extreme_neg), bounds, &monitors, &desktop_info(), None, true);
+        assert_eq!(plan_neg.position, Some((MIN_VALID_POS_PX, MIN_VALID_POS_PX)));
+
+        // Saved near MAX_ABS_POS_PX on a high-coordinate monitor spanning across (1_000_000, 1_000_000).
+        let far_right = [mon(997_000, 998_500, 3840, 2160, 1.0)];
+        let extreme_pos = WindowState {
+            format: FORMAT,
+            width: 1280,
+            height: 800,
+            x: Some(MAX_ABS_POS_PX),
+            y: Some(MAX_ABS_POS_PX),
+            maximized: false,
+        };
+        let plan_pos = plan_startup_window(Some(extreme_pos), bounds, &far_right, &desktop_info(), None, true);
+        assert_eq!(plan_pos.position, Some((997_000 + 3840 - 1280, 998_500 + 2160 - 800)));
+
+        // Float coordinates round cleanly and fractional format is rejected.
+        let float_pos = br#"{"format": 1, "width": 1440, "height": 900, "x": 100.5, "y": -200.5}"#;
+        assert_eq!(
+            parse_window_json(float_pos),
+            Some(WindowState { format: FORMAT, width: 1440, height: 900, x: Some(101), y: Some(-201), maximized: false })
+        );
+        assert_eq!(parse_window_json(br#"{"format": 1.5, "width": 1440, "height": 900}"#), None);
+        assert!(!is_wayland_env(Some("wayland-0"), Some(" ,x11")));
+    }
+
+    #[test]
+    fn startup_maximize_settle_protects_maximized_until_settled() {
+        let initial_max = WindowState {
+            format: FORMAT,
+            width: 1360,
+            height: 840,
+            x: Some(2120),
+            y: Some(110),
+            maximized: true,
+        };
+        // Transient visible pre-maximize sample during async Linux/macOS startup must not drop maximized or bounds.
+        assert_eq!(
+            apply_sample_with_startup(initial_max, sample_normal_at(1280, 800, 0, 0, 1.0), true),
+            None
+        );
+        // Once startup maximize lands, sample_window preserves normal bounds with maximized=true.
+        assert_eq!(
+            apply_sample_with_startup(
+                initial_max,
+                WindowSample {
+                    physical_width: 2560,
+                    physical_height: 1400,
+                    position: Some((1920, 0)),
+                    scale_factor: 1.0,
+                    maximized: true,
+                    minimized: false,
+                    fullscreen: false,
+                    visible: true,
+                },
+                true,
+            ),
+            None
+        );
+        // After startup settle clears, user unmaximize updates normal size and position immediately.
+        assert_eq!(
+            apply_sample_with_startup(initial_max, sample_normal_at(1420, 880, 2200, 140, 1.0), false),
+            Some(WindowState {
+                format: FORMAT,
+                width: 1420,
+                height: 880,
+                x: Some(2200),
+                y: Some(140),
+                maximized: false,
+            })
+        );
+    }
+
+    #[test]
+    fn macos_startup_position_converts_target_monitor_scale_to_logical() {
+        assert_eq!(
+            startup_position_for_platform(3024, 100, Some(2.0), true),
+            tauri::Position::Logical(tauri::LogicalPosition::new(1512.0, 50.0))
+        );
+        assert_eq!(
+            startup_position_for_platform(1512, 100, Some(1.0), true),
+            tauri::Position::Logical(tauri::LogicalPosition::new(1512.0, 100.0))
+        );
+        assert_eq!(
+            startup_position_for_platform(3024, 100, Some(2.0), false),
+            tauri::Position::Physical(tauri::PhysicalPosition::new(3024, 100))
+        );
     }
 }
