@@ -6067,8 +6067,56 @@
   ],
   "upcoming": [
     {
-      "version": "0.2.0-dev.33",
+      "version": "0.2.0-dev.32.33",
       "status": "next",
+      "title": "RTSS High Vulkan fix, character preview fix, live launcher notices, window position and ClientItems.Equip",
+      "summary": "Fixes the RTSS High Vulkan hook crash, fixes ui.character_preview staying Waiting (#167), adds live frostdev.io launcher update/announcement banners (1-3 min conditional ETag polling), persists desktop window position across restarts, fixes Remove replaced versions with install sidecars, and adds Mod API 0.2.52 (ClientItems.Equip + TestKit fake).",
+      "patch": true,
+      "features": [
+        {
+          "title": "RTSS High detection Vulkan hook crash fixed",
+          "text": "Wraps all 14 Vulkan hook entry points in kiln-ui.dll behind 16-byte-aligned Win64 shadow-space stubs with clean 5-, 10-, and 15-byte boundaries so RTSS High inline hooking no longer splits clang-cl prologues in half, and enforces strict vkGetDeviceProcAddr / vkGetInstanceProcAddr separation.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Character preview Waiting bug fixed (#167)",
+          "text": "Captures Enshrouded's persistent GameUiData slot directly via preview/UiSlotHook because GameUiFrame clears global preview/UiContext before RecordFrame runs, and adds non-spammy waiting-gate diagnostics in kiln.log.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Live launcher update notifications and frostdev.io announcement banners",
+          "text": "Polls static frostdev.io/kiln/status/feed.json on startup, focus/wake, and a 1-3 minute jittered interval with conditional ETag (304 Not Modified), adds the Hearth v2 notice dock (1 update + 1 announcement cap and +N more notices popover), keeps Nexus builds free of self-update code, and wakes build-pack sync immediately on patch day.",
+          "area": "launcher",
+          "kind": "new"
+        },
+        {
+          "title": "Launcher remembers window position across restarts",
+          "text": "Persists desktop window x/y coordinates alongside width, height, and maximized state in window.json with multi-monitor work-area clamping, mixed-DPI Windows handling, and native Wayland protection.",
+          "area": "launcher",
+          "kind": "improved"
+        },
+        {
+          "title": "Remove replaced versions and Library Clean up fixed after playing",
+          "text": "Classifies Kiln's five install sidecar JSON files cleanly inside Unused::checked so Remove replaced versions and Clean up work after launching the game while still validating install and activation records.",
+          "area": "launcher",
+          "kind": "fix"
+        },
+        {
+          "title": "Client-side ClientItems.Equip (Mod API 0.2.52)",
+          "text": "Adds ClientItems.Equip(SlotId, EquipmentSlot) (capability items.client_equip, kiln.items.client v2) to queue the game's own changeEquipmentAction for spells, arrows, and gear on any server, plus ClientItemsFake and HarnessClientItems in Kiln.TestKit.",
+          "area": "api",
+          "kind": "new",
+          "gamePending": true
+        }
+      ]
+    },
+    {
+      "version": "0.2.0-dev.33",
+      "status": "planned",
       "title": "Attach, drive and move anything",
       "summary": "The engine pieces that make mounts and vehicles possible: attachments, player-driven creatures, movement modes with flight, animations from code, bodies of any shape and cameras per entity. Mods decide how their mounts behave.",
       "features": [
