@@ -56,7 +56,7 @@ NAMES = ("stations/client.UiAvailableCount", "stations/client.AvailableRowRet1",
 CONSTANTS = {"stations/client.menu.stock_flag": 0x25, "stations/client.option.menu_slot": 0x658}  # every measured client
 BLOCK = 296  # the inlined count's strategy: from the flag test to the join
 RELOCATED = 11  # the join's two instructions a mid hook moves (mov r12d,[r14+0x28]; mov rax,[r15+0xc8])
-SERVERS = (26430253, 27054986, 27094742)
+SERVERS = (26430253, 27054986, 27094742, 27235125)
 
 
 def exes(many, one, defaults):

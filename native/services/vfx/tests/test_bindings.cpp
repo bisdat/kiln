@@ -130,6 +130,8 @@ int main(int argc, char** argv) {
         require(p && p->hash == 0xf4783aedu && listed, "27063612 gets f4783aed");
         p = all.for_build("12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33", &listed);
         require(p && p->hash == 0xf4783aedu && listed, "27093864 gets f4783aed (its vfx.gpc is 27063612's, byte for byte)");
+        p = all.for_build("598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6", &listed);
+        require(p && p->hash == 0xf4783aedu && listed, "27234833 gets f4783aed (its vfx.gpc is 27093864's, byte for byte)");
         p = all.for_build(std::string(64, 'a'), &listed);
         require(p && p->hash == 0xf4783aedu && !listed, "a build not listed gets the newest layout");
         p = all.for_build("", &listed);

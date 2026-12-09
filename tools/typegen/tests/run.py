@@ -561,6 +561,23 @@ def test_catalog_client_27093864_holds_its_game_builds_programs():
     assert rc == 1 and "815 programs, 0 with no update; the lab's directory counted 816 and 0" in so, so + se
 
 
+def test_catalog_client_27234833_holds_its_game_builds_programs():
+    # client 27234833 (598f0973..., game build 1321983) is server 27235125's game build: the 817 programs that server's
+    # lab directory counted, every one with an update on a client; one fewer is refused
+    sha = "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6"
+    rc, so, se = catalog_run("check")
+    assert rc == 0 and "client/%s.json: 817 programs, 198 with flag 0x1, 0 with no update: ok" % sha in so, so + se
+    with open(os.path.join(CATALOGS, "client", sha + ".json"), encoding="utf-8") as f:
+        d = json.load(f)
+    d["programs"] = [p for p in d["programs"] if p["name"] != "durability_loss"]
+    path = os.path.join(work("catalog-27234833-counts"), "client", sha + ".json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(d, indent=1) + "\n")
+    rc, so, se = catalog_run("check", path)
+    assert rc == 1 and "816 programs, 0 with no update; the lab's directory counted 817 and 0" in so, so + se
+
+
 def test_catalog_a_made_up_catalog_passes():
     d = a_catalog()
     path = os.path.join(work("catalog-good"), "server", d["exe_sha256"] + ".json")
