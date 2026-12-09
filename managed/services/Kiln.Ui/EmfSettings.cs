@@ -365,6 +365,10 @@ internal interface IEmfSettingsChannel
     /// <summary>Sends `set &lt;mod&gt; &lt;key&gt; &lt;value&gt;` (the value in stored form). False and the reason when it could not be
     /// sent; true means sent, not applied: kiln-emf takes it a moment later and a refusal there goes to kiln.log.</summary>
     bool Submit(string mod, string key, string value, out string why);
+
+    /// <summary>Commands sent are still waiting to be taken (the world does not step right now: the pause menu of a world
+    /// hosted offline stops it). Worker threads only.</summary>
+    bool Waiting() => false;
 }
 
 /// <summary>The channel kiln-emf reads: <c>&lt;game&gt;/emf/commands.txt</c>, one command per line, run as an admin. kiln-emf takes
@@ -378,6 +382,12 @@ internal sealed class EmfCommandFile(Func<string> gameDir) : IEmfSettingsChannel
     public const int MaxQueued = 64 * 1024;
 
     public string PathOf() => Path.Combine(gameDir(), "emf", "commands.txt");
+
+    public bool Waiting()
+    {
+        try { return File.Exists(PathOf()); }
+        catch (Exception) { return false; }
+    }
 
     /// <summary>The command's line, without its line break. An empty value is "" (the line's words are split at spaces).</summary>
     public static string LineOf(string mod, string key, string value)
@@ -471,7 +481,8 @@ internal static class EmfSettingsStore
     /// <summary>The mod's name in the directory and its files' folder.</summary>
     internal readonly record struct ModRef(string Id, string Name, string ConfigDir);
 
-    /// <summary>How long a change just sent shows while the ini still has the old value.</summary>
+    /// <summary>How long a change just sent shows while the ini still has the old value, counted from when kiln-emf took the
+    /// command (while it waits to be taken, as under an offline world's pause menu, the change keeps showing).</summary>
     internal const long PendingMs = 3000;
 
     /// <summary>How often a mod's files are read while the page asks.</summary>
@@ -606,10 +617,17 @@ internal static class EmfSettingsStore
             }
         }
         catch (Exception) { schema = null; }
+        var waiting = false;
+        try { waiting = Channel.Waiting(); }
+        catch (Exception) { }
         finally
         {
             lock (Lock)
             {
+                // a command kiln-emf has not taken yet is no refusal: what was sent keeps showing until it is taken
+                if (waiting)
+                    foreach (var k in Pending.Keys.ToArray())
+                        Pending[k] = Pending[k] with { UntilMs = Clock() + PendingMs };
                 e.Schema = schema;
                 if (values is not null) e.Values = values;
                 e.ReadAtMs = Clock();

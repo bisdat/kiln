@@ -515,9 +515,31 @@ public sealed class EmfSettingsTests : IDisposable
         Load();
         Assert.Equal(1.5, Field("scale").Value);  // the ini's own now
         Assert.Equal("2", Field("mode").Value);  // still waiting for its turn
-        _now += EmfSettingsStore.PendingMs;  // kiln-emf never took it (refused, no world): the old value is the truth again
+        File.Delete(Commands);  // kiln-emf took the file
+        Load();
+        _now += EmfSettingsStore.PendingMs;  // and refused the mode: the old value is the truth again
         Load();
         Assert.Equal("1", Field("mode").Value);
+        Assert.Equal(1.5, Field("scale").Value);
+    }
+
+    [Fact]
+    public void A_change_keeps_showing_while_its_command_waits_to_be_taken()
+    {
+        // the pause menu of a world hosted offline stops the world: kiln-emf takes the file only when it steps again
+        WriteIni("[kill_counter]\nscale=1\n");
+        var s = Source();
+        Assert.True(s.Set("scale", 1.5));
+        for (var i = 0; i < 10; i++)  // far longer than PendingMs, the page reading once a second
+        {
+            _now += 1000;
+            Load();
+            Assert.Equal(1.5, Field("scale").Value);
+        }
+        File.Delete(Commands);  // the world steps again: taken, applied and saved
+        WriteIni("[kill_counter]\nscale=1.5\n");
+        _now += 1000;
+        Load();
         Assert.Equal(1.5, Field("scale").Value);
     }
 
