@@ -218,10 +218,11 @@ LPARAM raw_key(USHORT make_code, USHORT flags, USHORT vkey) {
     g_raw.push_back(r);
     return static_cast<LPARAM>(kRawBase + g_raw.size() - 1);
 }
-LPARAM raw_mouse(USHORT buttons, LONG dx = 0, LONG dy = 0, USHORT data = 0) {
+LPARAM raw_mouse(USHORT buttons, LONG dx = 0, LONG dy = 0, USHORT data = 0, USHORT flags = 0) {
     RAWINPUT r{};
     r.header.dwType = RIM_TYPEMOUSE;
     r.header.dwSize = sizeof(RAWINPUTHEADER) + sizeof(RAWMOUSE);
+    r.data.mouse.usFlags = flags;
     r.data.mouse.usButtonFlags = buttons;
     r.data.mouse.usButtonData = data;
     r.data.mouse.lLastX = dx;
@@ -1821,6 +1822,13 @@ void replay_arrow() {
         const HCURSOR hand = LoadCursorW(nullptr, IDC_HAND);
         SetCursor(hand);  // the game changes its own cursor while Kiln has the mouse
         check(GetCursor() == nullptr, "Windows: EXE SetCursor during capture keeps OS cursor hidden");
+        send(WM_SETCURSOR, reinterpret_cast<WPARAM>(g_win), MAKELPARAM(HTCAPTION, WM_MOUSEMOVE));
+        const HCURSOR nc = GetCursor();
+        SetCursor(hand);
+        check(GetCursor() == nc && nc != nullptr,
+              "Windows: EXE SetCursor during capture does not hide non-client title-bar cursor");
+        send(WM_SETCURSOR, reinterpret_cast<WPARAM>(g_win), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+        check(GetCursor() == nullptr, "Windows: returning to client hides cursor again");
         kui::g_interactive = 0;
         kui::input_capture_changed();
         pump();
@@ -3169,6 +3177,28 @@ int main(int argc, char** argv) {
 
             kui::g_interactive = 0;
             kui::input_capture_changed();
+
+            // Non-virtual MOUSE_MOVE_ABSOLUTE (without MOUSE_VIRTUAL_DESKTOP): origin must be (0, 0), not
+            // GetSystemMetrics(0) (SM_CXSCREEN), so top-left (0, 0) lands at (0, 0) on a window at screen (0, 0).
+            POINT origin_pt{0, 0};
+            if (ScreenToClient(rwin, &origin_pt) && origin_pt.x == 0 && origin_pt.y == 0) {
+                kui::g_interactive = 1;
+                kui::input_capture_changed();
+                SendMessageW(rwin, WM_INPUT, RIM_INPUT, raw_mouse(0, 0, 0, 0, MOUSE_MOVE_ABSOLUTE));
+                kui::input_replay();
+                imgui_events_taken();
+                Sleep(270);
+                SendMessageW(rwin, WM_INPUT, RIM_INPUT, raw_mouse(0, 0, 0, 0, MOUSE_MOVE_ABSOLUTE));
+                kui::input_replay();
+                const std::string abs_origin = imgui_positions();
+                check(abs_origin == " (0, 0)",
+                      "non-virtual MOUSE_MOVE_ABSOLUTE (0, 0) maps to origin (0, 0), not +SM_CXSCREEN:%s",
+                      abs_origin.c_str());
+                imgui_events_taken();
+                kui::g_interactive = 0;
+                kui::input_capture_changed();
+            }
+
             SendMessageW(rwin, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
             check(GetCapture() != rwin, "SetCapture never fires when capture is off");
             SendMessageW(rwin, WM_LBUTTONUP, 0, MAKELPARAM(20, 20));

@@ -209,7 +209,7 @@ struct CaptureCounts {              // one capture's mouse input, for kiln.log (
 CaptureCounts g_cc;
 // Window thread: the cursor the window had when Kiln hid the system arrow for a capture, and the capture's lines so far.
 HCURSOR g_arrow_saved = nullptr;
-bool g_arrow_hidden = false, g_arrow_suspended = false;
+bool g_arrow_hidden = false, g_arrow_suspended = false, g_arrow_nonclient = false;
 uint32_t g_capture_buttons = 0;  // window thread: mouse buttons holding Win32 SetCapture during a menu drag
 std::atomic<bool> g_cursor_released{false};  // drawing failure / shutdown: do not hide again, even before capture updates
 int g_capture_events_said = 0;
@@ -343,6 +343,7 @@ void hide_arrow() {
     }
 }
 void restore_arrow() {
+    g_arrow_nonclient = false;
     if (!g_arrow_hidden) return;
     g_arrow_hidden = false;
     if (!GetCursor()) real_set_cursor(g_arrow_saved);
@@ -1181,9 +1182,11 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         restore_arrow();
     }
     const bool fed = g_feed_count.load(std::memory_order_relaxed) != 0;  // subscribe_window_input: records before Kiln's handling
+    const bool pos_resize = m == WM_WINDOWPOSCHANGED && windowpos_may_resize(l);
     switch (m) {
         case kShowCursorMsg:
             g_capture_events_said = 0;  // a capture starts: its own leave, focus and activation lines
+            g_arrow_nonclient = false;
             if (!cap) return 0;
             if (under_wine()) {
                 real_set_cursor(LoadCursorW(nullptr, IDC_ARROW));  // ends XWayland's pointer lock; WM_SETCURSOR hides it again
@@ -1453,6 +1456,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_SETFOCUS:
             g_focused.store(true, std::memory_order_release);
             g_arrow_suspended = false;
+            g_arrow_nonclient = false;
             if (cap) hide_arrow();
             if (fed) feed_focus_gained();
             if (cap) say_capture_event(h, "WM_SETFOCUS: the game window has the keyboard focus again");
@@ -1491,11 +1495,12 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
         case WM_WINDOWPOSCHANGED:
             vk_display_message(h, m, w);  // resolution/mode/monitor updates even when WM_SIZE is suppressed
-            if (windowpos_may_resize(l)) read_client_size(h);
+            if (pos_resize) read_client_size(h);
             break;
         case WM_ACTIVATEAPP:
             g_focused.store(w != 0, std::memory_order_release);
             g_arrow_suspended = !w;
+            g_arrow_nonclient = false;
             if (!w) {
                 release_mouse_capture(h);
                 restore_arrow();
@@ -1514,14 +1519,19 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             } else keys_back();
             break;
         case WM_SETCURSOR:
-            if (cap && !g_cursor_released.load() && (under_wine() || !g_arrow_suspended) && LOWORD(l) == HTCLIENT) {
-                if (under_wine()) real_set_cursor(nullptr);  // Wine's existing unlock / WM_SETCURSOR path
-                else hide_arrow();  // remember the cursor even if WM_SETCURSOR beats the capture-start message
-                return TRUE;
+            if (cap && !g_cursor_released.load() && (under_wine() || !g_arrow_suspended)) {
+                if (LOWORD(l) == HTCLIENT) {
+                    g_arrow_nonclient = false;
+                    if (under_wine()) real_set_cursor(nullptr);  // Wine's existing unlock / WM_SETCURSOR path
+                    else hide_arrow();  // remember the cursor even if WM_SETCURSOR beats the capture-start message
+                    return TRUE;
+                }
+                g_arrow_nonclient = true;
             }
             break;
         default:
             if (is_mouse_msg(m)) {
+                if (m == WM_MOUSEMOVE) g_arrow_nonclient = false;
                 update_mouse_capture(h, m, w, cap);
                 if (fed) feed_button_message(m, w, l);
                 if (cap && m == WM_MOUSELEAVE)
@@ -1561,8 +1571,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
     }
     const LRESULT res = CallWindowProcW(g_chain.below, h, m, w, l);
-    if ((m == WM_WINDOWPOSCHANGED && windowpos_may_resize(l)) || m == WM_DPICHANGED || m == WM_DISPLAYCHANGE ||
-        m == WM_EXITSIZEMOVE)
+    if (pos_resize || m == WM_DPICHANGED || m == WM_DISPLAYCHANGE || m == WM_EXITSIZEMOVE)
         read_client_size(h);
     return res;
 }
@@ -1588,10 +1597,10 @@ HCURSOR WINAPI hk_set_cursor(HCURSOR c) {
         if (g_arrow_hidden) {
             const HCURSOR prev = g_arrow_saved;
             g_arrow_saved = c;
-            real(nullptr);
+            if (!g_arrow_nonclient) real(nullptr);
             return prev;
         }
-        const HCURSOR prev = real(nullptr);
+        const HCURSOR prev = g_arrow_nonclient ? GetCursor() : real(nullptr);
         g_arrow_saved = c;
         g_arrow_hidden = true;
         return prev;
@@ -2215,6 +2224,7 @@ void input_attach(HWND hwnd) {
         case chain::Result::Subclassed:
             if (hwnd && IsWindowVisible(hwnd)) read_client_size(hwnd);
             else g_client_size.store(0, std::memory_order_relaxed);
+            g_focused.store(!hwnd || !IsWindowVisible(hwnd) || GetForegroundWindow() == hwnd, std::memory_order_release);
             set_repeat_window();
             logf(KILN_LOG_INFO, "ui: game window %p subclassed (a key's down within %u ms of its last, without a release, "
                  "is a repeat)", reinterpret_cast<void*>(hwnd), g_keys.window());
@@ -2523,9 +2533,11 @@ void input_replay() {
             if (g_raw_gate.allow_absolute(t, cap, focused_now, batch_has_legacy_move, rid_no_legacy, os_cursor)) {
                 ScopedWindowDpi dpi(raw_hwnd);
                 const bool virt = (flags & MOUSE_VIRTUAL_DESKTOP) != 0;
-                const int sx = GetSystemMetrics(virt ? SM_XVIRTUALSCREEN : 0), sy = GetSystemMetrics(virt ? SM_YVIRTUALSCREEN : 0);
+                const int sx = virt ? GetSystemMetrics(SM_XVIRTUALSCREEN) : 0, sy = virt ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0;
                 const int sw = GetSystemMetrics(virt ? SM_CXVIRTUALSCREEN : SM_CXSCREEN), sh = GetSystemMetrics(virt ? SM_CYVIRTUALSCREEN : SM_CYSCREEN);
-                POINT p{sx + static_cast<LONG>(dx / 65535.0 * sw), sy + static_cast<LONG>(dy / 65535.0 * sh)};
+                const double span_x = static_cast<double>(std::max(0, sw - 1)), span_y = static_cast<double>(std::max(0, sh - 1));
+                POINT p{sx + static_cast<LONG>(std::lround(dx / 65535.0 * span_x)),
+                        sy + static_cast<LONG>(std::lround(dy / 65535.0 * span_y))};
                 RECT rc{};
                 const bool has_rc = raw_hwnd && GetClientRect(raw_hwnd, &rc) && pointer::usable_size(0, rc.right - rc.left, rc.bottom - rc.top);
                 if (raw_hwnd && ScreenToClient(raw_hwnd, &p) &&
@@ -2611,7 +2623,7 @@ void input_replay() {
 
 void input_new_frame(float width, float height, void (*backend_new_frame)()) {
     const HWND attached = g_attached.load(std::memory_order_acquire);
-    const bool visible = attached && IsWindowVisible(attached);
+    const bool visible = attached && IsWindowVisible(attached) && !IsIconic(attached);
     static HWND s_last_swap_hwnd = nullptr;
     static float s_last_swap_w = 0.0f, s_last_swap_h = 0.0f;
     static bool s_last_visible = false;
