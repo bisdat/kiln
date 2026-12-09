@@ -19,7 +19,7 @@ internal static class GemDamageTracker
     internal const int MaxPendingKilnHits = 512;
     internal const int MaxClientImpacts = 512;
     internal const long ClientImpactTtlMs = 60_000;
-    internal const ulong GraceTicksAfterEnd = 2;
+    internal const ulong GraceTicksAfterEnd = 3;
     private const int ParentHops = 3;
     private const ulong BuffResolveWindowTicks = 6;
     private const ulong PendingKilnHitMaxAgeSteps = 32;
@@ -27,12 +27,14 @@ internal static class GemDamageTracker
     internal sealed class ScopeHandle : IDisposable
     {
         private readonly ScopeHandle? _previous;
+        private readonly bool _lexicalBoundary;
         internal readonly GemAttribution Attribution;
         internal bool Disposed;
 
-        internal ScopeHandle(ScopeHandle? previous, GemAttribution attribution)
+        internal ScopeHandle(ScopeHandle? previous, GemAttribution attribution, bool lexicalBoundary = false)
         {
             _previous = previous;
+            _lexicalBoundary = lexicalBoundary;
             Attribution = attribution;
         }
 
@@ -40,12 +42,29 @@ internal static class GemDamageTracker
         {
             if (Disposed) return;
             Disposed = true;
-            if (ReferenceEquals(CurrentScope.Value, this))
+            var cur = CurrentScope.Value;
+            if (ReferenceEquals(cur, this))
             {
-                var next = _previous;
-                while (next is { Disposed: true }) next = next._previous;
-                CurrentScope.Value = next;
+                CurrentScope.Value = Unwind(_previous);
+                return;
             }
+            if (_lexicalBoundary)
+            {
+                for (var node = cur; node is not null; node = node._previous)
+                {
+                    if (!ReferenceEquals(node, this)) continue;
+                    for (var mark = cur; mark is not null && !ReferenceEquals(mark, this); mark = mark._previous)
+                        mark.Disposed = true;
+                    CurrentScope.Value = Unwind(_previous);
+                    return;
+                }
+            }
+        }
+
+        private static ScopeHandle? Unwind(ScopeHandle? node)
+        {
+            while (node is { Disposed: true }) node = node._previous;
+            return node;
         }
     }
 
@@ -97,6 +116,7 @@ internal static class GemDamageTracker
         ulong Seq);
 
     private static readonly object Gate = new();
+    private static readonly object TickLock = new();
     private static readonly AsyncLocal<ScopeHandle?> CurrentScope = new();
 
     private static readonly ConcurrentDictionary<uint, string> DisplayNameCache = new();
@@ -120,7 +140,9 @@ internal static class GemDamageTracker
     private static int _active;
     private static int _hooksWired;
     private static int _subsHooked;
-    private static int _tickHooked;
+    private static int _worldHooked;
+    private static int _tickGeneration = -1;
+    private static int _primed;
     private static int _combatHooksNeedSync;
     private static int _lastGeneration = -1;
     private static ulong _lastServiceStep;
@@ -181,19 +203,14 @@ internal static class GemDamageTracker
     internal static void EnsureActivated()
     {
         EnsureSubscriptionHook();
-        var wasActive = Interlocked.Exchange(ref _active, 1) != 0;
+        Interlocked.Exchange(ref _active, 1);
         WireHooks();
+        HookWorld();
+        EnsureTickPump();
         if (Game.IsTickThread)
-        {
             SyncCombatInterest();
-            EnsureTickPump();
-            if (!wasActive) PrimeCurrentPlayers();
-        }
         else
-        {
             Volatile.Write(ref _combatHooksNeedSync, 1);
-            EnsureTickPump();
-        }
     }
 
     internal static void NotifyTriggerGemRegistered() => EnsureActivated();
@@ -224,18 +241,47 @@ internal static class GemDamageTracker
         DamageDispatch.GemDamageCalcObserver = OnDamageCalculated;
     }
 
+    private static void HookWorld()
+    {
+        if (Interlocked.Exchange(ref _worldHooked, 1) != 0) return;
+        var outer = ModContext.CurrentMod;
+        ModContext.CurrentMod = null;
+        try
+        {
+            Events.On<ServerStoppingEvent>(static _ => ClearPerWorldState());
+        }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
+        {
+            Interlocked.Exchange(ref _worldHooked, 0);
+        }
+        finally
+        {
+            ModContext.CurrentMod = outer;
+        }
+    }
+
     private static void EnsureTickPump()
     {
-        if (_tickHooked != 0) return;
-        if (Interlocked.CompareExchange(ref _tickHooked, 1, 0) == 0)
+        var gen = ServiceTick.Generation;
+        if (_serviceTick is not null && Volatile.Read(ref _tickGeneration) == gen) return;
+        lock (TickLock)
         {
+            gen = ServiceTick.Generation;
+            if (_serviceTick is not null && _tickGeneration == gen) return;
+            var outer = ModContext.CurrentMod;
+            ModContext.CurrentMod = null;
             try
             {
                 _serviceTick = ServiceTick.Add("kiln gem damage attribution", static (in TickInfo t) => OnTick(t.Step));
+                _tickGeneration = gen;
             }
             catch
             {
-                Interlocked.Exchange(ref _tickHooked, 0);
+                _tickGeneration = -1;
+            }
+            finally
+            {
+                ModContext.CurrentMod = outer;
             }
         }
     }
@@ -250,7 +296,11 @@ internal static class GemDamageTracker
         }
         var wantDamaged = Events.HasSubscribers<GemDamageEvent>() || GemDamageRelay.HasRemoteSubscribers;
         Combat.SetGemDamageTracking(wantDamaged, Active);
-        if (Active) AbilitiesDispatch.Ensure();
+        if (Active)
+        {
+            AbilitiesDispatch.Ensure();
+            if (Interlocked.Exchange(ref _primed, 1) == 0) PrimeCurrentPlayers();
+        }
     }
 
     private static void PrimeCurrentPlayers()
@@ -258,9 +308,17 @@ internal static class GemDamageTracker
         if (GemDamageRelay.IsJoinedClient()) return;
         try
         {
-            if (!Players.Available || !Capabilities.Is(GemsCaps.Read)) return;
-            foreach (var p in Players.All)
-                if (!p.Entity.IsNone) GemReads.Equipped(GemReads.World, p.Entity);
+            if (GemReads.World is LiveGemWorld)
+            {
+                if (!Players.Available || !Capabilities.Is(GemsCaps.Read)) return;
+                foreach (var p in Players.All)
+                    if (!p.Entity.IsNone) GemReads.Equipped(GemReads.World, p.Entity);
+            }
+            else
+            {
+                foreach (var entity in GemReads.World.Players())
+                    if (!entity.IsNone) GemReads.Equipped(GemReads.World, entity);
+            }
         }
         catch
         {
@@ -312,45 +370,46 @@ internal static class GemDamageTracker
 
     private static GemAttribution MakeAttribution(EquippedGem gem, GemDamageKind kind, EntityId originEntity, string? explicitName = null)
     {
-        var name = !string.IsNullOrEmpty(explicitName)
-            ? explicitName
-            : TryResolveDisplayNameOnTick(gem.Socket.Gem) ?? CachedDisplayName(gem.Socket.Gem);
-        if (!gem.Socket.Gem.IsNone && !string.IsNullOrEmpty(name))
-            DisplayNameCache[gem.Socket.Gem.Value] = name;
-        return new GemAttribution(gem.Player, gem, kind, originEntity, name);
+        string? resolved = !string.IsNullOrWhiteSpace(explicitName) ? explicitName : TryResolveDisplayNameOnTick(gem.Socket.Gem);
+        if (!gem.Socket.Gem.IsNone && !string.IsNullOrWhiteSpace(resolved))
+            DisplayNameCache[gem.Socket.Gem.Value] = resolved;
+        return new GemAttribution(gem.Player, gem, kind, originEntity, resolved ?? CachedDisplayName(gem.Socket.Gem));
     }
 
     // ---- Scope management for C# trigger gems (Gap 4) ----
 
-    internal static ScopeHandle EnterTriggerScope(EquippedGem gem, string? displayName = null)
+    internal static ScopeHandle EnterTriggerScope(EquippedGem gem, string? displayName = null, bool lexicalBoundary = true)
     {
         EnsureActivated();
         var attrib = MakeAttribution(gem, GemDamageKind.ModHandler, gem.Impact, displayName);
-        var scope = new ScopeHandle(CurrentScope.Value, attrib);
+        var scope = new ScopeHandle(CurrentScope.Value, attrib, lexicalBoundary);
         CurrentScope.Value = scope;
         RememberEquippedSingle(gem, Volatile.Read(ref _trackerTick));
         return scope;
     }
 
-    internal static ScopeHandle BeginAttributionScope(GemTriggerContext context)
+    internal static ScopeHandle BeginAttributionScope(GemTriggerContext context) =>
+        EnterScopeFromContext(context, lexicalBoundary: false);
+
+    private static ScopeHandle EnterScopeFromContext(GemTriggerContext context, bool lexicalBoundary)
     {
         ArgumentNullException.ThrowIfNull(context);
-        Services.RequireTickThread("Gems.BeginAttribution");
+        Services.RequireTickThread(lexicalBoundary ? "Gems.WithAttribution" : "Gems.BeginAttribution");
         var gem = new EquippedGem(
             context.Player,
             context.Slot,
             new SocketedGem(context.Carrier, context.Gem, context.Level),
             context.Impact);
         var name = context.Definition is { } def
-            ? (!string.IsNullOrEmpty(def.DisplayName) ? def.DisplayName : !string.IsNullOrEmpty(def.Name) ? def.Name : def.Id)
+            ? (!string.IsNullOrWhiteSpace(def.DisplayName) ? def.DisplayName : !string.IsNullOrWhiteSpace(def.Name) ? def.Name : def.Id)
             : null;
-        return EnterTriggerScope(gem, name);
+        return EnterTriggerScope(gem, name, lexicalBoundary);
     }
 
     internal static void WithAttributionScope(GemTriggerContext context, Action action)
     {
         ArgumentNullException.ThrowIfNull(action);
-        using var scope = BeginAttributionScope(context);
+        using var scope = EnterScopeFromContext(context, lexicalBoundary: true);
         action();
     }
 
@@ -359,7 +418,7 @@ internal static class GemDamageTracker
         var s = CurrentScope.Value;
         if (s is not { Disposed: false } || !Game.IsTickThread) return null;
         var a = s.Attribution;
-        if (ev.Attacker.IsNone || ev.Attacker == a.Player) return a;
+        if (ev.Origin == CombatOrigin.Kiln || ev.Attacker.IsNone || ev.Attacker == a.Player) return a;
         return null;
     }
 
@@ -379,7 +438,7 @@ internal static class GemDamageTracker
         var tick = Volatile.Read(ref _trackerTick);
         lock (Gate)
         {
-            RememberEquippedLocked(gem, tick);
+            RememberEquippedLocked(gem, tick, attrib);
             if (!impact.Self.IsNone)
             {
                 var seq = ++_seq;
@@ -398,19 +457,17 @@ internal static class GemDamageTracker
     private static void RememberEquippedSingle(EquippedGem gem, ulong step)
     {
         if (gem.Impact.IsNone) return;
-        var name = TryResolveDisplayNameOnTick(gem.Socket.Gem) ?? CachedDisplayName(gem.Socket.Gem);
+        var attrib = MakeAttribution(gem, GemDamageKind.Direct, gem.Impact);
         var impactId = Game.IsTickThread ? ResolveImpactOfHook(gem.Impact) : 0;
-        var attrib = new GemAttribution(gem.Player, gem, GemDamageKind.Direct, gem.Impact, name);
         lock (Gate)
         {
             RememberEquippedLocked(gem, step, attrib, impactId);
         }
     }
 
-    private static void RememberEquippedLocked(EquippedGem gem, ulong step, GemAttribution? attrib = null, uint knownImpactId = 0)
+    private static void RememberEquippedLocked(EquippedGem gem, ulong step, GemAttribution attrib, uint knownImpactId = 0)
     {
         if (gem.Impact.IsNone) return;
-        attrib ??= MakeAttribution(gem, GemDamageKind.Direct, gem.Impact);
         if (knownImpactId == 0 && ImpactIdByEntity.TryGetValue(gem.Impact.Value, out var seenId))
             knownImpactId = seenId;
         var seq = ++_seq;
@@ -522,15 +579,12 @@ internal static class GemDamageTracker
         CheckAbilityReset(step);
 
         var parent = Game.IsTickThread && !impact.Self.IsNone ? GemWatchWorldParent(impact.Self) : EntityId.None;
-        if (Game.IsTickThread && !impact.Root.IsNone && (parent.IsNone || parent == impact.Self))
+        if (Game.IsTickThread && impact.Root.IsPlayer && (parent.IsNone || parent == impact.Self))
         {
             // Ensure player's worn gems are scanned at least once before any swap happens.
             try
             {
-                if (impact.Root.IsPlayer || !SpawnsByEntity.ContainsKey(impact.Root.Value))
-                {
-                    if (impact.Root.IsPlayer) GemReads.Equipped(GemReads.World, impact.Root);
-                }
+                GemReads.Equipped(GemReads.World, impact.Root);
             }
             catch
             {
@@ -607,15 +661,15 @@ internal static class GemDamageTracker
         if (!Active) return;
         CheckAbilityReset(step);
 
-        GemAttribution? sourceAttrib = null;
+        GemAttribution? sourceAttrib = ResolveExistingNonDirect(native.Impact);
         if (GemTriggers.Find(GemReads.World, native.Impact, step) is { } liveGem)
         {
-            sourceAttrib = MakeAttribution(liveGem, GemDamageKind.Direct, liveGem.Impact);
+            sourceAttrib ??= MakeAttribution(liveGem, GemDamageKind.Direct, liveGem.Impact);
             RememberImpactMatch(native.Impact, liveGem);
         }
         else
         {
-            sourceAttrib = ResolveForNativeEvent(native.Impact, step);
+            sourceAttrib ??= ResolveForNativeEvent(native.Impact, step);
         }
 
         if (sourceAttrib is null) return;
@@ -684,6 +738,30 @@ internal static class GemDamageTracker
                 TrimOldestImpactsLocked();
             }
         }
+    }
+
+    private static GemAttribution? ResolveExistingNonDirect(ImpactRef impact)
+    {
+        if (impact.Self.IsNone) return null;
+        lock (Gate)
+        {
+            var cur = impact.Self;
+            for (var hop = 0; hop <= ParentHops && !cur.IsNone; hop++)
+            {
+                if (BuffsByEntity.TryGetValue(cur.Value, out var tb)) return tb.Attribution;
+                if (SpawnsByEntity.TryGetValue(cur.Value, out var sp))
+                {
+                    var isSummon = !impact.Root.IsNone && (impact.Root == sp.SpawnEntity || SpawnsByEntity.ContainsKey(impact.Root.Value));
+                    return new GemAttribution(sp.Gem.Player, sp.Gem, isSummon ? GemDamageKind.Summon : GemDamageKind.Spawned, sp.SpawnEntity, sp.DisplayName);
+                }
+                if (ImpactsByEntity.TryGetValue(cur.Value, out var rem) && rem.Attribution.Kind != GemDamageKind.Direct)
+                    return AdjustKindForSpawnRootLocked(rem.Attribution, impact.Root);
+                if (!ParentByImpact.TryGetValue(cur.Value, out var parentVal) || parentVal == 0 || parentVal == cur.Value)
+                    break;
+                cur = new EntityId(parentVal);
+            }
+        }
+        return null;
     }
 
     private static GemAttribution? ResolveForNativeEvent(ImpactRef impact, ulong step)
@@ -765,8 +843,11 @@ internal static class GemDamageTracker
     {
         if (BuffsByEntity.TryGetValue(self.Value, out var sb)) return sb.Attribution;
         if (SpawnsByEntity.TryGetValue(self.Value, out var ss))
-            return new GemAttribution(ss.Gem.Player, ss.Gem, root == ss.SpawnEntity ? GemDamageKind.Summon : GemDamageKind.Spawned, ss.SpawnEntity, ss.DisplayName);
-        if (ImpactsByEntity.TryGetValue(self.Value, out var sr)) return sr.Attribution;
+        {
+            var isSummon = !root.IsNone && (root == ss.SpawnEntity || SpawnsByEntity.ContainsKey(root.Value));
+            return new GemAttribution(ss.Gem.Player, ss.Gem, isSummon ? GemDamageKind.Summon : GemDamageKind.Spawned, ss.SpawnEntity, ss.DisplayName);
+        }
+        if (ImpactsByEntity.TryGetValue(self.Value, out var sr)) return AdjustKindForSpawnRootLocked(sr.Attribution, root);
 
         if (!immediateParent.IsNone)
         {
@@ -850,7 +931,7 @@ internal static class GemDamageTracker
         foreach (var p in snapshot)
         {
             var status = Combat.Status_(p.HitId, p.Target, p.Amount);
-            if (status is null || status.State == HitState.Dropped)
+            if (status is null || status.State == HitState.Dropped || (status.State == HitState.Applied && status.HealthBefore < 0))
             {
                 toRemove.Add(p);
                 continue;
@@ -901,11 +982,27 @@ internal static class GemDamageTracker
     {
         if (!Active) return;
         CheckCombatReset(ev.Step);
+        if (ev.Canceled || ev.Amount == 0)
+        {
+            lock (Gate)
+            {
+                HurtParts.Remove((ev.ImpactId, ev.Target.Value));
+                CalcParts.Remove((ev.ImpactId, ev.Target.Value));
+                if (!ev.Part.IsNone && ev.Part != ev.Target)
+                {
+                    HurtParts.Remove((ev.ImpactId, ev.Part.Value));
+                    CalcParts.Remove((ev.ImpactId, ev.Part.Value));
+                }
+            }
+            return;
+        }
         if (ev.ImpactId == 0 && !ev.Lethal && ev.DamageParts.Damage == 0f) return;
         var tick = Volatile.Read(ref _trackerTick);
         lock (Gate)
         {
             HurtParts[(ev.ImpactId, ev.Target.Value)] = new DamagePartsEntry(ev.DamageParts, ev.Lethal, tick, ++_seq);
+            if (!ev.Part.IsNone && ev.Part != ev.Target)
+                HurtParts[(ev.ImpactId, ev.Part.Value)] = new DamagePartsEntry(ev.DamageParts, ev.Lethal, tick, ++_seq);
             TrimDictLocked(HurtParts, MaxDamagePartEntries, static v => v.Seq);
         }
     }
@@ -944,10 +1041,10 @@ internal static class GemDamageTracker
         var attrib = AttributeHitCore(ev.Attacker, ev.Source, ev.ImpactId, ev.Target, ev.Step, consumeKilnKey: true);
         if (attrib is null) return;
 
-        DamageAmounts byType;
-        if (hurtEntry is { } he) byType = DamageAmounts.Scale(he.Parts, ev.Amount);
-        else if (calcEntry is { } ce) byType = DamageAmounts.Scale(ce.Parts, ev.Amount);
-        else byType = DamageAmounts.Scale(default, ev.Amount);
+        var parts = hurtEntry is { Parts.Damage: > 0f } he ? he.Parts
+            : calcEntry is { Parts.Damage: > 0f } ce ? ce.Parts
+            : default;
+        var byType = DamageAmounts.Scale(parts, ev.Amount);
 
         var lethal = ev.KillingBlow || ev.RawLethal || (ev.HealthBefore > 0 && ev.HealthAfter <= 0);
         var gemEv = new GemDamageEvent(attrib, ev.Target, ev.Amount, byType, ev.Flags, lethal, ev.Origin, ev.ImpactId, ev.Step);
@@ -1160,6 +1257,7 @@ internal static class GemDamageTracker
             ClientImpacts.Clear();
             LocalHostRecentImpacts.Clear();
             Volatile.Write(ref _hasPendingKilnHitsFlag, 0);
+            Volatile.Write(ref _primed, 0);
         }
     }
 
@@ -1188,6 +1286,17 @@ internal static class GemDamageTracker
             }
             if (impactId != 0 && ImpactsById.TryGetValue(impactId, out var byId))
                 return AdjustKindForSpawnRootLocked(byId.Attribution, attacker);
+
+            if (!consumeKilnKey && !target.IsNone && PendingKilnHits.Count > 0 && (impactId == 0 || (impactId & 0xFF000000u) == 0xCB000000u))
+            {
+                for (var i = PendingKilnHits.Count - 1; i >= 0; i--)
+                {
+                    var p = PendingKilnHits[i];
+                    if (p.Target != target || p.Attacker != attacker) continue;
+                    if (!p.RequestedSource.IsNone && p.RequestedSource != source) continue;
+                    return p.Attribution;
+                }
+            }
 
             if (!source.IsNone)
             {
@@ -1284,18 +1393,23 @@ internal static class GemDamageTracker
         var tick = Volatile.Read(ref _trackerTick);
         if (HurtParts.Count > 0)
         {
-            var stale = HurtParts.Where(kv => kv.Value.Step + 4 < tick).Select(kv => kv.Key).ToList();
+            var stale = HurtParts.Where(kv => kv.Value.Step + 16 < tick).Select(kv => kv.Key).ToList();
             foreach (var k in stale) HurtParts.Remove(k);
         }
         if (CalcParts.Count > 0)
         {
-            var stale = CalcParts.Where(kv => kv.Value.Step + 4 < tick).Select(kv => kv.Key).ToList();
+            var stale = CalcParts.Where(kv => kv.Value.Step + 16 < tick).Select(kv => kv.Key).ToList();
             foreach (var k in stale) CalcParts.Remove(k);
         }
         if (KilnDamagedByKey.Count > 0)
         {
-            var stale = KilnDamagedByKey.Where(kv => kv.Value.CreatedTick + 4 < tick).Select(kv => kv.Key).ToList();
+            var stale = KilnDamagedByKey.Where(kv => kv.Value.CreatedTick + 16 < tick).Select(kv => kv.Key).ToList();
             foreach (var k in stale) KilnDamagedByKey.Remove(k);
+        }
+        if (PendingKilnHits.Count > 0)
+        {
+            PendingKilnHits.RemoveAll(p => tick > p.CreatedStep + PendingKilnHitMaxAgeSteps);
+            Volatile.Write(ref _hasPendingKilnHitsFlag, PendingKilnHits.Count > 0 ? 1 : 0);
         }
     }
 
@@ -1361,6 +1475,13 @@ internal static class GemDamageTracker
         Volatile.Write(ref _combatHooksNeedSync, 0);
         Volatile.Write(ref _localClientWanted, 0);
         Volatile.Write(ref _hasPendingKilnHitsFlag, 0);
+        Volatile.Write(ref _primed, 0);
+        lock (TickLock)
+        {
+            _serviceTick?.Dispose();
+            _serviceTick = null;
+            _tickGeneration = -1;
+        }
         lock (Gate)
         {
             _lastGeneration = -1;

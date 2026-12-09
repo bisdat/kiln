@@ -574,6 +574,7 @@ public static unsafe partial class Combat
         Volatile.Write(ref _gemDamagedInterest, damaged);
         Volatile.Write(ref _gemDiedInterest, died);
         if (damaged || died) EnsureListener();
+        DamageDispatch.SetGemInterest(damaged);
     }
 
     private static bool _sizeWarned;
@@ -631,7 +632,7 @@ public static unsafe partial class Combat
                 e.Amount = ev.Amount;
                 e.Canceled = ev.Canceled ? (byte)1 : (byte)0;
                 if (ev.Canceled) CanceledHits.Add(e.Id);
-                else GemHurtObserver?.Invoke(ev);
+                GemHurtObserver?.Invoke(ev);
                 break;
             }
             case CombatNative.Knockback when Events.HasSubscribers<EntityKnockbackEvent>():

@@ -16,6 +16,7 @@ internal static class GemDamageRelay
     internal const int MaxDisplayNameBytes = 512;
     internal const int MaxInterestedPeers = 512;
     internal const int MaxBroadcastsPerStep = 128;
+    internal const int MaxChannelMessageBytes = 1024;
 
     internal sealed record InterestMsg(bool Subscribed);
 
@@ -59,17 +60,23 @@ internal static class GemDamageRelay
     {
         if (Interlocked.Exchange(ref _started, 1) != 0) return;
         GemDamageTracker.EnsureSubscriptionHook();
+        if (!Network.Available)
+        {
+            Volatile.Write(ref _started, 0);
+            return;
+        }
         ModContext? outer = ModContext.CurrentMod;
         ModContext.CurrentMod = null;
         try
         {
-            var ch = Network.Channel(ChannelName, ChannelVersion, required: false)
+            var ch = Network.Channel(ChannelName, ChannelVersion, required: false, maxMessageBytes: MaxChannelMessageBytes)
                 .Register<InterestMsg>(MsgInterest, EncodeInterest, DecodeInterest, OnInterest, NetDirection.ToServer)
                 .Register<GemDamagePacket>(MsgDamage, EncodeDamage, DecodeDamage, OnDamage, NetDirection.ToClient);
             ch.Ready += _ => OnChannelReady();
             Network.ServerReady += _ => SyncInterest();
             Network.Disconnected += _ => OnDisconnected();
             Events.On<NetPeerLeftEvent>(e => OnPeerLeft(e.Peer.Id));
+            Events.On<ServerStoppingEvent>(_ => OnServerStopping());
             _channel = ch;
             SyncInterest();
         }
@@ -82,6 +89,20 @@ internal static class GemDamageRelay
         {
             ModContext.CurrentMod = outer;
         }
+    }
+
+    private static void OnServerStopping()
+    {
+        bool changed;
+        lock (Gate)
+        {
+            changed = InterestedPeers.Count > 0;
+            InterestedPeers.Clear();
+            Volatile.Write(ref _hasRemoteSubscribers, 0);
+            _broadcastStep = 0;
+            _broadcastsThisStep = 0;
+        }
+        if (changed) GemDamageTracker.SyncCombatTracking();
     }
 
     internal static void OnLocalSubscriberChanged()
@@ -154,6 +175,8 @@ internal static class GemDamageRelay
     private static void StartClientTickWatch()
     {
         if (_clientTickWatched) return;
+        var outer = ModContext.CurrentMod;
+        ModContext.CurrentMod = null;
         try
         {
             Client.Tick += OnClientTick;
@@ -162,6 +185,10 @@ internal static class GemDamageRelay
         catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
         {
             // offline unit tests without native kiln.client tick
+        }
+        finally
+        {
+            ModContext.CurrentMod = outer;
         }
     }
 
@@ -251,13 +278,21 @@ internal static class GemDamageRelay
 
         foreach (var peerId in targets)
         {
+            NetPeer? found = null;
             foreach (var peer in peers)
             {
-                if (peer.Id != peerId || peer.State != NetPeerState.Ready || !peer.HasChannel(ChannelName)) continue;
-                try { ch.SendTo(peer, packet); }
-                catch (InvalidOperationException) { }
+                if (peer.Id != peerId) continue;
+                found = peer;
                 break;
             }
+            if (found is null || found.State == NetPeerState.Closed)
+            {
+                OnPeerLeft(peerId);
+                continue;
+            }
+            if (found.State != NetPeerState.Ready || !found.HasChannel(ChannelName)) continue;
+            try { ch.SendTo(found, packet); }
+            catch (InvalidOperationException) { }
         }
     }
 
@@ -274,9 +309,10 @@ internal static class GemDamageRelay
             amounts[count] = val;
             count++;
         }
-        var name = ev.DisplayName.Length > MaxDisplayNameChars
-            ? ev.DisplayName[..MaxDisplayNameChars]
-            : ev.DisplayName;
+        var rawName = ev.DisplayName ?? "";
+        var name = rawName.Length > MaxDisplayNameChars
+            ? rawName[..MaxDisplayNameChars]
+            : rawName;
         return new GemDamagePacket(
             ev.ImpactId,
             ev.Target.Value,
@@ -354,11 +390,17 @@ internal static class GemDamageRelay
         if (p.Kind > (byte)GemDamageKind.ModHandler) return false;
         if (p.Origin > (byte)CombatOrigin.Other) return false;
         if (p.GemLevel is < 0 or > 1000) return false;
-        if (p.DisplayName.Length > MaxDisplayNameChars) return false;
-        if (p.TypeIndices.Length > DamageTypes.Count || p.TypeIndices.Length != p.TypeAmounts.Length) return false;
+        if (p.DisplayName is null || p.DisplayName.Length > MaxDisplayNameChars) return false;
+        if (p.TypeIndices is null || p.TypeAmounts is null || p.TypeIndices.Length > DamageTypes.Count || p.TypeIndices.Length != p.TypeAmounts.Length) return false;
+        uint seenMask = 0;
         for (var i = 0; i < p.TypeIndices.Length; i++)
-            if (p.TypeIndices[i] >= DamageTypes.Count || p.TypeAmounts[i] <= 0)
-                return false;
+        {
+            var idx = p.TypeIndices[i];
+            if (idx >= DamageTypes.Count || p.TypeAmounts[i] <= 0) return false;
+            var bit = 1u << idx;
+            if ((seenMask & bit) != 0) return false;
+            seenMask |= bit;
+        }
         return true;
     }
 
@@ -369,7 +411,7 @@ internal static class GemDamageRelay
     internal static InterestMsg DecodeInterest(ref NetReader r)
     {
         var sub = r.Bool();
-        if (!r.End) throw new InvalidOperationException("kiln:gemdmg interest trailing bytes");
+        CheckTrailingPadding(ref r, "kiln:gemdmg interest trailing bytes");
         return new InterestMsg(sub);
     }
 
@@ -423,8 +465,18 @@ internal static class GemDamageRelay
             amounts[i] = r.Int32();
         }
         var pkt = new GemDamagePacket(impactId, target, player, gemItemId, gemLevel, slot, kind, originEntity, amount, flags, origin, lethal, step, name, types, amounts);
+        CheckTrailingPadding(ref r, "kiln:gemdmg damage trailing bytes");
         if (!IsValidPacket(pkt)) throw new InvalidOperationException("kiln:gemdmg packet failed validation");
         return pkt;
+    }
+
+    private static void CheckTrailingPadding(ref NetReader r, string message)
+    {
+        // kiln.net pads game-transport frames to a 4-byte boundary (up to 3 trailing zero bytes); reject anything else.
+        if (r.End) return;
+        var rest = r.Rest();
+        if (rest.Length > 3 || rest.IndexOfAnyExcept((byte)0) >= 0)
+            throw new InvalidOperationException(message);
     }
 
     internal static int InterestedPeerCountForTests

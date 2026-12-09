@@ -848,6 +848,7 @@ internal static class GemRegistry
             _lookupFaults = 0;
             _lastPrune = 0;
         }
+        GemTriggers.Reset();
         GemDamageTracker.ResetForTests();
         GemDamageRelay.ResetForTests();
     }

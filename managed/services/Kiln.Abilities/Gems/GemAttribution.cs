@@ -31,7 +31,7 @@ public sealed record GemAttribution
         Gem = gem;
         Kind = kind;
         OriginEntity = originEntity;
-        DisplayName = !string.IsNullOrEmpty(displayName) ? displayName : GemDamageTracker.CachedDisplayName(gem.Socket.Gem);
+        DisplayName = !string.IsNullOrWhiteSpace(displayName) ? displayName : GemDamageTracker.CachedDisplayName(gem.Socket.Gem);
     }
 
     /// <summary>The player wearing the gem that caused the effect.</summary>

@@ -215,9 +215,9 @@ public static partial class Abilities
                 // renewal does the rest.
                 var buff = FindBuff(target, buffId);
                 if (buff.IsNone) return Task.FromResult(Apply(target, buffId, duration, source));
-                if (GemDamageTracker.HasActiveScope) GemDamageTracker.RecordModExistingBuff(buff);
                 if (ReadLifeTime(buff) is not { } previous || !SetLifeTime(buff, duration.Ticks * 100))
                     throw new InvalidOperationException($"RenewBuff: cannot update LifeTime on buff entity {buff}");
+                if (GemDamageTracker.HasActiveScope) GemDamageTracker.RecordModExistingBuff(buff);
                 try
                 {
                     return Task.FromResult(Apply(target, buffId, duration, source));

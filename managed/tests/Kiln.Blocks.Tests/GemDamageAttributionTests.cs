@@ -198,7 +198,8 @@ public sealed class GemDamageAttributionTests : IDisposable
                 _pending.Clear();
                 foreach (var h in toApply)
                 {
-                    if ((_interest & CombatNative.Mask(CombatNative.Hurt)) != 0 && h.Origin == CombatOrigin.Game)
+                    if ((_interest & CombatNative.Mask(CombatNative.Hurt)) != 0
+                        && (h.Origin == CombatOrigin.Game || (h.Flags & CombatNative.DamageAsGameHit) != 0))
                     {
                         var hurt = new CombatNative.Event
                         {
@@ -988,6 +989,320 @@ public sealed class GemDamageAttributionTests : IDisposable
         });
     }
 
+    [Fact]
+    public void JoinedClientRelay_AcceptsGameTransportPadding_RejectsGarbageAndDuplicates_And_SurvivesFirstModUnload()
+    {
+        GemDamageRelay.ResetForTests();
+        GemDamageTracker.ResetForTests();
+
+        // Game-transport 4-byte frame alignment appends 1..3 zero bytes after InterestMsg (1-byte body).
+        var iw = new NetWriter();
+        GemDamageRelay.EncodeInterest(new GemDamageRelay.InterestMsg(true), iw);
+        var iBytes = iw.ToArray();
+        byte[] paddedInterest = [.. iBytes, 0, 0, 0];
+        var ir = new NetReader(paddedInterest);
+        Assert.True(GemDamageRelay.DecodeInterest(ref ir).Subscribed);
+
+        // Non-zero trailing byte or >3 padding bytes must still fail decoding.
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            byte[] bad = [.. iBytes, 1];
+            var r = new NetReader(bad);
+            GemDamageRelay.DecodeInterest(ref r);
+        });
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            byte[] bad = [.. iBytes, 0, 0, 0, 0];
+            var r = new NetReader(bad);
+            GemDamageRelay.DecodeInterest(ref r);
+        });
+
+        // Padded GemDamagePacket (up to 3 trailing zero bytes) decodes, non-zero trailing byte or duplicate type indices fail.
+        var samplePkt = new GemDamageRelay.GemDamagePacket(
+            0x1111u, 100u, 1u, FireGemId.Value, 5, (byte)GemImpactSlot.Held, (byte)GemDamageKind.Direct,
+            5001u, 25, 0u, (byte)CombatOrigin.Game, false, 10ul, "Gem of Fire", [(byte)DamageType.Fire], [25]);
+        var dw = new NetWriter();
+        GemDamageRelay.EncodeDamage(samplePkt, dw);
+        var dBytes = dw.ToArray();
+        byte[] paddedDmg = [.. dBytes, 0, 0];
+        var dr = new NetReader(paddedDmg);
+        Assert.Equal(25, GemDamageRelay.DecodeDamage(ref dr).Amount);
+
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            byte[] bad = [.. dBytes, 7];
+            var r = new NetReader(bad);
+            GemDamageRelay.DecodeDamage(ref r);
+        });
+
+        var dupPkt = samplePkt with { TypeIndices = [(byte)DamageType.Fire, (byte)DamageType.Fire], TypeAmounts = [10, 15] };
+        var dupW = new NetWriter();
+        GemDamageRelay.EncodeDamage(dupPkt, dupW);
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            var r = new NetReader(dupW.ToArray());
+            GemDamageRelay.DecodeDamage(ref r);
+        });
+
+        // StartClientTickWatch must NOT bind Client.Tick to whichever mod happened to subscribe first.
+        var sent = new List<GemDamageRelay.InterestMsg>();
+        GemDamageRelay.SendToServerHook = sent.Add;
+        GemDamageRelay.IsJoinedClient = () => true;
+
+        var modA = CreateMod("clientmod_a");
+        var modB = CreateMod("clientmod_b");
+        ModContext.CurrentMod = modA;
+        using var subA = Events.On<GemDamageEvent>(_ => { });
+        GemDamageRelay.OnLocalSubscriberChanged();
+
+        ModContext.CurrentMod = modB;
+        var subB = Events.On<GemDamageEvent>(_ => { });
+        GemDamageRelay.OnLocalSubscriberChanged();
+
+        // Check if Client.Tick has a handler registered with a null Mod (Kiln's own), or test unsubscribe pump after modA retires.
+        modA.Retire();
+        subA.Dispose();
+        subB.Dispose();
+        ModContext.CurrentMod = null;
+
+        // Confirm OnClientTick was registered with null Mod and was NOT removed when modA retired.
+        var clientHandlersField = typeof(Client).GetField("_handlers", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var arr = Assert.IsAssignableFrom<Array>(clientHandlersField.GetValue(null));
+        Assert.True(arr.Length > 0);
+        var modField = arr.GetValue(0)!.GetType().GetField("Mod")!;
+        Assert.Contains(arr.Cast<object>(), h =>
+        {
+            var fn = (Delegate)h.GetType().GetField("Fn")!.GetValue(h)!;
+            return fn.Method.Name == "OnClientTick" && modField.GetValue(h) is null;
+        });
+        typeof(GemDamageRelay).GetMethod("OnClientTick", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, [new TickInfo()]);
+        Assert.Equal(2, sent.Count);
+        Assert.False(sent[1].Subscribed);
+    }
+
+    [Fact]
+    public void DualGems_And_UnswappedBuffImpact_PreserveExactGemAndKind()
+    {
+        using var combat = new FakeCombatServer();
+        var ada = new EntityId(1);
+        var wolf = new EntityId(107);
+        combat.SetHealth(wolf, 300, 300);
+
+        var heldImpact = new EntityId(5101);
+        var ringImpact = new EntityId(5102);
+        var carrier1 = new EntityId(2101);
+        var carrier2 = new EntityId(2102);
+        var gemEnt1 = new EntityId(3101);
+        var gemEnt2 = new EntityId(3102);
+        var buffEnt = new EntityId(6101);
+        var spawnEnt = new EntityId(7101);
+        const uint heldImpactId = 0x10005501u;
+        const uint ringImpactId = 0x10005502u;
+        const uint buffHitImpactId = 0x10005503u;
+        const uint spawnHitImpactId = 0x10005504u;
+
+        var dotGuid = Guid.NewGuid();
+        var dotBuffId = AbilitiesNative.Fnv(dotGuid.ToByteArray());
+        _world.EquipGem(ada.Value, GemImpactSlot.Held, BleedingGemId, 11, carrier1, gemEnt1, heldImpact);
+        _world.EquipGem(ada.Value, GemImpactSlot.Ring1, SkullsGemId, 14, carrier2, gemEnt2, ringImpact);
+        _world.Parents[buffEnt.Value] = heldImpact.Value;
+        _world.Parents[spawnEnt.Value] = ringImpact.Value;
+        GemDamageTracker.ResolveBuffEntityHook = (t, id) => t == wolf && id == dotBuffId ? buffEnt : EntityId.None;
+
+        var gemEvents = new List<GemDamageEvent>();
+        using var subGem = Events.On<GemDamageEvent>(gemEvents.Add);
+        combat.Step();
+
+        var heldRef = new ImpactRef(heldImpactId, 0xAAAA, heldImpact, ada);
+        var ringRef = new ImpactRef(ringImpactId, 0xAAAB, ringImpact, ada);
+        GemDamageTracker.OnImpactStarted(heldRef, combat.CurrentStep);
+        GemDamageTracker.OnImpactStarted(ringRef, combat.CurrentStep);
+        GemDamageTracker.OnImpactNative(new ImpactBuffEvent(MakeBuffNative(heldRef, combat.CurrentStep, dotGuid, wolf.Value)), combat.CurrentStep);
+        GemDamageTracker.OnImpactNative(new ImpactSpawnEvent(MakeEntityNative(HashSpawnEntity, ringRef, combat.CurrentStep, (0, spawnEnt.Value))), combat.CurrentStep);
+
+        // Even while Held gem is STILL equipped (unswapped), an ImpactDamageEvent from buffEnt (whose Root is ada and Parent is heldImpact)
+        // must keep GemDamageKind.Buff and OriginEntity == buffEnt instead of being overwritten with Direct!
+        var buffRef = new ImpactRef(buffHitImpactId, 0xBBBB, buffEnt, ada);
+        GemDamageTracker.OnImpactStarted(buffRef, combat.CurrentStep);
+        GemDamageTracker.OnImpactNative(new ImpactDamageEvent(MakeEntityNative(HashApplyDamage, buffRef, combat.CurrentStep, (1, ada.Value), (2, wolf.Value))), combat.CurrentStep);
+
+        combat.Hit(wolf, 13, ada, buffEnt, buffHitImpactId);
+        combat.Hit(wolf, 19, ada, spawnEnt, spawnHitImpactId);
+        combat.Step();
+
+        Assert.Equal(2, gemEvents.Count);
+        var evBuff = gemEvents[0];
+        Assert.Equal(BleedingGemId, evBuff.Gem.Socket.Gem);
+        Assert.Equal(GemDamageKind.Buff, evBuff.Kind);
+        Assert.Equal(buffEnt, evBuff.OriginEntity);
+
+        var evSpawn = gemEvents[1];
+        Assert.Equal(SkullsGemId, evSpawn.Gem.Socket.Gem);
+        Assert.Equal(GemDamageKind.Spawned, evSpawn.Kind);
+        Assert.Equal(spawnEnt, evSpawn.OriginEntity);
+    }
+
+    [Fact]
+    public void TriggerScope_ForgottenBeginAttribution_DoesNotLeak_And_AsGameHitAttributesCleanly()
+    {
+        using var combat = new FakeCombatServer();
+        var mod = CreateMod("leakmod");
+        var ada = new EntityId(1);
+        var bob = new EntityId(2);
+        var wolf = new EntityId(108);
+        combat.SetHealth(wolf, 300, 300);
+
+        var gemImpact = new EntityId(5201);
+        var carrier = new EntityId(2201);
+        var gemEntity = new EntityId(3201);
+
+        GemTriggerContext? capturedCtx = null;
+        ModContext.CurrentMod = mod;
+        var handle = Gems.Register(new GemDefinition
+        {
+            Id = "leakmod:leaky",
+            BaseOn = "T1_Gem_GemOfFire",
+            DisplayName = "Leaky Gem",
+            Trigger = GemTrigger.OnHit(),
+            OnTrigger = ctx =>
+            {
+                capturedCtx = ctx;
+                // Intentionally omit `using` / Dispose and throw! Must not leak onto subsequent calls.
+                _ = Gems.BeginAttribution(ctx);
+                throw new InvalidOperationException("handler faulted with leaked scope");
+            },
+        });
+        _world.EquipGem(ada.Value, GemImpactSlot.Held, handle.Item, 4, carrier, gemEntity, gemImpact);
+
+        var gemEvents = new List<GemDamageEvent>();
+        var hurtAttribs = new List<GemAttribution?>();
+        using var subGem = Events.On<GemDamageEvent>(gemEvents.Add);
+        using var subHurt = Events.On<EntityHurtEvent>(h => hurtAttribs.Add(Gems.Attribute(h)));
+
+        Span<byte> payload = stackalloc byte[GemHit.Size];
+        BitConverter.GetBytes(ada.Value).CopyTo(payload[0..4]);
+        BitConverter.GetBytes(wolf.Value).CopyTo(payload[4..8]);
+        BitConverter.GetBytes(wolf.Value).CopyTo(payload[8..12]);
+        BitConverter.GetBytes(-20).CopyTo(payload[12..16]);
+        payload[40] = 1;
+        var prog = GemRegistry.ProgramOf(GemTriggerKind.Hit);
+        _backend.Signals!(new ImpactSignalEvent(new ImpactRef(0x10006601u, prog.Id, gemImpact, ada), prog.Tag, 1, 0x32940becu, payload.ToArray(), combat.CurrentStep));
+
+        // Unrelated player Bob hits wolf on tick thread -> must NOT inherit Ada's leaked scope!
+        _ = Combat.Damage(wolf, 15, bob);
+        combat.Step();
+        Assert.Empty(gemEvents);
+        Assert.Single(hurtAttribs);
+        Assert.Null(hurtAttribs[0]);
+
+        // Also test WithAttribution when inner action leaks BeginAttribution and throws.
+        Assert.NotNull(capturedCtx);
+        Assert.Throws<InvalidOperationException>(() => Gems.WithAttribution(capturedCtx!, () =>
+        {
+            _ = Gems.BeginAttribution(capturedCtx!);
+            throw new InvalidOperationException("boom");
+        }));
+        _ = Combat.Damage(wolf, 12, bob);
+        combat.Step();
+        Assert.Empty(gemEvents);
+
+        // Now test AsGameHit inside attribution scope with EntityHurtEvent subscribed.
+        hurtAttribs.Clear();
+        Gems.WithAttribution(capturedCtx!, () =>
+        {
+            _ = Combat.Damage(wolf, 24, ada, new DamageOptions { AsGameHit = true });
+        });
+        combat.Step();  // FakeCombatServer delivers EntityHurtEvent then applies and delivers Damaged
+        Assert.Single(hurtAttribs);
+        Assert.NotNull(hurtAttribs[0]);
+        Assert.Equal(GemDamageKind.ModHandler, hurtAttribs[0]!.Kind);
+
+        var ev = Assert.Single(gemEvents);
+        Assert.Equal(24, ev.Amount);
+        Assert.Equal(GemDamageKind.ModHandler, ev.Kind);
+    }
+
+    [Fact]
+    public void WeakspotPartMismatch_CanceledCalcCleanup_And_UnknownDisplayNameDoesNotPoisonCatalog()
+    {
+        using var combat = new FakeCombatServer();
+        var ada = new EntityId(1);
+        var boss = new EntityId(109);
+        var weakspot = new EntityId(110);
+        combat.SetHealth(weakspot, 100, 100);
+
+        var gemImpact = new EntityId(5301);
+        var carrier = new EntityId(2301);
+        var gemEntity = new EntityId(3301);
+        const uint impactId = 0x10007701u;
+        const uint canceledImpactId = 0x10007702u;
+
+        // Unknown gem item not in catalog yet: DisplayName must be non-null fallback, and must NOT poison later catalog entry.
+        var lateGemId = new ItemId(0x79990001u);
+        _world.EquipGem(ada.Value, GemImpactSlot.Held, lateGemId, 3, carrier, gemEntity, gemImpact);
+        GemDamageTracker.EnsureActivated();
+        GemDamageTracker.OnImpactStarted(new ImpactRef(impactId, 0xAAAA, gemImpact, ada), combat.CurrentStep);
+        var initialAttrib = Gems.AttributeEntity(gemImpact);
+        Assert.NotNull(initialAttrib);
+        Assert.Equal($"Gem (0x{lateGemId.Value:x8})", initialAttrib!.DisplayName);
+
+        // Now catalog learns the gem name (e.g. via CacheDisplayName or later Gems.Catalog refresh).
+        _world.Catalog.Add(new ItemInfo(lateGemId, "T1_Gem_Late", "Late Mod Gem", 1, ItemCategory.WeaponGem, ItemRarity.Common, false, 1, 105, 0, 0, Guid.NewGuid()));
+        GemReads.Forget();
+        GemDamageTracker.RememberEquipped(Gems.Equipped(ada));
+        var updatedAttrib = Gems.AttributeEntity(gemImpact);
+        Assert.NotNull(updatedAttrib);
+        Assert.Equal("Late Mod Gem", updatedAttrib!.DisplayName);
+
+        // Weakspot part mismatch: EntityHurtEvent has Target=boss, Part=weakspot, while EntityDamagedEvent has Target=weakspot.
+        var gemEvents = new List<GemDamageEvent>();
+        using var subGem = Events.On<GemDamageEvent>(gemEvents.Add);
+
+        RunWorkerDamageCalc(ada.Value, weakspot.Value, impactId, 40, fire: 30f, cut: 10f);
+        var hurtSub = Events.On<EntityHurtEvent>(h =>
+        {
+            if (h.ImpactId == canceledImpactId) h.Cancel();
+            else h.Amount = 16;  // modified!
+        });
+        using (hurtSub)
+        {
+            // Emit canceled CalcParts + canceled EntityHurtEvent -> must not emit GemDamageEvent or retain CalcParts.
+            RunWorkerDamageCalc(ada.Value, weakspot.Value, canceledImpactId, 20, fire: 20f);
+            combat.Hit(weakspot, 20, ada, gemImpact, canceledImpactId);
+            combat.Step();
+            Assert.Empty(gemEvents);
+
+            // Weakspot hit where EntityHurtEvent reports Target=boss, Part=weakspot, followed by EntityDamagedEvent Target=weakspot.
+            var hurtEv = new CombatNative.Event
+            {
+                Size = (uint)Marshal.SizeOf<CombatNative.Event>(),
+                Kind = CombatNative.Hurt,
+                Id = 9001,
+                Target = boss.Value,
+                Part = weakspot.Value,
+                Attacker = ada.Value,
+                Source = gemImpact.Value,
+                Amount = 40,
+                HealthBefore = 100,
+                HealthMax = 100,
+                ImpactId = impactId,
+                Step = combat.CurrentStep,
+            };
+            var parts = new DamageVector([10f, 0f, 0f, 30f]);
+            typeof(GemDamageTracker).GetMethod("OnHurt", BindingFlags.NonPublic | BindingFlags.Static)!
+                .Invoke(null, [new EntityHurtEvent(hurtEv, parts)]);
+
+            combat.EmitRawDamaged(weakspot, 16, ada, gemImpact, impactId);
+            combat.Step();
+        }
+
+        var ev = Assert.Single(gemEvents);
+        Assert.Equal(16, ev.Amount);
+        Assert.Equal(12, ev.DamageByType[DamageType.Fire]);
+        Assert.Equal(4, ev.DamageByType[DamageType.Cut]);
+    }
+
     private static unsafe GemAttribution? EvalDamageCalc(uint attacker, uint target, uint impactId)
     {
         DamageNative.Hit hit = new() { Size = (uint)sizeof(DamageNative.Hit), Attacker = attacker, Target = target, ImpactId = impactId };
@@ -1004,7 +1319,7 @@ public sealed class GemDamageAttributionTests : IDisposable
             Attacker = attacker,
             Target = target,
             ImpactId = impactId,
-            Amount = amount,
+            Amount = -amount,
         };
         hit.Final[(int)DamageType.Fire] = fire;
         hit.Final[(int)DamageType.Cut] = cut;
@@ -1012,8 +1327,6 @@ public sealed class GemDamageAttributionTests : IDisposable
         var calc = new DamageCalculation(p);
         var res = Gems.Attribute(in calc);
         DamageDispatch.Run(p);
-        if (DamageDispatch.GemDamageCalcObserver is { } obs)
-            obs(p->ImpactId, new EntityId(p->Target), new DamageVector(p->Final), p->Amount);
         return res;
     }
 }

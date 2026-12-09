@@ -143,4 +143,52 @@ public sealed class GemDamageHarnessTests : IDisposable
         Assert.Equal("Spark Gem", ev.DisplayName);
         Assert.Equal(ev.Attribution, kiln.Run(() => Gems.Attribute(damagedEvents[0])));
     }
+
+    private sealed class OffTickBackend(IKilnBackend inner, int workerId) : IKilnBackend
+    {
+        public string Version => inner.Version;
+        public bool IsTickThread => Environment.CurrentManagedThreadId != workerId && inner.IsTickThread;
+        public bool HasFeature(string name) => inner.HasFeature(name);
+        public void Log(ulong owner, LogLevel level, string text) => inner.Log(owner, level, text);
+        public nint Service(string name, uint minVersion) => inner.Service(name, minVersion);
+    }
+
+    [Fact]
+    public async Task WorkerThreadFirstActivation_StillPrimesEquippedGems_AndHooksTickAfterServiceTickReset()
+    {
+        using var kiln = new KilnHarness();
+        var ada = kiln.Players.Join("Ada", 76561198000010100);
+        var wolf = kiln.Entities.Create(new WorldPosition(4, 0, 0));
+        kiln.Combat.SetHealth(wolf, 150, 150);
+        kiln.Step();
+
+        var gemImpact = kiln.Entities.Create();
+        var carrier = kiln.Entities.Create();
+        var gemEntity = kiln.Entities.Create();
+        _world.Equip(ada.Entity.Value, new ItemId(0x75000001u), 6, carrier, gemEntity, gemImpact);
+
+        // Activate GemDamageTracker for the first time from a worker thread (e.g. Combat.OnDamageCalculated).
+        var savedBackend = Backend.Current;
+        try
+        {
+            await Task.Run(() =>
+            {
+                Backend.Current = new OffTickBackend(savedBackend, Environment.CurrentManagedThreadId);
+                Assert.False(Game.IsTickThread);
+                _ = Gems.AttributeHit(ada.Entity, gemImpact, 0);
+            });
+        }
+        finally
+        {
+            Backend.Current = savedBackend;
+        }
+
+        // Tick thread runs ServiceTick -> SyncCombatInterest must still prime Ada's already-equipped gem!
+        kiln.Step();
+
+        var attrib = kiln.Run(() => Gems.AttributeEntity(gemImpact));
+        Assert.NotNull(attrib);
+        Assert.Equal(ada.Entity, attrib!.Player);
+        Assert.Equal(new ItemId(0x75000001u), attrib.Gem.Socket.Gem);
+    }
 }
