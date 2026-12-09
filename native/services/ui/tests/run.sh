@@ -45,6 +45,8 @@ bash "$here/vk_oom_test.sh"
 bash "$here/vk_vsync_test.sh"
 # Async multi-buffered ImGui texture uploads: slow fences (~3 FPS), full-ring deferral, VUID-00040 pool safety, and teardown drain.
 bash "$here/vk_upload_test.sh"
+# RTSS-safe Vulkan entry stubs: every swap_in/vk_install hook uses a 16-byte-aligned shadow-home stub without 0x55 or ICF folding.
+PYTHONDONTWRITEBYTECODE=1 python3 -I "$here/vk_rtss_stubs_test.py"
 # the overlay's image budget: the descriptor pool holds every image Kiln lets exist, uploads spread over frames (image_budget.h)
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$here/image_budget_test.cpp" -o "$out/image_budget_test"
 "$out/image_budget_test" "$here/../vk.cpp"
