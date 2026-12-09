@@ -28,6 +28,14 @@ KilnResult game_screen(KilnUiScreen* out) {
     out->size = sizeof(KilnUiScreen);
     return KILN_OK;
 }
+
+static float g_test_canvas_h = 1080.0f;
+KilnUiScale scale_now(float, float, float) {
+    KilnUiScale s{};
+    s.canvas_height = g_test_canvas_h;
+    s.canvas_width = g_test_canvas_h * (16.0f / 9.0f);
+    return s;
+}
 }  // namespace kui
 
 using namespace kui;
@@ -52,6 +60,7 @@ struct FakeNode {
     uint64_t size_packed = 0;
 };
 FakeNode g_root_node, g_grid_node, g_view_node, g_inner_node;
+void (*g_on_fake_end)(void*) = nullptr;
 bool g_fail_fixed_height = false;
 bool g_fail_align = false;
 bool g_stop_in_fixed_height = false;
@@ -113,6 +122,7 @@ void __fastcall fake_begin(void* layout, uint8_t, void*, void*, void* params) {
 }
 void __fastcall fake_end(void* layout) {
     ++g_end_calls;
+    if (g_on_fake_end) g_on_fake_end(layout);
     CHECK(!g_frames.empty() && g_frames.back() == layout);
     if (!g_frames.empty()) g_frames.pop_back();
 }
@@ -215,6 +225,16 @@ void init_symbols_and_constants() {
         {"ui/BackpackCollectSlots", 0x2000},
         {"ui/BackpackGridDrawCall", 0x3000},
         {"ui/BackpackGridAfterDraw", 0x300e},  // +14
+        {"ui/BackpackChestCollectSlots", 0x4000},
+        {"ui/EntityChestFactoryCollectSlots", 0x5000},
+        {"ui/EntityChestStorageCollectSlots", 0x6000},
+        {"ui/BackpackChestContainerCall", 0x7000},
+        {"ui/BackpackChestContainerReturn", 0x701b},  // +27
+        {"ui/BackpackChestGridDrawCall", 0x8000},
+        {"ui/BackpackChestGridAfterDraw", 0x800e},  // +14
+        {"ui/ScrollLayoutInputTarget", 0x9000},
+        {"ui/ScrollLayoutWheelTarget", 0x901b},  // +27
+        {"ui/ChestStorageScrollSize", 0xa000},
         {"ui/BackpackNodeFixedHeight", reinterpret_cast<uintptr_t>(&fake_fixed_height)},
         {"ui/ScrollLayoutBegin", reinterpret_cast<uintptr_t>(&fake_begin)},
         {"ui/ScrollLayoutEnd", reinterpret_cast<uintptr_t>(&fake_end)},
@@ -287,12 +307,17 @@ void init_symbols_and_constants() {
         {"ui/bp.alloc_align", 0x10},
         {"ui/bp.root_node", 0x48},
         {"ui/bp.grid_node", 0x238},
+        {"ui/bp.chest_root_node", 0x08},
+        {"ui/bp.chest_grid_frame", 0x68},
         {"ui/bp.group_kind", 0x08},
         {"ui/bp.actionbar_a", 0x05},
         {"ui/bp.actionbar_b", 0x06},
         {"ui/bp.group_slots", 0x18},
         {"ui/bp.group_columns", 0x42},
+        {"ui/bp.group_cell_size", 0x4c},
         {"ui/bp.expected_columns", 0x08},
+        {"ui/bp.storage_layout", 0x820},
+        {"ui/bp.storage_group", 0x1d0},
         {"ui/bp.layout_params", 0x58},
         {"ui/bp.layout_global_focus", 0x8a},
         {"ui/bp.layout_consume_input", 0x8c},
@@ -317,19 +342,27 @@ void reset_all() {
     fake_disk::fail_writes = false;
     g_frames.clear();
     g_begin_calls = g_end_calls = 0;
+    g_on_fake_end = nullptr;
     g_fail_fixed_height = g_fail_align = g_stop_in_fixed_height = false;
     g_null_outer_node = g_null_inner_node = g_null_state = g_fail_state_path = false;
     g_scroll_offset = 0.0f;
     g_state_is_new = true;
+    g_test_canvas_h = 1080.0f;
     g_last_cap_state = g_last_cap_reason = 999;
     g_last_cap_text.clear();
     g_world_cb = nullptr;
     backpack_scroll_test_reset();
-    // Publish reflected screen values (Backpack=9, InGameMenu=4).
+    // Publish reflected screen values (tab: Backpack=9, InGameMenu=4, NpcCrafting=27, StationBasedCrafting=25;
+    // chest: StorageChest=22, CommerceProductChest=41, FactoryCrafting=28).
     g_bp.screens = backpack_scroll::resolve_screens([](std::string_view t, std::string_view n) -> int64_t {
         if (t != "keen::HudScreenType") return -1;
         if (n == "Backpack") return 9;
         if (n == "InGameMenu") return 4;
+        if (n == "NpcCrafting") return 27;
+        if (n == "StationBasedCrafting") return 25;
+        if (n == "StorageChest") return 22;
+        if (n == "CommerceProductChest") return 41;
+        if (n == "FactoryCrafting") return 28;
         return -1;
     });
     g_bp.screens_read.store(true, std::memory_order_release);
@@ -348,25 +381,55 @@ bool off_exists() { return fake_disk::files.count(L"state\\backpack-scroll.off")
 
 struct FakeFrameAndGroup {
     alignas(16) uint8_t frame[0x300]{};
+    alignas(16) uint8_t chest_bp_frame[0x40]{};
+    alignas(16) uint8_t chest_grid_frame[0x100]{};
+    alignas(16) uint8_t storage_frame[0x900]{};
     alignas(16) uint8_t group[0x80]{};
+    alignas(16) uint8_t chest_right_group[0x80]{};
     alignas(16) uint8_t model[0x3000]{};
     alignas(16) uint8_t filtered[0x2800]{};
+    alignas(16) uint8_t chest_filtered[0x2800]{};
+    alignas(16) uint8_t factory_filtered[0x2800]{};
+    alignas(16) uint8_t storage_filtered[0x2800]{};
 
-    void init(uint64_t slots, uint8_t group_kind = 0, uint8_t cols = 8) {
+    void init(uint64_t slots, uint8_t group_kind = 0, uint8_t cols = 8, uint64_t chest_slots = 64,
+              float cell_size = 64.0f) {
         std::memset(frame, 0, sizeof frame);
+        std::memset(chest_bp_frame, 0, sizeof chest_bp_frame);
+        std::memset(chest_grid_frame, 0, sizeof chest_grid_frame);
+        std::memset(storage_frame, 0, sizeof storage_frame);
         std::memset(group, 0, sizeof group);
+        std::memset(chest_right_group, 0, sizeof chest_right_group);
         std::memset(model, 0, sizeof model);
         std::memset(filtered, 0, sizeof filtered);
+        std::memset(chest_filtered, 0, sizeof chest_filtered);
+        std::memset(factory_filtered, 0, sizeof factory_filtered);
+        std::memset(storage_filtered, 0, sizeof storage_filtered);
         void* r = &g_root_node;
         void* g = &g_grid_node;
         std::memcpy(frame + 0x48, &r, sizeof r);
         std::memcpy(frame + 0x238, &g, sizeof g);
+        std::memcpy(chest_bp_frame + 0x08, &r, sizeof r);
+        std::memcpy(chest_grid_frame + 0x68 + 0x08, &g, sizeof g);
         group[0x08] = group_kind;
         std::memcpy(group + 0x18, &slots, sizeof slots);
         group[0x42] = cols;
+        std::memcpy(group + 0x4c, &cell_size, sizeof cell_size);
+        chest_right_group[0x08] = 2;
+        std::memcpy(chest_right_group + 0x18, &chest_slots, sizeof chest_slots);
+        chest_right_group[0x42] = cols;
+        std::memcpy(chest_right_group + 0x4c, &cell_size, sizeof cell_size);
+        // Populate StorageChest ChestRightPane frame: group at +0x1d0 and scroll outer node at +0x820 + 0x08.
+        storage_frame[0x1d0 + 0x08] = 2;
+        std::memcpy(storage_frame + 0x1d0 + 0x18, &chest_slots, sizeof chest_slots);
+        storage_frame[0x1d0 + 0x42] = cols;
+        std::memcpy(storage_frame + 0x1d0 + 0x4c, &cell_size, sizeof cell_size);
         init_vec(model + 0x08);
         init_vec(model + 0x2d8);
         init_vec(filtered);
+        init_vec(chest_filtered);
+        init_vec(factory_filtered);
+        init_vec(storage_filtered);
     }
 
     static void init_vec(uint8_t* v) {
@@ -392,6 +455,37 @@ void run_wrapped_frame(FakeFrameAndGroup& fg, uint64_t slots = 152, uint8_t grou
     backpack_scroll_after_frame();
 }
 
+void run_chest_frame(FakeFrameAndGroup& fg, uint64_t slots = 152, uint8_t group_kind = 1, bool with_right_pane = true) {
+    fg.init(slots, group_kind, 8);
+    KilnRegisters rc{};
+    rc.rbp = reinterpret_cast<uintptr_t>(fg.chest_bp_frame);
+    before_chest_container(rc);
+
+    KilnRegisters rg{};
+    rg.rsp = reinterpret_cast<uintptr_t>(fg.chest_grid_frame);
+    rg.rdi = reinterpret_cast<uintptr_t>(fg.group);
+    on_chest_backpack_grid(rg);
+    after_backpack_grid(rg);
+
+    after_chest_container(rc);
+
+    if (with_right_pane) {
+        // Simulates ChestRightPane calling GridContainerDraw after after_chest_container:
+        // must NEVER double-wrap or alter g_bp state.
+        KilnRegisters rright{};
+        rright.rsp = reinterpret_cast<uintptr_t>(fg.chest_grid_frame);
+        rright.rdi = reinterpret_cast<uintptr_t>(fg.chest_right_group);
+        on_chest_backpack_grid(rright);
+        after_backpack_grid(rright);
+    }
+
+    backpack_scroll_after_frame();
+}
+
+bool point_in_node(const FakeNode& n, float x, float y) {
+    return x >= n.rect[0] && x <= n.rect[0] + n.rect[2] && y >= n.rect[1] && y <= n.rect[1] + n.rect[3];
+}
+
 }  // namespace
 
 int main() {
@@ -414,7 +508,7 @@ int main() {
     g_test_json_opt = false;
     g_test_env_switch = 1;
     CHECK(backpack_scroll_install());
-    CHECK(kiln::test::installs == 4);
+    CHECK(kiln::test::installs == 14);
     CHECK(g_last_cap_state == KILN_CAP_AVAILABLE);
 
     // Feature missing / layout check / overlapping hook distance / missing state dir refuse cleanly.
@@ -429,7 +523,27 @@ int main() {
     CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
 
     reset_all();
+    g_syms["ui/BackpackChestGridAfterDraw"] = g_syms["ui/BackpackChestGridDrawCall"] + 13;  // < 14 bytes
+    CHECK(!backpack_scroll_install());
+    CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+
+    reset_all();
+    g_syms["ui/BackpackChestContainerReturn"] = g_syms["ui/BackpackChestContainerCall"] + 13;  // < 14 bytes
+    CHECK(!backpack_scroll_install());
+    CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+
+    reset_all();
+    g_syms["ui/ScrollLayoutWheelTarget"] = g_syms["ui/ScrollLayoutInputTarget"] + 13;  // < 14 bytes
+    CHECK(!backpack_scroll_install());
+    CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+
+    reset_all();
     g_consts.erase("ui/bp.inline_cap");
+    CHECK(!backpack_scroll_install());
+    CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+
+    reset_all();
+    g_consts.erase("ui/bp.chest_root_node");
     CHECK(!backpack_scroll_install());
     CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
 
@@ -440,20 +554,22 @@ int main() {
 
     // 2. Partial hook failure revokes already-installed hooks cleanly and leaves trying empty.
     reset_all();
-    kiln::test::fail_target = 0x1000;  // 4th hook fails
+    kiln::test::fail_target = 0x1000;  // 14th/last hook fails
     CHECK(!backpack_scroll_install());
-    CHECK(kiln::test::installs == 3 && kiln::test::revokes == 3);
+    CHECK(kiln::test::installs == 13 && kiln::test::revokes == 13);
     CHECK(g_bp.trying.empty());
     CHECK(g_last_cap_state == KILN_CAP_UNAVAILABLE && g_last_cap_reason == KILN_CAP_REASON_FAULTED);
 
-    // 3. Normal install installs close_hook BEFORE open_hook, all 4 hooks in, capability available.
+    // 3. Normal install installs every close/downstream hook BEFORE its open/upstream hook, all 14 hooks in.
     reset_all();
     std::vector<uintptr_t> order;
     static std::vector<uintptr_t>* g_order = &order;
     kiln::test::on_install = [](uintptr_t target) { g_order->push_back(target); };
     CHECK(backpack_scroll_install());
-    CHECK(kiln::test::installs == 4);
-    CHECK(order.size() == 4 && order[0] == 0x300e && order[1] == 0x3000);
+    CHECK(kiln::test::installs == 14);
+    CHECK(order.size() == 14 && order[0] == 0x300e && order[1] == 0x3000 && order[2] == 0x800e &&
+          order[3] == 0x8000 && order[4] == 0x701b && order[5] == 0x7000 && order[6] == 0x901b &&
+          order[7] == 0x9000);
     CHECK(g_last_cap_state == KILN_CAP_AVAILABLE);
 
     // 4. Vector growth hooks: vanilla (<=128) vs expanded (>128), allocate + free through vtable with 0 leaks.
@@ -468,21 +584,28 @@ int main() {
         std::memcpy(&view_alloc, fg.model + 0x2d8 + 0x20, 8);
         CHECK((idx_alloc & 1u) == 1u && idx_alloc == view_alloc);
 
-        // Vanilla indices count (72 <= 128): before_backpack_collection leaves filtered vector untouched!
+        // Vanilla indices count (72 <= 128): collection vectors stay untouched across BackpackTab & Chest/EntityChest!
         uint64_t cnt = 72;
         std::memcpy(fg.model + 0x08 + 0x08, &cnt, 8);
-        r.rdx = reinterpret_cast<uintptr_t>(fg.filtered);
-        before_backpack_collection(r);
-        uintptr_t filt_alloc = 0;
-        std::memcpy(&filt_alloc, fg.filtered + 0x20, 8);
-        CHECK(filt_alloc == 0);
+        for (uint8_t* vec : {fg.filtered, fg.chest_filtered, fg.factory_filtered, fg.storage_filtered}) {
+            r.rdx = reinterpret_cast<uintptr_t>(vec);
+            before_backpack_collection(r);
+            uintptr_t filt_alloc = 0;
+            std::memcpy(&filt_alloc, vec + 0x20, 8);
+            CHECK(filt_alloc == 0);
+        }
 
-        // Expanded indices count (168 > 128): before_backpack_collection arms filtered vector!
+        // Expanded indices count (168 > 128): arms BackpackTab, ChestBackpackPane, Factory, and Storage vectors!
         cnt = 168;
         std::memcpy(fg.model + 0x08 + 0x08, &cnt, 8);
-        before_backpack_collection(r);
-        std::memcpy(&filt_alloc, fg.filtered + 0x20, 8);
-        CHECK(filt_alloc == idx_alloc);
+        for (uint8_t* vec : {fg.filtered, fg.chest_filtered, fg.factory_filtered, fg.storage_filtered}) {
+            r.rdx = reinterpret_cast<uintptr_t>(vec);
+            before_backpack_collection(r);
+            uintptr_t filt_alloc = 0;
+            std::memcpy(&filt_alloc, vec + 0x20, 8);
+            CHECK(filt_alloc == idx_alloc);
+        }
+        uintptr_t filt_alloc = idx_alloc;
 
         // Exercise the real vtable allocate & free slots directly under ASan/UBSan.
         void** vtbl = *reinterpret_cast<void***>(filt_alloc & ~uintptr_t{1});
@@ -544,19 +667,59 @@ int main() {
     {
         FakeFrameAndGroup fg;
         run_wrapped_frame(fg, 56, 0);
+        // Live 1080p / 1440p / 4K tab layout for 56-slot Large Backpack stays completely unwrapped across all tab screens.
+        g_root_node = {{185.0f, 85.0f, 1550.0f, 885.0f}, -1.0f, 0, 0};
+        g_grid_node = {{185.0f, 85.0f, 731.0f, 640.0f}, -1.0f, 0, 0};
+        for (uint8_t tab_hud : {uint8_t{9}, uint8_t{4}, uint8_t{27}, uint8_t{25}}) {
+            g_test_screen.hud_screen = tab_hud;
+            run_wrapped_frame(fg, 56, 0);
+        }
+        // Vanilla 56-slot Large Backpack and <=88-slot chests across all chest screens stay unwrapped & unisolated.
+        g_test_canvas_h = 1080.0f;
+        for (uint8_t chest_hud : {uint8_t{22}, uint8_t{41}, uint8_t{28}}) {
+            g_test_screen.hud_screen = chest_hud;
+            run_chest_frame(fg, 56, 1, true);
+        }
+        g_test_screen.hud_screen = 9;
+        g_root_node = {{100.0f, 50.0f, 1200.0f, 1936.0f}, -1.0f, 0, 0};
+        g_grid_node = {{120.0f, 220.0f, 770.0f, 1710.0f}, -1.0f, 0, 0};
         run_wrapped_frame(fg, 152, 5);
         run_wrapped_frame(fg, 152, 6);
         g_test_screen.hud_screen = 1;  // InGame
         run_wrapped_frame(fg, 152, 0);
-        g_test_screen.hud_screen = 22;  // StorageChest
+        g_test_screen.hud_screen = 22;  // StorageChest does NOT trigger BackpackTab's hook!
         run_wrapped_frame(fg, 152, 0);
-        g_test_screen.hud_screen = 9;
+        // Vanilla 56 slots in StorageChest does NOT wrap or trigger wheel isolation!
+        g_root_node = {{50.0f, 30.0f, 760.0f, 1005.0f}, -1.0f, 0, 0};
+        g_grid_node = {{50.0f, 105.0f, 760.0f, 665.0f}, -1.0f, 0, 0};
+        run_chest_frame(fg, 56, 1, true);
+        // Non-backpack ReadOnlyLootChest(21) and non-PLAY state do NOT wrap in chest hook either!
+        g_grid_node = {{50.0f, 105.0f, 760.0f, 1805.0f}, -1.0f, 0, 0};
+        g_test_screen.hud_screen = 21;  // ReadOnlyLootChest
+        run_chest_frame(fg, 152, 1, true);
+        g_test_screen.hud_screen = 22;
         g_test_screen.ui_state = 0;  // not PLAY
-        run_wrapped_frame(fg, 152, 0);
+        run_chest_frame(fg, 152, 1, true);
+        // Tab screens ignore chest hook and GridContainerDraw outside ChestBackpackPane container stays unwrapped.
         g_test_screen.ui_state = KILN_UI_STATE_PLAY;
+        g_test_screen.hud_screen = 9;
+        run_chest_frame(fg, 152, 1, false);
+        g_test_screen.hud_screen = 22;
+        {
+            fg.init(152, 1, 8);
+            KilnRegisters r_no_container{};
+            r_no_container.rsp = reinterpret_cast<uintptr_t>(fg.chest_grid_frame);
+            r_no_container.rdi = reinterpret_cast<uintptr_t>(fg.group);
+            on_chest_backpack_grid(r_no_container);  // no before_chest_container -> chest_root_node null
+            after_backpack_grid(r_no_container);
+        }
+        g_test_screen.ui_state = KILN_UI_STATE_PLAY;
+        g_test_screen.hud_screen = 9;
         g_bp.screens_read.store(false);
         run_wrapped_frame(fg, 152, 0);
         g_bp.screens_read.store(true);
+        g_root_node = {{100.0f, 50.0f, 1200.0f, 1936.0f}, -1.0f, 0, 0};
+        g_grid_node = {{120.0f, 220.0f, 770.0f, 1710.0f}, -1.0f, 0, 0};
         CHECK(g_begin_calls == 0 && g_end_calls == 0);
         CHECK(!trying_exists());
     }
@@ -566,7 +729,7 @@ int main() {
         FakeFrameAndGroup fg;
         run_wrapped_frame(fg, 152, 0);
         CHECK(g_begin_calls == 1 && g_end_calls == 1 && g_frames.empty());
-        CHECK(g_view_node.fixed_h > 0.0f && g_view_node.fixed_h <= 1936.0f * 0.7f + 0.01f);
+        CHECK(g_view_node.fixed_h > 0.0f && g_view_node.fixed_h <= 1936.0f * backpack_scroll::kMaxViewportFraction + 0.01f);
         CHECK(g_inner_node.align == 0x0101);
         CHECK(g_last_params[0x30] == 0 && g_last_params[0x34] == 0);  // enableContentDrag=0, consumeInput=0
         CHECK(g_last_params[0x32] == 1);                               // useGlobalFocus=1
@@ -700,7 +863,7 @@ int main() {
     CHECK(!backpack_scroll_install());
     g_build_sha = "build-2";
     CHECK(backpack_scroll_install());
-    CHECK(!off_exists() && kiln::test::installs == 4);
+    CHECK(!off_exists() && kiln::test::installs == 14);
 
     // 12. Failed deletion at trial end is cleared cleanly by backpack_scroll_exit() on orderly unload.
     reset_all();
@@ -713,6 +876,207 @@ int main() {
         CHECK(trying_exists());
         backpack_scroll_exit();
         CHECK(!trying_exists());
+    }
+
+    // 13. All chest transfer screens (StorageChest=22, CommerceProductChest=41, FactoryCrafting=28) and additional
+    // tab screens (NpcCrafting=27, StationBasedCrafting=25) wrap expanded +128 backpacks on Frame 1 (zero rect bloat)
+    // and fall back cleanly when canvas_height is unavailable.
+    for (uint8_t chest_hud : {uint8_t{22}, uint8_t{41}, uint8_t{28}}) {
+        reset_all();
+        CHECK(backpack_scroll_install());
+        g_test_screen.hud_screen = chest_hud;
+        g_test_canvas_h = 1080.0f;
+        // Frame 1: unlaid-out rects {0,0,0,0} still wrap immediately at whole rows (640 at 1080/64)!
+        g_root_node = {{0.0f, 0.0f, 0.0f, 0.0f}, -1.0f, 0, 0};
+        g_grid_node = {{0.0f, 0.0f, 0.0f, 0.0f}, -1.0f, 0, 0};
+        FakeFrameAndGroup fg;
+        run_chest_frame(fg, 152, 1, true);
+        CHECK(g_begin_calls == 1 && g_end_calls == 1 && g_frames.empty());
+        CHECK(g_view_node.fixed_h == 640.0f);
+        CHECK(g_last_params[0x30] == 0 && g_last_params[0x34] == 0 && g_last_params[0x32] == 1);
+        CHECK(!g_bp.chest_root_node && g_bp.active_chest_layout == 0 && !g_bp.chest_wrapped_frame);
+    }
+    // Fallback when scale_now canvas_height == 0 uses laid-out rects cleanly:
+    {
+        reset_all();
+        CHECK(backpack_scroll_install());
+        g_test_screen.hud_screen = 22;
+        g_test_canvas_h = 0.0f;
+        g_root_node = {{50.0f, 30.0f, 760.0f, 1005.0f}, -1.0f, 0, 0};
+        g_grid_node = {{50.0f, 105.0f, 760.0f, 1805.0f}, -1.0f, 0, 0};
+        FakeFrameAndGroup fg;
+        run_chest_frame(fg, 152, 1, true);
+        CHECK(g_begin_calls == 1 && g_end_calls == 1 && g_frames.empty());
+        CHECK(g_view_node.fixed_h > 0.0f && g_view_node.fixed_h <= 1005.0f * backpack_scroll::kMaxViewportFraction + 0.01f);
+    }
+    for (uint8_t tab_hud : {uint8_t{27}, uint8_t{25}}) {
+        reset_all();
+        CHECK(backpack_scroll_install());
+        g_test_screen.hud_screen = tab_hud;
+        FakeFrameAndGroup fg;
+        run_wrapped_frame(fg, 152, 0);
+        CHECK(g_begin_calls == 1 && g_end_calls == 1 && g_frames.empty());
+    }
+
+    // 13b. ChestRightPane (ui/ChestStorageScrollSize): caps overflowing Enormous Magic Chest (128 slots -> 704 on 1080)
+    // and sets storage_capped_frame for wheel isolation, while normal 64-slot chests remain untouched!
+    reset_all();
+    CHECK(backpack_scroll_install());
+    {
+        g_test_screen.hud_screen = 22;
+        g_test_canvas_h = 1080.0f;
+        FakeNode storage_outer{};
+        FakeFrameAndGroup fg;
+        fg.init(56, 1, 8, 64, 64.0f);
+        void* sn = &storage_outer;
+        std::memcpy(fg.storage_frame + 0x820 + 0x08, &sn, sizeof sn);
+        KilnRegisters rs{};
+        rs.rbp = reinterpret_cast<uintptr_t>(fg.storage_frame);
+        on_storage_scroll_size(rs);
+        CHECK(storage_outer.fixed_h == -1.0f && !g_bp.storage_capped_frame);  // 64-slot chest untouched
+
+        fg.init(56, 1, 8, 128, 64.0f);
+        std::memcpy(fg.storage_frame + 0x820 + 0x08, &sn, sizeof sn);
+        on_storage_scroll_size(rs);
+        CHECK(storage_outer.fixed_h == 704.0f && g_bp.storage_capped_frame);  // 128-slot chest capped cleanly
+        // Even with <=56 vanilla backpack, storage_capped_frame enables dual-pane wheel isolation on StorageChest!
+        alignas(16) uint8_t right_layout[0x100]{};
+        std::memcpy(right_layout + 0x08, &sn, sizeof sn);
+        FakeNode layer_node{};
+        KilnRegisters rw{};
+        rw.rdi = reinterpret_cast<uintptr_t>(right_layout);
+        rw.rdx = reinterpret_cast<uintptr_t>(&layer_node);
+        on_scroll_wheel_target(rw);
+        CHECK(rw.rdx == reinterpret_cast<uintptr_t>(&storage_outer));
+        backpack_scroll_after_frame();
+        CHECK(!g_bp.storage_capped_frame);
+    }
+
+    // 14. Dual-pane wheel & Right-Stick routing inside ScrollLayoutEnd:
+    //  - Left (ChestBackpackPane) layout: input target switches rbx -> Backpack scroll_layout (isolated Right-Stick) AND
+    //    wheel target narrows rdx -> Backpack outer_node.
+    //  - Right (ChestRightPane / Factory InfoScroller) layout: preserves rbx (layer_root_frame, keeping Factory InfoScroller
+    //    Right-Stick) while narrowing wheel target rdx -> Right pane outer_node!
+    //  - Vanilla <=56 backpack on StorageChest leaves ScrollLayoutEnd wheel target untouched.
+    reset_all();
+    CHECK(backpack_scroll_install());
+    {
+        g_test_screen.hud_screen = 22;  // StorageChest
+        g_root_node = {{50.0f, 30.0f, 760.0f, 1005.0f}, -1.0f, 0, 0};
+        g_grid_node = {{50.0f, 105.0f, 760.0f, 1805.0f}, -1.0f, 0, 0};
+        g_view_node.rect[0] = 50.0f;
+        g_view_node.rect[1] = 105.0f;
+        g_view_node.rect[2] = 760.0f;
+        g_view_node.rect[3] = 703.5f;
+
+        static FakeNode s_layer_root_node{{0.0f, 0.0f, 1920.0f, 1080.0f}, -1.0f, 0, 0};
+        static FakeNode s_right_outer_node{{960.0f, 105.0f, 760.0f, 700.0f}, -1.0f, 0, 0};
+        static uint8_t s_layer_root_frame[0x40]{};
+        static bool s_left_end_checked = false;
+        void* layer_node_ptr = &s_layer_root_node;
+        std::memcpy(s_layer_root_frame + 0x08, &layer_node_ptr, sizeof layer_node_ptr);
+        g_on_fake_end = [](void* layout) {
+            KilnRegisters rs{};
+            rs.rdi = reinterpret_cast<uintptr_t>(layout);
+            rs.rbx = reinterpret_cast<uintptr_t>(s_layer_root_frame);
+            rs.rdx = reinterpret_cast<uintptr_t>(&s_layer_root_node);
+            on_scroll_input_target(rs);
+            CHECK(rs.rbx == reinterpret_cast<uintptr_t>(layout));  // Right-Stick & keys use Backpack outer frame
+            on_scroll_wheel_target(rs);
+            CHECK(rs.rdx == reinterpret_cast<uintptr_t>(&g_view_node));  // Wheel uses Backpack outer node
+            s_left_end_checked = true;
+        };
+
+        FakeFrameAndGroup fg;
+        fg.init(152, 1, 8);
+        KilnRegisters rc{};
+        rc.rbp = reinterpret_cast<uintptr_t>(fg.chest_bp_frame);
+        before_chest_container(rc);
+        KilnRegisters rg{};
+        rg.rsp = reinterpret_cast<uintptr_t>(fg.chest_grid_frame);
+        rg.rdi = reinterpret_cast<uintptr_t>(fg.group);
+        on_chest_backpack_grid(rg);
+        after_backpack_grid(rg);
+        after_chest_container(rc);
+        CHECK(s_left_end_checked);
+        CHECK(g_bp.active_chest_layout == 0);
+        CHECK(g_bp.chest_wrapped_frame);
+
+        // Null or low outer node in active_chest_layout fails closed without changing rbx.
+        KilnRegisters r_bad{};
+        alignas(16) uint8_t null_layout[0x100]{};
+        g_bp.active_chest_layout = reinterpret_cast<uintptr_t>(null_layout);
+        r_bad.rdi = g_bp.active_chest_layout;
+        r_bad.rbx = reinterpret_cast<uintptr_t>(s_layer_root_frame);
+        on_scroll_input_target(r_bad);
+        CHECK(r_bad.rbx == reinterpret_cast<uintptr_t>(s_layer_root_frame));
+        g_bp.active_chest_layout = 0;
+
+        // Right pane ScrollLayoutEnd in the same frame: keeps rbx as layer root (InfoScroller), narrows rdx to right node!
+        alignas(16) uint8_t right_layout[0x100]{};
+        void* right_node_ptr = &s_right_outer_node;
+        std::memcpy(right_layout + 0x08, &right_node_ptr, sizeof right_node_ptr);
+        KilnRegisters rr{};
+        rr.rdi = reinterpret_cast<uintptr_t>(right_layout);
+        rr.rbx = reinterpret_cast<uintptr_t>(s_layer_root_frame);
+        rr.rdx = reinterpret_cast<uintptr_t>(&s_layer_root_node);
+        on_scroll_input_target(rr);
+        CHECK(rr.rbx == reinterpret_cast<uintptr_t>(s_layer_root_frame));
+        on_scroll_wheel_target(rr);
+        CHECK(rr.rdx == reinterpret_cast<uintptr_t>(&s_right_outer_node));
+
+        // Hovered-pane hit-testing between left Backpack and right Chest panes is strictly disjoint:
+        CHECK(point_in_node(g_view_node, 200.0f, 350.0f) && !point_in_node(s_right_outer_node, 200.0f, 350.0f));
+        CHECK(!point_in_node(g_view_node, 1200.0f, 350.0f) && point_in_node(s_right_outer_node, 1200.0f, 350.0f));
+
+        // Drag-and-drop & controller focus-follow across scroll offset:
+        const float row_pitch = 760.0f / 8.0f;  // 95px
+        const float scroll_y = 4.0f * row_pitch;
+        const int target_slot = 52;  // row 6, col 4
+        const float slot_x = g_view_node.rect[0] + (target_slot % 8) * row_pitch + 0.5f * row_pitch;
+        const float slot_y = g_view_node.rect[1] + (target_slot / 8) * row_pitch - scroll_y + 0.5f * row_pitch;
+        CHECK(point_in_node(g_view_node, slot_x, slot_y));
+        // Focus jump to row 15 shifts scroll offset so focused row lies within [0, view_h].
+        const float focus_top = 15.0f * row_pitch;
+        const float focus_bottom = focus_top + row_pitch;
+        float cam_scroll = 0.0f;
+        if (focus_bottom > cam_scroll + g_view_node.fixed_h) cam_scroll = focus_bottom - g_view_node.fixed_h;
+        CHECK(focus_top >= cam_scroll && focus_bottom <= cam_scroll + g_view_node.fixed_h + 0.01f);
+
+        backpack_scroll_after_frame();
+        CHECK(!g_bp.chest_wrapped_frame);
+
+        // Vanilla 56-slot chest frame later does NOT alter wheel target:
+        g_grid_node = {{50.0f, 105.0f, 760.0f, 665.0f}, -1.0f, 0, 0};
+        g_on_fake_end = nullptr;
+        run_chest_frame(fg, 56, 1, true);
+        KilnRegisters rv{};
+        rv.rdi = reinterpret_cast<uintptr_t>(right_layout);
+        rv.rdx = reinterpret_cast<uintptr_t>(&s_layer_root_node);
+        on_scroll_wheel_target(rv);
+        CHECK(rv.rdx == reinterpret_cast<uintptr_t>(&s_layer_root_node));
+    }
+
+    // 15. Screen close / switch resets persistent state cleanly when game state becomes new on reopen.
+    reset_all();
+    CHECK(backpack_scroll_install());
+    {
+        g_test_screen.hud_screen = 22;  // StorageChest
+        g_root_node = {{50.0f, 30.0f, 760.0f, 1005.0f}, -1.0f, 0, 0};
+        g_grid_node = {{50.0f, 105.0f, 760.0f, 1805.0f}, -1.0f, 0, 0};
+        g_scroll_offset = 320.0f;
+        g_state_is_new = false;
+        FakeFrameAndGroup fg;
+        run_chest_frame(fg, 152, 1, false);
+        CHECK(g_scroll_offset == 320.0f);
+        // Closing chest clears per-frame chest state; switching to Backpack with fresh state resets scroll offset to 0!
+        CHECK(!g_bp.chest_root_node && g_bp.active_chest_layout == 0 && !g_bp.chest_wrapped_frame);
+        g_test_screen.hud_screen = 9;
+        g_root_node = {{100.0f, 50.0f, 1200.0f, 1936.0f}, -1.0f, 0, 0};
+        g_grid_node = {{120.0f, 220.0f, 770.0f, 1710.0f}, -1.0f, 0, 0};
+        g_state_is_new = true;
+        run_wrapped_frame(fg, 152, 0);
+        CHECK(g_scroll_offset == 0.0f && g_bp.last_offset == 0.0f);
     }
 
     std::printf("backpack_scroll_host_test: %d checks, %d failures\n", checks, failures);

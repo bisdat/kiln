@@ -35,6 +35,16 @@ EXPECTED_RVAS_27093864 = {
     'ui/BackpackGridDrawCall': 0xb58c33,
     'ui/BackpackGridAfterDraw': 0xb58c41,
     'ui/BackpackNodeFixedHeight': 0x11fda30,
+    'ui/BackpackChestCollectSlots': 0xb59da3,
+    'ui/EntityChestFactoryCollectSlots': 0xba8a1d,
+    'ui/EntityChestStorageCollectSlots': 0xba8ff7,
+    'ui/BackpackChestContainerCall': 0xb59e74,
+    'ui/BackpackChestContainerReturn': 0xb59e8f,
+    'ui/BackpackChestGridDrawCall': 0xc052b0,
+    'ui/BackpackChestGridAfterDraw': 0xc052be,
+    'ui/ScrollLayoutInputTarget': 0xa46f7c,
+    'ui/ScrollLayoutWheelTarget': 0xa46f97,
+    'ui/ChestStorageScrollSize': 0xce8465,
 }
 
 EXPECTED_CONSTANTS_27093864 = {
@@ -62,12 +72,17 @@ EXPECTED_CONSTANTS_27093864 = {
     'ui/bp.alloc_align': 0x10,
     'ui/bp.root_node': 0x48,
     'ui/bp.grid_node': 0x238,
+    'ui/bp.chest_root_node': 0x08,
+    'ui/bp.chest_grid_frame': 0x68,
     'ui/bp.group_kind': 0x08,
     'ui/bp.actionbar_a': 0x05,
     'ui/bp.actionbar_b': 0x06,
     'ui/bp.group_slots': 0x18,
     'ui/bp.group_columns': 0x42,
+    'ui/bp.group_cell_size': 0x4c,
     'ui/bp.expected_columns': 0x08,
+    'ui/bp.storage_layout': 0x820,
+    'ui/bp.storage_group': 0x1d0,
     'ui/bp.layout_params': 0x58,
     'ui/bp.layout_global_focus': 0x8a,
     'ui/bp.layout_consume_input': 0x8c,
@@ -122,7 +137,22 @@ def main():
         begin = symbols['ui/BackpackGridDrawCall']['rva']
         end = symbols['ui/BackpackGridAfterDraw']['rva']
         assert end == begin + 14, f'{label}: BackpackGridAfterDraw ({end:#x}) != BackpackGridDrawCall + 14 ({begin + 14:#x})'
-        checks += 1
+        chest_begin = symbols['ui/BackpackChestGridDrawCall']['rva']
+        chest_end = symbols['ui/BackpackChestGridAfterDraw']['rva']
+        assert chest_end == chest_begin + 14, (
+            f'{label}: BackpackChestGridAfterDraw ({chest_end:#x}) != BackpackChestGridDrawCall + 14 ({chest_begin + 14:#x})'
+        )
+        cont_call = symbols['ui/BackpackChestContainerCall']['rva']
+        cont_ret = symbols['ui/BackpackChestContainerReturn']['rva']
+        assert 14 <= cont_ret - cont_call <= 64, (
+            f'{label}: BackpackChestContainer span {cont_ret - cont_call} out of [14, 64]'
+        )
+        scroll_in = symbols['ui/ScrollLayoutInputTarget']['rva']
+        scroll_wh = symbols['ui/ScrollLayoutWheelTarget']['rva']
+        assert 14 <= scroll_wh - scroll_in <= 64, (
+            f'{label}: ScrollLayout target span {scroll_wh - scroll_in} out of [14, 64]'
+        )
+        checks += 4
 
         if sha == BUILD_27093864:
             for sym_name, want_rva in EXPECTED_RVAS_27093864.items():

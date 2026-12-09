@@ -1,7 +1,7 @@
 {
   "format": 1,
   "side": "client",
-  "comment": "Native Backpack grid scrolling and >128 slot vector growth (kiln#206, contributed by sdfox945; docs/kiln/ui.md, docs/re/game-ui.md). The local inventory model holds inline vectors of 128 generic slot indices (+bp.model_indices) and 128 item views (+bp.model_views) with no allocator, and the Backpack tab collects filtered views into a third 128-item stack vector (BackpackCollectSlots). Supplying a bounded tagged allocator through the game's allocator vtable lets the game's own resize and teardown paths grow and free them. The Backpack builder draws its grid slots in one call to ui/BackpackGridDraw between BackpackGridDrawCall and BackpackGridAfterDraw (+14 bytes), before drawing the two action bars separately; wrapping that call in the game's own scroll view bounds the grid height with BackpackNodeFixedHeight while keeping both action bars visible.",
+  "comment": "Native Backpack grid scrolling and >128 slot vector growth (kiln#206, contributed by sdfox945; docs/kiln/ui.md, docs/re/game-ui.md). The local inventory model holds inline vectors of 128 generic slot indices (+bp.model_indices) and 128 item views (+bp.model_views) with no allocator, and both the Backpack tab (BackpackCollectSlots) and EntityChestWindow / ChestBackpackPane (BackpackChestCollectSlots, EntityChestFactoryCollectSlots, EntityChestStorageCollectSlots) collect filtered views into 128-item stack vectors. Supplying a bounded tagged allocator through the game's allocator vtable lets the game's own resize and teardown paths grow and free them. The Backpack builder draws its grid slots in one call to ui/BackpackGridDraw between BackpackGridDrawCall and BackpackGridAfterDraw (+14 bytes), and ChestBackpackPane draws its grid through GridContainerDraw (BackpackChestContainerCall..BackpackChestContainerReturn) between BackpackChestGridDrawCall and BackpackChestGridAfterDraw (+14 bytes); wrapping each in the game's own scroll view bounds the grid height with BackpackNodeFixedHeight while keeping action bars and hints visible. On dual-pane transfer windows, ScrollLayoutInputTarget and ScrollLayoutWheelTarget bound wheel and gamepad focus-pane input to each scroll view's outer node.",
   "symbols": {
     "ui/BackpackLocalModelFill": {
       "find": [
@@ -210,6 +210,112 @@
           "pattern": "0F 57 C0 C7 81 94 00 00 00 00 00 00 00 F3 0F 5F C8 F3 0F 11 49 7C F3 0F 11 89 8C 00 00 00 F3 0F 11 89 84 00 00 00 C3"
         }
       ]
+    },
+    "ui/BackpackChestCollectSlots": {
+      "find": [
+        {
+          "pattern": "48 C7 85 ?? ?? 00 00 {ui/bp.inline_cap:d32} 66 44 89 74 24 ?? 44 88 74 24 ?? 44 88 74 24 ?? 44 88 74 24 ?? 44 88 74 24 ?? 66 44 89 74 24 ?? C6 44 24 ?? 01 E8 {ui/BackpackSlotCollector:rel32} 48 83 BD ?? ?? 00 00 30",
+          "offset": 48
+        }
+      ]
+    },
+    "ui/EntityChestFactoryCollectSlots": {
+      "find": [
+        {
+          "pattern": "48 C7 85 ?? ?? 00 00 {ui/bp.inline_cap:d32} 66 89 5D ?? 88 5D ?? 88 5D ?? 88 5D ?? 88 5D ?? 66 89 5D ?? C6 45 ?? 01 E8 {ui/BackpackSlotCollector:rel32} 48 8B 8D ?? ?? 00 00 48 8D 55 ?? 48 C1 E9 04 BB 01 00 00 00",
+          "offset": 35
+        }
+      ]
+    },
+    "ui/EntityChestStorageCollectSlots": {
+      "find": [
+        {
+          "pattern": "48 C7 85 ?? ?? 00 00 {ui/bp.inline_cap:d32} 48 8D 85 ?? ?? 00 00 48 89 9D ?? ?? 00 00 48 89 85 ?? ?? 00 00 4C 8D 4D ?? 48 8D 05 ?? ?? ?? ?? 48 89 9D ?? ?? 00 00 48 89 85 ?? ?? 00 00 4C 8D 44 24 ?? 49 8B 45 08 48 8D 95 ?? ?? 00 00 48 89 44 24 ?? 49 8B CD 49 8B 45 10 48 89 44 24 ?? 66 89 5D ?? 88 5D ?? 88 5D ?? 88 5D ?? 88 5D ?? 66 89 5D ?? C6 45 ?? 01 E8 {ui/BackpackSlotCollector:rel32} 48 8D 46 68",
+          "offset": 114
+        }
+      ]
+    },
+    "ui/BackpackChestContainerCall": {
+      "find": [
+        {
+          "pattern": "4C 8D 45 ?? 48 8B D7 49 8B CC E8 ?? ?? ?? ?? 84 C0 74 08 45 88 B4 24 ?? ?? 00 00 41 0F 28 C1 48 8D 4D 00 41 0F 14 C1 66 48 0F 7E C2 E8",
+          "offset": 0
+        }
+      ]
+    },
+    "ui/BackpackChestContainerReturn": {
+      "find": [
+        {
+          "pattern": "4C 8D 45 ?? 48 8B D7 49 8B CC E8 ?? ?? ?? ?? 84 C0 74 08 45 88 B4 24 ?? ?? 00 00 41 0F 28 C1 48 8D 4D 00 41 0F 14 C1 66 48 0F 7E C2 E8",
+          "offset": 27
+        }
+      ]
+    },
+    "@ui/BackpackChestBuilder.layout": {
+      "find": [
+        {
+          "pattern": "48 8B 4D {ui/bp.chest_root_node:d8} 45 0F 57 D2 41 0F 14 C1 66 48 0F 7E C2 E8 ?? ?? ?? ?? 48 8B 4D {ui/bp.chest_root_node:d8} 48 8D 15 ?? ?? ?? ?? E8"
+        }
+      ]
+    },
+    "ui/BackpackChestGridDrawCall": {
+      "find": [
+        {
+          "pattern": "48 8D 4C 24 {ui/bp.chest_grid_frame:d8} E8 ?? ?? ?? ?? 49 8B 16 4C 8B C7 48 8B CE E8 {ui/BackpackGridDraw:rel32} 48 8D 4C 24 {ui/bp.chest_grid_frame:d8} 0F B6 D8 E8 ?? ?? ?? ?? 48 8D 4C 24 ?? E8 ?? ?? ?? ??",
+          "offset": 10
+        }
+      ]
+    },
+    "ui/BackpackChestGridAfterDraw": {
+      "find": [
+        {
+          "pattern": "48 8D 4C 24 {ui/bp.chest_grid_frame:d8} E8 ?? ?? ?? ?? 49 8B 16 4C 8B C7 48 8B CE E8 {ui/BackpackGridDraw:rel32} 48 8D 4C 24 {ui/bp.chest_grid_frame:d8} 0F B6 D8 E8 ?? ?? ?? ?? 48 8D 4C 24 ?? E8 ?? ?? ?? ??",
+          "offset": 24
+        }
+      ]
+    },
+    "ui/ScrollLayoutInputTarget": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ScrollLayoutEnd",
+            "size": 2304
+          },
+          "pattern": "38 8F {ui/bp.layout_global_focus:d32} 75 04 48 8D 5F 30 45 8B F7 41 F6 C7 01 74 ?? 48 8B 05 ?? ?? ?? ?? 48 8D 8D ?? ?? 00 00 48 8B 53 08 45 33 C9 4C 8B 40 10 45 8B 40 44 E8",
+          "offset": 12
+        }
+      ]
+    },
+    "ui/ScrollLayoutWheelTarget": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ScrollLayoutEnd",
+            "size": 2304
+          },
+          "pattern": "38 8F {ui/bp.layout_global_focus:d32} 75 04 48 8D 5F 30 45 8B F7 41 F6 C7 01 74 ?? 48 8B 05 ?? ?? ?? ?? 48 8D 8D ?? ?? 00 00 48 8B 53 08 45 33 C9 4C 8B 40 10 45 8B 40 44 E8",
+          "offset": 39
+        }
+      ]
+    },
+    "@ui/BackpackGridDraw.cell": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/BackpackGridDraw",
+            "size": 1536
+          },
+          "pattern": "80 7F 28 00 F3 0F 10 47 {ui/bp.group_cell_size:d8} 48 8B 47 ?? F3 0F 11 45 ?? 48 89 45 00 74 19"
+        }
+      ]
+    },
+    "ui/ChestStorageScrollSize": {
+      "find": [
+        {
+          "pattern": "48 8D 8D {ui/bp.storage_layout:d32} C6 85 ?? ?? 00 00 00 C6 85 ?? ?? 00 00 01 E8 {ui/ScrollLayoutBegin:rel32} 48 8D 8D {ui/bp.storage_layout:d32} E8 {ui/ScrollLayoutSpeed:rel32} 0F 28 C8 48 8D 8D {ui/bp.storage_layout:d32} E8 {ui/ScrollLayoutSetSpeed:rel32} 48 8B 95 ?? ?? 00 00 4C 8D 85 {ui/bp.storage_group:d32} 49 8B CE E8",
+          "offset": 26
+        }
+      ]
     }
   },
   "constants": {
@@ -229,7 +335,7 @@
     "ui/bp.vec_cap": { "min_votes": 1 },
     "ui/bp.vec_alloc": { "min_votes": 2 },
     "ui/bp.vec_inline": { "min_votes": 1 },
-    "ui/bp.inline_cap": { "min_votes": 4 },
+    "ui/bp.inline_cap": { "min_votes": 7 },
     "ui/bp.item_view_bytes": { "min_votes": 1 },
     "ui/bp.alloc_slot": { "min_votes": 1 },
     "ui/bp.free_slot": { "min_votes": 1 },
@@ -244,9 +350,14 @@
     "ui/bp.group_columns": { "min_votes": 1 },
     "ui/bp.expected_columns": { "min_votes": 1 },
     "ui/bp.layout_params": { "min_votes": 1 },
-    "ui/bp.layout_global_focus": { "min_votes": 1 },
+    "ui/bp.layout_global_focus": { "min_votes": 3 },
     "ui/bp.layout_consume_input": { "min_votes": 1 },
-    "ui/bp.layout_content_drag": { "min_votes": 1 }
+    "ui/bp.layout_content_drag": { "min_votes": 1 },
+    "ui/bp.chest_root_node": { "min_votes": 2 },
+    "ui/bp.chest_grid_frame": { "min_votes": 4 },
+    "ui/bp.group_cell_size": { "min_votes": 1 },
+    "ui/bp.storage_layout": { "min_votes": 3 },
+    "ui/bp.storage_group": { "min_votes": 1 }
   },
   "features": {
     "ui.backpack_scroll": {
@@ -263,6 +374,16 @@
         "ui/BackpackGridAfterDraw",
         "ui/BackpackGridDraw",
         "ui/BackpackNodeFixedHeight",
+        "ui/BackpackChestCollectSlots",
+        "ui/EntityChestFactoryCollectSlots",
+        "ui/EntityChestStorageCollectSlots",
+        "ui/BackpackChestContainerCall",
+        "ui/BackpackChestContainerReturn",
+        "ui/BackpackChestGridDrawCall",
+        "ui/BackpackChestGridAfterDraw",
+        "ui/ScrollLayoutInputTarget",
+        "ui/ScrollLayoutWheelTarget",
+        "ui/ChestStorageScrollSize",
         "@ui/BackpackViewsGrow.resize",
         "@ui/BackpackViewsResize.layout",
         "@ui/BackpackAllocSlot",
@@ -270,7 +391,9 @@
         "@ui/BackpackCollectSlots.vec",
         "@ui/BackpackSlotCollector.stride",
         "@ui/BackpackBuilder.layout",
+        "@ui/BackpackChestBuilder.layout",
         "@ui/BackpackGridDraw.group",
+        "@ui/BackpackGridDraw.cell",
         "@ui/BackpackScrollParams.begin",
         "@ui/BackpackScrollParams.end",
         "ui/UiVStack",
@@ -324,7 +447,12 @@
         "ui/bp.layout_params",
         "ui/bp.layout_global_focus",
         "ui/bp.layout_consume_input",
-        "ui/bp.layout_content_drag"
+        "ui/bp.layout_content_drag",
+        "ui/bp.chest_root_node",
+        "ui/bp.chest_grid_frame",
+        "ui/bp.group_cell_size",
+        "ui/bp.storage_layout",
+        "ui/bp.storage_group"
       ]
     }
   }
