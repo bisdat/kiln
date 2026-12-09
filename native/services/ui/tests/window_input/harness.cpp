@@ -3184,6 +3184,103 @@ int main(int argc, char** argv) {
               "captured Mouse4 taken on window thread (PageKeys rebind): zero game leaks and zero ImGui presses (got %d)",
               consumed_imgui);
 
+        // 3. Unconsumed in-play Mouse4 binding opening capture synchronously: game saw press, so release also reaches game,
+        //    and its legacy WM_XBUTTONDOWN twin never fires Mouse4 Back in the menu even if capture changed mid-pair.
+        bool opener_fired = false;
+        KilnHandle opener_h = 0;
+        check(kui::keys_subscribe(
+                  77,
+                  [](const KilnUiKey* k, void* u) -> bool {
+                      if (k->vk == VK_XBUTTON1 && k->down && !k->captured) {
+                          *static_cast<bool*>(u) = true;
+                          kui::g_menu_open = true;
+                      }
+                      return false;  // unconsumed: game sees press
+                  },
+                  &opener_fired, KILN_UI_KEYS_MOUSE, &opener_h) == KILN_OK,
+              "subscribe unconsumed in-play Mouse4 capture-opener");
+        kui::g_menu_open = false;
+        kui::input_capture_changed();
+        Run opener = run([] {
+            send(WM_INPUT, RIM_INPUT, raw_mouse(RI_MOUSE_BUTTON_4_DOWN));
+            kui::input_capture_changed();  // simulate render thread noticing capture before WM_XBUTTONDOWN arrives
+            send(WM_XBUTTONDOWN, MAKEWPARAM(MK_XBUTTON1, XBUTTON1), 0);
+            send(WM_INPUT, RIM_INPUT, raw_mouse(RI_MOUSE_BUTTON_4_UP));
+            send(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON1), 0);
+        }, nullptr);
+        kui::keys_unsubscribe(opener_h);
+        kui::input_replay();
+        const int opener_imgui = imgui_presses(3);
+        imgui_events_taken();
+        kui::g_menu_open = false;
+        kui::input_capture_changed();
+        kui::input_replay();
+        imgui_events_taken();
+        check(opener_fired && opener_imgui == 0 &&
+                  opener.game == std::vector<std::string>{"00ff mouse 40 0 0 0", "00ff mouse 80 0 0 0", "020c 10000 0"},
+              "unconsumed in-play Mouse4 opening capture keeps paired release passing to game and stays out of ImGui (imgui=%d):%s",
+              opener_imgui, game_text(opener).c_str());
+
+        // 4. Focus loss while Mouse4 is held during capture clears g_x1_hide_up; subsequent press works cleanly.
+        kui::g_menu_open = true;
+        kui::input_capture_changed();
+        kui::input_replay();
+        imgui_events_taken();
+        Run focus_drop = run([] {
+            send(WM_INPUT, RIM_INPUT, raw_mouse(RI_MOUSE_BUTTON_4_DOWN));
+            send(WM_XBUTTONDOWN, MAKEWPARAM(MK_XBUTTON1, XBUTTON1), 0);
+            send(WM_KILLFOCUS, 0, 0);
+            kui::g_menu_open = false;
+            send(WM_INPUT, RIM_INPUT, raw_mouse(RI_MOUSE_BUTTON_4_UP));
+            send(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON1), 0);
+            send(WM_SETFOCUS, 0, 0);
+        }, nullptr);
+        kui::input_capture_changed();
+        kui::input_replay();
+        imgui_events_taken();
+        check(!contains(focus_drop.game, "020b ") && contains(focus_drop.game, "020c 10000 0"),
+              "focus loss while Mouse4 held during capture clears g_x1_hide_up so later release is not trapped:%s",
+              game_text(focus_drop).c_str());
+
+        // 5. Rapid Mouse4 double-click closing capture on click 1 drops trickled click 2 on capture close/reopen.
+        {
+            ImGuiIO& io = ImGui::GetIO();
+            io.IniFilename = nullptr;
+            unsigned char* pixels = nullptr;
+            int fw = 0, fh = 0;
+            io.Fonts->GetTexDataAsRGBA32(&pixels, &fw, &fh);
+            kui::g_menu_open = true;
+            kui::input_capture_changed();
+            run([] {
+                send(WM_XBUTTONDOWN, MAKEWPARAM(MK_XBUTTON1, XBUTTON1), 0);
+                send(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON1), 0);
+                send(WM_XBUTTONDBLCLK, MAKEWPARAM(MK_XBUTTON1, XBUTTON1), 0);
+                send(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON1), 0);
+            }, nullptr);
+            kui::input_replay();
+            kui::input_new_frame(1920, 1080, [] {});
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            const bool first_click = ImGui::IsKeyPressed(ImGuiKey_MouseX1, false);
+            ImGui::EndFrame();
+            // Simulate menu closing on click 1 and immediately reopening later without draining stale queue items.
+            kui::g_menu_open = false;
+            kui::input_capture_changed();
+            kui::g_menu_open = true;
+            kui::input_capture_changed();
+            kui::input_replay();
+            kui::input_new_frame(1920, 1080, [] {});
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            const bool leaked_second = ImGui::IsKeyPressed(ImGuiKey_MouseX1, false);
+            ImGui::EndFrame();
+            kui::g_menu_open = false;
+            kui::input_capture_changed();
+            check(first_click && !leaked_second,
+                  "rapid Mouse4 double-click closing menu drops trickled second click before next reopen (first=%d leaked=%d)",
+                  first_click ? 1 : 0, leaked_second ? 1 : 0);
+        }
+
         ImGui_ImplWin32_Shutdown();
         ImGui::DestroyContext();
     }

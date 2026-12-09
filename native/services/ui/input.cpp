@@ -686,7 +686,7 @@ bool on_key(uint32_t vk, uint32_t scan, bool down, bool from_mouse = false, hold
         (!from_mouse || (vk == VK_XBUTTON1 && k.mods == 0)) ? g_chat_sink.load(std::memory_order_acquire) : nullptr;
     const bool chat_consumed = chat && chat->key(vk, k.mods, down, k.captured != 0, scan);
     const bool consumed = chat_consumed || dispatch_key(k, from_mouse);
-    if (down && hide_x1_up && vk == VK_XBUTTON1) *hide_x1_up = k.captured != 0 || chat_consumed || capturing();
+    if (down && hide_x1_up && vk == VK_XBUTTON1) *hide_x1_up = k.captured != 0 || chat_consumed || (consumed && capturing());
     // an owner took a press of a key the game holds down (its WM_KEYDOWN reached the game before Kiln saw the press): the
     // stuck-press guard (kiln.ui.input), its release reaches the game
     if (down && consumed && !from_mouse && g_game_down[vk] && own_claimed() && own_hidden(vk, 0)) own_leak(vk, 0);
@@ -720,12 +720,16 @@ bool back_mouse_wanted() {
 // record and its message comes first (mouse_press.h Twins), to the key subscribers that take mouse presses
 // (KILN_UI_KEYS_MOUSE, keys.cpp) and Kiln's Mouse4 Back / capture release tracking. true = keep this press or captured
 // Mouse4 release from the game.
-bool mouse_button(mouse::Source s, uint32_t vk, bool down) {
+bool mouse_button(mouse::Source s, uint32_t vk, bool down, bool* from_play = nullptr) {
     const uint32_t kind = mouse::button_kind(vk, down);
     const auto time = static_cast<uint32_t>(GetMessageTime());
-    if (const auto twin = follow_twin(s, kind, 0, time); twin.matched) return twin.kept;
+    if (const auto twin = follow_twin(s, kind, 0, time); twin.matched) {
+        if (from_play) *from_play = twin.from_play;
+        return twin.kept;
+    }
     const bool want_back = vk == VK_XBUTTON1 && back_mouse_wanted();
     if (!keys_mouse_wanted() && !want_back) return false;
+    const bool before_cap = capturing();
     bool kept = false;
     if (down) {
         bool hide_up = false;
@@ -735,7 +739,9 @@ bool mouse_button(mouse::Source s, uint32_t vk, bool down) {
         const bool hide_up = vk == VK_XBUTTON1 && g_x1_hide_up.exchange(false, std::memory_order_acq_rel);
         kept = on_key(vk, 0, false, true) || hide_up;
     }
-    g_twins.lead(s, kind, 0, time, kept);
+    const bool play_lead = down && !before_cap;
+    g_twins.lead(s, kind, 0, time, kept, play_lead);
+    if (from_play) *from_play = play_lead;
     return kept;
 }
 
@@ -812,19 +818,24 @@ USHORT raw_mouse_presses(const RAWMOUSE& ms, bool over_panel) {
 // The presses a mouse message carries (middle and side buttons, the wheel), dispatched. true = a press Kiln keeps from
 // the game, or an owned press's release (kiln.ui.input). Over a Kiln panel the middle button and the wheel are the
 // panel's: no press.
-bool message_mouse_presses(UINT m, WPARAM w, bool over_panel) {
+bool message_mouse_presses(UINT m, WPARAM w, bool over_panel, bool* from_play = nullptr) {
     using mouse::Source;
     switch (m) {
         case WM_MBUTTONDOWN:
-        case WM_MBUTTONDBLCLK: return !over_panel && mouse_button(Source::Message, VK_MBUTTON, true);
+        case WM_MBUTTONDBLCLK: return !over_panel && mouse_button(Source::Message, VK_MBUTTON, true, from_play);
         case WM_MBUTTONUP: return mouse_button(Source::Message, VK_MBUTTON, false);  // an owned press's (kiln.ui.input)
         case WM_XBUTTONDOWN:
         case WM_XBUTTONDBLCLK:
         case WM_XBUTTONUP: {
             const bool down = m != WM_XBUTTONUP;
             bool kept = false;
-            if (GET_XBUTTON_WPARAM(w) & XBUTTON1) kept = mouse_button(Source::Message, VK_XBUTTON1, down) || kept;
-            if (GET_XBUTTON_WPARAM(w) & XBUTTON2) kept = mouse_button(Source::Message, VK_XBUTTON2, down) || kept;
+            bool play_1 = false;
+            bool play_2 = false;
+            if (GET_XBUTTON_WPARAM(w) & XBUTTON1)
+                kept = mouse_button(Source::Message, VK_XBUTTON1, down, down ? &play_1 : nullptr) || kept;
+            if (GET_XBUTTON_WPARAM(w) & XBUTTON2)
+                kept = mouse_button(Source::Message, VK_XBUTTON2, down, down ? &play_2 : nullptr) || kept;
+            if (from_play) *from_play = play_1 || play_2;
             return kept;  // a release only when an owner keeps it (kiln.ui.input)
         }
         case WM_MOUSEWHEEL: return !over_panel && mouse_wheel(Source::Message, 0, GET_WHEEL_DELTA_WPARAM(w));
@@ -1565,11 +1576,15 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 if (m == WM_MOUSEMOVE) g_n_move.fetch_add(1, std::memory_order_relaxed);
                 else if (m != WM_MOUSELEAVE && m != WM_NCMOUSEMOVE) g_n_buttons.fetch_add(1, std::memory_order_relaxed);
                 // middle and side buttons and wheel notches as key presses (once with their raw records)
-                const bool kept = m != WM_MOUSEMOVE && mouse_presses_wanted() && message_mouse_presses(m, w, !cap && hover_capture());
+                bool from_play = false;
+                const bool kept = m != WM_MOUSEMOVE && mouse_presses_wanted() &&
+                                  message_mouse_presses(m, w, !cap && hover_capture(), &from_play);
                 const bool wheel = m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL;
                 const bool xbtn_down = m == WM_XBUTTONDOWN || m == WM_XBUTTONDBLCLK;
-                // a notch or button press the Keys page, menu key, or window-thread Back already consumed does not also run in ImGui
-                if (!(kept && (xbtn_down || (cap && wheel)))) enqueue(h, m, w, l);
+                // a notch or button press the Keys page, menu key, or window-thread Back already consumed, or an in-play
+                // press whose raw twin already fired before capture opened, does not also run in ImGui
+                if (!(kept && (xbtn_down || (cap && wheel))) && !(from_play && capturing()))
+                    enqueue(h, m, w, l);
                 if (kept) return (xbtn_down || m == WM_XBUTTONUP) ? TRUE : 0;  // a key binding, Back, or matched release took it
                 if (cap && !is_button_up(m)) return 0;  // releases of pre-capture presses reach the game (see WM_INPUT)
                 // the release of a left/right press an owner took (kiln.ui.input; paired with its raw record)
@@ -2782,10 +2797,21 @@ void input_capture_changed() {
                       g_queue.end());
     }
     if (ImGui::GetCurrentContext()) {
+        ImGuiContext* ctx = ImGui::GetCurrentContext();
         ImGuiIO& io = ImGui::GetIO();
         io.MouseDrawCursor = cap;
-        if (cap)  // a button held in play (the game had its press) is up for the screen: its release clicks nothing
-            for (int b = 0; b < ImGuiMouseButton_COUNT; ++b) io.AddMouseButtonEvent(b, false);
+        // Stale trickled mouse/key events from play or a just-closed capture must never carry over into the next screen.
+        ImVector<ImGuiInputEvent>& events = ctx->InputEventsQueue;
+        for (int i = 0; i < events.Size;) {
+            const ImGuiInputEventType type = events[i].Type;
+            const bool drop = type == ImGuiInputEventType_MouseButton || type == ImGuiInputEventType_MouseWheel ||
+                              (!cap && (type == ImGuiInputEventType_Key || type == ImGuiInputEventType_Text));
+            if (drop) events.erase(events.Data + i);
+            else ++i;
+        }
+        const ImVec2 saved_pos = io.MousePos;
+        io.ClearInputMouse();  // a button held in play (the game had its press) or on a closing screen is up now
+        io.MousePos = saved_pos;
         if (!cap) {
             io.ClearInputKeys();
             g_pad_fed.reset();

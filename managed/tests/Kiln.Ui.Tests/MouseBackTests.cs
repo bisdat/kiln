@@ -36,9 +36,23 @@ public sealed unsafe class MouseBackTests : IDisposable
 
     private static uint _widgetAnswer;
     private static int _claimValue = 1;
+    private static bool _textActive;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int ClaimBackStub() => _claimValue;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int WidgetGetInput(WidgetsNative.Input* input)
+    {
+        if (input == null) return 1;
+        *input = new WidgetsNative.Input
+        {
+            Size = (uint)sizeof(WidgetsNative.Input),
+            Glyphs = WidgetsNative.PadGlyphsXbox,
+            Flags = WidgetsNative.InputLive | (_textActive ? WidgetsNative.InputTextActive : 0u),
+        };
+        return 0;
+    }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static uint WidgetDropdown(NativeStr id, NativeStr label, int* index, NativeStr* choices, uint count, uint flags, NativeStr error) =>
@@ -67,6 +81,7 @@ public sealed unsafe class MouseBackTests : IDisposable
         UiNative.ClaimBackOverride = &ClaimBackStub;
         _claimValue = 1;
         _widgetAnswer = 0;
+        _textActive = false;
 
         Directory.CreateDirectory(Path.Combine(_root, "config"));
         KilnPaths.Root = _root;
@@ -473,6 +488,71 @@ public sealed unsafe class MouseBackTests : IDisposable
         finally
         {
             ResetUrlPromptForTests();
+        }
+    }
+
+    [Fact]
+    public void Mouse4_respects_active_TextInput_in_KilnShell_and_PanelFocus_while_LetterBoard_still_cancels()
+    {
+        _widgets->GetInput = &WidgetGetInput;
+        try
+        {
+            FakeUiTable.MenuOpen = true;
+            CallShell("OpenNow", 10.0, MenuHost.Standalone);
+            typeof(KilnShell).GetField("_claimed", PrivateStatic)!.SetValue(null, true);
+            FakeUiTable.Pressed.Add(UiDraw.KeyMouseBack);
+            FakeUiTable.Mods = KeyMods.None;
+
+            // Active ImGui text input (e.g. a mod MenuSection InputText) blocks MouseBackPressed -> shell stays open
+            _textActive = true;
+            _ui.Frame.Number++;
+            Assert.False(_ui.MouseBackPressed());
+            CallShell("Input", _ui, 20.0, false, false, false);
+            Assert.True(KilnShell.Nav.IsOpen);
+            Assert.True(FakeUiTable.MenuOpen);
+
+            // UiLetterBoard has its own InputText and still cancels on plain Mouse4 via BoardMouseBackPressed
+            var board = new UiLetterBoard();
+            board.Open("typed");
+            _ui.Frame.Number++;
+            Assert.Equal(UiLetterBoardResult.Cancelled, board.Draw(_ui, "Save"));
+            Assert.False(board.IsOpen);
+
+            // Once text input is inactive (after board's HeldBack frame drains), plain Mouse4 closes the shell
+            _textActive = false;
+            _ui.Frame.Number += 2;
+            CallShell("Input", _ui, 30.0, false, false, false);
+            Assert.False(KilnShell.Nav.IsOpen);
+            Assert.False(FakeUiTable.MenuOpen);
+
+            // Crafting panel focus also stays put on Mouse4 while TextActive is true, then returns focus once inactive
+            UiNative.ScreenTargetOverride = () => 12205;
+            FakeUiTable.Table->Base.Base.Base.Begin = &BeginAlways;
+            Crafting.GetMethod("ScreenChanged", AnyStatic)!.Invoke(null, [GameScreen.None, GameScreen.From(new UiNative.Screen
+            {
+                Size = (uint)Unsafe.SizeOf<UiNative.Screen>(),
+                UiState = (byte)GameUiState.Play,
+                HudScreen = (byte)HudScreen.StationBasedCrafting,
+                Crafting = 1,
+                Available = 1,
+                Interaction = 0x4da88f73,
+            })]);
+            using var panel = (IDisposable)Crafting.GetMethod("AddPanel", AnyStatic)!.Invoke(
+                null, [(UiText)"test", (Action<UiDraw, CraftingScreen>)((_, _) => { }), new CraftingPanelOptions()])!;
+            Assert.True((bool)Crafting.GetMethod("FocusPanel", AnyStatic)!.Invoke(null, [panel])!);
+            _textActive = true;
+            _ui.Frame.Number++;
+            Crafting.GetMethod("DrawPanels", AnyStatic)!.Invoke(null, [_ui]);
+            Assert.True((bool)Crafting.GetMethod("PanelFocused", AnyStatic)!.Invoke(null, [panel])!);
+            _textActive = false;
+            _ui.Frame.Number++;
+            Crafting.GetMethod("DrawPanels", AnyStatic)!.Invoke(null, [_ui]);
+            Assert.False((bool)Crafting.GetMethod("PanelFocused", AnyStatic)!.Invoke(null, [panel])!);
+        }
+        finally
+        {
+            _textActive = false;
+            _widgets->GetInput = null;
         }
     }
 

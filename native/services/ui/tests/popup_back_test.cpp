@@ -284,6 +284,22 @@ int main() {
     }
     CHECK(seen_x1 == 2);
 
+    // Non-claiming Mouse4 readers (KilnShell, UiPanelFocus, UrlPromptDialog) run every frame without stealing
+    // ImGuiKeyOwner_NoOwner, so keep_popup_press continues closing non-modal popups across consecutive frames.
+    frame(Open::list);
+    frame(Open::none, false, false);
+    CHECK(kui::back::popups_open() == 1);
+    io.AddMouseButtonEvent(3, true);
+    s = frame(Open::none, false, false);
+    io.AddMouseButtonEvent(3, false);
+    frame(Open::none, false, false);
+    CHECK(s.kept && s.open == 0 && !s.x1 && !s.x1_claim);
+    io.AddMouseButtonEvent(3, true);
+    s = frame(Open::none, false, false);
+    io.AddMouseButtonEvent(3, false);
+    frame(Open::none, false, false);
+    CHECK(!s.kept && s.x1);
+
     ImGui::DestroyContext();
     std::printf("popup_back: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

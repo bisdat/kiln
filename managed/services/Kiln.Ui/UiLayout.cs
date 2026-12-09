@@ -515,22 +515,24 @@ public sealed unsafe partial class UiDraw
 
     internal const UiKey KeyMouseBack = (UiKey)49;
 
-    /// <summary>True when plain Mouse4 (<c>XBUTTON1</c>, no Ctrl, Shift or Alt modifiers held) went down this frame and no
-    /// open <see cref="UiLetterBoard"/> holds Back. Paired with native <c>kKeyMouseBack</c> (49).</summary>
-    internal bool MouseBackPressed(bool claim = false)
+    /// <summary>True when plain Mouse4 (<c>XBUTTON1</c>, no Ctrl, Shift or Alt modifiers held) went down this frame, no
+    /// text field is active, and no open <see cref="UiLetterBoard"/> holds Back. Paired with native <c>kKeyMouseBack</c>
+    /// (49). Never claims ownership so <c>keep_popup_press</c> can keep closing non-modal popups across frames.</summary>
+    internal bool MouseBackPressed()
     {
         if (HeldMods != KeyMods.None) return false;
         var t = T3;
         if (t == null) return false;
+        if (UiWidgets.Input.TextActive) return false;
         if (UiLetterBoard.HoldsBack(FrameNumber)) return false;
-        return t->KeyPressed((uint)KeyMouseBack, claim ? 2u : 0u) != 0;
+        return t->KeyPressed((uint)KeyMouseBack, 0u) != 0;
     }
 
     internal bool BoardMouseBackPressed()
     {
         if (HeldMods != KeyMods.None) return false;
         var t = T3;
-        return t != null && t->KeyPressed((uint)KeyMouseBack, 2u) != 0;
+        return t != null && t->KeyPressed((uint)KeyMouseBack, 0u) != 0;
     }
 
     /// <summary>The modifier keys held now: Ctrl, Shift and Alt as Dear ImGui's io has them this frame (<c>KeyCtrl</c>,
