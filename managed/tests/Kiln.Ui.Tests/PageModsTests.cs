@@ -5,6 +5,8 @@
 // "12–19 of 46"; the selection kept across a refresh, the first match after a filter change, an open's mod selected once
 // the list has it; the detail per kind of mod (Kiln, a failed Kiln mod naming its missing requirement, ShroudForge's switch,
 // a mod's own menu entry, an engine without a manifest); the manifests' authors and descriptions; names never shown as ids.
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using Kiln.FakeUi;
 using Xunit;
@@ -914,5 +916,574 @@ public sealed class DisableAsksTests : IDisposable
         ConfirmPanel.Observe(ConfirmHost.Shell, shellOpen: true);  // the next press, the shell's surface up: asked
         Assert.True(PageMods.AskThen(PageMods.ModAsk.Disable, "Busy Hands", () => switched++));
         Assert.Equal(0, switched);
+    }
+}
+
+/// <summary>Double-clicking a mod row in the Mods library opens its Settings page (using the same condition and navigation
+/// path as the Settings button), while single-clicks, slow clicks, cross-row clicks, mods without settings, modals and
+/// keyboard / controller activations only select or leave the route alone.</summary>
+[Collection(UiSerial.Name)]
+public sealed unsafe class RowDoubleClickTests : IDisposable
+{
+    private static string? _clickRowKey;
+    private static uint _clickResult;
+    private static uint _lastResult;
+    private static float _lastMinX, _lastMinY, _lastMaxX, _lastMaxY;
+    private static int _tabOverride = -1;
+    private static uint _tabResult;
+    private static float _pointerX = 100, _pointerY = 140;
+    private static byte _pointerValid = 1;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void Place(float x0, float y0, float x1, float y1) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int GetState(WidgetsNative.State* s)
+    {
+        if (s->Size < (uint)sizeof(WidgetsNative.State)) return 1;
+        *s = default;
+        s->Size = (uint)sizeof(WidgetsNative.State);
+        s->Result = _lastResult;
+        s->X0 = _lastMinX;
+        s->Y0 = _lastMinY;
+        s->X1 = _lastMaxX;
+        s->Y1 = _lastMaxY;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int GetInput(WidgetsNative.Input* i) => 1;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int SetGlyphs(uint family) => 0;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint Button(NativeStr id, NativeStr label, uint kind, float width, uint flags, NativeStr error)
+    {
+        _lastResult = 0;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint Toggle(NativeStr id, NativeStr label, byte* v, uint flags, NativeStr error)
+    {
+        _lastResult = 0;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint Check(NativeStr id, NativeStr label, byte* v, uint flags, NativeStr error)
+    {
+        _lastResult = 0;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint Slider(NativeStr id, NativeStr label, float* v, float min, float max, float step, NativeStr format, uint flags,
+        NativeStr error)
+    {
+        _lastResult = 0;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint Dropdown(NativeStr id, NativeStr label, int* index, NativeStr* choices, uint count, uint flags, NativeStr error)
+    {
+        _lastResult = 0;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint TextField(NativeStr id, NativeStr label, byte* buf, nuint cap, NativeStr placeholder, uint flags, NativeStr error)
+    {
+        _lastResult = 0;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint Search(NativeStr id, byte* buf, nuint cap, NativeStr placeholder, uint flags, NativeStr error)
+    {
+        _lastResult = 0;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint Tabs(NativeStr id, NativeStr* labels, uint count, int* selected, uint flags, NativeStr error)
+    {
+        var r = _tabResult;
+        if (_tabOverride >= 0)
+        {
+            *selected = _tabOverride;
+            _tabOverride = -1;
+            r |= WidgetsNative.Changed;
+        }
+        _lastResult = r;
+        return r;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void Divider(NativeStr caption, NativeStr trailing) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint ValueRow(NativeStr key, NativeStr value, uint flags)
+    {
+        _lastResult = 0;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint Badge(NativeStr text, uint tone, uint flags)
+    {
+        _lastResult = 0;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint Hint(uint action, NativeStr label)
+    {
+        _lastResult = 0;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint InfoTip(NativeStr text, uint flags, NativeStr error) => 0;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void FocusRing(float x0, float y0, float x1, float y1) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte PanelBegin(NativeStr id, uint style, float w, float h) => 1;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void PanelEnd() { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte ListBegin(NativeStr id, uint count, float rowUnits, WidgetsNative.ListState* s)
+    {
+        _lastResult = 0;
+        s->Request = 0;
+        s->Count = count;
+        if (count == 0)
+        {
+            s->First = s->Last = s->FirstFull = s->LastFull = -1;
+            s->Selected = -1;
+            s->Flags = WidgetsNative.ListAtTop | WidgetsNative.ListAtBottom | WidgetsNative.ListFits;
+            return 0;
+        }
+        s->First = s->FirstFull = 0;
+        s->Last = s->LastFull = (int)count - 1;
+        if (s->Selected < 0 || s->Selected >= (int)count) s->Selected = 0;
+        s->Flags = WidgetsNative.ListAtTop | WidgetsNative.ListAtBottom | WidgetsNative.ListFits;
+        return 1;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void ListEnd(WidgetsNative.ListState* s) => _lastResult = 0;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint ListRow(NativeStr id, WidgetsNative.Row* row, uint flags)
+    {
+        (_lastMinX, _lastMinY, _lastMaxX, _lastMaxY) = (20, 100, 500, 182);
+        var hit = _clickRowKey is not null && id.ToString() == _clickRowKey;
+        _lastResult = hit ? _clickResult : 0;
+        return _lastResult;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint Card(NativeStr id, WidgetsNative.Card* card, uint flags)
+    {
+        _lastResult = 0;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint ItemSlot(NativeStr id, ulong image, uint rarity, uint flags, NativeStr error)
+    {
+        _lastResult = 0;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint Meter(NativeStr id, float fraction, NativeStr label, uint flags, NativeStr error)
+    {
+        _lastResult = 0;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int HintBar(WidgetsNative.Hint* hints, uint count) => -1;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte PointerFn(UiNative.Pointer* outPtr)
+    {
+        if (outPtr == null || outPtr->Size < (uint)sizeof(UiNative.Pointer)) return 0;
+        *outPtr = new UiNative.Pointer
+        {
+            Size = outPtr->Size,
+            Flags = _pointerValid != 0 ? UiNative.PointerValid : 0u,
+            X = _pointerX,
+            Y = _pointerY,
+        };
+        return 1;
+    }
+
+    private readonly IKilnBackend _previous;
+    private readonly WidgetsNative.Table* _table;
+    private readonly UiNative.TableDrag* _drag;
+    private readonly UiDraw _ui = new();
+
+    private static readonly CatalogMod PlainKiln = Fixture.Mod("kiln", "plain-kiln", "Plain Kiln");
+    private static readonly CatalogMod Altars = Fixture.Mod("kiln", "flame-altars", "Flame Altars");
+    private static readonly CatalogMod Hearth = Fixture.Mod("kiln", "hearth-home", "Hearth & Home");
+    private static readonly CatalogMod Satchel = Fixture.Mod("shroudforge", "satchel", "Wayfarer's Satchel");
+
+    public RowDoubleClickTests()
+    {
+        _previous = Backend.Current;
+        FakeUiTable.Install();
+        _table = (WidgetsNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(WidgetsNative.Table));
+        _table->Header = new ServiceHeader { Size = (uint)sizeof(WidgetsNative.Table), Version = 1 };
+        _table->Place = &Place;
+        _table->GetState = &GetState;
+        _table->GetInput = &GetInput;
+        _table->SetGlyphs = &SetGlyphs;
+        _table->Button = &Button;
+        _table->Toggle = &Toggle;
+        _table->Check = &Check;
+        _table->Slider = &Slider;
+        _table->Dropdown = &Dropdown;
+        _table->TextField = &TextField;
+        _table->Search = &Search;
+        _table->Tabs = &Tabs;
+        _table->Divider = &Divider;
+        _table->ValueRow = &ValueRow;
+        _table->Badge = &Badge;
+        _table->Hint = &Hint;
+        _table->InfoTip = &InfoTip;
+        _table->FocusRing = &FocusRing;
+        _table->PanelBegin = &PanelBegin;
+        _table->PanelEnd = &PanelEnd;
+        _table->ListBegin = &ListBegin;
+        _table->ListEnd = &ListEnd;
+        _table->ListRow = &ListRow;
+        _table->CardFn = &Card;
+        _table->ItemSlot = &ItemSlot;
+        _table->Meter = &Meter;
+        _table->HintBar = &HintBar;
+
+        _drag = (UiNative.TableDrag*)NativeMemory.AllocZeroed((nuint)sizeof(UiNative.TableDrag));
+        ((UiNative.Table*)_drag)->Header = new ServiceHeader { Size = (uint)sizeof(UiNative.TableDrag), Version = 7 };
+        _drag->PointerFn = &PointerFn;
+        UiNative.DragOverride = _drag;
+
+        FakeUiTable.Other[WidgetsNative.Service] = (nint)_table;
+        Backend.Current = new FakeUiTable.Backend();
+        UiNative.ResetForTests();
+        ThemeNative.ResetForTests();
+        WidgetsNative.ResetForTests();
+        KilnShell.ResetForTests();
+        ConfirmPanel.ResetForTests();
+        _clickRowKey = null;
+        _clickResult = 0;
+        _lastResult = 0;
+        _tabOverride = -1;
+        _tabResult = 0;
+        _pointerX = 100;
+        _pointerY = 140;
+        _pointerValid = 1;
+        _ui.Frame.Number = 100;
+        _ui.Frame.Width = 1920;
+        _ui.Frame.Height = 1080;
+    }
+
+    public void Dispose()
+    {
+        _clickRowKey = null;
+        _tabOverride = -1;
+        _tabResult = 0;
+        FakeUiTable.Pressed.Clear();
+        UiNative.DragOverride = null;
+        ConfirmPanel.ResetForTests();
+        KilnShell.ResetForTests();
+        Backend.Current = _previous;
+        UiNative.ResetForTests();
+        ThemeNative.ResetForTests();
+        WidgetsNative.ResetForTests();
+        FakeUiTable.Free();
+        NativeMemory.Free(_drag);
+        NativeMemory.Free(_table);
+    }
+
+    private static PageMods MakePage(Func<string, bool>? hasSettings = null, params CatalogMod[] mods)
+    {
+        var snap = Fixture.Snap(mods);
+        var page = new PageMods
+        {
+            Source = () => snap,
+            MenuSource = () => [],
+            RestartSource = () => [],
+        };
+        if (hasSettings is not null) page.HasSettings = hasSettings;
+        return page;
+    }
+
+    private static ShellPageContext MakeContext(out ShellNav nav)
+    {
+        nav = new ShellNav();
+        nav.Open(ShellSection.Mods);
+        return new ShellPageContext(nav)
+        {
+            Content = new PageRect(0, 0, 1400, 800),
+            Scale = 1,
+            Device = ShellDevice.Keyboard,
+            NavVisible = false,
+        };
+    }
+
+    private void Step(PageMods page, ShellPageContext ctx, double nowMs, CatalogMod? clickMod = null,
+        uint result = WidgetsNative.Clicked | WidgetsNative.Hovered)
+    {
+        _ui.Frame.Number++;
+        ctx.BeginFrame(ctx.Nav.TakeEntry());
+        ctx.NowMs = nowMs;
+        _clickRowKey = clickMod is null ? null : ModManagerLogic.KeyOf(clickMod);
+        _clickResult = clickMod is null ? 0u : result;
+        page.Draw(_ui, ctx);
+        ctx.Nav.EndFrame();
+    }
+
+    [Fact]
+    public void Double_clicking_a_mod_with_settings_selects_it_and_opens_its_settings_page()
+    {
+        var page = MakePage(null, PlainKiln, Altars, Satchel);
+        var ctx = MakeContext(out var nav);
+        using var actions = Kiln.SettingsPageTests.UiApi.AddSettingsActions(Altars.Id, new UiSettingsActions { Buttons = [new("Apply", () => { })] });
+
+        Step(page, ctx, 100);
+        Assert.Equal(PlainKiln.Id, page.Library.Selected!.Mod.Id);
+        Assert.Null(ctx.Requested);
+
+        Step(page, ctx, 1000, Altars);
+        Assert.Equal(1, page.Library.SelectedIndex);
+        Assert.Equal(Altars.Id, page.Library.Selected!.Mod.Id);
+        Assert.Null(ctx.Requested);
+
+        Step(page, ctx, 1200, Altars);
+        Assert.Equal(1, page.Library.SelectedIndex);
+        Assert.Equal(Altars.Id, page.Library.Selected!.Mod.Id);
+        Assert.Equal((ShellSection.Settings, "owner:" + Altars.Id), ctx.Requested);
+
+        // Verify the exact same navigation target opens the mod's form on PageSettings.
+        var settings = new PageSettings();
+        var (section, target) = ctx.Requested!.Value;
+        Assert.True(nav.Go(section, ShellEntry.Requested));
+        Assert.True(settings.Open(target!, ctx));
+        Assert.Equal(ShellSection.Settings, nav.Section);
+        Assert.Equal("owner:" + Altars.Id, nav.Route);
+    }
+
+    [Fact]
+    public void Single_clicking_or_clicking_slowly_only_selects_without_opening_settings()
+    {
+        var page = MakePage(id => id == Altars.Id, PlainKiln, Altars);
+        var ctx = MakeContext(out _);
+
+        Step(page, ctx, 100);
+        Step(page, ctx, 1000, Altars);
+        Assert.Equal(Altars.Id, page.Library.Selected!.Mod.Id);
+        Assert.Null(ctx.Requested);
+
+        // Idle frames without clicking do not navigate.
+        Step(page, ctx, 1050);
+        Step(page, ctx, 1100);
+        Assert.Null(ctx.Requested);
+
+        // Second click past DoubleClickMs only refreshes the selection timestamp without opening settings.
+        Step(page, ctx, 1000 + PageMods.DoubleClickMs + 1, Altars);
+        Assert.Equal(Altars.Id, page.Library.Selected!.Mod.Id);
+        Assert.Null(ctx.Requested);
+
+        // A quick third click after the slow second click counts as a double-click.
+        Step(page, ctx, 1000 + PageMods.DoubleClickMs + 150, Altars);
+        Assert.Equal((ShellSection.Settings, "owner:" + Altars.Id), ctx.Requested);
+    }
+
+    [Fact]
+    public void Double_clicking_a_mod_without_settings_selects_it_and_stays_on_the_mods_page()
+    {
+        // Even if HasSettings returned true for a non-Kiln id, SettingsOf gates on Engine == "kiln", matching the Settings button.
+        var page = MakePage(id => id is "flame-altars" or "satchel", Altars, PlainKiln, Satchel);
+        var ctx = MakeContext(out var nav);
+
+        Step(page, ctx, 100);
+        Assert.Equal(Altars.Id, page.Library.Selected!.Mod.Id);
+
+        Step(page, ctx, 1000, PlainKiln);
+        Step(page, ctx, 1150, PlainKiln);
+        Assert.Equal(1, page.Library.SelectedIndex);
+        Assert.Equal(PlainKiln.Id, page.Library.Selected!.Mod.Id);
+        Assert.Null(ctx.Requested);
+        Assert.Equal(ShellSection.Mods, nav.Section);
+
+        Step(page, ctx, 2000, Satchel);
+        Step(page, ctx, 2150, Satchel);
+        Assert.Equal(2, page.Library.SelectedIndex);
+        Assert.Equal(Satchel.Id, page.Library.Selected!.Mod.Id);
+        Assert.Null(ctx.Requested);
+        Assert.Equal(ShellSection.Mods, nav.Section);
+    }
+
+    [Fact]
+    public void Fast_clicks_across_different_mods_do_not_open_settings()
+    {
+        var page = MakePage(id => id is "flame-altars" or "hearth-home", PlainKiln, Altars, Hearth);
+        var ctx = MakeContext(out _);
+
+        Step(page, ctx, 100);
+        Step(page, ctx, 1000, Altars);
+        Assert.Null(ctx.Requested);
+
+        Step(page, ctx, 1120, Hearth);
+        Assert.Equal(Hearth.Id, page.Library.Selected!.Mod.Id);
+        Assert.Null(ctx.Requested);
+
+        Step(page, ctx, 1240, Altars);
+        Assert.Equal(Altars.Id, page.Library.Selected!.Mod.Id);
+        Assert.Null(ctx.Requested);
+    }
+
+    [Fact]
+    public void Gamepad_keyboard_modal_or_non_hovered_activations_do_not_trigger_double_click()
+    {
+        var page = MakePage(id => id == Altars.Id, PlainKiln, Altars);
+        var ctx = MakeContext(out _);
+
+        Step(page, ctx, 100);
+
+        // Gamepad A twice quickly only selects.
+        ctx.Device = ShellDevice.Gamepad;
+        ctx.NavVisible = true;
+        Step(page, ctx, 1000, Altars);
+        Step(page, ctx, 1150, Altars);
+        Assert.Equal(Altars.Id, page.Library.Selected!.Mod.Id);
+        Assert.Null(ctx.Requested);
+
+        // Keyboard nav / Enter twice quickly only selects.
+        ctx.Device = ShellDevice.Keyboard;
+        ctx.NavVisible = true;
+        FakeUiTable.Pressed.Add(UiKey.Enter);
+        Step(page, ctx, 2000, Altars);
+        Step(page, ctx, 2150, Altars);
+        Assert.Null(ctx.Requested);
+        FakeUiTable.Pressed.Clear();
+        ctx.NavVisible = false;
+
+        // Modal up behind a confirmation ignores row double-clicks.
+        ctx.BeginFrame(ShellEntry.None);
+        ctx.ModalUp = true;
+        ctx.NowMs = 3000;
+        _ui.Frame.Number++;
+        _clickRowKey = ModManagerLogic.KeyOf(Altars);
+        _clickResult = WidgetsNative.Clicked | WidgetsNative.Hovered;
+        page.Draw(_ui, ctx);
+        ctx.Nav.EndFrame();
+        ctx.BeginFrame(ShellEntry.None);
+        ctx.ModalUp = true;
+        ctx.NowMs = 3150;
+        _ui.Frame.Number++;
+        page.Draw(_ui, ctx);
+        ctx.Nav.EndFrame();
+        Assert.Null(ctx.Requested);
+
+        // Activation without pointer hover, with invalid pointer, via nav Active (e.g. Space/KeypadEnter), or with pointer outside the row
+        // does not count as a mouse double-click.
+        Step(page, ctx, 4000, Altars, WidgetsNative.Clicked);
+        Step(page, ctx, 4150, Altars, WidgetsNative.Clicked);
+        Assert.Null(ctx.Requested);
+
+        _pointerValid = 0;
+        Step(page, ctx, 4500, Altars, WidgetsNative.Clicked | WidgetsNative.Hovered);
+        Step(page, ctx, 4650, Altars, WidgetsNative.Clicked | WidgetsNative.Hovered);
+        Assert.Null(ctx.Requested);
+        _pointerValid = 1;
+
+        Step(page, ctx, 4800, Altars, WidgetsNative.Clicked | WidgetsNative.Hovered | WidgetsNative.Active);
+        Step(page, ctx, 4950, Altars, WidgetsNative.Clicked | WidgetsNative.Hovered | WidgetsNative.Active);
+        Assert.Null(ctx.Requested);
+
+        _pointerX = 800;
+        _pointerY = 800;
+        Step(page, ctx, 5000, Altars, WidgetsNative.Clicked | WidgetsNative.Hovered);
+        Step(page, ctx, 5150, Altars, WidgetsNative.Clicked | WidgetsNative.Hovered);
+        Assert.Null(ctx.Requested);
+
+        _pointerX = 100;
+        _pointerY = 140;
+        Step(page, ctx, 6000, Altars);
+        Step(page, ctx, 6150, Altars);
+        Assert.Equal((ShellSection.Settings, "owner:" + Altars.Id), ctx.Requested);
+    }
+
+    [Fact]
+    public void Leaving_the_page_or_changing_filters_clears_a_pending_click()
+    {
+        var page = MakePage(id => id == Altars.Id, PlainKiln, Altars);
+        var ctx = MakeContext(out _);
+
+        Step(page, ctx, 100);
+        Step(page, ctx, 1000, Altars);
+        page.Hidden();
+        Step(page, ctx, 1120, Altars);
+        Assert.Null(ctx.Requested);
+
+        // Clicking a filter control between two clicks on the same row clears the first click.
+        Step(page, ctx, 2000, Altars);
+        _tabResult = WidgetsNative.Clicked;
+        _tabOverride = (int)ModsStateTab.On;
+        Step(page, ctx, 2080);
+        _tabResult = 0;
+        Step(page, ctx, 2160, Altars);
+        Assert.Null(ctx.Requested);
+
+        // Moving the pointer off the row and back within DoubleClickMs clears the pending click.
+        Step(page, ctx, 3000, Altars);
+        _pointerX = 800;
+        _pointerY = 800;
+        Step(page, ctx, 3080);
+        _pointerX = 100;
+        _pointerY = 140;
+        Step(page, ctx, 3160, Altars);
+        Assert.Null(ctx.Requested);
+
+        // Keyboard nav / modal appearing between two clicks clears the pending click.
+        Step(page, ctx, 4000, Altars);
+        ctx.NavVisible = true;
+        Step(page, ctx, 4050);
+        ctx.NavVisible = false;
+        Step(page, ctx, 4120, Altars);
+        Assert.Null(ctx.Requested);
+    }
+
+    [Fact]
+    public void Already_selected_row_and_clock_zero_or_nonfinite_behave_cleanly()
+    {
+        var page = MakePage(id => id == PlainKiln.Id, PlainKiln, Altars);
+        var ctx = MakeContext(out _);
+
+        // First click at NowMs == 0 on an already-selected row; second click at 150ms opens settings.
+        Step(page, ctx, 0);
+        Assert.Equal(PlainKiln.Id, page.Library.Selected!.Mod.Id);
+        Step(page, ctx, 0, PlainKiln);
+        Assert.Null(ctx.Requested);
+        Step(page, ctx, 150, PlainKiln);
+        Assert.Equal((ShellSection.Settings, "owner:" + PlainKiln.Id), ctx.Requested);
+
+        // Non-finite timestamps neither open settings nor poison subsequent real clicks.
+        Step(page, ctx, double.NaN, PlainKiln);
+        Assert.Null(ctx.Requested);
+        Step(page, ctx, 1000, PlainKiln);
+        Assert.Null(ctx.Requested);
+        Step(page, ctx, 1150, PlainKiln);
+        Assert.Equal((ShellSection.Settings, "owner:" + PlainKiln.Id), ctx.Requested);
     }
 }

@@ -319,4 +319,9 @@ public static class ModIcons
             return t ?? (icon.IsDefault ? null : Texture(Defaults[icon.Emblem]));
         }
     }
+
+    internal static void ResetForTests()
+    {
+        lock (Textures) Textures.Clear();
+    }
 }
