@@ -487,6 +487,38 @@ class UpdaterTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, msg=res.stderr)
             self.assertEqual((out_kiln / "version").read_text().strip(), "0.2.0-dev.32.33+beta.1")
 
+    def test_steamcmd_0x6_clears_stale_appmanifest_and_retries_once(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            srv = root / "server"
+            steamapps = srv / "steamapps"
+            (steamapps / "downloading").mkdir(parents=True)
+            (steamapps / "temp").mkdir(parents=True)
+            acf = steamapps / "appmanifest_2278520.acf"
+            acf.write_text('"AppState" { "buildid" "27054986" }\n')
+            (srv / "savegame").mkdir(parents=True)
+            save_file = srv / "savegame" / "world.bin"
+            save_file.write_bytes(b"keep-me")
+            calls = root / "calls.txt"
+            fake_sc = root / "steamcmd.sh"
+            fake_sc.write_text(
+                "#!/bin/sh\n"
+                f"echo run >> {json.dumps(str(calls))}\n"
+                f"if [ -f {json.dumps(str(acf))} ]; then\n"
+                "  echo \"Error! App '2278520' state is 0x6 after update job.\"\n"
+                "  exit 8\n"
+                "fi\n"
+                f"printf 'MZ' > {json.dumps(str(srv / 'enshrouded_server.exe'))}\n"
+                "echo \"Success! App '2278520' fully installed.\"\n"
+                "exit 0\n"
+            )
+            fake_sc.chmod(0o755)
+            updater.run_steamcmd_app_update(srv, steamcmd_bin=str(fake_sc))
+            self.assertEqual(len(calls.read_text().splitlines()), 2)
+            self.assertFalse(acf.exists())
+            self.assertTrue(save_file.is_file())
+            self.assertEqual(save_file.read_bytes(), b"keep-me")
+
 
 if __name__ == "__main__":
     unittest.main()

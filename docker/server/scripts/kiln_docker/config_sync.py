@@ -537,6 +537,7 @@ def write_kilnctl_instance(
         "",
         "[env]",
         f"WINEDEBUG = {_toml_str(wine_debug)}",
+        'PROTON_DISABLE_LSTEAMCLIENT = "1"',
     ])
     if not kiln_enable:
         lines.append('KILN_DISABLE = "1"')

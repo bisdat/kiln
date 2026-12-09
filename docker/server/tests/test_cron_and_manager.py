@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 import threading
@@ -275,9 +276,12 @@ class CronAndManagerTests(unittest.TestCase):
             fake_wine = fake_bin / "wine"
             fake_wine.write_text(
                 f"#!/bin/sh\n"
-                f"printf '%s|%s|%s\\n' \"$DISPLAY\" \"$WAYLAND_DISPLAY\" \"$*\" >> {json.dumps(str(calls_log))}\n"
-                f"if [ \"$1\" = \"reg\" ]; then\n"
+                f"printf '%s|%s|%s|%s\\n' \"$DISPLAY\" \"$WAYLAND_DISPLAY\" \"$PROTON_DISABLE_LSTEAMCLIENT\" \"$*\" >> {json.dumps(str(calls_log))}\n"
+                f"if [ \"$1\" = \"reg\" ] && [ \"$3\" = \"HKCU\\\\Software\\\\Wine\\\\Drivers\" ]; then\n"
                 f"  printf '\\n[Software\\\\\\\\Wine\\\\\\\\Drivers]\\n\"Graphics\"=\"null\"\\n' >> {json.dumps(str(prefix / 'user.reg'))}\n"
+                f"elif [ \"$1\" = \"reg\" ] && [ \"$5\" = \"SteamClientDll64\" ]; then\n"
+                f"  esc=$(printf '%s' \"$7\" | sed 's/\\\\/\\\\\\\\/g')\n"
+                f"  printf '\\n[Software\\\\\\\\Valve\\\\\\\\Steam\\\\\\\\ActiveProcess]\\n\"SteamClientDll64\"=\"%s\"\\n' \"$esc\" >> {json.dumps(str(prefix / 'user.reg'))}\n"
                 f"fi\n"
             )
             fake_wine.chmod(0o755)
@@ -285,15 +289,46 @@ class CronAndManagerTests(unittest.TestCase):
             fake_srv.write_text("#!/bin/sh\nexit 0\n")
             fake_srv.chmod(0o755)
 
-            self.assertFalse(manager.is_prefix_ready(prefix))
+            server_dir = root / "server"
+            self.assertFalse(manager.is_prefix_ready(prefix, server_dir))
             manager.default_ensure_prefix(
                 prefix,
-                {"WINE_SPEC": str(fake_wine), "DISPLAY": ":99", "WAYLAND_DISPLAY": "wayland-0"},
+                {
+                    "SERVER_DIR": str(server_dir),
+                    "WINE_SPEC": str(fake_wine),
+                    "DISPLAY": ":99",
+                    "WAYLAND_DISPLAY": "wayland-0",
+                },
             )
-            self.assertTrue(manager.is_prefix_ready(prefix))
+            self.assertTrue(manager.is_prefix_ready(prefix, server_dir))
             logged = calls_log.read_text()
             self.assertIn("reg add HKCU\\Software\\Wine\\Drivers /v Graphics /d null /f", logged)
-            self.assertIn("|kiln-no-display|", logged)
+            self.assertIn("SteamClientDll64", logged)
+            self.assertIn("|kiln-no-display|1|", logged)
+
+    def test_healthcheck_stays_starting_during_initial_maintenance_and_healthy_during_midrun_update(self) -> None:
+        from kiln_docker import healthcheck
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            env = make_env_for_root(root)
+            state_dir = root / "state"
+            lock_path = state_dir / "maintenance.lock"
+            lock_path.write_text(json.dumps({"pid": os.getpid(), "reason": "initial-update"}))
+            ok, detail = healthcheck.check_health(environ=env)
+            self.assertFalse(ok)
+            self.assertIn("starting", detail)
+
+            lock_path.write_text(json.dumps({"pid": os.getpid(), "reason": "update"}))
+            ok2, detail2 = healthcheck.check_health(environ=env)
+            self.assertTrue(ok2)
+            self.assertIn("maintenance active", detail2)
+
+    def test_write_kilnctl_instance_disables_lsteamclient(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env = make_env_for_root(Path(td))
+            toml_path = config_sync.write_kilnctl_instance(15637, environ=env, ntsync_dev=Path("/nonexistent"))
+            txt = toml_path.read_text(encoding="utf-8")
+            self.assertIn('PROTON_DISABLE_LSTEAMCLIENT = "1"', txt)
 
     def test_cli_env_rebases_xdg_dirs_when_state_dir_overridden(self) -> None:
         cli_env = Path(__file__).resolve().parent.parent / "scripts" / "_cli_env.sh"

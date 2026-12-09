@@ -91,19 +91,43 @@ def _prefix_has_graphics_null(user_reg: Path) -> bool:
     return False
 
 
-def is_prefix_ready(prefix_dir: Path) -> bool:
-    """Match kilnctl preflight::prefix_check: registry hives, system32, and Graphics=null."""
+def _wine_z_path(unix_path: Path) -> str:
+    return "Z:" + str(unix_path).replace("/", "\\")
+
+
+def _prefix_has_steamclient_path(user_reg: Path, server_dir: Path) -> bool:
+    if not user_reg.is_file():
+        return False
+    want_dll = _wine_z_path(server_dir / "steamclient64.dll").replace("\\", "\\\\").lower()
+    in_section = False
+    for raw in user_reg.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            in_section = line.lower().startswith("[software\\\\valve\\\\steam\\\\activeprocess]")
+            continue
+        if in_section and '"steamclientdll64"=' in line.lower() and want_dll in line.lower():
+            return True
+    return False
+
+
+def is_prefix_ready(prefix_dir: Path, server_dir: Path | None = None) -> bool:
+    """Match kilnctl preflight::prefix_check: registry hives, system32, Graphics=null, and native SteamClientDll64."""
     if not prefix_dir.is_dir():
         return False
     for rel in ("system.reg", "user.reg", "drive_c/windows/system32"):
         if not (prefix_dir / rel).exists():
             return False
-    return _prefix_has_graphics_null(prefix_dir / "user.reg")
+    if not _prefix_has_graphics_null(prefix_dir / "user.reg"):
+        return False
+    if server_dir is not None and not _prefix_has_steamclient_path(prefix_dir / "user.reg", server_dir):
+        return False
+    return True
 
 
 def default_ensure_prefix(prefix_dir: Path, environ: dict[str, str]) -> None:
-    """Initialize or repair a headless Wine prefix with Graphics=null so kilnctl preflight passes."""
-    if is_prefix_ready(prefix_dir):
+    """Initialize or repair a headless Wine prefix with Graphics=null and native SteamClientDll64."""
+    server_dir = data_dirs(environ)["server"]
+    if is_prefix_ready(prefix_dir, server_dir):
         return
     wine_bin, wineserver_bin = find_wine_bin(environ)
     if not wine_bin:
@@ -115,6 +139,7 @@ def default_ensure_prefix(prefix_dir: Path, environ: dict[str, str]) -> None:
         wine_env.pop(k, None)
     wine_env["WINEPREFIX"] = str(prefix_dir)
     wine_env["WINEDLLOVERRIDES"] = "mshtml=;mscoree=b,n;dinput8=n,b"
+    wine_env["PROTON_DISABLE_LSTEAMCLIENT"] = "1"
     wine_env.setdefault("WINEDEBUG", "-all")
     wine_env["WAYLAND_DISPLAY"] = "kiln-no-display"
 
@@ -143,6 +168,28 @@ def default_ensure_prefix(prefix_dir: Path, environ: dict[str, str]) -> None:
         if reg_res.returncode != 0:
             detail = (reg_res.stderr or reg_res.stdout or "").strip()
             log_warn(f"wine reg add Graphics=null exited {reg_res.returncode}: {detail}")
+
+    if not _prefix_has_steamclient_path(prefix_dir / "user.reg", server_dir):
+        z_srv = _wine_z_path(server_dir)
+        log_info(f"Configuring native SteamClientDll64 -> {z_srv}\\steamclient64.dll in {prefix_dir}...")
+        reg_ops = [
+            (r"HKCU\Software\Valve\Steam\ActiveProcess", "SteamClientDll64", f"{z_srv}\\steamclient64.dll"),
+            (r"HKCU\Software\Valve\Steam\ActiveProcess", "SteamClientDll", f"{z_srv}\\steamclient.dll"),
+            (r"HKCU\Software\Valve\Steam\ActiveProcess", "SteamPath", z_srv),
+            (r"HKCU\Software\Valve\Steam", "SteamPath", z_srv),
+        ]
+        for key, val_name, val_data in reg_ops:
+            reg_res = subprocess.run(
+                [wine_bin, "reg", "add", key, "/v", val_name, "/d", val_data, "/f"],
+                env=wine_env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            if reg_res.returncode != 0:
+                detail = (reg_res.stderr or reg_res.stdout or "").strip()
+                log_warn(f"wine reg add {key}\\{val_name} exited {reg_res.returncode}: {detail}")
 
     if wineserver_bin:
         subprocess.run([wineserver_bin, "-w"], env=wine_env, capture_output=True, timeout=60, check=False)
@@ -446,8 +493,8 @@ class ServerManager:
         self._reaped_proc_rc = None
         self.proc = self.popen_fn([kilnctl, "run", self.instance], env=launch_env)
 
-    def run_update_cycle(self, dry_run: bool = False) -> Any:
-        self.acquire_maintenance("update")
+    def run_update_cycle(self, dry_run: bool = False, reason: str = "update") -> Any:
+        self.acquire_maintenance(reason)
         try:
             res = self.update_fn(
                 environ=self.environ,
@@ -565,9 +612,9 @@ class ServerManager:
         write_kilnctl_instance(query_port=int(cfg["queryPort"]), environ=self.environ)
         has_game = (self.dirs["server"] / "enshrouded_server.exe").is_file()
         if env_bool("UPDATE_ON_START", True, self.environ) or not has_game:
-            self.run_update_cycle()
+            self.run_update_cycle(reason="initial-update")
         if env_bool("BACKUP_ON_START", False, self.environ) and self._has_backup_sources():
-            self.acquire_maintenance("startup-backup")
+            self.acquire_maintenance("initial-backup")
             try:
                 self.run_backup(reason="startup")
             finally:

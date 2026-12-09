@@ -657,7 +657,9 @@ def deploy_server_pack_fallback(server_dir: Path, zip_path: Path, policy: str = 
         write_json_atomic(kj, doc)
 
 
-def run_steamcmd_app_update(server_dir: Path, steamcmd_bin: str = "/opt/steamcmd/steamcmd.sh") -> None:
+def _run_steamcmd_app_update_once(
+    server_dir: Path, steamcmd_bin: str = "/opt/steamcmd/steamcmd.sh"
+) -> tuple[bool, int, str | None]:
     cmd = [
         steamcmd_bin,
         "+@sSteamCmdForcePlatformType", "windows",
@@ -667,25 +669,42 @@ def run_steamcmd_app_update(server_dir: Path, steamcmd_bin: str = "/opt/steamcmd
         "+quit",
     ]
     log_info("Running SteamCMD app_update 2278520 validate...")
-    proc = subprocess.Popen(
+    saw_success = False
+    last_err: str | None = None
+    with subprocess.Popen(
         cmd,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-    )
-    saw_success = False
-    last_err: str | None = None
-    assert proc.stdout is not None
-    for raw in proc.stdout:
-        line = _strip_ansi(raw).rstrip("\n")
-        if line.strip():
-            print(f"  [steamcmd] {line}", flush=True)
-        if STEAM_SUCCESS_RE.search(line):
-            saw_success = True
-        if "ERROR!" in line or "Error!" in line:
-            last_err = line.strip()
-    rc = proc.wait()
+    ) as proc:
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            line = _strip_ansi(raw).rstrip("\n")
+            if line.strip():
+                print(f"  [steamcmd] {line}", flush=True)
+            if STEAM_SUCCESS_RE.search(line):
+                saw_success = True
+            if "ERROR!" in line or "Error!" in line:
+                last_err = line.strip()
+        rc = proc.wait()
+    return saw_success, rc, last_err
+
+
+def run_steamcmd_app_update(server_dir: Path, steamcmd_bin: str = "/opt/steamcmd/steamcmd.sh") -> None:
+    saw_success, rc, last_err = _run_steamcmd_app_update_once(server_dir, steamcmd_bin)
+    if not saw_success and last_err and "0x6" in last_err:
+        steamapps = server_dir / "steamapps"
+        acf = steamapps / "appmanifest_2278520.acf"
+        if acf.is_file():
+            log_warn(
+                "SteamCMD failed with state 0x6 (stale/retired appmanifest_2278520.acf); "
+                "clearing steamapps manifest/staging and retrying validate once..."
+            )
+            acf.unlink(missing_ok=True)
+            for sub in ("downloading", "temp"):
+                shutil.rmtree(steamapps / sub, ignore_errors=True)
+            saw_success, rc, last_err = _run_steamcmd_app_update_once(server_dir, steamcmd_bin)
     if not saw_success:
         detail = f" ({last_err})" if last_err else ""
         raise RuntimeError(f"SteamCMD did not report success (exit {rc}){detail}")

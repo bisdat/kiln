@@ -38,6 +38,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     KILN_CHANNEL=${KILN_CHANNEL} \
     KILN_VERSION=${KILN_VERSION} \
     STEAMCMD_PATH=/opt/steamcmd/steamcmd.sh \
+    PROTON_DISABLE_LSTEAMCLIENT=1 \
     PUID=1000 \
     PGID=1000 \
     TZ=UTC

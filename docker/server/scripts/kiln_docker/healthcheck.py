@@ -108,6 +108,8 @@ def check_health(
 
     maint, reason = is_maintenance_active(state_dir)
     if maint:
+        if reason.startswith("initial-"):
+            return False, f"starting ({reason})"
         return True, f"maintenance active ({reason})"
 
     instance = get_instance_name(env)
