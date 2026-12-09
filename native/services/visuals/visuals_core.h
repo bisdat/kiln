@@ -48,16 +48,22 @@ struct GameVisualSlot {
     const void* dye_item_info;
     uint64_t    reserved;
 };
+// kiln-game-value: sigdb @visuals/ResolveEquipmentVisuals.contract (48-byte entry stride 3*16) checked with kiln.types keen::ItemInstanceInfo
 static_assert(sizeof(GameVisualSlot) == 48, "GameVisualSlot must match engine 48-byte stride");
+// kiln-game-value: kiln.types keen::ItemInstanceInfo.itemId (verified at on_ready against ItemInstanceInfo size/offset)
 static_assert(offsetof(GameVisualSlot, item_id) == 8, "item_id at +8");
+// kiln-game-value: sigdb @visuals/ResolveEquipmentVisuals.contract (dye_palette_item_id at rsp+0x44 after 20-byte ItemInstanceInfo)
 static_assert(offsetof(GameVisualSlot, dye_palette_item_id) == 20, "dye_palette_item_id at +20");
+// kiln-game-value: sigdb @visuals/ResolveEquipmentVisuals.contract (item_info stored at rsp+0x48 -> slot+0x18)
 static_assert(offsetof(GameVisualSlot, item_info) == 24, "item_info at +24");
+// kiln-game-value: sigdb @visuals/ResolveEquipmentVisuals.contract (dye_item_info stored at rsp+0x50 -> xmm7 -> slot+0x20)
 static_assert(offsetof(GameVisualSlot, dye_item_info) == 32, "dye_item_info at +32");
 
 struct GameVisualSpan {
     GameVisualSlot* data;
     uint64_t        count;
 };
+// kiln-game-value: sigdb @visuals/ResolveEquipmentVisuals.contract (Span<ResolvedVisualSlot> { data*, u64 count })
 static_assert(sizeof(GameVisualSpan) == 16, "GameVisualSpan must match engine Span");
 
 // Guarded memory access and game calls (SEH on Windows, checked stubs in host unit tests).

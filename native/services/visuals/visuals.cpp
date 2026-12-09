@@ -25,7 +25,8 @@ const KilnApi*     g_api = nullptr;
 KilnOwner          g_owner = 0;
 const KilnCapsApi* g_caps = nullptr;
 
-kvis::Store         g_store;
+// Keep Store alive for process lifetime so static destruction never races hooked game worker threads.
+kvis::Store&        g_store = *new kvis::Store();
 kvis::VisualLayout  g_layout;
 
 kvis::seh::CurrentEntityIdFn  g_fn_current_entity_id = nullptr;
@@ -214,37 +215,62 @@ void KILN_CALL on_ready(void*) {
     g_fn_item_registry_find = reinterpret_cast<kvis::seh::ItemRegistryFindFn>(item_find_addr);
 
     uint32_t sig_slot = 0, sig_hide = 0, sig_blend = 0, sig_placed = 0;
-    const bool have_item_csts =
+    const bool have_eq_item_csts =
         cst("visuals/item.equip_slot", &sig_slot) &&
         cst("visuals/item.hide_mask", &sig_hide) &&
-        cst("visuals/item.blend_shape_mask", &sig_blend) &&
+        cst("visuals/item.blend_shape_mask", &sig_blend);
+    const bool have_glider_item_csts =
+        cst("visuals/item.equip_slot", &sig_slot) &&
         cst("visuals/item.placed_entity", &sig_placed);
 
     uint32_t ref_slot = 0, ref_hide = 0, ref_blend = 0, ref_placed = 0;
     const bool have_ref_offsets = resolve_item_info_offsets(types, &ref_slot, &ref_hide, &ref_blend, &ref_placed);
 
-    bool item_offsets_ok = false;
-    if (have_ref_offsets && have_item_csts) {
-        if (ref_slot == sig_slot && ref_hide == sig_hide && ref_blend == sig_blend && ref_placed == sig_placed) {
+    bool eq_item_offsets_ok = false;
+    bool glider_item_offsets_ok = false;
+    if (have_ref_offsets && have_eq_item_csts) {
+        if (ref_slot == sig_slot && ref_hide == sig_hide && ref_blend == sig_blend) {
             g_layout.item_equip_slot_off = ref_slot;
             g_layout.item_hide_mask_off = ref_hide;
             g_layout.item_blend_shape_mask_off = ref_blend;
-            g_layout.item_placed_entity_off = ref_placed;
-            item_offsets_ok = true;
+            eq_item_offsets_ok = true;
         } else {
             logf(KILN_LOG_ERROR,
-                 "visuals: ItemInfo reflection/sigdb mismatch (slot %u/%u hide %u/%u blend %u/%u placed %u/%u)",
-                 ref_slot, sig_slot, ref_hide, sig_hide, ref_blend, sig_blend, ref_placed, sig_placed);
+                 "visuals: ItemInfo equipment reflection/sigdb mismatch (slot %u/%u hide %u/%u blend %u/%u)",
+                 ref_slot, sig_slot, ref_hide, sig_hide, ref_blend, sig_blend);
         }
-    } else if (have_item_csts && !types) {
-        g_layout.item_equip_slot_off = sig_slot;
-        g_layout.item_hide_mask_off = sig_hide;
-        g_layout.item_blend_shape_mask_off = sig_blend;
-        g_layout.item_placed_entity_off = sig_placed;
-        item_offsets_ok = true;
-    } else {
-        logf(KILN_LOG_WARN, "visuals: ItemInfo layout incomplete (reflection=%d sigdb=%d)",
-             have_ref_offsets ? 1 : 0, have_item_csts ? 1 : 0);
+    }
+    if (have_ref_offsets && have_glider_item_csts) {
+        if (ref_slot == sig_slot && ref_placed == sig_placed) {
+            g_layout.item_equip_slot_off = ref_slot;
+            g_layout.item_placed_entity_off = ref_placed;
+            glider_item_offsets_ok = true;
+        } else {
+            logf(KILN_LOG_ERROR,
+                 "visuals: ItemInfo glider reflection/sigdb mismatch (slot %u/%u placed %u/%u)",
+                 ref_slot, sig_slot, ref_placed, sig_placed);
+        }
+    }
+    if (!have_ref_offsets || !have_eq_item_csts || !have_glider_item_csts) {
+        logf(KILN_LOG_WARN, "visuals: ItemInfo layout incomplete (reflection=%d eq_sigdb=%d glider_sigdb=%d)",
+             have_ref_offsets ? 1 : 0, have_eq_item_csts ? 1 : 0, have_glider_item_csts ? 1 : 0);
+    }
+
+    // Verify ResolvedVisualSlot's keen::ItemInstanceInfo prefix against kiln.types.
+    bool slot_layout_ok = false;
+    if (types) {
+        uint64_t ii_item_off = 0;
+        uint32_t ii_item_sz = 0;
+        const uint32_t ii_sz = kiln::game_enum::type_size(types, "keen::ItemInstanceInfo");
+        if (ii_sz == offsetof(kvis::GameVisualSlot, dye_palette_item_id) &&
+            kiln::game_enum::field(types, "keen::ItemInstanceInfo", "itemId", &ii_item_off, &ii_item_sz) &&
+            ii_item_off == offsetof(kvis::GameVisualSlot, item_id) && ii_item_sz == sizeof(uint32_t)) {
+            slot_layout_ok = true;
+        } else {
+            logf(KILN_LOG_ERROR,
+                 "visuals: keen::ItemInstanceInfo layout mismatch (size=%u itemId=%llu/%u)",
+                 ii_sz, static_cast<unsigned long long>(ii_item_off), ii_item_sz);
+        }
     }
 
     // Resolve VisualEquippedItems slot indices from kiln.types
@@ -293,9 +319,10 @@ void KILN_CALL on_ready(void*) {
     // 1. visuals.equipment
     if (feat("visuals.equipment") && !kiln_caps_held(g_caps, ks("visuals.equipment"))) {
         uintptr_t eq_addr = 0;
-        if (!have_common_syms || !item_offsets_ok || !eq_enums_ok || !sym("visuals/ResolveEquipmentVisuals", &eq_addr)) {
+        if (!have_common_syms || !eq_item_offsets_ok || !slot_layout_ok || !eq_enums_ok ||
+            !sym("visuals/ResolveEquipmentVisuals", &eq_addr)) {
             report_cap("visuals.equipment", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED,
-                       "missing symbols or ItemInfo/VisualEquippedItems reflection");
+                       "missing symbols or ItemInfo/ItemInstanceInfo/VisualEquippedItems reflection");
             detail += "eq:layout/sym missing; ";
         } else {
             g_layout.equipment_valid = true;
@@ -321,16 +348,22 @@ void KILN_CALL on_ready(void*) {
     // 2. visuals.glider (runs on dedicated server and hosted SP/co-op server sim)
     if (feat("visuals.glider") && !kiln_caps_held(g_caps, ks("visuals.glider"))) {
         uintptr_t mid_addr = 0;
-        if (!have_common_syms || !item_offsets_ok || !glider_enum_ok || !sym("visuals/ResolveSpawnEntityMid", &mid_addr)) {
+        if (!have_common_syms || !glider_item_offsets_ok || !glider_enum_ok ||
+            !sym("visuals/ResolveSpawnEntityMid", &mid_addr)) {
             report_cap("visuals.glider", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED,
                        "missing symbols or ItemInfo/EquipmentSlotType reflection");
             detail += "glider:layout/sym missing";
         } else {
             g_layout.glider_valid = true;
-            g_hk_glider = kiln::MidHook2::create(
-                g_api, g_owner, mid_addr, &hook_resolve_spawn_entity_mid,
-                "visuals/ResolveSpawnEntityMid");
-            if (g_hk_glider) {
+            const KilnHooksApi* hv = kiln::hooks_v2(g_api);
+            const bool has_checked =
+                hv && hv->header.size >= offsetof(KilnHooksApi, mid2_checked) + sizeof(void*) && hv->mid2_checked;
+            const bool ok = has_checked
+                ? g_hk_glider.install_checked(g_api, g_owner, mid_addr, &hook_resolve_spawn_entity_mid,
+                                              "visuals/ResolveSpawnEntityMid")
+                : g_hk_glider.install(g_api, g_owner, mid_addr, &hook_resolve_spawn_entity_mid,
+                                      "visuals/ResolveSpawnEntityMid");
+            if (ok) {
                 glider_installed = true;
                 logf(KILN_LOG_INFO, "visuals: hooked ResolveSpawnEntityMid at 0x%llx",
                      static_cast<unsigned long long>(mid_addr));
@@ -348,8 +381,10 @@ void KILN_CALL on_ready(void*) {
 
     if (eq_installed && glider_installed) {
         detail = "equipment and glider hooks active";
-    } else if (eq_installed && !glider_installed) {
+    } else if (eq_installed) {
         detail = "equipment hook active; " + detail;
+    } else if (glider_installed) {
+        detail += "; glider hook active";
     }
     g_store.set_hook_status(eq_installed, glider_installed, detail.c_str());
 }
@@ -369,6 +404,9 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     info->id = ks(KILN_VISUALS_SERVICE);
     info->version = ks("1");
     info->on_ready = &on_ready;
+    if (info->size >= offsetof(KilnPluginInfo, on_unload) + sizeof(info->on_unload)) {
+        info->on_unload = [](void*) { kiln::retire::shut_down(); };
+    }
 
     if (!kiln::retire::attach(api, owner, &owner_retiring)) {
         logf(KILN_LOG_WARN, "visuals: kiln.hooks owner-retire listener unavailable; explicit clear_owner still works");
