@@ -65,7 +65,7 @@ static KilnResult KILN_CALL say_by(KilnOwner owner, KilnEntity speaker, KilnStr 
 static KilnResult KILN_CALL send_old(KilnEntity to, KilnStr text, uint32_t* n) { return send_by(0, to, text, n); }
 static KilnResult KILN_CALL say_old(KilnEntity speaker, KilnStr text, KilnEntity to) { return say_by(0, speaker, text, to); }
 static void reset() {
-    sent.clear(); posted.clear(); g_rates.clear(); last_why.clear(); g_notes.clear();
+    sent.clear(); posted.clear(); last_why.clear(); g_notes.clear();
     on_tick = post_ok = true; send_rc = players_rc = KILN_OK;
 }
 static void drain() {
@@ -262,7 +262,7 @@ int main() {
     for (const auto& l : sent) CHECK(l.to && l.speaker == l.to);
     roster = saved_roster;
 
-    // Existing splitting, UTF-8 boundary, cleaning and per-mod budget are retained for both modes.
+    // Existing splitting, UTF-8 boundary and cleaning are retained for both modes.
     reset();
     const std::string long_line = std::string(1023, 'a') + "\xc3\xa9";
     CHECK(api_chat_tell_ex(w, 1, long_line.c_str(), 0));
@@ -286,10 +286,10 @@ int main() {
         CHECK(!api_chat_broadcast_ex(nullptr, flags) && sent.empty() && posted.empty());
     }
     reset();
-    for (unsigned i = 0; i < 30; ++i) CHECK(api_chat_tell_ex(w, 1, "budget", i % 2 ? EMF_CHAT_SYSTEM : 0));
-    CHECK(!api_chat_tell(w, 1, "over") && sent.size() == 30);
-    clock_ms += 10001;
-    CHECK(api_chat_tell(w, 1, "fresh") && sent.size() == 31);
+    // No line budget per mod (kiln#215): a burst is sent whole, with no window to wait out.
+    for (unsigned i = 0; i < 200; ++i) CHECK(api_chat_tell_ex(w, 1, "burst", i % 2 ? EMF_CHAT_SYSTEM : 0));
+    CHECK(sent.size() == 200);
+    CHECK(api_chat_broadcast("more") && sent.size() > 200);
 
     std::printf("chat_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

@@ -1260,40 +1260,6 @@ int l_remove_component(lua_State* L) { return change_component_lua(L, EMF_COMPON
 // ---- lua 1.6: chat lines and saves (API v19) ----
 bool has_v19(const EmfApi* a) { return a && a->size >= offsetof(EmfApi, request_save) + sizeof(a->request_save); }
 
-constexpr int kScriptChatLines = 30;           // per script and 10 s (the core also limits the lua mod as a whole)
-constexpr uint64_t kScriptChatWindowMs = 10000;
-
-// The lines a text makes in the chat ('\n' splits; the core sends at most 10 and a "..." line).
-int chat_line_count(const std::string& text) {
-    int n = 1;
-    for (char c : text)
-        if (c == '\n' && n <= static_cast<int>(EMF_CHAT_MAX_LINES)) ++n;
-    return n;
-}
-
-// True if the script may send `text` now; false, logged once per window, when over its limit. Only lines the core
-// queued count (chat_spent).
-bool chat_budget(Script& s, const std::string& text, const char* fn) {
-    const uint64_t now = s.host->now_ms ? s.host->now_ms() : GetTickCount64();
-    if (s.chat_lines == 0 || now - s.chat_window >= kScriptChatWindowMs) {
-        s.chat_window = now;
-        s.chat_lines = 0;
-    }
-    const int n = chat_line_count(text);
-    if (s.chat_lines + n > kScriptChatLines) {
-        if (s.chat_lines <= kScriptChatLines) {
-            s.host->api->log(s.id.c_str(), "%s refused: more than %d chat lines in 10 s", fn, kScriptChatLines);
-            s.chat_lines = kScriptChatLines + 1;  // said once for this window
-        }
-        return false;
-    }
-    return true;
-}
-bool chat_spent(Script& s, const std::string& text, bool queued) {
-    if (queued) s.chat_lines += chat_line_count(text);
-    return queued;
-}
-
 // emf.tell(world, id, text): a chat line only that player sees (the host of a game you host: a note); true when queued.
 bool has_v30_chat(const EmfApi* a) {
     return a && a->size >= offsetof(EmfApi, chat_broadcast_ex) + sizeof(a->chat_broadcast_ex) && a->chat_tell_ex &&
@@ -1326,9 +1292,9 @@ int l_tell(lua_State* L) {
     const EmfApi* a = s->host->api;
     // with options on a v30 core: chat_tell_ex; else chat_tell (an older core shows a system line under the player's name)
     const bool ex = flags >= 0 && has_v30_chat(a);
-    lua_pushboolean(L, has_v19(a) && a->chat_tell && chat_budget(*s, text, "emf.tell") &&
-                           chat_spent(*s, text, ex ? a->chat_tell_ex(w, id, text.c_str(), static_cast<uint32_t>(flags))
-                                                   : a->chat_tell(w, id, text.c_str())));
+    lua_pushboolean(L, has_v19(a) && a->chat_tell &&
+                           (ex ? a->chat_tell_ex(w, id, text.c_str(), static_cast<uint32_t>(flags))
+                               : a->chat_tell(w, id, text.c_str())));
     return 1;
 }
 
@@ -1339,9 +1305,9 @@ int l_broadcast(lua_State* L) {
     const int64_t flags = chat_options(L, 2, "emf.broadcast");
     const EmfApi* a = s->host->api;
     const bool ex = flags >= 0 && has_v30_chat(a);
-    lua_pushboolean(L, has_v19(a) && a->chat_broadcast && chat_budget(*s, text, "emf.broadcast") &&
-                           chat_spent(*s, text, ex ? a->chat_broadcast_ex(text.c_str(), static_cast<uint32_t>(flags))
-                                                   : a->chat_broadcast(text.c_str())));
+    lua_pushboolean(L, has_v19(a) && a->chat_broadcast &&
+                           (ex ? a->chat_broadcast_ex(text.c_str(), static_cast<uint32_t>(flags))
+                               : a->chat_broadcast(text.c_str())));
     return 1;
 }
 

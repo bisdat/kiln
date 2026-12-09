@@ -480,7 +480,7 @@ listed. **No** means it logs `emf: <mod> called <fn>, not supported` once and re
 | `attribute_get`, `attribute_add` | partial | health, stamina and mana through `kiln.combat`; XP/level keep queued progression timing and request limits |
 | `damage` | full | `kiln.combat` hit (light reaction, kill credit) |
 | `teleport` | full | `kiln.world` teleport. `NOTIFY_READY` for players: READY 1 s after MOVED. |
-| `chat_tell`, `chat_broadcast` | partial | `kiln.chat` typed lines: a private copy under each recipient's own name; the local host gets a `kiln.ui` note. 30 lines / 10 s per mod. Line budgeting and unspawned broadcast recipients still differ; see [parity](emf-parity.md#c-api). |
+| `chat_tell`, `chat_broadcast` | partial | `kiln.chat` typed lines: a private copy under each recipient's own name; the local host gets a `kiln.ui` note. No line budget (EMF has one; Kiln sets no arbitrary limit). Unspawned broadcast recipients still differ; see [parity](emf-parity.md#c-api). |
 | `player_name`, `on_chat` | full | `kiln.chat` |
 | `register_command`, `register_command_ex`, `command_reply`, `command_sender` | full | players' chat via `kiln.chat` + `emf/commands.txt` |
 | `on_save`, `on_load`, `request_save` | full | `kiln.saves` events / request |
