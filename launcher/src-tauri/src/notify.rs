@@ -70,6 +70,8 @@ pub enum Target {
     Start,
     /// A game build Kiln has not verified: Play, where the banner says it.
     Build,
+    /// A launcher announcement from the live status feed: Play, where the banner is shown.
+    Notice,
 }
 
 /// `tray_notify`'s request.

@@ -68,8 +68,54 @@ else
 fi
 r rsync -a --chmod=F644 "$dir/index.json" "$host:$remote/downloads/packs/.index.json.new"
 r ssh "$host" mv -f "$remote/downloads/packs/.index.json.new" "$remote/downloads/packs/index.json"
-((dry)) && { echo "dry run: nothing was sent"; exit 0; }
 want=$(sha256sum "$dir/index.json" | cut -d' ' -f1)
+update_packs_status_feed() {
+  local feed_cli
+  feed_cli=$(cd "$here/../.." && pwd)/tools/status/feed.py
+  [[ -f $feed_cli ]] || return 0
+  local packs_updated packs_build tmp_feed q_status_dir q_feed_path q_new_path
+  packs_updated=$(python3 -I -c 'import json,sys,datetime; d=json.load(open(sys.argv[1])); print(d.get("updated") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$dir/index.json" 2>/dev/null || true)
+  packs_build=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); builds=[str(b["steam_build"]) for p in reversed(d.get("packs",[])) if not p.get("withdrawn") for b in p.get("builds",[]) if b.get("steam_build")]; print(builds[0] if builds else "")' "$dir/index.json" 2>/dev/null || true)
+  tmp_feed=$(mktemp) || { echo "WARNING: status feed ($host:$remote/status/feed.json) temp file failed; continuing (non-fatal)." >&2; return 0; }
+  printf -v q_status_dir '%q' "$remote/status"
+  printf -v q_feed_path '%q' "$remote/status/feed.json"
+  printf -v q_new_path '%q' "$remote/status/.feed.json.new"
+  if ((dry)); then
+    echo "would fetch $host:$remote/status/feed.json into $tmp_feed (or initialize empty feed if absent)"
+    echo "would run: python3 -I $feed_cli set-packs $tmp_feed --updated-at=${packs_updated:-<now>} --index-sha256=$want${packs_build:+ --latest-build=$packs_build}"
+    r ssh "$host" "mkdir -p $q_status_dir"
+    r rsync -a --chmod=F644 "$tmp_feed" "$host:$remote/status/.feed.json.new"
+    r ssh "$host" "chmod 0644 $q_new_path && mv -f $q_new_path $q_feed_path"
+    rm -f "$tmp_feed"
+    return 0
+  fi
+  local fetch_rc=0 ok=1
+  ssh "$host" "if test -f $q_feed_path; then cat $q_feed_path; else exit 44; fi" >"$tmp_feed" 2>/dev/null || fetch_rc=$?
+  if ((fetch_rc == 44)); then
+    : >"$tmp_feed"
+  elif ((fetch_rc != 0)); then
+    ok=0
+  fi
+  local args=(set-packs "$tmp_feed" "--updated-at=$packs_updated" "--index-sha256=$want")
+  [[ -n $packs_build ]] && args+=("--latest-build=$packs_build")
+  if ((ok)) \
+    && python3 -I "$feed_cli" "${args[@]}" \
+    && chmod 0644 "$tmp_feed" \
+    && ssh "$host" "mkdir -p $q_status_dir" \
+    && rsync -a --chmod=F644 "$tmp_feed" "$host:$remote/status/.feed.json.new" \
+    && ssh "$host" "chmod 0644 $q_new_path && mv -f $q_new_path $q_feed_path"; then
+    echo "https://frostdev.io/kiln/status/feed.json updated for packs ($want)"
+  else
+    echo "WARNING: status feed ($host:$remote/status/feed.json) packs metadata was not updated; continuing (non-fatal)." >&2
+  fi
+  rm -f "$tmp_feed"
+}
+if ((dry)); then
+  update_packs_status_feed
+  echo "dry run: nothing was sent"
+  exit 0
+fi
 got=$(readback "$url/index.json" 60 || true)
 [[ $got == "$want" ]] || { echo "WARNING: $url/index.json does not read back as the local index (a cache, or the upload failed)" >&2; exit 1; }
 echo "$url/index.json is live ($want)"
+update_packs_status_feed
