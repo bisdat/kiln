@@ -70,6 +70,10 @@ conf test_api_chat_helpers "$here/../src/api_game.cpp" "$here/../src/commands.cp
 conf test_api_markers "$here/../src/api_markers.cpp" "$here/../src/api_v40.cpp"
 conf test_api_buffs "$here/../src/buffs_model.cpp" "$here/../src/api_buffs.cpp" "$out/conformance_util_text.o"
 conf test_api_map "$here/../src/api_map.cpp"
+# the v18 attribute, v22 level and damage cases: api_attributes.cpp and api_level.cpp through fill_attributes() /
+# fill_level(), damage through api_game.cpp's fill_game(), over fake kiln.combat and kiln.progression
+conf test_api_attributes "$here/../src/api_attributes.cpp" "$here/../src/api_level.cpp" "$here/../src/api_game.cpp" \
+    "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
 # on_chat's waiting lines through the production commands.cpp: the overflow warning is logged once per burst.
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread \
     -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
