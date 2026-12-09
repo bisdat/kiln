@@ -308,6 +308,7 @@ void KILN_CALL on_lines_append(KilnRegisters* r, void*) {
     if (!c || !c->ok || !compact_inline_body(*c)) return;
     if (g_probe_on.load(std::memory_order_relaxed)) probe_site("append", r);
     prepare(*c);
+    draw(*c, r, true, true);
     draw(*c, r, false, true);
     if (g_probe_on.load(std::memory_order_relaxed)) probe_after_draw(*c, r, true);
 }

@@ -69,6 +69,11 @@ class TooltipClient27093864(unittest.TestCase):
         rel_jmp = struct.unpack_from("<i", self.image.img, 0xC1D5A7)[0]
         self.assertEqual(0xC1DF55, 0xC1D5AB + rel_jmp)
         self.assertGreater(0xC1DF55, self.syms["ui/DetailContentEnd"]["rva"])
+        # compact == 0 reaches H2 (0xC1D8E3) then H1 (0xC1DF40), and mode_ptr (0x180) is nullable (test rax,rax; je -> r13d=0)
+        self.assertLess(self.syms["ui/ItemDetail"]["rva"], 0xC1CD11)
+        self.assertLess(0xC1D5AB, self.syms["ui/DetailAfterStats"]["rva"])
+        self.assertEqual(bytes.fromhex("48 8B 86 80 01 00 00"), self.image.img[0xC1CD18:0xC1CD1F])
+        self.assertEqual(bytes.fromhex("48 85 C0 74 05 44 8B 28 EB 03 45 8B EE"), self.image.img[0xC1CD2C:0xC1CD39])
         # 0xc1e11c: xor r15d, r15d immediately before DetailLinesAppend 0xc1e125
         self.assertEqual(bytes.fromhex("45 33 FF 41 BD 01 00 00 00"), self.image.img[0xC1E11C:0xC1E125])
 

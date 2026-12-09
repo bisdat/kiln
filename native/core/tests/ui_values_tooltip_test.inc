@@ -104,14 +104,25 @@ std::vector<float> g_stat_values;  // what the game's StatValueDraw got
 void game_stat_value(const void*, float v) { g_stat_values.push_back(v); }
 float g_stat_in = 0;
 bool g_stats_draw = false;
-void tooltip_game_detail(void*, uint8_t) {
+uint8_t* g_nested_tooltip_record = nullptr;
+bool g_nested_tooltip_active = false;
+void tooltip_game_detail(void* detail, uint8_t) {
+    const uint8_t* rec = (detail && g_nested_tooltip_active) ? static_cast<const uint8_t*>(detail) : g_tm->record;
+    if (g_nested_tooltip_record) {
+        uint8_t* inner = g_nested_tooltip_record;
+        g_nested_tooltip_record = nullptr;
+        const bool was = g_nested_tooltip_active;
+        g_nested_tooltip_active = true;
+        g_detail_hook(inner, 0);
+        g_nested_tooltip_active = was;
+    }
     KilnRegisters r{};
     r.rbp = addr(g_tm->frame);
     r.r15 = 0x1234;  // an ItemInfo
     uint32_t compact = 0;
-    std::memcpy(&compact, g_tm->record + 0xbc, 4);
+    std::memcpy(&compact, rec + 0xbc, 4);
     uintptr_t mode_ptr = 0;
-    std::memcpy(&mode_ptr, g_tm->record + 0x170, sizeof mode_ptr);
+    std::memcpy(&mode_ptr, rec + 0x170, sizeof mode_ptr);
     const uint32_t mode = mode_ptr ? *reinterpret_cast<const uint32_t*>(mode_ptr) : 0;
     if (compact == 4) return;
     if (mode == 0 && compact == 0) {
@@ -536,12 +547,139 @@ void tooltip_compact_hover() {
           "compact probe: logs SITE append and skips uninitialized content/scroll scopes in RECT");
 }
 
+void tooltip_compact_hover_edges() {
+    // Red-first: End provider registered before AfterStats provider must still render AfterStats before End in compact mode
+    prime_api();
+    const KilnOwner o_end = fake::owner("mod:compact-end-first");
+    const KilnOwner o_after = fake::owner("mod:compact-after-second");
+    StyledScript s_end;
+    s_end.lines = {{"End first", KUI_COLOR_LEGENDARY}};
+    StyledScript s_after;
+    s_after.lines = {{"AfterStats second", uint32_t{KUI_COLOR_POSITIVE} | uint32_t{KUI_LINE_AFTER_STATS}}};
+    CHECK(add_styled(o_end, &s_end) != 0 && add_styled(o_after, &s_after) != 0 && arm_tooltip(),
+          "compact edges: registered End provider before AfterStats provider");
+    g_tm->mode = 0;
+    put(g_tm->record, 0x170, addr(&g_tm->mode));
+    for (uint32_t cval : {uint32_t{2}, uint32_t{1}}) {
+        g_drawn.clear();
+        g_order.clear();
+        put(g_tm->record, 0xbc, cval);
+        show(0x1234u);
+        CHECK(g_order == (std::vector<std::string>{"Append:AfterStats second", "Append:End first"}),
+              "compact=%u: AfterStats provider precedes End provider regardless of registration order", cval);
+    }
+    g_drawn.clear();
+    g_order.clear();
+    put(g_tm->record, 0xbc, uint32_t{0});
+    show(0x1234u);
+    CHECK(g_order == (std::vector<std::string>{"H2:AfterStats second", "H1:End first"}),
+          "compact=0: AfterStats provider still hits H2 before End provider at H1");
+
+    // Empty string, UTF-8, Small + Color, and 16-line limit in compact mode
+    prime_api();
+    const KilnOwner o_many = fake::owner("mod:compact-many");
+    StyledScript s_many;
+    s_many.lines.push_back({"", KUI_COLOR_DEFAULT});
+    s_many.lines.push_back({"Fire +12 \xc3\xa9", uint32_t{KUI_COLOR_EPIC} | uint32_t{KUI_LINE_SMALL}});
+    for (int i = 2; i < 15; ++i) s_many.lines.push_back({"L" + std::to_string(i), KUI_COLOR_DEFAULT});
+    s_many.lines.push_back({"Top priority", KUI_LINE_AFTER_STATS});
+    CHECK(add_styled(o_many, &s_many) != 0 && arm_tooltip(), "compact many: 16 lines registered");
+    g_tm->mode = 0;
+    put(g_tm->record, 0x170, addr(&g_tm->mode));
+    put(g_tm->record, 0xbc, uint32_t{2});
+    show(0x5678u);
+    CHECK(g_drawn.size() == 16 && g_drawn[0].text == "Top priority" && g_drawn[1].text.empty() &&
+              g_drawn[2].text == "Fire +12 \xc3\xa9" && g_drawn[2].d.small && g_drawn[2].d.small_size == 0.75f &&
+              g_drawn[2].d.color_value == kPal[4],
+          "compact many: draws all 16 lines (AfterStats first, empty string, UTF-8, Small+Epic)");
+
+    // Sequential & nested ItemDetail calls in one frame: no leakage of content_end_seen/drawn/align
+    prime_api();
+    const KilnOwner o_seq = fake::owner("mod:compact-seq");
+    StyledScript s_seq;
+    s_seq.lines = {{"A", KUI_LINE_AFTER_STATS}, {"E", KUI_COLOR_COMMON}};
+    CHECK(add_styled(o_seq, &s_seq) != 0 && arm_tooltip(), "compact seq: setup");
+    g_tm->mode = 0;
+    put(g_tm->record, 0x170, addr(&g_tm->mode));
+    // Sequential compact=0 -> compact=2 -> compact=2 (item=0 skips providers) -> compact=0
+    put(g_tm->record, 0xbc, uint32_t{0});
+    show(0xAAu);
+    put(g_tm->record, 0xbc, uint32_t{2});
+    show(0xBBu);
+    put(g_tm->record, 0xbc, uint32_t{2});
+    show(0u);
+    put(g_tm->record, 0xbc, uint32_t{0});
+    show(0xCCu);
+    CHECK(g_order == (std::vector<std::string>{"H2:A", "H1:E", "Append:A", "Append:E", "H2:A", "H1:E"}) &&
+              g_drawn.size() == 6 && g_drawn[2].d.align == 0x101 && g_drawn[4].d.align == 0x101,
+          "sequential: no content_end_seen or align leakage across compact=0/2 and empty item");
+
+    // Nested ItemDetail: outer compact=2 nests inner compact=0, and outer compact=0 nests inner compact=2
+    alignas(16) uint8_t inner_rec[0x200]{};
+    std::memset(inner_rec, 0, sizeof inner_rec);
+    put(inner_rec, 0x170, addr(&g_tm->mode));
+    fill_view_bytes(inner_rec, 0x5000, 2, 0xCCu, 1, 900, 0, 0);
+    put(inner_rec, 0x2d, uint8_t{3});
+    put(inner_rec, 0x2e, uint8_t{1});
+    g_drawn.clear();
+    g_order.clear();
+    put(g_tm->record, 0xbc, uint32_t{2});
+    put(inner_rec, 0xbc, uint32_t{0});
+    g_nested_tooltip_record = inner_rec;
+    show(0xDDu);
+    CHECK(g_order == (std::vector<std::string>{"H2:A", "H1:E", "Append:A", "Append:E"}) && g_drawn.size() == 4,
+          "nested: outer compact=2 nesting inner compact=0 isolates content_end_seen cleanly");
+
+    g_drawn.clear();
+    g_order.clear();
+    put(g_tm->record, 0xbc, uint32_t{0});
+    put(inner_rec, 0xbc, uint32_t{2});
+    g_nested_tooltip_record = inner_rec;
+    show(0xEEu);
+    CHECK(g_order == (std::vector<std::string>{"Append:A", "Append:E", "H2:A", "H1:E"}) && g_drawn.size() == 4,
+          "nested: outer compact=0 nesting inner compact=2 isolates DetailCopy and draw state cleanly");
+
+    // Reverse hook install order: probe_start installs ui.tooltip/DetailLinesAppend BEFORE add_styled installs ui.values
+    prime_api();
+    CHECK(probe_start(fake::owner("kiln.ui.values"), "F3"), "reverse install: probe_start installs ui.tooltip first");
+    const KilnOwner o_rev = fake::owner("mod:compact-rev");
+    StyledScript s_rev;
+    s_rev.lines = {{"Rev end", KUI_COLOR_RARE}, {"Rev after", KUI_LINE_AFTER_STATS}};
+    CHECK(add_styled(o_rev, &s_rev) != 0 && arm_tooltip(), "reverse install: add_styled installs ui.values after ui.tooltip");
+    g_tm->mode = 0;
+    put(g_tm->record, 0x170, addr(&g_tm->mode));
+    put(g_tm->record, 0xbc, uint32_t{2});
+    show(0xFE01u);
+    CHECK(g_order == (std::vector<std::string>{"Append:Rev after", "Append:Rev end"}) && g_drawn.size() == 2 &&
+              lines_of(read_details(o_rev, 1)) == (std::vector<std::string>{"Rev end", "Rev after"}),
+          "reverse install: compact draws once in AfterStats-before-End order and collects snapshot");
+    g_drawn.clear();
+    g_order.clear();
+    g_tm->mode = 1;
+    put(g_tm->record, 0xbc, uint32_t{0});
+    show(0xFE02u);
+    CHECK(g_drawn.empty() && lines_of(read_details(o_rev, 1)) == (std::vector<std::string>{"Rev end", "Rev after"}),
+          "reverse install: non-zero mode still collects snapshot when on_lines_append skips native draw");
+
+    // Compact alignment when probe draws with item==0 vs item!=0 (both with r15==0 at DetailLinesAppend)
+    prime_api();
+    probe_start(fake::owner("kiln.ui.values"), "F3");
+    arm_tooltip();
+    put(g_tm->record, 0xbc, uint32_t{2});
+    press();  // -> short
+    show(0u);
+    show(0xBBu);
+    CHECK(g_drawn.size() == 2 && g_drawn[0].d.align == 0x102 && g_drawn[1].d.align == 0x101,
+          "compact alignment: item==0 -> 0x102, item!=0 -> 0x101 despite zeroed r15");
+}
+
 void tooltip_tests() {
     tooltip_constructor_extents();
     tooltip_api_lines();
     tooltip_api_fallback();
     tooltip_api_values();
     tooltip_compact_hover();
+    tooltip_compact_hover_edges();
     tooltip_probe_installs();
     tooltip_probe_lines();
     tooltip_no_after_stats_site();
