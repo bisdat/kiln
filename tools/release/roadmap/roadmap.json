@@ -1,6 +1,29 @@
 {
   "released": [
     {
+      "version": "0.2.0-dev.32.32",
+      "date": "2026-12-09",
+      "title": "Windowed cursor alignment and mouse feel fix",
+      "summary": "Fixes windowed-mode cursor misalignment after display-mode switches and stops idle/off-window raw-input fallbacks from bypassing Windows Pointer Speed in Kiln menus. Mod API 0.2.51, unchanged.",
+      "patch": true,
+      "features": [
+        {
+          "title": "Windowed-mode cursor alignment fixed after display switches",
+          "text": "Refreshes Kiln's cached client area under the window's DPI awareness on WM_WINDOWPOSCHANGED, DPI/display changes, capture open, and swapchain transitions so switching from fullscreen to windowed mode no longer scales mouse coordinates by the old resolution.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Mouse sensitivity and pointer speed match Windows inside Kiln menus",
+          "text": "Replaces the 250 ms idle raw-input fallback with RawMotionGate and RIDEV_NOLEGACY detection so pausing or leaving a windowed client rect never feeds unaccelerated raw HID deltas on native Windows, while preserving Wine/XWayland fallback and clean SetCursor/SetCapture handling.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        }
+      ]
+    },
+    {
       "version": "0.2.0-dev.32.31",
       "date": "2026-12-09",
       "title": "Enshrouded build 1321983 support",
@@ -6044,31 +6067,8 @@
   ],
   "upcoming": [
     {
-      "version": "0.2.0-dev.32.32",
-      "status": "next",
-      "title": "Windowed cursor alignment and mouse feel fix",
-      "summary": "Fixes windowed-mode cursor misalignment after display-mode switches and stops idle/off-window raw-input fallbacks from bypassing Windows Pointer Speed in Kiln menus. Mod API 0.2.51, unchanged.",
-      "patch": true,
-      "features": [
-        {
-          "title": "Windowed-mode cursor alignment fixed after display switches",
-          "text": "Refreshes Kiln's cached client area under the window's DPI awareness on WM_WINDOWPOSCHANGED, DPI/display changes, capture open, and swapchain transitions so switching from fullscreen to windowed mode no longer scales mouse coordinates by the old resolution.",
-          "area": "core",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Mouse sensitivity and pointer speed match Windows inside Kiln menus",
-          "text": "Replaces the 250 ms idle raw-input fallback with RawMotionGate and RIDEV_NOLEGACY detection so pausing or leaving a windowed client rect never feeds unaccelerated raw HID deltas on native Windows, while preserving Wine/XWayland fallback and clean SetCursor/SetCapture handling.",
-          "area": "core",
-          "kind": "fix",
-          "gamePending": true
-        }
-      ]
-    },
-    {
       "version": "0.2.0-dev.33",
-      "status": "planned",
+      "status": "next",
       "title": "Attach, drive and move anything",
       "summary": "The engine pieces that make mounts and vehicles possible: attachments, player-driven creatures, movement modes with flight, animations from code, bodies of any shape and cameras per entity. Mods decide how their mounts behave.",
       "features": [
