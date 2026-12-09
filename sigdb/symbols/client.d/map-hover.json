@@ -107,6 +107,18 @@
               "markers/entry.type": 48,
               "markers/entry.tag": 8
             }
+          },
+          {
+            "exe_sha256": "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6",
+            "steam_build": 27234833,
+            "constants": {
+              "map/screen.tooltip": 40,
+              "map/entry.loca": 56,
+              "markers/entry.position": 16,
+              "markers/entry.z": 32,
+              "markers/entry.type": 48,
+              "markers/entry.tag": 8
+            }
           }
         ],
         "runtime_requirement": "kiln.map's hover read (ui_map.cpp plan_hover) requires one of these client SHAs (sigdb::qualified) as well as its anchors and these constants; map_hover_sigdb_test.py checks each build's hit-test anchor, the hit test's write, the icon pass, the hover-card entry's register provenance and relocation windows, the tooltip read and the loca tag."

@@ -9,7 +9,7 @@ set byte at +client/cursorq.valid}. The building cursor's transforms (and so the
 judges again) are made of it. Kiln's link is the instruction right after the query's call: it writes a session's target
 over the result there. The exe's sha256 picks the build's reviewed places (BUILDS); run once per client exe:
 
-    KILN_BUILD_CURSOR_CLIENT_EXE=<read-only copy of enshrouded.exe 26430625, 27054636, 27063612 or 27093864> \\
+    KILN_BUILD_CURSOR_CLIENT_EXE=<read-only copy of enshrouded.exe 26430625..27234833> \\
         python3 -I tools/sigport/tests/test_client_build_cursor.py
 """
 import hashlib
@@ -42,6 +42,8 @@ BUILDS = {
         site=0x297DA6, query=0x292A60, result=0x390, crosshair=0x297D88),
     "12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33": dict(  # client 27093864
         site=0x297ED6, query=0x292B90, result=0x390, crosshair=0x297EB8),
+    "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6": dict(  # client 27234833
+        site=0x297FC6, query=0x292C80, result=0x390, crosshair=0x297FA8),
 }
 # the result's fields, the same on every reviewed client
 VALID, NORMAL, MATERIAL = 0x28, 0x18, 0x24

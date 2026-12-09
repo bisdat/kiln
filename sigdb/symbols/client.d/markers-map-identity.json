@@ -54,6 +54,14 @@
               "markers/entry.entity": 0,
               "markers/entry.size": 160
             }
+          },
+          {
+            "exe_sha256": "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6",
+            "steam_build": 27234833,
+            "constants": {
+              "markers/entry.entity": 0,
+              "markers/entry.size": 160
+            }
           }
         ],
         "runtime_requirement": "kiln-markers translates in both directions between its public visibility protocol and these per-build game bytes. Missing, duplicate or unknown values refuse the game-row feature before any row is written; there is never an ordinal fallback."

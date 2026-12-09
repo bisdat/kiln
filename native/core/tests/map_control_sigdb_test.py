@@ -47,7 +47,8 @@ BIN = Path('/mnt/Dongus/kiln-wave/sfi/out/binaries')
 KNOWN = {'5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77': 26430625,
          '9dc2f50dbc4e1734e75bdfc1f76cba141e5013529fa2b6b3f1af04398470253c': 27054636,
          '20f1d447dffba3f027295ce8923296305b3ca7cd3db7e582c6030b958c306e9d': 27063612,
-         '12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33': 27093864}
+         '12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33': 27093864,
+         '598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6': 27234833}
 FEATURES = ('map.close', 'map.tabs', 'map.open', 'map.center', 'map.zoom')
 checks = 0
 
@@ -312,7 +313,7 @@ def run(exe):
 
 
 exes = sys.argv[1:] or [p for p in [os.environ.get('KILN_CLIENT_EXE')] +
-                        [str(BIN / f'client-{b}/enshrouded.exe') for b in (26430625, 27054636, 27063612, 27093864)]
+                        [str(BIN / f'client-{b}/enshrouded.exe') for b in (26430625, 27054636, 27063612, 27093864, 27234833)]
                         if p and Path(p).is_file()]
 if not exes:  # a runner without the read-only exes (and maybe without Capstone): nothing to read
     print('map control sigdb: no client exe, skipped')

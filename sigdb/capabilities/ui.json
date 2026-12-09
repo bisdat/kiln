@@ -1051,7 +1051,7 @@
       ],
       "evidence": [
         "native/services/tools/ammo_runtime.inl:475-485",
-        "sigdb/symbols/client.d/tools-presentation.json:501-518"
+        "sigdb/symbols/client.d/tools-presentation.json:527-544"
       ],
       "confidence": "guess",
       "note": "the ammo list's sites (kiln.ui.ammo, tools presentation); the hooks are in ammo_runtime.inl, not read one by one"
@@ -1076,7 +1076,7 @@
       ],
       "evidence": [
         "native/services/tools/ammo_runtime.inl:475-485",
-        "sigdb/symbols/client.d/tools-presentation.json:501-518"
+        "sigdb/symbols/client.d/tools-presentation.json:527-544"
       ],
       "confidence": "guess",
       "note": "the ammo list's sites (kiln.ui.ammo, tools presentation); the hooks are in ammo_runtime.inl, not read one by one"
@@ -1101,7 +1101,7 @@
       ],
       "evidence": [
         "native/services/tools/ammo_runtime.inl:475-485",
-        "sigdb/symbols/client.d/tools-presentation.json:501-518"
+        "sigdb/symbols/client.d/tools-presentation.json:527-544"
       ],
       "confidence": "guess",
       "note": "the ammo list's sites (kiln.ui.ammo, tools presentation); the hooks are in ammo_runtime.inl, not read one by one"
@@ -2209,7 +2209,7 @@
         "native/services/ui/faces_depth.cpp:180-190",
         "native/services/ui/faces.cpp:100",
         "managed/services/Kiln.Ui/UiCapabilities.cs:263",
-        "tools/sigport/tests/test_world_faces_depth.py:150-180"
+        "tools/sigport/tests/test_world_faces_depth.py:151-181"
       ],
       "confidence": "checked",
       "note": "the game's scene depth for world faces, read where its upscaler pass reads it (FSR 3, DLSS/DLAA or the game's third kind; no pass with anti-aliasing that does not upscale). The links go in only when a batch asks for depth; the service lowers the row when its layout check, a link or the tap fails (a fault stops the tap for the session)"

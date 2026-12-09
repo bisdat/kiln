@@ -183,6 +183,17 @@
               "map/fog.tile_shift": 10,
               "map/fog.texels": 24
             }
+          },
+          {
+            "exe_sha256": "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6",
+            "steam_build": 27234833,
+            "constants": {
+              "map/fog.tiles": 8,
+              "map/fog.depth": 4,
+              "map/fog.edge_shift": 5,
+              "map/fog.tile_shift": 10,
+              "map/fog.texels": 24
+            }
           }
         ],
         "runtime_requirement": "kiln.map's fog read (ui_map_native.cpp) requires one of these client SHAs and their measured values (constants, decimal); map_native_sigdb_test.py checks the head and the tile loop on each build."
@@ -213,6 +224,10 @@
           {
             "exe_sha256": "12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33",
             "steam_build": 27093864
+          },
+          {
+            "exe_sha256": "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6",
+            "steam_build": 27234833
           }
         ],
         "runtime_requirement": "kiln.map's reveal and discovery range (ui_map_native.cpp: a raw link on FogDiscover, which calls the game's own discover) require one of these client SHAs; map_native_sigdb_test.py checks that FogDiscover has one caller, the fog_of_war system."
@@ -253,6 +268,13 @@
           {
             "exe_sha256": "12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33",
             "steam_build": 27093864,
+            "constants": {
+              "markers/replicate.no_state": 9
+            }
+          },
+          {
+            "exe_sha256": "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6",
+            "steam_build": 27234833,
             "constants": {
               "markers/replicate.no_state": 9
             }
@@ -301,6 +323,14 @@
           {
             "exe_sha256": "12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33",
             "steam_build": 27093864,
+            "constants": {
+              "map/cache.dirty": 49588,
+              "map/cache.dirty_value": 1
+            }
+          },
+          {
+            "exe_sha256": "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6",
+            "steam_build": 27234833,
             "constants": {
               "map/cache.dirty": 49588,
               "map/cache.dirty_value": 1
@@ -361,6 +391,16 @@
           {
             "exe_sha256": "12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33",
             "steam_build": 27093864,
+            "constants": {
+              "markers/visibility.hidden": 0,
+              "markers/visibility.hint": 1,
+              "markers/visibility.visible": 2,
+              "markers/visibility.completed": 3
+            }
+          },
+          {
+            "exe_sha256": "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6",
+            "steam_build": 27234833,
             "constants": {
               "markers/visibility.hidden": 0,
               "markers/visibility.hint": 1,

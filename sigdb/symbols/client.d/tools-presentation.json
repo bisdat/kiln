@@ -410,6 +410,19 @@
               "ui/ammo.pending_item": 2580,
               "ui/ammo.pending_version": 2584
             }
+          },
+          {
+            "exe_sha256": "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6",
+            "steam_build": 27234833,
+            "constants": {
+              "ui/ammo.group_stride": 2592,
+              "ui/ammo.group_selected": 2560,
+              "ui/ammo.group_valid": 2568,
+              "ui/ammo.group_mode": 2576,
+              "ui/ammo.group_active": 18144,
+              "ui/ammo.pending_item": 2580,
+              "ui/ammo.pending_version": 2584
+            }
           }
         ],
         "runtime_requirement": "Measured selector header, row, access, item catalog and client inventory contracts on these images; ammo_builds_test.py checks captures, hook registers, all pick callers and the reveal chain. No client execution claimed."
@@ -484,6 +497,19 @@
           {
             "exe_sha256": "12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33",
             "steam_build": 27093864,
+            "constants": {
+              "ui/ammo.group_stride": 2592,
+              "ui/ammo.group_selected": 2560,
+              "ui/ammo.group_valid": 2568,
+              "ui/ammo.group_mode": 2576,
+              "ui/ammo.group_active": 18144,
+              "ui/ammo.pending_item": 2580,
+              "ui/ammo.pending_version": 2584
+            }
+          },
+          {
+            "exe_sha256": "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6",
+            "steam_build": 27234833,
             "constants": {
               "ui/ammo.group_stride": 2592,
               "ui/ammo.group_selected": 2560,

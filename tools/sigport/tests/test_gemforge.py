@@ -29,6 +29,8 @@ SOURCES = {
         'view': 0xf0, 'slot': 0xd3c4a9, 'upgrade': 0xd3c7c9, 'avail': 0xd51b70},
     '12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33': {  # client 27093864
         'view': 0xf0, 'slot': 0xd3caf9, 'upgrade': 0xd3ce19, 'avail': 0xd52200},
+    '598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6': {  # client 27234833
+        'view': 0xf0, 'slot': 0xd3cd79, 'upgrade': 0xd3d099, 'avail': 0xd52480},
 }
 BUILDS = {
     '5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77': {  # client 26430625
@@ -55,9 +57,15 @@ BUILDS = {
                  'GemForgeScreenCall': 0xc71936, 'GemForgeListsCall': 0xcc699a, 'GemForgeGemsCall': 0xcc8717,
                  'GemForgeWeaponsCall': 0xcc8753, 'GemForgeEnd': 0xcc7665},
         'local': 0x20},
+    '598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6': {  # client 27234833
+        'rvas': {'GemForgeMenu': 0xcc5450, 'GemForgeLists': 0xcc84c0, 'GemForgeCandidates': 0xd40770,
+                 'GemForgeGrid': 0xcc79c0, 'GemForgeSourceRet': 0xcc85ac, 'GemForgeSlotRet': 0xcc7f9a,
+                 'GemForgeScreenCall': 0xc71bb6, 'GemForgeListsCall': 0xcc6c1a, 'GemForgeGemsCall': 0xcc8997,
+                 'GemForgeWeaponsCall': 0xcc89d3, 'GemForgeEnd': 0xcc78e5},
+        'local': 0x20},
 }
 
-@unittest.skipUnless(EXE, 'set KILN_GEMFORGE_EXE to a measured client file (26430625, 27054636, 27063612 or 27093864)')
+@unittest.skipUnless(EXE, 'set KILN_GEMFORGE_EXE to a measured client file (26430625, 27054636, 27063612, 27093864 or 27234833)')
 class GemForgeSignatures(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
