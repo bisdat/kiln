@@ -6,7 +6,7 @@ runtime only" keeps the SDK of the patch before it. The release notes are in the
 `docs/kiln/release-notes/`; the dated wiki page https://frostdev.io/kiln/wiki/status is the source for what has
 been seen in a game.
 
-**Current:** Kiln 0.2.0-dev.32.30, mod API 0.2.51, MDK packs 0.2.0-dev.32.30.
+**Current:** Kiln 0.2.0-dev.32.31, mod API 0.2.51, MDK packs 0.2.0-dev.32.30.
 The native checks are measured on client builds 27063612 and 27054636 and dedicated-server builds 27054986 and 26430253.
 Availability still depends on the capability row for the API you use.
 
@@ -102,6 +102,7 @@ Availability still depends on the capability row for the API you use.
 | dev.32.28 | 0.2.50 | dev.32.28 | A mod's changelog in its manifest (`ModInfo.Changelog`, `ModChangelogEntry`); crops (`Kiln.Queries` `Crops`, `CropResult`, `CropPart`, `CropStageEvent`, `CropStageCause`); loot roll slots (`LootRoll.SlotsMin`/`SlotsMax`/`SlotsCap`/`Players`/`HasSlots`; registry `StorageLoot`, `StorageLootSlots`, `StorageEntry.Loot`, `CreatureLoot.SlotsCap`); `LightBlock.Fog`; `MapActionRequest.SteamId` |
 | dev.32.29 | 0.2.50 | dev.32.28 | runtime and launcher only (fix: the overlay graphics-memory check no longer turns Kiln's menus off on 4 GB cards; `ui.overlayMemoryCheck` switch and a Kiln settings toggle) |
 | dev.32.30 | 0.2.51 | dev.32.30 | `Kiln.Visuals` (`VisualSlot`, `VisualOverrideFlags`, `VisualOverride`, `Visuals.*`, `kiln:visuals` v1, `KilnHarness.Visuals`; native `kiln.visuals` v1); `UiCharacterPreview.Rotation` (native `kiln.preview` v2); `Ui.DamageNumbers` (#217); native Backpack scrolling (`ui.backpack_scroll`, #206); unheld `EntityDamagedEvent` (`ImpactId`, `ProgramId`, `DamageByType`, `OwnerPlayer`), `PendingHitEvent` (`OwnerPlayer`, `ProgramId`), `EntityHealEvent` (`HealthAfter`, `EffectiveAmount`, `Overheal`); `EntitySpawnedByOwnerEvent` / `Spawn.OwnerPlayerOf` / `SpawnerOf`, `HitCause` / `HitCauseKind` / `Abilities.CauseOf` / `OwnerPlayerOf` / `EnableOwnerResolution`; `GemDamageEvent` / `GemDamageKind` / `GemAttribution` / `Gems.Attribute*` / `EnableClientDamageAttribution` (`kiln:gemdmg`); `CraftSourceOptions.Gems` (#210) & `Altar` (#211); `EquipOptions.InPlace` / `PlayerStorageAmmoOptions.InPlace` / `Items.InPlaceEquipsAvailable` (#186); `GameDataClone` / `GameDataArrayGrow` / cleared crop `Drops.AddLike` (#198); `/creature spawn`; wrapped `ui.Tooltip`; Vulkan async texture ring & `VK_SUBOPTIMAL_KHR` (#214); exFAT `.kiln` fix; Greeneye settings preservation; source-built EMF Lua & chat fixes (#142, #207, #208, #220, #221, #226, #227) |
+| dev.32.31 | 0.2.51 | dev.32.30 | runtime and launcher only (Enshrouded build 1321983 support: dedicated server 27235125 and game client 27234833 verified build records, sigdb definitions, ShroudForge/kiln.engine exact profiles, lab/mirrored regmaps, VFX binding layout, and mod overrides; no API change) |
 | dev.32.10 | 0.2.38 | dev.32.10 | Skill-point rewards for Shroud Roots, Elixir Wells and level-ups, by data pack; `RegistryStage.Knowledge`, `KnowledgeRewardEntry` and `BalanceEntry.SkillPoints` are experimental registry APIs. Also: generator links open a launcher review, spell/ammo hooks on the updated client, and `MapActionRequest.FindGround` returns a real surface crossing. |
 
 Every API bump since dev.27 was additive: no public member was removed or changed.
