@@ -29,6 +29,7 @@ internal interface IVisualsHost
 
     bool IsHosting { get; }
     bool IsClient { get; }
+    bool IsDedicatedServer { get; }
     bool InGame { get; }
     EntityId LocalPlayer { get; }
     uint ClientWorldSession { get; }
@@ -143,6 +144,7 @@ internal static unsafe class VisualsRuntime
 
         public bool IsHosting => Client.Available && Client.IsHosting;
         public bool IsClient => Client.Available && Client.IsClient;
+        public bool IsDedicatedServer => Client.Available && !Client.IsClient && LocalPlayerOverride is null;
         public bool InGame => Client.Available && Client.InGame;
         public EntityId LocalPlayer => LocalPlayerOverride ?? (Client.Available && Client.HasLocalPlayer ? Client.LocalPlayer : EntityId.None);
         public uint ClientWorldSession => Client.Available ? Client.ClientWorldSession : 0u;
@@ -188,6 +190,7 @@ internal static unsafe class VisualsRuntime
     private static IDisposable? _peerLeftSub;
     private static IDisposable? _serverStoppingSub;
     private static bool _clientTickHooked;
+    private static bool _netDisconnectedHooked;
     private static ulong _syncOwner;
     private static int _badPacketLogs;
 
@@ -205,8 +208,10 @@ internal static unsafe class VisualsRuntime
     private static uint _lastServerWorldSession;
     private static ulong _despawnPollCounter;
 
-    // Client local preview layer: owner -> active slot bitmask on _previewEntityId
+    // Client local preview layer: owner -> active slot bitmask on _previewEntityId, plus pending entries queued while
+    // in-game before the local player spawns.
     private static readonly Dictionary<ulong, byte> PreviewOwnerMasks = new();
+    private static readonly Dictionary<(ulong Owner, int Slot), VisualsNative.OverrideEntry> PendingPreviews = new();
     private static uint _previewEntityId;
     private static uint _previewClientSession;
 
@@ -268,7 +273,7 @@ internal static unsafe class VisualsRuntime
         lock (StateLock)
         {
             _serverTickSub?.Dispose();
-            _serverTickSub = ServiceTick.Add("kiln visuals", OnServerTick);
+            _serverTickSub = ServiceTick.Add("kiln visuals", OnServiceTick);
 
             _serverStoppingSub?.Dispose();
             _serverStoppingSub = Events.On<ServerStoppingEvent>(_ => OnServerStopping());
@@ -291,6 +296,11 @@ internal static unsafe class VisualsRuntime
                 }
                 _peerLeftSub?.Dispose();
                 _peerLeftSub = Events.On<NetPeerLeftEvent>(OnNetPeerLeft, EventPriority.Monitor);
+                if (!_netDisconnectedHooked && Client.Available && Client.IsClient)
+                {
+                    Network.Disconnected += OnNetworkDisconnected;
+                    _netDisconnectedHooked = true;
+                }
             }
 
             if (!_clientTickHooked && Client.Available && Client.IsClient)
@@ -321,6 +331,7 @@ internal static unsafe class VisualsRuntime
             OwnerSlots.Clear();
             ServerEntities.Clear();
             PreviewOwnerMasks.Clear();
+            PendingPreviews.Clear();
             SyncedClientEntities.Clear();
             WatchedMods.Clear();
             _effectiveChanged = [];
@@ -349,6 +360,8 @@ internal static unsafe class VisualsRuntime
         if (handler is null) return;
         EnsureStarted();
         var mod = ModContext.CurrentMod ?? ModContext.OwnerOf(handler) ?? ModContext.OwnerOfAssembly(callerAssembly);
+        if (mod is { Alive: false })
+            throw new InvalidOperationException("the mod is unloading");
         WatchMod(mod);
         lock (StateLock)
             _effectiveChanged = [.. _effectiveChanged, new ChangedHandler(handler, mod)];
@@ -630,6 +643,7 @@ internal static unsafe class VisualsRuntime
     internal static void SetLocalPreview(VisualOverride entry, Assembly callerAssembly)
     {
         const string api = "Visuals.SetLocalPreview";
+        RequireClientSide(api);
         EnsureStarted();
         var owner = RequireOwner(api, callerAssembly, out var mod);
         if (!Enum.IsDefined(entry.Slot))
@@ -645,19 +659,28 @@ internal static unsafe class VisualsRuntime
         }
 
         // Validate entry against a placeholder non-zero entity id first so invalid entries always throw ArgumentException.
-        _ = VisualsNative.ToNative(new EntityId(1), entry, localPreview: true, api);
+        var placeholder = VisualsNative.ToNative(new EntityId(1), entry, localPreview: true, api);
         RequireSlotCapability(entry.Slot);
-
-        var local = ResolvePreviewTarget(out var session);
-        if (local.IsNone) return;
-
-        var nativeEntry = VisualsNative.ToNative(local, entry, localPreview: true, api);
-        var rc = _host.NativeSet(owner, in nativeEntry);
-        CheckNativeResult(rc, entry.Slot, api);
 
         WatchMod(mod);
         lock (StateLock)
         {
+            if (!SyncPreviewSessionLocked(out var session, out var local))
+                return;
+
+            if (local.IsNone)
+            {
+                if (mod is { Alive: false })
+                    throw new InvalidOperationException("the mod is unloading");
+                _previewClientSession = session;
+                PendingPreviews[(owner, (int)entry.Slot)] = placeholder;
+                return;
+            }
+
+            var nativeEntry = VisualsNative.ToNative(local, entry, localPreview: true, api);
+            var rc = _host.NativeSet(owner, in nativeEntry);
+            CheckNativeResult(rc, entry.Slot, api);
+
             _previewEntityId = local.Value;
             _previewClientSession = session;
             PreviewOwnerMasks.TryGetValue(owner, out var mask);
@@ -668,17 +691,20 @@ internal static unsafe class VisualsRuntime
     internal static void SetLocalPreviewBatch(ReadOnlySpan<VisualOverride> entries, Assembly callerAssembly)
     {
         const string api = "Visuals.SetLocalPreview";
+        RequireClientSide(api);
         EnsureStarted();
         var owner = RequireOwner(api, callerAssembly, out var mod);
         if (entries.IsEmpty) return;
 
         var needsEquipment = false;
         var needsGlider = false;
+        var validated = new VisualsNative.OverrideEntry[entries.Length];
         for (var i = 0; i < entries.Length; i++)
         {
             var e = entries[i];
-            var validated = VisualsNative.ToNative(new EntityId(1), e, localPreview: true, api);
-            if (validated.Mode != VisualsNative.ModeNone)
+            var ne = VisualsNative.ToNative(new EntityId(1), e, localPreview: true, api);
+            validated[i] = ne;
+            if (ne.Mode != VisualsNative.ModeNone)
             {
                 if (e.Slot == VisualSlot.Glider) needsGlider = true;
                 else needsEquipment = true;
@@ -688,22 +714,39 @@ internal static unsafe class VisualsRuntime
         if (needsEquipment) RequireSlotCapability(VisualSlot.Head);
         if (needsGlider) RequireSlotCapability(VisualSlot.Glider);
 
-        var local = ResolvePreviewTarget(out var session);
-        if (local.IsNone) return;
-
-        var nativeBatch = new VisualsNative.OverrideEntry[entries.Length];
-        for (var i = 0; i < entries.Length; i++)
-            nativeBatch[i] = VisualsNative.ToNative(local, entries[i], localPreview: true, api);
-
-        var rc = _host.NativeSetBatch(owner, nativeBatch);
-        if (needsEquipment || needsGlider)
-            CheckNativeResult(rc, needsGlider && !needsEquipment ? VisualSlot.Glider : VisualSlot.Head, api);
-        else if (rc == VisualsNative.ErrRevoked)
-            throw new InvalidOperationException("the mod is unloading");
-
         WatchMod(mod);
         lock (StateLock)
         {
+            if (!SyncPreviewSessionLocked(out var session, out var local))
+                return;
+
+            if (local.IsNone)
+            {
+                if (mod is { Alive: false })
+                    throw new InvalidOperationException("the mod is unloading");
+                for (var i = 0; i < validated.Length; i++)
+                {
+                    var key = (owner, (int)validated[i].Slot);
+                    if (validated[i].Mode == VisualsNative.ModeNone) PendingPreviews.Remove(key);
+                    else PendingPreviews[key] = validated[i];
+                }
+                if (PendingPreviews.Count > 0 || PreviewOwnerMasks.Count > 0)
+                    _previewClientSession = session;
+                else
+                    _previewClientSession = 0;
+                return;
+            }
+
+            var nativeBatch = new VisualsNative.OverrideEntry[entries.Length];
+            for (var i = 0; i < entries.Length; i++)
+                nativeBatch[i] = VisualsNative.ToNative(local, entries[i], localPreview: true, api);
+
+            var rc = _host.NativeSetBatch(owner, nativeBatch);
+            if (needsEquipment || needsGlider)
+                CheckNativeResult(rc, needsGlider && !needsEquipment ? VisualSlot.Glider : VisualSlot.Head, api);
+            else if (rc == VisualsNative.ErrRevoked)
+                throw new InvalidOperationException("the mod is unloading");
+
             _previewEntityId = local.Value;
             _previewClientSession = session;
             PreviewOwnerMasks.TryGetValue(owner, out var mask);
@@ -715,7 +758,7 @@ internal static unsafe class VisualsRuntime
             }
             if (mask == 0) PreviewOwnerMasks.Remove(owner);
             else PreviewOwnerMasks[owner] = mask;
-            if (PreviewOwnerMasks.Count == 0)
+            if (PreviewOwnerMasks.Count == 0 && PendingPreviews.Count == 0)
             {
                 _previewEntityId = 0;
                 _previewClientSession = 0;
@@ -726,6 +769,7 @@ internal static unsafe class VisualsRuntime
     internal static void ClearLocalPreview(VisualSlot slot, Assembly callerAssembly)
     {
         const string api = "Visuals.ClearLocalPreview";
+        RequireClientSide(api);
         EnsureStarted();
         var owner = RequireOwner(api, callerAssembly, out var mod);
         if (!Enum.IsDefined(slot))
@@ -736,10 +780,13 @@ internal static unsafe class VisualsRuntime
 
     private static void ClearLocalPreviewCore(ulong owner, ModContext? mod, VisualSlot slot)
     {
-        uint targetEntity;
+        WatchMod(mod);
         lock (StateLock)
         {
-            targetEntity = _previewEntityId;
+            _ = SyncPreviewSessionLocked(out _, out var local);
+            PendingPreviews.Remove((owner, (int)slot));
+
+            var targetEntity = _previewEntityId != 0 ? _previewEntityId : local.Value;
             if (PreviewOwnerMasks.TryGetValue(owner, out var mask))
             {
                 mask = (byte)(mask & ~(1 << (int)slot));
@@ -748,75 +795,138 @@ internal static unsafe class VisualsRuntime
                 if (PreviewOwnerMasks.Count == 0)
                 {
                     _previewEntityId = 0;
-                    _previewClientSession = 0;
+                    if (PendingPreviews.Count == 0) _previewClientSession = 0;
                 }
             }
+            else if (PendingPreviews.Count == 0 && PreviewOwnerMasks.Count == 0)
+            {
+                _previewClientSession = 0;
+            }
+
+            if (targetEntity != 0 && _host.NativeAvailable)
+            {
+                var rc = _host.NativeClearSlot(owner, targetEntity, (uint)slot, VisualsNative.FlagLocalPreview);
+                if (rc == VisualsNative.ErrRevoked)
+                    throw new InvalidOperationException("the mod is unloading");
+            }
         }
-        if (targetEntity == 0) targetEntity = _host.LocalPlayer.Value;
-        if (targetEntity != 0 && _host.NativeAvailable)
-        {
-            var rc = _host.NativeClearSlot(owner, targetEntity, (uint)slot, VisualsNative.FlagLocalPreview);
-            if (rc == VisualsNative.ErrRevoked)
-                throw new InvalidOperationException("the mod is unloading");
-        }
-        WatchMod(mod);
     }
 
     internal static void ClearAllLocalPreview(Assembly callerAssembly)
     {
         const string api = "Visuals.ClearAllLocalPreview";
+        RequireClientSide(api);
         EnsureStarted();
         var owner = RequireOwner(api, callerAssembly, out var mod);
 
-        uint targetEntity;
+        WatchMod(mod);
         lock (StateLock)
         {
-            targetEntity = _previewEntityId;
+            _ = SyncPreviewSessionLocked(out _, out var local);
+            RemovePendingPreviewsForOwnerLocked(owner);
+
+            var targetEntity = _previewEntityId != 0 ? _previewEntityId : local.Value;
             PreviewOwnerMasks.Remove(owner);
             if (PreviewOwnerMasks.Count == 0)
             {
                 _previewEntityId = 0;
-                _previewClientSession = 0;
+                if (PendingPreviews.Count == 0) _previewClientSession = 0;
+            }
+
+            if (targetEntity != 0 && _host.NativeAvailable)
+            {
+                var rc = _host.NativeClearEntity(owner, targetEntity, VisualsNative.FlagLocalPreview);
+                if (rc == VisualsNative.ErrRevoked)
+                    throw new InvalidOperationException("the mod is unloading");
             }
         }
-        if (targetEntity == 0) targetEntity = _host.LocalPlayer.Value;
-        if (targetEntity != 0 && _host.NativeAvailable)
-        {
-            var rc = _host.NativeClearEntity(owner, targetEntity, VisualsNative.FlagLocalPreview);
-            if (rc == VisualsNative.ErrRevoked)
-                throw new InvalidOperationException("the mod is unloading");
-        }
-        WatchMod(mod);
     }
 
-    private static EntityId ResolvePreviewTarget(out uint session)
+    private static bool SyncPreviewSessionLocked(out uint session, out EntityId local)
     {
+        var inGame = _host.InGame;
         session = _host.ClientWorldSession;
-        var local = _host.LocalPlayer;
-        List<ulong>? staleOwners = null;
-        uint staleEntity = 0;
+        local = _host.LocalPlayer;
+        return SyncPreviewSessionWithValuesLocked(inGame, session, local);
+    }
 
-        lock (StateLock)
+    private static bool SyncPreviewSessionWithValuesLocked(bool inGame, uint session, EntityId local)
+    {
+        var worldActive = inGame || LocalPlayerOverride is { IsNone: false };
+        if (!worldActive ||
+            (_previewClientSession != 0 && session != _previewClientSession) ||
+            (_previewEntityId != 0 && (local.IsNone || local.Value != _previewEntityId)))
         {
-            if (_previewEntityId != 0 &&
-                (_previewClientSession != session || (!local.IsNone && local.Value != _previewEntityId)))
+            ClearAllClientLocalPreviewsLocked();
+        }
+
+        if (!worldActive) return false;
+
+        if (PendingPreviews.Count > 0 && !local.IsNone)
+            FlushPendingPreviewsLocked(session, local);
+
+        return true;
+    }
+
+    private static void FlushPendingPreviewsLocked(uint session, EntityId local)
+    {
+        if (PendingPreviews.Count == 0 || local.IsNone) return;
+
+        // Group pending entries per owner so each owner gets one atomic NativeSetBatch call.
+        Dictionary<ulong, List<VisualsNative.OverrideEntry>>? byOwner = null;
+        foreach (var ((owner, _), template) in PendingPreviews)
+        {
+            var entry = template;
+            entry.EntityId = local.Value;
+            byOwner ??= new Dictionary<ulong, List<VisualsNative.OverrideEntry>>();
+            if (!byOwner.TryGetValue(owner, out var list))
+                byOwner[owner] = list = new List<VisualsNative.OverrideEntry>(4);
+            list.Add(entry);
+        }
+        PendingPreviews.Clear();
+
+        if (byOwner is null || !_host.NativeAvailable)
+        {
+            if (PreviewOwnerMasks.Count == 0) _previewClientSession = 0;
+            return;
+        }
+
+        foreach (var (owner, list) in byOwner)
+        {
+            var rc = _host.NativeSetBatch(owner, CollectionsMarshal.AsSpan(list));
+            if (rc != VisualsNative.Ok) continue;
+            PreviewOwnerMasks.TryGetValue(owner, out var mask);
+            for (var i = 0; i < list.Count; i++)
+                mask = (byte)(mask | (1 << (int)list[i].Slot));
+            PreviewOwnerMasks[owner] = mask;
+            _previewEntityId = local.Value;
+            _previewClientSession = session;
+        }
+
+        if (PreviewOwnerMasks.Count == 0)
+        {
+            _previewEntityId = 0;
+            _previewClientSession = 0;
+        }
+    }
+
+    private static void RemovePendingPreviewsForOwnerLocked(ulong owner)
+    {
+        if (PendingPreviews.Count == 0) return;
+        List<(ulong Owner, int Slot)>? keys = null;
+        foreach (var key in PendingPreviews.Keys)
+        {
+            if (key.Owner == owner)
             {
-                staleEntity = _previewEntityId;
-                if (PreviewOwnerMasks.Count > 0)
-                    staleOwners = [.. PreviewOwnerMasks.Keys];
-                PreviewOwnerMasks.Clear();
-                _previewEntityId = 0;
-                _previewClientSession = 0;
+                keys ??= [];
+                keys.Add(key);
             }
         }
-
-        if (staleOwners is not null && staleEntity != 0 && _host.NativeAvailable)
+        if (keys is not null)
         {
-            foreach (var staleOwner in staleOwners)
-                _host.NativeClearEntity(staleOwner, staleEntity, VisualsNative.FlagLocalPreview);
+            for (var i = 0; i < keys.Count; i++)
+                PendingPreviews.Remove(keys[i]);
         }
-
-        return local;
     }
 
     // ---- Internal Sync Channel Handlers (kiln:visuals v1) ----
@@ -864,7 +974,7 @@ internal static unsafe class VisualsRuntime
     }
 
     private static void OnRawNetworkMessage(NetContext ctx, ushort messageId, ReadOnlySpan<byte> body) =>
-        OnWireMessage(ctx.Direction == NetDirection.ToServer, messageId, body);
+        OnWireMessage(ctx.Direction == NetDirection.ToServer || !ctx.Sender.IsServer, messageId, body);
 
     internal static bool OnWireMessage(bool toServer, ushort messageId, ReadOnlySpan<byte> body)
     {
@@ -1054,6 +1164,19 @@ internal static unsafe class VisualsRuntime
 
     internal static void OnServerTick(in TickInfo _) => ServerPump();
 
+    private static void OnServiceTick(in TickInfo _)
+    {
+        ServerPump();
+        if (_host.IsClient || HasClientTrackingState())
+            ClientPump();
+    }
+
+    private static bool HasClientTrackingState()
+    {
+        lock (StateLock)
+            return PreviewOwnerMasks.Count > 0 || PendingPreviews.Count > 0 || SyncedClientEntities.Count > 0;
+    }
+
     internal static void ServerPump()
     {
         var serverSession = _host.ServerWorldSession;
@@ -1062,17 +1185,17 @@ internal static unsafe class VisualsRuntime
 
         lock (StateLock)
         {
-            if (serverSession != 0 && _lastServerWorldSession != 0 && serverSession != _lastServerWorldSession)
+            if (serverSession != _lastServerWorldSession)
             {
-                if (ServerEntities.Count > 0)
+                if (_lastServerWorldSession != 0 && ServerEntities.Count > 0)
                     allOnSessionReset = [.. ServerEntities.Keys];
-            }
-            if (serverSession != 0)
                 _lastServerWorldSession = serverSession;
+            }
 
             if (allOnSessionReset is null)
             {
                 if (ServerEntities.Count == 0) return;
+                if (_host.IsClient && !_host.IsHosting) return;
                 _despawnPollCounter++;
                 if (_despawnPollCounter % DespawnCheckIntervalSteps != 0 || !_host.WorldAvailable)
                     return;
@@ -1112,9 +1235,11 @@ internal static unsafe class VisualsRuntime
 
     private static void OnNetPeerLeft(NetPeerLeftEvent e)
     {
-        if (e.Peer.IsServer)
-            OnClientDisconnected();
+        if (!e.Peer.IsServer && !e.Peer.Player.IsNone)
+            PurgeEntity(e.Peer.Player);
     }
+
+    private static void OnNetworkDisconnected(NetPeer _) => OnClientDisconnected();
 
     internal static void OnClientDisconnected()
     {
@@ -1126,43 +1251,41 @@ internal static unsafe class VisualsRuntime
 
     internal static void ClientPump()
     {
+        lock (StateLock)
+        {
+            if (PreviewOwnerMasks.Count == 0 && PendingPreviews.Count == 0 && SyncedClientEntities.Count == 0)
+                return;
+        }
+
         var inGame = _host.InGame;
         var session = _host.ClientWorldSession;
         var local = _host.LocalPlayer;
+        var hosting = _host.IsHosting;
 
-        var clearPreviews = false;
         var clearSynced = false;
 
         lock (StateLock)
         {
-            if (PreviewOwnerMasks.Count > 0)
-            {
-                if (!inGame ||
-                    (session != 0 && _previewClientSession != 0 && session != _previewClientSession) ||
-                    (!local.IsNone && _previewEntityId != 0 && local.Value != _previewEntityId))
-                {
-                    clearPreviews = true;
-                }
-            }
+            if (PreviewOwnerMasks.Count > 0 || PendingPreviews.Count > 0)
+                _ = SyncPreviewSessionWithValuesLocked(inGame, session, local);
 
-            if (SyncedClientEntities.Count > 0 && !_host.IsHosting)
+            if (SyncedClientEntities.Count > 0 && !hosting)
             {
-                if (!inGame || (session != 0 && _syncClientSession != 0 && session != _syncClientSession))
+                if (_syncClientSession == 0 && inGame && session != 0)
+                    _syncClientSession = session;
+                else if (_syncClientSession != 0 && (!inGame || (session != 0 && session != _syncClientSession)))
                     clearSynced = true;
             }
         }
 
-        if (clearPreviews) ClearAllClientLocalPreviews();
         if (clearSynced) ClearClientSyncedOverrides();
     }
 
     private static void ClearClientSyncedOverrides()
     {
         ulong syncOwner;
-        var hadSynced = false;
         lock (StateLock)
         {
-            hadSynced = SyncedClientEntities.Count > 0;
             SyncedClientEntities.Clear();
             _syncClientSession = 0;
             syncOwner = _syncOwner;
@@ -1173,17 +1296,20 @@ internal static unsafe class VisualsRuntime
 
     private static void ClearAllClientLocalPreviews()
     {
-        List<ulong>? owners = null;
-        uint previewEntity;
         lock (StateLock)
-        {
-            previewEntity = _previewEntityId;
-            if (PreviewOwnerMasks.Count > 0)
-                owners = [.. PreviewOwnerMasks.Keys];
-            PreviewOwnerMasks.Clear();
-            _previewEntityId = 0;
-            _previewClientSession = 0;
-        }
+            ClearAllClientLocalPreviewsLocked();
+    }
+
+    private static void ClearAllClientLocalPreviewsLocked()
+    {
+        PendingPreviews.Clear();
+        var previewEntity = _previewEntityId;
+        List<ulong>? owners = null;
+        if (PreviewOwnerMasks.Count > 0)
+            owners = [.. PreviewOwnerMasks.Keys];
+        PreviewOwnerMasks.Clear();
+        _previewEntityId = 0;
+        _previewClientSession = 0;
         if (owners is not null && previewEntity != 0 && _host.NativeAvailable)
         {
             foreach (var owner in owners)
@@ -1224,9 +1350,14 @@ internal static unsafe class VisualsRuntime
 
         lock (StateLock)
         {
+            RemovePendingPreviewsForOwnerLocked(owner);
             if (PreviewOwnerMasks.Remove(owner) && PreviewOwnerMasks.Count == 0)
             {
                 _previewEntityId = 0;
+                if (PendingPreviews.Count == 0) _previewClientSession = 0;
+            }
+            else if (PreviewOwnerMasks.Count == 0 && PendingPreviews.Count == 0)
+            {
                 _previewClientSession = 0;
             }
 
@@ -1474,9 +1605,20 @@ internal static unsafe class VisualsRuntime
         {
             if (!check())
                 throw new InvalidOperationException($"{api} must be called on the tick thread (use Scheduler.Post)");
-            return;
         }
-        Services.RequireTickThread(api);
+        else
+        {
+            Services.RequireTickThread(api);
+        }
+
+        if (_host.IsClient && !_host.IsHosting)
+            throw new InvalidOperationException($"{api} is server-only and cannot be called on a joined client or without a hosted server world");
+    }
+
+    private static void RequireClientSide(string api)
+    {
+        if (_host.IsDedicatedServer)
+            throw new InvalidOperationException($"{api} is client-only and cannot be called on a dedicated server");
     }
 
     private static ulong RequireOwner(string api, Assembly? callerAssembly, out ModContext? mod)

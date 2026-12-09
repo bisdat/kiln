@@ -111,4 +111,49 @@ public sealed unsafe class VisualsFakeTests
             kiln.As(mod, () => Visuals.Set(player.Entity, VisualOverride.Show(VisualSlot.Glider, new ItemId(55)))));
         Assert.Equal(Visuals.GliderCapability, gex.Capability);
     }
+
+    [Fact]
+    public void Batch_local_preview_and_reentrant_effective_changed_work_offline()
+    {
+        using var kiln = new KilnHarness();
+        var mod = kiln.Load<VisualsFakeModA>(new ModManifest("vis-re"));
+        kiln.Boot();
+        var player = kiln.Players.Join("Tester");
+        kiln.Step();
+        kiln.Visuals.SetLocalPlayer(player.Entity);
+
+        var events = new List<(EntityId Entity, VisualSlot Slot)>();
+        var reentered = false;
+        kiln.As(mod, () =>
+        {
+            Visuals.EffectiveChanged += (e, s) =>
+            {
+                events.Add((e, s));
+                if (s == VisualSlot.Head && !reentered)
+                {
+                    reentered = true;
+                    Visuals.Set(e, VisualOverride.Hide(VisualSlot.Shield));
+                }
+            };
+
+            Visuals.Set(player.Entity, [
+                VisualOverride.Show(VisualSlot.Head, new ItemId(10)),
+                VisualOverride.Show(VisualSlot.Head, new ItemId(11)),
+            ]);
+            Visuals.SetLocalPreview([
+                VisualOverride.Show(VisualSlot.Head, new ItemId(99)),
+                VisualOverride.Hide(VisualSlot.UpperBody),
+            ]);
+        });
+
+        Assert.Equal(new ItemId(99), Visuals.Effective(player.Entity, VisualSlot.Head)!.Value.Item);
+        Assert.True(Visuals.Effective(player.Entity, VisualSlot.UpperBody)!.Value.Hidden);
+        Assert.True(Visuals.Effective(player.Entity, VisualSlot.Shield)!.Value.Hidden);
+        Assert.Contains((player.Entity, VisualSlot.Head), events);
+        Assert.Contains((player.Entity, VisualSlot.Shield), events);
+
+        kiln.As(mod, () => Visuals.ClearAllLocalPreview());
+        Assert.Equal(new ItemId(11), Visuals.Effective(player.Entity, VisualSlot.Head)!.Value.Item);
+        Assert.Null(Visuals.Effective(player.Entity, VisualSlot.UpperBody));
+    }
 }

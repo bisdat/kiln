@@ -28,6 +28,7 @@ public sealed class VisualsRuntimeTests : IDisposable
 
         public bool IsHosting { get; set; }
         public bool IsClient { get; set; }
+        public bool IsDedicatedServer { get; set; }
         public bool InGame { get; set; } = true;
         public EntityId LocalPlayer { get; set; } = new(10);
         public uint ClientWorldSession { get; set; } = 1;
@@ -489,5 +490,285 @@ public sealed class VisualsRuntimeTests : IDisposable
         _host.GliderAvailable = false;
         var glEx = Assert.Throws<KilnUnavailableException>(() => Visuals.Set(p, VisualOverride.Show(VisualSlot.Glider, new ItemId(78))));
         Assert.Equal(Visuals.GliderCapability, glEx.Capability);
+
+        // Side enforcement: joined client cannot call [ServerOnly] Set/Clear/ClearAll
+        _host.EquipmentAvailable = true;
+        _host.GliderAvailable = true;
+        _host.IsClient = true;
+        _host.IsHosting = false;
+        Assert.Throws<InvalidOperationException>(() => Visuals.Set(p, VisualOverride.Hide(VisualSlot.Head)));
+        Assert.Throws<InvalidOperationException>(() => Visuals.Set(p, [VisualOverride.Hide(VisualSlot.Head)]));
+        Assert.Throws<InvalidOperationException>(() => Visuals.Clear(p, VisualSlot.Head));
+        Assert.Throws<InvalidOperationException>(() => Visuals.ClearAll(p));
+        _host.IsClient = false;
+
+        // Side enforcement: dedicated server cannot call [ClientOnly] local preview APIs
+        _host.IsDedicatedServer = true;
+        Assert.Throws<InvalidOperationException>(() => Visuals.SetLocalPreview(VisualOverride.Hide(VisualSlot.Head)));
+        Assert.Throws<InvalidOperationException>(() => Visuals.SetLocalPreview([VisualOverride.Hide(VisualSlot.Head)]));
+        Assert.Throws<InvalidOperationException>(() => Visuals.ClearLocalPreview(VisualSlot.Head));
+        Assert.Throws<InvalidOperationException>(() => Visuals.ClearAllLocalPreview());
+        _host.IsDedicatedServer = false;
+    }
+
+    [Fact]
+    public void Batch_set_dedupes_same_slot_and_rejects_partial_failures_atomically()
+    {
+        var p = new EntityId(10);
+        var events = new List<(EntityId Entity, VisualSlot Slot)>();
+        Action<EntityId, VisualSlot> sub = (e, s) => events.Add((e, s));
+        Visuals.EffectiveChanged += sub;
+        try
+        {
+            _currentOwner = 100;
+
+            // Duplicate slots in one span apply in order and emit a single EffectiveChanged / delta entry
+            // Hide(Shield) followed by Clear(Shield) when Shield was unset produces zero change/delta.
+            ReadOnlySpan<VisualOverride> dupes =
+            [
+                VisualOverride.Show(VisualSlot.Head, new ItemId(11)),
+                VisualOverride.Show(VisualSlot.Head, new ItemId(12)),
+                VisualOverride.Hide(VisualSlot.Shield),
+                VisualOverride.Clear(VisualSlot.Shield),
+            ];
+            Visuals.Set(p, dupes);
+            Assert.Equal(new ItemId(12), Visuals.Effective(p, VisualSlot.Head)!.Value.Item);
+            Assert.Null(Visuals.Effective(p, VisualSlot.Shield));
+            var ev = Assert.Single(events);
+            Assert.Equal((p, VisualSlot.Head), ev);
+            var deltaMsg = Assert.Single(_host.BroadcastMessages);
+            Assert.True(VisualsWire.TryDecodeDelta(deltaMsg.Body, VisualsWire.MaxMessageBytes, out var decoded));
+            var headEntry = Assert.Single(decoded!);
+            Assert.Equal((uint)VisualSlot.Head, headEntry.Slot);
+            Assert.Equal(VisualsNative.ModeItem, headEntry.Mode);
+            Assert.Equal(12u, headEntry.ItemId);
+
+            // Clearing an existing slot via [Hide, Clear] dedupes to a single ModeNone delta.
+            Visuals.Set(p, VisualOverride.Show(VisualSlot.LowerBody, new ItemId(22)));
+            events.Clear();
+            _host.BroadcastMessages.Clear();
+            Visuals.Set(p, [
+                VisualOverride.Hide(VisualSlot.LowerBody),
+                VisualOverride.Clear(VisualSlot.LowerBody),
+            ]);
+            Assert.Null(Visuals.Effective(p, VisualSlot.LowerBody));
+            var clearedEv = Assert.Single(events);
+            Assert.Equal((p, VisualSlot.LowerBody), clearedEv);
+            var clearedMsg = Assert.Single(_host.BroadcastMessages);
+            Assert.True(VisualsWire.TryDecodeDelta(clearedMsg.Body, VisualsWire.MaxMessageBytes, out var clearedDecoded));
+            var lowerCleared = Assert.Single(clearedDecoded!);
+            Assert.Equal((uint)VisualSlot.LowerBody, lowerCleared.Slot);
+            Assert.Equal(VisualsNative.ModeNone, lowerCleared.Mode);
+
+            // Partial failure when GliderAvailable is false must NOT write Head!
+            events.Clear();
+            _host.BroadcastMessages.Clear();
+            _host.GliderAvailable = false;
+            Assert.Throws<KilnUnavailableException>(() => Visuals.Set(p, [
+                VisualOverride.Show(VisualSlot.Head, new ItemId(99)),
+                VisualOverride.Show(VisualSlot.Glider, new ItemId(88)),
+            ]));
+            Assert.Equal(new ItemId(12), Visuals.Effective(p, VisualSlot.Head)!.Value.Item);
+            Assert.Null(Visuals.Effective(p, VisualSlot.Glider));
+            Assert.Empty(events);
+            Assert.Empty(_host.BroadcastMessages);
+
+            // Invalid entry later in span must NOT write earlier valid entries!
+            _host.GliderAvailable = true;
+            Assert.Throws<ArgumentException>(() => Visuals.Set(p, [
+                VisualOverride.Show(VisualSlot.UpperBody, new ItemId(77)),
+                new VisualOverride(VisualSlot.Arms, Item: new ItemId(55), Hidden: true),
+            ]));
+            Assert.Null(Visuals.Effective(p, VisualSlot.UpperBody));
+            Assert.Empty(events);
+            Assert.Empty(_host.BroadcastMessages);
+        }
+        finally
+        {
+            Visuals.EffectiveChanged -= sub;
+        }
+    }
+
+    [Fact]
+    public void EffectiveChanged_supports_reentrancy_and_isolates_throwing_handlers()
+    {
+        var p = new EntityId(10);
+        var seenBySecond = new List<(EntityId Entity, VisualSlot Slot, ItemId? EffectiveHead, ItemId? EffectiveChest)>();
+        var reentered = false;
+
+        Action<EntityId, VisualSlot> first = (e, s) =>
+        {
+            // Query Effective inside handler (no lock held!)
+            var cur = Visuals.Effective(e, s);
+            Assert.NotNull(cur);
+
+            if (s == VisualSlot.Head && !reentered)
+            {
+                reentered = true;
+                // Re-entrant Set from inside EffectiveChanged
+                Visuals.Set(e, VisualOverride.Show(VisualSlot.UpperBody, new ItemId(200)));
+            }
+            throw new InvalidOperationException("boom in subscriber 1");
+        };
+
+        Action<EntityId, VisualSlot> second = (e, s) =>
+        {
+            seenBySecond.Add((
+                e,
+                s,
+                Visuals.Effective(e, VisualSlot.Head)?.Item,
+                Visuals.Effective(e, VisualSlot.UpperBody)?.Item));
+        };
+
+        Visuals.EffectiveChanged += first;
+        Visuals.EffectiveChanged += second;
+        try
+        {
+            _currentOwner = 100;
+            Visuals.Set(p, VisualOverride.Show(VisualSlot.Head, new ItemId(100)));
+
+            // State, broadcasts, and second subscriber all survived the exception and re-entrant Set!
+            Assert.Equal(new ItemId(100), Visuals.Effective(p, VisualSlot.Head)!.Value.Item);
+            Assert.Equal(new ItemId(200), Visuals.Effective(p, VisualSlot.UpperBody)!.Value.Item);
+            Assert.Equal(2, _host.BroadcastMessages.Count);
+            Assert.Equal(2, seenBySecond.Count);
+            Assert.Contains(seenBySecond, x => x.Slot == VisualSlot.UpperBody && x.EffectiveChest == new ItemId(200));
+            Assert.Contains(seenBySecond, x => x.Slot == VisualSlot.Head && x.EffectiveHead == new ItemId(100));
+        }
+        finally
+        {
+            Visuals.EffectiveChanged -= first;
+            Visuals.EffectiveChanged -= second;
+        }
+    }
+
+    [Fact]
+    public void Local_preview_tracks_late_spawn_entity_change_menu_and_owner_unload_without_leaks()
+    {
+        var helmA = new ItemId(601);
+        var helmB = new ItemId(602);
+        var chestA = new ItemId(603);
+
+        _host.IsClient = true;
+        _host.IsHosting = false;
+        _host.InGame = false;
+        _host.ClientWorldSession = 0;
+        _host.LocalPlayer = EntityId.None;
+
+        // Calling SetLocalPreview in main menu does not persist into a subsequent world
+        _currentOwner = 100;
+        Visuals.SetLocalPreview(VisualOverride.Show(VisualSlot.Head, helmA));
+        _host.InGame = true;
+        _host.ClientWorldSession = 1;
+        _host.LocalPlayer = new EntityId(10);
+        VisualsRuntime.ClientPump();
+        Assert.Null(Visuals.Effective(new EntityId(10), VisualSlot.Head));
+
+        // SetLocalPreview while in-game BEFORE local player spawns defers cleanly and applies on spawn!
+        _host.LocalPlayer = EntityId.None;
+        Visuals.SetLocalPreview(VisualOverride.Show(VisualSlot.Head, helmA));
+        Visuals.SetLocalPreview([
+            VisualOverride.Show(VisualSlot.UpperBody, chestA),
+            VisualOverride.Hide(VisualSlot.Arms),
+        ]);
+        Visuals.ClearLocalPreview(VisualSlot.Arms);
+        Assert.Equal(0, _host.EntryCount);
+
+        _host.LocalPlayer = new EntityId(10);
+        VisualsRuntime.ClientPump();
+        Assert.Equal(helmA, Visuals.Effective(new EntityId(10), VisualSlot.Head)!.Value.Item);
+        Assert.Equal(chestA, Visuals.Effective(new EntityId(10), VisualSlot.UpperBody)!.Value.Item);
+        Assert.Null(Visuals.Effective(new EntityId(10), VisualSlot.Arms));
+
+        // Second mod adds higher-priority preview on same local player; unloading Mod 2 leaves Mod 1 intact
+        _currentOwner = 200;
+        Visuals.SetLocalPreview(VisualOverride.Show(VisualSlot.Head, helmB, priority: 5));
+        Assert.Equal(helmB, Visuals.Effective(new EntityId(10), VisualSlot.Head)!.Value.Item);
+        VisualsRuntime.OnOwnerUnloaded(200);
+        Assert.Equal(helmA, Visuals.Effective(new EntityId(10), VisualSlot.Head)!.Value.Item);
+
+        // Local player entity ID changes (10 -> 20) or despawns -> entity 10 is cleared so another player at 10 is never overwritten!
+        _host.LocalPlayer = EntityId.None;
+        VisualsRuntime.ClientPump();
+        Assert.Null(Visuals.Effective(new EntityId(10), VisualSlot.Head));
+        Assert.Null(Visuals.Effective(new EntityId(10), VisualSlot.UpperBody));
+        Assert.Equal(0, _host.EntryCount);
+
+        // Re-apply on entity 20, then direct change 20 -> 30 clears 20 immediately
+        _host.LocalPlayer = new EntityId(20);
+        _currentOwner = 100;
+        Visuals.SetLocalPreview(VisualOverride.Show(VisualSlot.Head, helmA));
+        Assert.Equal(helmA, Visuals.Effective(new EntityId(20), VisualSlot.Head)!.Value.Item);
+        _host.LocalPlayer = new EntityId(30);
+        VisualsRuntime.ClientPump();
+        Assert.Null(Visuals.Effective(new EntityId(20), VisualSlot.Head));
+        Assert.Equal(0, _host.EntryCount);
+    }
+
+    [Fact]
+    public void Chunked_120_entity_snapshot_and_mid_snapshot_disconnect_reset_cleanly()
+    {
+        var serverHost = new MockVisualsHost { MaxWireMessageBytes = 400 };
+        VisualsRuntime.Reset(serverHost);
+        VisualsRuntime.TickThreadCheckOverride = () => _onTickThread;
+        VisualsRuntime.CallerOwnerOverride = () => _currentOwner;
+        _currentOwner = 100;
+        for (uint id = 1; id <= 120; id++)
+            Visuals.Set(new EntityId(id), VisualOverride.Show(VisualSlot.Head, new ItemId(5000 + id)));
+
+        var peer = new object();
+        VisualsRuntime.SendSnapshotToPeer(peer);
+        Assert.True(serverHost.PeerMessages.Count >= 3);
+
+        // Remote client receives all chunks (while still connecting: ClientWorldSession == 0, InGame == false)
+        var clientHost = new MockVisualsHost
+        {
+            IsClient = true,
+            IsHosting = false,
+            InGame = false,
+            ClientWorldSession = 0,
+            MaxWireMessageBytes = 400,
+        };
+        VisualsRuntime.Reset(clientHost);
+        foreach (var (_, msgId, body) in serverHost.PeerMessages)
+            Assert.True(VisualsRuntime.OnWireMessage(toServer: false, msgId, body));
+
+        // Transitioning from connecting (0) to world session 1 preserves the pre-world snapshot!
+        clientHost.InGame = true;
+        clientHost.ClientWorldSession = 1;
+        VisualsRuntime.ClientPump();
+        for (uint id = 1; id <= 120; id++)
+            Assert.Equal(new ItemId(5000 + id), Visuals.Effective(new EntityId(id), VisualSlot.Head)!.Value.Item);
+
+        // Now simulate a new server starting a chunked snapshot (chunk 0 resets previous 120 entities),
+        // then disconnecting mid-snapshot before chunk 1 arrives -> zero stale entities left!
+        var partialResetChunk = serverHost.PeerMessages[0];
+        Assert.True(VisualsRuntime.OnWireMessage(toServer: false, partialResetChunk.MessageId, partialResetChunk.Body));
+        Assert.True(clientHost.EntryCount < 120);
+        VisualsRuntime.OnClientDisconnected();
+        Assert.Equal(0, clientHost.EntryCount);
+        for (uint id = 1; id <= 120; id++)
+            Assert.Null(Visuals.Effective(new EntityId(id), VisualSlot.Head));
+    }
+
+    [Fact]
+    public void Hosted_server_session_drop_without_stopping_event_clears_server_entities()
+    {
+        var p = new EntityId(10);
+        _host.IsClient = true;
+        _host.IsHosting = true;
+        _host.ServerWorldSession = 1;
+        _currentOwner = 100;
+
+        Visuals.Set(p, VisualOverride.Show(VisualSlot.Head, new ItemId(111)));
+        VisualsRuntime.ServerPump();
+        Assert.Equal(new ItemId(111), Visuals.Effective(p, VisualSlot.Head)!.Value.Item);
+
+        // Hosted server stops without ServerStoppingEvent (session drops 1 -> 0)
+        _host.IsHosting = false;
+        _host.ServerWorldSession = 0;
+        VisualsRuntime.ServerPump();
+        Assert.Null(Visuals.Effective(p, VisualSlot.Head));
+        Assert.Equal(0, _host.EntryCount);
     }
 }

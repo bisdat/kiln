@@ -52,7 +52,7 @@ public static class Visuals
     /// or <see cref="VisualOverride.Clear"/>).</param>
     /// <exception cref="ArgumentException"><paramref name="entity"/> is <see cref="EntityId.None"/>, or
     /// <paramref name="entry"/> has an invalid slot, flags, or item id.</exception>
-    /// <exception cref="InvalidOperationException">Not called on the server tick thread, or called outside mod code.</exception>
+    /// <exception cref="InvalidOperationException">Not called on the server tick thread, called on a joined client, or called outside mod code.</exception>
     /// <exception cref="KilnUnavailableException"><see cref="EquipmentCapability"/> (for armour, shield, or main-hand
     /// slots) or <see cref="GliderCapability"/> (for <see cref="VisualSlot.Glider"/>) is unavailable.</exception>
     [ServerOnly, TickThreadOnly, RequiresCapability(EquipmentCapability)]
@@ -65,7 +65,7 @@ public static class Visuals
     /// <param name="entries">Overrides to apply in order; later entries for the same slot overwrite earlier ones for the calling mod.</param>
     /// <exception cref="ArgumentException"><paramref name="entity"/> is <see cref="EntityId.None"/>, or any entry has
     /// an invalid slot, flags, or item id.</exception>
-    /// <exception cref="InvalidOperationException">Not called on the server tick thread, or called outside mod code.</exception>
+    /// <exception cref="InvalidOperationException">Not called on the server tick thread, called on a joined client, or called outside mod code.</exception>
     /// <exception cref="KilnUnavailableException">A required slot capability (<see cref="EquipmentCapability"/> or
     /// <see cref="GliderCapability"/>) is unavailable.</exception>
     [ServerOnly, TickThreadOnly, RequiresCapability(EquipmentCapability)]
@@ -78,7 +78,7 @@ public static class Visuals
     /// <param name="slot">The visual slot to clear for the calling mod.</param>
     /// <exception cref="ArgumentException"><paramref name="entity"/> is <see cref="EntityId.None"/> or
     /// <paramref name="slot"/> is not a valid <see cref="VisualSlot"/>.</exception>
-    /// <exception cref="InvalidOperationException">Not called on the server tick thread, or called outside mod code.</exception>
+    /// <exception cref="InvalidOperationException">Not called on the server tick thread, called on a joined client, or called outside mod code.</exception>
     [ServerOnly, TickThreadOnly]
     public static void Clear(EntityId entity, VisualSlot slot) =>
         VisualsRuntime.Clear(entity, slot);
@@ -87,7 +87,7 @@ public static class Visuals
     /// leaving other mods' overrides intact and syncing any winning changes.</summary>
     /// <param name="entity">Target entity; must not be <see cref="EntityId.None"/>.</param>
     /// <exception cref="ArgumentException"><paramref name="entity"/> is <see cref="EntityId.None"/>.</exception>
-    /// <exception cref="InvalidOperationException">Not called on the server tick thread, or called outside mod code.</exception>
+    /// <exception cref="InvalidOperationException">Not called on the server tick thread, called on a joined client, or called outside mod code.</exception>
     [ServerOnly, TickThreadOnly]
     public static void ClearAll(EntityId entity) =>
         VisualsRuntime.ClearAll(entity);
@@ -108,7 +108,7 @@ public static class Visuals
     /// are cleared automatically when disconnecting, changing worlds, or unloading the mod.</summary>
     /// <param name="entry">The local preview override to apply or clear.</param>
     /// <exception cref="ArgumentException"><paramref name="entry"/> has an invalid slot, flags, or item id.</exception>
-    /// <exception cref="InvalidOperationException">Called outside mod code.</exception>
+    /// <exception cref="InvalidOperationException">Called on a dedicated server or outside mod code.</exception>
     /// <exception cref="KilnUnavailableException">A required slot capability (<see cref="EquipmentCapability"/> or
     /// <see cref="GliderCapability"/>) is unavailable.</exception>
     [ClientOnly, AnyThread, RequiresCapability(EquipmentCapability)]
@@ -121,7 +121,7 @@ public static class Visuals
     /// are cleared automatically when disconnecting, changing worlds, or unloading the mod.</summary>
     /// <param name="entries">Local preview overrides to apply in order.</param>
     /// <exception cref="ArgumentException">Any entry has an invalid slot, flags, or item id.</exception>
-    /// <exception cref="InvalidOperationException">Called outside mod code.</exception>
+    /// <exception cref="InvalidOperationException">Called on a dedicated server or outside mod code.</exception>
     /// <exception cref="KilnUnavailableException">A required slot capability (<see cref="EquipmentCapability"/> or
     /// <see cref="GliderCapability"/>) is unavailable.</exception>
     [ClientOnly, AnyThread, RequiresCapability(EquipmentCapability)]
@@ -133,14 +133,14 @@ public static class Visuals
     /// player, revealing any underlying synced server override or real equipped look.</summary>
     /// <param name="slot">The visual slot to clear from local preview.</param>
     /// <exception cref="ArgumentException"><paramref name="slot"/> is not a valid <see cref="VisualSlot"/>.</exception>
-    /// <exception cref="InvalidOperationException">Called outside mod code.</exception>
+    /// <exception cref="InvalidOperationException">Called on a dedicated server or outside mod code.</exception>
     [ClientOnly, AnyThread]
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void ClearLocalPreview(VisualSlot slot) =>
         VisualsRuntime.ClearLocalPreview(slot, Assembly.GetCallingAssembly());
 
     /// <summary>Clears all of the calling mod's client-only local preview overrides on the local player.</summary>
-    /// <exception cref="InvalidOperationException">Called outside mod code.</exception>
+    /// <exception cref="InvalidOperationException">Called on a dedicated server or outside mod code.</exception>
     [ClientOnly, AnyThread]
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void ClearAllLocalPreview() =>

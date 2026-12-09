@@ -201,5 +201,57 @@ public sealed class VisualsWireTests
         var valid = Assert.Single(VisualsWire.EncodeDeltaChunks([new(5, 0, (byte)VisualsNative.ModeItem, 0, 99, 0)]));
         for (var len = 0; len < valid.Length; len++)
             Assert.False(VisualsWire.TryDecodeDelta(valid.AsSpan(0, len), VisualsWire.MaxMessageBytes, out _));
+
+        // Empty snapshot without reset flag rejected
+        Assert.False(VisualsWire.TryDecodeSnapshot([1, 0, 0, 0], VisualsWire.MaxMessageBytes, out _, out _));
+
+        // Non-zero trailing byte inside 4-byte padded delta/clear rejected, and 4 extra zero bytes rejected
+        byte[] badDeltaPad = [1, 0, 1, 0, 5, 0, 0, 0, 0, (byte)VisualsNative.ModeHide, 0, 7];
+        Assert.False(VisualsWire.TryDecodeDelta(badDeltaPad, VisualsWire.MaxMessageBytes, out _));
+        byte[] overPaddedSnap = [1, 1, 0, 0, 0, 0, 0, 0];
+        Assert.False(VisualsWire.TryDecodeSnapshot(overPaddedSnap, VisualsWire.MaxMessageBytes, out _, out _));
+    }
+
+    [Fact]
+    public void Snapshot_chunks_over_100_and_over_512_entities_round_trip_cleanly()
+    {
+        const int totalEntities = 600;
+        var entities = new List<VisualsWireEntity>(totalEntities);
+        for (uint i = 1; i <= totalEntities; i++)
+        {
+            entities.Add(new VisualsWireEntity(
+                i,
+                (byte)((1 << (int)VisualSlot.Head) | (1 << (int)VisualSlot.Glider)),
+                [
+                    new((byte)VisualSlot.Head, (byte)VisualsNative.ModeItem, (byte)VisualsNative.FlagOverrideDye, 1000u + i, 2000u + i),
+                    new((byte)VisualSlot.Glider, (byte)VisualsNative.ModeItem, 0, 3000u + i, 0u),
+                ]));
+        }
+
+        // First test full-size wire limit (forces chunking at MaxEntitiesPerMessage = 512)
+        var fullChunks = VisualsWire.EncodeSnapshotChunks(entities);
+        Assert.True(fullChunks.Count >= 2);
+        var seen = new HashSet<uint>();
+        for (var i = 0; i < fullChunks.Count; i++)
+        {
+            Assert.True(VisualsWire.TryDecodeSnapshot(fullChunks[i], VisualsWire.MaxMessageBytes, out var reset, out var entries));
+            Assert.Equal(i == 0, reset);
+            Assert.NotNull(entries);
+            foreach (var e in entries!) seen.Add(e.EntityId);
+        }
+        Assert.Equal(totalEntities, seen.Count);
+
+        // Next test smaller message cap (forces >10 chunks across 600 entities)
+        var smallChunks = VisualsWire.EncodeSnapshotChunks(entities, maxMessageBytes: 512);
+        Assert.True(smallChunks.Count > 10);
+        seen.Clear();
+        for (var i = 0; i < smallChunks.Count; i++)
+        {
+            Assert.True(VisualsWire.TryDecodeSnapshot(smallChunks[i], 512, out var reset, out var entries));
+            Assert.Equal(i == 0, reset);
+            Assert.NotNull(entries);
+            foreach (var e in entries!) seen.Add(e.EntityId);
+        }
+        Assert.Equal(totalEntities, seen.Count);
     }
 }

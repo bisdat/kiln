@@ -232,7 +232,7 @@ internal static class VisualsWire
 
         reset = (flags & SnapshotFlagReset) != 0;
         if (entityCount == 0)
-            return EndsAt(body, HeaderBytes);
+            return reset && EndsAt(body, HeaderBytes);
 
         // Pass 1: validate every byte and count total slot entries without allocating on bad frames.
         var at = HeaderBytes;

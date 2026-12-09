@@ -139,7 +139,7 @@
       "writes": [
         {
           "what": "Server-to-client kiln:visuals v1 snapshots, deltas, and ClearEntity messages written into client kiln.visuals under kiln.visuals.sync owner",
-          "at": "managed/services/Kiln.Visuals/VisualsRuntime.cs:695"
+          "at": "managed/services/Kiln.Visuals/VisualsRuntime.cs:1012"
         }
       ],
       "api": [
@@ -151,7 +151,7 @@
       "evidence": [
         "managed/services/Kiln.Visuals/VisualsCapabilities.cs:10",
         "managed/services/Kiln.Visuals/VisualsWire.cs:17",
-        "managed/services/Kiln.Visuals/VisualsRuntime.cs:281"
+        "managed/services/Kiln.Visuals/VisualsRuntime.cs:286"
       ],
       "confidence": "checked",
       "note": "Internal kiln:visuals v1 (required: false) replication channel syncing winning server overrides to ready non-host Kiln clients"
