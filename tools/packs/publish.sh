@@ -68,8 +68,45 @@ else
 fi
 r rsync -a --chmod=F644 "$dir/index.json" "$host:$remote/downloads/packs/.index.json.new"
 r ssh "$host" mv -f "$remote/downloads/packs/.index.json.new" "$remote/downloads/packs/index.json"
-((dry)) && { echo "dry run: nothing was sent"; exit 0; }
 want=$(sha256sum "$dir/index.json" | cut -d' ' -f1)
+update_packs_status_feed() {
+  local feed_cli
+  feed_cli=$(cd "$here/../.." && pwd)/tools/status/feed.py
+  [[ -f $feed_cli ]] || return 0
+  local packs_updated packs_build tmp_feed
+  packs_updated=$(python3 -I -c 'import json,sys,datetime; d=json.load(open(sys.argv[1])); print(d.get("updated") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$dir/index.json" 2>/dev/null || true)
+  packs_build=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); builds=[str(b["steam_build"]) for p in reversed(d.get("packs",[])) if not p.get("withdrawn") for b in p.get("builds",[]) if b.get("steam_build")]; print(builds[0] if builds else "")' "$dir/index.json" 2>/dev/null || true)
+  tmp_feed=$(mktemp)
+  if ((dry)); then
+    echo "would fetch $host:$remote/status/feed.json into $tmp_feed (or initialize empty feed if absent)"
+    echo "would run: python3 -I $feed_cli set-packs $tmp_feed --updated-at ${packs_updated:-<now>} --index-sha256 $want${packs_build:+ --latest-build $packs_build}"
+    r ssh "$host" mkdir -p "$remote/status"
+    r rsync -a --chmod=F644 "$tmp_feed" "$host:$remote/status/.feed.json.new"
+    r ssh "$host" mv -f "$remote/status/.feed.json.new" "$remote/status/feed.json"
+    rm -f "$tmp_feed"
+    return 0
+  fi
+  if ! ssh "$host" "test -f $remote/status/feed.json" 2>/dev/null || ! scp -q "$host:$remote/status/feed.json" "$tmp_feed" 2>/dev/null; then
+    : >"$tmp_feed"
+  fi
+  local args=(set-packs "$tmp_feed" --updated-at "$packs_updated" --index-sha256 "$want")
+  [[ -n $packs_build ]] && args+=(--latest-build "$packs_build")
+  if python3 -I "$feed_cli" "${args[@]}" \
+    && ssh "$host" mkdir -p "$remote/status" \
+    && rsync -a --chmod=F644 "$tmp_feed" "$host:$remote/status/.feed.json.new" \
+    && ssh "$host" mv -f "$remote/status/.feed.json.new" "$remote/status/feed.json"; then
+    echo "https://frostdev.io/kiln/status/feed.json updated for packs ($want)"
+  else
+    echo "WARNING: status feed ($host:$remote/status/feed.json) packs metadata was not updated; continuing (non-fatal)." >&2
+  fi
+  rm -f "$tmp_feed"
+}
+if ((dry)); then
+  update_packs_status_feed
+  echo "dry run: nothing was sent"
+  exit 0
+fi
 got=$(readback "$url/index.json" 60 || true)
 [[ $got == "$want" ]] || { echo "WARNING: $url/index.json does not read back as the local index (a cache, or the upload failed)" >&2; exit 1; }
 echo "$url/index.json is live ($want)"
+update_packs_status_feed

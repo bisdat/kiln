@@ -137,6 +137,12 @@ function useRestartAfterUpdate(s: UpdateStatus | null): RestartPlan {
   const [decided, setDecided] = useState<Partial<Record<string, RestartDecision>>>(() => loadDecided(sessionStore()));
   useEffect(() => { saveDecided(sessionStore(), decided); }, [decided]);
   const mode = version ? decided[version] ?? "auto" : null;
+  useEffect(() => {
+    if (!version || typeof window === "undefined") return;
+    const onLater = () => setDecided((d) => ({ ...d, [version]: "stopped" }));
+    window.addEventListener("k-update-later", onLater);
+    return () => window.removeEventListener("k-update-later", onLater);
+  }, [version]);
   const holdKind = hold?.kind ?? null;
   useEffect(() => {
     if (version && mode === "auto" && (holdKind === "game" || holdKind === "unsaved")) setDecided((d) => ({ ...d, [version]: "held" }));

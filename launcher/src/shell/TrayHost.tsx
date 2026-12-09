@@ -10,7 +10,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import * as api from "../api/commands";
-import { useDistribution, useGame, useGameStatus, useLaunchState } from "../api/hooks";
+import { useAppInfo, useDistribution, useGame, useGameStatus, useLaunchState } from "../api/hooks";
+import { filterAnnouncements, useStatusFeedSnapshot, useStatusFeedStore } from "../api/statusFeed";
 import { useUpdate, useUpdateStore } from "../api/update";
 import { checkToast } from "../components/UpdateSettings";
 import { t as tr, useT } from "../i18n";
@@ -19,7 +20,7 @@ import { checkNow, useModUpdates } from "./modUpdates";
 import { usePageHidden } from "./pageHidden";
 import type { PlayControl } from "./play";
 import { noticeFailures, startKey, useDismissedStart } from "./startFailures";
-import { NotifyMemory, buildEvent, kilnUpdateEvent, modUpdateItems, modUpdatesEvent, routeOf, startEvent, toNote } from "./trayNotify";
+import { NotifyMemory, announcementEvent, buildEvent, kilnUpdateEvent, modUpdateItems, modUpdatesEvent, routeOf, startEvent, toNote } from "./trayNotify";
 
 /** Play from the tray: only where the Play button would start the game (Kiln installed, nothing under way). */
 export const trayCanPlay = (ctl: Pick<PlayControl, "canPlay" | "installed">) => ctl.canPlay && ctl.installed;
@@ -45,6 +46,9 @@ export function TrayHost({ ctl }: { ctl: PlayControl }) {
   const qc = useQueryClient();
   const dist = useDistribution();
   const direct = dist === "direct";
+  const info = useAppInfo();
+  const statusFeed = useStatusFeedSnapshot();
+  const dismissedNoticeIds = useStatusFeedStore((s) => s.dismissedIds);
   const canPlay = trayCanPlay(ctl);
 
   // the menu's words follow the language; Play's item follows the game
@@ -89,15 +93,24 @@ export function TrayHost({ ctl }: { ctl: PlayControl }) {
     const key = game ? startKey(game.id, launch) : null;
     const failed = game ? noticeFailures(launch, { starting, running, dismissed, key }) : [];
     const items = modUpdateItems(report);
+    const channel = statusFeed?.effectiveChannel ?? (info.data?.version?.includes("-") ? "dev" : "stable");
+    const activeNotices = filterAnnouncements(statusFeed?.feed?.announcements ?? [], {
+      nowMs: Date.now(),
+      channel,
+      distribution: dist,
+      version: info.data?.version ?? "",
+      dismissedIds: dismissedNoticeIds,
+    });
     const send = memory.current.take([
       kilnUpdateEvent(direct ? update : null),
       modUpdatesEvent(items, memory.current.modItems),
       startEvent(key, failed, { gameRunning: running }),
       buildEvent(game?.id, status, memory.current.firstBuild(game?.id, status?.build?.sha256)),
+      announcementEvent(activeNotices),
     ], items);
     for (const e of send) void api.trayNotify(toNote(e, { pageVisible: !hidden, gameRunning: running })).catch(() => {});
     // the words are the language's at the moment the event comes; `t` is not a reason to send again
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [direct, update, report, game, status, launch, dismissed, starting, running]);
+  }, [direct, dist, update, report, game, status, launch, dismissed, starting, running, statusFeed, info.data?.version, dismissedNoticeIds]);
   return null;
 }

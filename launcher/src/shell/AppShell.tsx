@@ -12,6 +12,7 @@ import { mockFallbackActive, useMockFallback } from "../api/fallback";
 import { Lockup, Skeleton, Splash, TaskTray, Toaster, useRowContextMenu, useTaskFeed } from "../ui";
 import { GameArtAuto } from "../components/GameArt";
 import { UpdateTray } from "./UpdateNotice";
+import { LiveNoticeDock } from "./LiveNoticeDock";
 import { BetaMark, ChannelSwitchDialog } from "./ChannelSwitch";
 import { RouteErrorBoundary } from "./ErrorBoundary";
 import { DataFolderNotice } from "./DataFolderGate";
@@ -306,6 +307,7 @@ export function AppShell() {
       <div className="k-stage" aria-hidden><Stage root={root} key={fire ? (turkey ? "turkey" : festive ? "festive" : "fire") : "plain"} enabled={fire} turkey={turkey} festive={festive} onLit={setLit} /><div className="k-fall" /></div>
       {mantel && <FestiveMantel />}
       <Header isPlay={isPlay} ctl={ctl} />
+      <LiveNoticeDock rootRef={root} />
       <div className={"k-hero-layer" + (isPlay ? " on" : "")} aria-hidden={!isPlay}>
         {/* Thanksgiving weekend: a greeting on the wall over the mouth, lit by the fire (--fire, FIRE_READERS); a leaf */}
         {turkey && lit && <div className="k-thanks">{t("shell.appShell.thanksgiving")}</div>}

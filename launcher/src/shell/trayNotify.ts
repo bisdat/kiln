@@ -10,7 +10,7 @@
 //   never while the game runs (32.11: its own toast at the main menu says it; startEvent's `quiet`);
 // - a game version Kiln has not verified (Steam updated the game; the Play page's banner).
 // A click brings the launcher forward on the page that says it (routeOf; shell/TrayHost.tsx).
-import type { BuildCheck, NotifyTarget, StartFailure, TrayNote, UpdateStatus } from "../api/commands";
+import type { BuildCheck, FeedAnnouncement, NotifyTarget, StartFailure, TrayNote, UpdateStatus } from "../api/commands";
 import { buildLabel } from "../api/channel";
 import { hasUpdate, type CheckReport } from "../api/updates";
 import { currentLocale, t } from "../i18n";
@@ -137,8 +137,27 @@ export function toNote(e: NotifyEvent, ctx: { pageVisible: boolean; gameRunning:
   return { ...e, action: t("shell.tray.menu.open"), pageVisible: ctx.pageVisible, gameRunning: ctx.gameRunning };
 }
 
+export function announcementEvent(announcements: readonly FeedAnnouncement[]): NotifyEvent | null {
+  const ann = announcements.find((a) => a.severity === "critical" || a.notify === true);
+  if (!ann) return null;
+  return {
+    key: `announcement:${ann.id}`,
+    target: "notice",
+    title: ann.title,
+    body: ann.body?.trim() || ann.title,
+  };
+}
+
 /** The page a notification opens: Play says every kind (the update's notice opens over it, the main list has the mods'
- *  update links, the strip of mods that did not start and the banner of an unverified game version are on it). */
-export function routeOf(_target: NotifyTarget | undefined): string {
-  return "/";
+ *  update links, the strip of mods that did not start, the banner of an unverified game version, and live feed notices). */
+export function routeOf(target: NotifyTarget | undefined): string {
+  switch (target) {
+    case "notice":
+    case "update":
+    case "mods":
+    case "start":
+    case "build":
+    case undefined:
+      return "/";
+  }
 }

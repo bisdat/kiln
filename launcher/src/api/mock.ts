@@ -27,6 +27,7 @@ import { mockReportContents } from "./mockReport";
 import { updatesMockHandlers } from "./mockUpdates";
 import { MOCK_PREVIEW, vendorMockHandlers } from "./mockVendor";
 import { trayMockHandlers, trayMockHooks } from "./mockTray";
+import { statusFeedMockHandlers, statusFeedMockHooks } from "./mockStatusFeed";
 import { chainMockHandlers } from "./mockChain";
 import { crucibleMockHandlers } from "./mockCrucible";
 import { studioMockHandlers } from "./mockStudio";
@@ -2994,6 +2995,7 @@ Object.assign(handlers, updatesMockHandlers(handlers, mockEmit));
 Object.assign(handlers, vendorMockHandlers(startTask, (id) => gameOf(id).kind));
 // the tray icon and desktop notifications (./mockTray.ts, `?tray=` and `?notify=` flags)
 Object.assign(handlers, trayMockHandlers(() => settings));
+Object.assign(handlers, statusFeedMockHandlers(mockEmit, () => settings, MOCK_DISTRIBUTION, "0.2.0-dev"));
 Object.assign(handlers, chainMockHandlers({ profiles, library, reject }));
 Object.assign(handlers, dataFolderMockHandlers(startTask, (id) => tasks.get(id)));
 // Crucible packs (./mockCrucible.ts, `?crucible=` flags): a fake Crucible, an instance with an update waiting
@@ -3412,6 +3414,8 @@ if (typeof window !== "undefined") (window as unknown as { __kilnMock?: unknown 
   calls: () => [...commandCalls],
   /** The tray and desktop notifications (./mockTray.ts). */
   tray: trayMockHooks(mockEmit),
+  /** Live status feed mock controls (./mockStatusFeed.ts). */
+  statusFeed: statusFeedMockHooks(mockEmit, () => settings, MOCK_DISTRIBUTION, "0.2.0-dev"),
   /** `?peer=`: the other launcher closes by itself (its own window's close). */
   peerLeaves: () => { peer.gone = true; },
   /** "Open web panel": Kiln Web Admin on the mock server, the gateways (src/pages/servers/mockServers.ts). */

@@ -188,6 +188,50 @@ latest_mcp() {
   echo "$host:$remote/mcp/current.zip is $name (the hosted MCP server loads it within a minute; check https://frostdev.io/kiln/mcp/health)"
 }
 
+update_status_feed() {
+  local feed_cli="$repo_dir/tools/status/feed.py"
+  [[ -f $feed_cli ]] || return 0
+  ((${#channels[@]})) || return 0
+  local tmp_feed
+  tmp_feed=$(mktemp)
+  if ((dry)); then
+    echo "would fetch $host:$remote/status/feed.json into $tmp_feed (or initialize empty feed if absent)"
+    for ch in "${channels[@]}"; do
+      local f=$dir/updates/frostdev.io/$ch/latest.json
+      echo "would run: python3 -I $feed_cli set-release $tmp_feed --channel $ch --version $build_id --notes-url https://github.com/$gh_repo/releases/tag/$tag (from $f)"
+    done
+    r ssh "$host" mkdir -p "$remote/status"
+    r rsync -a --chmod=F644 "$tmp_feed" "$host:$remote/status/.feed.json.new"
+    r ssh "$host" mv -f "$remote/status/.feed.json.new" "$remote/status/feed.json"
+    rm -f "$tmp_feed"
+    return 0
+  fi
+  if ! ssh "$host" "test -f $remote/status/feed.json" 2>/dev/null || ! scp -q "$host:$remote/status/feed.json" "$tmp_feed" 2>/dev/null; then
+    : >"$tmp_feed"
+  fi
+  local ok=1
+  for ch in "${channels[@]}"; do
+    local f=$dir/updates/frostdev.io/$ch/latest.json
+    local ver pub notes notes_url="https://github.com/$gh_repo/releases/tag/$tag"
+    ver=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$f" 2>/dev/null) || { ok=0; break; }
+    pub=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("pub_date") or "")' "$f" 2>/dev/null || true)
+    notes=$(python3 -I -c 'import json,sys; n=(json.load(open(sys.argv[1])).get("notes") or "").strip(); print(n.splitlines()[0][:200] if n else "")' "$f" 2>/dev/null || true)
+    local args=(set-release "$tmp_feed" --channel "$ch" --version "$ver" --notes-url "$notes_url")
+    [[ -n $pub ]] && args+=(--published-at "$pub")
+    [[ -n $notes ]] && args+=(--summary "$notes")
+    python3 -I "$feed_cli" "${args[@]}" || { ok=0; break; }
+  done
+  if ((ok)) \
+    && ssh "$host" mkdir -p "$remote/status" \
+    && rsync -a --chmod=F644 "$tmp_feed" "$host:$remote/status/.feed.json.new" \
+    && ssh "$host" mv -f "$remote/status/.feed.json.new" "$remote/status/feed.json"; then
+    echo "https://frostdev.io/kiln/status/feed.json updated for: ${channels[*]}"
+  else
+    echo "WARNING: status feed ($host:$remote/status/feed.json) was not updated; continuing (non-fatal)." >&2
+  fi
+  rm -f "$tmp_feed"
+}
+
 echo "== frostdev.io ($host:$remote)"
 if ask "Upload $name to $host:$remote/downloads/$name and switch the manifests of ${channels[*]}?"; then
   r ssh "$host" mkdir -p "$remote/downloads" "${channels[@]/#/$remote/updates/}"
@@ -208,6 +252,7 @@ if ask "Upload $name to $host:$remote/downloads/$name and switch the manifests o
       || echo "WARNING: https://frostdev.io/kiln/updates/$ch/latest.json does not match yet (cache?)" >&2
   done
   ((dry)) || { curl -fsSI "https://frostdev.io/kiln/downloads/$name/SHA256SUMS" >/dev/null && echo "downloads reachable"; }
+  update_status_feed
   if ((sdk_site)) && [[ $channel != beta ]]; then latest_api; fi
   [[ $channel != beta ]] && latest_mcp
 fi

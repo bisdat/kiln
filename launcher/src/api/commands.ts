@@ -1912,7 +1912,7 @@ export interface TrayStatus {
 /** The tray menu's words (en.json shell.tray.menu). */
 export interface TrayTexts { open: string; play: string; check: string; quit: string }
 /** What a notification is about, and so the page it opens (shell/trayNotify.ts routeOf). */
-export type NotifyTarget = "update" | "mods" | "start" | "build";
+export type NotifyTarget = "update" | "mods" | "start" | "build" | "notice";
 /** One event that needs the player (`tray_notify`); `key` is the event's own: it is decided once. */
 export interface TrayNote {
   key: string;
@@ -2055,7 +2055,73 @@ async function selfUpdateCall<T>(cmd: string, args: Record<string, unknown> = {}
   return call<T>(cmd, args);
 }
 export const updateStatus = () => selfUpdateCall<UpdateStatus>("update_status");
-export const updateCheck = () => selfUpdateCall<UpdateStatus>("update_check");
+const manualUpdateListeners = new Set<() => void>();
+/** Notifies listeners whenever an interactive Check now invokes `update_check`. */
+export function onManualUpdateCheck(fn: () => void): () => void {
+  manualUpdateListeners.add(fn);
+  return () => { manualUpdateListeners.delete(fn); };
+}
+export const updateCheck = () => {
+  manualUpdateListeners.forEach((fn) => fn());
+  return selfUpdateCall<UpdateStatus>("update_check");
+};
+
+// status_feed.rs: live conditional ETag polling of https://frostdev.io/kiln/status/feed.json.
+export type NoticeSeverity = "info" | "warning" | "critical";
+export interface PollSeconds { min: number; max: number }
+export interface ReleaseEntry {
+  version: string;
+  publishedAt?: string | null;
+  summary?: string | null;
+  notesUrl?: string | null;
+}
+export interface LatestReleases {
+  stable?: ReleaseEntry | null;
+  dev?: ReleaseEntry | null;
+  beta?: ReleaseEntry | null;
+}
+export interface PacksFeed {
+  updatedAt?: string | null;
+  indexSha256?: string | null;
+  latestBuild?: string | null;
+}
+export interface FeedAnnouncement {
+  id: string;
+  severity: NoticeSeverity;
+  title: string;
+  body?: string | null;
+  actionLabel?: string | null;
+  actionUrl?: string | null;
+  channels?: string[];
+  distributions?: string[];
+  minVersion?: string | null;
+  maxVersion?: string | null;
+  dismissible?: boolean;
+  notify?: boolean;
+  startsAt?: string | null;
+  expiresAt?: string | null;
+}
+export interface StatusFeed {
+  format: number;
+  updatedAt?: string | null;
+  pollSeconds: PollSeconds;
+  latest: LatestReleases;
+  packs?: PacksFeed | null;
+  announcements: FeedAnnouncement[];
+}
+export interface StatusFeedSnapshot {
+  feed: StatusFeed;
+  lastCheckedAt?: string | null;
+  lastSuccessAt?: string | null;
+  lastError?: string | null;
+  etag?: string | null;
+  effectiveChannel: string;
+  distribution: Distribution;
+  checking: boolean;
+}
+export const statusFeedGet = () => call<StatusFeedSnapshot>("status_feed_get");
+export const statusFeedRefresh = () => call<StatusFeedSnapshot>("status_feed_refresh");
+export const statusFeedWake = () => call<null>("status_feed_wake");
 /** Task result: UpdateStatus. */
 export const updateInstall = () => selfUpdateCall<TaskId>("update_install");
 /** Restarts into the update that is ready (Windows: runs its installer). Resolves only if that failed. */
@@ -3226,6 +3292,8 @@ export const COMMANDS = [
   "launch_prepare", "launch_confirm", "launch_cancel", "eml_data_base",
   // the tray icon and desktop notifications
   "tray_status", "tray_menu", "tray_hidden", "tray_notify",
+  // the live status feed
+  "status_feed_get", "status_feed_refresh", "status_feed_wake",
 ] as const;
 export type CommandName = (typeof COMMANDS)[number];
 
@@ -3260,6 +3328,8 @@ export interface KilnEvents {
    *  window went into the tray or came back (shell/pageHidden.ts: WebView2 is not told it is hidden). */
   "kiln://tray": { kind: "open" | "play" | "check" | "hidden" | "shown"; target?: NotifyTarget };
   "kiln://datapack-link": { count: number };
+  /** Live status feed updates (status_feed.rs): new release metadata, pack index updates, or announcements. */
+  "kiln://status-feed": StatusFeedSnapshot;
 }
 export type KilnEventName = keyof KilnEvents;
 

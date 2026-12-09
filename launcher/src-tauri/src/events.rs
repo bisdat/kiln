@@ -13,6 +13,7 @@ pub const ADMIN: &str = "kiln://admin";
 /// change outside the launcher, the watcher's start-up pass) and what it kept in the game folder waits for the window:
 /// `activation_notices` hands those activations out once (commands::profile::queue_notices).
 pub const ACTIVATION: &str = "kiln://activation";
+pub const STATUS_FEED: &str = crate::status_feed::EVENT;
 
 /// `kiln://task` carries a whole [`crate::commands::app::Task`].
 pub type TaskEvent = crate::commands::app::Task;

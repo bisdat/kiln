@@ -44,6 +44,7 @@ html[data-covered] .k-app ::-webkit-scrollbar, html[data-covered] [data-deck-scr
 @property --my { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --k { syntax: "<number>"; inherits: false; initial-value: 0; }
 .k-app { position: relative; height: 100%; min-height: 640px; min-width: 1024px; overflow: hidden; background: var(--k-bg-0);
+  --k-notice-h: 0px;
   /* the kiln's mouth on Play: 40% of the width, 62.5% of the height, at most 800 px (shell/Stage.tsx draws the same) */
   --kiln: min(800px, calc(max(1024px, 100vw) * .4), calc(max(640px, 100vh) * .625)); }
 .k-stage { position: absolute; inset: 0; z-index: 0; }
@@ -112,7 +113,7 @@ html[data-covered] .k-app ::-webkit-scrollbar, html[data-covered] [data-deck-scr
 /* the turkey's shader did not build on this GPU (Stage.tsx: every day's fire instead): no greeting either */
 .k-app:not([data-turkey]) .k-thanks { display: none; }
 .k-thanks::before, .k-thanks::after { content: ""; flex: 0 0 auto; width: 7px; height: 7px; transform: rotate(45deg); background: var(--k-gold-400); opacity: .8; }
-.k-hero { position: absolute; left: 64px; top: 92px; bottom: 98px; width: min(630px, calc(100% - var(--kiln) - 170px)); display: flex; flex-direction: column; gap: 10px; pointer-events: auto;
+.k-hero { position: absolute; left: 64px; top: calc(92px + var(--k-notice-h)); bottom: 98px; width: min(630px, calc(100% - var(--kiln) - 170px)); display: flex; flex-direction: column; gap: 10px; pointer-events: auto;
   /* a short window (a Steam Deck's 1280x800 desktop, notices above the list): the column scrolls; the list keeps 3 rows */
   overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .k-hero > * { flex-shrink: 0; }
@@ -325,7 +326,7 @@ button.k-mod-switch:hover:not(:disabled) { background: rgba(255, 150, 80, .1); }
 .k-mods-empty { padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
 .k-mods-empty p:first-child { font-size: 19px; color: var(--k-head); }
 @media (max-height: 700px) {
-  .k-hero.with-mods { top: 84px; bottom: 90px; gap: 6px; }
+  .k-hero.with-mods { top: calc(84px + var(--k-notice-h)); bottom: 90px; gap: 6px; }
   .k-hero.with-mods .k-title { font-size: 44px; padding-bottom: 0; }
   .k-hero.with-mods .k-hero-say { font-size: 18px; }
   .k-hero.with-mods .k-hero-facts dt { font-size: 14px; }
@@ -415,7 +416,7 @@ button.k-mod-switch:hover:not(:disabled) { background: rgba(255, 150, 80, .1); }
 @media (max-width: 1100px) { .k-srv-panes { grid-template-columns: minmax(0, 1fr); } .k-srv-lib { max-height: 420px; } }
 
 /* ---------------------------------------------------------------- the sheet */
-.k-sheet { position: absolute; left: 24px; right: 24px; top: 76px; bottom: 0; z-index: 3; display: flex; overflow: hidden;
+.k-sheet { position: absolute; left: 24px; right: 24px; top: calc(76px + var(--k-notice-h)); bottom: 0; z-index: 3; display: flex; overflow: hidden;
   background: linear-gradient(#1c130e, var(--k-bg-1) 170px); border-radius: 20px 20px 0 0;
   box-shadow: 0 -24px 70px rgba(0, 0, 0, .6); }
 /* WebKit without compositing ("flat": shell/Stage.tsx flatDrawing) or without the GPU ("software"): no blurred shadow

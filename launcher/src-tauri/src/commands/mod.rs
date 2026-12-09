@@ -40,6 +40,8 @@ pub mod studio;
 pub mod sfi;
 /// The tray icon and desktop notifications (0.2.0-dev.32.9).
 pub mod tray;
+/// The live status feed (conditional ETag polling of frostdev.io/kiln/status/feed.json).
+pub mod status_feed;
 
 /// A background task id; the task reports through `kiln://task`.
 pub type TaskId = String;
@@ -411,6 +413,9 @@ pub const NAMES: &[&str] = &[
     "tray_menu",
     "tray_hidden",
     "tray_notify",
+    "status_feed_get",
+    "status_feed_refresh",
+    "status_feed_wake",
 ];
 
 #[cfg(test)]

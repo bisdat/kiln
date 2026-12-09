@@ -1,0 +1,1287 @@
+//! Live launcher status feed: conditional HTTP polling (ETag / If-None-Match) of
+//! `https://frostdev.io/kiln/status/feed.json` every 60-180 seconds with jitter, plus focus and sleep/wake checks.
+//!
+//! Works in both Direct (`self-update`) and Nexus (`--no-default-features`) builds:
+//! - Both builds receive announcements, channel release metadata, and instant `buildpacks::wake()` on pack updates.
+//! - Direct builds compare `feed.latest[effective_channel]` against the running build and wake `selfupdate::check`
+//!   once per newly discovered release version when automatic update checks are enabled.
+//! - Nexus builds compile zero updater code and zero updater endpoints; the UI shows only a passive link to Nexus Mods.
+
+use kiln_manage::net::{self, Method, Policy, Request, Transport, WireRequest};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, LazyLock, Mutex, Once};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter};
+
+/// Canonical public status feed URL (never under the self-updater path).
+pub const FEED_URL: &str = "https://frostdev.io/kiln/status/feed.json";
+/// Tauri event emitted whenever feed state meaningfully changes (new content or error cleared).
+pub const EVENT: &str = "kiln://status-feed";
+/// Schema format supported by this client.
+pub const SUPPORTED_FORMAT: u32 = 1;
+/// Hard response size ceiling (256 KiB).
+pub const MAX_FEED_BYTES: u64 = 256 * 1024;
+
+const STARTUP_DELAY: Duration = Duration::from_secs(5);
+const DEFAULT_MIN_POLL_SECS: u64 = 60;
+const DEFAULT_MAX_POLL_SECS: u64 = 180;
+const MIN_POLL_BOUND_SECS: u64 = 60;
+const MAX_POLL_BOUND_SECS: u64 = 3600;
+const FOCUS_COOLDOWN: Duration = Duration::from_secs(30);
+const MANUAL_DEBOUNCE: Duration = Duration::from_secs(2);
+const SLEEP_POLL_CHUNK: Duration = Duration::from_secs(15);
+const SLEEP_JUMP_THRESHOLD: Duration = Duration::from_secs(20);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_ETAG_BYTES: usize = 512;
+const BACKOFF_STEPS_SECS: [u64; 5] = [60, 120, 240, 480, 600];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusFeed {
+    pub format: u32,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+    #[serde(default)]
+    pub poll_seconds: PollSeconds,
+    #[serde(default)]
+    pub latest: LatestReleases,
+    #[serde(default)]
+    pub packs: Option<PacksFeed>,
+    #[serde(default)]
+    pub announcements: Vec<Announcement>,
+}
+
+impl Default for StatusFeed {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl StatusFeed {
+    pub fn empty() -> Self {
+        Self {
+            format: SUPPORTED_FORMAT,
+            updated_at: None,
+            poll_seconds: PollSeconds::default(),
+            latest: LatestReleases::default(),
+            packs: None,
+            announcements: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PollSeconds {
+    #[serde(default = "default_poll_min")]
+    pub min: u64,
+    #[serde(default = "default_poll_max")]
+    pub max: u64,
+}
+
+impl Default for PollSeconds {
+    fn default() -> Self {
+        Self { min: DEFAULT_MIN_POLL_SECS, max: DEFAULT_MAX_POLL_SECS }
+    }
+}
+
+impl PollSeconds {
+    pub fn clamped(self) -> (u64, u64) {
+        let min = self.min.clamp(MIN_POLL_BOUND_SECS, MAX_POLL_BOUND_SECS);
+        let max = self.max.clamp(MIN_POLL_BOUND_SECS, MAX_POLL_BOUND_SECS).max(min);
+        (min, max)
+    }
+}
+
+fn default_poll_min() -> u64 {
+    DEFAULT_MIN_POLL_SECS
+}
+
+fn default_poll_max() -> u64 {
+    DEFAULT_MAX_POLL_SECS
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LatestReleases {
+    #[serde(default)]
+    pub stable: Option<ReleaseEntry>,
+    #[serde(default)]
+    pub dev: Option<ReleaseEntry>,
+    #[serde(default)]
+    pub beta: Option<ReleaseEntry>,
+}
+
+impl LatestReleases {
+    pub fn for_channel(&self, channel: &str) -> Option<&ReleaseEntry> {
+        match channel {
+            "stable" => self.stable.as_ref(),
+            "dev" => self.dev.as_ref(),
+            "beta" => self.beta.as_ref(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseEntry {
+    pub version: String,
+    #[serde(default)]
+    pub published_at: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub notes_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PacksFeed {
+    #[serde(default)]
+    pub updated_at: Option<String>,
+    #[serde(default)]
+    pub index_sha256: Option<String>,
+    #[serde(default)]
+    pub latest_build: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Severity {
+    Info,
+    Warning,
+    Critical,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Announcement {
+    pub id: String,
+    pub severity: Severity,
+    pub title: String,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub action_label: Option<String>,
+    #[serde(default)]
+    pub action_url: Option<String>,
+    #[serde(default)]
+    pub channels: Vec<String>,
+    #[serde(default)]
+    pub distributions: Vec<String>,
+    #[serde(default)]
+    pub min_version: Option<String>,
+    #[serde(default)]
+    pub max_version: Option<String>,
+    #[serde(default = "default_true")]
+    pub dismissible: bool,
+    #[serde(default)]
+    pub notify: bool,
+    #[serde(default)]
+    pub starts_at: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusFeedSnapshot {
+    pub feed: StatusFeed,
+    pub last_checked_at: Option<String>,
+    pub last_success_at: Option<String>,
+    pub last_error: Option<String>,
+    pub etag: Option<String>,
+    pub effective_channel: String,
+    pub distribution: String,
+    pub checking: bool,
+}
+
+/// Result of applying a single fetch or HTTP error to [`FeedEngine`].
+#[derive(Debug, Default, PartialEq, Eq)]
+struct PollEffects {
+    emit_event: bool,
+    wake_packs: bool,
+    trigger_update_version: Option<String>,
+    log_line: Option<String>,
+}
+
+/// Validates that an untrusted external link from the feed is strictly `https://` with a public-looking host and no
+/// embedded userinfo or whitespace/control characters.
+pub fn is_safe_https_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed != url || !trimmed.starts_with("https://") {
+        return false;
+    }
+    if trimmed.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) {
+        return false;
+    }
+    let rest = &trimmed["https://".len()..];
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || authority.contains('?') || authority.contains('#') {
+        return false;
+    }
+    let host = if authority.starts_with('[') {
+        return false;
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    host.contains('.')
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && !host.eq_ignore_ascii_case("localhost")
+        && kiln_manage::net::policy::parse_url(trimmed).is_ok()
+}
+
+fn sanitize_etag(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    if s.is_empty() || s.len() > MAX_ETAG_BYTES {
+        return None;
+    }
+    if s.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
+    Some(s.to_string())
+}
+
+fn sanitize_feed(mut feed: StatusFeed) -> StatusFeed {
+    for entry in [&mut feed.latest.stable, &mut feed.latest.dev, &mut feed.latest.beta].into_iter().flatten() {
+        if entry.notes_url.as_deref().is_some_and(|u| !is_safe_https_url(u)) {
+            entry.notes_url = None;
+        }
+    }
+    for ann in &mut feed.announcements {
+        if ann.action_url.as_deref().is_some_and(|u| !is_safe_https_url(u)) {
+            ann.action_url = None;
+        }
+    }
+    feed
+}
+
+fn packs_key(feed: &StatusFeed) -> Option<(Option<String>, Option<String>)> {
+    feed.packs.as_ref().map(|p| (p.updated_at.clone(), p.index_sha256.clone()))
+}
+
+pub fn backoff_secs(consecutive_failures: u32) -> u64 {
+    if consecutive_failures == 0 {
+        return 0;
+    }
+    let idx = (consecutive_failures.saturating_sub(1) as usize).min(BACKOFF_STEPS_SECS.len() - 1);
+    BACKOFF_STEPS_SECS[idx]
+}
+
+pub fn jittered_interval_secs(poll: PollSeconds, rng_u64: u64) -> u64 {
+    let (min, max) = poll.clamped();
+    let span = max - min + 1;
+    min + (rng_u64 % span)
+}
+
+#[cfg(feature = "self-update")]
+fn should_trigger_self_update(
+    feed: &StatusFeed,
+    effective_channel: &str,
+    current_build: &str,
+    update_check_enabled: bool,
+    last_triggered: Option<&str>,
+) -> Option<String> {
+    if !update_check_enabled {
+        return None;
+    }
+    let remote = feed.latest.for_channel(effective_channel)?;
+    if last_triggered == Some(remote.version.as_str()) {
+        return None;
+    }
+    let local_build = crate::selfupdate::feed::Build::parse(current_build)?;
+    let remote_build = crate::selfupdate::feed::Build::parse(&remote.version)?;
+    if remote_build.order(&local_build) == std::cmp::Ordering::Greater {
+        Some(remote.version.clone())
+    } else {
+        None
+    }
+}
+
+/// Core state machine for live feed polling (kept independent of Tauri globals for deterministic unit testing).
+struct FeedEngine {
+    feed: StatusFeed,
+    etag: Option<String>,
+    last_checked_at: Option<String>,
+    last_success_at: Option<String>,
+    last_error: Option<String>,
+    consecutive_failures: u32,
+    logged_failure: bool,
+    checking: bool,
+    last_packs_key: Option<(Option<String>, Option<String>)>,
+    #[cfg(feature = "self-update")]
+    last_triggered_update_version: Option<String>,
+    last_attempt_at: Option<Instant>,
+    last_focus_wake_at: Option<Instant>,
+    rng_state: u64,
+}
+
+impl FeedEngine {
+    fn new(seed: u64) -> Self {
+        Self {
+            feed: StatusFeed::empty(),
+            etag: None,
+            last_checked_at: None,
+            last_success_at: None,
+            last_error: None,
+            consecutive_failures: 0,
+            logged_failure: false,
+            checking: false,
+            last_packs_key: None,
+            #[cfg(feature = "self-update")]
+            last_triggered_update_version: None,
+            last_attempt_at: None,
+            last_focus_wake_at: None,
+            rng_state: if seed == 0 { 0x9e37_79b9_7f4a_7c15 } else { seed },
+        }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.rng_state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        if x == 0 {
+            x = 0x9e37_79b9_7f4a_7c15;
+        }
+        self.rng_state = x;
+        x
+    }
+
+    fn snapshot(&self, effective_channel: &str, distribution: &str) -> StatusFeedSnapshot {
+        StatusFeedSnapshot {
+            feed: self.feed.clone(),
+            last_checked_at: self.last_checked_at.clone(),
+            last_success_at: self.last_success_at.clone(),
+            last_error: self.last_error.clone(),
+            etag: self.etag.clone(),
+            effective_channel: effective_channel.to_string(),
+            distribution: distribution.to_string(),
+            checking: self.checking,
+        }
+    }
+
+    fn next_delay(&mut self) -> Duration {
+        if self.consecutive_failures > 0 {
+            Duration::from_secs(backoff_secs(self.consecutive_failures))
+        } else {
+            let r = self.next_u64();
+            Duration::from_secs(jittered_interval_secs(self.feed.poll_seconds, r))
+        }
+    }
+
+    fn can_focus_wake(&mut self, now: Instant) -> bool {
+        if let Some(prev) = self.last_focus_wake_at
+            && now.saturating_duration_since(prev) < FOCUS_COOLDOWN
+        {
+            return false;
+        }
+        if let Some(prev_attempt) = self.last_attempt_at
+            && now.saturating_duration_since(prev_attempt) < FOCUS_COOLDOWN
+        {
+            return false;
+        }
+        self.last_focus_wake_at = Some(now);
+        true
+    }
+
+    fn apply_response(
+        &mut self,
+        res: Result<net::Response, kiln_manage::Error>,
+        now_rfc3339: String,
+        effective_channel: &str,
+        current_build: &str,
+        update_check_enabled: bool,
+    ) -> PollEffects {
+        #[cfg(not(feature = "self-update"))]
+        let _ = (effective_channel, current_build, update_check_enabled);
+        let mut effects = PollEffects::default();
+        self.last_checked_at = Some(now_rfc3339.clone());
+        let had_error = self.last_error.is_some();
+
+        let resp = match res {
+            Ok(r) => r,
+            Err(e) => {
+                self.record_failure(e.to_string(), &mut effects);
+                return effects;
+            }
+        };
+
+        match resp.status {
+            304 => {
+                if let Some(tag) = sanitize_etag(resp.header("etag")) {
+                    self.etag = Some(tag);
+                }
+                self.last_success_at = Some(now_rfc3339);
+                self.last_error = None;
+                self.consecutive_failures = 0;
+                if self.logged_failure {
+                    self.logged_failure = false;
+                    effects.log_line = Some("status feed recovered (304 Not Modified)".to_string());
+                }
+                effects.emit_event = had_error;
+            }
+            404 => {
+                let empty = StatusFeed::empty();
+                let changed = self.feed != empty;
+                self.feed = empty;
+                self.etag = None;
+                self.last_success_at = Some(now_rfc3339);
+                self.last_error = None;
+                self.consecutive_failures = 0;
+                if self.logged_failure {
+                    self.logged_failure = false;
+                    effects.log_line = Some("status feed unavailable (404): cleared cached notices".to_string());
+                }
+                self.last_packs_key = None;
+                effects.emit_event = changed || had_error;
+            }
+            200 => {
+                let parsed: StatusFeed = match serde_json::from_slice(&resp.body) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        self.record_failure(format!("invalid status feed JSON: {e}"), &mut effects);
+                        return effects;
+                    }
+                };
+                if parsed.format != SUPPORTED_FORMAT {
+                    self.record_failure(format!("unsupported status feed format {}", parsed.format), &mut effects);
+                    return effects;
+                }
+                let next_feed = sanitize_feed(parsed);
+                let changed = self.feed != next_feed;
+                if let Some(tag) = sanitize_etag(resp.header("etag")) {
+                    self.etag = Some(tag);
+                } else {
+                    self.etag = None;
+                }
+                let next_packs = packs_key(&next_feed);
+                if next_packs != self.last_packs_key && next_packs.is_some() {
+                    effects.wake_packs = true;
+                }
+                self.last_packs_key = next_packs;
+
+                #[cfg(feature = "self-update")]
+                {
+                    if let Some(ver) = should_trigger_self_update(
+                        &next_feed,
+                        effective_channel,
+                        current_build,
+                        update_check_enabled,
+                        self.last_triggered_update_version.as_deref(),
+                    ) {
+                        self.last_triggered_update_version = Some(ver.clone());
+                        effects.trigger_update_version = Some(ver);
+                    }
+                }
+
+                self.feed = next_feed;
+                self.last_success_at = Some(now_rfc3339);
+                self.last_error = None;
+                self.consecutive_failures = 0;
+                if self.logged_failure {
+                    self.logged_failure = false;
+                    effects.log_line = Some("status feed recovered".to_string());
+                }
+                effects.emit_event = changed || had_error;
+            }
+            status => {
+                self.record_failure(format!("HTTP {status} from status feed"), &mut effects);
+            }
+        }
+        effects
+    }
+
+    fn record_failure(&mut self, message: String, effects: &mut PollEffects) {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        self.last_error = Some(message.clone());
+        if !self.logged_failure {
+            self.logged_failure = true;
+            effects.log_line = Some(format!("status feed check failed: {message}"));
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Endpoint {
+    Https {
+        url: String,
+        host: String,
+    },
+    #[cfg(any(debug_assertions, test))]
+    Loopback {
+        addr: std::net::SocketAddr,
+        host_header: String,
+        path_and_query: String,
+    },
+}
+
+fn default_endpoint() -> Endpoint {
+    Endpoint::Https {
+        url: FEED_URL.to_string(),
+        host: "frostdev.io".to_string(),
+    }
+}
+
+/// Parses an optional `KILN_STATUS_FEED_URL` override (compiled only in debug/test builds).
+/// Accepts only `https://` public hosts or plain `http://` on loopback (`127.0.0.1`, `localhost`, `[::1]`).
+#[cfg(any(debug_assertions, test))]
+fn parse_feed_endpoint(override_url: Option<&str>) -> Result<Endpoint, String> {
+    let Some(raw) = override_url.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(default_endpoint());
+    };
+    if raw.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) {
+        return Err("status feed override contains whitespace or control characters".to_string());
+    }
+    if raw.contains('?') || raw.contains('#') || raw.contains('@') {
+        return Err("status feed override must not contain query parameters, fragments, or userinfo".to_string());
+    }
+    if raw.starts_with("https://") {
+        let parsed = net::policy::parse_url(raw).map_err(|e| format!("invalid HTTPS override URL: {e}"))?;
+        return Ok(Endpoint::Https { url: parsed.wire(), host: parsed.host });
+    }
+    if let Some(rest) = raw.strip_prefix("http://") {
+        let (auth, path) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, "/"),
+        };
+        if auth.is_empty() {
+            return Err("loopback HTTP override is missing a host".to_string());
+        }
+        let (host_str, port) = if auth.starts_with('[') {
+            if let Some(close) = auth.find(']') {
+                let inner = &auth[1..close];
+                let after = &auth[close + 1..];
+                let p = if after.is_empty() {
+                    80u16
+                } else if let Some(port_str) = after.strip_prefix(':') {
+                    port_str.parse::<u16>().map_err(|_| "invalid port in IPv6 loopback URL".to_string())?
+                } else {
+                    return Err("invalid authority in IPv6 loopback URL".to_string());
+                };
+                (inner, p)
+            } else {
+                return Err("unclosed IPv6 bracket in loopback URL".to_string());
+            }
+        } else if let Some((h, p_str)) = auth.rsplit_once(':') {
+            let p = p_str.parse::<u16>().map_err(|_| "invalid port in loopback URL".to_string())?;
+            (h, p)
+        } else {
+            (auth, 80u16)
+        };
+        if port == 0 {
+            return Err("loopback URL port must be non-zero".to_string());
+        }
+        let ip = if host_str.eq_ignore_ascii_case("localhost") {
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+        } else {
+            let parsed_ip: std::net::IpAddr = host_str
+                .parse()
+                .map_err(|_| format!("http:// status feed override only allows loopback hosts, not {host_str:?}"))?;
+            if !parsed_ip.is_loopback() {
+                return Err(format!("http:// status feed override only allows loopback addresses, not {host_str:?}"));
+            }
+            parsed_ip
+        };
+        return Ok(Endpoint::Loopback {
+            addr: std::net::SocketAddr::new(ip, port),
+            host_header: auth.to_string(),
+            path_and_query: path.to_string(),
+        });
+    }
+    Err("status feed override must use https:// or loopback http://".to_string())
+}
+
+#[cfg(any(debug_assertions, test))]
+struct LoopbackFeedTransport {
+    addr: std::net::SocketAddr,
+    host_header: String,
+}
+
+#[cfg(any(debug_assertions, test))]
+impl Transport for LoopbackFeedTransport {
+    fn exchange(&self, req: WireRequest) -> kiln_manage::Result<net::Response> {
+        use std::io::{Read, Write};
+        let fail = || net::network_error(&req.url);
+        if !self.addr.ip().is_loopback() {
+            return Err(kiln_manage::Error::new(
+                kiln_manage::ErrorCode::Refused,
+                "status feed loopback transport only connects to loopback addresses",
+            ));
+        }
+        let mut c = std::net::TcpStream::connect_timeout(&self.addr, CONNECT_TIMEOUT).map_err(|_| fail())?;
+        c.set_read_timeout(Some(RESPONSE_TIMEOUT)).map_err(|_| fail())?;
+        let mut head = format!(
+            "{} {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n",
+            req.method.as_str(),
+            req.url.path_and_query,
+            self.host_header
+        );
+        for (k, v) in &req.headers {
+            head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        head.push_str("\r\n");
+        c.write_all(head.as_bytes()).map_err(|_| fail())?;
+
+        let mut raw = Vec::new();
+        c.take(req.max_response + 64 * 1024).read_to_end(&mut raw).map_err(|_| fail())?;
+        let end = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(fail)?;
+        let text = String::from_utf8_lossy(&raw[..end]).into_owned();
+        let mut lines = text.split("\r\n");
+        let status: u16 = lines
+            .next()
+            .and_then(|l| l.split(' ').nth(1))
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(fail)?;
+        let headers: Vec<(String, String)> = lines
+            .filter_map(|l| l.split_once(':'))
+            .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+            .collect();
+        let mut body = if status == 304 {
+            Vec::new()
+        } else {
+            raw[end + 4..].to_vec()
+        };
+        let header = |n: &str| {
+            headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(n))
+                .map(|(_, v)| v.clone())
+        };
+        if !body.is_empty() {
+            if header("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
+                body = dechunk(&body).ok_or_else(fail)?;
+            } else if let Some(n) = header("content-length").and_then(|v| v.parse::<usize>().ok()) {
+                if body.len() < n {
+                    return Err(fail());
+                }
+                body.truncate(n);
+            }
+        }
+        if body.len() as u64 > req.max_response {
+            return Err(net::too_large(&req.url));
+        }
+        Ok(net::Response { status, headers, body })
+    }
+}
+
+#[cfg(any(debug_assertions, test))]
+fn dechunk(mut b: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    loop {
+        let line = b.windows(2).position(|w| w == b"\r\n")?;
+        let size = usize::from_str_radix(std::str::from_utf8(&b[..line]).ok()?.split(';').next()?.trim(), 16).ok()?;
+        b = &b[line + 2..];
+        if size == 0 {
+            return Some(out);
+        }
+        if b.len() < size + 2 {
+            return None;
+        }
+        out.extend_from_slice(&b[..size]);
+        b = &b[size + 2..];
+    }
+}
+
+fn fetch_with_transport(
+    transport: &dyn Transport,
+    url: &str,
+    allowed_host: &str,
+    etag: Option<&str>,
+    user_agent: &str,
+) -> kiln_manage::Result<net::Response> {
+    let policy = Policy::new("Kiln status feed").plain_host(allowed_host);
+    let client = net::Client::new(policy, transport, user_agent);
+    let mut req = Request::get(url)
+        .max_response(MAX_FEED_BYTES)
+        .allow_redirect_to(&[allowed_host]);
+    if let Some(tag) = sanitize_etag(etag) {
+        req = req.header("If-None-Match", &tag);
+    }
+    client.send(req)
+}
+
+fn resolve_endpoint() -> Endpoint {
+    #[cfg(any(debug_assertions, test))]
+    {
+        if let Ok(raw) = std::env::var("KILN_STATUS_FEED_URL")
+            && !raw.trim().is_empty()
+        {
+            match parse_feed_endpoint(Some(&raw)) {
+                Ok(ep) => return ep,
+                Err(why) => {
+                    static WARNED: Once = Once::new();
+                    WARNED.call_once(|| {
+                        crate::commands::app::launcher_log("status", &format!("KILN_STATUS_FEED_URL ignored: {why}"));
+                    });
+                }
+            }
+        }
+    }
+    default_endpoint()
+}
+
+fn send_request(etag: Option<&str>, user_agent: &str) -> kiln_manage::Result<net::Response> {
+    match resolve_endpoint() {
+        Endpoint::Https { url, host } => {
+            let transport = net::UreqTransport::with_timeouts(CONNECT_TIMEOUT, RESPONSE_TIMEOUT);
+            fetch_with_transport(&transport, &url, &host, etag, user_agent)
+        }
+        #[cfg(any(debug_assertions, test))]
+        Endpoint::Loopback { addr, host_header, path_and_query } => {
+            let transport = LoopbackFeedTransport { addr, host_header };
+            let url = format!("https://status.kiln.test{path_and_query}");
+            fetch_with_transport(&transport, &url, "status.kiln.test", etag, user_agent)
+        }
+    }
+}
+
+fn current_version_string() -> &'static str {
+    crate::commands::community::version()
+}
+
+fn current_build_string() -> String {
+    #[cfg(feature = "self-update")]
+    {
+        crate::selfupdate::feed::this_build(current_version_string())
+    }
+    #[cfg(not(feature = "self-update"))]
+    {
+        current_version_string().to_string()
+    }
+}
+
+fn current_update_check_enabled() -> bool {
+    crate::state::read_settings().map(|s| s.update_check).unwrap_or(true)
+}
+
+fn seed_entropy() -> u64 {
+    static NONCE: AtomicU64 = AtomicU64::new(1);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x517c_c1b7_2722_0a95);
+    let pid = u64::from(std::process::id());
+    let seq = NONCE.fetch_add(1, Ordering::Relaxed);
+    nanos ^ (pid << 16) ^ seq.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+}
+
+#[derive(Default)]
+struct WakeSignal {
+    generation: u64,
+    bypass_cooldown: bool,
+}
+
+static ENGINE: LazyLock<Mutex<FeedEngine>> = LazyLock::new(|| Mutex::new(FeedEngine::new(seed_entropy())));
+static WAKE: LazyLock<(Mutex<WakeSignal>, Condvar)> =
+    LazyLock::new(|| (Mutex::new(WakeSignal::default()), Condvar::new()));
+static FETCH_LOCK: Mutex<()> = Mutex::new(());
+static STARTED: Once = Once::new();
+
+fn current_context() -> (&'static str, &'static str, String, bool) {
+    let channel = crate::game_start::current_channel();
+    let dist = crate::distribution::CURRENT.as_str();
+    let build = current_build_string();
+    let update_check = current_update_check_enabled();
+    (channel, dist, build, update_check)
+}
+
+/// Returns the latest cached status feed snapshot immediately without network I/O.
+pub fn snapshot() -> StatusFeedSnapshot {
+    let (channel, dist, _, _) = current_context();
+    ENGINE.lock().unwrap_or_else(|e| e.into_inner()).snapshot(channel, dist)
+}
+
+/// Requests a background feed check on window focus / resume, subject to the 30-second minimum cooldown.
+pub fn wake() {
+    let now = Instant::now();
+    let allowed = ENGINE.lock().unwrap_or_else(|e| e.into_inner()).can_focus_wake(now);
+    if !allowed {
+        return;
+    }
+    let (lock, cv) = &*WAKE;
+    let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+    g.generation = g.generation.wrapping_add(1);
+    cv.notify_all();
+}
+
+/// Performs an immediate manual refresh (bypasses the 30s focus cooldown, short 2s debounce against rapid double clicks).
+pub fn refresh_now(app: &AppHandle) -> StatusFeedSnapshot {
+    let _fetch_guard = FETCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    {
+        let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(prev) = engine.last_attempt_at
+            && now.saturating_duration_since(prev) < MANUAL_DEBOUNCE
+        {
+            let (channel, dist, _, _) = current_context();
+            return engine.snapshot(channel, dist);
+        }
+        engine.last_attempt_at = Some(now);
+        engine.checking = true;
+    }
+
+    let snap = run_fetch_cycle(Some(app));
+    // Also bump the background loop wake counter cleanly so its sleep timer resets to the fresh feed's interval.
+    let (lock, cv) = &*WAKE;
+    let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+    g.generation = g.generation.wrapping_add(1);
+    g.bypass_cooldown = false;
+    cv.notify_all();
+    snap
+}
+
+fn run_fetch_cycle(app: Option<&AppHandle>) -> StatusFeedSnapshot {
+    let etag = ENGINE.lock().unwrap_or_else(|e| e.into_inner()).etag.clone();
+    let user_agent = format!("kiln-launcher/{}", current_version_string());
+    let res = send_request(etag.as_deref(), &user_agent);
+    let now_rfc = kiln_manage::util::now_rfc3339();
+    let (channel, dist, build, update_check) = current_context();
+
+    let (effects, snap) = {
+        let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+        engine.last_attempt_at = Some(Instant::now());
+        engine.checking = false;
+        let effects = engine.apply_response(res, now_rfc, channel, &build, update_check);
+        let snap = engine.snapshot(channel, dist);
+        (effects, snap)
+    };
+
+    if let Some(line) = effects.log_line {
+        crate::commands::app::launcher_log("status", &line);
+    }
+    if effects.wake_packs {
+        crate::buildpacks::wake();
+    }
+    #[cfg(feature = "self-update")]
+    if effects.trigger_update_version.is_some()
+        && let Some(handle) = app
+    {
+        let handle_for_update = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = crate::selfupdate::check(&handle_for_update, false).await;
+        });
+    }
+    if effects.emit_event
+        && let Some(handle) = app
+    {
+        let _ = handle.emit(EVENT, &snap);
+    }
+    snap
+}
+
+/// Waits up to `total` while monitoring for explicit [`wake`] notifications and wall-clock jumps (system sleep/wake).
+fn wait_cycle(total: Duration, seen_gen: &mut u64) {
+    let deadline = Instant::now() + total;
+    let mut last_wall = SystemTime::now();
+    let mut last_mono = Instant::now();
+    let (lock, cv) = &*WAKE;
+
+    loop {
+        let now_mono = Instant::now();
+        if now_mono >= deadline {
+            return;
+        }
+        let step = (deadline - now_mono).min(SLEEP_POLL_CHUNK);
+        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.generation != *seen_gen {
+            *seen_gen = guard.generation;
+            return;
+        }
+        let (guard, _) = cv
+            .wait_timeout_while(guard, step, |g| g.generation == *seen_gen)
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.generation != *seen_gen {
+            *seen_gen = guard.generation;
+            return;
+        }
+        drop(guard);
+
+        let now_wall = SystemTime::now();
+        let after_mono = Instant::now();
+        if wall_clock_jumped(last_wall, now_wall, last_mono, after_mono, SLEEP_JUMP_THRESHOLD) {
+            return;
+        }
+        last_wall = now_wall;
+        last_mono = after_mono;
+    }
+}
+
+fn wall_clock_jumped(
+    before_wall: SystemTime,
+    after_wall: SystemTime,
+    before_mono: Instant,
+    after_mono: Instant,
+    threshold: Duration,
+) -> bool {
+    let wall_delta = after_wall.duration_since(before_wall).unwrap_or(Duration::ZERO);
+    let mono_delta = after_mono.saturating_duration_since(before_mono);
+    wall_delta.saturating_sub(mono_delta) >= threshold
+}
+
+/// Starts the background conditional HTTP status feed poller once per launcher process.
+pub fn start(app: AppHandle) {
+    STARTED.call_once(|| {
+        let _ = std::thread::Builder::new().name("kiln-status-feed".into()).spawn(move || {
+            // Seed automatic focus cooldown at launch so initial window focus does not skip the 5s startup delay.
+            ENGINE.lock().unwrap_or_else(|e| e.into_inner()).last_attempt_at = Some(Instant::now());
+            std::thread::sleep(STARTUP_DELAY);
+            // Catch up seen_gen in case wake() fired during startup sleep, or proceed straight to initial fetch.
+            let mut seen_gen = WAKE.0.lock().unwrap_or_else(|e| e.into_inner()).generation;
+
+            loop {
+                {
+                    let _fetch_guard = FETCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                    ENGINE.lock().unwrap_or_else(|e| e.into_inner()).checking = true;
+                    let _ = run_fetch_cycle(Some(&app));
+                }
+                let delay = ENGINE.lock().unwrap_or_else(|e| e.into_inner()).next_delay();
+                wait_cycle(delay, &mut seen_gen);
+            }
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kiln_manage::net::fake::{FakeTransport, Reply};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn sample_feed_json(version: &str, updated_at: &str, packs_sha: Option<&str>) -> String {
+        serde_json::json!({
+            "format": 1,
+            "updatedAt": updated_at,
+            "pollSeconds": { "min": 60, "max": 180 },
+            "latest": {
+                "stable": null,
+                "dev": {
+                    "version": version,
+                    "publishedAt": updated_at,
+                    "summary": "Live update test build",
+                    "notesUrl": "https://frostdev.io/kiln/changelog"
+                },
+                "beta": null
+            },
+            "packs": packs_sha.map(|sha| serde_json::json!({
+                "updatedAt": updated_at,
+                "indexSha256": sha,
+                "latestBuild": "12345"
+            })),
+            "announcements": [
+                {
+                    "id": "patch-day",
+                    "severity": "warning",
+                    "title": "Enshrouded updated today",
+                    "body": "Updating build compatibility automatically.",
+                    "actionLabel": "Details",
+                    "actionUrl": "https://frostdev.io/kiln",
+                    "channels": ["dev"],
+                    "distributions": ["direct", "nexus"],
+                    "minVersion": null,
+                    "maxVersion": null,
+                    "dismissible": true,
+                    "notify": false,
+                    "startsAt": "2026-12-09T00:00:00Z",
+                    "expiresAt": "2026-12-10T00:00:00Z"
+                }
+            ]
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn conditional_etag_304_leaves_feed_untouched_and_zero_event_churn() {
+        let mut engine = FeedEngine::new(42);
+        let t1 = FakeTransport::new();
+        t1.reply(
+            Method::Get,
+            FEED_URL,
+            Reply::json(200, &sample_feed_json("0.2.0-dev.32.99", "2026-12-09T16:45:00Z", Some("abcd")))
+                .with_header("ETag", "\"v1-abc\""),
+        );
+        let r1 = fetch_with_transport(&t1, FEED_URL, "frostdev.io", engine.etag.as_deref(), "kiln-launcher/0.2.0-dev.32.32");
+        let e1 = engine.apply_response(r1, "2026-12-09T16:46:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert!(e1.emit_event);
+        assert!(e1.wake_packs);
+        assert_eq!(engine.etag.as_deref(), Some("\"v1-abc\""));
+        let cached_before = engine.feed.clone();
+
+        let t2 = FakeTransport::new();
+        t2.reply(Method::Get, FEED_URL, Reply::status(304));
+        let r2 = fetch_with_transport(&t2, FEED_URL, "frostdev.io", engine.etag.as_deref(), "kiln-launcher/0.2.0-dev.32.32");
+        let req2 = &t2.requests()[0];
+        assert_eq!(req2.header("if-none-match"), Some("\"v1-abc\""));
+        assert!(req2.header("cookie").is_none());
+        let e2 = engine.apply_response(r2, "2026-12-09T16:47:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert!(!e2.emit_event, "304 must not churn Tauri events");
+        assert!(!e2.wake_packs, "304 must not re-wake buildpacks");
+        assert_eq!(e2.trigger_update_version, None);
+        assert_eq!(engine.feed, cached_before);
+        assert_eq!(engine.etag.as_deref(), Some("\"v1-abc\""));
+    }
+
+    #[test]
+    fn not_found_404_resets_to_empty_without_error_or_backoff() {
+        let mut engine = FeedEngine::new(9);
+        let t = FakeTransport::new();
+        t.reply(Method::Get, FEED_URL, Reply::status(404));
+        let r = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
+        let eff = engine.apply_response(r, "2026-12-09T16:46:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert_eq!(engine.last_error, None);
+        assert_eq!(engine.consecutive_failures, 0);
+        assert_eq!(engine.feed, StatusFeed::empty());
+        assert!(!eff.emit_event);
+        assert!(eff.log_line.is_none());
+    }
+
+    #[test]
+    fn server_error_backoff_schedule_and_single_failure_log() {
+        let mut engine = FeedEngine::new(7);
+        let t = FakeTransport::new();
+        for expected_secs in [60u64, 120, 240, 480, 600, 600] {
+            t.reply(Method::Get, FEED_URL, Reply::status(503));
+            let r = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
+            let eff = engine.apply_response(r, "2026-12-09T16:46:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+            if engine.consecutive_failures == 1 {
+                assert!(eff.log_line.is_some(), "first failure should log once");
+            } else {
+                assert!(eff.log_line.is_none(), "repeat failures must not spam launcher.log");
+            }
+            assert_eq!(engine.next_delay().as_secs(), expected_secs);
+        }
+
+        // Recovery clears error and resets failure counter + logs recovery once.
+        t.reply(Method::Get, FEED_URL, Reply::status(304));
+        let r = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
+        let eff = engine.apply_response(r, "2026-12-09T16:50:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert_eq!(engine.consecutive_failures, 0);
+        assert_eq!(engine.last_error, None);
+        assert!(eff.emit_event);
+        assert!(eff.log_line.is_some());
+    }
+
+    #[test]
+    fn poll_seconds_clamping_and_uniform_jitter_bounds() {
+        assert_eq!(PollSeconds { min: 5, max: 10 }.clamped(), (60, 60));
+        assert_eq!(PollSeconds { min: 200, max: 120 }.clamped(), (200, 200));
+        assert_eq!(PollSeconds { min: 10, max: 99999 }.clamped(), (60, 3600));
+        for seed in 0..500u64 {
+            let v = jittered_interval_secs(PollSeconds::default(), seed * 997);
+            assert!((60..=180).contains(&v));
+        }
+    }
+
+    #[test]
+    fn packs_change_wakes_only_when_updated_at_or_sha_changes() {
+        let mut engine = FeedEngine::new(1);
+        let t = FakeTransport::new();
+        t.reply(
+            Method::Get,
+            FEED_URL,
+            Reply::json(200, &sample_feed_json("0.2.0-dev.32.32", "2026-12-09T12:00:00Z", Some("sha1"))),
+        );
+        let r1 = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
+        let e1 = engine.apply_response(r1, "2026-12-09T12:01:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert!(e1.wake_packs);
+
+        // Identical packs payload on re-fetch must not wake buildpacks again.
+        t.reply(
+            Method::Get,
+            FEED_URL,
+            Reply::json(200, &sample_feed_json("0.2.0-dev.32.33", "2026-12-09T12:00:00Z", Some("sha1"))),
+        );
+        let r2 = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
+        let e2 = engine.apply_response(r2, "2026-12-09T12:02:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert!(!e2.wake_packs);
+
+        // New sha wakes buildpacks immediately.
+        t.reply(
+            Method::Get,
+            FEED_URL,
+            Reply::json(200, &sample_feed_json("0.2.0-dev.32.33", "2026-12-09T12:05:00Z", Some("sha2"))),
+        );
+        let r3 = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
+        let e3 = engine.apply_response(r3, "2026-12-09T12:06:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert!(e3.wake_packs);
+    }
+
+    #[cfg(feature = "self-update")]
+    #[test]
+    fn direct_build_triggers_self_update_once_per_new_version() {
+        let mut engine = FeedEngine::new(3);
+        let t = FakeTransport::new();
+        t.reply(
+            Method::Get,
+            FEED_URL,
+            Reply::json(200, &sample_feed_json("0.2.0-dev.32.40", "2026-12-09T16:45:00Z", None)),
+        );
+        let r1 = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
+        let e1 = engine.apply_response(r1, "2026-12-09T16:46:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert_eq!(e1.trigger_update_version.as_deref(), Some("0.2.0-dev.32.40"));
+
+        // Second 200 with same newer version must NOT re-trigger selfupdate check.
+        t.reply(
+            Method::Get,
+            FEED_URL,
+            Reply::json(200, &sample_feed_json("0.2.0-dev.32.40", "2026-12-09T16:47:00Z", None)),
+        );
+        let r2 = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
+        let e2 = engine.apply_response(r2, "2026-12-09T16:48:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert_eq!(e2.trigger_update_version, None);
+
+        // When update_check setting is disabled, no trigger happens even for newer version.
+        let mut engine_off = FeedEngine::new(4);
+        t.reply(
+            Method::Get,
+            FEED_URL,
+            Reply::json(200, &sample_feed_json("0.2.0-dev.32.50", "2026-12-09T16:49:00Z", None)),
+        );
+        let r3 = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
+        let e3 = engine_off.apply_response(r3, "2026-12-09T16:50:00Z".into(), "dev", "0.2.0-dev.32.32", false);
+        assert_eq!(e3.trigger_update_version, None);
+    }
+
+    #[test]
+    fn sanitizes_non_https_and_unsafe_urls() {
+        assert!(is_safe_https_url("https://frostdev.io/kiln"));
+        assert!(is_safe_https_url("https://www.nexusmods.com/enshrouded/mods/301"));
+        assert!(!is_safe_https_url("http://frostdev.io/kiln"));
+        assert!(!is_safe_https_url("javascript:alert(1)"));
+        assert!(!is_safe_https_url("file:///etc/passwd"));
+        assert!(!is_safe_https_url("https://localhost/feed.json"));
+        assert!(!is_safe_https_url("https://user:pass@frostdev.io/kiln"));
+
+        let json = serde_json::json!({
+            "format": 1,
+            "announcements": [
+                {
+                    "id": "xss",
+                    "severity": "info",
+                    "title": "Test",
+                    "actionLabel": "Click",
+                    "actionUrl": "javascript:alert(1)"
+                },
+                {
+                    "id": "ok",
+                    "severity": "critical",
+                    "title": "OK",
+                    "actionLabel": "Read",
+                    "actionUrl": "https://frostdev.io/kiln/news"
+                }
+            ]
+        });
+        let parsed: StatusFeed = serde_json::from_value(json).unwrap();
+        let clean = sanitize_feed(parsed);
+        assert_eq!(clean.announcements[0].action_url, None);
+        assert_eq!(clean.announcements[1].action_url.as_deref(), Some("https://frostdev.io/kiln/news"));
+    }
+
+    #[test]
+    fn focus_cooldown_and_sleep_wall_clock_jump_detection() {
+        let mut engine = FeedEngine::new(5);
+        let t0 = Instant::now();
+        assert!(engine.can_focus_wake(t0));
+        assert!(!engine.can_focus_wake(t0 + Duration::from_secs(10)));
+        assert!(!engine.can_focus_wake(t0 + Duration::from_secs(29)));
+        assert!(engine.can_focus_wake(t0 + Duration::from_secs(30)));
+
+        let wall0 = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let mono0 = Instant::now();
+        assert!(!wall_clock_jumped(wall0, wall0 + Duration::from_secs(10), mono0, mono0, SLEEP_JUMP_THRESHOLD));
+        assert!(wall_clock_jumped(wall0, wall0 + Duration::from_secs(60), mono0, mono0, SLEEP_JUMP_THRESHOLD));
+    }
+
+    #[test]
+    fn override_url_allows_only_loopback_http_or_public_https() {
+        assert_eq!(parse_feed_endpoint(None).unwrap(), default_endpoint());
+        assert!(matches!(parse_feed_endpoint(Some("http://127.0.0.1:8787/status/feed.json")), Ok(Endpoint::Loopback { .. })));
+        assert!(matches!(parse_feed_endpoint(Some("http://localhost:8787/feed.json")), Ok(Endpoint::Loopback { .. })));
+        assert!(matches!(parse_feed_endpoint(Some("https://staging.frostdev.io/feed.json")), Ok(Endpoint::Https { .. })));
+        assert!(parse_feed_endpoint(Some("http://frostdev.io/feed.json")).is_err());
+        assert!(parse_feed_endpoint(Some("http://192.168.1.50:8080/feed.json")).is_err());
+        assert!(parse_feed_endpoint(Some("https://frostdev.io/feed.json?user=1")).is_err());
+        assert!(parse_feed_endpoint(Some("file:///tmp/feed.json")).is_err());
+    }
+
+    #[test]
+    fn loopback_http_server_round_trip_supports_200_and_304() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = sample_feed_json("0.2.0-dev.32.99", "2026-12-09T16:45:00Z", None);
+        let body_clone = body.clone();
+
+        let server = std::thread::spawn(move || {
+            for idx in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                if idx == 0 {
+                    assert!(req.contains("GET /feed.json HTTP/1.1"));
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nETag: \"loop-1\"\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body_clone.len(),
+                        body_clone
+                    );
+                    stream.write_all(reply.as_bytes()).unwrap();
+                } else {
+                    assert!(req.to_ascii_lowercase().contains("if-none-match: \"loop-1\""));
+                    stream
+                        .write_all(b"HTTP/1.1 304 Not Modified\r\nETag: \"loop-1\"\r\nConnection: close\r\n\r\n")
+                        .unwrap();
+                }
+            }
+        });
+
+        let Endpoint::Loopback { addr: ep_addr, host_header, path_and_query } =
+            parse_feed_endpoint(Some(&format!("http://{addr}/feed.json"))).unwrap()
+        else {
+            panic!("expected loopback endpoint");
+        };
+        let transport = LoopbackFeedTransport { addr: ep_addr, host_header };
+        let mut engine = FeedEngine::new(11);
+
+        let url = format!("https://status.kiln.test{path_and_query}");
+        let r1 = fetch_with_transport(&transport, &url, "status.kiln.test", None, "kiln-launcher/0.2.0-dev.32.32");
+        let e1 = engine.apply_response(r1, "2026-12-09T16:46:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert!(e1.emit_event);
+        assert_eq!(engine.etag.as_deref(), Some("\"loop-1\""));
+        assert_eq!(engine.feed.announcements.len(), 1);
+
+        let r2 = fetch_with_transport(
+            &transport,
+            &url,
+            "status.kiln.test",
+            engine.etag.as_deref(),
+            "kiln-launcher/0.2.0-dev.32.32",
+        );
+        let e2 = engine.apply_response(r2, "2026-12-09T16:47:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert!(!e2.emit_event);
+        assert_eq!(engine.feed.announcements.len(), 1);
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn oversize_response_is_rejected_and_enters_backoff() {
+        let mut engine = FeedEngine::new(13);
+        let t = FakeTransport::new();
+        let oversized = vec![b' '; (MAX_FEED_BYTES + 128) as usize];
+        t.reply(Method::Get, FEED_URL, Reply::bytes(200, &oversized));
+        let r = fetch_with_transport(&t, FEED_URL, "frostdev.io", None, "kiln-launcher/0.2.0-dev.32.32");
+        let eff = engine.apply_response(r, "2026-12-09T16:46:00Z".into(), "dev", "0.2.0-dev.32.32", true);
+        assert_eq!(engine.consecutive_failures, 1);
+        assert!(eff.log_line.is_some());
+        assert_eq!(engine.feed, StatusFeed::empty());
+    }
+}

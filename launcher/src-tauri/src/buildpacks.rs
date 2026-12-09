@@ -109,24 +109,77 @@ pub fn due(now: Instant, folders: &[Folder], seen: &HashMap<Folder, Seen>) -> Ve
         .collect()
 }
 
+static WAKE: std::sync::LazyLock<WakeGate> = std::sync::LazyLock::new(WakeGate::new);
+static STARTED: std::sync::Once = std::sync::Once::new();
+
+struct WakeGate {
+    generation: std::sync::Mutex<u64>,
+    cv: std::sync::Condvar,
+}
+
+impl WakeGate {
+    fn new() -> Self {
+        Self { generation: std::sync::Mutex::new(0), cv: std::sync::Condvar::new() }
+    }
+
+    fn wake(&self) {
+        let mut g = self.generation.lock().unwrap_or_else(|e| e.into_inner());
+        *g = g.wrapping_add(1);
+        self.cv.notify_all();
+    }
+
+    fn snapshot(&self) -> u64 {
+        *self.generation.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn wait_next(&self, seen_gen: &mut u64, timeout: Duration) -> bool {
+        let g = self.generation.lock().unwrap_or_else(|e| e.into_inner());
+        if *g != *seen_gen {
+            *seen_gen = *g;
+            return true;
+        }
+        let (g, _) = self
+            .cv
+            .wait_timeout_while(g, timeout, |cur| *cur == *seen_gen)
+            .unwrap_or_else(|e| e.into_inner());
+        if *g != *seen_gen {
+            *seen_gen = *g;
+            return true;
+        }
+        false
+    }
+}
+
+/// Wakes the build-packs worker so known game folders are checked promptly (e.g. when the live status feed reports
+/// updated packs). Safe to call even before [`start`] has spawned the thread.
+pub fn wake() {
+    WAKE.wake();
+}
+
 /// The worker: in its own thread, for as long as the launcher runs.
 pub fn start() {
-    let _ = std::thread::Builder::new().name("kiln-build-packs".into()).spawn(|| {
-        std::thread::sleep(FIRST);
-        let transport = kiln_manage::net::UreqTransport::with_timeouts(TIMEOUT, TIMEOUT);
-        let mut seen: HashMap<Folder, Seen> = HashMap::new();
-        loop {
-            let now = Instant::now();
-            let folders = folders();
-            seen.retain(|f, _| folders.contains(f));
-            for f in due(now, &folders, &seen) {
-                let s = seen.entry(f.clone()).or_default();
-                for l in sync_one(&transport, &f, now, s) {
-                    crate::commands::app::launcher_log("packs", &format!("{}: {l}", f.game.display()));
+    STARTED.call_once(|| {
+        let _ = std::thread::Builder::new().name("kiln-build-packs".into()).spawn(|| {
+            let mut seen_gen = WAKE.snapshot();
+            let _ = WAKE.wait_next(&mut seen_gen, FIRST);
+            let transport = kiln_manage::net::UreqTransport::with_timeouts(TIMEOUT, TIMEOUT);
+            let mut seen: HashMap<Folder, Seen> = HashMap::new();
+            loop {
+                let now = Instant::now();
+                let folders = folders();
+                seen.retain(|f, _| folders.contains(f));
+                for f in due(now, &folders, &seen) {
+                    let s = seen.entry(f.clone()).or_default();
+                    for l in sync_one(&transport, &f, now, s) {
+                        crate::commands::app::launcher_log("packs", &format!("{}: {l}", f.game.display()));
+                    }
+                }
+                if WAKE.wait_next(&mut seen_gen, LOOK) {
+                    // Explicit wake (status feed reported updated packs): clear cooldown so folders re-check now.
+                    seen.values_mut().for_each(|s| s.at = None);
                 }
             }
-            std::thread::sleep(LOOK);
-        }
+        });
     });
 }
 
@@ -135,6 +188,25 @@ mod tests {
     use super::*;
     use kiln_manage::net::fake::{FakeTransport, Reply};
     use kiln_manage::net::Method;
+
+    #[test]
+    fn wake_gate_wakes_waiter_promptly_and_resets_timeout() {
+        let gate = std::sync::Arc::new(WakeGate::new());
+        let mut seen = gate.snapshot();
+        assert!(!gate.wait_next(&mut seen, Duration::from_millis(10)));
+
+        let g2 = gate.clone();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(15));
+            g2.wake();
+        });
+        let start = Instant::now();
+        let woken = gate.wait_next(&mut seen, Duration::from_secs(5));
+        handle.join().unwrap();
+        assert!(woken);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(!gate.wait_next(&mut seen, Duration::from_millis(10)));
+    }
 
     fn folder(name: &str, sha: char) -> Folder {
         Folder { game: std::env::temp_dir().join(name), side: "server", sha256: sha.to_string().repeat(64), kiln: "0.2.0-dev.32.15".into() }

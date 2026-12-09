@@ -1,0 +1,341 @@
+/* Live update & announcement dock under the header (shell/LiveNoticeDock.tsx): Hearth v2 slim strips capped at 1+1
+   visible rows, feeding --k-notice-h on .k-app so Play's .k-hero and every sheet's .k-sheet shift smoothly. */
+
+.k-notice-dock {
+  position: absolute;
+  top: 72px;
+  left: 24px;
+  right: 24px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.k-notice-dock > * {
+  pointer-events: auto;
+}
+
+.k-strip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--k-radius-s);
+  background: rgba(17, 12, 9, 0.92);
+  border: 1px solid var(--k-line);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(10px);
+  color: var(--k-text-0);
+  font-size: 14px;
+  line-height: 1.3;
+  animation: k-strip-in 0.16s var(--k-out) both;
+}
+
+@keyframes k-strip-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.k-strip.sev-update-direct {
+  background: linear-gradient(90deg, rgba(255, 106, 26, 0.16), rgba(17, 12, 9, 0.94) 52%);
+  border-color: rgba(255, 143, 69, 0.42);
+}
+
+.k-strip.sev-update-nexus {
+  background: linear-gradient(90deg, rgba(249, 199, 79, 0.14), rgba(17, 12, 9, 0.94) 52%);
+  border-color: rgba(249, 199, 79, 0.38);
+}
+
+.k-strip.sev-ok {
+  background: linear-gradient(90deg, rgba(143, 214, 180, 0.14), rgba(17, 12, 9, 0.94) 52%);
+  border-color: rgba(143, 214, 180, 0.36);
+}
+
+.k-strip.sev-info {
+  background: linear-gradient(90deg, rgba(140, 187, 227, 0.13), rgba(17, 12, 9, 0.94) 52%);
+  border-color: rgba(140, 187, 227, 0.32);
+}
+
+.k-strip.sev-warning {
+  background: linear-gradient(90deg, rgba(249, 199, 79, 0.16), rgba(17, 12, 9, 0.94) 52%);
+  border-color: rgba(249, 199, 79, 0.4);
+}
+
+.k-strip.sev-critical {
+  background: linear-gradient(90deg, rgba(255, 125, 102, 0.2), rgba(17, 12, 9, 0.95) 55%);
+  border-color: rgba(255, 125, 102, 0.5);
+}
+
+.k-strip-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.k-strip-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--k-ember-400);
+}
+
+.sev-update-nexus .k-strip-ico,
+.sev-warning .k-strip-ico { color: var(--k-warn); }
+.sev-ok .k-strip-ico { color: var(--k-ok); }
+.sev-info .k-strip-ico { color: var(--k-info); }
+.sev-critical .k-strip-ico { color: var(--k-err); }
+
+.k-strip-pill {
+  font-family: var(--k-font-label);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--k-text-0);
+  white-space: nowrap;
+}
+
+.sev-update-direct .k-strip-pill { background: rgba(255, 106, 26, 0.24); color: var(--k-ember-300); }
+.sev-update-nexus .k-strip-pill,
+.sev-warning .k-strip-pill { background: rgba(249, 199, 79, 0.2); color: var(--k-gold-300); }
+.sev-ok .k-strip-pill { background: rgba(143, 214, 180, 0.2); color: var(--k-ok); }
+.sev-info .k-strip-pill { background: rgba(140, 187, 227, 0.18); color: var(--k-info); }
+.sev-critical .k-strip-pill { background: rgba(255, 125, 102, 0.25); color: #ffb3a5; }
+
+.k-strip-ver {
+  font-family: var(--k-font-mono);
+  font-size: 12px;
+  color: var(--k-text-1);
+  background: rgba(8, 5, 4, 0.55);
+  border: 1px solid var(--k-line);
+  border-radius: 4px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.k-strip-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--k-text-1);
+}
+
+.k-strip-msg strong {
+  color: var(--k-text-0);
+  font-weight: 600;
+}
+
+.k-strip-body {
+  color: var(--k-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.k-strip-prog {
+  width: 110px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  flex: none;
+}
+
+.k-strip-prog > i {
+  display: block;
+  height: 100%;
+  background: var(--k-ember-500);
+  transition: width 0.18s linear;
+}
+
+.k-strip-prog.indeterminate > i {
+  width: 40%;
+  animation: k-strip-indet 1.1s ease-in-out infinite;
+}
+
+@keyframes k-strip-indet {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+.k-strip-acts {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+}
+
+.k-strip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--k-text-0);
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px var(--k-line-strong);
+  transition: background 0.14s, box-shadow 0.14s;
+}
+
+.k-strip-btn:hover:not(:disabled) {
+  background: rgba(255, 140, 70, 0.14);
+  box-shadow: inset 0 0 0 1px var(--k-line-hot);
+}
+
+.k-strip-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.k-strip-btn.primary {
+  background: var(--k-ember-500);
+  color: var(--k-text-on-ember);
+  box-shadow: none;
+  font-weight: 700;
+}
+
+.k-strip-btn.primary:hover:not(:disabled) {
+  background: #ff8340;
+  box-shadow: none;
+}
+
+.k-strip-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--k-text-2);
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+}
+
+.k-strip-close:hover {
+  background: rgba(255, 140, 70, 0.14);
+  color: var(--k-text-0);
+}
+
+.k-more-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--k-gold-300);
+  background: rgba(249, 199, 79, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(249, 199, 79, 0.35);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.k-more-pill:hover {
+  background: rgba(249, 199, 79, 0.22);
+}
+
+.k-more-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(460px, calc(100vw - 48px));
+  max-height: 320px;
+  overflow-y: auto;
+  z-index: 25;
+  padding: 12px;
+  border-radius: var(--k-radius-m);
+  background: var(--k-bg-2);
+  border: 1px solid var(--k-line-strong);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.k-more-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--k-font-label);
+  font-size: 13px;
+  color: var(--k-text-1);
+}
+
+.k-more-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.k-more-item {
+  padding: 9px 10px;
+  border-radius: var(--k-radius-s);
+  background: rgba(8, 5, 4, 0.6);
+  border: 1px solid var(--k-line);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.k-more-item-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.k-more-item-title {
+  font-weight: 600;
+  color: var(--k-text-0);
+  flex: 1 1 auto;
+}
+
+.k-more-item-body {
+  margin: 0;
+  color: var(--k-text-2);
+  font-size: 13px;
+}
+
+.k-more-item-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.k-notes-body {
+  margin: 0;
+  white-space: pre-wrap;
+  color: var(--k-text-1);
+  font-size: 15px;
+  line-height: 1.5;
+  max-height: 300px;
+  overflow-y: auto;
+}
