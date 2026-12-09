@@ -49,6 +49,11 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread -ffunc
     -I"$here/../lua/third_party/doctest" \
     "$here/conformance/test_api_chat.cpp" "$here/../src/v26_model.cpp" -Wl,--gc-sections -o "$out/conformance_api_chat"
 "$out/conformance_api_chat"
+# on_chat's waiting lines through the production commands.cpp: the overflow warning is logged once per burst.
+g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread \
+    -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
+    "$here/commands_test.cpp" "$here/../src/commands.cpp" -o "$out/commands_test"
+"$out/commands_test"
 # v36 checked building pickup/refunds through native build/items/content and rarity-aware pickups.
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread -ffunction-sections -fdata-sections \
     -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \

@@ -43,6 +43,7 @@ struct ChatLine {
     std::string text;
 };
 std::deque<ChatLine> g_lines;
+bool g_lines_told = false;  // the overflow below was logged for the lines now waiting (g_mutex, like g_lines)
 struct ChatReg {
     Mod* mod;
     EmfChatCallback cb;
@@ -439,9 +440,8 @@ bool KILN_CALL on_chat_line(const KilnChatMessage* msg, void*) {
     std::lock_guard lock(g_mutex);
     if (!g_chat_regs.empty()) {
         if (g_lines.size() >= 256) {
-            static bool told = false;
-            if (!told) logf(KILN_LOG_WARN, "on_chat: more than 256 lines wait for the next step; lines are dropped");
-            told = true;
+            if (!g_lines_told) logf(KILN_LOG_WARN, "on_chat: more than 256 lines wait for the next step; lines are dropped");
+            g_lines_told = true;
         } else {
             std::string t(text);
             for (char& ch : t)
@@ -519,6 +519,7 @@ void commands_after_step(EmfWorld* w, uint8_t kind) {
         std::lock_guard lock(g_mutex);
         runs.swap(g_queue);
         lines.swap(g_lines);
+        g_lines_told = false;  // drained: the next overflow is logged again
         for (const auto& r : g_chat_regs)
             if (!r->dead) regs.push_back(r.get());
     }
