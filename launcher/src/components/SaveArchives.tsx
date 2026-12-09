@@ -451,6 +451,15 @@ export interface RestoreSlotsSnapshot {
   isPlaceholderData: boolean;
 }
 
+function deriveRestoreSlots(slots: RestoreSlotsSnapshot, selected: string) {
+  const freshSlots = !slots.error && slots.isSuccess && !slots.isFetching && !slots.isPlaceholderData;
+  const options = freshSlots ? (slots.data ?? []) : [];
+  const recommended = options.find((o) => o.recommended)?.slotKey ?? options[0]?.slotKey ?? "";
+  const effectiveSelected = options.some((o) => o.slotKey === selected) ? selected : recommended;
+  const currentOpt: SlotOccupancy | undefined = freshSlots ? options.find((o) => o.slotKey === effectiveSelected) : undefined;
+  return { freshSlots, options, effectiveSelected, currentOpt };
+}
+
 /** Pure view of `RestoreArchiveModal` so unit tests can drive real QueryObserver state snapshots directly. */
 export function RestoreArchiveModalView({
   open,
@@ -480,11 +489,7 @@ export function RestoreArchiveModalView({
   const tr = useT();
   if (!archive) return null;
 
-  const freshSlots = slots.isSuccess && !slots.isFetching && !slots.isPlaceholderData;
-  const options = freshSlots ? (slots.data ?? []) : [];
-  const recommended = options.find((o) => o.recommended)?.slotKey ?? options[0]?.slotKey ?? "";
-  const effectiveSelected = options.some((o) => o.slotKey === selected) ? selected : recommended;
-  const currentOpt: SlotOccupancy | undefined = freshSlots ? options.find((o) => o.slotKey === effectiveSelected) : undefined;
+  const { freshSlots, options, effectiveSelected, currentOpt } = deriveRestoreSlots(slots, selected);
   const allOccupied = freshSlots && options.length > 0 && options.every((o) => o.occupied);
   const needsOverwriteConfirm = !!currentOpt?.occupied && !confirmOverwrite;
   const blocked = running || !freshSlots || !effectiveSelected || needsOverwriteConfirm;
@@ -586,10 +591,7 @@ export function RestoreArchiveModal({
   const [selected, setSelected] = useState<string>("");
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
 
-  const freshSlots = q.isSuccess && !q.isFetching && !q.isPlaceholderData;
-  const options = freshSlots ? (q.data ?? []) : [];
-  const recommended = options.find((o) => o.recommended)?.slotKey ?? options[0]?.slotKey ?? "";
-  const effectiveSelected = options.some((o) => o.slotKey === selected) ? selected : recommended;
+  const { freshSlots, options, effectiveSelected, currentOpt } = deriveRestoreSlots(q, selected);
 
   useEffect(() => {
     setSelected("");
@@ -599,14 +601,13 @@ export function RestoreArchiveModal({
   useEffect(() => {
     if (!freshSlots) {
       setConfirmOverwrite(false);
+      if (q.data === undefined) setSelected("");
       return;
     }
     if (effectiveSelected && selected !== effectiveSelected) {
       setSelected(effectiveSelected);
     }
-  }, [freshSlots, effectiveSelected, selected]);
-
-  const currentOpt: SlotOccupancy | undefined = freshSlots ? options.find((o) => o.slotKey === effectiveSelected) : undefined;
+  }, [freshSlots, q.data, effectiveSelected, selected]);
 
   const restore = useMutation({
     mutationFn: () =>

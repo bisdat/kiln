@@ -76,8 +76,8 @@ export function InstallDialog({ game, onClose, update }: { game: GameInstall; on
     const installed = await qc.fetchQuery({ queryKey: qk.games, queryFn: api.gameList }).then((gs) => gs.find((g) => g.path === game.path) ?? game).catch(() => game);
     try {
       const a = await api.profileEnsureDefault(installed.id);
-      if (a) qc.setQueryData(qk.active(installed.id), a);
-      qc.invalidateQueries({ queryKey: qk.profiles });
+      if (a) { qc.setQueryData(qk.active(installed.id), a); invalidateGame(qc, installed.id); }
+      else qc.invalidateQueries({ queryKey: qk.profiles });
     } catch (e) { toast.error(e, t("deck.dialogs.listNotPrepared")); }
   };
   return (

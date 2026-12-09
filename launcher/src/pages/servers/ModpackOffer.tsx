@@ -44,9 +44,7 @@ export default function ModpackOffer({ gameId, lastServer, open, onClose }: { ga
       );
       setDone(r);
       notifyActivation(r.activation);
-      qc.invalidateQueries({ queryKey: qk.profiles });
-      qc.invalidateQueries({ queryKey: qk.active(gameId) });
-      qc.invalidateQueries({ queryKey: qk.pending(gameId) });
+      invalidateGame(qc, gameId);
     } catch { /* toasted */ } finally {
       setBusy(false);
     }
