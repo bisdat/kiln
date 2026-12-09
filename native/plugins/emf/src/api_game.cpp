@@ -11,6 +11,7 @@
 #include <deque>
 #include <map>
 
+#include "character_name.h"
 #include "emf_internal.h"
 #include "services/kiln_items_storage.h"
 #include "slow_parts.h"
@@ -629,6 +630,7 @@ bool api_player_name(EmfWorld* w, uint32_t player, char* buf, uint32_t size) {
         KilnChatPlayer p{};
         p.size = sizeof p;
         if (S.chat->find_player(player, &p) == KILN_OK && p.name[0]) {
+            if (!kiln::players::character_display_text(p.name)) return false;  // controls, bidi controls, bad UTF-8: not known
             copy_cstr(buf, size, p.name);
             return true;
         }
@@ -637,7 +639,9 @@ bool api_player_name(EmfWorld* w, uint32_t player, char* buf, uint32_t size) {
         KilnPlayer p{};
         p.size = sizeof p;
         if (S.players->get(player, &p) == KILN_OK && p.name_len) {
-            copy_cstr(buf, size, std::string_view(p.name, p.name_len));
+            const std::string_view name(p.name, p.name_len);
+            if (!kiln::players::character_display_text(name)) return false;
+            copy_cstr(buf, size, name);
             return true;
         }
     }
