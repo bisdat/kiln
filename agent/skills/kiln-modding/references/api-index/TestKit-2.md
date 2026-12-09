@@ -105,7 +105,7 @@
 - `Sent { get; } -> IReadOnlyList<TestKit.FakeChatLine>` — Every server line mods and Kiln sent, in order: one per `Broadcast`, `Tell` or `Say` line that reached a player...
 - `Typed { get; } -> IReadOnlyList<TestKit.FakeChatMessage>` — Every line the players typed, as delivered, in order (consumed ones included).
 
-## TestKit.HarnessClientItems `upcoming` — Controls and recorded output for `ClientItems` in a `KilnHarness`.
+## TestKit.HarnessClientItems `0.2.52` — Controls and recorded output for `ClientItems` in a `KilnHarness`.
 - `Clear() -> void` — Clears recorded moves, equips, counters and inventories.
 - `FinishQueued(ClientMoveState state = ClientMoveState.Dropped) -> int` — Marks every currently queued move and equip with `state` (for testing `ClientMoveState.Dropped` or...
 - `FlushSent(ulong step = 1) -> int` — Marks every currently queued move and equip as `ClientMoveState.Sent` at `step`.

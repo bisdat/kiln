@@ -164,7 +164,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `Camera { get; } -> TestKit.HarnessCamera` `0.2.17` — The fake kiln.camera of this harness: the camera requests mods made, and leases a test lets run out.
 - `Capabilities { get; } -> TestKit.HarnessCapabilities` — Capability rows as mods see them offline, and the test's overrides.
 - `Chat { get; } -> TestKit.HarnessChat` `0.2.2` — The server's text chat as the kit's fake of kiln.chat keeps it: what the players typed and every server line mods sent.
-- `ClientItems { get; } -> TestKit.HarnessClientItems` `upcoming` — The joined-client inventory and equip/move fake (`kiln.items.client`): set client inventories, toggle local player...
+- `ClientItems { get; } -> TestKit.HarnessClientItems` `0.2.52` — The joined-client inventory and equip/move fake (`kiln.items.client`): set client inventories, toggle local player...
 - `ClientSkills { get; } -> TestKit.HarnessClientSkills` `0.2.22` — The fake kiln.skills.client of this harness: the local player's skill tree as the game client holds it, as...
 - `ClientStations { get; } -> TestKit.HarnessClientStations` `0.2.22` — The fake kiln.stations.client of this harness: the stations the game client's own station cache holds, as...
 - `Combat { get; } -> TestKit.HarnessCombat` `0.2.2` — Health, hits and deaths in this server's fake world as the kit's fake of kiln.combat keeps them: the test gives...
@@ -351,14 +351,14 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `Ok { get; init; } -> bool` — The files were committed and registered.
 - `Reason { get; init; } -> string?` — Why not (the cook's words: the field, the feature and its reason); null when `PhysicsCookResult.Ok`.
 
-## TestKit.RecordedClientEquip `upcoming` — One equip recorded by `HarnessClientItems`.
+## TestKit.RecordedClientEquip `0.2.52` — One equip recorded by `HarnessClientItems`.
 - `RecordedClientEquip()`
 - `RecordedClientEquip(SlotId From, EquipmentSlot Slot, ClientMoveState State)`
 - `From { get; init; } -> SlotId` — The source slot asked to equip.
 - `Slot { get; init; } -> EquipmentSlot` — The target equipment slot asked for.
 - `State { get; init; } -> ClientMoveState` — Where the request is now.
 
-## TestKit.RecordedClientMove `upcoming` — One move recorded by `HarnessClientItems`.
+## TestKit.RecordedClientMove `0.2.52` — One move recorded by `HarnessClientItems`.
 - `RecordedClientMove()`
 - `RecordedClientMove(ClientTransfer Transfer, ClientMoveState State)`
 - `State { get; init; } -> ClientMoveState` — Where the request is now.
