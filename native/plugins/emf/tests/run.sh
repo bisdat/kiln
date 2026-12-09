@@ -74,6 +74,10 @@ conf test_api_map "$here/../src/api_map.cpp"
 # fill_level(), damage through api_game.cpp's fill_game(), over fake kiln.combat and kiln.progression
 conf test_api_attributes "$here/../src/api_attributes.cpp" "$here/../src/api_level.cpp" "$here/../src/api_game.cpp" \
     "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+# the v13 settings cases: settings.cpp through fill_settings() over temporary ini and schema files (the Win32 gmtime_s
+# becomes gmtime_r; the production file has one unused helper, set_in)
+conf test_api_settings "-Dgmtime_s(t,s)=gmtime_r(s,t)" -I"$here/../../../third_party" -Wno-unused-function \
+    "$here/../src/settings.cpp" "$out/conformance_util_text.o"
 # on_chat's waiting lines through the production commands.cpp: the overflow warning is logged once per burst.
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread \
     -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
