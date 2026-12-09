@@ -20,9 +20,11 @@
 //    released only after that frame completed.
 #include <windows.h>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -51,6 +53,11 @@ kiln::MidHook2 g_preview_predicate_hook;
 kpreview::InputLayout g_preview_inputs;
 bool g_preview_inputs_ready = false; // protected by g_preview_mu
 uint64_t g_preview_copy_sequence = 0;
+std::atomic<uintptr_t> g_ui_slot{0};
+std::atomic<uint64_t> g_diag_entry_hits{0};
+std::atomic<uint64_t> g_diag_hook_hits{0};
+std::atomic<bool> g_diag_r14_ok{false};
+std::atomic<bool> g_diag_ctx_ok{false};
 
 // The draw table (step 3): each live preview image's newest published texture, for kiln.ui's image draws on the
 // overlay's present thread. g_draw_mu is a leaf; the overlay's lookup and its mark of that texture's last use are one
@@ -238,15 +245,15 @@ bool snapshot_locked(kpreview::Inputs* out) {
 // What sigdb found for this build (on_ready, before the game's entry point). Offsets are unsigned displacements.
 struct PreviewSites {
     uintptr_t factory = 0, destroy = 0, update = 0, render = 0, allocate = 0, release = 0, owner = 0, format = 0;
-    uintptr_t pending = 0, size = 0, format_of = 0, factory_size = 0, ui_context = 0;
+    uintptr_t pending = 0, size = 0, format_of = 0, factory_size = 0, ui_context = 0, ui_slot_hook = 0;
     uintptr_t record_entry = 0, record_hook = 0, teardown_hook = 0;
     uintptr_t vulkan_vtable = 0;  // step 3: the Vulkan backend's vtable
     int32_t context = 0;  // the frame context's RBP displacement (-0x38)
     uint32_t app_options = 0, app_client_host = 0, client_host_client = 0, client_ready = 0, client_started = 0,
              client_preview = 0, client_time = 0, client_time_prev = 0, client_resources = 0, client_renderer = 0,
-             client_shared = 0, client_color_helper = 0, app_target_renderer = 0, ui_bundle = 0, bundle_full = 0,
-             ui_resource_slot = 0, resources_directory = 0, resources_scene = 0, resources_post = 0, target_flags = 0,
-             target_usage = 0, instance_recorded = 0;
+             client_shared = 0, client_color_helper = 0, app_target_renderer = 0, ui_bundle = 0, slot_bundle = 0,
+             bundle_full = 0, ui_resource_slot = 0, resources_directory = 0, resources_scene = 0, resources_post = 0,
+             target_flags = 0, target_usage = 0, instance_recorded = 0;
     // step 3: reference -> texture -> VkImage (sigdb preview/owner.*, device.backend, backend.vulkan, vulkan.device,
     // texture.*)
     uint32_t owner_device = 0, owner_textures = 0, device_backend = 0, backend_vulkan = 0, vulkan_device = 0,
@@ -528,13 +535,13 @@ static_assert(static_cast<uint32_t>(kui::vkext::State::pending) == kpreview::kTe
               static_cast<uint32_t>(kui::vkext::State::dropped) == kpreview::kTexDropped);
 OverlayBridge g_bridge;
 kpreview::Backend* g_backend = nullptr;  // process lifetime once attached (never destroyed: no implicit release)
-kiln::MidHook2 g_record_entry_hook, g_record_hook, g_teardown_hook;
+kiln::MidHook2 g_record_entry_hook, g_record_hook, g_teardown_hook, g_ui_slot_hook;
 uint32_t g_epoch = 0;  // RecordHook frames that did preview work (g_preview_mu)
 thread_local uintptr_t t_record_app = 0;
 
 // The client C behind the application, only while C's stock preview lives (its shared services exist).
 struct ClientView {
-    uintptr_t client = 0;
+    uintptr_t client = 0, client_diag = 0, stock_preview = 0;
     bool ready = false;
     int64_t now = 0, previous = 0;
 };
@@ -542,28 +549,51 @@ ClientView read_client(uintptr_t app) {
     const auto& s = g_sites;
     ClientView v;
     uintptr_t host = 0, client = 0, stock = 0, ready = 0, started = 0;
-    if (!seh_ptr(app + s.app_client_host, &host) || !host || !seh_ptr(host + s.client_host_client, &client) || !client ||
-        !seh_ptr(client + s.client_preview, &stock) || !stock) return v;
+    if (!seh_ptr(app + s.app_client_host, &host) || !host || !seh_ptr(host + s.client_host_client, &client) || !client)
+        return v;
+    v.client_diag = client;
+    if (!seh_ptr(client + s.client_preview, &stock) || !stock) return v;
+    v.stock_preview = stock;
     v.client = client;
     v.ready = seh_ptr(client + s.client_ready, &ready) && ready && seh_ptr(client + s.client_started, &started) && started &&
               seh_copy(&v.now, client + s.client_time, 8) && seh_copy(&v.previous, client + s.client_time_prev, 8);
     return v;
 }
-bool read_camera(kpreview::Camera* out) {
+bool read_camera(kpreview::Camera* out, uintptr_t* ui_ctx_out = nullptr, uintptr_t* ui_slot_out = nullptr) {
     const auto& s = g_sites;
-    uintptr_t ui = 0, bundle = 0;
+    uintptr_t ui = 0, slot = 0, bundle = 0;
     float raw[7] = {};
-    if (!seh_ptr(s.ui_context, &ui) || !ui || !seh_ptr(ui + s.ui_bundle, &bundle) || !bundle ||
-        !seh_copy(raw, bundle + s.bundle_full, sizeof raw)) return false;
+    const bool got_ui = s.ui_context && seh_ptr(s.ui_context, &ui) && ui;
+    if (ui_ctx_out) *ui_ctx_out = ui;
+    if (got_ui) {
+        if (ui_slot_out) {
+            seh_ptr(ui + s.ui_resource_slot, &slot);
+            *ui_slot_out = slot ? slot : g_ui_slot.load(std::memory_order_acquire);
+        }
+        if (!seh_ptr(ui + s.ui_bundle, &bundle) || !bundle) return false;
+    } else {
+        slot = g_ui_slot.load(std::memory_order_acquire);
+        if (ui_slot_out) *ui_slot_out = slot;
+        if (!slot || !seh_ptr(slot + s.slot_bundle, &bundle) || !bundle) return false;
+    }
+    if (!seh_copy(raw, bundle + s.bundle_full, sizeof raw)) return false;
     for (const float f : raw) if (!std::isfinite(f)) return false;
     *out = kpreview::camera_from_view(raw, s.degrees_to_radians);
     return true;
 }
-bool read_scene_refs(kpreview::SceneRefs* out) {
+bool read_scene_refs(kpreview::SceneRefs* out, uintptr_t* ui_ctx_out = nullptr, uintptr_t* ui_slot_out = nullptr) {
     const auto& s = g_sites;
     uintptr_t ui = 0, slot = 0, owner = 0, directory = 0;
-    if (!seh_ptr(s.ui_context, &ui) || !ui || !seh_ptr(ui + s.ui_resource_slot, &slot) || !slot || !seh_ptr(slot, &owner) ||
-        !owner || !seh_ptr(owner + s.resources_directory, &directory) || !directory) return false;
+    if (s.ui_context && seh_ptr(s.ui_context, &ui) && ui) {
+        if (ui_ctx_out) *ui_ctx_out = ui;
+        if (!seh_ptr(ui + s.ui_resource_slot, &slot) || !slot) return false;
+    } else {
+        slot = g_ui_slot.load(std::memory_order_acquire);
+        if (!slot) return false;
+    }
+    if (ui_slot_out && !*ui_slot_out) *ui_slot_out = slot;
+    if (!seh_ptr(slot, &owner) || !owner || !seh_ptr(owner + s.resources_directory, &directory) || !directory)
+        return false;
     if (!seh_copy(out->scene.data(), directory + s.resources_scene, 16) || !seh_copy(out->post.data(), directory + s.resources_post, 16))
         return false;
     return kpreview::initialized(out->scene) && kpreview::initialized(out->post);  // copied from loaded resources only
@@ -580,9 +610,10 @@ void preview_check_fault() {
 // Step 3, each recording stage (g_preview_mu): the overlay's drawing went off for the session -> every handle FAILS with
 // why; it dropped its textures (the swapchain was recreated, its device went) -> READY handles wait for their next
 // frame, whose publication registers the target's image again.
-void preview_overlay_locked() {
+uint32_t preview_overlay_locked() {
     char why[160] = "";
-    if (kui::vk::overlay_vk_state(&why) == 2 && !g_previews.disabled()) {
+    const uint32_t state = kui::vk::overlay_vk_state(&why);
+    if (state == 2 && !g_previews.disabled()) {
         char text[128];
         std::snprintf(text, sizeof text, "Kiln's overlay does not draw in this session: %.80s", why);
         g_previews.disable(text);
@@ -593,6 +624,7 @@ void preview_overlay_locked() {
         g_ext_gen = gen;
         g_previews.wait_all(kpreview::kRedrawn);
     }
+    return state;
 }
 
 // The capability row from what is known now; never under g_preview_mu.
@@ -635,10 +667,186 @@ void on_overlay_changed() {
 }
 
 // RecordHook with work, a checked application and a live frame context: one recording stage.
-void preview_frame(uintptr_t app, uintptr_t context) {
+struct DiagSnap {
+    uint64_t record_entry_hits = 0;
+    uint64_t record_hook_hits = 0;
+    bool r14_ok = false;
+    bool ctx_ok = false;
+    uintptr_t client_ptr = 0;
+    bool client_ready = false;
+    uintptr_t stock_preview = 0;
+    uint64_t predicate_hits = 0;
+    bool fresh = false;
+    bool on_world_thread = false;
+    bool snapshot_ok = false;
+    bool camera_ok = false;
+    bool scene_refs_ok = false;
+    uint32_t overlay_state = 0;
+    const char* backend_stage = "none";
+    uintptr_t ui_ctx = 0;
+    uintptr_t ui_slot = 0;
+};
+struct DiagState {
+    uint64_t wait_frames = 0;
+    bool has_wait_start = false;
+    std::chrono::steady_clock::time_point wait_started{};
+    bool any_wait_logged = false;
+    bool ready_logged = false;
+    bool was_waiting = false;
+    std::string last_gate;
+    DiagSnap last_snap{};
+};
+DiagState g_diag;  // protected by g_preview_mu
+
+struct DiagLogOut {
+    const KilnApi* api = nullptr;
+    KilnOwner owner = 0;
+    int32_t level = 0;
+    char text[640] = {};
+};
+
+const char* diag_blocking_gate(const DiagSnap& d) {
+    if (!g_backend || g_previews.disabled() || g_backend->disabled()) return "backend_disabled";
+    if (d.overlay_state == 2) return "overlay_off";
+    if (d.record_entry_hits == 0) return "no_record_entry";
+    if (d.record_hook_hits == 0) return "no_record_hook";
+    if (!d.r14_ok) return "r14_mismatch";
+    if (!d.ctx_ok) return "no_record_context";
+    if (!d.client_ptr) return "no_client";
+    if (!d.stock_preview) return "no_stock_preview";
+    if (!d.client_ready) return "client_not_ready";
+    if (!d.predicate_hits) return "no_predicate_hits";
+    if (!d.fresh) return "not_fresh";
+    if (!d.on_world_thread) return "wrong_thread";
+    if (!d.snapshot_ok) return "snapshot_failed";
+    if (!d.camera_ok) return "camera_failed";
+    if (!d.scene_refs_ok) return "scene_refs_failed";
+    if (d.backend_stage && std::strcmp(d.backend_stage, "ready") != 0) return d.backend_stage;
+    if (d.overlay_state != 1) return "overlay_pending";
+    return "none";
+}
+
+void diag_format(DiagLogOut* out, int32_t level, const char* event, const char* gate, uint64_t frames, uint32_t waiting,
+                 uint32_t ready, const DiagSnap& d) {
+    out->api = g_preview_api;
+    out->owner = g_preview_owner;
+    out->level = level;
+    std::snprintf(out->text, sizeof out->text,
+                  "kiln.preview: %s gate=%s frames=%llu waiting=%u ready=%u "
+                  "record_entry_hits=%llu record_hook_hits=%llu r14_ok=%d ctx_ok=%d "
+                  "client_ptr=0x%llx client_ready=%d stock_preview=0x%llx predicate_hits=%llu fresh=%d "
+                  "on_world_thread=%d snapshot_ok=%d camera_ok=%d scene_refs_ok=%d overlay_state=%u "
+                  "backend_stage=%s ui_ctx=0x%llx ui_slot=0x%llx",
+                  event, gate, static_cast<unsigned long long>(frames), waiting, ready,
+                  static_cast<unsigned long long>(d.record_entry_hits),
+                  static_cast<unsigned long long>(d.record_hook_hits), d.r14_ok ? 1 : 0, d.ctx_ok ? 1 : 0,
+                  static_cast<unsigned long long>(d.client_ptr), d.client_ready ? 1 : 0,
+                  static_cast<unsigned long long>(d.stock_preview), static_cast<unsigned long long>(d.predicate_hits),
+                  d.fresh ? 1 : 0, d.on_world_thread ? 1 : 0, d.snapshot_ok ? 1 : 0, d.camera_ok ? 1 : 0,
+                  d.scene_refs_ok ? 1 : 0, d.overlay_state, d.backend_stage ? d.backend_stage : "none",
+                  static_cast<unsigned long long>(d.ui_ctx), static_cast<unsigned long long>(d.ui_slot));
+}
+
+void diag_flush(const DiagLogOut& msg) {
+    if (msg.level && msg.api && msg.api->log)
+        msg.api->log(msg.owner, msg.level, KilnStr{msg.text, std::strlen(msg.text)});
+}
+
+// g_preview_mu held.
+void diag_reset_episode_locked() {
+    g_diag = {};
+    g_diag_entry_hits.store(0, std::memory_order_relaxed);
+    g_diag_hook_hits.store(0, std::memory_order_relaxed);
+    g_diag_r14_ok.store(false, std::memory_order_relaxed);
+    g_diag_ctx_ok.store(false, std::memory_order_relaxed);
+}
+void diag_reset_if_idle_locked() {
+    uint32_t waiting = 0, ready = 0;
+    g_previews.counts(&waiting, &ready);
+    if (waiting == 0 && ready == 0) diag_reset_episode_locked();
+}
+
+void diag_update_locked(bool count_frame, const DiagSnap* snap, DiagLogOut* out) {
+    uint32_t waiting = 0, ready = 0;
+    g_previews.counts(&waiting, &ready);
+    if (waiting == 0 && ready == 0) {
+        diag_reset_episode_locked();
+        return;
+    }
+    if (snap) g_diag.last_snap = *snap;
+    DiagSnap& d = g_diag.last_snap;
+    d.record_entry_hits = g_diag_entry_hits.load(std::memory_order_relaxed);
+    d.record_hook_hits = g_diag_hook_hits.load(std::memory_order_relaxed);
+    d.predicate_hits = g_preview_refreshes.load(std::memory_order_relaxed);
+    d.fresh = d.predicate_hits > g_preview_refresh_floor;
+    d.r14_ok = g_diag_r14_ok.load(std::memory_order_relaxed);
+    d.ctx_ok = g_diag_ctx_ok.load(std::memory_order_relaxed);
+    if (!snap) {
+        char why[160] = "";
+        d.overlay_state = kui::vk::overlay_vk_state(&why);
+        d.ui_slot = g_ui_slot.load(std::memory_order_acquire);
+        uintptr_t ui = 0;
+        if (g_sites.ui_context && seh_ptr(g_sites.ui_context, &ui)) d.ui_ctx = ui;
+        d.backend_stage = g_backend ? (g_backend->disabled() ? "disabled" : g_backend->last_stage()) : "none";
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (waiting > 0) {
+        g_diag.was_waiting = true;
+        g_diag.ready_logged = false;
+        if (!g_diag.has_wait_start) {
+            g_diag.has_wait_start = true;
+            g_diag.wait_started = now;
+        }
+    }
+    if (ready > 0 && waiting == 0 && !g_diag.ready_logged && g_diag.was_waiting) {
+        const uint64_t waited_frames = g_diag.wait_frames;
+        g_diag.ready_logged = true;
+        g_diag.any_wait_logged = false;
+        g_diag.has_wait_start = false;
+        g_diag.wait_frames = 0;
+        g_diag.last_gate.clear();
+        diag_format(out, KILN_LOG_INFO, "ready", "none", waited_frames, waiting, ready, d);
+        return;
+    }
+    if (waiting == 0) return;
+    if (count_frame) ++g_diag.wait_frames;
+    const bool elapsed_1s = (now - g_diag.wait_started) >= std::chrono::seconds(1);
+    if (g_diag.wait_frames < 60 && !elapsed_1s) return;
+    const char* gate = diag_blocking_gate(d);
+    if (!g_diag.any_wait_logged || g_diag.last_gate != gate) {
+        const char* ev = g_diag.any_wait_logged ? "waiting_gate_changed" : "waiting";
+        g_diag.any_wait_logged = true;
+        g_diag.last_gate = gate;
+        diag_format(out, KILN_LOG_WARN, ev, gate, g_diag.wait_frames, waiting, ready, d);
+    }
+}
+
+void diag_early_hook(bool r14_ok, bool ctx_ok, const char* stage) {
+    DiagLogOut out;
+    {
+        std::lock_guard lock(g_preview_mu);
+        if (!g_previews.demand()) return;
+        DiagSnap d = g_diag.last_snap;
+        d.r14_ok = r14_ok;
+        d.ctx_ok = ctx_ok;
+        d.backend_stage = stage;
+        d.ui_slot = g_ui_slot.load(std::memory_order_acquire);
+        uintptr_t ui = 0;
+        if (g_sites.ui_context && seh_ptr(g_sites.ui_context, &ui)) d.ui_ctx = ui;
+        char why[160] = "";
+        d.overlay_state = kui::vk::overlay_vk_state(&why);
+        diag_update_locked(true, &d, &out);
+    }
+    diag_flush(out);
+}
+
+void preview_frame(uintptr_t app, uintptr_t context, DiagLogOut* diag_out = nullptr) {
     std::lock_guard lock(g_preview_mu);
     if (!g_backend) return;
     preview_sync();
+    uint32_t pre_wait = 0;
+    g_previews.counts(&pre_wait, nullptr);
+    if (pre_wait > 0) g_diag.was_waiting = true;
     kpreview::FrameState f;
     f.app = app;
     f.context = context;
@@ -650,39 +858,94 @@ void preview_frame(uintptr_t app, uintptr_t context) {
     f.ready = c.ready;
     f.now = c.now;
     f.previous = c.previous;
-    const bool fresh = g_preview_refreshes.load(std::memory_order_acquire) > g_preview_refresh_floor;
-    preview_overlay_locked();
+    const uint64_t refreshes = g_preview_refreshes.load(std::memory_order_acquire);
+    const bool fresh = refreshes > g_preview_refresh_floor;
+    const uint32_t overlay_state = preview_overlay_locked();
     {
         std::lock_guard lk(g_draw_mu);
         g_draw_thread = std::this_thread::get_id();
     }
-    if (g_previews.demand() && f.ready && !g_backend->disabled() && !g_previews.disabled())
-        f.inputs = fresh && snapshot_locked(&f.in) && read_camera(&f.camera) && read_scene_refs(&f.refs);
+    const auto* api = g_preview_api;
+    const bool on_world = api && api->size >= offsetof(KilnApi, on_world_thread) + sizeof(api->on_world_thread) &&
+                          api->on_world_thread && api->on_world_thread(KILN_WORLD_CLIENT);
+    bool snapshot_ok = false, camera_ok = false, scene_refs_ok = false;
+    uintptr_t ui_ctx = 0, ui_slot = g_ui_slot.load(std::memory_order_acquire);
+    if (g_previews.demand() && f.ready && !g_backend->disabled() && !g_previews.disabled() && fresh) {
+        snapshot_ok = snapshot_locked(&f.in);
+        if (snapshot_ok) {
+            camera_ok = read_camera(&f.camera, &ui_ctx, &ui_slot);
+            scene_refs_ok = read_scene_refs(&f.refs, &ui_ctx, &ui_slot);
+        }
+        f.inputs = snapshot_ok && camera_ok && scene_refs_ok;
+    }
+    if (!ui_ctx && g_sites.ui_context) seh_ptr(g_sites.ui_context, &ui_ctx);
     g_backend->begin_frame(f);
     g_previews.drain();
     if (f.inputs) g_previews.produce_all(f.clock.epoch);
     g_backend->end_frame();
     preview_check_fault();
     update_preview_demand();
+    if (diag_out) {
+        DiagSnap d;
+        d.r14_ok = g_diag_r14_ok.load(std::memory_order_relaxed);
+        d.ctx_ok = g_diag_ctx_ok.load(std::memory_order_relaxed);
+        d.client_ptr = c.client_diag;
+        d.client_ready = c.ready;
+        d.stock_preview = c.stock_preview;
+        d.predicate_hits = refreshes;
+        d.fresh = fresh;
+        d.on_world_thread = on_world;
+        d.snapshot_ok = snapshot_ok;
+        d.camera_ok = camera_ok;
+        d.scene_refs_ok = scene_refs_ok;
+        d.overlay_state = overlay_state;
+        d.backend_stage = g_backend->disabled() ? "disabled" : (!f.inputs ? "skipped_no_inputs" : g_backend->last_stage());
+        d.ui_ctx = ui_ctx;
+        d.ui_slot = ui_slot;
+        diag_update_locked(true, &d, diag_out);
+    }
 }
 
 void hk_record_entry(KilnRegisters& regs) {
     kui::gpu_frames::note_application(regs.rcx);  // kiln.render's GPU frame clock reaches the graphics device from it
+    const bool live = g_preview_live.load(std::memory_order_relaxed) != 0;
+    if (live) g_diag_entry_hits.fetch_add(1, std::memory_order_relaxed);
     // the preview's work, or Kiln's native images' pump (kiln.ui.native_image, native_images.cpp)
-    const bool work = g_preview_work.load(std::memory_order_relaxed) || kui::native_images::busy();
+    const bool work = g_preview_work.load(std::memory_order_relaxed) || live || kui::native_images::busy();
     t_record_app = work ? regs.rcx : 0;
 }
 void hk_record_hook(KilnRegisters& regs) {
     const uintptr_t app = t_record_app;
     t_record_app = 0;
-    if (!app) return;
-    if (regs.r14 != app + g_sites.app_options) return;  // not this call's application (static: R14 = app+0x34428)
+    if (!app) {
+        if (g_preview_live.load(std::memory_order_acquire)) diag_early_hook(false, false, "no_record_entry");
+        return;
+    }
+    g_diag_hook_hits.fetch_add(1, std::memory_order_relaxed);
+    const bool r14_ok = regs.r14 == app + g_sites.app_options;
+    g_diag_r14_ok.store(r14_ok, std::memory_order_relaxed);
+    if (!r14_ok) {  // not this call's application (static: R14 = app+0x34428)
+        if (g_preview_live.load(std::memory_order_acquire)) diag_early_hook(false, false, "r14_mismatch");
+        return;
+    }
     kui::native_images::frame(app);  // its own lock and guards; nothing when it has no pools or images
     if (!g_preview_work.load(std::memory_order_acquire)) return;
     uintptr_t context = 0;
-    if (!seh_ptr(regs.rbp + static_cast<intptr_t>(g_sites.context), &context) || !context) return;
-    preview_frame(app, context);
+    const bool ctx_ok = seh_ptr(regs.rbp + static_cast<intptr_t>(g_sites.context), &context) && context;
+    g_diag_ctx_ok.store(ctx_ok, std::memory_order_relaxed);
+    if (!ctx_ok) {
+        if (g_preview_live.load(std::memory_order_acquire)) diag_early_hook(true, false, "no_record_context");
+        return;
+    }
+    DiagLogOut diag_out;
+    preview_frame(app, context, &diag_out);
+    diag_flush(diag_out);
     report_capability_if_dirty();
+}
+void hk_ui_slot(KilnRegisters& regs) {
+    const uintptr_t slot = regs.rcx;
+    if (g_ui_slot.load(std::memory_order_relaxed) != slot)
+        g_ui_slot.store(slot, std::memory_order_release);
 }
 void hk_teardown(KilnRegisters& regs) {
     if (!g_preview_work.load(std::memory_order_acquire)) return;
@@ -693,6 +956,7 @@ void hk_teardown(KilnRegisters& regs) {
         g_backend->teardown(regs.r14);
         preview_check_fault();
         update_preview_demand();
+        diag_reset_if_idle_locked();
     }
     report_capability_if_dirty();
 }
@@ -705,8 +969,9 @@ bool preview_backend_resolve(const KilnApi* api, kpreview::DescriptionConstants*
         !sym("preview/Render", &s.render) || !sym("preview/ImageAllocate", &s.allocate) || !sym("preview/ImageRelease", &s.release) ||
         !sym("preview/RenderGraphOwner", &s.owner) || !sym("preview/ImageFormat", &s.format) || !sym("preview/ImagePending", &s.pending) ||
         !sym("preview/ImageSize", &s.size) || !sym("preview/ImageFormatOf", &s.format_of) || !sym("preview/FactorySize", &s.factory_size) ||
-        !sym("preview/UiContext", &s.ui_context) || !sym("preview/RecordFrame", &s.record_entry) ||
-        !sym("preview/RecordHook", &s.record_hook) || !sym("preview/TeardownHook", &s.teardown_hook)) return false;
+        !sym("preview/UiContext", &s.ui_context) || !sym("preview/UiSlotHook", &s.ui_slot_hook) ||
+        !sym("preview/RecordFrame", &s.record_entry) || !sym("preview/RecordHook", &s.record_hook) ||
+        !sym("preview/TeardownHook", &s.teardown_hook)) return false;
     uint32_t disp8 = 0, valid = 0, snapshot = 0, payload = 0;
     if (!cst("preview/frame.context.disp8", &disp8) || disp8 > 0xff || !cst("preview/app.options", &s.app_options) ||
         !cst("preview/app.client_host", &s.app_client_host) || !cst("preview/client_host.client", &s.client_host_client) ||
@@ -715,8 +980,9 @@ bool preview_backend_resolve(const KilnApi* api, kpreview::DescriptionConstants*
         !cst("preview/client.time_prev", &s.client_time_prev) || !cst("preview/client.resources", &s.client_resources) ||
         !cst("preview/client.renderer", &s.client_renderer) || !cst("preview/client.shared", &s.client_shared) ||
         !cst("preview/client.color_helper", &s.client_color_helper) || !cst("preview/app.target_renderer", &s.app_target_renderer) ||
-        !cst("preview/ui.bundle", &s.ui_bundle) || !cst("preview/bundle.full", &s.bundle_full) ||
-        !cst("preview/ui.resource_slot", &s.ui_resource_slot) || !cst("preview/resources.directory", &s.resources_directory) ||
+        !cst("preview/ui.bundle", &s.ui_bundle) || !cst("preview/slot.bundle", &s.slot_bundle) || s.slot_bundle > 0xff ||
+        !cst("preview/bundle.full", &s.bundle_full) || !cst("preview/ui.resource_slot", &s.ui_resource_slot) ||
+        !cst("preview/resources.directory", &s.resources_directory) ||
         !cst("preview/resources.scene", &s.resources_scene) || !cst("preview/resources.post", &s.resources_post) ||
         !cst("preview/target.desc_flags", &s.target_flags) || !cst("preview/target.usage", &s.target_usage) || s.target_usage > 0xffff ||
         !cst("preview/instance.recorded", &s.instance_recorded) || s.instance_recorded != 0x508 ||
@@ -818,9 +1084,17 @@ bool preview_backend_install(const KilnApi* api, KilnOwner owner) {
         g_teardown_hook.revoke();
         return false;
     }
+    if (!g_ui_slot_hook.install(api, owner, g_sites.ui_slot_hook, &hk_ui_slot, "preview/UiSlotHook")) {
+        log_error(g_ui_slot_hook);
+        g_record_hook.revoke();
+        g_record_entry_hook.revoke();
+        g_teardown_hook.revoke();
+        return false;
+    }
     auto* backend = new kpreview::Backend(g_engine, g_bridge, constants);
     if (!g_previews.attach(backend, true)) {  // advertised (step 3): kiln.ui's image draws sample its targets
         delete backend;  // never reachable: the hooks act only through g_backend
+        g_ui_slot_hook.revoke();
         g_record_hook.revoke();
         g_record_entry_hook.revoke();
         g_teardown_hook.revoke();
@@ -837,11 +1111,27 @@ KilnResult KILN_CALL preview_create(KilnOwner owner, uint32_t w, uint32_t h, Kil
     if (!kpreview::Core::valid_size(w, h)) return KILN_ERR_INVALID_ARGUMENT;
     std::lock_guard lock(g_preview_mu);
     preview_sync();
+    uint32_t pre_waiting = 0, pre_ready = 0;
+    g_previews.counts(&pre_waiting, &pre_ready);
+    if (pre_waiting == 0 && pre_ready == 0) diag_reset_episode_locked();
     const KilnHandle image = kui::image_create_preview(owner, w, h);
     if (!image) return KILN_ERR_INTERNAL;
     const auto rc = g_previews.create(owner, w, h, out, image);
     update_preview_demand();
-    if (rc != KILN_OK) kui::image_free(image);
+    if (rc == KILN_OK) {
+        uint32_t waiting = 0;
+        g_previews.counts(&waiting, nullptr);
+        if (waiting > 0) {
+            g_diag.was_waiting = true;
+            g_diag.ready_logged = false;
+            if (!g_diag.has_wait_start) {
+                g_diag.has_wait_start = true;
+                g_diag.wait_started = std::chrono::steady_clock::now();
+            }
+        }
+    } else {
+        kui::image_free(image);
+    }
     return rc;
 }
 KilnResult KILN_CALL preview_resize(KilnHandle handle, uint32_t w, uint32_t h) {
@@ -853,15 +1143,23 @@ KilnResult KILN_CALL preview_resize(KilnHandle handle, uint32_t w, uint32_t h) {
     return rc;
 }
 KilnResult KILN_CALL preview_info(KilnHandle handle, KilnPreviewInfo* out) {
-    std::lock_guard lock(g_preview_mu);
-    if (g_previews.demand()) preview_sync();
-    return g_previews.info(handle, out);
+    DiagLogOut diag_out;
+    KilnResult rc = KILN_ERR_INTERNAL;
+    {
+        std::lock_guard lock(g_preview_mu);
+        if (g_previews.demand()) preview_sync();
+        rc = g_previews.info(handle, out);
+        if (rc == KILN_OK && g_previews.demand()) diag_update_locked(false, nullptr, &diag_out);
+    }
+    diag_flush(diag_out);
+    return rc;
 }
 KilnResult KILN_CALL preview_release(KilnHandle handle) {
     std::lock_guard lock(g_preview_mu);  // the draw table drops it before this returns (update_preview_demand)
     KilnHandle image = 0;
     const auto rc = g_previews.release(handle, &image);
     update_preview_demand();
+    diag_reset_if_idle_locked();
     if (image) kui::image_free(image);
     return rc;
 }
@@ -885,12 +1183,14 @@ void KILN_CALL preview_owner_retiring(KilnOwner owner, void*) {
     std::lock_guard lock(g_preview_mu);
     for (const auto image : g_previews.revoke_owner(owner)) kui::image_free(image);
     update_preview_demand();
+    diag_reset_if_idle_locked();
 }
 void KILN_CALL preview_world(const KilnWorldEvent* e, void*) {
     if (!e || e->kind != KILN_WORLD_CLIENT) return;
     std::lock_guard lock(g_preview_mu);
     if (g_previews.demand()) g_previews.bind(e->event == KILN_WORLD_STOPPING ? 0 : e->session, 0, e->session);
     update_preview_demand();
+    diag_reset_if_idle_locked();
 }
 const KilnPreviewApi kPreviewTable = {{sizeof(KilnPreviewApi), KILN_PREVIEW_VERSION}, &preview_create, &preview_resize,
                                     &preview_info, &preview_release, &preview_image, &preview_status,
@@ -945,6 +1245,8 @@ void preview_ready(const KilnApi* api, KilnOwner owner) {
         std::lock_guard lock(g_preview_mu);
         g_preview_api = api;
         g_preview_owner = owner;
+        g_ui_slot.store(0, std::memory_order_relaxed);
+        diag_reset_episode_locked();
         g_caps = caps && caps->header.size >= offsetof(KilnCapsApi, report) + sizeof(caps->report) ? caps : nullptr;
         g_cap_client = !(api->size >= offsetof(KilnApi, side) + sizeof(api->side) && api->side) || api->side() == KILN_SIDE_CLIENT;
         g_cap_sites = false;

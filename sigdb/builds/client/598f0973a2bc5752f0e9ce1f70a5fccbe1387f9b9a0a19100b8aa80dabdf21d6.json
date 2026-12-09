@@ -19,8 +19,8 @@
     }
   },
   "declared": {
-    "symbols": 2006,
-    "constants": 2102,
+    "symbols": 2010,
+    "constants": 2103,
     "features": 441
   },
   "features": {
@@ -1072,6 +1072,8 @@
     "preview/TeardownHook": "0x8552a6",
     "preview/TextureCreate": "0x100ab10",
     "preview/UiContext": "0x287c4c8",
+    "preview/UiFrame": "0xbdc650",
+    "preview/UiSlotHook": "0xbdc697",
     "preview/Update": "0x2464a0",
     "preview/ViewConfig": "0xb79dd0",
     "preview/VkFormatOf": "0x101ec30",
@@ -2726,6 +2728,7 @@
     "preview/resources.scene": "0x8d0",
     "preview/selection.count": "0x18",
     "preview/selection.stride": "0x30",
+    "preview/slot.bundle": "0x8",
     "preview/target.depth": "0xd4",
     "preview/target.desc": "0xc8",
     "preview/target.desc_flags": "0x1010001",
@@ -4381,6 +4384,8 @@
         "@preview/StockTarget.pin": "static",
         "@preview/StockTarget.renderer": "static",
         "@preview/TextureCreate.backend": "static",
+        "@preview/UiFrame.pin": "static",
+        "@preview/UiFrame.slot": "static",
         "@preview/Update.contract": "static",
         "@preview/Update.layout": "static",
         "@preview/Update.pin": "static",
@@ -4424,6 +4429,8 @@
         "preview/TeardownHook": "static",
         "preview/TextureCreate": "static",
         "preview/UiContext": "static",
+        "preview/UiFrame": "static",
+        "preview/UiSlotHook": "static",
         "preview/Update": "static",
         "preview/ViewConfig": "static",
         "preview/VkFormatOf": "static",
@@ -4502,6 +4509,7 @@
         "preview/resources.scene": "static",
         "preview/selection.count": "static",
         "preview/selection.stride": "static",
+        "preview/slot.bundle": "static",
         "preview/target.depth": "static",
         "preview/target.desc": "static",
         "preview/target.desc_flags": "static",
