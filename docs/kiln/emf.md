@@ -63,7 +63,8 @@ Evidence, design and the mapping of each function: [docs/re/emf-compat.md](../re
   `docs/kiln/launcher/contracts.md` 5.5 defines.
 - **Changing values while the game runs:** use the commands `emf.set <mod> <key> <value>` and
   `emf.settings <mod>` (below). A mod that marks a setting `live` sees the change at once.
-- **In the Kiln menu** (Settings): a mod with at least one setting besides `enabled` has a page there. Kiln reads
+- **In the Kiln menu** (Settings): a mod with at least one setting besides `enabled` has a page there, but only while kiln-emf has loaded the mod in this game session (a switched-off mod's
+  settings are edited in the launcher). Kiln reads
   the schema file above for what to show (a `bool` is a switch, a number with `min` and `max` a slider, a `choice` or
   `select` a drop-down, a `keybind`, `color` or `text` a text field: a key is typed as a key name) and the ini for the
   values. A change is checked as EMF checks it, then appended as `set <mod> <key> <value>` to `<game>/emf/commands.txt`,

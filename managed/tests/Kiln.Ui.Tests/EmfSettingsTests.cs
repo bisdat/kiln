@@ -221,6 +221,53 @@ public sealed class EmfSettingsTests : IDisposable
         Assert.False(SettingsOwners.Has(Id));
     }
 
+    // the catalog's row for the mod as kiln-emf's emf.json gives it (status word and the state the catalog makes of it)
+    private CatalogSnapshot Snapshot(string word, ModRunState state) => new()
+    {
+        ReadAtMs = Environment.TickCount64, Version = 2,
+        Mods = [new CatalogMod { Engine = "emf", Id = Id, Name = "Kill Counter", State = state, Word = word, Emf = new EmfFacts(Config, true, false, []) }],
+    };
+
+    [Theory]
+    [InlineData("loaded")]
+    [InlineData("script")]
+    public void A_mod_kiln_emf_loaded_in_this_session_is_listed(string word)
+    {
+        var s = Snapshot(word, ModRunState.Loaded);
+        Assert.Equal([Mod], EmfSettingsStore.ListedMods(s));
+        ModCatalog.SetForTests(s);
+        EmfSettingsStore.ResetForTests();
+        Load();
+        Assert.True(SettingsOwners.Has(Id));
+        Assert.Contains(Id, SettingsOwners.ModIds());
+    }
+
+    [Theory]
+    [InlineData("disabled", "Disabled")]
+    [InlineData("failed", "Failed")]
+    [InlineData("rejected", "Failed")]
+    [InlineData("pending", "Waiting")]
+    [InlineData("not-loaded", "NotLoaded")]
+    [InlineData("own-loader", "Loaded")]
+    public void A_mod_that_is_not_loaded_is_not_listed_though_its_schema_file_is_there(string word, string state)
+    {
+        var s = Snapshot(word, Enum.Parse<ModRunState>(state));
+        Assert.Empty(EmfSettingsStore.ListedMods(s));
+        ModCatalog.SetForTests(s);
+        EmfSettingsStore.ResetForTests();
+        Assert.True(File.Exists(Path.Combine(Config, ".schema", "emf", Id + ".json")));
+        EmfSettingsStore.Read(Mod);
+        Assert.False(SettingsOwners.Has(Id));
+        Assert.DoesNotContain(Id, SettingsOwners.ModIds());
+        Assert.Null(SettingsOwners.Source(Id));
+    }
+
+    [Fact]
+    public void A_mod_absent_from_emf_json_is_not_listed()
+    {
+        Assert.Empty(EmfSettingsStore.ListedMods(new CatalogSnapshot { ReadAtMs = Environment.TickCount64, Version = 3 }));
+    }
+
     [Fact]
     public void The_ini_reader_takes_the_first_section_of_the_name_and_the_last_value()
     {

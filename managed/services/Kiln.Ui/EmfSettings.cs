@@ -512,19 +512,28 @@ internal static class EmfSettingsStore
     private static readonly Dictionary<string, string> Errors = new(StringComparer.OrdinalIgnoreCase);
     private static (long Version, ModRef[] Refs) _refs = (-1, []);
 
-    // the catalog's EMF mods that have a config folder (kiln-emf's emf.json); the last list is kept per snapshot
+    // the catalog's EMF mods that have a config folder (kiln-emf's emf.json) and that kiln-emf loaded in this session; the last
+    // list is kept per snapshot
     private static IReadOnlyList<ModRef> CatalogMods()
     {
         var s = ModCatalog.Snapshot(TimeSpan.FromSeconds(30));
         lock (Lock)
         {
             if (_refs.Version == s.Version && _refs.Version >= 0) return _refs.Refs;
-            var refs = s.Mods.Where(m => m.Engine == "emf" && m.Emf is { ConfigDir.Length: > 0 } && EmfIni.ValidId(m.Id))
-                .Select(m => new ModRef(m.Id, m.Name, m.Emf!.ConfigDir)).ToArray();
+            var refs = ListedMods(s);
             _refs = (s.Version, refs);
             return refs;
         }
     }
+
+    /// <summary>The snapshot's EMF mods the page lists: those kiln-emf loaded in this session (its emf.json status "loaded", a
+    /// native mod, or "script", a Lua mod that runs). A mod that is switched off, refused, failed, still pending or not reported
+    /// is not: its schema file may be left from an earlier run, and `set` cannot reach a mod that is not loaded. A mod switched
+    /// on that applies at the next start is not loaded yet either.</summary>
+    internal static ModRef[] ListedMods(CatalogSnapshot s) =>
+        s.Mods.Where(m => m.Engine == "emf" && m.State == ModRunState.Loaded && m.Word is ("loaded" or "script")
+                          && m.Emf is { ConfigDir.Length: > 0 } && EmfIni.ValidId(m.Id))
+            .Select(m => new ModRef(m.Id, m.Name, m.Emf!.ConfigDir)).ToArray();
 
     // a server world steps here: the game this player hosts, or a dedicated server. In the main menu, while loading and as a
     // guest in someone else's world none does, and kiln-emf would never take the file.
