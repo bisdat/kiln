@@ -1,10 +1,13 @@
-//! Remembers the launcher's desktop window size and maximized state across restarts (`<data>/state/window.json`).
+//! Remembers the launcher's desktop window size, position, and maximized state across restarts (`<data>/state/window.json`).
 //!
-//! - Stores logical (DPI-independent) dimensions and `maximized: bool` atomically.
-//! - Keeps the last normal (non-maximized, non-minimized, non-fullscreen) dimensions separate from maximized bounds so
-//!   unmaximizing after a restart returns to the user's normal size.
-//! - Ignores minimized (`0x0` / minimized flag), fullscreen, and hidden-in-tray sizes.
-//! - Clamps restored dimensions to `[minWidth/minHeight, target monitor work area]` in logical pixels.
+//! - Stores logical (DPI-independent) dimensions, optional physical virtual-desktop outer position `(x, y)`, and
+//!   `maximized: bool` atomically.
+//! - Keeps the last normal (non-maximized, non-minimized, non-fullscreen, visible) position and dimensions separate from
+//!   maximized bounds so unmaximizing after a restart restores onto the saved monitor and normal placement.
+//! - Ignores minimized (`0x0`, minimized flag, or Windows `-32000` sentinel positions), fullscreen, and hidden-in-tray samples.
+//! - Matches saved coordinates against all connected monitors' work areas, clamps restored size and physical position to
+//!   the target monitor's work area, and falls back to centered on the primary monitor if unplugged or unreachable.
+//! - Gates position reading and placement on Linux Wayland so compositor-hidden coordinates do not persist bogus `(0, 0)`.
 //! - Bypasses restore and persistence in Steam Deck mode or while Deck fullscreen / gamescope is active.
 
 use crate::deck::DeckInfo;
@@ -25,6 +28,12 @@ pub const DEFAULT_MIN_HEIGHT: u32 = 640;
 pub const MAX_LOGICAL_PX: u32 = 65_536;
 /// Rejects transient OS/minimized stub sizes (such as `0x0`, `1x1`, or `160x28`) even before `minimized` flags settle.
 pub const MIN_SAMPLE_LOGICAL_PX: u32 = 200;
+/// Rejects Windows minimized sentinel positions (`-32000, -32000`) and values at or below `-30_000`.
+pub const MIN_VALID_POS_PX: i32 = -29_999;
+/// Rejects absurd overflow position coordinates (`|coord| > 1_000_000`).
+pub const MAX_ABS_POS_PX: i32 = 1_000_000;
+const TITLE_BAR_STRIP_LOGICAL_PX: f64 = 40.0;
+const MIN_TITLE_BAR_OVERLAP_LOGICAL_PX: f64 = 16.0;
 
 const DEBOUNCE_DELAY: Duration = Duration::from_millis(400);
 
@@ -34,6 +43,10 @@ pub struct WindowState {
     pub format: u32,
     pub width: u32,
     pub height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<i32>,
     #[serde(default)]
     pub maximized: bool,
 }
@@ -44,6 +57,8 @@ impl WindowState {
             format: FORMAT,
             width: bounds.default_width,
             height: bounds.default_height,
+            x: None,
+            y: None,
             maximized: false,
         }
     }
@@ -76,6 +91,8 @@ impl Default for WindowBounds {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MonitorWorkArea {
+    pub physical_x: i32,
+    pub physical_y: i32,
     pub physical_width: u32,
     pub physical_height: u32,
     pub scale_factor: f64,
@@ -85,6 +102,7 @@ pub struct MonitorWorkArea {
 pub struct WindowSample {
     pub physical_width: u32,
     pub physical_height: u32,
+    pub position: Option<(i32, i32)>,
     pub scale_factor: f64,
     pub maximized: bool,
     pub minimized: bool,
@@ -98,6 +116,8 @@ pub struct StartupPlan {
     pub height: u32,
     pub min_width: u32,
     pub min_height: u32,
+    pub position: Option<(i32, i32)>,
+    pub target_physical_size: Option<(u32, u32)>,
     pub maximized: bool,
     pub center: bool,
     pub prevent_overflow: bool,
@@ -151,6 +171,52 @@ pub fn physical_to_logical(physical_width: u32, physical_height: u32, scale_fact
     )
 }
 
+pub fn logical_to_physical_size(width: u32, height: u32, scale_factor: f64) -> Option<(u32, u32)> {
+    if !scale_factor.is_finite() || scale_factor <= 0.0 || width == 0 || height == 0 {
+        return None;
+    }
+    let pw = (f64::from(width) * scale_factor).round();
+    let ph = (f64::from(height) * scale_factor).round();
+    if !pw.is_finite()
+        || !ph.is_finite()
+        || pw < 1.0
+        || ph < 1.0
+        || pw > f64::from(u32::MAX)
+        || ph > f64::from(u32::MAX)
+    {
+        return None;
+    }
+    Some((pw as u32, ph as u32))
+}
+
+pub fn is_valid_pos_coord(v: i32) -> bool {
+    (MIN_VALID_POS_PX..=MAX_ABS_POS_PX).contains(&v)
+}
+
+pub fn is_valid_position(x: i32, y: i32) -> bool {
+    is_valid_pos_coord(x) && is_valid_pos_coord(y)
+}
+
+fn sanitize_pos_value(v: &serde_json::Value) -> Option<i32> {
+    let coord = if let Some(n) = v.as_i64() {
+        i32::try_from(n).ok()?
+    } else if let Some(n) = v.as_u64() {
+        i32::try_from(n).ok()?
+    } else if let Some(f) = v.as_f64() {
+        if !f.is_finite() {
+            return None;
+        }
+        let rounded = f.round();
+        if rounded < f64::from(MIN_VALID_POS_PX) || rounded > f64::from(MAX_ABS_POS_PX) {
+            return None;
+        }
+        rounded as i32
+    } else {
+        return None;
+    };
+    is_valid_pos_coord(coord).then_some(coord)
+}
+
 impl MonitorWorkArea {
     pub fn logical_size(&self) -> Option<(u32, u32)> {
         if !self.scale_factor.is_finite()
@@ -190,10 +256,19 @@ pub fn parse_window_json(bytes: &[u8]) -> Option<WindowState> {
         Some(serde_json::Value::Bool(b)) => *b,
         Some(_) => return None,
     };
+    let (x, y) = match (
+        obj.get("x").and_then(sanitize_pos_value),
+        obj.get("y").and_then(sanitize_pos_value),
+    ) {
+        (Some(x), Some(y)) => (Some(x), Some(y)),
+        _ => (None, None),
+    };
     Some(WindowState {
         format: FORMAT,
         width,
         height,
+        x,
+        y,
         maximized,
     })
 }
@@ -257,12 +332,123 @@ pub fn is_deck_startup(deck: &DeckInfo, ui_mode: Option<&str>) -> bool {
     deck.detected
 }
 
+fn rect_intersection_size(
+    ax0: i64,
+    ay0: i64,
+    ax1: i64,
+    ay1: i64,
+    bx0: i64,
+    by0: i64,
+    bx1: i64,
+    by1: i64,
+) -> (i64, i64) {
+    let w = (ax1.min(bx1) - ax0.max(bx0)).max(0);
+    let h = (ay1.min(by1) - ay0.max(by0)).max(0);
+    (w, h)
+}
+
+fn select_target_monitor(
+    saved_x: i32,
+    saved_y: i32,
+    raw_w: u32,
+    raw_h: u32,
+    bounds: WindowBounds,
+    monitors: &[MonitorWorkArea],
+) -> Option<MonitorWorkArea> {
+    if !is_valid_position(saved_x, saved_y) {
+        return None;
+    }
+    let wx0 = i64::from(saved_x);
+    let wy0 = i64::from(saved_y);
+    let origin_phys = monitors
+        .iter()
+        .find(|m| {
+            m.logical_size().is_some()
+                && wx0 >= i64::from(m.physical_x)
+                && wx0 < i64::from(m.physical_x) + i64::from(m.physical_width)
+                && wy0 >= i64::from(m.physical_y)
+                && wy0 < i64::from(m.physical_y) + i64::from(m.physical_height)
+        })
+        .and_then(|om| {
+            let (cw, ch, _, _) = clamp_to_bounds(raw_w, raw_h, bounds, Some(*om));
+            logical_to_physical_size(cw, ch, om.scale_factor)
+        });
+    let mut best: Option<(f64, bool, usize, MonitorWorkArea)> = None;
+    for (idx, m) in monitors.iter().enumerate() {
+        if m.logical_size().is_none() {
+            continue;
+        }
+        let Some((pw, ph)) = origin_phys.or_else(|| {
+            let (cw, ch, _, _) = clamp_to_bounds(raw_w, raw_h, bounds, Some(*m));
+            logical_to_physical_size(cw, ch, m.scale_factor)
+        }) else {
+            continue;
+        };
+        let wx1 = wx0 + i64::from(pw);
+        let wy1 = wy0 + i64::from(ph);
+        let mx0 = i64::from(m.physical_x);
+        let my0 = i64::from(m.physical_y);
+        let mx1 = mx0 + i64::from(m.physical_width);
+        let my1 = my0 + i64::from(m.physical_height);
+
+        let title_h = ((TITLE_BAR_STRIP_LOGICAL_PX * m.scale_factor).round().max(1.0) as i64).min(i64::from(ph));
+        let (title_ow, title_oh) = rect_intersection_size(wx0, wy0, wx1, wy0 + title_h, mx0, my0, mx1, my1);
+        let min_title_w =
+            ((MIN_TITLE_BAR_OVERLAP_LOGICAL_PX * m.scale_factor).round().max(1.0) as i64).min(i64::from(pw));
+        if title_ow < min_title_w || title_oh < 1 {
+            continue;
+        }
+
+        let (ow, oh) = rect_intersection_size(wx0, wy0, wx1, wy1, mx0, my0, mx1, my1);
+        if ow <= 0 || oh <= 0 {
+            continue;
+        }
+        let overlap_fraction = (ow as f64 * oh as f64) / (f64::from(pw) * f64::from(ph));
+        let contains_origin = wx0 >= mx0 && wx0 < mx1 && wy0 >= my0 && wy0 < my1;
+
+        let better = match best {
+            None => true,
+            Some((best_frac, best_origin, best_idx, _)) => {
+                if overlap_fraction > best_frac + 1e-6 {
+                    true
+                } else if (overlap_fraction - best_frac).abs() <= 1e-6 {
+                    (contains_origin, std::cmp::Reverse(idx)) > (best_origin, std::cmp::Reverse(best_idx))
+                } else {
+                    false
+                }
+            }
+        };
+        if better {
+            best = Some((overlap_fraction, contains_origin, idx, *m));
+        }
+    }
+    best.map(|(_, _, _, m)| m)
+}
+
+fn clamp_position_to_work_area(
+    saved_x: i32,
+    saved_y: i32,
+    phys_w: u32,
+    phys_h: u32,
+    work_area: MonitorWorkArea,
+) -> (i32, i32) {
+    let mx0 = i64::from(work_area.physical_x);
+    let my0 = i64::from(work_area.physical_y);
+    let max_x = mx0 + (i64::from(work_area.physical_width) - i64::from(phys_w)).max(0);
+    let max_y = my0 + (i64::from(work_area.physical_height) - i64::from(phys_h)).max(0);
+    (
+        i64::from(saved_x).clamp(mx0, max_x) as i32,
+        i64::from(saved_y).clamp(my0, max_y) as i32,
+    )
+}
+
 pub fn plan_startup_window(
     loaded: Option<WindowState>,
     bounds: WindowBounds,
-    work_area: Option<MonitorWorkArea>,
+    monitors: &[MonitorWorkArea],
     deck: &DeckInfo,
     ui_mode: Option<&str>,
+    position_supported: bool,
 ) -> StartupPlan {
     let deck_mode = is_deck_startup(deck, ui_mode);
     if deck_mode {
@@ -271,6 +457,8 @@ pub fn plan_startup_window(
             height: bounds.default_height,
             min_width: bounds.min_width,
             min_height: bounds.min_height,
+            position: None,
+            target_physical_size: None,
             maximized: false,
             center: false,
             prevent_overflow: false,
@@ -279,20 +467,61 @@ pub fn plan_startup_window(
         };
     }
     let raw = loaded.unwrap_or_else(|| WindowState::default_with(bounds));
-    let (width, height, min_width, min_height) = clamp_to_bounds(raw.width, raw.height, bounds, work_area);
-    let has_work_area = work_area.and_then(|m| m.logical_size()).is_some();
+    let primary_area = monitors.iter().find(|m| m.logical_size().is_some()).copied();
+    let target = if position_supported
+        && let (Some(sx), Some(sy)) = (raw.x, raw.y)
+    {
+        select_target_monitor(sx, sy, raw.width, raw.height, bounds, monitors).map(|m| (sx, sy, m))
+    } else {
+        None
+    };
+
+    if let Some((sx, sy, target_area)) = target {
+        let (width, height, min_width, min_height) = clamp_to_bounds(raw.width, raw.height, bounds, Some(target_area));
+        let phys_size = logical_to_physical_size(width, height, target_area.scale_factor);
+        let pos = phys_size.map(|(pw, ph)| clamp_position_to_work_area(sx, sy, pw, ph, target_area));
+        return StartupPlan {
+            width,
+            height,
+            min_width,
+            min_height,
+            position: pos,
+            target_physical_size: phys_size,
+            maximized: raw.maximized,
+            center: false,
+            // Do not let wry's builder clamp against primary_monitor() when opening on a secondary monitor.
+            prevent_overflow: false,
+            initial_state: WindowState {
+                format: FORMAT,
+                width,
+                height,
+                x: pos.map(|(x, _)| x),
+                y: pos.map(|(_, y)| y),
+                maximized: raw.maximized,
+            },
+            deck_mode: false,
+        };
+    }
+
+    let (width, height, min_width, min_height) = clamp_to_bounds(raw.width, raw.height, bounds, primary_area);
+    let has_work_area = primary_area.is_some();
+    let (init_x, init_y) = if position_supported { (None, None) } else { (raw.x, raw.y) };
     StartupPlan {
         width,
         height,
         min_width,
         min_height,
+        position: None,
+        target_physical_size: None,
         maximized: raw.maximized,
-        center: has_work_area,
+        center: position_supported && has_work_area,
         prevent_overflow: has_work_area,
         initial_state: WindowState {
             format: FORMAT,
             width,
             height,
+            x: init_x,
+            y: init_y,
             maximized: raw.maximized,
         },
         deck_mode: false,
@@ -303,6 +532,11 @@ pub fn apply_sample(current: WindowState, sample: WindowSample) -> Option<Window
     if !sample.visible || sample.minimized || sample.fullscreen {
         return None;
     }
+    if let Some((x, y)) = sample.position
+        && !is_valid_position(x, y)
+    {
+        return None;
+    }
     if sample.maximized {
         if current.maximized {
             return None;
@@ -311,6 +545,8 @@ pub fn apply_sample(current: WindowState, sample: WindowSample) -> Option<Window
             format: FORMAT,
             width: current.width,
             height: current.height,
+            x: current.x,
+            y: current.y,
             maximized: true,
         });
     }
@@ -318,10 +554,16 @@ pub fn apply_sample(current: WindowState, sample: WindowSample) -> Option<Window
     if w < MIN_SAMPLE_LOGICAL_PX || h < MIN_SAMPLE_LOGICAL_PX {
         return None;
     }
+    let (x, y) = match sample.position {
+        Some((px, py)) => (Some(px), Some(py)),
+        None => (current.x, current.y),
+    };
     let next = WindowState {
         format: FORMAT,
         width: w,
         height: h,
+        x,
+        y,
         maximized: false,
     };
     (next != current).then_some(next)
@@ -378,23 +620,93 @@ fn read_startup_ui_mode(dirs: Option<&DataDirs>) -> Option<String> {
     setting.ui_mode.filter(|m| m == "deck" || m == "desktop")
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn is_wayland_env(wayland_display: Option<&str>, gdk_backend: Option<&str>) -> bool {
+    if let Some(backend) = gdk_backend.and_then(|v| v.split(',').next()).map(str::trim)
+        && !backend.is_empty()
+    {
+        if backend.eq_ignore_ascii_case("x11") {
+            return false;
+        }
+        if backend.eq_ignore_ascii_case("wayland") {
+            return wayland_display.is_some_and(|v| !v.trim().is_empty());
+        }
+    }
+    wayland_display.is_some_and(|v| !v.trim().is_empty())
+}
+
+#[cfg(target_os = "linux")]
+fn is_wayland_display() -> bool {
+    use gtk::gdk::prelude::DisplayExtManual;
+    if let Some(d) = gtk::gdk::Display::default() {
+        return d.backend().is_wayland();
+    }
+    is_wayland_env(
+        std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+        std::env::var("GDK_BACKEND").ok().as_deref(),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn is_wayland_window<R: tauri::Runtime>(window: &tauri::Window<R>) -> bool {
+    use gtk::gdk::prelude::DisplayExtManual;
+    use gtk::prelude::WidgetExt;
+    if let Ok(gw) = window.gtk_window() {
+        return gw.display().backend().is_wayland();
+    }
+    is_wayland_display()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_wayland_display() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_wayland_window<R: tauri::Runtime>(_window: &tauri::Window<R>) -> bool {
+    false
+}
+
 fn monitor_work_area_of(m: &tauri::Monitor) -> MonitorWorkArea {
-    let work = m.work_area().size;
-    let size = if work.width > 0 && work.height > 0 { work } else { *m.size() };
+    let work = m.work_area();
+    let (pos, size) = if work.size.width > 0 && work.size.height > 0 {
+        (work.position, work.size)
+    } else {
+        (*m.position(), *m.size())
+    };
     MonitorWorkArea {
+        physical_x: pos.x,
+        physical_y: pos.y,
         physical_width: size.width,
         physical_height: size.height,
         scale_factor: m.scale_factor(),
     }
 }
 
-fn target_monitor_work_area<R: tauri::Runtime>(app: &tauri::App<R>) -> Option<MonitorWorkArea> {
-    let m = app
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| app.available_monitors().ok().and_then(|mut v| v.drain(..).next()))?;
-    Some(monitor_work_area_of(&m))
+fn collect_monitor_work_areas<R: tauri::Runtime>(app: &tauri::App<R>) -> Vec<MonitorWorkArea> {
+    let mut out = Vec::new();
+    if let Ok(Some(primary)) = app.primary_monitor() {
+        let area = monitor_work_area_of(&primary);
+        if area.logical_size().is_some() {
+            out.push(area);
+        }
+    }
+    if let Ok(avail) = app.available_monitors() {
+        for m in avail {
+            let area = monitor_work_area_of(&m);
+            if area.logical_size().is_some()
+                && !out.iter().any(|existing| {
+                    existing.physical_x == area.physical_x
+                        && existing.physical_y == area.physical_y
+                        && existing.physical_width == area.physical_width
+                        && existing.physical_height == area.physical_height
+                })
+            {
+                out.push(area);
+            }
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -404,12 +716,17 @@ struct PostBuildClamp {
     center: bool,
 }
 
-fn plan_post_build_clamp(plan: &StartupPlan, bounds: WindowBounds, post_area: MonitorWorkArea) -> Option<PostBuildClamp> {
+fn plan_post_build_clamp(
+    plan: &StartupPlan,
+    bounds: WindowBounds,
+    post_area: MonitorWorkArea,
+    position_supported: bool,
+) -> Option<PostBuildClamp> {
     post_area.logical_size()?;
     let (cw, ch, mw, mh) = clamp_to_bounds(plan.width, plan.height, bounds, Some(post_area));
     let min_size = (mw != plan.min_width || mh != plan.min_height).then_some((mw, mh));
     let size = (!plan.maximized && (cw != plan.width || ch != plan.height)).then_some((cw, ch));
-    let center = !plan.maximized;
+    let center = !plan.maximized && position_supported;
     (min_size.is_some() || size.is_some() || center).then_some(PostBuildClamp { min_size, size, center })
 }
 
@@ -435,9 +752,10 @@ pub fn create_main_window<R: tauri::Runtime>(app: &mut tauri::App<R>) -> tauri::
         LoadOutcome::Valid(s) => Some(s),
         LoadOutcome::Missing | LoadOutcome::Invalid => None,
     };
-    let work_area = target_monitor_work_area(app);
+    let monitors = collect_monitor_work_areas(app);
+    let position_supported = !is_wayland_display();
     let deck = crate::deck::detect::current();
-    let plan = plan_startup_window(loaded, bounds, work_area, &deck, ui_mode.as_deref());
+    let plan = plan_startup_window(loaded, bounds, &monitors, &deck, ui_mode.as_deref(), position_supported);
 
     {
         let mut t = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -455,25 +773,59 @@ pub fn create_main_window<R: tauri::Runtime>(app: &mut tauri::App<R>) -> tauri::
         t.exiting = false;
     }
 
+    let want_visible = base.visible;
+    let defer_show = plan.position.is_some();
     let mut cfg = base;
     cfg.create = true;
+    cfg.x = None;
+    cfg.y = None;
     cfg.width = f64::from(plan.width);
     cfg.height = f64::from(plan.height);
-    cfg.min_width = Some(f64::from(plan.min_width));
-    cfg.min_height = Some(f64::from(plan.min_height));
-    cfg.maximized = plan.maximized;
-    cfg.center = plan.center;
-    if plan.prevent_overflow {
-        cfg.prevent_overflow = Some(tauri::utils::config::PreventOverflowConfig::Enable(true));
+    if defer_show {
+        // Position via PhysicalPosition after build so mixed-DPI monitors do not use LogicalPosition, and apply
+        // normal position + normal size before showing or maximizing so unmaximize restores to the target monitor.
+        cfg.min_width = None;
+        cfg.min_height = None;
+        cfg.center = false;
+        cfg.maximized = false;
+        cfg.visible = false;
+        cfg.prevent_overflow = None;
+    } else {
+        cfg.min_width = Some(f64::from(plan.min_width));
+        cfg.min_height = Some(f64::from(plan.min_height));
+        cfg.maximized = plan.maximized;
+        cfg.center = plan.center;
+        if plan.prevent_overflow {
+            cfg.prevent_overflow = Some(tauri::utils::config::PreventOverflowConfig::Enable(true));
+        }
     }
 
     let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?.build()?;
-    if !plan.deck_mode
-        && work_area.is_none()
+    if let Some((x, y)) = plan.position {
+        let _ = w.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)));
+        if cfg!(windows)
+            && let Some((pw, ph)) = plan.target_physical_size
+        {
+            let _ = w.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(pw, ph)));
+        } else {
+            let _ = w.set_size(tauri::LogicalSize::new(f64::from(plan.width), f64::from(plan.height)));
+        }
+        let _ = w.set_min_size(Some(tauri::LogicalSize::new(
+            f64::from(plan.min_width),
+            f64::from(plan.min_height),
+        )));
+        if want_visible {
+            let _ = w.show();
+            if plan.maximized {
+                let _ = w.maximize();
+            }
+        }
+    } else if !plan.deck_mode
+        && monitors.is_empty()
         && let Ok(Some(m)) = w.current_monitor()
     {
         let post_area = monitor_work_area_of(&m);
-        if let Some(adjust) = plan_post_build_clamp(&plan, bounds, post_area) {
+        if let Some(adjust) = plan_post_build_clamp(&plan, bounds, post_area, position_supported) {
             if let Some((mw, mh)) = adjust.min_size {
                 let _ = w.set_min_size(Some(tauri::LogicalSize::new(f64::from(mw), f64::from(mh))));
             }
@@ -493,6 +845,7 @@ pub fn create_main_window<R: tauri::Runtime>(app: &mut tauri::App<R>) -> tauri::
 
 fn build_sample<E>(
     size: Result<tauri::PhysicalSize<u32>, E>,
+    position: Option<Result<tauri::PhysicalPosition<i32>, E>>,
     scale: Result<f64, E>,
     maximized: Result<bool, E>,
     minimized: Result<bool, E>,
@@ -503,6 +856,7 @@ fn build_sample<E>(
     Some(WindowSample {
         physical_width: size.width,
         physical_height: size.height,
+        position: position.and_then(Result::ok).map(|p| (p.x, p.y)),
         scale_factor: scale.ok()?,
         maximized: maximized.ok()?,
         minimized: minimized.ok()?,
@@ -512,8 +866,10 @@ fn build_sample<E>(
 }
 
 fn read_sample<R: tauri::Runtime>(window: &tauri::Window<R>) -> Option<WindowSample> {
+    let position = (!is_wayland_window(window)).then(|| window.outer_position());
     build_sample(
         window.inner_size(),
+        position,
         window.scale_factor(),
         window.is_maximized(),
         window.is_minimized(),
@@ -668,7 +1024,12 @@ pub fn on_window_event<R: tauri::Runtime>(window: &tauri::Window<R>, event: &tau
         return;
     }
     match event {
-        tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. } => {
+        tauri::WindowEvent::Resized(_)
+        | tauri::WindowEvent::Moved(_)
+        | tauri::WindowEvent::ScaleFactorChanged { .. } => {
+            if matches!(event, tauri::WindowEvent::Moved(_)) && is_wayland_window(window) {
+                return;
+            }
             use tauri::Manager;
             schedule_debounce(window.app_handle());
         }
@@ -771,11 +1132,35 @@ mod tests {
         WindowSample {
             physical_width: w,
             physical_height: h,
+            position: None,
             scale_factor: scale,
             maximized: false,
             minimized: false,
             fullscreen: false,
             visible: true,
+        }
+    }
+
+    fn sample_normal_at(w: u32, h: u32, x: i32, y: i32, scale: f64) -> WindowSample {
+        WindowSample {
+            physical_width: w,
+            physical_height: h,
+            position: Some((x, y)),
+            scale_factor: scale,
+            maximized: false,
+            minimized: false,
+            fullscreen: false,
+            visible: true,
+        }
+    }
+
+    fn mon(x: i32, y: i32, w: u32, h: u32, scale: f64) -> MonitorWorkArea {
+        MonitorWorkArea {
+            physical_x: x,
+            physical_y: y,
+            physical_width: w,
+            physical_height: h,
+            scale_factor: scale,
         }
     }
 
@@ -790,11 +1175,16 @@ mod tests {
         let resized = apply_sample(initial, sample_normal(1440, 900, 1.0)).expect("normal resize updates state");
         assert_eq!(
             resized,
-            WindowState { format: FORMAT, width: 1440, height: 900, maximized: false }
+            WindowState { format: FORMAT, width: 1440, height: 900, x: None, y: None, maximized: false }
         );
 
         write_window_state(&path, resized).unwrap();
         assert_eq!(read_window_state(&path), LoadOutcome::Valid(resized));
+
+        // Serialization omits x/y when None so legacy format stays clean.
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("\"x\""), "unexpected x field in {text}");
+        assert!(!text.contains("\"y\""), "unexpected y field in {text}");
 
         // Atomic write leaves no stray temporary files behind.
         let names: Vec<String> = std::fs::read_dir(path.parent().unwrap())
@@ -804,15 +1194,11 @@ mod tests {
             .collect();
         assert_eq!(names, ["window.json"]);
 
-        let plan = plan_startup_window(
-            Some(resized),
-            WindowBounds::default(),
-            Some(MonitorWorkArea { physical_width: 1920, physical_height: 1040, scale_factor: 1.0 }),
-            &desktop_info(),
-            None,
-        );
+        let monitors = [mon(0, 0, 1920, 1040, 1.0)];
+        let plan = plan_startup_window(Some(resized), WindowBounds::default(), &monitors, &desktop_info(), None, true);
         assert_eq!(plan.width, 1440);
         assert_eq!(plan.height, 900);
+        assert_eq!(plan.position, None);
         assert!(!plan.maximized);
         assert!(plan.center);
         assert!(plan.prevent_overflow);
@@ -820,13 +1206,245 @@ mod tests {
     }
 
     #[test]
-    fn maximize_preserves_unmaximized_size_and_unmaximize_updates_it() {
-        let normal = WindowState { format: FORMAT, width: 1360, height: 840, maximized: false };
+    fn legacy_window_json_without_position_loads_and_opens_centered() {
+        let legacy = br#"{"format": 1, "width": 1380, "height": 860, "maximized": false}"#;
+        let parsed = parse_window_json(legacy).expect("legacy window.json parses");
+        assert_eq!(
+            parsed,
+            WindowState { format: FORMAT, width: 1380, height: 860, x: None, y: None, maximized: false }
+        );
+
+        // Serde deserialization also handles legacy files without x/y.
+        let serde_parsed: WindowState = serde_json::from_slice(legacy).unwrap();
+        assert_eq!(serde_parsed, parsed);
+
+        let monitors = [mon(0, 0, 1920, 1040, 1.0)];
+        let plan = plan_startup_window(Some(parsed), WindowBounds::default(), &monitors, &desktop_info(), None, true);
+        assert_eq!((plan.width, plan.height, plan.maximized), (1380, 860, false));
+        assert_eq!(plan.position, None);
+        assert!(plan.center);
+        assert!(plan.prevent_overflow);
+    }
+
+    #[test]
+    fn saved_position_on_primary_monitor_restores_exact_coordinates() {
+        let t = Tmp::new("pos-primary");
+        let path = state_path(&DataDirs::at(t.0.join("data")));
+        let initial = WindowState::default();
+        let moved = apply_sample(initial, sample_normal_at(1440, 900, 180, 95, 1.0))
+            .expect("normal move+resize updates state");
+        assert_eq!(
+            moved,
+            WindowState {
+                format: FORMAT,
+                width: 1440,
+                height: 900,
+                x: Some(180),
+                y: Some(95),
+                maximized: false,
+            }
+        );
+
+        write_window_state(&path, moved).unwrap();
+        assert_eq!(read_window_state(&path), LoadOutcome::Valid(moved));
+
+        let monitors = [mon(0, 0, 1920, 1040, 1.0)];
+        let plan = plan_startup_window(Some(moved), WindowBounds::default(), &monitors, &desktop_info(), None, true);
+        assert_eq!(plan.width, 1440);
+        assert_eq!(plan.height, 900);
+        assert_eq!(plan.position, Some((180, 95)));
+        assert_eq!(plan.target_physical_size, Some((1440, 900)));
+        assert!(!plan.center);
+        assert!(!plan.prevent_overflow);
+        assert!(!plan.maximized);
+        assert_eq!(plan.initial_state, moved);
+    }
+
+    #[test]
+    fn multi_monitor_negative_coordinates_and_mixed_dpi_restore_onto_matching_monitor() {
+        let primary = mon(0, 0, 1920, 1040, 1.0);
+        let left = mon(-1920, 0, 1920, 1040, 1.0);
+        let top = mon(0, -1080, 1920, 1040, 1.0);
+        let right_hidpi_15 = mon(1920, 0, 3840, 2100, 1.5);
+        let right_hidpi_20 = mon(1920, 0, 3840, 2100, 2.0);
+        let monitors = [primary, left, top, right_hidpi_15];
+
+        // Left monitor negative X.
+        let on_left = WindowState {
+            format: FORMAT,
+            width: 1280,
+            height: 800,
+            x: Some(-1700),
+            y: Some(120),
+            maximized: false,
+        };
+        let plan_left = plan_startup_window(Some(on_left), WindowBounds::default(), &monitors, &desktop_info(), None, true);
+        assert_eq!(plan_left.position, Some((-1700, 120)));
+        assert_eq!(plan_left.target_physical_size, Some((1280, 800)));
+        assert!(!plan_left.center);
+
+        // Top monitor negative Y.
+        let on_top = WindowState {
+            format: FORMAT,
+            width: 1280,
+            height: 800,
+            x: Some(240),
+            y: Some(-960),
+            maximized: false,
+        };
+        let plan_top = plan_startup_window(Some(on_top), WindowBounds::default(), &monitors, &desktop_info(), None, true);
+        assert_eq!(plan_top.position, Some((240, -960)));
+        assert_eq!(plan_top.target_physical_size, Some((1280, 800)));
+        assert!(!plan_top.center);
+
+        // Mixed-DPI secondary monitor (1.5x): 1280x800 logical -> 1920x1200 physical.
+        let on_right_15 = WindowState {
+            format: FORMAT,
+            width: 1280,
+            height: 800,
+            x: Some(2200),
+            y: Some(150),
+            maximized: false,
+        };
+        let plan_15 = plan_startup_window(Some(on_right_15), WindowBounds::default(), &monitors, &desktop_info(), None, true);
+        assert_eq!(plan_15.position, Some((2200, 150)));
+        assert_eq!(plan_15.target_physical_size, Some((1920, 1200)));
+        assert!(!plan_15.center);
+
+        // Mixed-DPI straddle: 720 logical px on 1.0x primary vs 560 logical px on 2.0x secondary -> primary wins.
+        let straddle_monitors = [primary, right_hidpi_20];
+        let straddle = WindowState {
+            format: FORMAT,
+            width: 1280,
+            height: 800,
+            x: Some(1200),
+            y: Some(100),
+            maximized: false,
+        };
+        let plan_straddle =
+            plan_startup_window(Some(straddle), WindowBounds::default(), &straddle_monitors, &desktop_info(), None, true);
+        // Clamped onto primary (0..1920 - 1280 = 640).
+        assert_eq!(plan_straddle.position, Some((640, 100)));
+        assert_eq!(plan_straddle.target_physical_size, Some((1280, 800)));
+    }
+
+    #[test]
+    fn unplugged_secondary_monitor_falls_back_to_centered_preserving_size_and_maximized() {
+        let primary_only = [mon(0, 0, 1920, 1040, 1.0)];
+
+        // Far off on an unplugged right monitor -> centers on primary, keeps size & maximized.
+        let unplugged_right = WindowState {
+            format: FORMAT,
+            width: 1440,
+            height: 900,
+            x: Some(2500),
+            y: Some(120),
+            maximized: true,
+        };
+        let plan = plan_startup_window(Some(unplugged_right), WindowBounds::default(), &primary_only, &desktop_info(), None, true);
+        assert_eq!((plan.width, plan.height, plan.maximized), (1440, 900, true));
+        assert_eq!(plan.position, None);
+        assert!(plan.center);
+        assert!(plan.prevent_overflow);
+        assert_eq!(plan.initial_state.x, None);
+        assert_eq!(plan.initial_state.y, None);
+
+        // Only 7px Windows drop-shadow touches primary from unplugged right monitor -> falls back to centered.
+        let shadow_touch = WindowState {
+            format: FORMAT,
+            width: 1280,
+            height: 800,
+            x: Some(1913),
+            y: Some(100),
+            maximized: false,
+        };
+        let plan_shadow =
+            plan_startup_window(Some(shadow_touch), WindowBounds::default(), &primary_only, &desktop_info(), None, true);
+        assert_eq!(plan_shadow.position, None);
+        assert!(plan_shadow.center);
+
+        // Window stranded on unplugged top monitor whose bottom edge crosses y=0 while title bar is off-screen.
+        let unplugged_top_bleed = WindowState {
+            format: FORMAT,
+            width: 1280,
+            height: 800,
+            x: Some(100),
+            y: Some(-760),
+            maximized: false,
+        };
+        let plan_top_bleed = plan_startup_window(
+            Some(unplugged_top_bleed),
+            WindowBounds::default(),
+            &primary_only,
+            &desktop_info(),
+            None,
+            true,
+        );
+        assert_eq!(plan_top_bleed.position, None);
+        assert!(plan_top_bleed.center);
+    }
+
+    #[test]
+    fn partial_offscreen_and_taskbar_overlap_clamp_into_work_area() {
+        let primary = [mon(0, 0, 1920, 1040, 1.0)];
+
+        // Partially off left edge.
+        let off_left = WindowState { format: FORMAT, width: 1280, height: 800, x: Some(-200), y: Some(100), maximized: false };
+        assert_eq!(
+            plan_startup_window(Some(off_left), WindowBounds::default(), &primary, &desktop_info(), None, true).position,
+            Some((0, 100))
+        );
+
+        // Partially off right edge (1920 - 1280 = 640).
+        let off_right = WindowState { format: FORMAT, width: 1280, height: 800, x: Some(900), y: Some(100), maximized: false };
+        assert_eq!(
+            plan_startup_window(Some(off_right), WindowBounds::default(), &primary, &desktop_info(), None, true).position,
+            Some((640, 100))
+        );
+
+        // Overlapping bottom taskbar (1040 - 800 = 240).
+        let behind_bottom_bar =
+            WindowState { format: FORMAT, width: 1280, height: 800, x: Some(100), y: Some(500), maximized: false };
+        assert_eq!(
+            plan_startup_window(Some(behind_bottom_bar), WindowBounds::default(), &primary, &desktop_info(), None, true).position,
+            Some((100, 240))
+        );
+
+        // Top taskbar (y: 48..1040) and left taskbar (x: 60..1920).
+        let top_left_taskbars = [mon(60, 48, 1860, 992, 1.0)];
+        let under_bars =
+            WindowState { format: FORMAT, width: 1280, height: 800, x: Some(10), y: Some(20), maximized: false };
+        assert_eq!(
+            plan_startup_window(Some(under_bars), WindowBounds::default(), &top_left_taskbars, &desktop_info(), None, true).position,
+            Some((60, 48))
+        );
+
+        // Negative-origin monitor clamping.
+        let neg_mon = [mon(-1920, -1080, 1920, 1040, 1.0)];
+        let off_neg =
+            WindowState { format: FORMAT, width: 1280, height: 800, x: Some(-2100), y: Some(-500), maximized: false };
+        assert_eq!(
+            plan_startup_window(Some(off_neg), WindowBounds::default(), &neg_mon, &desktop_info(), None, true).position,
+            Some((-1920, -840))
+        );
+    }
+
+    #[test]
+    fn maximize_preserves_unmaximized_size_and_position_and_unmaximize_updates_both() {
+        let normal = WindowState {
+            format: FORMAT,
+            width: 1360,
+            height: 840,
+            x: Some(2120),
+            y: Some(110),
+            maximized: false,
+        };
         let maxed = apply_sample(
             normal,
             WindowSample {
-                physical_width: 1920,
-                physical_height: 1040,
+                physical_width: 2560,
+                physical_height: 1400,
+                position: Some((1912, -8)),
                 scale_factor: 1.0,
                 maximized: true,
                 minimized: false,
@@ -837,17 +1455,25 @@ mod tests {
         .expect("maximizing updates maximized flag");
         assert_eq!(
             maxed,
-            WindowState { format: FORMAT, width: 1360, height: 840, maximized: true },
-            "maximized work-area dimensions must never overwrite the saved normal size"
+            WindowState {
+                format: FORMAT,
+                width: 1360,
+                height: 840,
+                x: Some(2120),
+                y: Some(110),
+                maximized: true,
+            },
+            "maximized work-area bounds must never overwrite the saved normal size or position"
         );
 
-        // Further resize reports while still maximized are no-ops.
+        // Further move/resize reports while still maximized are no-ops.
         assert_eq!(
             apply_sample(
                 maxed,
                 WindowSample {
                     physical_width: 2560,
                     physical_height: 1400,
+                    position: Some((0, 0)),
                     scale_factor: 1.0,
                     maximized: true,
                     minimized: false,
@@ -858,52 +1484,74 @@ mod tests {
             None
         );
 
-        // Startup plan while maximized applies saved normal size AND maximized=true so unmaximizing restores 1360x840.
-        let plan = plan_startup_window(
-            Some(maxed),
-            WindowBounds::default(),
-            Some(MonitorWorkArea { physical_width: 1920, physical_height: 1040, scale_factor: 1.0 }),
-            &desktop_info(),
-            None,
-        );
-        assert_eq!((plan.width, plan.height, plan.maximized), (1360, 840, true));
+        // Startup plan while maximized applies saved normal size AND normal position on target monitor + maximized=true
+        // so maximizing opens on the right monitor and unmaximizing restores (2120, 110, 1360x840).
+        let monitors = [mon(0, 0, 1920, 1040, 1.0), mon(1920, 0, 2560, 1400, 1.0)];
+        let plan = plan_startup_window(Some(maxed), WindowBounds::default(), &monitors, &desktop_info(), None, true);
+        assert_eq!((plan.width, plan.height, plan.position, plan.maximized), (1360, 840, Some((2120, 110)), true));
+        assert!(!plan.center);
 
-        // Unmaximizing to a new normal size updates width, height, and maximized=false.
-        let unmaxed = apply_sample(maxed, sample_normal(1500, 920, 1.0)).expect("unmaximize updates normal size");
+        // Unmaximizing to a new normal size and position updates width, height, x, y, and maximized=false.
+        let unmaxed = apply_sample(maxed, sample_normal_at(1500, 920, 2250, 160, 1.0))
+            .expect("unmaximize updates normal bounds");
         assert_eq!(
             unmaxed,
-            WindowState { format: FORMAT, width: 1500, height: 920, maximized: false }
+            WindowState {
+                format: FORMAT,
+                width: 1500,
+                height: 920,
+                x: Some(2250),
+                y: Some(160),
+                maximized: false,
+            }
         );
     }
 
     #[test]
-    fn minimize_zero_fullscreen_and_hidden_samples_are_ignored() {
-        let base_maxed = WindowState { format: FORMAT, width: 1400, height: 880, maximized: true };
-        // Windows tao reports 0x0 and clears WindowFlags::MAXIMIZED during minimize: minimized=true must preserve everything.
+    fn minimize_sentinel_zero_fullscreen_and_hidden_samples_are_ignored() {
+        let base_maxed = WindowState {
+            format: FORMAT,
+            width: 1400,
+            height: 880,
+            x: Some(220),
+            y: Some(140),
+            maximized: true,
+        };
+        // Windows tao reports 0x0 / (-32000, -32000) and clears MAXIMIZED during minimize: must preserve everything.
         for sample in [
-            WindowSample { physical_width: 0, physical_height: 0, scale_factor: 1.0, maximized: false, minimized: true, fullscreen: false, visible: true },
-            WindowSample { physical_width: 160, physical_height: 28, scale_factor: 1.0, maximized: false, minimized: true, fullscreen: false, visible: true },
-            WindowSample { physical_width: 1280, physical_height: 800, scale_factor: 1.0, maximized: false, minimized: true, fullscreen: false, visible: true },
-            WindowSample { physical_width: 0, physical_height: 0, scale_factor: 1.0, maximized: false, minimized: false, fullscreen: false, visible: true },
-            WindowSample { physical_width: 120, physical_height: 90, scale_factor: 1.0, maximized: false, minimized: false, fullscreen: false, visible: true },
-            WindowSample { physical_width: 1920, physical_height: 1080, scale_factor: 1.0, maximized: false, minimized: false, fullscreen: true, visible: true },
-            WindowSample { physical_width: 1024, physical_height: 640, scale_factor: 1.0, maximized: false, minimized: false, fullscreen: false, visible: false },
-            WindowSample { physical_width: 1280, physical_height: 800, scale_factor: f64::NAN, maximized: false, minimized: false, fullscreen: false, visible: true },
-            WindowSample { physical_width: 1280, physical_height: 800, scale_factor: 0.0, maximized: false, minimized: false, fullscreen: false, visible: true },
+            WindowSample { physical_width: 0, physical_height: 0, position: Some((-32000, -32000)), scale_factor: 1.0, maximized: false, minimized: true, fullscreen: false, visible: true },
+            WindowSample { physical_width: 160, physical_height: 28, position: Some((-32000, -32000)), scale_factor: 1.0, maximized: false, minimized: true, fullscreen: false, visible: true },
+            WindowSample { physical_width: 1280, physical_height: 800, position: Some((220, 140)), scale_factor: 1.0, maximized: false, minimized: true, fullscreen: false, visible: true },
+            WindowSample { physical_width: 1280, physical_height: 800, position: Some((-32000, -32000)), scale_factor: 1.0, maximized: false, minimized: false, fullscreen: false, visible: true },
+            WindowSample { physical_width: 1280, physical_height: 800, position: Some((-30_000, 100)), scale_factor: 1.0, maximized: false, minimized: false, fullscreen: false, visible: true },
+            WindowSample { physical_width: 1280, physical_height: 800, position: Some((1_000_001, 100)), scale_factor: 1.0, maximized: false, minimized: false, fullscreen: false, visible: true },
+            WindowSample { physical_width: 0, physical_height: 0, position: Some((100, 100)), scale_factor: 1.0, maximized: false, minimized: false, fullscreen: false, visible: true },
+            WindowSample { physical_width: 120, physical_height: 90, position: Some((100, 100)), scale_factor: 1.0, maximized: false, minimized: false, fullscreen: false, visible: true },
+            WindowSample { physical_width: 1920, physical_height: 1080, position: Some((0, 0)), scale_factor: 1.0, maximized: false, minimized: false, fullscreen: true, visible: true },
+            WindowSample { physical_width: 1024, physical_height: 640, position: Some((100, 100)), scale_factor: 1.0, maximized: false, minimized: false, fullscreen: false, visible: false },
+            WindowSample { physical_width: 1280, physical_height: 800, position: Some((100, 100)), scale_factor: f64::NAN, maximized: false, minimized: false, fullscreen: false, visible: true },
+            WindowSample { physical_width: 1280, physical_height: 800, position: Some((100, 100)), scale_factor: 0.0, maximized: false, minimized: false, fullscreen: false, visible: true },
         ] {
             assert_eq!(apply_sample(base_maxed, sample), None, "ignored {sample:?}");
         }
         // Sanity check that a normal visible unminimized sample against the same base DOES update.
         assert_eq!(
-            apply_sample(base_maxed, sample_normal(1400, 880, 1.0)),
-            Some(WindowState { format: FORMAT, width: 1400, height: 880, maximized: false })
+            apply_sample(base_maxed, sample_normal_at(1400, 880, 220, 140, 1.0)),
+            Some(WindowState {
+                format: FORMAT,
+                width: 1400,
+                height: 880,
+                x: Some(220),
+                y: Some(140),
+                maximized: false,
+            })
         );
     }
 
     #[test]
     fn min_size_clamp_enforces_tauri_minimums() {
         let bounds = WindowBounds::default();
-        let monitor = Some(MonitorWorkArea { physical_width: 1920, physical_height: 1040, scale_factor: 1.0 });
+        let monitor = Some(mon(0, 0, 1920, 1040, 1.0));
         let (w, h, mw, mh) = clamp_to_bounds(500, 300, bounds, monitor);
         assert_eq!((w, h, mw, mh), (1024, 640, 1024, 640));
 
@@ -917,7 +1565,7 @@ mod tests {
         let bounds = WindowBounds::default();
 
         // 1.5x HiDPI: 2560x1440 physical work area -> 1706x960 logical.
-        let hi_15 = MonitorWorkArea { physical_width: 2560, physical_height: 1440, scale_factor: 1.5 };
+        let hi_15 = mon(0, 0, 2560, 1440, 1.5);
         assert_eq!(hi_15.logical_size(), Some((1706, 960)));
         let (w, h, mw, mh) = clamp_to_bounds(2200, 1300, bounds, Some(hi_15));
         assert_eq!((w, h, mw, mh), (1706, 960, 1024, 640));
@@ -929,22 +1577,24 @@ mod tests {
 
         // 2.0x HiDPI on 1920x1040 work area -> 960x520 logical (smaller than minWidth 1024x640).
         // Must clamp both restored size and effective min constraints so window never overflows screen.
-        let hi_20_small = MonitorWorkArea { physical_width: 1920, physical_height: 1040, scale_factor: 2.0 };
+        let hi_20_small = mon(0, 0, 1920, 1040, 2.0);
         assert_eq!(hi_20_small.logical_size(), Some((960, 520)));
         let (w, h, mw, mh) = clamp_to_bounds(1280, 800, bounds, Some(hi_20_small));
         assert_eq!((w, h, mw, mh), (960, 520, 960, 520));
 
         // Zero or invalid monitor dimensions fall back cleanly without crashing or clamping to 0.
-        let zero_mon = MonitorWorkArea { physical_width: 0, physical_height: 0, scale_factor: 1.0 };
-        assert_eq!(zero_mon.logical_size(), None);
+        let zero_mon = [mon(0, 0, 0, 0, 1.0)];
+        assert_eq!(zero_mon[0].logical_size(), None);
         let plan = plan_startup_window(
-            Some(WindowState { format: FORMAT, width: 1500, height: 950, maximized: false }),
+            Some(WindowState { format: FORMAT, width: 1500, height: 950, x: Some(100), y: Some(100), maximized: false }),
             bounds,
-            Some(zero_mon),
+            &zero_mon,
             &desktop_info(),
             None,
+            true,
         );
         assert_eq!((plan.width, plan.height), (1500, 950));
+        assert_eq!(plan.position, None);
         assert!(!plan.prevent_overflow);
         assert!(!plan.center);
     }
@@ -977,11 +1627,42 @@ mod tests {
             assert_eq!(parse_window_json(bad), None, "expected fallback for {:?}", String::from_utf8_lossy(bad));
         }
 
+        // Corrupt, missing-one-axis, sentinel, or out-of-range x/y fall back cleanly to centered without losing size/maximized.
+        for bad_pos in [
+            br#"{"format": 1, "width": 1440, "height": 900, "x": 120}"#.as_slice(),
+            br#"{"format": 1, "width": 1440, "height": 900, "y": 120}"#,
+            br#"{"format": 1, "width": 1440, "height": 900, "x": 120, "y": null}"#,
+            br#"{"format": 1, "width": 1440, "height": 900, "x": 2147483647, "y": 100}"#,
+            br#"{"format": 1, "width": 1440, "height": 900, "x": -2147483648, "y": 100}"#,
+            br#"{"format": 1, "width": 1440, "height": 900, "x": -32000, "y": -32000}"#,
+            br#"{"format": 1, "width": 1440, "height": 900, "x": -30000, "y": 100}"#,
+            br#"{"format": 1, "width": 1440, "height": 900, "x": 1000001, "y": 100}"#,
+            br#"{"format": 1, "width": 1440, "height": 900, "x": 1e30, "y": 100}"#,
+            br#"{"format": 1, "width": 1440, "height": 900, "x": "100", "y": 100}"#,
+        ] {
+            let parsed = parse_window_json(bad_pos).expect("valid width/height preserved");
+            assert_eq!(
+                parsed,
+                WindowState { format: FORMAT, width: 1440, height: 900, x: None, y: None, maximized: false },
+                "bad_pos {:?}",
+                String::from_utf8_lossy(bad_pos)
+            );
+            let plan = plan_startup_window(
+                Some(parsed),
+                WindowBounds::default(),
+                &[mon(0, 0, 1920, 1040, 1.0)],
+                &desktop_info(),
+                None,
+                true,
+            );
+            assert_eq!((plan.width, plan.height, plan.position, plan.center), (1440, 900, None, true));
+        }
+
         // UTF-8 BOM, missing optional maximized, and unknown fields are accepted per contracts.md section 1.
         let valid_bom = b"\xef\xbb\xbf{\"format\":1,\"width\":1440,\"height\":900,\"extra\":true}";
         assert_eq!(
             parse_window_json(valid_bom),
-            Some(WindowState { format: 1, width: 1440, height: 900, maximized: false })
+            Some(WindowState { format: 1, width: 1440, height: 900, x: None, y: None, maximized: false })
         );
 
         let t = Tmp::new("corrupt-file");
@@ -997,38 +1678,84 @@ mod tests {
         let plan = plan_startup_window(
             None,
             WindowBounds::default(),
-            Some(MonitorWorkArea { physical_width: 1920, physical_height: 1040, scale_factor: 1.0 }),
+            &[mon(0, 0, 1920, 1040, 1.0)],
             &desktop_info(),
             None,
+            true,
         );
         assert_eq!((plan.width, plan.height, plan.maximized), (1280, 800, false));
     }
 
     #[test]
+    fn wayland_never_persists_bogus_positions_and_respects_x11_override() {
+        assert!(is_wayland_env(Some("wayland-0"), None));
+        assert!(is_wayland_env(Some("wayland-1"), Some("wayland")));
+        assert!(!is_wayland_env(Some("wayland-0"), Some("x11")));
+        assert!(!is_wayland_env(Some("wayland-0"), Some("x11,wayland")));
+        assert!(!is_wayland_env(None, None));
+        assert!(!is_wayland_env(Some(" "), None));
+
+        // Sampling without position (e.g. Wayland or outer_position failure) preserves x/y and updates size.
+        let initial = WindowState::default();
+        let wayland_resized = apply_sample(initial, sample_normal(1440, 900, 1.0)).unwrap();
+        assert_eq!((wayland_resized.x, wayland_resized.y), (None, None));
+
+        // Earlier X11 position is not overwritten with (0, 0) when a sample lacks position support.
+        let x11_saved = WindowState {
+            format: FORMAT,
+            width: 1280,
+            height: 800,
+            x: Some(250),
+            y: Some(150),
+            maximized: false,
+        };
+        let wayland_res = apply_sample(x11_saved, sample_normal(1400, 880, 1.0)).unwrap();
+        assert_eq!((wayland_res.x, wayland_res.y, wayland_res.width, wayland_res.height), (Some(250), Some(150), 1400, 880));
+
+        // On Wayland startup (position_supported=false), size & maximized are still clamped/restored without setting position.
+        let plan = plan_startup_window(
+            Some(x11_saved),
+            WindowBounds::default(),
+            &[mon(0, 0, 1920, 1040, 1.0)],
+            &desktop_info(),
+            None,
+            false,
+        );
+        assert_eq!((plan.width, plan.height, plan.position, plan.center), (1280, 800, None, false));
+    }
+
+    #[test]
     fn deck_mode_bypasses_restore_and_respects_precedence() {
-        let saved = Some(WindowState { format: FORMAT, width: 1600, height: 1000, maximized: true });
-        let monitor = Some(MonitorWorkArea { physical_width: 1920, physical_height: 1080, scale_factor: 1.0 });
+        let saved = Some(WindowState {
+            format: FORMAT,
+            width: 1600,
+            height: 1000,
+            x: Some(120),
+            y: Some(80),
+            maximized: true,
+        });
+        let monitor = [mon(0, 0, 1920, 1080, 1.0)];
 
         // Detected Deck bypasses desktop restore.
         assert!(is_deck_startup(&deck_detected(), None));
-        let plan = plan_startup_window(saved, WindowBounds::default(), monitor, &deck_detected(), None);
+        let plan = plan_startup_window(saved, WindowBounds::default(), &monitor, &deck_detected(), None, true);
         assert!(plan.deck_mode);
-        assert_eq!((plan.width, plan.height, plan.maximized), (1280, 800, false));
+        assert_eq!((plan.width, plan.height, plan.position, plan.maximized), (1280, 800, None, false));
         assert!(!plan.center);
         assert!(!plan.prevent_overflow);
 
         // uiMode="deck" on non-Deck hardware enters Deck mode.
         assert!(is_deck_startup(&desktop_info(), Some("deck")));
-        let plan = plan_startup_window(saved, WindowBounds::default(), monitor, &desktop_info(), Some("deck"));
+        let plan = plan_startup_window(saved, WindowBounds::default(), &monitor, &desktop_info(), Some("deck"), true);
         assert!(plan.deck_mode);
-        assert_eq!((plan.width, plan.height, plan.maximized), (1280, 800, false));
+        assert_eq!((plan.width, plan.height, plan.position, plan.maximized), (1280, 800, None, false));
 
         // --desktop overrides both detection and uiMode="deck".
         let forced_desktop = DeckInfo { forced: Some("desktop".into()), ..deck_detected() };
         assert!(!is_deck_startup(&forced_desktop, Some("deck")));
-        let plan = plan_startup_window(saved, WindowBounds::default(), monitor, &forced_desktop, Some("deck"));
+        let plan = plan_startup_window(saved, WindowBounds::default(), &monitor, &forced_desktop, Some("deck"), true);
         assert!(!plan.deck_mode);
-        assert_eq!((plan.width, plan.height, plan.maximized), (1600, 1000, true));
+        assert_eq!((plan.width, plan.height, plan.position, plan.maximized), (1600, 1000, Some((120, 80)), true));
 
         // --deck overrides uiMode="desktop".
         let forced_deck = DeckInfo { forced: Some("deck".into()), ..desktop_info() };
@@ -1047,7 +1774,14 @@ mod tests {
         std::fs::create_dir_all(root.join("installs")).unwrap();
         std::fs::write(root.join("installs/demo.json"), b"{}\n").unwrap();
         let dirs = DataDirs::at(&root);
-        let saved = WindowState { format: FORMAT, width: 1520, height: 910, maximized: true };
+        let saved = WindowState {
+            format: FORMAT,
+            width: 1520,
+            height: 910,
+            x: Some(200),
+            y: Some(110),
+            maximized: true,
+        };
         write_window_state(&state_path(&dirs), saved).unwrap();
 
         let env = DataEnv {
@@ -1092,22 +1826,28 @@ mod tests {
     #[test]
     fn failed_window_getters_produce_no_sample() {
         let ok_size = Ok(tauri::PhysicalSize::new(1920, 1080));
-        assert_eq!(build_sample::<()>(ok_size, Err(()), Ok(false), Ok(false), Ok(false), Ok(true)), None);
-        assert_eq!(build_sample::<()>(ok_size, Ok(1.5), Err(()), Ok(false), Ok(false), Ok(true)), None);
-        assert_eq!(build_sample::<()>(ok_size, Ok(1.5), Ok(true), Err(()), Ok(false), Ok(true)), None);
-        assert_eq!(build_sample::<()>(ok_size, Ok(1.5), Ok(true), Ok(false), Err(()), Ok(true)), None);
-        assert_eq!(build_sample::<()>(ok_size, Ok(1.5), Ok(true), Ok(false), Ok(false), Err(())), None);
-        assert!(build_sample::<()>(ok_size, Ok(1.5), Ok(false), Ok(false), Ok(false), Ok(true)).is_some());
+        let ok_pos = Some(Ok(tauri::PhysicalPosition::new(100, 100)));
+        assert_eq!(build_sample::<()>(ok_size, ok_pos, Err(()), Ok(false), Ok(false), Ok(false), Ok(true)), None);
+        assert_eq!(build_sample::<()>(ok_size, ok_pos, Ok(1.5), Err(()), Ok(false), Ok(false), Ok(true)), None);
+        assert_eq!(build_sample::<()>(ok_size, ok_pos, Ok(1.5), Ok(true), Err(()), Ok(false), Ok(true)), None);
+        assert_eq!(build_sample::<()>(ok_size, ok_pos, Ok(1.5), Ok(true), Ok(false), Err(()), Ok(true)), None);
+        assert_eq!(build_sample::<()>(ok_size, ok_pos, Ok(1.5), Ok(true), Ok(false), Ok(false), Err(())), None);
+
+        // Position failure or None does not discard size/maximized sampling.
+        let no_pos = build_sample::<()>(ok_size, Some(Err(())), Ok(1.5), Ok(false), Ok(false), Ok(false), Ok(true))
+            .expect("missing position does not reject sample");
+        assert_eq!(no_pos.position, None);
+        assert!(build_sample::<()>(ok_size, ok_pos, Ok(1.5), Ok(false), Ok(false), Ok(false), Ok(true)).is_some());
     }
 
     #[test]
     fn post_build_monitor_fallback_lowers_min_size_before_clamping_size() {
         let bounds = WindowBounds::default();
-        let small_hidpi = MonitorWorkArea { physical_width: 1920, physical_height: 1040, scale_factor: 2.0 };
+        let small_hidpi = mon(0, 0, 1920, 1040, 2.0);
 
-        let plan_normal = plan_startup_window(None, bounds, None, &desktop_info(), None);
+        let plan_normal = plan_startup_window(None, bounds, &[], &desktop_info(), None, true);
         assert_eq!(
-            plan_post_build_clamp(&plan_normal, bounds, small_hidpi),
+            plan_post_build_clamp(&plan_normal, bounds, small_hidpi, true),
             Some(PostBuildClamp {
                 min_size: Some((960, 520)),
                 size: Some((960, 520)),
@@ -1116,14 +1856,15 @@ mod tests {
         );
 
         let plan_max = plan_startup_window(
-            Some(WindowState { format: FORMAT, width: 1280, height: 800, maximized: true }),
+            Some(WindowState { format: FORMAT, width: 1280, height: 800, x: None, y: None, maximized: true }),
             bounds,
-            None,
+            &[],
             &desktop_info(),
             None,
+            true,
         );
         assert_eq!(
-            plan_post_build_clamp(&plan_max, bounds, small_hidpi),
+            plan_post_build_clamp(&plan_max, bounds, small_hidpi, true),
             Some(PostBuildClamp {
                 min_size: Some((960, 520)),
                 size: None,
@@ -1161,7 +1902,14 @@ mod tests {
         crate::folder::replace(f_a);
 
         let app = tauri::test::mock_app();
-        let desired = WindowState { format: FORMAT, width: 1510, height: 910, maximized: false };
+        let desired = WindowState {
+            format: FORMAT,
+            width: 1510,
+            height: 910,
+            x: Some(240),
+            y: Some(130),
+            maximized: false,
+        };
         {
             let mut tr = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
             tr.enabled = true;
@@ -1194,7 +1942,14 @@ mod tests {
 
         // Once a data folder move commits (Hold::Moved), dirty writes must never touch the old folder.
         f_b.set_hold(Hold::Moved);
-        let after_move = WindowState { format: FORMAT, width: 1700, height: 980, maximized: true };
+        let after_move = WindowState {
+            format: FORMAT,
+            width: 1700,
+            height: 980,
+            x: Some(300),
+            y: Some(200),
+            maximized: true,
+        };
         {
             let mut tr = TRACKER.state.lock().unwrap_or_else(|e| e.into_inner());
             tr.current = after_move;

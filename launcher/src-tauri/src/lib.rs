@@ -58,7 +58,7 @@ pub mod watch;
 /// The page's web process ending (Linux: reload once, then a native fallback screen) and a close that never waits for a
 /// dead page (0.2.0-dev.31.13).
 pub mod webproc;
-/// Remembers the desktop window size and maximized state across restarts (`<data>/state/window.json`).
+/// Remembers the desktop window size, position, and maximized state across restarts (`<data>/state/window.json`).
 pub mod window;
 
 /// `--selftest [--out <file>] [--keep]`: runs the Rust side headless and returns the exit code (see selftest.rs).
@@ -95,7 +95,7 @@ pub fn run() {
         .setup(|app| {
             // the release version the relay hears, as About shows it (commands/community.rs)
             commands::community::set_version(app.handle());
-            // the main window (`create: false` in tauri.conf.json), sized from its saved logical bounds before first paint
+            // the main window (`create: false` in tauri.conf.json), sized and positioned from its saved bounds before first paint
             window::create_main_window(app)?;
             // the window exists: the render watchdog's clock starts, software mode reaches the webview (render.rs)
             render::window_created(app.handle());
