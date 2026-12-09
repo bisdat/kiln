@@ -10,10 +10,12 @@
 // A case tagged [differs] asserts what kiln-emf does where that is not what EMF does; the tag's text names the row in
 // docs/kiln/emf-parity.md. `conformance_api_chat --test-case="*[differs]*" --list-test-cases` is the list of differences.
 //
-// Not re-seated in this file (EMF's cases in the same file that are about other calls): on_chat (2), request_save
-// (2), player_name (2), player_character_name (2), player_permissions (1), the emf.hpp helpers (2), the table's
-// layout (1, tests/abi_test.cpp has it), and "refused lines use none of the budget" (no budget here).
-#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+// EMF's other cases in this file are in the files named after the kiln-emf source they exercise:
+// test_api_chat_on_chat.cpp (on_chat, 2; commands.cpp), test_api_chat_game.cpp (player_name 2, request_save 2;
+// api_game.cpp), test_api_chat_v40.cpp (player_character_name 2, player_permissions 1; api_v40.cpp) and
+// test_api_chat_helpers.cpp (the emf.hpp helpers, 2). Not re-seated anywhere: the table's layout (1, tests/abi_test.cpp
+// has it) and "refused lines use none of the budget" (no budget here).
+// The doctest main is conformance/doctest_main.cpp, compiled once by tests/run.sh.
 #include <doctest.h>
 
 #include "../../src/api_game.cpp"
