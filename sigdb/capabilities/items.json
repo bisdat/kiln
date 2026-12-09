@@ -4829,7 +4829,7 @@
         {
           "symbol": "clientitems/UiCommandLoop",
           "mode": "steer",
-          "at": "native/services/items/client_items.cpp:278"
+          "at": "native/services/items/client_items.cpp:286"
         }
       ],
       "writes": [
@@ -4892,7 +4892,7 @@
           "literals": [
             "native/services/items/client_items_logic.h:20 kBuffer 64 (Kiln's own zeroed command buffer; layout_ok keeps every captured field inside it)"
           ],
-          "at": "native/services/items/client_items.cpp:290-335"
+          "at": "native/services/items/client_items.cpp:415-460"
         }
       ],
       "api": [
@@ -4905,13 +4905,143 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/client-item-moves.json:1",
-        "native/services/items/client_items.cpp:238-288",
-        "native/services/items/client_items.cpp:290-340",
-        "native/services/items/client_items_logic.h:83-102",
-        "managed/services/Kiln.Items/ClientItems.cs:376"
+        "native/services/items/client_items.cpp:316-357",
+        "native/services/items/client_items.cpp:415-465",
+        "native/services/items/client_items_logic.h:120-139",
+        "managed/services/Kiln.Items/ClientItems.cs:474"
       ],
       "confidence": "checked",
       "note": "Credit: GreeneyeDS (MIT, enshrouded-quick-deposit, find-enshrouded) found the path. Static: sigdb resolves on 26430625, 27054636, 27063612, 27093864; the captured event offsets equal the build's reflection; the transfer command id comes from UiDispatch's jump tables (0x2c, 0x30, 0x30). The event layout and the enums are checked by name at the first move; a missing amount or flag value refuses only that move. Not run in a game yet."
+    },
+    "items.client_equip": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "client"
+      ],
+      "producer": "kiln.items",
+      "class": 4,
+      "inputs": {
+        "capabilities": [
+          "kiln.types",
+          "kiln.client"
+        ],
+        "layouts": [
+          "keen::ecs::ChangeEquipmentEvent@size",
+          "keen::ecs::ChangeEquipmentEvent.playerEntityId",
+          "keen::ecs::ChangeEquipmentEvent.inventorySlotId",
+          "keen::ecs::ChangeEquipmentEvent.equipmentSlot",
+          "keen::ecs::ChangeEquipmentEvent.type"
+        ],
+        "enums": [
+          "keen::ecs::ChangeEquipment.Equip",
+          "keen::EquipmentSlot.Vanity_Head",
+          "keen::EquipmentSlot.Vanity_UpperBody",
+          "keen::EquipmentSlot.Vanity_Arms",
+          "keen::EquipmentSlot.Vanity_LowerBody",
+          "keen::EquipmentSlot.Vanity_Feet",
+          "keen::EquipmentSlot.Armour_Head",
+          "keen::EquipmentSlot.Armour_UpperBody",
+          "keen::EquipmentSlot.Armour_Arms",
+          "keen::EquipmentSlot.Armour_LowerBody",
+          "keen::EquipmentSlot.Armour_Feet",
+          "keen::EquipmentSlot.Ring0",
+          "keen::EquipmentSlot.Ring1",
+          "keen::EquipmentSlot.RangedWeapon",
+          "keen::EquipmentSlot.Shield",
+          "keen::EquipmentSlot.Arrow",
+          "keen::EquipmentSlot.Spell",
+          "keen::EquipmentSlot.FishingBait",
+          "keen::EquipmentSlot.HookShot",
+          "keen::EquipmentSlot.Glider",
+          "keen::EquipmentSlot.Backpack"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "clientitems/UiCommandLoop",
+          "mode": "steer",
+          "at": "native/services/items/client_items.cpp:286"
+        }
+      ],
+      "writes": [
+        {
+          "what": "at most one queued equip per paced frame (sharing the UI command queue and pacing with items.client_moves): a zeroed 64-byte UI command (equip command id, 8-byte InventorySlotId, 1-byte EquipmentSlot) handed to the game client's UiDispatch from inside UiCommandLoop, which posts ChangeEquipmentEvent into ClientPlayerInput.changeEquipmentAction for the server",
+          "via": [
+            "clientitems/UiCommandLoop",
+            "clientitems/UiHostCommand",
+            "clientitems/UiDispatch",
+            "clientitems/UiEquipCase",
+            "clientitems/UiUnequipCase",
+            "clientitems/AllocChangeEquipEvent",
+            "clientitems/ChangeEquipEventHash"
+          ],
+          "constants": [
+            "clientitems/app.client_host",
+            "clientitems/host.client",
+            "clientitems/client.world",
+            "clientitems/command.last",
+            "clientitems/command.index_table",
+            "clientitems/command.case_table",
+            "clientitems/equip_event.size",
+            "clientitems/equip_event.player",
+            "clientitems/equip_event.slot",
+            "clientitems/equip_event.eq_slot",
+            "clientitems/equip_event.type",
+            "clientitems/equip_cmd.slot",
+            "clientitems/equip_cmd.eq_slot"
+          ],
+          "layouts": [
+            "keen::ecs::ChangeEquipmentEvent@size",
+            "keen::ecs::ChangeEquipmentEvent.playerEntityId",
+            "keen::ecs::ChangeEquipmentEvent.inventorySlotId",
+            "keen::ecs::ChangeEquipmentEvent.equipmentSlot",
+            "keen::ecs::ChangeEquipmentEvent.type"
+          ],
+          "enums": [
+            "keen::ecs::ChangeEquipment.Equip",
+            "keen::EquipmentSlot.Vanity_Head",
+            "keen::EquipmentSlot.Vanity_UpperBody",
+            "keen::EquipmentSlot.Vanity_Arms",
+            "keen::EquipmentSlot.Vanity_LowerBody",
+            "keen::EquipmentSlot.Vanity_Feet",
+            "keen::EquipmentSlot.Armour_Head",
+            "keen::EquipmentSlot.Armour_UpperBody",
+            "keen::EquipmentSlot.Armour_Arms",
+            "keen::EquipmentSlot.Armour_LowerBody",
+            "keen::EquipmentSlot.Armour_Feet",
+            "keen::EquipmentSlot.Ring0",
+            "keen::EquipmentSlot.Ring1",
+            "keen::EquipmentSlot.RangedWeapon",
+            "keen::EquipmentSlot.Shield",
+            "keen::EquipmentSlot.Arrow",
+            "keen::EquipmentSlot.Spell",
+            "keen::EquipmentSlot.FishingBait",
+            "keen::EquipmentSlot.HookShot",
+            "keen::EquipmentSlot.Glider",
+            "keen::EquipmentSlot.Backpack"
+          ],
+          "literals": [
+            "native/services/items/client_items_logic.h:20 kBuffer 64 (Kiln's own zeroed command buffer; equip_layout_ok keeps every captured field inside it)"
+          ],
+          "at": "native/services/items/client_items.cpp:415-485"
+        }
+      ],
+      "api": [
+        "Kiln.ClientItems.Equip",
+        "Kiln.ClientItems.EquipAvailable",
+        "Kiln.ClientItems.EquipCapability",
+        "Kiln.ClientEquip",
+        "Kiln.ClientEquipResult",
+        "Kiln.ClientItemsStatus"
+      ],
+      "evidence": [
+        "sigdb/symbols/client.d/client-item-equip.json:2",
+        "native/services/items/client_items.cpp:360-485",
+        "native/services/items/client_items_logic.h:142-155",
+        "managed/services/Kiln.Items/ClientItems.cs:523"
+      ],
+      "confidence": "checked",
+      "note": "Static across all five client builds (26430625 cmd 0x2f, 27054636/27063612/27093864/27234833 cmd 0x33): ChangeEquipmentEvent size (24), type hash (0xEC1750C7), field offsets and EquipmentSlot names are checked against kiln.types at the first equip. Degrades independently of items.client_moves. Not run in a game client yet."
     },
     "items.client_reads": {
       "kind": "service-row",
@@ -4938,9 +5068,9 @@
         "Kiln.ClientItems.ReadsAvailable"
       ],
       "evidence": [
-        "native/services/items/client_items.cpp:384-395",
-        "native/services/items/client_items.cpp:553-566",
-        "managed/services/Kiln.Items/ClientItems.cs:138"
+        "native/services/items/client_items.cpp:554-565",
+        "native/services/items/client_items.cpp:811-824",
+        "managed/services/Kiln.Items/ClientItems.cs:211"
       ],
       "confidence": "checked",
       "note": "kiln.items' inventory readers on the client world, on its own thread; FindInventories needs items.scan, ContainerName the client world's CustomPlayerStringsSystem singleton (looked up by name; null without it), Position the shared CurrentTransform reader. Unavailable (wrong side) on a dedicated server."
@@ -4962,9 +5092,9 @@
         "Kiln.ClientItems"
       ],
       "evidence": [
-        "native/core/abi/services/kiln_items_client.h:142",
-        "native/services/items/client_items.cpp:572-587",
-        "managed/services/Kiln.Items/ClientItems.cs:76"
+        "native/core/abi/services/kiln_items_client.h:198",
+        "native/services/items/client_items.cpp:834-849",
+        "managed/services/Kiln.Items/ClientItems.cs:116"
       ],
       "confidence": "checked",
       "note": "Registered on both sides (a dedicated server's table answers unavailable). submit checks items.client_moves in code and refuses while it is off, so that row carries the moves' class; the table carries the reads'."

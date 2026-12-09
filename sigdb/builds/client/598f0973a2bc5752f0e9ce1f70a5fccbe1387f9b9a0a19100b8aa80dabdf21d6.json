@@ -19,9 +19,9 @@
     }
   },
   "declared": {
-    "symbols": 2001,
-    "constants": 2095,
-    "features": 440
+    "symbols": 2006,
+    "constants": 2102,
+    "features": 441
   },
   "features": {
     "abilities.attributes": true,
@@ -171,6 +171,7 @@
     "impact.end": true,
     "impact.pool": true,
     "items.catalog": true,
+    "items.client_equip": true,
     "items.client_moves": true,
     "items.equip": true,
     "items.equip_sets": true,
@@ -627,10 +628,14 @@
     "client/SkillActionStamp": "0x9c46e0",
     "client/WorldStepOf": "0x9c46e0",
     "client/WorldTimeOf": "0x9c46f0",
+    "clientitems/AllocChangeEquipEvent": "0x8355e0",
+    "clientitems/ChangeEquipEventHash": "0x155d0d8",
     "clientitems/UiCommandLoop": "0x857230",
     "clientitems/UiDispatch": "0x8630f0",
+    "clientitems/UiEquipCase": "0x863396",
     "clientitems/UiHostCommand": "0x865150",
     "clientitems/UiTransferCase": "0x86321f",
+    "clientitems/UiUnequipCase": "0x8633df",
     "combat/ActorStateTest": "0x220ae0",
     "combat/AllocPendingHit": "0x1264680",
     "combat/AlreadyHit": "0x126d2d0",
@@ -2020,6 +2025,13 @@
     "clientitems/command.case_table": "0x864f3c",
     "clientitems/command.index_table": "0x8650a8",
     "clientitems/command.last": "0x9c",
+    "clientitems/equip_cmd.eq_slot": "0xc",
+    "clientitems/equip_cmd.slot": "0x4",
+    "clientitems/equip_event.eq_slot": "0x14",
+    "clientitems/equip_event.player": "0x8",
+    "clientitems/equip_event.size": "0x18",
+    "clientitems/equip_event.slot": "0xc",
+    "clientitems/equip_event.type": "0x15",
     "clientitems/event.amount": "0x26",
     "clientitems/event.flags": "0x25",
     "clientitems/event.player": "0x8",
@@ -4844,6 +4856,30 @@
       "features": {
         "client.cursor_verdict": "static",
         "client.input_observation": "static"
+      }
+    },
+    "client-item-equip": {
+      "level": "static",
+      "date": "2026-12-09",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@clientitems/AllocChangeEquipEvent.layout": "static",
+        "clientitems/AllocChangeEquipEvent": "static",
+        "clientitems/ChangeEquipEventHash": "static",
+        "clientitems/UiEquipCase": "static",
+        "clientitems/UiUnequipCase": "static"
+      },
+      "constants": {
+        "clientitems/equip_cmd.eq_slot": "static",
+        "clientitems/equip_cmd.slot": "static",
+        "clientitems/equip_event.eq_slot": "static",
+        "clientitems/equip_event.player": "static",
+        "clientitems/equip_event.size": "static",
+        "clientitems/equip_event.slot": "static",
+        "clientitems/equip_event.type": "static"
+      },
+      "features": {
+        "items.client_equip": "static"
       }
     },
     "client-item-moves": {
