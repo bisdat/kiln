@@ -247,6 +247,7 @@ public sealed class UiLetterBoard
         }
         if (ui.KeyPressed(UiKey.GamepadStart, claim: true)) submitted = true;
         var cancelled = ui.BoardKeyPressed(UiKey.GamepadB, claim: true) | ui.BoardKeyPressed(UiKey.Escape, claim: false) |
+                        ui.BoardMouseBackPressed() |
                         ReferenceEquals(Interlocked.CompareExchange(ref _escapeFor, null, this), this);
 
         if (typed) UiGameLook.PlaySound(UiSound.TextEnter);

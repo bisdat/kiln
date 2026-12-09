@@ -1093,10 +1093,11 @@ internal static unsafe partial class UiEngine
         // A text field blocks presses, but a hold that started before it still needs its release.
         if (k.TextInput != 0 && down) return false;
         if (KilnShell.Key(k.Vk, mods, down, k.Repeat != 0, pad)) return true;  // the Kiln shell: Q / E, letters for its pages
-        if (k.Vk == 0x1B && down && k.Repeat == 0 && ConfirmPanel.KeyBack()) return true;  // a confirmation over a screen first
-        if (k.Vk == 0x1B && down && k.Repeat == 0 && UiLetterBoard.KeyBack()) return true;  // an open letter board before its screen
-        // Escape closes the top Kiln screen (the game does not see it: Kiln has the keyboard while a screen is open)
-        if (k.Vk == 0x1B && down && k.Repeat == 0 && !Ui.MenuOpen)
+        var backKey = down && k.Repeat == 0 && (k.Vk == 0x1B || (k.Vk == 0x05 && mods == KeyMods.None));
+        if (backKey && ConfirmPanel.KeyBack()) return true;  // a confirmation over a screen first
+        if (backKey && UiLetterBoard.KeyBack()) return true;  // an open letter board before its screen
+        // Escape or plain Mouse4 closes the top Kiln screen (the game does not see it: Kiln has the keyboard while a screen is open)
+        if (backKey && !Ui.MenuOpen)
         {
             var top = OpenScreens().LastOrDefault(s => s.Options.CloseOnEscape);
             if (top is not null)

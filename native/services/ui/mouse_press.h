@@ -66,6 +66,7 @@ public:
     struct Follow {
         bool matched = false;  // waiting leads covered (some of) this input: their decisions stand for it
         bool kept = false;     // one of them was kept from the game
+        bool from_play = false;  // the waiting lead started before capture (not UI input)
         int32_t rest = 0;      // the part of a wheel delta no lead covered (same sign): new input
         int32_t apart_ms = 0;  // the closest lead's message-time distance, when not 0 (for the log)
     };
@@ -97,6 +98,7 @@ public:
             if (!r.matched) r.apart_ms = static_cast<int32_t>(best_dt);
             r.matched = true;
             r.kept = r.kept || best->kept;
+            r.from_play = r.from_play || best->from_play;
             const int32_t take = std::min(best->left, need);
             best->left -= take;
             need -= take;
@@ -106,9 +108,9 @@ public:
         return r;
     }
     // A lead (for a wheel: the delta it brought) and what was decided for it, for its twin to follow.
-    void lead(Source s, uint32_t kind, int32_t delta, uint32_t time, bool kept) {
+    void lead(Source s, uint32_t kind, int32_t delta, uint32_t time, bool kept, bool from_play = false) {
         if (q_.size() >= kMaxWaiting) q_.pop_front();
-        q_.push_back({s, kind, delta ? std::abs(delta) : 1, time, kept});
+        q_.push_back({s, kind, delta ? std::abs(delta) : 1, time, kept, from_play});
     }
     void clear() { q_.clear(); }
     size_t waiting() const { return q_.size(); }
@@ -120,6 +122,7 @@ private:
         int32_t left;  // the wheel delta not yet covered by a twin (1 for a button)
         uint32_t time;
         bool kept;
+        bool from_play;
     };
     // Message times are milliseconds that wrap: compare their difference.
     static uint32_t distance(uint32_t a, uint32_t b) {

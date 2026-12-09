@@ -475,7 +475,7 @@ public static unsafe class UiWidgets
         {
             var t = WidgetsNative.T;
             var i = new WidgetsNative.Input { Size = (uint)sizeof(WidgetsNative.Input), Glyphs = WidgetsNative.PadGlyphsXbox };
-            if (t == null || t->GetInput(&i) != 0)
+            if (t == null || t->GetInput == null || t->GetInput(&i) != 0)
                 i = new WidgetsNative.Input { Size = (uint)sizeof(WidgetsNative.Input), Glyphs = WidgetsNative.PadGlyphsXbox };
             return From(i);
         }

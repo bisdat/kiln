@@ -361,7 +361,7 @@ internal static class ConfirmPanel
             {
                 using var pad = ui.PushVar(UiStyleVar.WindowPadding, 0, 0);
                 using var border = ui.PushVar(UiStyleVar.WindowBorderSize, 0);
-                if (ScreenBack(ui.KeyPressed(UiKey.GamepadB)))
+                if (ScreenBack(ui.KeyPressed(UiKey.GamepadB) || ui.MouseBackPressed()))
                 {
                     UiGameLook.PlaySound(UiSound.Back);
                     Choose(false);

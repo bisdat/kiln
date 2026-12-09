@@ -34,10 +34,12 @@ static int g_fail = 0, g_checks = 0;
 // What one overlay frame's readers saw after NewFrame (kiln.ui's key_pressed slot as UiDraw.KeyPressed calls it).
 struct Seen {
     bool kept = false;       // keep_popup_press locked the press
-    bool esc = false, b = false;
-    bool esc_claim = false, b_claim = false;  // UiDraw.KeyPressed(..., claim: true)
+    bool esc = false, b = false, x1 = false;
+    bool esc_claim = false, b_claim = false, x1_claim = false;  // UiDraw.KeyPressed(..., claim: true)
     int open = 0;            // ImGui's open pop-ups after the frame
 };
+
+constexpr uint32_t kKeyMouseBack = 49u;
 
 enum class Open { none, list, modal, combo, nested, modal_list };
 
@@ -54,9 +56,11 @@ static Seen frame(Open open = Open::none, bool child = false, bool claim = false
     if (claim) {
         s.esc_claim = kui_draw::t_key_pressed(KILN_UI_KEY_ESCAPE, KILN_UI_KEYQ_CLAIM);
         s.b_claim = kui_draw::t_key_pressed(KILN_UI_KEY_GAMEPAD_B, KILN_UI_KEYQ_CLAIM);
+        s.x1_claim = kui_draw::t_key_pressed(kKeyMouseBack, KILN_UI_KEYQ_CLAIM);
     }
     s.esc = kui_draw::t_key_pressed(KILN_UI_KEY_ESCAPE, 0);
     s.b = kui_draw::t_key_pressed(KILN_UI_KEY_GAMEPAD_B, 0);
+    s.x1 = kui_draw::t_key_pressed(kKeyMouseBack, 0);
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2(600, 400));
     ImGui::Begin("Kiln###kiln.shell", nullptr, ImGuiWindowFlags_NoSavedSettings);
@@ -104,6 +108,18 @@ static Seen press(ImGuiKey key, Open open = Open::none, bool child = false, bool
     ImGui::GetIO().AddKeyEvent(key, true);
     const Seen s = frame(open, child, claim);
     ImGui::GetIO().AddKeyEvent(key, false);
+    frame(Open::none, child);
+    return s;
+}
+
+// One Mouse4 press (with optional Shift modifier): down for a frame, then up for a frame.
+static Seen press_mouse_back(bool shift = false, Open open = Open::none, bool child = false, bool claim = false) {
+    ImGuiIO& io = ImGui::GetIO();
+    if (shift) io.AddKeyEvent(ImGuiMod_Shift, true);
+    io.AddMouseButtonEvent(3, true);
+    const Seen s = frame(open, child, claim);
+    io.AddMouseButtonEvent(3, false);
+    if (shift) io.AddKeyEvent(ImGuiMod_Shift, false);
     frame(Open::none, child);
     return s;
 }
@@ -220,6 +236,69 @@ int main() {
     s = press(ImGuiKey_Escape);
     CHECK(!s.kept && s.esc);
     CHECK(s.open == 1);
+    ImGui::ClosePopupToLevel(0, true);
+    frame();
+
+    // Mouse4 (XBUTTON1) Back: plain Mouse4 reaches readers with nothing open; Shift+Mouse4 never acts as Back
+    s = press_mouse_back(false, Open::none, false, true);
+    CHECK(!s.kept && s.x1 && s.x1_claim && !s.esc && !s.b);
+    s = press_mouse_back(true, Open::none, false, true);
+    CHECK(!s.kept && !s.x1 && !s.x1_claim);
+
+    // Non-modal popup open: plain Mouse4 closes only the popup and locks Back for that frame; Shift+Mouse4 leaves it
+    open_list();
+    s = press_mouse_back(true, Open::none, false, true);
+    CHECK(!s.kept && s.open == 1 && !s.x1 && !s.x1_claim);
+    s = press_mouse_back(false, Open::none, false, true);
+    CHECK(s.kept && s.open == 0 && !s.x1 && !s.x1_claim && !s.esc && !s.b);
+    s = press_mouse_back(false, Open::none, false, true);
+    CHECK(!s.kept && s.x1 && s.x1_claim);
+
+    // Nested non-modal popups: plain Mouse4 unwinds one popup per click; modal + list unwinds list then hands Mouse4 to modal
+    frame(Open::nested);
+    frame();
+    CHECK(kui::back::popups_open() == 2);
+    s = press_mouse_back();
+    CHECK(s.kept && s.open == 1 && !s.x1);
+    s = press_mouse_back();
+    CHECK(s.kept && s.open == 0 && !s.x1);
+    frame(Open::modal_list);
+    frame();
+    CHECK(kui::back::popups_open() == 2);
+    s = press_mouse_back(false, Open::none, false, true);
+    CHECK(s.kept && s.open == 1 && !s.x1 && !s.x1_claim);
+    s = press_mouse_back(false, Open::none, false, true);
+    CHECK(!s.kept && s.open == 1 && s.x1 && s.x1_claim);
+    ImGui::ClosePopupToLevel(0, true);
+    frame();
+
+    // Rapid Mouse4 double-click arriving within a single frame batch: ImGui trickles both presses so neither is dropped.
+    io.AddMouseButtonEvent(3, true);
+    io.AddMouseButtonEvent(3, false);
+    io.AddMouseButtonEvent(3, true);
+    io.AddMouseButtonEvent(3, false);
+    int seen_x1 = 0;
+    for (int i = 0; i < 6; ++i) {
+        s = frame();
+        if (s.x1) ++seen_x1;
+    }
+    CHECK(seen_x1 == 2);
+
+    // Non-claiming Mouse4 readers (KilnShell, UiPanelFocus, UrlPromptDialog) run every frame without stealing
+    // ImGuiKeyOwner_NoOwner, so keep_popup_press continues closing non-modal popups across consecutive frames.
+    frame(Open::list);
+    frame(Open::none, false, false);
+    CHECK(kui::back::popups_open() == 1);
+    io.AddMouseButtonEvent(3, true);
+    s = frame(Open::none, false, false);
+    io.AddMouseButtonEvent(3, false);
+    frame(Open::none, false, false);
+    CHECK(s.kept && s.open == 0 && !s.x1 && !s.x1_claim);
+    io.AddMouseButtonEvent(3, true);
+    s = frame(Open::none, false, false);
+    io.AddMouseButtonEvent(3, false);
+    frame(Open::none, false, false);
+    CHECK(!s.kept && s.x1);
 
     ImGui::DestroyContext();
     std::printf("popup_back: %d checks, %d failed\n", g_checks, g_fail);
