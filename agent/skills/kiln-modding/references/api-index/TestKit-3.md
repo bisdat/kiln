@@ -120,6 +120,15 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `SetUnavailable(string? reason) -> void` — VillagerCombat answers `Unavailable` with `reason`; null: on again.
 - `WorkerSkipped(Villager villager) -> bool` — His villager worker is skipped now (he fights or lies downed).
 
+## TestKit.HarnessVisuals `upcoming` — Offline inspection and scripting facade for `Visuals` inside `KilnHarness`.
+- `ActiveEntityCount { get; } -> int` — Number of distinct entities that currently have at least one active override in the fake table.
+- `ActiveEntryCount { get; } -> int` — Number of raw override entries across all owners and layers in the fake table.
+- `Calls { get; } -> IReadOnlyList<TestKit.FakeVisualsCall>` — Every call that reached the fake `kiln.visuals` table, in order.
+- `ClearCalls() -> void` — Clears the recorded `HarnessVisuals.Calls` history without modifying active overrides.
+- `Effective(EntityId entity, VisualSlot slot) -> VisualOverride?` — Returns the current winning override for `slot` on `entity`, or null when none is active.
+- `EffectiveOf(EntityId entity) -> IReadOnlyDictionary<VisualSlot, VisualOverride>` — Returns all active winning overrides on `entity`, keyed by `VisualSlot`.
+- `SetLocalPlayer(EntityId player) -> void` — Sets the simulated local client player entity used by `Visuals.SetLocalPreview` offline.
+
 ## TestKit.HarnessVoxelMaterials `0.2.22` — The voxel materials of a harness (`KilnHarness.VoxelMaterials`): rows as the game's terraforming registry, world table and items would give them.
 - `Add(int cellId, string name, ItemId lootItem = default(ItemId), int? exchangeRate = null, IReadOnlyList<ItemId>? placingItems = null, string? hardness = null, int healthPoints = 0, Guid guid = default(Guid)) -> TestKit.HarnessVoxelMaterials` — Adds (or replaces) the material of `cellId` (1..127 terrain, 128..255 building).
 - `Reads { get; } -> int` — How many times Kiln read this harness's materials (once, then kept).
@@ -237,6 +246,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `UiValues { get; } -> TestKit.HarnessUiValues` `0.2.3` — The fake kiln.ui.values of this harness: draw a value or an item detail view through the registered Ui.Values providers.
 - `Unload(TestKit.ModHandle mod, bool checkCollected = true) -> void` — Unloads `mod`, and first every mod that depends on it (reverse order), as the control command `unload` does.
 - `VillagerCombat { get; } -> TestKit.HarnessVillagerCombat` `0.2.30` — The kit's fake game side of villager combat in this harness: the villagers, players and hostiles a test adds for a...
+- `Visuals { get; } -> TestKit.HarnessVisuals` `upcoming` — The fake `kiln.visuals` service of this harness: recorded visual-override calls, effective state inspection, and...
 - `VoxelMaterials { get; } -> TestKit.HarnessVoxelMaterials` `0.2.22` — The game's voxel materials of this harness's game (the kit's content lookups, since 0.2.0-dev.31.13): what...
 - `World { get; } -> TestKit.HarnessWorld` — The world this server runs: its id, its saves, its sidecar folder.
 - `WorldTables { get; } -> TestKit.HarnessWorldTables` `0.2.4` — Scripts boot pool snapshots and registration refusals.

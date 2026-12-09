@@ -94,3 +94,42 @@ Kiln.TestKit.HarnessUiDamageNumbers.Frame(params Kiln.TestKit.FakeDamageNumber![
 Kiln.TestKit.HarnessUiDamageNumbers.HarnessUiDamageNumbers(Kiln.TestKit.KilnHarness! harness) -> void
 Kiln.TestKit.KilnHarness.UiDamageNumbers.get -> Kiln.TestKit.HarnessUiDamageNumbers!
 Kiln.TestKit.HarnessCombat.HitWithImpact(Kiln.EntityId target, int amount, Kiln.EntityId attacker, Kiln.EntityId source, uint impactId) -> ulong
+Kiln.TestKit.FakeVisualsCall
+Kiln.TestKit.FakeVisualsCall.Deconstruct(out ulong Step, out Kiln.TestKit.FakeVisualsCallKind Kind, out ulong Owner, out Kiln.EntityId Entity, out Kiln.VisualSlot? Slot, out Kiln.VisualOverride? Override, out bool LocalPreview) -> void
+Kiln.TestKit.FakeVisualsCall.Entity.get -> Kiln.EntityId
+Kiln.TestKit.FakeVisualsCall.Entity.init -> void
+Kiln.TestKit.FakeVisualsCall.Equals(Kiln.TestKit.FakeVisualsCall other) -> bool
+Kiln.TestKit.FakeVisualsCall.FakeVisualsCall() -> void
+Kiln.TestKit.FakeVisualsCall.FakeVisualsCall(ulong Step, Kiln.TestKit.FakeVisualsCallKind Kind, ulong Owner, Kiln.EntityId Entity, Kiln.VisualSlot? Slot, Kiln.VisualOverride? Override, bool LocalPreview) -> void
+Kiln.TestKit.FakeVisualsCall.Kind.get -> Kiln.TestKit.FakeVisualsCallKind
+Kiln.TestKit.FakeVisualsCall.Kind.init -> void
+Kiln.TestKit.FakeVisualsCall.LocalPreview.get -> bool
+Kiln.TestKit.FakeVisualsCall.LocalPreview.init -> void
+Kiln.TestKit.FakeVisualsCall.Override.get -> Kiln.VisualOverride?
+Kiln.TestKit.FakeVisualsCall.Override.init -> void
+Kiln.TestKit.FakeVisualsCall.Owner.get -> ulong
+Kiln.TestKit.FakeVisualsCall.Owner.init -> void
+Kiln.TestKit.FakeVisualsCall.Slot.get -> Kiln.VisualSlot?
+Kiln.TestKit.FakeVisualsCall.Slot.init -> void
+Kiln.TestKit.FakeVisualsCall.Step.get -> ulong
+Kiln.TestKit.FakeVisualsCall.Step.init -> void
+Kiln.TestKit.FakeVisualsCallKind
+Kiln.TestKit.FakeVisualsCallKind.ClearEntity = 3 -> Kiln.TestKit.FakeVisualsCallKind
+Kiln.TestKit.FakeVisualsCallKind.ClearOwner = 4 -> Kiln.TestKit.FakeVisualsCallKind
+Kiln.TestKit.FakeVisualsCallKind.ClearSlot = 2 -> Kiln.TestKit.FakeVisualsCallKind
+Kiln.TestKit.FakeVisualsCallKind.Set = 0 -> Kiln.TestKit.FakeVisualsCallKind
+Kiln.TestKit.FakeVisualsCallKind.SetBatch = 1 -> Kiln.TestKit.FakeVisualsCallKind
+Kiln.TestKit.HarnessVisuals
+Kiln.TestKit.HarnessVisuals.ActiveEntityCount.get -> int
+Kiln.TestKit.HarnessVisuals.ActiveEntryCount.get -> int
+Kiln.TestKit.HarnessVisuals.Calls.get -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeVisualsCall>!
+Kiln.TestKit.HarnessVisuals.ClearCalls() -> void
+Kiln.TestKit.HarnessVisuals.Effective(Kiln.EntityId entity, Kiln.VisualSlot slot) -> Kiln.VisualOverride?
+Kiln.TestKit.HarnessVisuals.EffectiveOf(Kiln.EntityId entity) -> System.Collections.Generic.IReadOnlyDictionary<Kiln.VisualSlot, Kiln.VisualOverride>!
+Kiln.TestKit.HarnessVisuals.SetLocalPlayer(Kiln.EntityId player) -> void
+Kiln.TestKit.KilnHarness.Visuals.get -> Kiln.TestKit.HarnessVisuals!
+override Kiln.TestKit.FakeVisualsCall.GetHashCode() -> int
+static Kiln.TestKit.FakeVisualsCall.operator !=(Kiln.TestKit.FakeVisualsCall left, Kiln.TestKit.FakeVisualsCall right) -> bool
+static Kiln.TestKit.FakeVisualsCall.operator ==(Kiln.TestKit.FakeVisualsCall left, Kiln.TestKit.FakeVisualsCall right) -> bool
+~override Kiln.TestKit.FakeVisualsCall.Equals(object obj) -> bool
+~override Kiln.TestKit.FakeVisualsCall.ToString() -> string

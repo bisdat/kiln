@@ -97,6 +97,9 @@
     <!-- dev.32, MAP: world-map clicks, menu entries and map actions (Kiln.Map, GitHub issue 154) -->
     <InternalsVisibleTo Include="Kiln.Map" />
     <InternalsVisibleTo Include="Kiln.Map.Tests" />
+    <!-- dev.32.30: equipment and glider visual overrides and kiln:visuals sync (Kiln.Visuals) -->
+    <InternalsVisibleTo Include="Kiln.Visuals" />
+    <InternalsVisibleTo Include="Kiln.Visuals.Tests" />
   </ItemGroup>
   <!-- Kiln's own in-game texts in English (KilnText; runtime/locales/en.json, shipped as kiln/locales/en.json too): built
        in, so a missing or broken file never puts keys on screen -->

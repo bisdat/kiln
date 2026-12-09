@@ -146,6 +146,16 @@ check_view kiln_net.h '' \
 cmp -s "$here/../abi/services/kiln_net.h" "$pub/services/kiln_net.h" ||
   { echo "abi headers: FAIL the SDK's kiln_net.h is not the core's (it has no kiln-internal block)" >&2; exit 1; }
 n=$((n + 1))
+check_view kiln_visuals.h '' \
+  'KILN_TEST_ASSERT(sizeof(KilnVisualsApi) == 64, "the SDK kiln.visuals table is 64 bytes"); KILN_TEST_ASSERT(offsetof(KilnVisualsApi, set) == 8 && offsetof(KilnVisualsApi, status) == 56, "visuals table layout"); KILN_TEST_ASSERT(sizeof(KilnVisualOverride) == 32 && sizeof(KilnVisualsStatus) == 148, "with their records");'
+cmp -s "$here/../abi/services/kiln_visuals.h" "$pub/services/kiln_visuals.h" ||
+  { echo "abi headers: FAIL the SDK's kiln_visuals.h is not the core's (it has no kiln-internal block)" >&2; exit 1; }
+n=$((n + 1))
+check_view kiln_preview.h '' \
+  'KILN_TEST_ASSERT(KILN_PREVIEW_VERSION == 2, "kiln.preview v2"); KILN_TEST_ASSERT(offsetof(KilnPreviewApi, status) == 48 && offsetof(KilnPreviewApi, status) + sizeof(void*) == 56, "v1 prefix stays 56 bytes"); KILN_TEST_ASSERT(offsetof(KilnPreviewApi, set_rotation) == 56 && sizeof(KilnPreviewApi) == 64, "v2 appends set_rotation at 56");'
+cmp -s "$here/../abi/services/kiln_preview.h" "$pub/services/kiln_preview.h" ||
+  { echo "abi headers: FAIL the SDK's kiln_preview.h is not the core's (it has no kiln-internal block)" >&2; exit 1; }
+n=$((n + 1))
 # no ABI header has a kiln-internal block (the SDK would strip it from every header the same way; a new one needs its SDK
 # view check here)
 if grep -l -E 'kiln-internal (begin|end)' "$here/../abi"/*.h "$here/../abi"/services/*.h; then
@@ -153,4 +163,4 @@ if grep -l -E 'kiln-internal (begin|end)' "$here/../abi"/*.h "$here/../abi"/serv
 fi
 n=$((n + 1))
 rm -rf "$pub"
-echo "abi headers: PASS $n checks (kiln_world.h and kiln_abilities.h together in both orders, C and C++; each alone; kiln_tasks.h, tasks_host.h; kiln_registry.h, kiln_registry_host.h; kiln_items_storage.h as C and C++, Windows x64; kiln_launch.h, launch_internal.h; kiln_hooks.h, hooks_protect_internal.h; kiln_eml_startup.h run as C and C++, Windows x64 layout; kiln_build.h as C11 and C++20; kiln_native_image.h as C11 and C++20; kiln_render.h's outline flags and v9 table as C11 and C++20; kiln_client.h and kiln_net.h whole in the core's view and the SDK's)"
+echo "abi headers: PASS $n checks (kiln_world.h and kiln_abilities.h together in both orders, C and C++; each alone; kiln_tasks.h, tasks_host.h; kiln_registry.h, kiln_registry_host.h; kiln_items_storage.h as C and C++, Windows x64; kiln_launch.h, launch_internal.h; kiln_hooks.h, hooks_protect_internal.h; kiln_eml_startup.h run as C and C++, Windows x64 layout; kiln_build.h as C11 and C++20; kiln_native_image.h as C11 and C++20; kiln_render.h's outline flags and v9 table as C11 and C++20; kiln_client.h, kiln_net.h, kiln_visuals.h and kiln_preview.h whole in the core's view and the SDK's)"

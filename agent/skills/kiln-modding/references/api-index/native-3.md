@@ -2,15 +2,6 @@
 
 One line per row: header, `Table.row`, @offset, mod API, comment (native.md says more).
 
-## services/kiln_pins.h — service `kiln.pins`
-### KilnPinsApi — 56 bytes
-- kiln_pins.h `KilnPinsApi.status` @8 `0.2.35` — UNAVAILABLE on a dedicated server or with no supported personal-pin capability; fills diagnostics for a...
-- kiln_pins.h `KilnPinsApi.snapshot` @16 `0.2.35` — Copies one consistent published snapshot. *count is the total required, not the number copied.
-- kiln_pins.h `KilnPinsApi.subscribe` @24 `0.2.35` — No initial replay: obtain the initial state from snapshot.
-- kiln_pins.h `KilnPinsApi.unsubscribe` @32 `0.2.35` — Waits for a callback running elsewhere; inside its own callback, removes it without waiting on itself.
-- kiln_pins.h `KilnPinsApi.create` @40 `0.2.35` — Both queue calls copy their inputs and return immediately.
-- kiln_pins.h `KilnPinsApi.remove` @48 `0.2.35`
-
 ## services/kiln_playeranim.h — service `kiln.playeranim`
 ### KilnPlayerAnimApi — 128 bytes
 - kiln_playeranim.h `KilnPlayerAnimApi.state` @8 `0.2.1` — KILN_PA_*
@@ -71,13 +62,14 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_playerstate.h `KilnPlayerStateApi.client_action_interest` @168 `0.2.9` — since 0.2.0-dev.29: check header.size ---- A selective hold (kiln.decisions' typed equipment verdict)...
 
 ## services/kiln_preview.h — service `kiln.preview`
-### KilnPreviewApi — 56 bytes
+### KilnPreviewApi — 64 bytes
 - kiln_preview.h `KilnPreviewApi.create` @8 `0.2.35`
 - kiln_preview.h `KilnPreviewApi.resize` @16 `0.2.35`
 - kiln_preview.h `KilnPreviewApi.info` @24 `0.2.35`
 - kiln_preview.h `KilnPreviewApi.release` @32 `0.2.35`
 - kiln_preview.h `KilnPreviewApi.image` @40 `0.2.35`
 - kiln_preview.h `KilnPreviewApi.status` @48 `0.2.35`
+- kiln_preview.h `KilnPreviewApi.set_rotation` @56 `upcoming` — Queues a yaw rotation in radians (0 = default front view); last value wins on the next frame. v2...
 
 ## services/kiln_profile.h — service `kiln.profile`
 ### KilnProfileApi — 88 bytes

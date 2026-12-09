@@ -11,10 +11,11 @@ namespace CharacterPreviewTestSuite;
 public sealed unsafe class CharacterPreviewTests : IDisposable
 {
     private readonly IKilnBackend _previous = Backend.Current;
-    private static PreviewNative.Table* _table;
+    private static PreviewNative.TableV2* _table;
     private static RenderNative.Table* _render;
-    private static int _created, _released;
-    private static ulong _owner, _uiImage, _renderImage;
+    private static int _created, _released, _rotations, _rotationRc;
+    private static float _lastRotation;
+    private static ulong _owner, _rotationHandle, _uiImage, _renderImage;
     private static bool _installed;
     private static string _statusDetail = "";
     private static PreviewNative.Info _info;
@@ -23,9 +24,16 @@ public sealed unsafe class CharacterPreviewTests : IDisposable
     {
         FakeUi.FakeUiTable.Install();
         Backend.Current = new FakeUi.FakeUiTable.Backend();
-        _table = (PreviewNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(PreviewNative.Table));
-        *_table = new() { Header = new() { Size = (uint)sizeof(PreviewNative.Table), Version = 1 },
-            Create = &Create, Resize = &Resize, GetInfo = &Info, Release = &Release, Image = &Image, GetStatus = &Status };
+        _table = (PreviewNative.TableV2*)NativeMemory.AllocZeroed((nuint)sizeof(PreviewNative.TableV2));
+        *_table = new()
+        {
+            Base = new()
+            {
+                Header = new() { Size = (uint)sizeof(PreviewNative.TableV2), Version = 2 },
+                Create = &Create, Resize = &Resize, GetInfo = &Info, Release = &Release, Image = &Image, GetStatus = &Status,
+            },
+            SetRotation = &SetRotation,
+        };
         _render = (RenderNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(RenderNative.Table));
         _render->Header = new() { Size = (uint)sizeof(RenderNative.Table), Version = 1 };
         _render->Image = &RenderImage;
@@ -33,7 +41,8 @@ public sealed unsafe class CharacterPreviewTests : IDisposable
         FakeUi.FakeUiTable.Other[PreviewNative.Service] = (nint)_table;
         FakeUi.FakeUiTable.Other[RenderNative.Service] = (nint)_render;
         FakeUi.FakeUiTable.Table->Base.Base.Base.Image = &UiImage;
-        (_created, _released, _owner, _uiImage, _renderImage, _installed, _statusDetail) = (0, 0, 0, 0, 0, false, "");
+        (_created, _released, _rotations, _rotationRc, _lastRotation, _owner, _rotationHandle, _uiImage, _renderImage, _installed, _statusDetail) =
+            (0, 0, 0, 0, 0f, 0, 0, 0, 0, false, "");
         _info = new() { Size = (uint)sizeof(PreviewNative.Info), State = (uint)UiCharacterPreviewState.Unavailable,
             Session = 19, Frame = 23, Reason = 1 };
         UiNative.ResetForTests(); PreviewNative.ResetForTests(); RenderNative.ResetForTests();
@@ -72,6 +81,9 @@ public sealed unsafe class CharacterPreviewTests : IDisposable
         return 0;
     }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int SetRotation(ulong h, float radians)
+    { _rotations++; _rotationHandle = h; _lastRotation = radians; return _rotationRc; }
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void UiImage(ulong h, float width, float height) { _uiImage = h; }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void RenderImage(ulong h, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, uint tint)
@@ -87,6 +99,8 @@ public sealed unsafe class CharacterPreviewTests : IDisposable
         Assert.Equal(140, sizeof(PreviewNative.Status));
         Assert.Equal(56, sizeof(PreviewNative.Table));
         Assert.Equal(48, Marshal.OffsetOf<PreviewNative.Table>(nameof(PreviewNative.Table.GetStatus)).ToInt32());
+        Assert.Equal(64, sizeof(PreviewNative.TableV2));
+        Assert.Equal(56, Marshal.OffsetOf<PreviewNative.TableV2>(nameof(PreviewNative.TableV2.SetRotation)).ToInt32());
     }
 
     [Fact]
@@ -126,9 +140,9 @@ public sealed unsafe class CharacterPreviewTests : IDisposable
         Assert.True(PreviewNative.BackendInstalled);
         UiCaps.Rows.Refresh();
         Assert.True(Capabilities.Is(Ui.CharacterPreviewCapability));
-        _table->GetStatus = null;
+        _table->Base.GetStatus = null;
         Assert.False(PreviewNative.BackendInstalled);
-        _table->Header.Size = 8;
+        _table->Base.Header.Size = 8;
         Assert.False(PreviewNative.BackendInstalled);
         FakeUi.FakeUiTable.Other.Remove(PreviewNative.Service);
         PreviewNative.ResetForTests();
@@ -246,5 +260,190 @@ public sealed unsafe class CharacterPreviewTests : IDisposable
             Assert.Equal(1, _created);
         }
         finally { HostAccess.Current = old; mod.Retire(); }
+    }
+
+    [Fact]
+    public void RotationRoundTripsAndUpdatesNative()
+    {
+        _installed = true;
+        _info.State = (uint)UiCharacterPreviewState.Waiting;
+        _info.Reason = 0;
+        using var p = Ui.CreateCharacterPreview(200, 300);
+        Assert.Equal(0f, p.Rotation);
+        Assert.Equal(0, _rotations);
+
+        p.Rotation = 0.25f;
+        Assert.Equal(0.25f, p.Rotation);
+        Assert.Equal(1, _rotations);
+        Assert.Equal(0.25f, _lastRotation);
+        Assert.Equal(UiCharacterPreviewState.Waiting, p.State);
+
+        _info.State = (uint)UiCharacterPreviewState.Ready;
+        foreach (var radians in new[] { 1.25f, -0.75f, 0f, -0f, 7.5f, -12.3f, 1e6f, float.MaxValue, -float.MaxValue })
+        {
+            p.Rotation = radians;
+            Assert.Equal(radians, p.Rotation);
+            Assert.Equal(BitConverter.SingleToInt32Bits(radians), BitConverter.SingleToInt32Bits(p.Rotation));
+            Assert.Equal(17ul, _rotationHandle);
+            Assert.Equal(radians, _lastRotation);
+            Assert.Equal(UiCharacterPreviewState.Ready, p.State);
+        }
+        Assert.Equal(10, _rotations);
+    }
+
+    [Theory]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    public void RotationRejectsNonFiniteValues(float bad)
+    {
+        _installed = true;
+        _info.State = (uint)UiCharacterPreviewState.Ready;
+        using var p = Ui.CreateCharacterPreview(200, 300);
+        p.Rotation = 1.5f;
+        var before = _rotations;
+        Assert.Throws<ArgumentOutOfRangeException>(() => p.Rotation = bad);
+        Assert.Equal(1.5f, p.Rotation);
+        Assert.Equal(before, _rotations);
+        Assert.Equal(1.5f, _lastRotation);
+    }
+
+    [Fact]
+    public void RotationOldAbiFallbackDoesNotCallPastTableEnd()
+    {
+        // v1 table: strictly 56 bytes, Version = 1 (no SetRotation slot).
+        var v1 = (PreviewNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(PreviewNative.Table));
+        try
+        {
+            *v1 = new()
+            {
+                Header = new() { Size = (uint)sizeof(PreviewNative.Table), Version = 1 },
+                Create = &Create, Resize = &Resize, GetInfo = &Info, Release = &Release, Image = &Image, GetStatus = &Status,
+            };
+            FakeUi.FakeUiTable.Other[PreviewNative.Service] = (nint)v1;
+            PreviewNative.ResetForTests();
+            _info.State = (uint)UiCharacterPreviewState.Ready;
+
+            using (var p = Ui.CreateCharacterPreview(120, 180))
+            {
+                p.Rotation = 2.25f;
+                Assert.Equal(2.25f, p.Rotation);
+                Assert.Equal(0, _rotations);
+            }
+        }
+        finally
+        {
+            FakeUi.FakeUiTable.Other[PreviewNative.Service] = (nint)_table;
+            PreviewNative.ResetForTests();
+            NativeMemory.Free(v1);
+        }
+
+        // Table reporting Version = 2 with v1 size (56) or null slot: does not call SetRotation.
+        _info.State = (uint)UiCharacterPreviewState.Ready;
+        _table->Base.Header.Size = (uint)sizeof(PreviewNative.Table);
+        using (var p = Ui.CreateCharacterPreview(120, 180))
+        {
+            p.Rotation = -1.0f;
+            Assert.Equal(-1.0f, p.Rotation);
+            Assert.Equal(0, _rotations);
+        }
+
+        _info.State = (uint)UiCharacterPreviewState.Ready;
+        _table->Base.Header.Size = (uint)sizeof(PreviewNative.TableV2);
+        _table->SetRotation = null;
+        using (var p = Ui.CreateCharacterPreview(120, 180))
+        {
+            p.Rotation = 0.5f;
+            Assert.Equal(0.5f, p.Rotation);
+            Assert.Equal(0, _rotations);
+        }
+
+        // Table reporting Version = 1 even with a 64-byte size and non-null slot: does not call SetRotation.
+        _info.State = (uint)UiCharacterPreviewState.Ready;
+        _table->Base.Header.Version = 1;
+        _table->Base.Header.Size = (uint)sizeof(PreviewNative.TableV2);
+        _table->SetRotation = &SetRotation;
+        try
+        {
+            using var p = Ui.CreateCharacterPreview(120, 180);
+            p.Rotation = -2.0f;
+            Assert.Equal(-2.0f, p.Rotation);
+            Assert.Equal(0, _rotations);
+        }
+        finally { _table->Base.Header.Version = 2; }
+
+        // No kiln.preview service at all (Unavailable handle 0): still round-trips cleanly.
+        FakeUi.FakeUiTable.Other.Remove(PreviewNative.Service);
+        PreviewNative.ResetForTests();
+        _info.State = (uint)UiCharacterPreviewState.Unavailable;
+        using (var p = Ui.CreateCharacterPreview(120, 180))
+        {
+            p.Rotation = 3.14f;
+            Assert.Equal(3.14f, p.Rotation);
+        }
+    }
+
+    [Fact]
+    public void RotationChecksDisposedAndEndedAndNativeErrors()
+    {
+        _installed = true;
+        _info.State = (uint)UiCharacterPreviewState.Ready;
+        var p = Ui.CreateCharacterPreview(64, 64);
+        p.Rotation = 0.75f;
+
+        _rotationRc = 1;
+        Assert.Throws<InvalidOperationException>(() => p.Rotation = 1.0f);
+        Assert.Equal(0.75f, p.Rotation);
+        _rotationRc = 0;
+
+        _info.State = (uint)UiCharacterPreviewState.Ended;
+        Assert.Throws<InvalidOperationException>(() => p.Rotation = 1.0f);
+        Assert.Equal(0.75f, p.Rotation);
+
+        _info.State = (uint)UiCharacterPreviewState.Failed;
+        Assert.Throws<InvalidOperationException>(() => p.Rotation = 1.0f);
+        Assert.Equal(0.75f, p.Rotation);
+
+        p.Dispose();
+        Assert.Equal(0.75f, p.Rotation);
+        Assert.Throws<ObjectDisposedException>(() => p.Rotation = 2.0f);
+        Assert.Throws<ArgumentOutOfRangeException>(() => p.Rotation = float.NaN);
+    }
+
+    [Fact]
+    public void RotationIsThreadSafeAcrossConcurrentOperations()
+    {
+        _installed = true;
+        _info.State = (uint)UiCharacterPreviewState.Ready;
+        _info.Reason = 0;
+        var p = Ui.CreateCharacterPreview(200, 300);
+        using var start = new ManualResetEventSlim(false);
+        var tasks = Enumerable.Range(0, 4).Select(worker => Task.Run(() =>
+        {
+            start.Wait();
+            for (var i = 0; i < 200; ++i)
+            {
+                var angle = (worker * 200 + i) * 0.01f;
+                try
+                {
+                    p.Rotation = angle;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+                var read = p.Rotation;
+                Assert.True(float.IsFinite(read));
+                _ = p.State;
+            }
+        })).ToArray();
+        start.Set();
+        Thread.Sleep(5);
+        p.Dispose();
+        Task.WaitAll(tasks);
+        Assert.True(p.Disposed);
+        Assert.Equal(UiCharacterPreviewState.Ended, p.State);
+        Assert.True(float.IsFinite(p.Rotation));
+        Assert.Equal(1, _released);
     }
 }

@@ -45,6 +45,7 @@
     "Kiln.Taming": [["taming", "Taming: steps, costs and a pet at the end"]],
     "Kiln.Terrain": [["world-edits", "World edits"]],
     "Kiln.Ui": [["ui-kit", "UI kit for mods"], ["game-ui", "Game UI"], ["ui-blocks", "UI as blocks"], ["ui-looks", "Looks, themes and fonts"], ["station-menus", "Station menus and inventory owners"]],
+    "Kiln.Visuals": [["visuals", "Visual overrides and transmog"]],
     "Kiln.World": [["tasks-world", "World reads and writes from tasks"], ["events", "Events"]]
   }
 }

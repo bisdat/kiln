@@ -18,9 +18,9 @@
     }
   },
   "declared": {
-    "symbols": 1996,
-    "constants": 2087,
-    "features": 438
+    "symbols": 2001,
+    "constants": 2095,
+    "features": 440
   },
   "features": {
     "abilities.attributes": true,
@@ -441,6 +441,8 @@
     "vfx.guard": true,
     "vfx.move": true,
     "vfx.play": true,
+    "visuals.equipment": true,
+    "visuals.glider": true,
     "weather.sample": true,
     "world.component_bits": true,
     "world.dead_check": true,
@@ -1727,6 +1729,9 @@
     "vfx/Resolve": "0x1a24c0",
     "vfx/SetParameter": "0x1a7010",
     "vfx/SetTransform": "0x1a7370",
+    "visuals/ResolveEquipmentVisuals": "0x388cd0",
+    "visuals/ResolveSpawnEntity": "0x224920",
+    "visuals/ResolveSpawnEntityMid": "0x2254f0",
     "weather/SampleAt": "0xab10a0",
     "world/CurrentEntityId": "0x9c63d0",
     "world/DespawnCheck": "0x336500",
@@ -3738,6 +3743,14 @@
     "vfx/scene.sys": "0x8",
     "vfx/sys.vfx_table": "0x1c38",
     "vfx/vfx_slot.resource": "0x10",
+    "visuals/eq_params.item_registry": "0x40",
+    "visuals/item.blend_shape_mask": "0x118",
+    "visuals/item.equip_slot": "0x104",
+    "visuals/item.hide_mask": "0x11c",
+    "visuals/item.placed_entity": "0x3c4",
+    "visuals/item.placed_entity_hi": "0x3cc",
+    "visuals/resolved_slot.count": "0x18",
+    "visuals/spawn.item_registry": "0x198",
     "world.jobs": "0xe19560",
     "world.singleton_map": "0x7462f8",
     "world.singleton_map.bits": "0x746300",
@@ -9746,6 +9759,32 @@
         "vfx.guard": "static",
         "vfx.move": "static",
         "vfx.play": "static"
+      }
+    },
+    "visuals": {
+      "level": "static",
+      "date": "2026-12-08",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@visuals/ResolveEquipmentVisuals.contract": "static",
+        "@visuals/ResolveSpawnEntity.contract": "static",
+        "visuals/ResolveEquipmentVisuals": "static",
+        "visuals/ResolveSpawnEntity": "static",
+        "visuals/ResolveSpawnEntityMid": "static"
+      },
+      "constants": {
+        "visuals/eq_params.item_registry": "static",
+        "visuals/item.blend_shape_mask": "static",
+        "visuals/item.equip_slot": "static",
+        "visuals/item.hide_mask": "static",
+        "visuals/item.placed_entity": "static",
+        "visuals/item.placed_entity_hi": "static",
+        "visuals/resolved_slot.count": "static",
+        "visuals/spawn.item_registry": "static"
+      },
+      "features": {
+        "visuals.equipment": "static",
+        "visuals.glider": "static"
       }
     },
     "water-write": {

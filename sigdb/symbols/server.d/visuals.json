@@ -1,0 +1,151 @@
+{
+  "format": 1,
+  "side": "server",
+  "comment": "kiln.visuals (Phase 2 equipment and glider transmog): ResolveEquipmentVisuals hook for armor/shield/mainhand visuals + mask recomputation, and ResolveSpawnEntity mid-hook for glider placedEntity spawn substitution. Resolves identically across server and client executables.",
+  "symbols": {
+    "visuals/ResolveEquipmentVisuals": {
+      "comment": "Resolves 24 VisualEquippedItems slots of 0x30 bytes and ORs hideMask / blendShapeMask into *inOutHideMask / *optOutBlendShapeMask (client 0x384420 / 0x388ba0 / 0x388cd0, server 0x143500 / 0x145df0). MS x64: rcx = Span<ResolvedVisualSlot>*, rdx = uint32_t* inOutHideMask, r8 = uint32_t* optOutBlendShapeMask, r9 = ResolveParams*.",
+      "find": [
+        {
+          "pattern": "48 8B C4 48 89 58 08 4C 89 40 18 48 89 50 10 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 B0 48 81 EC 50 01 00 00 8B 3A 4D 8B F9 0F 29 78 A8 48 8B D9 49 8B 41 18 48 85 C0 74 47 8B 70 34 44 8B EE"
+        }
+      ]
+    },
+    "@visuals/ResolveEquipmentVisuals.contract": {
+      "comment": "Semantic guards inside ResolveEquipmentVisuals: verifies CurrentEntityId(params->ctx), params->itemRegistry (+0x40), ItemRegistryFind call, ItemInfo.equipment offsets (.slot, .hideMask, .blendShapeMask), and 24-slot count (0x18) with 0x30 stride.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "visuals/ResolveEquipmentVisuals",
+            "size": 2500
+          },
+          "pattern": "48 8D 55 90 0F 10 05 ?? ?? ?? ?? 49 8B 09 89 45 E4 49 8B 41 08 48 89 45 B0 49 8B 41 48 48 89 45 B8 49 8B 41 {visuals/eq_params.item_registry:d8} 48 89 45 C0 89 75 88 44 89 75 8C 48 C7 45 C8 00 00 00 00 0F 11 45 D4 E8 {world/CurrentEntityId:rel32}"
+        },
+        {
+          "scope": {
+            "symbol": "visuals/ResolveEquipmentVisuals",
+            "size": 2500
+          },
+          "pattern": "49 8B 57 {visuals/eq_params.item_registry:d8} 8B CB E8 {items/ItemRegistryFind:rel32} 48 8B F0 48 85 C0 0F 84 B7 00 00 00"
+        },
+        {
+          "scope": {
+            "symbol": "visuals/ResolveEquipmentVisuals",
+            "size": 2500
+          },
+          "pattern": "80 7D 90 17 75 18 0F B6 8E {visuals/item.equip_slot:d32} 80 F9 01 74 0C 8D 41 FE 3C 03 76 05 80 F9 24 75 49"
+        },
+        {
+          "scope": {
+            "symbol": "visuals/ResolveEquipmentVisuals",
+            "size": 2500
+          },
+          "pattern": "4F 8D 2C 64 48 89 45 14 49 C1 E5 04 0F 57 FF 4C 03 E9"
+        },
+        {
+          "scope": {
+            "symbol": "visuals/ResolveEquipmentVisuals",
+            "size": 2500
+          },
+          "pattern": "89 4C 24 44 E8 {items/ItemRegistryFind:rel32} 48 89 44 24 50 F3 0F 6F 7C 24 50"
+        },
+        {
+          "scope": {
+            "symbol": "visuals/ResolveEquipmentVisuals",
+            "size": 2500
+          },
+          "pattern": "0F 10 44 24 30 4C 8B B5 A0 00 00 00 48 89 74 24 48 0F 10 4C 24 40 41 0F 11 45 00 41 0F 11 4D 10 41 0F 11 7D 20 8B 86 {visuals/item.hide_mask:d32} 09 01 48 8B 4C 24 60 4D 85 F6 74 10 8B 86 {visuals/item.blend_shape_mask:d32} 41 09 06"
+        },
+        {
+          "scope": {
+            "symbol": "visuals/ResolveEquipmentVisuals",
+            "size": 2500
+          },
+          "pattern": "48 8B 4C 24 60 33 D2 8B 75 88 49 FF C4 44 8B 75 8C 49 83 FC {visuals/resolved_slot.count:d8}"
+        }
+      ]
+    },
+    "visuals/ResolveSpawnEntity": {
+      "comment": "ResolveSpawnEntityRequest entry point (server 0x3f6a0 / 0x404d0, client 0x222380 / 0x2247f0 / 0x224920): saves r8 (Iter*, with ProgramContext* at +0 and ItemRegistry* at +0x198) into rsi.",
+      "find": [
+        {
+          "pattern": "44 88 4C 24 20 55 53 56 41 54 41 55 41 56 41 57 48 8D 6C 24 80 48 81 EC 80 01 00 00 49 8B F0"
+        }
+      ]
+    },
+    "visuals/ResolveSpawnEntityMid": {
+      "comment": "Mid-hook inside ResolveSpawnEntityRequest right after ItemRegistryFind(usedItem.itemId, ItemRegistry) returns non-null ItemInfo* in rax and event->templateReference is empty (server 0x40270 / 0x410a0, client 0x222f50 / 0x2253c0 / 0x2254f0). Overwrites 14 bytes (movups xmm6, [rax+placedEntity]; mov r12, [rax+placedEntity+8]) with no RIP-relative operands or internal branch targets; replacing regs.rax substitutes the ItemInfo* used to load placedEntity without altering usedItem.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "visuals/ResolveSpawnEntity",
+            "size": 4096
+          },
+          "pattern": "0F 10 B0 {visuals/item.placed_entity:d32} 4C 8B A0 {visuals/item.placed_entity_hi:d32} 48 8D 96 {visuals/spawn.item_registry:d32} 66 48 0F 7E F7 41 80 BE 2F 01 00 00 00 75 4A"
+        }
+      ]
+    },
+    "@visuals/ResolveSpawnEntity.contract": {
+      "comment": "Confirms *(rsi + 0) is passed to world/CurrentEntityId and rax before ResolveSpawnEntityMid comes directly from items/ItemRegistryFind(usedItem.itemId, ItemRegistry).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "visuals/ResolveSpawnEntity",
+            "size": 4096
+          },
+          "pattern": "48 8B 0E 48 8D 95 E0 00 00 00 F2 0F 10 30 8B 58 08 48 C7 45 90 00 00 80 3F 44 89 6d 98 44 89 6d a0 48 c7 45 a4 00 00 80 3f 4c 89 6d b0 c7 45 b8 00 00 80 3f E8 {world/CurrentEntityId:rel32}"
+        },
+        {
+          "scope": {
+            "symbol": "visuals/ResolveSpawnEntity",
+            "size": 4096
+          },
+          "pattern": "48 8B D0 8B 49 38 E8 {items/ItemRegistryFind:rel32} 66 0F 6F C6 66 48 0F 7E F7 66 0F 73 D8 08 66 49 0F 7E C4 48 85 C0 74 79 48 8B CF 48 8B D3 49 0B CC 75 1A"
+        }
+      ]
+    }
+  },
+  "constants": {
+    "visuals/eq_params.item_registry": {},
+    "visuals/item.equip_slot": {},
+    "visuals/item.hide_mask": {},
+    "visuals/item.blend_shape_mask": {},
+    "visuals/resolved_slot.count": {},
+    "visuals/item.placed_entity": {},
+    "visuals/item.placed_entity_hi": {},
+    "visuals/spawn.item_registry": {}
+  },
+  "features": {
+    "visuals.equipment": {
+      "comment": "ResolveEquipmentVisuals hook for armor, shield, and mainhand visual substitution and hideMask/blendShapeMask recomputation.",
+      "symbols": [
+        "visuals/ResolveEquipmentVisuals",
+        "@visuals/ResolveEquipmentVisuals.contract",
+        "items/ItemRegistryFind",
+        "world/CurrentEntityId"
+      ],
+      "constants": [
+        "visuals/eq_params.item_registry",
+        "visuals/item.equip_slot",
+        "visuals/item.hide_mask",
+        "visuals/item.blend_shape_mask",
+        "visuals/resolved_slot.count"
+      ]
+    },
+    "visuals.glider": {
+      "comment": "ResolveSpawnEntityRequest mid-hook for glider placedEntity visual substitution during spawn resolution.",
+      "symbols": [
+        "visuals/ResolveSpawnEntity",
+        "visuals/ResolveSpawnEntityMid",
+        "@visuals/ResolveSpawnEntity.contract",
+        "items/ItemRegistryFind",
+        "world/CurrentEntityId"
+      ],
+      "constants": [
+        "visuals/item.placed_entity",
+        "visuals/item.placed_entity_hi",
+        "visuals/spawn.item_registry"
+      ]
+    }
+  }
+}

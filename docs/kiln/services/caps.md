@@ -958,3 +958,12 @@ Upcoming native movement reports: `creatures.npc_motion` (kiln.creatures, after 
 reflection fields/enums carry their reason) and `creatures.calm` (kiln.creatures readiness/calls; synchronous Gate
 and reflected target/state fields required). `npc_go_to` also needs existing `creatures.commands`; these report
 mechanisms do not bypass that sigdb/program gate. See [creatures.md](creatures.md#typed-npc-motion-and-synchronous-calm-upcoming-mod-api-0247).
+
+## Rows added in 0.2.0-dev.32.30
+
+| Row | Kind | Reported by | Unconfirmed | What it says |
+|---|---|---|---|---|
+| `kiln.visuals` | service (`kiln-visuals.dll`) | core | not yet tried in a real client | `kiln.visuals` v1 table is loaded (`native/core/abi/services/kiln_visuals.h`) |
+| `visuals.equipment` | sigdb feature (`server.d/visuals.json`, shared with client) | core (sigdb); `kiln-visuals.dll` lowers on reflection/hook failure; `Kiln.Visuals` lowers when `kiln.visuals` is missing | not yet tried in a real client | `ResolveEquipmentVisuals` detour active (`Visuals.Available`): armour, shield, and main-hand visual overrides, dye control, and mask recomputation ([visuals.md](visuals.md)) |
+| `visuals.glider` | sigdb feature (`server.d/visuals.json`, shared with client) | core (sigdb); `kiln-visuals.dll` lowers on reflection/hook failure; `Kiln.Visuals` lowers when `kiln.visuals` is missing | not yet tried in a real client | `ResolveSpawnEntityRequest` glider mid-hook active (`Visuals.GliderAvailable`): substitutes override glider `equipment.placedEntity` without changing flight stats ([visuals.md](visuals.md)) |
+| `visuals.sync` | managed, static | `Kiln.Visuals` (`VisualsStartup`) | not yet tried in a real client | Internal `kiln:visuals` v1 server-to-client synchronization channel (`required: false`): available when both `kiln.visuals` and `kiln.net` are available ([visuals.md](visuals.md)) |

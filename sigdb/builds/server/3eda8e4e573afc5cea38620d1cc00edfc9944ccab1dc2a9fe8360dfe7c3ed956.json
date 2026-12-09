@@ -45,9 +45,9 @@
     }
   },
   "declared": {
-    "symbols": 1137,
-    "constants": 1166,
-    "features": 277
+    "symbols": 1142,
+    "constants": 1174,
+    "features": 279
   },
   "features": {
     "abilities.attributes": true,
@@ -308,6 +308,8 @@
     "types.events": true,
     "types.systems": true,
     "ui.entity_check": true,
+    "visuals.equipment": true,
+    "visuals.glider": true,
     "weather.sample": true,
     "world.component_bits": true,
     "world.dead_check": true,
@@ -1029,6 +1031,9 @@
     "ui/EntityCheckToggleLock": "0xa5690",
     "ui/EntityCheckToggleLockCall": "0xa5690",
     "ui/EntityCheckTracks": "0xa49d3",
+    "visuals/ResolveEquipmentVisuals": "0x145df0",
+    "visuals/ResolveSpawnEntity": "0x404d0",
+    "visuals/ResolveSpawnEntityMid": "0x410a0",
     "weather/SampleAt": "0xa33b20",
     "world/CurrentEntityId": "0x65f620",
     "world/DespawnCheck": "0xf4060",
@@ -2130,6 +2135,14 @@
     "ui/entity_check.toggle_extinguished": "0x10",
     "ui/entity_check.track_event_count": "0x4",
     "ui/entity_check.track_stride": "0x48",
+    "visuals/eq_params.item_registry": "0x40",
+    "visuals/item.blend_shape_mask": "0x118",
+    "visuals/item.equip_slot": "0x104",
+    "visuals/item.hide_mask": "0x11c",
+    "visuals/item.placed_entity": "0x3c4",
+    "visuals/item.placed_entity_hi": "0x3cc",
+    "visuals/resolved_slot.count": "0x18",
+    "visuals/spawn.item_registry": "0x198",
     "world.jobs": "0xe19560",
     "world.singleton_map": "0x7462f8",
     "world.singleton_map.bits": "0x746300",
@@ -5581,6 +5594,32 @@
       },
       "features": {
         "ui.entity_check": "static"
+      }
+    },
+    "visuals": {
+      "level": "static",
+      "date": "2026-12-08",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@visuals/ResolveEquipmentVisuals.contract": "static",
+        "@visuals/ResolveSpawnEntity.contract": "static",
+        "visuals/ResolveEquipmentVisuals": "static",
+        "visuals/ResolveSpawnEntity": "static",
+        "visuals/ResolveSpawnEntityMid": "static"
+      },
+      "constants": {
+        "visuals/eq_params.item_registry": "static",
+        "visuals/item.blend_shape_mask": "static",
+        "visuals/item.equip_slot": "static",
+        "visuals/item.hide_mask": "static",
+        "visuals/item.placed_entity": "static",
+        "visuals/item.placed_entity_hi": "static",
+        "visuals/resolved_slot.count": "static",
+        "visuals/spawn.item_registry": "static"
+      },
+      "features": {
+        "visuals.equipment": "static",
+        "visuals.glider": "static"
       }
     },
     "water-write": {

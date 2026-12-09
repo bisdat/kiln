@@ -84,9 +84,13 @@ see what the server did), `Cancelled`, `TimedOut` or `Dropped`. One move per 100
 `docs/kiln/services/items.md` (From a joined client).
 
 dev.27+ **equip:** `await Items.Equip(player, fromSlot, EquipmentSlot.Ring1)` puts an item from the backpack on (no slot:
-the item's own), `await Items.Unequip(player, slot)` takes one off into a free backpack slot. The game's own equip runs
-on the server with all its checks; `EquipResult` says what moved where or why not. `EquipOptions.DryRun` asks without
-changing anything; `EquipChangedEvent` follows each change. Capability `items.equip`. Sample `Loadouts`.
+the item's own), `await Items.Unequip(player, slot)` takes one off into a free backpack slot (or clears a storage-selected
+Generic slot in place without moving stacks). The game's own equip runs on the server with all its checks; `EquipResult` says
+what moved where or why not. `EquipOptions.DryRun` asks without changing anything; `EquipChangedEvent` follows each change.
+Since 0.2.0-dev.32.30 (#186), pass `EquipOptions.InPlace` (guard `Items.InPlaceEquipsAvailable`) to select a `Generic`-kind
+item (`Arrow`, `Spell`, `FishingBait`, `RangedWeapon`) directly in an owned player-storage slot or Generic player slot without
+consuming backpack slots; `PlayerStorageAmmoOptions.InPlace` enables the same mode for HUD storage picks (mutually exclusive
+with `PlayerStorageAmmoOptions.Activate`). Capability `items.equip`. Sample `Loadouts`.
 
 dev.30.6+ (mod API 0.2.15) **give straight into equipment:** `await Items.GiveEquip(player, item, count, EquipmentSlot.Ring1,
 new GiveEquipOptions { Replaced = Replaced.Take })` creates one stack in an empty or
@@ -224,6 +228,12 @@ source.Dispose();                                        // any thread; unload r
   Without the capability the link still serves crafting. kiln.log: `respec:` lines per decision and stand-down.
   TestKit: `h.Crafting.Sources[i].Respec`, `h.Crafting.RespecStock(player)`; no respec payment is simulated. Not seen
   in a real game yet.
+- **Shroud Forge gems too (since 0.2.0-dev.32.30, #210):** `new CraftSourceOptions { Gems = true }` lets opted-in linked
+  chests pay Shroud Forge gem Insert and Upgrade costs (both wilds and base Shroud Forges). Needs `Crafting.GemSourcesCapability`
+  (`crafting.gem_sources`).
+- **Flame Altar & Flame upgrades too (since 0.2.0-dev.32.30, #211):** `new CraftSourceOptions { Altar = true }` lets opted-in
+  linked chests pay Flame Altar strengthening and Flame upgrade costs. Needs `Crafting.AltarSourcesCapability`
+  (`crafting.altar_sources`).
 
 ## Exact costs and receipts (dev.32+)
 `ItemCosts` (Kiln.Items, server, tick thread) takes one cost from **one slot you name**, exactly once, and gives you a

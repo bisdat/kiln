@@ -875,6 +875,12 @@ KilnResult KILN_CALL preview_status(KilnPreviewStatus* out) {
     if (g_previews.demand()) preview_sync();
     return g_previews.status(out);
 }
+KilnResult KILN_CALL preview_set_rotation(KilnHandle handle, float radians) {
+    if (!std::isfinite(radians)) return KILN_ERR_INVALID_ARGUMENT;
+    std::lock_guard lock(g_preview_mu);
+    if (g_previews.demand()) preview_sync();
+    return g_previews.set_rotation(handle, radians);
+}
 void KILN_CALL preview_owner_retiring(KilnOwner owner, void*) {
     std::lock_guard lock(g_preview_mu);
     for (const auto image : g_previews.revoke_owner(owner)) kui::image_free(image);
@@ -887,7 +893,8 @@ void KILN_CALL preview_world(const KilnWorldEvent* e, void*) {
     update_preview_demand();
 }
 const KilnPreviewApi kPreviewTable = {{sizeof(KilnPreviewApi), KILN_PREVIEW_VERSION}, &preview_create, &preview_resize,
-                                    &preview_info, &preview_release, &preview_image, &preview_status};
+                                    &preview_info, &preview_release, &preview_image, &preview_status,
+                                    &preview_set_rotation};
 }
 
 namespace kui {

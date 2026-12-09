@@ -155,6 +155,8 @@ SERVICES = {
     "Kiln.Ui": ("Ui", "Menus, screens, HUD, key bindings, themes, item icons, tooltips, values in the game's UI", ["api-ui.md"],
                 ["services/ui.md", "modding/ui-blocks.md"]),
     "Kiln.Vfx": ("Vfx", "The game's particles, lights and screen effects", ["vfx.md"], ["services/vfx.md", "services/screen.md", "modding/vfx.md"]),
+    "Kiln.Visuals": ("Visuals", "Entity equipment and glider visual overrides with cross-mod priority layering, local try-on preview, and automatic kiln:visuals sync",
+                     [], ["services/visuals.md"]),
     "Kiln.World": ("World", "Typed ECS reads, tracked writes, teleport, nearby queries, concurrent reads", ["api-world.md"], ["services/world.md"]),
 }
 # Kiln.Blocks: source folder -> family (file Blocks-<family>.md); a folder not named here is its own family

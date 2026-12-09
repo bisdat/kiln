@@ -51,8 +51,12 @@ Signatures are the common ones; the XML docs and the generated API reference ([d
 - Combat (dev.20+): `Attributes.Get(entity, GameAttribute.Stamina)` and `Set` / `Add` (also Mana, BodyHeat, Oxygen);
   check `Available`/read results. These use the game attribute path, on the tick thread.
 - Combat: `Combat.GetHealth`, `SetHealth`, `Heal`, `await Combat.Damage(target, n, attacker)`, `Kill`,
-  `SetInvulnerable`; `EntityHurtEvent` (cancel, change `Amount`), `EntityDeathEvent`, ... The parts of a hit, attack speed,
-  player against player and sheltering: [Damage and attack speed](#damage-and-attack-speed-dev3130-dev329).
+  `SetInvulnerable`; `EntityHurtEvent` (cancel, change `Amount`), `EntityDamagedEvent`, `EntityHealEvent`, `EntityDeathEvent`,
+  ... The parts of a hit, attack speed, player against player, sheltering, summon ownership, and hit cause:
+  [Damage and attack speed](#damage-and-attack-speed-dev3130-dev329) and
+  [Summon ownership, hit cause, and unheld combat events](#summon-ownership-hit-cause-and-unheld-combat-events-dev3230).
+  Appearance / transmog overrides on actors (`Kiln.Visuals`):
+  [Visual overrides and transmog](api-ui.md#visual-overrides-and-transmog-kilnvisuals-dev3230).
 - Gameplay (dev.20+): `Offers.Add/Remove/IsActive/Status` puts an E prompt on a suitable world entity, owned by this mod;
   it needs collision and cannot already have a game/other-mod offer. Check availability/status; pending is not visible proof.
 - Gameplay: `InteractEvent`, `CraftEvent`, `LootEvent`, `TeleportEvent`, `NaturalSpawnEvent`,
@@ -116,6 +120,31 @@ thread; Kiln sends the values to joined Kiln clients. Ask `ActionSpeed.Available
 `SetHostile(a, b)`, `ClearGroup`, `IsHostile`; direct hits only, and the game's armour, reactions and `EntityHurtEvent` apply.
 `Combat.Shelter(player)` (dev.32.1, mod API 0.2.34) makes a player no one's target until the handle is disposed; `Combat.IsSheltered`
 asks. Kiln provides the mechanism, where it applies is your mod's choice.
+
+## Summon ownership, hit cause, and unheld combat events (dev.32.30+)
+All APIs below run on the **server and local co-op host only** (`[ServerOnly]` / server simulation). Joined clients do not run
+combat hooks or spawn-owner resolution; send totals with `Kiln.Network`, or read client HUD changes via `Ui.DamageNumbers`,
+`Ui.Values`, or `Gems.EnableClientDamageAttribution` ([gameplay.md](gameplay.md#gems-and-the-shroud-forge-kilnabilities-dev2911)).
+
+- **Summon and totem ownership (`Kiln.Spawn`, `docs/kiln/services/spawn.md`).** When the engine spawns a projectile, totem,
+  wisp, or Impact child without live ECS owner components, sigdb feature `spawn.owner` tracks parent-to-child links:
+  - `Spawn.OwnerPlayerOf(entity)` walks up to 16 hops (plus live ECS owner links) to return the root player `EntityId`, or
+    `EntityId.None` if unowned / on a joined client. `Spawn.SpawnerOf(entity)` returns the immediate spawning entity.
+  - `EntitySpawnedByOwnerEvent` (`[ServerOnly]`, tick thread, Pre) fires on tracked child spawns with `OwnerPlayer`,
+    `Spawner`, `Spawned`, `Template`, `TemplateName`, `Item`, `ImpactId`, `ProgramId`, and `SkillId`.
+- **Unified hit cause (`Kiln.Abilities`, `docs/kiln/services/abilities.md`).** Call `Abilities.CauseOf(hit)` with an
+  `EntityDamagedEvent`, `EntityHurtEvent`, `in DamageCalculation`, or `(attacker, source, impactId, programId)` to classify a
+  hit into a `HitCause` (`OwnerPlayer`, `Kind` as `HitCauseKind`: `Unknown`, `Direct`, `Summon`, `DoT`, `Proc`, `Skill`, `Gem`,
+  `Mod`; plus `Item`, `SkillId`, `ProgramId`, `TemplateName`, `DisplayName`, `OriginEntity`). Use
+  `Abilities.OwnerPlayerOf(entity)` (activated lazily on first `CauseOf` / `OwnerPlayerOf` call) or call
+  `Abilities.EnableOwnerResolution()` eagerly so `EntityDamagedEvent.OwnerPlayer` and `EntityHurtEvent.OwnerPlayer` also
+  include impact and buff snapshot attribution for non-player hit sources.
+- **Unheld `EntityDamagedEvent`, `PendingHitEvent`, and `EntityHealEvent` overheal (`Kiln.Combat`, `docs/kiln/services/combat.md`).**
+  - Subscribing only to `EntityDamagedEvent` captures `ImpactId`, `ProgramId`, `DamageByType` (`DamageAmounts` scaled from
+    post-armour proportions to actual health lost), and `OwnerPlayer` **without** enabling `kiln.combat`'s 1-step hit hold.
+  - `PendingHitEvent` (`EntityHurtEvent`) also exposes `OwnerPlayer` and `ProgramId`.
+  - `EntityHealEvent` exposes `HealthAfter`, `EffectiveAmount`, and `Overheal`, all recomputing dynamically when a handler
+    changes `Amount` or calls `Cancel()`.
 
 ## Typed ECS reads (dev.26+; not seen by a player)
 `<KilnServices>Game</KilnServices>`, then `Kiln.Ecs` (Kiln.Game): a typed struct for every component and event of

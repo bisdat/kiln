@@ -181,7 +181,21 @@ void KILN_CALL t_end_child() {
     if (kui::imerr::end_allowed(true)) ImGui::EndChild();
 }
 bool KILN_CALL t_is_item_hovered() { IN_FRAME(false); return ImGui::IsItemHovered(); }
-void KILN_CALL t_set_tooltip(KilnStr s) { IN_FRAME(); ImGui::SetTooltip("%s", z(s)); }
+void KILN_CALL t_set_tooltip(KilnStr s) {
+    IN_FRAME();
+    const char* p = s.ptr ? s.ptr : "";
+    const size_t n = s.ptr ? s.len : 0;
+    kui::note_text(p, n);
+    if (ImGui::BeginTooltipEx(ImGuiTooltipFlags_OverridePrevious, ImGuiWindowFlags_None)) {
+        const float font_wrap = ImGui::GetFontSize() * 30.0f;
+        const float display_w = ImGui::GetIO().DisplaySize.x;
+        const float wrap_w = display_w > 0.0f ? std::min(font_wrap, std::max(1.0f, display_w * 0.45f)) : font_wrap;
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_w);
+        ImGui::TextUnformatted(p, p + n);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
 void KILN_CALL t_draw_text(float x, float y, uint32_t rgba, float size, KilnStr s) {
     IN_FRAME();
     ImDrawList* dl = ImGui::GetForegroundDrawList();

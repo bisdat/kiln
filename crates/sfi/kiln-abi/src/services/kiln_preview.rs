@@ -13,7 +13,7 @@ pub const KILN_PREVIEW_READY: i32 = 1;
 pub const KILN_PREVIEW_RELEASED: i32 = 2;
 pub const KILN_PREVIEW_SERVICE: &[u8] = b"kiln.preview\0";
 pub const KILN_PREVIEW_UNAVAILABLE: i32 = 4;
-pub const KILN_PREVIEW_VERSION: u32 = 1;
+pub const KILN_PREVIEW_VERSION: u32 = 2;
 pub const KILN_PREVIEW_WAITING: i32 = 0;
 
 #[repr(C)]
@@ -49,4 +49,5 @@ pub struct KilnPreviewApi {
     pub release: Option<unsafe extern "C" fn(KilnHandle) -> KilnResult>,
     pub image: Option<unsafe extern "C" fn(KilnHandle, *mut KilnHandle) -> KilnResult>,
     pub status: Option<unsafe extern "C" fn(*mut KilnPreviewStatus) -> KilnResult>,
+    pub set_rotation: Option<unsafe extern "C" fn(KilnHandle, f32) -> KilnResult>,
 }

@@ -52,6 +52,8 @@
     <!-- INT3: the fakes of kiln.gate (Fakes/Gate/: Kiln.Gate's backend) and kiln.registry.view (Fakes/RegistryViews/) -->
     <ProjectReference Include="../services/Kiln.Gate/Kiln.Gate.csproj" />
     <ProjectReference Include="../services/Kiln.Registry/Kiln.Registry.csproj" />
+    <!-- dev.32.30: the fake of kiln.visuals (Fakes/Visuals/: equipment and glider visual overrides) -->
+    <ProjectReference Include="../services/Kiln.Visuals/Kiln.Visuals.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- Kiln.TestKit.Xunit: [KilnTest] methods as xunit tests (the extensibility package, not a runner). -->
