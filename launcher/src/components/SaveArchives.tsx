@@ -431,85 +431,87 @@ export function ArchiveSlotModal({
   );
 }
 
-/** Modal to restore an archived world or character into an auto-picked free slot or a chosen slot. */
-export function RestoreArchiveModal({
+/** Query options for `RestoreArchiveModal`: always refetch on mount and drop cache once closed. */
+export function restoreArchiveSlotsOptions(gameId: string, archiveId: string, enabled: boolean) {
+  return {
+    queryKey: qk.saveArchiveSlots(gameId, archiveId),
+    queryFn: () => api.savesArchiveSlots(gameId, archiveId),
+    enabled,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always" as const,
+  };
+}
+
+export interface RestoreSlotsSnapshot {
+  data?: SlotOccupancy[];
+  error: unknown;
+  isSuccess: boolean;
+  isFetching: boolean;
+  isPlaceholderData: boolean;
+}
+
+function deriveRestoreSlots(slots: RestoreSlotsSnapshot, selected: string) {
+  const freshSlots = !slots.error && slots.isSuccess && !slots.isFetching && !slots.isPlaceholderData;
+  const options = freshSlots ? (slots.data ?? []) : [];
+  const recommended = options.find((o) => o.recommended)?.slotKey ?? options[0]?.slotKey ?? "";
+  const effectiveSelected = options.some((o) => o.slotKey === selected) ? selected : recommended;
+  const currentOpt: SlotOccupancy | undefined = freshSlots ? options.find((o) => o.slotKey === effectiveSelected) : undefined;
+  return { freshSlots, options, effectiveSelected, currentOpt };
+}
+
+/** Pure view of `RestoreArchiveModal` so unit tests can drive real QueryObserver state snapshots directly. */
+export function RestoreArchiveModalView({
   open,
   onClose,
-  gameId,
   archive,
   running,
-  onDone,
+  slots,
+  selected,
+  onSelect,
+  confirmOverwrite,
+  onConfirmOverwrite,
+  pending,
+  onRestore,
 }: {
   open: boolean;
   onClose: () => void;
-  gameId: string;
   archive: SaveArchive | null;
   running: boolean;
-  onDone: () => void;
+  slots: RestoreSlotsSnapshot;
+  selected: string;
+  onSelect: (slotKey: string) => void;
+  confirmOverwrite: boolean;
+  onConfirmOverwrite: (confirmed: boolean) => void;
+  pending: boolean;
+  onRestore: () => void;
 }) {
   const tr = useT();
-  const q = useQuery({
-    queryKey: qk.saveArchiveSlots(gameId, archive?.id ?? ""),
-    queryFn: () => api.savesArchiveSlots(gameId, archive!.id),
-    enabled: open && !!archive,
-  });
-
-  const [selected, setSelected] = useState<string>("");
-  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
-
-  useEffect(() => {
-    setSelected("");
-    setConfirmOverwrite(false);
-  }, [open, archive?.id]);
-
-  useEffect(() => {
-    if (q.data && (!selected || !q.data.some((o) => o.slotKey === selected))) {
-      const rec = q.data.find((o) => o.recommended) ?? q.data[0];
-      if (rec) setSelected(rec.slotKey);
-    }
-  }, [q.data, selected]);
-
-  const currentOpt: SlotOccupancy | undefined = q.data?.find((o) => o.slotKey === selected);
-  const allOccupied = !!q.data?.length && q.data.every((o) => o.occupied);
-
-  const restore = useMutation({
-    mutationFn: () =>
-      api.savesArchiveRestore(gameId, archive!.id, selected || null, currentOpt?.occupied ? confirmOverwrite : false),
-    onSuccess: (res) => {
-      const idx = q.data?.find((o) => o.slotKey === res.restoredSlot)?.slotIndex ?? null;
-      const lbl = formatSlotLabel(archive!.kind, archive!.slotFormat, res.restoredSlot, idx);
-      toast.ok(
-        tr("saveArchives.restoredToast", { name: archive!.name, slot: lbl }),
-        res.steamCloudWarning ? tr("saveArchives.archivedCloudDetail") : undefined,
-      );
-      onDone();
-      onClose();
-    },
-    onError: (e) => toast.error(e),
-  });
-
   if (!archive) return null;
+
+  const { freshSlots, options, effectiveSelected, currentOpt } = deriveRestoreSlots(slots, selected);
+  const allOccupied = freshSlots && options.length > 0 && options.every((o) => o.occupied);
   const needsOverwriteConfirm = !!currentOpt?.occupied && !confirmOverwrite;
-  const blocked = running || q.isLoading || !selected || needsOverwriteConfirm;
+  const blocked = running || !freshSlots || !effectiveSelected || needsOverwriteConfirm;
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      locked={restore.isPending}
+      locked={pending}
       title={tr("saveArchives.restoreTitle", { name: archive.name })}
       width={540}
       footer={
         <>
-          <Button variant="ghost" disabled={restore.isPending} onClick={onClose}>
+          <Button variant="ghost" disabled={pending} onClick={onClose}>
             {tr("common.cancel")}
           </Button>
           <Button
             variant="primary"
-            loading={restore.isPending}
+            loading={pending}
             disabled={blocked}
             title={running ? tr("saveArchives.closeGame") : undefined}
-            onClick={() => restore.mutate()}
+            onClick={onRestore}
           >
             {tr("saveArchives.restore")}
           </Button>
@@ -518,19 +520,20 @@ export function RestoreArchiveModal({
     >
       <div className="k-stack" style={{ gap: 14 }}>
         {running && <Banner tone="warn">{tr("saves.runningSaves")}</Banner>}
-        {q.error ? (
-          <EmptyState title={tr("saveArchives.unavailable")} hint={errorText(q.error)} />
+        {slots.error ? (
+          <EmptyState title={tr("saveArchives.unavailable")} hint={errorText(slots.error)} />
         ) : (
           <Field label={tr("saveArchives.restoreSlot")} htmlFor="restore-slot">
             <Select
               id="restore-slot"
               aria-label={tr("saveArchives.restoreSlot")}
-              value={selected}
+              disabled={!freshSlots}
+              value={effectiveSelected}
               onChange={(v) => {
-                setSelected(v);
-                setConfirmOverwrite(false);
+                onSelect(v);
+                onConfirmOverwrite(false);
               }}
-              options={(q.data ?? []).map((o) => {
+              options={options.map((o) => {
                 const slotLbl = formatSlotLabel(archive.kind, archive.slotFormat, o.slotKey, o.slotIndex);
                 const label = o.occupied
                   ? tr("saveArchives.restoreSlotOccupied", { slot: slotLbl, file: o.existingFile ?? o.file })
@@ -550,7 +553,8 @@ export function RestoreArchiveModal({
             </Banner>
             <Toggle
               checked={confirmOverwrite}
-              onChange={setConfirmOverwrite}
+              disabled={!freshSlots}
+              onChange={onConfirmOverwrite}
               label={tr("saveArchives.restoreOverwriteConfirm")}
             />
           </div>
@@ -562,6 +566,84 @@ export function RestoreArchiveModal({
         )}
       </div>
     </Modal>
+  );
+}
+
+/** Modal to restore an archived world or character into an auto-picked free slot or a chosen slot. */
+export function RestoreArchiveModal({
+  open,
+  onClose,
+  gameId,
+  archive,
+  running,
+  onDone,
+}: {
+  open: boolean;
+  onClose: () => void;
+  gameId: string;
+  archive: SaveArchive | null;
+  running: boolean;
+  onDone: () => void;
+}) {
+  const tr = useT();
+  const q = useQuery(restoreArchiveSlotsOptions(gameId, archive?.id ?? "", open && !!archive));
+
+  const [selected, setSelected] = useState<string>("");
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+
+  const { freshSlots, options, effectiveSelected, currentOpt } = deriveRestoreSlots(q, selected);
+
+  useEffect(() => {
+    setSelected("");
+    setConfirmOverwrite(false);
+  }, [open, archive?.id]);
+
+  useEffect(() => {
+    if (!freshSlots) {
+      setConfirmOverwrite(false);
+      if (q.data === undefined) setSelected("");
+      return;
+    }
+    if (effectiveSelected && selected !== effectiveSelected) {
+      setSelected(effectiveSelected);
+    }
+  }, [freshSlots, q.data, effectiveSelected, selected]);
+
+  const restore = useMutation({
+    mutationFn: () =>
+      api.savesArchiveRestore(
+        gameId,
+        archive!.id,
+        effectiveSelected || null,
+        currentOpt?.occupied ? confirmOverwrite : false,
+      ),
+    onSuccess: (res) => {
+      const idx = options.find((o) => o.slotKey === res.restoredSlot)?.slotIndex ?? null;
+      const lbl = formatSlotLabel(archive!.kind, archive!.slotFormat, res.restoredSlot, idx);
+      toast.ok(
+        tr("saveArchives.restoredToast", { name: archive!.name, slot: lbl }),
+        res.steamCloudWarning ? tr("saveArchives.archivedCloudDetail") : undefined,
+      );
+      onDone();
+      onClose();
+    },
+    onError: (e) => toast.error(e),
+  });
+
+  return (
+    <RestoreArchiveModalView
+      open={open}
+      onClose={onClose}
+      archive={archive}
+      running={running}
+      slots={q}
+      selected={selected}
+      onSelect={setSelected}
+      confirmOverwrite={confirmOverwrite}
+      onConfirmOverwrite={setConfirmOverwrite}
+      pending={restore.isPending}
+      onRestore={() => restore.mutate()}
+    />
   );
 }
 
@@ -583,6 +665,7 @@ export function SaveArchivesCard({ gameId }: { gameId: string }) {
     qc.invalidateQueries({ queryKey: qk.saveSlots(gameId) });
     qc.invalidateQueries({ queryKey: qk.saves(gameId) });
     qc.invalidateQueries({ queryKey: qk.backups(gameId) });
+    void qc.resetQueries({ queryKey: ["saves_archive_slots", gameId] });
   };
 
   const cols: Column<SaveArchive>[] = [

@@ -8,7 +8,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { create } from "zustand";
 import * as api from "../api/commands";
 import type { GameInstall, RuntimeBundle } from "../api/commands";
-import { qk, useActiveProfile, useGame, useGames, useGameStatus, useRuntimeChanges } from "../api/hooks";
+import { invalidateGame, qk, useActiveProfile, useGame, useGames, useGameStatus, useRuntimeChanges } from "../api/hooks";
 import { Button, Modal, toast } from "../ui";
 import { installBundle } from "./runtimeChange";
 import { notifyActivation } from "./notices";
@@ -65,8 +65,8 @@ export function useEnsureProfile(game: GameInstall | null) {
     if (!game || !installed || running || !none || ensured.has(game.id)) return;
     ensured.add(game.id);
     api.profileEnsureDefault(game.id).then((a) => {
-      if (a) { qc.setQueryData(qk.active(game.id), a); notifyActivation(a); }
-      void qc.invalidateQueries({ queryKey: qk.profiles });
+      if (a) { qc.setQueryData(qk.active(game.id), a); notifyActivation(a); invalidateGame(qc, game.id); }
+      else void qc.invalidateQueries({ queryKey: qk.profiles });
     }).catch((e) => toast.error(e, t("shell.firstRun.listNotPrepared")));
   }, [game, installed, running, none, qc]);
 }
@@ -132,8 +132,8 @@ export function InstallKilnModal({ onAdd }: { onAdd: (paths: string[], game: Gam
     // a first-time player gets "My mods" now, so the switches and a dropped mod have somewhere to go
     try {
       const a = await api.profileEnsureDefault(installed.id);
-      if (a) qc.setQueryData(qk.active(installed.id), a);
-      qc.invalidateQueries({ queryKey: qk.profiles });
+      if (a) { qc.setQueryData(qk.active(installed.id), a); invalidateGame(qc, installed.id); }
+      else qc.invalidateQueries({ queryKey: qk.profiles });
     } catch (e) { toast.error(e, t("shell.firstRun.installedNotPrepared")); }
     if (useInstallPrompt.getState().pending === pending) useInstallPrompt.setState({ pending: null });
     if (pending?.paths.length) onAdd(pending.paths, installed);

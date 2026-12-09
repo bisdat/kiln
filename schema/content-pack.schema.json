@@ -707,9 +707,19 @@
             "properties": {
               "guid": { "x-kiln-def": "templates" },
               "name": { "x-kiln-def-name": "templates" },
-              "base": { "x-kiln-ref": "templates", "x-kiln-ref-forms": ["name", "id", "guid", "item:"], "x-kiln-ref-missing": "error" },
+              "base": {
+                "anyOf": [
+                  { "type": "string", "pattern": "^item:", "x-kiln-ref": "items", "x-kiln-ref-forms": ["item:"], "x-kiln-ref-missing": "error" },
+                  { "type": "string", "x-kiln-ref": "templates", "x-kiln-ref-forms": ["name", "id", "guid"], "x-kiln-ref-missing": "error" }
+                ]
+              },
               "copyComponents": {
-                "additionalProperties": { "x-kiln-ref": "templates", "x-kiln-ref-forms": ["name", "id", "guid", "item:"], "x-kiln-ref-missing": "error" }
+                "additionalProperties": {
+                  "anyOf": [
+                    { "type": "string", "pattern": "^item:", "x-kiln-ref": "items", "x-kiln-ref-forms": ["item:"], "x-kiln-ref-missing": "error" },
+                    { "type": "string", "x-kiln-ref": "templates", "x-kiln-ref-forms": ["name", "id", "guid"], "x-kiln-ref-missing": "error" }
+                  ]
+                }
               },
               "texts": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on templates)" },
               "displayName": { "x-kiln-severity": "warning", "not": {}, "x-kiln-message": "texts are for perks and buffs (ignored on templates)" },

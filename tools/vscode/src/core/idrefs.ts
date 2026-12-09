@@ -71,10 +71,11 @@ export class IdRefIndex {
   }
 
   /**
-   * The rule for a JSON location: `path` from jsonc-parser (keys and indices), `atKey` when the cursor is on a
+   * The rules for a JSON location: `path` from jsonc-parser (keys and indices), `atKey` when the cursor is on a
    * property name (the path's last element is then that name).
    */
-  match(paths: string[], jsonPath: (string | number)[], atKey: boolean): IdRef | undefined {
+  matchAll(paths: string[], jsonPath: (string | number)[], atKey: boolean): IdRef[] {
+    const out: IdRef[] = [];
     for (const r of this.refs) {
       if (r.key !== atKey || r.segs.length !== jsonPath.length) continue;
       let ok = true;
@@ -87,9 +88,17 @@ export class IdRefIndex {
       }
       if (!ok) continue;
       if (atKey && KEYWORDS.has(String(jsonPath[jsonPath.length - 1]))) continue;
-      if (matchFiles(r.files, paths)) return r;
+      if (matchFiles(r.files, paths)) out.push(r);
     }
-    return undefined;
+    return out;
+  }
+
+  /**
+   * The first matching rule for a JSON location: `path` from jsonc-parser (keys and indices), `atKey` when the cursor
+   * is on a property name (the path's last element is then that name).
+   */
+  match(paths: string[], jsonPath: (string | number)[], atKey: boolean): IdRef | undefined {
+    return this.matchAll(paths, jsonPath, atKey)[0];
   }
 }
 

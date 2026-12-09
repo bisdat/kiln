@@ -8,6 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import * as api from "../api/commands";
 import type { GameId, PackInstallResult, Studio } from "../api/commands";
+import { invalidateGame } from "../api/hooks";
 import { useT } from "../i18n";
 import { usePlayControl } from "../shell/play";
 import { Banner, Button, runTask, toast } from "../ui";
@@ -40,6 +41,7 @@ export default function TestTab({ studio: st, gameId }: { studio: Studio; gameId
     try {
       await api.profileActivate(st.source.profile, gameId);
       refreshStudio(qc, id);
+      invalidateGame(qc, gameId);
       if (ctl.canPlay) ctl.play("profile", st.source.profile); else toast.ok(t("crucible.preview.loaded", { name: st.profileName ?? st.source.name }));
     } catch (e) { toast.error(e); }
   };
