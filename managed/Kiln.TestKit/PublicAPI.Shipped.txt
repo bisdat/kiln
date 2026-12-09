@@ -890,6 +890,17 @@ Kiln.TestKit.HarnessCapabilities.Why(string! name) -> string!
 Kiln.TestKit.HarnessChat
 Kiln.TestKit.HarnessChat.Sent.get -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeChatLine!>!
 Kiln.TestKit.HarnessChat.Typed.get -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeChatMessage!>!
+Kiln.TestKit.HarnessClientItems
+Kiln.TestKit.HarnessClientItems.Clear() -> void
+Kiln.TestKit.HarnessClientItems.FinishQueued(Kiln.ClientMoveState state = Kiln.ClientMoveState.Dropped) -> int
+Kiln.TestKit.HarnessClientItems.FlushSent(ulong step = 1) -> int
+Kiln.TestKit.HarnessClientItems.LocalPlayer.get -> Kiln.EntityId
+Kiln.TestKit.HarnessClientItems.LocalPlayer.set -> void
+Kiln.TestKit.HarnessClientItems.RecordedEquips.get -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.RecordedClientEquip>!
+Kiln.TestKit.HarnessClientItems.RecordedMoves.get -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.RecordedClientMove>!
+Kiln.TestKit.HarnessClientItems.SetInventory(Kiln.EntityId entity, Kiln.InventoryKinds kinds = Kiln.InventoryKinds.Containers, params (int SlotIndex, Kiln.ItemId Item, int Count)[]! slots) -> void
+Kiln.TestKit.HarnessClientItems.SetName(Kiln.EntityId entity, string? name) -> void
+Kiln.TestKit.HarnessClientItems.SetPosition(Kiln.EntityId entity, Kiln.WorldPosition? position) -> void
 Kiln.TestKit.HarnessClientSkills
 Kiln.TestKit.HarnessClientSkills.AddNode(uint id, Kiln.SkillNodeType type = Kiln.SkillNodeType.PassiveSkill, int cost = 1, int maxLevel = 0, float uiX = 0, float uiY = 0, int classAlignment = 3, bool shadow = false) -> Kiln.TestKit.FakeClientSkillNode!
 Kiln.TestKit.HarnessClientSkills.Clear() -> void
@@ -1302,6 +1313,7 @@ Kiln.TestKit.KilnHarness.BootPhase.get -> Kiln.TestKit.HarnessBootPhase!
 Kiln.TestKit.KilnHarness.Camera.get -> Kiln.TestKit.HarnessCamera!
 Kiln.TestKit.KilnHarness.Capabilities.get -> Kiln.TestKit.HarnessCapabilities!
 Kiln.TestKit.KilnHarness.Chat.get -> Kiln.TestKit.HarnessChat!
+Kiln.TestKit.KilnHarness.ClientItems.get -> Kiln.TestKit.HarnessClientItems!
 Kiln.TestKit.KilnHarness.ClientSkills.get -> Kiln.TestKit.HarnessClientSkills!
 Kiln.TestKit.KilnHarness.ClientStations.get -> Kiln.TestKit.HarnessClientStations!
 Kiln.TestKit.KilnHarness.Combat.get -> Kiln.TestKit.HarnessCombat!
@@ -1530,6 +1542,26 @@ Kiln.TestKit.PhysicsCookResult.Ok.init -> void
 Kiln.TestKit.PhysicsCookResult.PhysicsCookResult(bool Ok, string? Reason, System.Collections.Generic.IReadOnlyList<string!>! Files) -> void
 Kiln.TestKit.PhysicsCookResult.Reason.get -> string?
 Kiln.TestKit.PhysicsCookResult.Reason.init -> void
+Kiln.TestKit.RecordedClientEquip
+Kiln.TestKit.RecordedClientEquip.Deconstruct(out Kiln.SlotId From, out Kiln.EquipmentSlot Slot, out Kiln.ClientMoveState State) -> void
+Kiln.TestKit.RecordedClientEquip.Equals(Kiln.TestKit.RecordedClientEquip other) -> bool
+Kiln.TestKit.RecordedClientEquip.From.get -> Kiln.SlotId
+Kiln.TestKit.RecordedClientEquip.From.init -> void
+Kiln.TestKit.RecordedClientEquip.RecordedClientEquip() -> void
+Kiln.TestKit.RecordedClientEquip.RecordedClientEquip(Kiln.SlotId From, Kiln.EquipmentSlot Slot, Kiln.ClientMoveState State) -> void
+Kiln.TestKit.RecordedClientEquip.Slot.get -> Kiln.EquipmentSlot
+Kiln.TestKit.RecordedClientEquip.Slot.init -> void
+Kiln.TestKit.RecordedClientEquip.State.get -> Kiln.ClientMoveState
+Kiln.TestKit.RecordedClientEquip.State.init -> void
+Kiln.TestKit.RecordedClientMove
+Kiln.TestKit.RecordedClientMove.Deconstruct(out Kiln.ClientTransfer Transfer, out Kiln.ClientMoveState State) -> void
+Kiln.TestKit.RecordedClientMove.Equals(Kiln.TestKit.RecordedClientMove other) -> bool
+Kiln.TestKit.RecordedClientMove.RecordedClientMove() -> void
+Kiln.TestKit.RecordedClientMove.RecordedClientMove(Kiln.ClientTransfer Transfer, Kiln.ClientMoveState State) -> void
+Kiln.TestKit.RecordedClientMove.State.get -> Kiln.ClientMoveState
+Kiln.TestKit.RecordedClientMove.State.init -> void
+Kiln.TestKit.RecordedClientMove.Transfer.get -> Kiln.ClientTransfer
+Kiln.TestKit.RecordedClientMove.Transfer.init -> void
 Kiln.TestKit.Xunit.KilnSuiteLifetime
 Kiln.TestKit.Xunit.KilnSuiteLifetime.Dispose() -> void
 Kiln.TestKit.Xunit.KilnSuiteLifetime.KilnSuiteLifetime() -> void
@@ -1661,6 +1693,8 @@ override Kiln.TestKit.ModHandle.ToString() -> string!
 override Kiln.TestKit.PhysicsCookResult.Equals(object? obj) -> bool
 override Kiln.TestKit.PhysicsCookResult.GetHashCode() -> int
 override Kiln.TestKit.PhysicsCookResult.ToString() -> string!
+override Kiln.TestKit.RecordedClientEquip.GetHashCode() -> int
+override Kiln.TestKit.RecordedClientMove.GetHashCode() -> int
 static Kiln.TestKit.BootRun.operator !=(Kiln.TestKit.BootRun? left, Kiln.TestKit.BootRun? right) -> bool
 static Kiln.TestKit.BootRun.operator ==(Kiln.TestKit.BootRun? left, Kiln.TestKit.BootRun? right) -> bool
 static Kiln.TestKit.BootRunDefinition.operator !=(Kiln.TestKit.BootRunDefinition? left, Kiln.TestKit.BootRunDefinition? right) -> bool
@@ -1766,6 +1800,10 @@ static Kiln.TestKit.LogLine.operator !=(Kiln.TestKit.LogLine? left, Kiln.TestKit
 static Kiln.TestKit.LogLine.operator ==(Kiln.TestKit.LogLine? left, Kiln.TestKit.LogLine? right) -> bool
 static Kiln.TestKit.PhysicsCookResult.operator !=(Kiln.TestKit.PhysicsCookResult? left, Kiln.TestKit.PhysicsCookResult? right) -> bool
 static Kiln.TestKit.PhysicsCookResult.operator ==(Kiln.TestKit.PhysicsCookResult? left, Kiln.TestKit.PhysicsCookResult? right) -> bool
+static Kiln.TestKit.RecordedClientEquip.operator !=(Kiln.TestKit.RecordedClientEquip left, Kiln.TestKit.RecordedClientEquip right) -> bool
+static Kiln.TestKit.RecordedClientEquip.operator ==(Kiln.TestKit.RecordedClientEquip left, Kiln.TestKit.RecordedClientEquip right) -> bool
+static Kiln.TestKit.RecordedClientMove.operator !=(Kiln.TestKit.RecordedClientMove left, Kiln.TestKit.RecordedClientMove right) -> bool
+static Kiln.TestKit.RecordedClientMove.operator ==(Kiln.TestKit.RecordedClientMove left, Kiln.TestKit.RecordedClientMove right) -> bool
 static Kiln.TestKit.Xunit.KilnTestSuite<TMod>.KilnTests.get -> System.Collections.Generic.IEnumerable<Xunit.TheoryDataRow<string!>!>!
 virtual Kiln.TestKit.FakeGameNativeHandler.Invoke(Kiln.TestKit.FakeGameNativeCall call) -> byte
 virtual Kiln.TestKit.FakeGameWriter<T>.Invoke(Kiln.EntityId entity, ref T value) -> void
@@ -1810,3 +1848,7 @@ virtual Kiln.TestKit.Xunit.KilnTestSuite<TMod>.WatchdogGrace.get -> System.TimeS
 ~override Kiln.TestKit.FakeWorldSlot.ToString() -> string
 ~override Kiln.TestKit.HarnessStorageRecord.Equals(object obj) -> bool
 ~override Kiln.TestKit.HarnessStorageRecord.ToString() -> string
+~override Kiln.TestKit.RecordedClientEquip.Equals(object obj) -> bool
+~override Kiln.TestKit.RecordedClientEquip.ToString() -> string
+~override Kiln.TestKit.RecordedClientMove.Equals(object obj) -> bool
+~override Kiln.TestKit.RecordedClientMove.ToString() -> string
