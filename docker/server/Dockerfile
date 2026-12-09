@@ -1,0 +1,145 @@
+# syntax=docker/dockerfile:1
+# Kiln-Ready Enshrouded Dedicated Server Container Image
+# Base OS + SteamCMD + pinned GE-Proton Wine + kilnctl + Kiln server runtime.
+# Enshrouded game files (app 2278520) are NEVER baked in; SteamCMD manages them inside /data.
+
+FROM ubuntu:24.04
+
+ARG GE_PROTON_TAG=GE-Proton11-11
+ARG GE_PROTON_ARCHIVE=GE-Proton11-11-x86_64.tar.gz
+ARG GE_PROTON_SHA512=45721a7b625b2404d8896bb5e2a8b87fc9623a394873a6dd6b900c839681d5c01ec694ca00d003fc9c733c5f6c5648af8171985656f9fa47e20999fbebdbe235
+ARG STEAMCMD_URL=https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz
+
+ARG KILN_CHANNEL=dev
+ARG KILN_VERSION=latest
+ARG KILN_FEED_URL=https://frostdev.io/kiln/status/feed.json
+ARG KILN_DOWNLOADS_BASE=https://frostdev.io/kiln/downloads
+
+LABEL org.opencontainers.image.title="Kiln Enshrouded Dedicated Server" \
+      org.opencontainers.image.description="Kiln-ready Enshrouded dedicated server with coordinated SteamCMD/Kiln updates, mod sync, backups, and opt-in Kilnwarden" \
+      org.opencontainers.image.url="https://frostdev.io/kiln" \
+      org.opencontainers.image.source="https://github.com/frostdev-ops/kiln" \
+      org.opencontainers.image.licenses="MIT"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    DATA_DIR=/data \
+    SERVER_DIR=/data/server \
+    MODS_DIR=/data/mods \
+    CONFIG_DIR=/data/config \
+    BACKUP_DIR=/data/backups \
+    PREFIX_DIR=/data/prefix \
+    STATE_DIR=/data/state \
+    HOME=/data/state/home \
+    XDG_CONFIG_HOME=/data/state/xdg/config \
+    XDG_DATA_HOME=/data/state/xdg/data \
+    XDG_CACHE_HOME=/data/state/xdg/cache \
+    PYTHONPATH=/opt/kiln/docker \
+    KILN_CHANNEL=${KILN_CHANNEL} \
+    KILN_VERSION=${KILN_VERSION} \
+    STEAMCMD_PATH=/opt/steamcmd/steamcmd.sh \
+    PUID=1000 \
+    PGID=1000 \
+    TZ=UTC
+
+RUN set -eux; \
+    dpkg --add-architecture i386; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates \
+      curl \
+      gosu \
+      gzip \
+      jq \
+      openssl \
+      procps \
+      python3 \
+      tar \
+      tzdata \
+      unzip \
+      xz-utils \
+      zstd \
+      lib32gcc-s1 \
+      lib32stdc++6 \
+      libc6:i386 \
+      libstdc++6:i386 \
+      libgcc-s1:i386 \
+      libdbus-1-3 \
+      libfontconfig1 \
+      libfreetype6 \
+      libgl1 \
+      libgnutls30t64 \
+      libicu74 \
+      libpulse0 \
+      libvulkan1 \
+      libx11-6 \
+      libxcursor1 \
+      libxext6 \
+      libxfixes3 \
+      libxi6 \
+      libxrandr2 \
+      libxrender1; \
+    rm -rf /var/lib/apt/lists/*; \
+    userdel -r ubuntu 2>/dev/null || true; \
+    groupdel ubuntu 2>/dev/null || true
+
+# SteamCMD (app 2278520 is installed at container start into /data/server)
+RUN set -eux; \
+    mkdir -p /opt/steamcmd; \
+    curl -fsSL --retry 3 --retry-delay 2 "$STEAMCMD_URL" -o /tmp/steamcmd.tar.gz; \
+    tar -xzf /tmp/steamcmd.tar.gz -C /opt/steamcmd; \
+    rm -f /tmp/steamcmd.tar.gz; \
+    chmod 0755 /opt/steamcmd/steamcmd.sh
+
+# Pinned GE-Proton bundled Wine for headless Enshrouded + .NET 10 Kiln runtime
+RUN set -eux; \
+    mkdir -p /usr/share/steam/compatibilitytools.d /opt/kiln; \
+    curl -fsSL --retry 3 --retry-delay 2 \
+      "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/${GE_PROTON_TAG}/${GE_PROTON_ARCHIVE}" \
+      -o /tmp/ge-proton.tar.gz; \
+    printf '%s  %s\n' "$GE_PROTON_SHA512" /tmp/ge-proton.tar.gz | sha512sum -c -; \
+    tar -xzf /tmp/ge-proton.tar.gz -C /usr/share/steam/compatibilitytools.d; \
+    rm -f /tmp/ge-proton.tar.gz; \
+    wine_path=$(find /usr/share/steam/compatibilitytools.d -maxdepth 4 -type f -path '*/files/bin/wine' | head -n 1); \
+    test -n "$wine_path"; \
+    ge_dir=$(basename "$(dirname "$(dirname "$(dirname "$wine_path")")")"); \
+    printf 'ge:%s\n' "$ge_dir" > /opt/kiln/wine-spec
+
+# Install kilnctl + Kiln server runtime bundle (from staged .artifacts or verified frostdev.io downloads)
+COPY .artifacts /tmp/build-artifacts
+COPY scripts/fetch-artifacts.sh /tmp/fetch-artifacts.sh
+RUN set -eux; \
+    chmod +x /tmp/fetch-artifacts.sh; \
+    KILN_CHANNEL="$KILN_CHANNEL" \
+    KILN_VERSION="$KILN_VERSION" \
+    KILN_FEED_URL="$KILN_FEED_URL" \
+    KILN_DOWNLOADS_BASE="$KILN_DOWNLOADS_BASE" \
+    ARTIFACTS_DIR=/tmp/build-artifacts \
+    /tmp/fetch-artifacts.sh; \
+    rm -rf /tmp/build-artifacts /tmp/fetch-artifacts.sh
+
+# Install Kiln container manager package and CLI wrappers
+COPY scripts/kiln_docker /opt/kiln/docker/kiln_docker
+COPY scripts/_cli_env.sh /opt/kiln/docker/_cli_env.sh
+COPY scripts/entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY scripts/kiln-backup /usr/local/bin/kiln-backup
+COPY scripts/kiln-update /usr/local/bin/kiln-update
+COPY scripts/kiln-sync /usr/local/bin/kiln-sync
+COPY scripts/kiln-cmd /usr/local/bin/kiln-cmd
+COPY scripts/kiln-healthcheck /usr/local/bin/kiln-healthcheck
+RUN chmod 0755 \
+      /usr/local/bin/entrypoint.sh \
+      /usr/local/bin/kiln-backup \
+      /usr/local/bin/kiln-update \
+      /usr/local/bin/kiln-sync \
+      /usr/local/bin/kiln-cmd \
+      /usr/local/bin/kiln-healthcheck
+
+EXPOSE 15636/udp 15637/udp 8080/tcp
+VOLUME ["/data"]
+WORKDIR /data
+
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=10s --start-period=180s --retries=3 \
+  CMD ["/usr/local/bin/kiln-healthcheck"]
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

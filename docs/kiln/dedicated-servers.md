@@ -10,6 +10,7 @@ mods, and take Kiln off again. You don't need to build anything.
 | Rented (GTXGaming, G-Portal, ...): you only have FTP or a file manager | `kiln-server-<version>.zip` (the server pack) | unzip it into the server folder | [Rented server](#rented-server) |
 | Your own Windows PC | the server pack, or the Kiln Launcher | unzip, or the launcher's Servers page | [Your own Windows PC](#your-own-windows-pc) |
 | Your own Linux machine, no desktop | `kilnctl` + `kiln-runtime-<version>.zip` + the systemd units | `kilnctl` commands | [Your own Linux server](#your-own-linux-server) |
+| Docker / Compose / Unraid | `registry.frostdev.io/kiln/server` container image | `docker compose up -d` | [Docker Dedicated Server](docker-server.md) |
 
 Where to get the files: each Kiln release on GitHub (frostdev-ops/kiln, Releases) and on frostdev.io has them. On
 the Nexus Mods page, the server pack is the optional file **Kiln server pack**; kilnctl is in **Kiln runtime (manual

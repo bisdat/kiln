@@ -1,0 +1,703 @@
+# SPDX-License-Identifier: MIT
+"""Container lifecycle supervisor: bootstrap, sync, kilnctl run, cron scheduler, control socket, signals."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import queue
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from .backup import create_backup, main as backup_main
+from .common import (
+    data_dirs,
+    env_bool,
+    env_int,
+    env_str,
+    log_error,
+    log_info,
+    log_warn,
+    now_utc,
+    now_utc_iso,
+    write_json_atomic,
+)
+from .config_sync import (
+    get_instance_name,
+    resolve_wine_spec,
+    sync_config_directory,
+    sync_enshrouded_server_json,
+    write_kilnctl_instance,
+)
+from .cron import CronSchedule
+from .kilnwarden import sync_kilnwarden
+from .mods_sync import sync_modpack, sync_mods_directory
+from .updater import apply_coordinated_update, resolve_kilnctl_bin
+
+REFUSAL_EXIT_CODES = (1, 2, 3)
+RESTART_EXIT_CODE = 75
+GE_COMPAT_ROOTS = (
+    Path("/usr/share/steam/compatibilitytools.d"),
+    Path("/opt/kiln/proton"),
+)
+
+
+def find_wine_bin(environ: dict[str, str] | None = None) -> tuple[str | None, str | None]:
+    """Resolve (wine_bin, wineserver_bin) matching the active WINE_SPEC."""
+    spec = resolve_wine_spec(environ)
+    if spec.startswith("ge:"):
+        name = spec[3:].strip()
+        for root in GE_COMPAT_ROOTS:
+            cand = root / name / "files" / "bin" / "wine"
+            if cand.is_file():
+                srv = cand.parent / "wineserver"
+                return str(cand), str(srv) if srv.is_file() else None
+    elif Path(spec).is_file():
+        cand = Path(spec)
+        srv = cand.parent / "wineserver"
+        return str(cand), str(srv) if srv.is_file() else None
+    found = shutil.which("wine")
+    if found:
+        srv = Path(found).parent / "wineserver"
+        return found, str(srv) if srv.is_file() else shutil.which("wineserver")
+    return None, shutil.which("wineserver")
+
+
+def default_ensure_prefix(prefix_dir: Path, environ: dict[str, str]) -> None:
+    """Initialize a fresh Wine prefix cleanly via wineboot --init if system.reg does not exist."""
+    if (prefix_dir / "system.reg").is_file():
+        return
+    wine_bin, wineserver_bin = find_wine_bin(environ)
+    if not wine_bin:
+        log_warn("Could not locate wine binary for prefix initialization; letting kilnctl handle it")
+        return
+    prefix_dir.mkdir(parents=True, exist_ok=True)
+    wine_env = dict(environ)
+    wine_env["WINEPREFIX"] = str(prefix_dir)
+    wine_env["WINEDLLOVERRIDES"] = "mshtml=;dinput8=n,b"
+    wine_env.setdefault("WINEDEBUG", "-all")
+    wine_env.pop("DISPLAY", None)
+
+    wineboot_bin = str(Path(wine_bin).parent / "wineboot")
+    cmd = [wineboot_bin, "--init"] if Path(wineboot_bin).is_file() else [wine_bin, "wineboot", "--init"]
+    log_info(f"Initializing fresh Wine prefix at {prefix_dir} (headless)...")
+    res = subprocess.run(cmd, env=wine_env, capture_output=True, text=True, timeout=180, check=False)
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip()
+        log_warn(f"wineboot --init exited {res.returncode}: {detail}")
+    if wineserver_bin:
+        subprocess.run([wineserver_bin, "-w"], env=wine_env, capture_output=True, timeout=60, check=False)
+
+
+def default_run_preflight(kilnctl_bin: str, instance: str, environ: dict[str, str]) -> None:
+    res = subprocess.run(
+        [kilnctl_bin, "preflight", instance],
+        env=environ,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip()
+        raise RuntimeError(f"kilnctl preflight {instance} failed (exit {res.returncode}): {detail}")
+    if res.stdout.strip():
+        for line in res.stdout.strip().splitlines():
+            log_info(f"[preflight] {line}")
+
+
+def _reap_zombies() -> None:
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+            if pid == 0:
+                break
+        except ChildProcessError:
+            break
+        except OSError:
+            break
+
+
+class _ControlSocketServer(threading.Thread):
+    """UNIX domain socket server for coordinating kiln-update / kiln-sync / kiln-backup / restart."""
+
+    def __init__(self, sock_path: Path, dispatch_cb: Callable[[dict[str, Any]], dict[str, Any]]):
+        super().__init__(name="kiln-ctl-socket", daemon=True)
+        self.sock_path = sock_path
+        self.dispatch_cb = dispatch_cb
+        self._stop = threading.Event()
+        self._srv: socket.socket | None = None
+
+    def start_listening(self) -> None:
+        self.sock_path.parent.mkdir(parents=True, exist_ok=True)
+        self.sock_path.unlink(missing_ok=True)
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(str(self.sock_path))
+        os.chmod(self.sock_path, 0o600)
+        srv.listen(8)
+        srv.settimeout(0.5)
+        self._srv = srv
+        self.start()
+
+    def stop_listening(self) -> None:
+        self._stop.set()
+        if self._srv is not None:
+            try:
+                self._srv.close()
+            except OSError:
+                pass
+        try:
+            self.sock_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def run(self) -> None:
+        assert self._srv is not None
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._srv.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                conn.settimeout(600.0)
+                raw = b""
+                while b"\n" not in raw and len(raw) < 65536:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    raw += chunk
+                req = json.loads(raw.decode("utf-8").strip() or "{}")
+                if not isinstance(req, dict):
+                    resp = {"ok": False, "error": "request must be a JSON object"}
+                else:
+                    resp = self.dispatch_cb(req)
+                conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+            except Exception as exc:
+                try:
+                    conn.sendall((json.dumps({"ok": False, "error": str(exc)}) + "\n").encode("utf-8"))
+                except OSError:
+                    pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+
+class ServerManager:
+    """Supervises the Enshrouded + Kiln server inside the Docker container."""
+
+    def __init__(
+        self,
+        environ: dict[str, str] | None = None,
+        popen_fn: Callable[..., Any] | None = None,
+        run_fn: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+        ensure_prefix_fn: Callable[[Path, dict[str, str]], None] | None = None,
+        preflight_fn: Callable[[str, str, dict[str, str]], None] | None = None,
+        update_fn: Callable[..., Any] | None = None,
+        backup_fn: Callable[..., Any] | None = None,
+        now_fn: Callable[[], datetime] | None = None,
+        enable_socket: bool = True,
+    ):
+        self.environ = dict(os.environ if environ is None else environ)
+        self.dirs = data_dirs(self.environ)
+        self.instance = get_instance_name(self.environ)
+        self.popen_fn = subprocess.Popen if popen_fn is None else popen_fn
+        self.run_fn = subprocess.run if run_fn is None else run_fn
+        self.ensure_prefix_fn = default_ensure_prefix if ensure_prefix_fn is None else ensure_prefix_fn
+        self.preflight_fn = default_run_preflight if preflight_fn is None else preflight_fn
+        self.update_fn = apply_coordinated_update if update_fn is None else update_fn
+        self.backup_fn = create_backup if backup_fn is None else backup_fn
+        self.now_fn = now_utc if now_fn is None else now_fn
+        self.enable_socket = enable_socket
+
+        self.proc: Any | None = None
+        self._stop_event = threading.Event()
+        self._wake_cond = threading.Condition()
+        self._cmd_queue: queue.Queue[tuple[dict[str, Any], threading.Event, dict[str, Any]]] = queue.Queue()
+        self._sock_server: _ControlSocketServer | None = None
+
+        self._backup_cron = self._parse_optional_cron("BACKUP_CRON", "0 */4 * * *")
+        self._update_cron = self._parse_optional_cron("UPDATE_CRON", "")
+        self._update_interval_min = env_int("UPDATE_CHECK_INTERVAL_MIN", 0, self.environ, minimum=0)
+        self._last_cron_minute: tuple[int, int, int, int, int] | None = None
+        self._last_update_check_mono = time.monotonic()
+
+    def _parse_optional_cron(self, env_name: str, default: str) -> CronSchedule | None:
+        raw = env_str(env_name, default, self.environ).strip()
+        if not raw or raw.lower() in ("off", "none", "false", "disabled"):
+            return None
+        return CronSchedule.parse(raw)
+
+    def ensure_layout(self) -> None:
+        for key in ("root", "server", "mods", "config", "backups", "prefix", "state"):
+            self.dirs[key].mkdir(parents=True, exist_ok=True)
+        (self.dirs["state"] / "xdg" / "config").mkdir(parents=True, exist_ok=True)
+        self.environ.setdefault("XDG_CONFIG_HOME", str(self.dirs["state"] / "xdg" / "config"))
+
+    def acquire_maintenance(self, reason: str) -> None:
+        write_json_atomic(
+            self.dirs["state"] / "maintenance.lock",
+            {"reason": reason, "pid": os.getpid(), "startedAt": now_utc_iso()},
+        )
+
+    def release_maintenance(self) -> None:
+        try:
+            (self.dirs["state"] / "maintenance.lock").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def is_running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def request_stop(self) -> None:
+        self._stop_event.set()
+        with self._wake_cond:
+            self._wake_cond.notify_all()
+
+    def stop_server(self) -> None:
+        if not self.is_running():
+            self.proc = None
+            return
+        kilnctl = resolve_kilnctl_bin(self.dirs["state"])
+        stop_timeout = env_int("STOP_TIMEOUT", 90, self.environ, minimum=10, maximum=900)
+        log_info(f"Stopping Enshrouded server cleanly via `{kilnctl} stop {self.instance}`...")
+        try:
+            res = self.run_fn(
+                [kilnctl, "stop", self.instance],
+                env=self.environ,
+                capture_output=True,
+                text=True,
+                timeout=stop_timeout + 15,
+                check=False,
+            )
+            if res.returncode != 0:
+                detail = (res.stderr or res.stdout or "").strip()
+                log_warn(f"kilnctl stop exited {res.returncode}: {detail}")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            log_warn(f"kilnctl stop failed: {exc}")
+
+        assert self.proc is not None
+        deadline = time.monotonic() + max(15, stop_timeout)
+        while self.proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.2)
+
+        if self.proc.poll() is None:
+            log_warn("kilnctl run supervisor still alive after stop; sending SIGTERM")
+            try:
+                self.proc.terminate()
+                self.proc.wait(timeout=15)
+            except Exception:
+                log_warn("Forcing SIGKILL on lingering server process")
+                try:
+                    self.proc.kill()
+                    self.proc.wait(timeout=5)
+                except Exception:
+                    pass
+        self.proc = None
+
+    def sync_all(self, skip_modpack: bool = False) -> int:
+        server_dir = self.dirs["server"]
+        mods_dir = self.dirs["mods"]
+        config_dir = self.dirs["config"]
+        state_dir = self.dirs["state"]
+        kilnctl = resolve_kilnctl_bin(state_dir)
+
+        cfg = sync_enshrouded_server_json(server_dir, config_dir, state_dir, self.environ)
+        query_port = int(cfg["queryPort"])
+        write_kilnctl_instance(query_port=query_port, environ=self.environ)
+
+        kw_info = sync_kilnwarden(server_dir, state_dir, query_port=query_port, environ=self.environ)
+        protected: set[str] = set()
+        if kw_info.get("managedModRel"):
+            protected.add(str(kw_info["managedModRel"]))
+
+        if not skip_modpack:
+            sync_modpack(server_dir, state_dir, kilnctl_bin=kilnctl, environ=self.environ, runner=self.run_fn)
+
+        sync_mods_directory(server_dir, mods_dir, state_dir, protected_dests=protected)
+        sync_config_directory(server_dir, config_dir, state_dir)
+        return query_port
+
+    def run_backup(self, reason: str) -> dict[str, Any] | None:
+        if not env_bool("BACKUP_ENABLED", True, self.environ) and reason == "scheduled":
+            return None
+        keep = env_int("BACKUP_KEEP", env_int("BACKUP_MAX_COUNT", 20, self.environ), self.environ, minimum=0)
+        comp = env_str("BACKUP_COMPRESSION", "zstd", self.environ)
+        return self.backup_fn(
+            self.dirs["server"],
+            self.dirs["prefix"],
+            self.dirs["backups"],
+            reason=reason,
+            compression=comp,
+            keep=keep,
+        )
+
+    def start_server(self) -> None:
+        if self.is_running():
+            return
+        self.ensure_layout()
+        self.ensure_prefix_fn(self.dirs["prefix"], self.environ)
+        self.sync_all()
+
+        kilnctl = resolve_kilnctl_bin(self.dirs["state"])
+        if env_bool("PREFLIGHT_ON_START", True, self.environ):
+            self.preflight_fn(kilnctl, self.instance, self.environ)
+
+        launch_env = dict(self.environ)
+        launch_env["INVOCATION_ID"] = secrets.token_hex(16)
+        launch_env.pop("SYSTEMD_EXEC_PID", None)
+
+        log_info(f"Starting Enshrouded server via `{kilnctl} run {self.instance}`...")
+        self.proc = self.popen_fn([kilnctl, "run", self.instance], env=launch_env)
+
+    def run_update_cycle(self, dry_run: bool = False) -> Any:
+        self.acquire_maintenance("update")
+        try:
+            res = self.update_fn(
+                environ=self.environ,
+                stop_server_cb=self.stop_server,
+                is_running_cb=self.is_running,
+                start_server_cb=self.start_server,
+                dry_run=dry_run,
+            )
+            self._last_update_check_mono = time.monotonic()
+            return res
+        finally:
+            self.release_maintenance()
+
+    def _enqueue_socket_request(self, req: dict[str, Any]) -> dict[str, Any]:
+        done = threading.Event()
+        box: dict[str, Any] = {}
+        self._cmd_queue.put((req, done, box))
+        with self._wake_cond:
+            self._wake_cond.notify_all()
+        if not done.wait(timeout=600.0):
+            return {"ok": False, "error": "timed out waiting for manager"}
+        return box
+
+    def _handle_control_request(self, req: dict[str, Any]) -> dict[str, Any]:
+        cmd = str(req.get("cmd") or "").strip().lower()
+        if cmd == "status":
+            return {
+                "ok": True,
+                "running": self.is_running(),
+                "pid": getattr(self.proc, "pid", None) if self.is_running() else None,
+                "instance": self.instance,
+            }
+        if cmd == "sync":
+            self.sync_all(skip_modpack=bool(req.get("skipModpack", False)))
+            return {"ok": True, "message": "Synced configs, mods, and Kilnwarden settings"}
+        if cmd == "backup":
+            reason = str(req.get("reason") or "manual")
+            res = self.run_backup(reason=reason)
+            return {"ok": True, "backup": res}
+        if cmd == "update":
+            dry = bool(req.get("dryRun", False))
+            plan = self.run_update_cycle(dry_run=dry)
+            return {
+                "ok": True,
+                "action": getattr(plan, "game_update_action", None),
+                "localGameBuild": getattr(plan, "local_game_build", None),
+                "remoteGameBuild": getattr(plan, "remote_game_build", None),
+                "installedKilnVersion": getattr(plan, "installed_kiln_version", None),
+                "targetKilnVersion": getattr(plan, "target_kiln_version", None),
+                "notes": getattr(plan, "notes", []),
+            }
+        if cmd == "restart":
+            if self.is_running():
+                self.stop_server()
+            self.start_server()
+            return {"ok": True, "message": "Server restarted"}
+        return {"ok": False, "error": f"unknown command {cmd!r}"}
+
+    def _drain_commands(self) -> None:
+        while True:
+            try:
+                req, done, box = self._cmd_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                resp = self._handle_control_request(req)
+                box.update(resp)
+            except Exception as exc:
+                box.update({"ok": False, "error": str(exc)})
+            finally:
+                done.set()
+
+    def _tick_schedule(self) -> None:
+        now = self.now_fn()
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        minute_key = (now.year, now.month, now.day, now.hour, now.minute)
+        if minute_key != self._last_cron_minute:
+            self._last_cron_minute = minute_key
+            if self._backup_cron is not None and env_bool("BACKUP_ENABLED", True, self.environ):
+                if self._backup_cron.matches(now):
+                    log_info("Scheduled backup triggered by BACKUP_CRON")
+                    try:
+                        self.run_backup(reason="scheduled")
+                    except Exception as exc:
+                        log_error(f"Scheduled backup failed: {exc}")
+            if self._update_cron is not None and self._update_cron.matches(now):
+                log_info("Scheduled update check triggered by UPDATE_CRON")
+                try:
+                    self.run_update_cycle()
+                except Exception as exc:
+                    log_error(f"Scheduled update check failed: {exc}")
+
+        if self._update_interval_min > 0:
+            elapsed = time.monotonic() - self._last_update_check_mono
+            if elapsed >= self._update_interval_min * 60:
+                log_info("Periodic update check triggered by UPDATE_CHECK_INTERVAL_MIN")
+                try:
+                    self.run_update_cycle()
+                except Exception as exc:
+                    log_error(f"Periodic update check failed: {exc}")
+                    self._last_update_check_mono = time.monotonic()
+
+    def _bootstrap_initial(self) -> None:
+        self.ensure_layout()
+        has_game = (self.dirs["server"] / "enshrouded_server.exe").is_file()
+        if env_bool("UPDATE_ON_START", True, self.environ) or not has_game:
+            self.run_update_cycle()
+        if env_bool("BACKUP_ON_START", False, self.environ) and (self.dirs["server"] / "savegame").is_dir():
+            self.acquire_maintenance("startup-backup")
+            try:
+                self.run_backup(reason="startup")
+            finally:
+                self.release_maintenance()
+
+    def run_forever(self) -> int:
+        self.ensure_layout()
+        if self.enable_socket:
+            sock_path = self.dirs["state"] / "manager.sock"
+            self._sock_server = _ControlSocketServer(sock_path, self._enqueue_socket_request)
+            self._sock_server.start_listening()
+
+        crashes = 0
+        exit_code = 0
+        auto_restart = env_bool("AUTO_RESTART", True, self.environ)
+        restart_on_zero = env_bool("RESTART_ON_EXIT", True, self.environ)
+        max_crashes = env_int("MAX_CRASH_RESTARTS", 10, self.environ, minimum=0)
+
+        try:
+            self._bootstrap_initial()
+            self.start_server()
+
+            while not self._stop_event.is_set():
+                _reap_zombies()
+                self._drain_commands()
+                self._tick_schedule()
+
+                if self.proc is not None:
+                    rc = self.proc.poll()
+                    if rc is not None:
+                        self.proc = None
+                        if self._stop_event.is_set():
+                            break
+                        if rc == RESTART_EXIT_CODE:
+                            log_info("Server exited with restart request (75); syncing and starting cleanly")
+                            crashes = 0
+                            self.start_server()
+                            continue
+                        if rc in REFUSAL_EXIT_CODES:
+                            log_error(
+                                f"kilnctl run exited {rc} (startup policy refusal); halting container instead of loop-restarting"
+                            )
+                            exit_code = rc
+                            break
+                        if rc == 0:
+                            if restart_on_zero:
+                                log_info("Server exited 0 cleanly; restarting because RESTART_ON_EXIT=true")
+                                crashes = 0
+                                self.start_server()
+                                continue
+                            log_info("Server exited 0; shutting down cleanly")
+                            exit_code = 0
+                            break
+
+                        crashes += 1
+                        if not auto_restart:
+                            log_error(f"Server exited unexpectedly with code {rc} (AUTO_RESTART=false)")
+                            exit_code = rc if rc != 0 else 1
+                            break
+                        if max_crashes > 0 and crashes > max_crashes:
+                            log_error(f"Exceeded MAX_CRASH_RESTARTS={max_crashes}; exiting with code {rc}")
+                            exit_code = rc if rc != 0 else 1
+                            break
+                        backoff = min(60, 5 * (2 ** (crashes - 1)))
+                        log_warn(f"Server exited unexpectedly with code {rc}; restarting in {backoff}s (attempt {crashes})")
+                        self._stop_event.wait(backoff)
+                        if not self._stop_event.is_set():
+                            self.start_server()
+                        continue
+
+                with self._wake_cond:
+                    self._wake_cond.wait(timeout=0.5)
+
+            if self._stop_event.is_set():
+                self.acquire_maintenance("shutdown")
+                try:
+                    self.stop_server()
+                    if env_bool("BACKUP_ON_STOP", True, self.environ) and (self.dirs["server"] / "savegame").is_dir():
+                        log_info("Creating shutdown backup (BACKUP_ON_STOP=true)...")
+                        try:
+                            self.run_backup(reason="shutdown")
+                        except Exception as exc:
+                            log_warn(f"Shutdown backup failed: {exc}")
+                finally:
+                    self.release_maintenance()
+                exit_code = 0
+        finally:
+            if self._sock_server is not None:
+                self._sock_server.stop_listening()
+        return exit_code
+
+
+def send_socket_command(
+    req: dict[str, Any],
+    environ: dict[str, str] | None = None,
+    timeout: float = 600.0,
+) -> dict[str, Any] | None:
+    env = os.environ if environ is None else environ
+    sock_path = data_dirs(env)["state"] / "manager.sock"
+    if not sock_path.is_socket():
+        return None
+    cli = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    cli.settimeout(timeout)
+    try:
+        cli.connect(str(sock_path))
+        cli.sendall((json.dumps(req) + "\n").encode("utf-8"))
+        buf = b""
+        while b"\n" not in buf and len(buf) < 1024 * 1024:
+            chunk = cli.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+        if not buf:
+            return {"ok": False, "error": "empty response from manager"}
+        return json.loads(buf.decode("utf-8").strip())
+    except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError):
+        return None
+    finally:
+        cli.close()
+
+
+def cli_main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="kiln-manager", description="Kiln Docker server manager")
+    sub = parser.add_subparsers(dest="command")
+
+    up_p = sub.add_parser("update", help="Run coordinated Kiln + SteamCMD update check")
+    up_p.add_argument("--dry-run", action="store_true")
+    up_p.add_argument("--offline", action="store_true", help="Bypass live manager socket")
+
+    sync_p = sub.add_parser("sync", help="Sync mods, configs, and Kilnwarden state")
+    sync_p.add_argument("--skip-modpack", action="store_true")
+
+    bk_p = sub.add_parser("backup", help="Create or inspect backups")
+    bk_p.add_argument("extra", nargs=argparse.REMAINDER)
+
+    cmd_p = sub.add_parser("cmd", help="Control server (status|stop|restart|preflight)")
+    cmd_p.add_argument("action", choices=("status", "stop", "restart", "preflight"))
+
+    args = parser.parse_args(argv)
+    if args.command is None:
+        mgr = ServerManager()
+
+        def _on_signal(signum: int, _frame: Any) -> None:
+            log_info(f"Received signal {signum}; initiating graceful shutdown...")
+            mgr.request_stop()
+
+        signal.signal(signal.SIGTERM, _on_signal)
+        signal.signal(signal.SIGINT, _on_signal)
+        return mgr.run_forever()
+
+    env = dict(os.environ)
+    dirs = data_dirs(env)
+
+    if args.command == "update":
+        if not args.offline:
+            resp = send_socket_command({"cmd": "update", "dryRun": args.dry_run})
+            if resp is not None:
+                print(json.dumps(resp, indent=2))
+                return 0 if resp.get("ok") else 1
+        plan = apply_coordinated_update(environ=env, dry_run=args.dry_run)
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "action": plan.game_update_action,
+                    "localGameBuild": plan.local_game_build,
+                    "remoteGameBuild": plan.remote_game_build,
+                    "installedKilnVersion": plan.installed_kiln_version,
+                    "targetKilnVersion": plan.target_kiln_version,
+                    "notes": plan.notes,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.command == "sync":
+        resp = send_socket_command({"cmd": "sync", "skipModpack": args.skip_modpack})
+        if resp is not None:
+            print(json.dumps(resp, indent=2))
+            return 0 if resp.get("ok") else 1
+        mgr = ServerManager(environ=env, enable_socket=False)
+        mgr.ensure_layout()
+        mgr.sync_all(skip_modpack=args.skip_modpack)
+        return 0
+
+    if args.command == "backup":
+        raw_extra = list(args.extra or [])
+        normalized: list[str] = []
+        offline = False
+        for item in raw_extra:
+            if item == "--offline":
+                offline = True
+            elif item == "--list":
+                normalized.append("list")
+            elif item == "--restore":
+                normalized.append("restore")
+            else:
+                normalized.append(item)
+        if not offline and (not normalized or normalized[0] == "create"):
+            reason = normalized[1] if len(normalized) > 1 else "manual"
+            resp = send_socket_command({"cmd": "backup", "reason": reason})
+            if resp is not None:
+                print(json.dumps(resp, indent=2))
+                return 0 if resp.get("ok") else 1
+        return backup_main(normalized)
+
+    if args.command == "cmd":
+        inst = get_instance_name(env)
+        kilnctl = resolve_kilnctl_bin(dirs["state"])
+        if args.action in ("status", "preflight", "stop"):
+            res = subprocess.run([kilnctl, args.action, inst], env=env, check=False)
+            return res.returncode
+        if args.action == "restart":
+            resp = send_socket_command({"cmd": "restart"})
+            if resp is None:
+                log_error("Manager socket unavailable; container manager is not running")
+                return 1
+            print(json.dumps(resp, indent=2))
+            return 0 if resp.get("ok") else 1
+
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(cli_main())

@@ -1,0 +1,51 @@
+services:
+  enshrouded:
+    image: ${KILN_SERVER_IMAGE:-registry.frostdev.io/kiln/server:latest}
+    container_name: ${CONTAINER_NAME:-kiln-enshrouded}
+    restart: unless-stopped
+    stop_grace_period: 120s
+    ports:
+      - "${GAME_PORT:-15636}:${GAME_PORT:-15636}/udp"
+      - "${QUERY_PORT:-15637}:${QUERY_PORT:-15637}/udp"
+      # Bound to localhost by default; set KILNWARDEN_BIND_HOST=0.0.0.0 if exposing LAN/reverse proxy
+      - "${KILNWARDEN_BIND_HOST:-127.0.0.1}:${KILNWARDEN_PORT:-8080}:${KILNWARDEN_PORT:-8080}/tcp"
+    # Uncomment on Linux 6.14+ hosts with kernel ntsync support for lower Wine sync overhead:
+    # devices:
+    #   - /dev/ntsync:/dev/ntsync
+    volumes:
+      - ./data:/data
+      # Alternatively split directories individually:
+      # - ./server:/data/server
+      # - ./mods:/data/mods
+      # - ./config:/data/config
+      # - ./backups:/data/backups
+      # - ./prefix:/data/prefix
+      # - ./state:/data/state
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-UTC}
+
+      SERVER_NAME: ${SERVER_NAME:-Kiln Enshrouded Server}
+      SERVER_SLOT_COUNT: ${SERVER_SLOT_COUNT:-16}
+      GAME_PORT: ${GAME_PORT:-15636}
+      QUERY_PORT: ${QUERY_PORT:-15637}
+      SERVER_CONFIG_MODE: ${SERVER_CONFIG_MODE:-merge}
+
+      KILN_CHANNEL: ${KILN_CHANNEL:-dev}
+      KILN_VERSION: ${KILN_VERSION:-latest}
+      UPDATE_ON_START: ${UPDATE_ON_START:-true}
+      KILN_HOLD_UNSUPPORTED_GAME_UPDATE: ${KILN_HOLD_UNSUPPORTED_GAME_UPDATE:-true}
+      UPDATE_CRON: ${UPDATE_CRON:-}
+
+      KILNWARDEN_ENABLED: ${KILNWARDEN_ENABLED:-false}
+      KILNWARDEN_PORT: ${KILNWARDEN_PORT:-8080}
+
+      BACKUP_ENABLED: ${BACKUP_ENABLED:-true}
+      BACKUP_CRON: ${BACKUP_CRON:-0 */4 * * *}
+      BACKUP_BEFORE_UPDATE: ${BACKUP_BEFORE_UPDATE:-true}
+      BACKUP_ON_STOP: ${BACKUP_ON_STOP:-true}
+      BACKUP_KEEP: ${BACKUP_KEEP:-20}
