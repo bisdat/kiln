@@ -8,6 +8,28 @@ pub const KILN_ITEMS_CLIENT_AMOUNT_COUNT: i32 = 3;
 pub const KILN_ITEMS_CLIENT_AMOUNT_DESTROY: i32 = 4;
 pub const KILN_ITEMS_CLIENT_AMOUNT_HALF: i32 = 1;
 pub const KILN_ITEMS_CLIENT_AMOUNT_ONE: i32 = 0;
+pub const KILN_ITEMS_CLIENT_API_V1_SIZE: u32 = 72;
+pub const KILN_ITEMS_CLIENT_EQUIP_ARMOUR_ARMS: i32 = 7;
+pub const KILN_ITEMS_CLIENT_EQUIP_ARMOUR_FEET: i32 = 9;
+pub const KILN_ITEMS_CLIENT_EQUIP_ARMOUR_HEAD: i32 = 5;
+pub const KILN_ITEMS_CLIENT_EQUIP_ARMOUR_LOWER_BODY: i32 = 8;
+pub const KILN_ITEMS_CLIENT_EQUIP_ARMOUR_UPPER_BODY: i32 = 6;
+pub const KILN_ITEMS_CLIENT_EQUIP_ARROW: i32 = 14;
+pub const KILN_ITEMS_CLIENT_EQUIP_BACKPACK: i32 = 19;
+pub const KILN_ITEMS_CLIENT_EQUIP_COUNT: u32 = 20;
+pub const KILN_ITEMS_CLIENT_EQUIP_FISHING_BAIT: i32 = 16;
+pub const KILN_ITEMS_CLIENT_EQUIP_GLIDER: i32 = 18;
+pub const KILN_ITEMS_CLIENT_EQUIP_HOOK_SHOT: i32 = 17;
+pub const KILN_ITEMS_CLIENT_EQUIP_RANGED_WEAPON: i32 = 12;
+pub const KILN_ITEMS_CLIENT_EQUIP_RING0: i32 = 10;
+pub const KILN_ITEMS_CLIENT_EQUIP_RING1: i32 = 11;
+pub const KILN_ITEMS_CLIENT_EQUIP_SHIELD: i32 = 13;
+pub const KILN_ITEMS_CLIENT_EQUIP_SPELL: i32 = 15;
+pub const KILN_ITEMS_CLIENT_EQUIP_VANITY_ARMS: i32 = 2;
+pub const KILN_ITEMS_CLIENT_EQUIP_VANITY_FEET: i32 = 4;
+pub const KILN_ITEMS_CLIENT_EQUIP_VANITY_HEAD: i32 = 0;
+pub const KILN_ITEMS_CLIENT_EQUIP_VANITY_LOWER_BODY: i32 = 3;
+pub const KILN_ITEMS_CLIENT_EQUIP_VANITY_UPPER_BODY: i32 = 1;
 pub const KILN_ITEMS_CLIENT_ERR_BUSY: i32 = 200;
 pub const KILN_ITEMS_CLIENT_ERR_STALE: i32 = 201;
 pub const KILN_ITEMS_CLIENT_FLAG_GIFTING: i32 = 5;
@@ -28,7 +50,7 @@ pub const KILN_ITEMS_CLIENT_MOVE_TIMEOUT: i32 = 4;
 pub const KILN_ITEMS_CLIENT_MOVE_UNKNOWN: i32 = 0;
 pub const KILN_ITEMS_CLIENT_QUEUE_MS: u32 = 10000;
 pub const KILN_ITEMS_CLIENT_SERVICE: &[u8] = b"kiln.items.client\0";
-pub const KILN_ITEMS_CLIENT_VERSION: u32 = 1;
+pub const KILN_ITEMS_CLIENT_VERSION: u32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -69,6 +91,38 @@ pub struct KilnItemsClientMoveStatus {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct KilnItemsClientEquip {
+    pub size: u32,
+    pub reserved: u32,
+    pub from: KilnSlotId,
+    pub slot: u32,
+    pub reserved2: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KilnItemsClientEquipStatus {
+    pub size: u32,
+    pub state: u32,
+    pub age_ms: u64,
+    pub step: u64,
+    pub equip: KilnItemsClientEquip,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KilnItemsClientStatus2 {
+    pub size: u32,
+    pub equips: u8,
+    pub reserved: [u8; 3],
+    pub equip_command: u32,
+    pub equip_queued: u32,
+    pub equips_sent: u64,
+    pub detail: [core::ffi::c_char; 160],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct KilnItemsClientApi {
     pub header: KilnServiceHeader,
     pub status: Option<unsafe extern "C" fn(*mut KilnItemsClientStatus) -> KilnResult>,
@@ -79,4 +133,7 @@ pub struct KilnItemsClientApi {
     pub submit: Option<unsafe extern "C" fn(KilnOwner, u64, *const KilnItemsClientMove, *mut u32) -> KilnResult>,
     pub move_status: Option<unsafe extern "C" fn(KilnOwner, u32, *mut KilnItemsClientMoveStatus) -> KilnResult>,
     pub cancel: Option<unsafe extern "C" fn(KilnOwner, u32, *mut u32) -> KilnResult>,
+    pub status2: Option<unsafe extern "C" fn(*mut KilnItemsClientStatus2) -> KilnResult>,
+    pub submit_equip: Option<unsafe extern "C" fn(KilnOwner, u64, *const KilnItemsClientEquip, *mut u32) -> KilnResult>,
+    pub equip_status: Option<unsafe extern "C" fn(KilnOwner, u32, *mut KilnItemsClientEquipStatus) -> KilnResult>,
 }

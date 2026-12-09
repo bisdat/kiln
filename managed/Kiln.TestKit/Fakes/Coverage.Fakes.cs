@@ -127,12 +127,6 @@ public static partial class Coverage
             "input; the kit's harness is a server with no client world, so ClientSkills.CanRequest is false and the three throw " +
             "KilnUnavailableException. Kiln.Players.Tests drive the managed side on a fake kiln.client.skill_input table",
             "kiln.client.skill_input", "client.skill_input");
-        Row("Client item reads and moves (Kiln.Items, since 0.2.0-dev.32.13)", CoverageKind.Unavailable,
-            "no fake: ClientItems reads the inventories of a game client's own world and hands the local player's moves to the " +
-            "game client's UI dispatcher; the kit's harness is a server with no client world, so ClientItems.ReadsAvailable and " +
-            "MovesAvailable are false, and the reads and the moves throw KilnUnavailableException. Kiln.Items.Tests drive " +
-            "the managed side on a fake kiln.items.client table",
-            "kiln.items.client", ClientItems.ReadCapability, ClientItems.MoveCapability);
         Row("Steam peer messages (Kiln.Network)", CoverageKind.Unavailable,
             "no fake: SteamMessages moves a mod's own Steam networking messages through kiln.net and the game's Steam; the kit " +
             "has neither, so Open throws KilnUnavailableException (offline) and Status answers not answered. " +

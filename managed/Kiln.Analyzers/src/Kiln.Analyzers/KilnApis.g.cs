@@ -1122,6 +1122,7 @@ internal static partial class KilnApis
         "P:Kiln.Chat.Available=kiln.chat", // T != null: Services.Get("kiln.chat")
         "P:Kiln.Client.Available=kiln.client", // T != null: Services.Get("kiln.client")
         "P:Kiln.Client.IsClientThread=kiln.client", // T != null: Services.Get("kiln.client")
+        "P:Kiln.ClientItems.EquipAvailable=items.client_equip,kiln.items.client", // ClientItemsNative.T2 != null: Services.Get("kiln.items.client"); Is("items.client_equip")
         "P:Kiln.ClientItems.MovesAvailable=items.client_moves,kiln.items.client", // ClientItemsNative.T != null: Services.Get("kiln.items.client"); Is("items.client_moves")
         "P:Kiln.ClientItems.ReadsAvailable=items.client_reads,kiln.items.client", // ClientItemsNative.T != null: Services.Get("kiln.items.client"); Is("items.client_reads")
         "P:Kiln.ClientSkills.CanRequest=client.skill_input", // Is("client.skill_input")

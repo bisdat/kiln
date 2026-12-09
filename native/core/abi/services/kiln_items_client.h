@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MIT
- * kiln.items.client v1 (since 0.2.0-dev.32.13; kiln-items.dll): a game client's own view of inventories, and the local
- * player's item moves sent the way the game's inventory and chest windows send them. For a player who joined someone
- * else's world, on any server (a Kiln server or a vanilla one): the server checks and performs every move as the
- * player's own. Managed face: Kiln.ClientItems (Kiln.Items). docs/kiln/services/items.md "From a joined client".
+ * kiln.items.client v2 (v1 since 0.2.0-dev.32.13, equips since 0.2.0-dev.32.33; kiln-items.dll): a game client's own
+ * view of inventories, and the local player's item moves and equips sent the way the game's inventory and chest windows
+ * send them. For a player who joined someone else's world, on any server (a Kiln server or a vanilla one): the server
+ * checks and performs every move and equip as the player's own. Managed face: Kiln.ClientItems (Kiln.Items).
+ * docs/kiln/services/items.md "From a joined client".
  *
  * Credit: GreeneyeDS's MIT mods Quick Deposit (enshrouded-quick-deposit) and Find (find-enshrouded) found the game's
  * client request path and its command layout; Kiln reads every value per build (sigdb client.d/client-item-moves.json,
@@ -68,7 +69,8 @@ extern "C" {
 #endif
 
 #define KILN_ITEMS_CLIENT_SERVICE "kiln.items.client"
-#define KILN_ITEMS_CLIENT_VERSION 1u
+#define KILN_ITEMS_CLIENT_VERSION 2u
+#define KILN_ITEMS_CLIENT_API_V1_SIZE 72u
 
 #define KILN_ITEMS_CLIENT_GAP_MS 100u      /* at least this long between two sends (Quick Deposit's pace) */
 #define KILN_ITEMS_CLIENT_GAP_STEPS 2u     /* and at least this many client world steps */
@@ -139,6 +141,60 @@ typedef struct KilnItemsClientMoveStatus {
     KilnItemsClientMove move; /* a copy of the move (zero for UNKNOWN) */
 } KilnItemsClientMoveStatus;
 
+/* ---- v2 equips (since 0.2.0-dev.32.33; capability items.client_equip) ---- */
+
+#define KILN_ITEMS_CLIENT_EQUIP_COUNT 20u /* VanityHead (0) .. Backpack (19), matching Kiln.EquipmentSlot */
+
+/* KilnItemsClientEquip.slot: 0..19 matching Kiln.EquipmentSlot; mapped by name against keen::EquipmentSlot in kiln.types. */
+enum {
+    KILN_ITEMS_CLIENT_EQUIP_VANITY_HEAD = 0,
+    KILN_ITEMS_CLIENT_EQUIP_VANITY_UPPER_BODY = 1,
+    KILN_ITEMS_CLIENT_EQUIP_VANITY_ARMS = 2,
+    KILN_ITEMS_CLIENT_EQUIP_VANITY_LOWER_BODY = 3,
+    KILN_ITEMS_CLIENT_EQUIP_VANITY_FEET = 4,
+    KILN_ITEMS_CLIENT_EQUIP_ARMOUR_HEAD = 5,
+    KILN_ITEMS_CLIENT_EQUIP_ARMOUR_UPPER_BODY = 6,
+    KILN_ITEMS_CLIENT_EQUIP_ARMOUR_ARMS = 7,
+    KILN_ITEMS_CLIENT_EQUIP_ARMOUR_LOWER_BODY = 8,
+    KILN_ITEMS_CLIENT_EQUIP_ARMOUR_FEET = 9,
+    KILN_ITEMS_CLIENT_EQUIP_RING0 = 10,
+    KILN_ITEMS_CLIENT_EQUIP_RING1 = 11,
+    KILN_ITEMS_CLIENT_EQUIP_RANGED_WEAPON = 12,
+    KILN_ITEMS_CLIENT_EQUIP_SHIELD = 13,
+    KILN_ITEMS_CLIENT_EQUIP_ARROW = 14,
+    KILN_ITEMS_CLIENT_EQUIP_SPELL = 15,
+    KILN_ITEMS_CLIENT_EQUIP_FISHING_BAIT = 16,
+    KILN_ITEMS_CLIENT_EQUIP_HOOK_SHOT = 17,
+    KILN_ITEMS_CLIENT_EQUIP_GLIDER = 18,
+    KILN_ITEMS_CLIENT_EQUIP_BACKPACK = 19,
+};
+
+typedef struct KilnItemsClientEquip {
+    uint32_t size;      /* set by the caller: sizeof(KilnItemsClientEquip) */
+    uint32_t reserved;  /* 0 */
+    KilnSlotId from;    /* source slot holding the item or spell/arrow (KILN_SLOT_ID: entity and index, nothing above bit 39) */
+    uint32_t slot;      /* KILN_ITEMS_CLIENT_EQUIP_* (0..19) */
+    uint32_t reserved2; /* 0 */
+} KilnItemsClientEquip;
+
+typedef struct KilnItemsClientEquipStatus {
+    uint32_t size;              /* set by the caller: sizeof(KilnItemsClientEquipStatus) */
+    uint32_t state;             /* KILN_ITEMS_CLIENT_MOVE_* */
+    uint64_t age_ms;
+    uint64_t step;
+    KilnItemsClientEquip equip; /* a copy of the equip (zero for UNKNOWN) */
+} KilnItemsClientEquipStatus;
+
+typedef struct KilnItemsClientStatus2 {
+    uint32_t size;          /* set by the caller: sizeof(KilnItemsClientStatus2) */
+    uint8_t equips;         /* the equip path resolved and checked out (items.client_equip); a fault turns it off */
+    uint8_t reserved[3];    /* 0 */
+    uint32_t equip_command; /* the game's equip command id on this build (0 while equips are off) */
+    uint32_t equip_queued;  /* equips waiting, all owners */
+    uint64_t equips_sent;   /* equips handed to the game since the game started */
+    char detail[160];       /* why equips are off, or what the last drop was; "" when nothing is wrong */
+} KilnItemsClientStatus2;
+
 typedef struct KilnItemsClientApi {
     KilnServiceHeader header; /* { sizeof(KilnItemsClientApi), KILN_ITEMS_CLIENT_VERSION } */
     /* Any thread. */
@@ -154,11 +210,20 @@ typedef struct KilnItemsClientApi {
      * 0, or KilnClientState.client_session). *move_id: its id, never 0. Refusals above. */
     KilnResult(KILN_CALL* submit)(KilnOwner owner, uint64_t expected_session, const KilnItemsClientMove* move,
                                   uint32_t* move_id);
-    /* A copy of one of the caller's moves; UNKNOWN for an id of another owner or one no longer kept. */
+    /* A copy of one of the caller's moves; UNKNOWN for an equip id, an id of another owner or one no longer kept. */
     KilnResult(KILN_CALL* move_status)(KilnOwner owner, uint32_t move_id, KilnItemsClientMoveStatus* out);
-    /* *cancelled 1 when the caller's move was still QUEUED (now CANCELLED); 0 otherwise (a SENT move cannot be called
-     * back). */
+    /* *cancelled 1 when the caller's move or equip was still QUEUED (now CANCELLED); 0 otherwise (a SENT command cannot
+     * be called back). */
     KilnResult(KILN_CALL* cancel)(KilnOwner owner, uint32_t move_id, uint32_t* cancelled);
+    /* ---- v2, since 0.2.0-dev.32.33 (check header.size >= sizeof(KilnItemsClientApi) before reading): equips ---- */
+    /* Any thread. */
+    KilnResult(KILN_CALL* status2)(KilnItemsClientStatus2* out);
+    /* The equips: any thread; none waits for the game. Shares the UI queue and pacing with submit(); cancel() cancels a
+     * queued equip id too. *equip_id: its id, never 0. */
+    KilnResult(KILN_CALL* submit_equip)(KilnOwner owner, uint64_t expected_session,
+                                        const KilnItemsClientEquip* equip, uint32_t* equip_id);
+    /* A copy of one of the caller's equips; UNKNOWN for a move id, another owner's id, or one no longer kept. */
+    KilnResult(KILN_CALL* equip_status)(KilnOwner owner, uint32_t equip_id, KilnItemsClientEquipStatus* out);
 } KilnItemsClientApi;
 
 #ifdef __cplusplus
@@ -166,6 +231,9 @@ typedef struct KilnItemsClientApi {
 static_assert(sizeof(KilnItemsClientMove) == 40, "KilnItemsClientMove layout");
 static_assert(sizeof(KilnItemsClientStatus) == 184, "KilnItemsClientStatus layout");
 static_assert(sizeof(KilnItemsClientMoveStatus) == 64, "KilnItemsClientMoveStatus layout");
-static_assert(sizeof(KilnItemsClientApi) == 72, "KilnItemsClientApi layout");
+static_assert(sizeof(KilnItemsClientEquip) == 24, "KilnItemsClientEquip layout");
+static_assert(sizeof(KilnItemsClientEquipStatus) == 48, "KilnItemsClientEquipStatus layout");
+static_assert(sizeof(KilnItemsClientStatus2) == 184, "KilnItemsClientStatus2 layout");
+static_assert(sizeof(KilnItemsClientApi) == 96, "KilnItemsClientApi layout");
 #endif
 #endif

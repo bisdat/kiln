@@ -52,6 +52,31 @@ static KilnItemsClientMove move() {
     return m;
 }
 
+static KilnItemsClientEquip equip_req() {
+    KilnItemsClientEquip e{};
+    e.size = sizeof e;
+    e.from = KILN_SLOT_ID(501, 2);
+    e.slot = KILN_ITEMS_CLIENT_EQUIP_SPELL;
+    return e;
+}
+
+static EquipCommandLayout eq_layout() {
+    EquipCommandLayout l;
+    l.slot = 0x04;
+    l.eq_slot = 0x0c;
+    return l;
+}
+
+static EquipGameValues reflected_equip() {
+    EquipGameValues g;
+    // kiln-game-value: sigdb/types keen::EquipmentSlot test fixture (0..16 direct, HookShot 21, Glider 22, Backpack 23)
+    for (int i = 0; i < 17; ++i) g.slots[i] = i;
+    g.slots[KILN_ITEMS_CLIENT_EQUIP_HOOK_SHOT] = 21;
+    g.slots[KILN_ITEMS_CLIENT_EQUIP_GLIDER] = 22;
+    g.slots[KILN_ITEMS_CLIENT_EQUIP_BACKPACK] = 23;
+    return g;
+}
+
 static void abi() {
     CHECK(offsetof(KilnItemsClientMove, source_slot) == 8);
     CHECK(offsetof(KilnItemsClientMove, target_slot) == 16);
@@ -63,6 +88,16 @@ static void abi() {
     CHECK(offsetof(KilnItemsClientStatus, detail) == 24);
     CHECK(offsetof(KilnItemsClientMoveStatus, move) == 24);
     CHECK(offsetof(KilnItemsClientApi, submit) == 48);
+    CHECK(offsetof(KilnItemsClientEquip, from) == 8);
+    CHECK(offsetof(KilnItemsClientEquip, slot) == 16);
+    CHECK(offsetof(KilnItemsClientEquipStatus, equip) == 24);
+    CHECK(offsetof(KilnItemsClientStatus2, equip_command) == 8);
+    CHECK(offsetof(KilnItemsClientStatus2, equip_queued) == 12);
+    CHECK(offsetof(KilnItemsClientStatus2, equips_sent) == 16);
+    CHECK(offsetof(KilnItemsClientStatus2, detail) == 24);
+    CHECK(offsetof(KilnItemsClientApi, status2) == 72);
+    CHECK(offsetof(KilnItemsClientApi, submit_equip) == 80);
+    CHECK(offsetof(KilnItemsClientApi, equip_status) == 88);
 }
 
 static void layouts() {
@@ -77,6 +112,18 @@ static void layouts() {
     l.source_slot = kBuffer - 4;  // runs past the buffer
     CHECK(!layout_ok(l));
     CHECK(!layout_ok(CommandLayout{}));  // nothing captured
+
+    CHECK(equip_layout_ok(eq_layout()));
+    EquipCommandLayout el = eq_layout();
+    el.eq_slot = 0x08;  // inside 8-byte slot
+    CHECK(!equip_layout_ok(el));
+    el = eq_layout();
+    el.slot = 0;
+    CHECK(!equip_layout_ok(el));
+    el = eq_layout();
+    el.eq_slot = kBuffer;
+    CHECK(!equip_layout_ok(el));
+    CHECK(!equip_layout_ok(EquipCommandLayout{}));
 }
 
 static void command_ids() {
@@ -89,6 +136,10 @@ static void command_ids() {
     const uint8_t bad[] = {0, 7};
     CHECK(command_of(bad, 2, cases, 3, 0x4000) == 0);  // an index past the case table
     CHECK(command_of(bad, 2, cases, 3, 0x1000) == 1);  // found before the bad index
+    uint8_t idx256[256] = {};
+    idx256[255] = 1;
+    const uint32_t cases256[] = {0x1000, 0x3000};
+    CHECK(command_of(idx256, 256, cases256, 2, 0x3000) == 256);  // find_command must guard id > 0xFF
 }
 
 static void rules() {
@@ -133,6 +184,30 @@ static void rules() {
     bad = m;
     bad.target = 0;
     CHECK(check(bad) == KILN_ERR_INVALID_ARGUMENT);
+
+    KilnItemsClientEquip eq = equip_req();
+    CHECK(check(eq) == KILN_OK);
+    KilnItemsClientEquip bad_eq = eq;
+    bad_eq.size = 16;
+    CHECK(check(bad_eq) == KILN_ERR_INVALID_ARGUMENT);
+    bad_eq = eq;
+    bad_eq.reserved = 1;
+    CHECK(check(bad_eq) == KILN_ERR_INVALID_ARGUMENT);
+    bad_eq = eq;
+    bad_eq.reserved2 = 1;
+    CHECK(check(bad_eq) == KILN_ERR_INVALID_ARGUMENT);
+    bad_eq = eq;
+    bad_eq.slot = KILN_ITEMS_CLIENT_EQUIP_COUNT;
+    CHECK(check(bad_eq) == KILN_ERR_INVALID_ARGUMENT);
+    bad_eq = eq;
+    bad_eq.from = 0;
+    CHECK(check(bad_eq) == KILN_ERR_INVALID_ARGUMENT);
+    bad_eq.from = KILN_SLOT_ID(0, 2);
+    CHECK(check(bad_eq) == KILN_ERR_INVALID_ARGUMENT);
+    bad_eq.from = KILN_SLOT_ID(501, 8);  // slot page index must be 0..7
+    CHECK(check(bad_eq) == KILN_ERR_INVALID_ARGUMENT);
+    bad_eq.from = KILN_SLOT_ID(501, 2) | (1ull << 40);
+    CHECK(check(bad_eq) == KILN_ERR_INVALID_ARGUMENT);
 }
 
 static uint32_t u32(const uint8_t* p) {
@@ -185,6 +260,36 @@ static void commands() {
     gift.target = 77;
     gift.flag = KILN_ITEMS_CLIENT_FLAG_GIFTING;
     CHECK(encode(l, 0x30, g, gift, buf) && buf[0x04] == 0 && buf[0x08] == 1);
+
+    // Equip command: [0] command id (0x2f / 0x33), [4..12] KilnSlotId, [12] keen::EquipmentSlot
+    const EquipCommandLayout el = eq_layout();
+    const EquipGameValues eg = reflected_equip();
+    KilnItemsClientEquip eq = equip_req();  // slot 501 index 2 -> Spell (15)
+    CHECK(encode(el, 0x33, eg, eq, buf));
+    std::vector<uint8_t> want_eq(kBuffer, 0);
+    want_eq[0] = 0x33;
+    want_eq[4] = 0xf5;  // 501 & 0xff
+    want_eq[5] = 0x01;  // 501 >> 8
+    want_eq[8] = 2;
+    want_eq[12] = 15;   // Spell
+    CHECK(std::memcmp(buf, want_eq.data(), kBuffer) == 0);
+    eq.slot = KILN_ITEMS_CLIENT_EQUIP_BACKPACK;
+    CHECK(encode(el, 0x2f, eg, eq, buf) && buf[0] == 0x2f && buf[12] == 23);
+    CHECK(!encode(el, 0, eg, eq, buf));
+    EquipGameValues missing_eq = eg;
+    missing_eq.slots[KILN_ITEMS_CLIENT_EQUIP_BACKPACK] = -1;
+    CHECK(!encode(el, 0x33, missing_eq, eq, buf));
+    // Every KILN_ITEMS_CLIENT_EQUIP_* (0..19) encodes to the reflected keen::EquipmentSlot (0..16, 21..23)
+    const int expected_eq[KILN_ITEMS_CLIENT_EQUIP_COUNT] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 21, 22, 23,
+    };
+    for (uint32_t s = 0; s < KILN_ITEMS_CLIENT_EQUIP_COUNT; ++s) {
+        eq.slot = s;
+        CHECK(encode(el, 0x33, eg, eq, buf));
+        CHECK(buf[12] == static_cast<uint8_t>(expected_eq[s]));
+    }
+    eq.slot = KILN_ITEMS_CLIENT_EQUIP_COUNT;
+    CHECK(!encode(el, 0x33, eg, eq, buf));
 }
 
 static void queue() {
@@ -251,6 +356,37 @@ static void queue() {
         full.add(a, 1, m, 5000, &id);
     }
     CHECK(!full.find(a, first, &seen));  // fell out of the kept moves
+
+    // Mixed FIFO queue for moves + equips and independent drop_kind
+    Queue mixed;
+    uint32_t mid = 0, eid = 0, mid2 = 0;
+    CHECK(mixed.add(a, 1, m, 1000, &mid) == KILN_OK);
+    CHECK(mixed.add_equip(a, 1, equip_req(), 1000, &eid) == KILN_OK && eid != mid);
+    CHECK(mixed.add(a, 1, m, 1000, &mid2) == KILN_OK);
+    CHECK(mixed.queued() == 3 && mixed.queued_moves() == 2 && mixed.queued_equips() == 1);
+    CHECK(mixed.take(1000, 10, &e) && e.id == mid && e.kind == EntryKind::Move);
+    mixed.finish(e, KILN_ITEMS_CLIENT_MOVE_SENT, 10, 1000);
+    CHECK(mixed.queued_moves() == 1 && mixed.queued_equips() == 1);
+    CHECK(mixed.drop_kind(EntryKind::Equip, KILN_ITEMS_CLIENT_MOVE_DROPPED) == 1);
+    CHECK(mixed.find(a, eid, &seen) && seen.kind == EntryKind::Equip && seen.state == KILN_ITEMS_CLIENT_MOVE_DROPPED);
+    CHECK(mixed.queued() == 1 && mixed.queued_moves() == 1 && mixed.queued_equips() == 0);
+    CHECK(mixed.take(1100, 12, &e) && e.id == mid2 && e.kind == EntryKind::Move);
+    mixed.finish(e, KILN_ITEMS_CLIENT_MOVE_SENT, 12, 1100);
+    uint32_t eid2 = 0;
+    CHECK(mixed.add_equip(a, 1, equip_req(), 1200, &eid2) == KILN_OK);
+    CHECK(mixed.cancel(a, eid2) == 1 && mixed.queued() == 0);
+
+    // Clock earlier than entry timestamp / last sent timestamp must not underflow
+    Queue skew;
+    uint32_t sid1 = 0, sid2 = 0;
+    CHECK(skew.add(a, 1, m, 5000, &sid1) == KILN_OK);
+    skew.expire(4999);
+    CHECK(skew.queued() == 1 && skew.find(a, sid1, &seen) && seen.state == KILN_ITEMS_CLIENT_MOVE_QUEUED);
+    CHECK(skew.take(5000, 10, &e) && e.id == sid1);
+    skew.finish(e, KILN_ITEMS_CLIENT_MOVE_SENT, 10, 5000);
+    CHECK(skew.add(a, 1, m, 5050, &sid2) == KILN_OK);
+    CHECK(!skew.take(4999, 20, &e));  // now < last_ms_: must stay paced
+    CHECK(skew.take(5100, 12, &e) && e.id == sid2);
 }
 
 int main() {
