@@ -5974,8 +5974,63 @@
   ],
   "upcoming": [
     {
-      "version": "0.2.0-dev.33",
+      "version": "0.2.0-dev.32.30",
       "status": "next",
+      "title": "Visual overrides, combat attribution, Vulkan overlay and launcher fixes",
+      "summary": "Fixes Vulkan overlay stalls, Windows exFAT/FAT32 .kiln loading, Greeneye settings preservation, wrapped mod tooltips, and support-report hangs. Adds isolated per-profile saves, archive slots, native Backpack scrolling, EMF Lua source builds, and Mod API 0.2.51 (Kiln.Visuals, rotatable character previews, custom damage numbers, summon/totem and gem damage attribution, linked Forge/Altar costs, and in-place equips).",
+      "patch": true,
+      "features": [
+        {
+          "title": "Vulkan overlay async uploads and stall fix",
+          "text": "Kiln's overlay now uses a 16-slot async texture upload ring and handles VK_SUBOPTIMAL_KHR cleanly without stalling the game's render thread (kiln#214, verified live by matenm).",
+          "area": "core",
+          "kind": "fix"
+        },
+        {
+          "title": "Windows exFAT/FAT32 .kiln loading and Greeneye settings preservation",
+          "text": "Loads .kiln packages cleanly on non-NTFS Windows drives and preserves Greeneye/foreign-engine settings and runtime files such as progress.txt across mod updates.",
+          "area": "launcher",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Per-profile saves, Save Archive slots, and wrapped mod tooltips",
+          "text": "Adds isolated per-profile worlds and characters, archive slots to free active game save slots, Copy mod list, non-blocking support reports, and properly wrapped ui.Tooltip text.",
+          "area": "launcher",
+          "kind": "new",
+          "gamePending": true
+        },
+        {
+          "title": "Native Backpack scrolling for large inventories",
+          "text": "Scrolls Enshrouded's Backpack grid with the mouse wheel when mods expand inventory storage past 128 slots (kiln#206, thanks sdfox945).",
+          "area": "core",
+          "kind": "new"
+        },
+        {
+          "title": "Visual overrides and rotatable character previews (Kiln.Visuals)",
+          "text": "Kiln provides the framework for transmog and equipment/glider visual overrides (Kiln.Visuals + kiln:visuals sync) and rotatable UiCharacterPreview widgets (Mod API 0.2.51).",
+          "area": "api",
+          "kind": "new",
+          "gamePending": true
+        },
+        {
+          "title": "Damage numbers, summon/gem combat attribution, Forge/Altar links, and in-place equips",
+          "text": "Kiln provides the framework for custom floating damage numbers (#217), unheld EntityDamagedEvent, summon/totem and gem damage attribution, overheal reporting, linked-chest Shroud Forge (#210) and Flame Altar (#211) payments, in-place equip swaps (#186), cloned crop drop tables (#198), and /creature spawn.",
+          "area": "api",
+          "kind": "new",
+          "gamePending": true
+        },
+        {
+          "title": "EMF source-built Lua host and chat improvements",
+          "text": "Builds the EMF Lua host from source (#142, #208), removes the EMF chat rate cap (#220), adds ground_at bounds/shroud checks (#207), strips control/bidi characters from player_name (#227), and deduplicates on_chat overflow logs (#226).",
+          "area": "compat",
+          "kind": "improved"
+        }
+      ]
+    },
+    {
+      "version": "0.2.0-dev.33",
+      "status": "planned",
       "title": "Attach, drive and move anything",
       "summary": "The engine pieces that make mounts and vehicles possible: attachments, player-driven creatures, movement modes with flight, animations from code, bodies of any shape and cameras per entity. Mods decide how their mounts behave.",
       "features": [
