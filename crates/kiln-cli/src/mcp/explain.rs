@@ -19,9 +19,10 @@ const QUOTE: usize = 160;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finding {
-    /// Stable id: boot, safe-idle, overlay-off, not-booted, mod-refused, missing-member, api-version, kiln-range,
-    /// capability-off, mod-faulted, mod-disabled, mod-errors, hook-refused, hook-overlap, unverified-build, mods-loaded,
-    /// mod-skipped, errors.
+    /// Stable id: boot, clr-failed, optiscaler-dbghelp-wine, optiscaler-menu-key, safe-idle, overlay-off, not-booted,
+    /// mod-refused, missing-member, api-version, kiln-range, capability-off, non-ntfs-filesystem, stale-mods-state,
+    /// mod-faulted, mod-disabled, mod-errors, hook-refused, hook-overlap, native-unsupported, unverified-build,
+    /// vk-suboptimal, mods-loaded, mod-skipped, errors.
     pub id: &'static str,
     /// problem, warning, info
     pub level: &'static str,
@@ -161,10 +162,23 @@ pub fn explain(text: &str) -> Explained {
         add(&mut f, "overlay-off", "problem", format!("Kiln could not draw in the game: it never saw the game's graphics device{who}; the in-game Mods page and Kiln's menus stay empty"),
             Some("another program that hooks the game's graphics (ReShade, an overlay, another loader's window) does this: start without it"));
     }
+    if !st.clr_started && !st.clr_errors.is_empty() {
+        add(&mut f, "clr-failed", "problem",
+            format!("Kiln's .NET host failed to start ({}); C# mods did not load and any kiln/state/mods.json from an earlier run is stale", quote(&st.clr_errors[0], &r)),
+            Some("if running OptiScaler as dbghelp.dll under Wine/Proton (0x8007013d), rename dbghelp.dll to dxgi.dll; otherwise repair the Kiln runtime and inspect [kiln] clr: / [hostfxr] lines before boot complete"));
+    }
     let mut loaded = vec![];
     let mut errors_by_mod: std::collections::BTreeMap<String, (usize, String)> = Default::default();
     let mut other_errors = vec![];
     for l in &lines {
+        if is_non_ntfs_line(l) && !f.iter().any(|x| x.id == "non-ntfs-filesystem") {
+            add(&mut f, "non-ntfs-filesystem", "problem", format!("filesystem lacks NTFS hard links or file-ID support: {}", quote(l, &r)),
+                Some("game-folder mod staging requires an NTFS drive (move the game off exFAT/FAT32 to NTFS, or update Kiln >= 0.2.0-dev.32.30 for non-NTFS C# directory scans)"));
+        }
+        if is_stale_mods_line(l) && !f.iter().any(|x| x.id == "stale-mods-state") {
+            add(&mut f, "stale-mods-state", "warning", format!("mods.json state is stale relative to the current boot: {}", quote(l, &r)),
+                Some("ignore mod statuses from an earlier bootId until Kiln starts cleanly on a matching bootId (or fix the .NET host failure first)"));
+        }
         let Some(p) = parse_line(l) else {
             if let Some(m) = missing_member_in(l) {
                 add(&mut f, "missing-member", "problem", format!("a mod uses {m}, which this Kiln runtime does not have"), Some(MISSING_FIX));
@@ -172,6 +186,36 @@ pub fn explain(text: &str) -> Explained {
             continue;
         };
         let m = p.message.as_str();
+        if m.contains("OptiScaler is loaded as dbghelp.dll") || m.contains("OptiScaler is installed as dbghelp.dll") {
+            if !f.iter().any(|x| x.id == "optiscaler-dbghelp-wine") {
+                add(&mut f, "optiscaler-dbghelp-wine", "problem",
+                    "OptiScaler is loaded as dbghelp.dll under Wine/Proton, which breaks Kiln's .NET host startup (error 0x8007013d) so C# mods do not load".into(),
+                    Some("rename dbghelp.dll to dxgi.dll in the game folder and change WINEDLLOVERRIDES from dbghelp=n,b to dxgi=n,b"));
+            }
+            continue;
+        }
+        if m.contains("both default to Insert (VK_INSERT)") {
+            if !f.iter().any(|x| x.id == "optiscaler-menu-key") {
+                add(&mut f, "optiscaler-menu-key", "warning",
+                    "Kiln's overlay and OptiScaler's menu both default to Insert (VK_INSERT), so opening the menu may toggle both or trap input".into(),
+                    Some("rebind one hotkey (e.g. ShortcutKey=0x24 in OptiScaler.ini for Home, or Kiln > Keys) or disable one overlay (OverlayMenu=false in OptiScaler.ini or ui.overlay \"auto\")"));
+            }
+            continue;
+        }
+        if m.contains("KILN_NATIVE_INIT_UNSUPPORTED") {
+            add(&mut f, "native-unsupported", "info", format!("a native mod declined this game build or side (status unsupported, not a crash): {}", quote(m, &r)),
+                Some("check preceding log lines from that native mod for why it stood down (unsupported build, side, or missing symbol) and update the mod for this game build"));
+            continue;
+        }
+        if m.contains("VK_SUBOPTIMAL_KHR") {
+            if m.contains("continues drawing") {
+                add(&mut f, "vk-suboptimal", "info", "swapchain present returned VK_SUBOPTIMAL_KHR (common on Wine/Proton); Kiln keeps drawing the overlay".into(), None);
+            } else {
+                add(&mut f, "vk-suboptimal", "warning", format!("swapchain present returned VK_SUBOPTIMAL_KHR: {}", quote(m, &r)),
+                    Some("update Kiln to 0.2.0-dev.32.30 or newer so sustained VK_SUBOPTIMAL_KHR on Wine/Proton keeps drawing the overlay"));
+            }
+            continue;
+        }
         if (p.source == "host" || p.source == "kiln" || p.source.starts_with("mod:") || p.source.starts_with("service:"))
             && let Some(rest) = m.strip_prefix("mod ")
         {
@@ -329,6 +373,17 @@ fn is_cap_name(s: &str) -> bool {
     s.contains('.') && s.len() <= 96 && s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c)) && s.chars().next().is_some_and(|c| c.is_ascii_lowercase())
 }
 
+fn is_non_ntfs_line(s: &str) -> bool {
+    s.contains("lacks NTFS hard links")
+        || s.contains("exFAT and FAT32 lack hard links")
+        || s.contains("FileIdUnsupported")
+        || (s.contains("ERROR_INVALID_PARAMETER") && (s.contains("hard link") || s.contains("FileAttributeTagInfo")))
+}
+
+fn is_stale_mods_line(s: &str) -> bool {
+    s.contains("mods.json") && (s.contains("bootId") || s.contains("stale") || s.contains("previous run") || s.contains(".NET host failed"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,5 +448,48 @@ mod tests {
     fn not_a_kiln_log() {
         let e = explain("hello world\nnothing here");
         assert_eq!(e.findings[0].id, "not-kiln-log");
+    }
+
+    #[test]
+    fn explains_3230_runtime_and_optiscaler_diagnostics() {
+        let log = "\
+[I 10:00:00.000] [kiln] Kiln 0.2.0-dev.32.30 starting (pid 77)
+[I 10:00:00.001] [kiln] side: client
+[E 10:00:00.100] [kiln] clr: OptiScaler is loaded as dbghelp.dll under Wine/Proton, which breaks .NET host startup (0x8007013d); rename dbghelp.dll to dxgi.dll in the game folder and change WINEDLLOVERRIDES from dbghelp=n,b to dxgi=n,b
+[E 10:00:00.101] [kiln] clr: loading Kiln.Host.Entry.Init failed (0x8007013d)
+[W 10:00:00.200] [service:kiln-ui.dll] ui: OptiScaler is installed as dbghelp.dll under Wine/Proton, which breaks .NET host startup (error 0x8007013d); rename dbghelp.dll to dxgi.dll and change WINEDLLOVERRIDES from dbghelp=n,b to dxgi=n,b
+[W 10:00:00.201] [service:kiln-ui.dll] ui: Kiln's overlay and OptiScaler's menu are both enabled and both default to Insert (VK_INSERT); opening the menu may trigger both or leave input captured by OptiScaler.
+[W 10:00:00.300] [kiln] native mod acme-native 1.0.0: kiln_native_init returned KILN_NATIVE_INIT_UNSUPPORTED (2) on client build deadbeef1234; mod authors: log the reason via ctx->api->log
+[I 10:00:00.400] [service:kiln-ui.dll] ui: present of swapchain 0x1234 returned 1000001003 (VK_SUBOPTIMAL_KHR); overlay continues drawing
+[E 10:00:00.500] [kiln] D:\\Users\\Marek\\Enshrouded: game-folder mods cannot be used on exFAT (exFAT and FAT32 lack hard links, which Kiln needs to verify file ownership safely)
+[W 10:00:00.600] [kiln] the .NET host failed at the last start (mods.json is from bootId bootold01)
+[I 10:00:01.000] [kiln] boot complete; handing control to the game
+";
+        let e = explain(log);
+        let ids: Vec<&str> = e.findings.iter().map(|f| f.id).collect();
+        for want in ["boot", "clr-failed", "optiscaler-dbghelp-wine", "non-ntfs-filesystem", "optiscaler-menu-key", "stale-mods-state", "native-unsupported", "vk-suboptimal"] {
+            assert!(ids.contains(&want), "missing {want} in {ids:?}");
+        }
+        assert_eq!(ids.iter().filter(|&&id| id == "optiscaler-dbghelp-wine").count(), 1, "{ids:?}");
+        let dbghelp = e.findings.iter().find(|f| f.id == "optiscaler-dbghelp-wine").unwrap();
+        assert_eq!(dbghelp.level, "problem");
+        assert!(dbghelp.fix.as_deref().unwrap().contains("dxgi.dll"), "{dbghelp:?}");
+        let clr = e.findings.iter().find(|f| f.id == "clr-failed").unwrap();
+        assert_eq!(clr.level, "problem");
+        assert!(clr.text.contains("0x8007013d") && clr.text.contains("mods.json"), "{clr:?}");
+        let nat = e.findings.iter().find(|f| f.id == "native-unsupported").unwrap();
+        assert_eq!(nat.level, "info");
+        assert!(nat.text.contains("acme-native"), "{nat:?}");
+        let vk = e.findings.iter().find(|f| f.id == "vk-suboptimal").unwrap();
+        assert_eq!(vk.level, "info");
+        assert!(vk.text.contains("keeps drawing"), "{vk:?}");
+        let fs_err = e.findings.iter().find(|f| f.id == "non-ntfs-filesystem").unwrap();
+        assert!(!fs_err.text.contains("Marek"), "path user must be redacted: {fs_err:?}");
+
+        // Older runtime stopping on VK_SUBOPTIMAL_KHR gets a warning telling the user to update.
+        let old_vk = explain("[I 10:00:00.000] [kiln] Kiln 0.2.0-dev.32.29 starting (pid 8)\n[W 10:00:01.000] [service:kiln-ui.dll] ui: present returned VK_SUBOPTIMAL_KHR; pausing overlay\n");
+        let vk_warn = old_vk.findings.iter().find(|f| f.id == "vk-suboptimal").unwrap();
+        assert_eq!(vk_warn.level, "warning");
+        assert!(vk_warn.fix.as_deref().unwrap().contains("0.2.0-dev.32.30"), "{vk_warn:?}");
     }
 }

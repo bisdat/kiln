@@ -95,7 +95,7 @@ fn api_type_enum_and_misses() {
     let e = err("kiln_api", json!({"name": "ActionSpeed.LabProbe"}));
     assert!(e.contains("experimental") && e.contains("KILNX031"), "{e}");
     let e = err("kiln_api", json!({"name": "ActionSped"}));
-    assert!(e.contains("kiln_request_api"), "{e}");
+    assert!(e.contains("kiln_request_api") && e.contains("workaround") && e.contains("https://frostdev.io/kiln/discord"), "{e}");
 }
 
 #[test]
@@ -227,7 +227,8 @@ fn request_api_drafts_and_never_posts() {
     assert!(t.contains("Title: API request: Make tamed wolves follow the player"), "{t}");
     assert!(t.contains("https://github.com/frostdev-ops/kiln/issues/new?title=API%20request%3A%20Make%20tamed"), "{t}");
     assert!(t.contains("```csharp\nPets.Follow(wolf, player);\n```") && t.contains("**Mod**: wolf-pack") && t.contains("0.2.0-dev.31.30 (mod API 0.2.28)"), "{t}");
-    assert!(t.contains("#mod-dev") && t.contains("https://discord.gg/7pjr8SMTfU"), "{t}");
+    assert!(t.contains("#mod-dev") && t.contains("https://discord.gg/7pjr8SMTfU") && t.contains("https://frostdev.io/kiln/discord"), "{t}");
+    assert!(t.contains("https://github.com/frostdev-ops/kiln/issues") && t.contains("workaround"), "{t}");
     // a long body still makes a URL a browser opens
     let long = "word ".repeat(700);
     let t = ok("kiln_request_api", json!({"goal": long.trim()}));
@@ -270,5 +271,17 @@ async fn the_http_handler_runs_no_project_tool() {
     let info = remote.info();
     assert!(info.server_info.title.as_deref().unwrap().contains("0.2.0-dev.31.30"));
     assert!(info.server_info.description.as_deref().unwrap().contains("mod API 0.2.28"));
-    assert!(!info.instructions.as_deref().unwrap().contains("kiln_build"));
+    let ins = info.instructions.as_deref().unwrap();
+    assert!(!ins.contains("kiln_build"));
+    assert!(ins.contains("kiln_request_api") && ins.contains("https://frostdev.io/kiln/discord") && ins.contains("workaround"), "{ins}");
+}
+
+#[test]
+fn search_miss_and_request_tool_discourage_workarounds() {
+    let miss = ok("kiln_search", json!({"query": "zzzqqq"}));
+    assert!(miss.contains("kiln_request_api") && miss.contains("https://github.com/frostdev-ops/kiln/issues") && miss.contains("https://frostdev.io/kiln/discord"), "{miss}");
+    let req_tool = tools::all().into_iter().find(|t| t.name == "kiln_request_api").unwrap();
+    assert!(req_tool.description.contains("workaround") && req_tool.description.contains("https://frostdev.io/kiln/discord"), "{}", req_tool.description);
+    let explained = ok("kiln_explain_log", json!({"log": "[I 10:00:00.000] [kiln] Kiln 0.2.0-dev.32.30 starting (pid 1)\n[W 10:00:00.100] [kiln] native mod foo 1.0: init returned KILN_NATIVE_INIT_UNSUPPORTED (2) on client build abc\n[I 10:00:00.200] [kiln] boot complete\n"}));
+    assert!(explained.contains("[info] native-unsupported") && explained.contains("foo"), "{explained}");
 }
