@@ -378,18 +378,21 @@ TEST_CASE("api v5: list, find and describe items through the world's item regist
     CHECK(api->find_item(nullptr, "Torch") == 0x22u);
 }
 
-TEST_CASE("api sizes: item_info takes the v5 size (the end of name, not sizeof) and writes nothing past it [differs?]") {
-    // EMF takes a caller whose size field is the v5 size (122: the end of name; sizeof is 124 with the padding) and
-    // writes nothing past it. kiln-emf takes only sizeof(EmfItemInfo) (api_game.cpp, api_item_info), so a caller that counts
-    // the end of name itself is refused. A mod built with the header or emf.hpp sets sizeof.
+TEST_CASE("api sizes: item_info takes the v5 size (the end of name, not sizeof) and writes nothing past it") {
+    // Same as EMF: a caller whose size field is the v5 size (122: the end of name; sizeof is 124 with the padding) is
+    // served and nothing is written past that size. Anything smaller is refused.
     Fixture f;
     const EmfApi* api = &f.table;
     constexpr uint32_t kItemInfoV5Size = offsetof(EmfItemInfo, name) + sizeof(EmfItemInfo::name);
+    static_assert(kItemInfoV5Size == 122, "the v5 size is the end of name");
     alignas(8) uint8_t buf[sizeof(EmfItemInfo) + 8];
     std::memset(buf, 0xAB, sizeof buf);
     auto* info = reinterpret_cast<EmfItemInfo*>(buf);
     info->size = kItemInfoV5Size;
-    CHECK_FALSE(api->item_info(ws(), 0x11, info));  // EMF: true
+    REQUIRE(api->item_info(ws(), 0x11, info));
+    CHECK(std::string(info->name) == "Wood_Log");
+    for (size_t i = kItemInfoV5Size; i < sizeof buf; ++i) CHECK(buf[i] == 0xAB);
+    std::memset(buf, 0xAB, sizeof buf);
     info->size = sizeof(EmfItemInfo);
     REQUIRE(api->item_info(ws(), 0x11, info));
     CHECK(std::string(info->name) == "Wood_Log");

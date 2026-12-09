@@ -61,7 +61,7 @@ uint32_t live_max_stack(uint32_t id, uint32_t fallback) {
 
 void fill_item(const KilnItemInfo& k, EmfItemInfo* out) {
     const uint32_t size = out->size;
-    std::memset(out, 0, sizeof(EmfItemInfo));
+    std::memset(out, 0, std::min<size_t>(size, sizeof(EmfItemInfo)));  // a v5 caller owns 122 bytes, not the padding after name
     out->size = size;
     out->item_id = k.id;
     std::memcpy(out->guid, k.guid, 16);
@@ -95,7 +95,7 @@ uint32_t api_find_item(EmfWorld*, const char* name) {
 }
 
 bool api_item_info(EmfWorld*, uint32_t id, EmfItemInfo* out) {
-    if (!out || out->size < sizeof(EmfItemInfo) || !S.items) return false;
+    if (!out || out->size < offsetof(EmfItemInfo, name) + sizeof(out->name) || !S.items) return false;
     KilnItemInfo k{};
     k.size = sizeof k;
     if (S.items->item_info(id, &k) != KILN_OK) return false;
