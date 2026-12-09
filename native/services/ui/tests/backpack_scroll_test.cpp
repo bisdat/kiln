@@ -67,6 +67,8 @@ ms::ParamsLayout valid_params_layout() {
     return p;
 }
 
+constexpr size_t kFrameNodeOff = 8;
+
 Captures valid_captures() {
     return Captures{{
         {"ui/bp.model_indices", 0x08},
@@ -93,12 +95,17 @@ Captures valid_captures() {
         {"ui/bp.alloc_align", 0x10},
         {"ui/bp.root_node", 0x48},
         {"ui/bp.grid_node", 0x238},
+        {"ui/bp.chest_root_node", 0x08},
+        {"ui/bp.chest_grid_frame", 0x68},
         {"ui/bp.group_kind", 0x08},
         {"ui/bp.actionbar_a", 0x05},
         {"ui/bp.actionbar_b", 0x06},
         {"ui/bp.group_slots", 0x18},
         {"ui/bp.group_columns", 0x42},
+        {"ui/bp.group_cell_size", 0x4c},
         {"ui/bp.expected_columns", 0x08},
+        {"ui/bp.storage_layout", 0x820},
+        {"ui/bp.storage_group", 0x1d0},
         {"ui/bp.layout_params", 0x58},
         {"ui/bp.layout_global_focus", 0x8a},
         {"ui/bp.layout_consume_input", 0x8c},
@@ -229,7 +236,7 @@ void test_layout_resolution() {
     const ms::ParamsLayout pl = valid_params_layout();
     const Captures base = valid_captures();
     Layout l{};
-    CHECK(resolve_layout(base.fn(), pl, &l));
+    CHECK(resolve_layout(base.fn(), pl, kFrameNodeOff, &l));
     CHECK(l.model_indices == 0x08);
     CHECK(l.model_views == 0x2d8);
     CHECK(l.vec_count == 0x08 && l.vec_cap == 0x10 && l.vec_grow == 0x18 && l.vec_alloc == 0x20 && l.vec_inline == 0x28);
@@ -237,8 +244,10 @@ void test_layout_resolution() {
     CHECK(l.item_view_bytes == 0x48);
     CHECK(l.alloc_slot == 0x08 && l.free_slot == 0x10 && l.alloc_tag == 1 && l.alloc_align == 16);
     CHECK(l.root_node == 0x48 && l.grid_node == 0x238);
+    CHECK(l.chest_root_node == 0x08 && l.chest_grid_frame == 0x68 && l.chest_grid_node == 0x70);
     CHECK(l.group_kind == 0x08 && l.actionbar_a == 5 && l.actionbar_b == 6);
-    CHECK(l.group_slots == 0x18 && l.group_columns == 0x42 && l.expected_columns == 8);
+    CHECK(l.group_slots == 0x18 && l.group_columns == 0x42 && l.group_cell_size == 0x4c && l.expected_columns == 8);
+    CHECK(l.storage_layout == 0x820 && l.storage_group == 0x1d0);
     CHECK(l.enable_content_drag == 0x30 && l.consume_input == 0x34);
     CHECK(l.max_alloc_bytes == kMaxUiItems * 0x48);
 
@@ -247,7 +256,7 @@ void test_layout_resolution() {
         Captures c = base;
         c.values.erase(name);
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
 
     // Mismatched model vector stride (e.g. model_views_alloc shifted).
@@ -255,77 +264,112 @@ void test_layout_resolution() {
         Captures c = base;
         c.values["ui/bp.model_views_alloc"] += 8;
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
     // Mismatched layout_global_focus vs InfoScroller global_focus.
     {
         Captures c = base;
         c.values["ui/bp.layout_global_focus"] += 1;
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
     // enable_content_drag out of params_size bounds.
     {
         Captures c = base;
         c.values["ui/bp.layout_content_drag"] = c.values["ui/bp.layout_params"] + static_cast<int64_t>(pl.params_size);
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
     // Invalid allocator slots (equal, unaligned, out of table).
     {
         Captures c = base;
         c.values["ui/bp.free_slot"] = c.values["ui/bp.alloc_slot"];
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
     {
         Captures c = base;
         c.values["ui/bp.alloc_tag"] = 3;  // not power of 2
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
     {
         Captures c = base;
         c.values["ui/bp.inline_cap"] = static_cast<int64_t>(kMaxUiItems);  // already >= max
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
     {
         Captures c = base;
         c.values["ui/bp.expected_columns"] = 0;
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
-    CHECK(!resolve_layout(base.fn(), pl, nullptr));
+    // Invalid chest_root_node / chest_grid_frame / frame_node_off.
+    for (int64_t bad_root : {int64_t{0}, int64_t{4}, int64_t{0x10000}}) {
+        Captures c = base;
+        c.values["ui/bp.chest_root_node"] = bad_root;
+        Layout bad{};
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
+    }
+    for (int64_t bad_frame : {int64_t{-8}, int64_t{4}, int64_t{0x10000}}) {
+        Captures c = base;
+        c.values["ui/bp.chest_grid_frame"] = bad_frame;
+        Layout bad{};
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
+    }
+    {
+        Layout bad{};
+        CHECK(!resolve_layout(base.fn(), pl, 0x108, &bad));
+    }
+    for (int64_t bad_cell : {int64_t{0}, int64_t{2}, int64_t{0x1000}}) {
+        Captures c = base;
+        c.values["ui/bp.group_cell_size"] = bad_cell;
+        Layout bad{};
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
+    }
+    for (int64_t bad_sl : {int64_t{0}, int64_t{4}, int64_t{0x10000}}) {
+        Captures c = base;
+        c.values["ui/bp.storage_layout"] = bad_sl;
+        Layout bad{};
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
+    }
+    {
+        Captures c = base;
+        c.values["ui/bp.storage_group"] = c.values["ui/bp.storage_layout"];
+        Layout bad{};
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
+    }
+    CHECK(!resolve_layout(base.fn(), pl, kFrameNodeOff, nullptr));
     for (int64_t bad_tag : {int64_t{0}, int64_t{8}}) {
         Captures c = base;
         c.values["ui/bp.alloc_tag"] = bad_tag;
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
     for (int64_t bad_align : {int64_t{4}, int64_t{24}, int64_t{128}}) {
         Captures c = base;
         c.values["ui/bp.alloc_align"] = bad_align;
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
     {
         Captures c = base;
         c.values["ui/bp.alloc_slot"] = static_cast<int64_t>(kAllocTableSlots * 8);
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
     {
         Captures c = base;
         c.values["ui/bp.actionbar_b"] = c.values["ui/bp.actionbar_a"];
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
     {
         Captures c = base;
         c.values["ui/bp.layout_consume_input"] = c.values["ui/bp.layout_content_drag"];
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
     {
         // Overlapping model vector headers must be rejected.
@@ -335,13 +379,13 @@ void test_layout_resolution() {
                               "ui/bp.model_views_grow", "ui/bp.model_views_alloc", "ui/bp.model_views_inline"})
             c.values[k] = base.values.at(k) - (base.values.at("ui/bp.model_views") - base.values.at("ui/bp.model_indices") - shift);
         Layout bad{};
-        CHECK(!resolve_layout(c.fn(), pl, &bad));
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
 }
 
 void test_bounded_allocator_and_vectors() {
     Layout l{};
-    CHECK(resolve_layout(valid_captures().fn(), valid_params_layout(), &l));
+    CHECK(resolve_layout(valid_captures().fn(), valid_params_layout(), kFrameNodeOff, &l));
 
     AllocatorStats stats{};
     FakeAllocatorVtable vt{};
@@ -526,25 +570,44 @@ void test_screens_viewport_and_params() {
         if (type != "keen::HudScreenType") return -1;
         if (name == "Backpack") return 9;
         if (name == "InGameMenu") return 4;
+        if (name == "NpcCrafting") return 27;
+        if (name == "StationBasedCrafting") return 25;
+        if (name == "StorageChest") return 22;
+        if (name == "CommerceProductChest") return 41;
+        if (name == "FactoryCrafting") return 28;
         return -1;
     });
     CHECK(screens_ready(screens));
-    CHECK(is_backpack_screen(screens, 9));
-    CHECK(is_backpack_screen(screens, 4));
-    CHECK(!is_backpack_screen(screens, 1));   // InGame
-    CHECK(!is_backpack_screen(screens, 22));  // StorageChest
-    CHECK(!is_backpack_screen(screens, 0));
+    for (uint8_t s : {uint8_t{9}, uint8_t{4}, uint8_t{27}, uint8_t{25}}) {
+        CHECK(is_tab_screen(screens, s));
+        CHECK(!is_chest_screen(screens, s));
+        CHECK(is_backpack_screen(screens, s));
+    }
+    for (uint8_t s : {uint8_t{22}, uint8_t{41}, uint8_t{28}}) {
+        CHECK(is_chest_screen(screens, s));
+        CHECK(!is_tab_screen(screens, s));
+        CHECK(is_backpack_screen(screens, s));
+        CHECK(should_isolate_wheel(screens, s, true));
+        CHECK(!should_isolate_wheel(screens, s, false));
+    }
+    CHECK(!should_isolate_wheel(screens, 9, true));
+    CHECK(!should_isolate_wheel(screens, 1, true));
+    for (uint8_t s : {uint8_t{1}, uint8_t{21}, uint8_t{23}, uint8_t{24}, uint8_t{0}}) {
+        CHECK(!is_tab_screen(screens, s));
+        CHECK(!is_chest_screen(screens, s));
+        CHECK(!is_backpack_screen(screens, s));
+    }
 
     // Missing / out-of-byte-range enum fails closed.
     const BackpackScreens missing = resolve_screens([](std::string_view, std::string_view) -> int64_t { return -1; });
     CHECK(!screens_ready(missing));
     CHECK(!is_backpack_screen(missing, 9));
-    CHECK(!is_backpack_screen(missing, 4));
+    CHECK(!is_backpack_screen(missing, 22));
     const BackpackScreens out_of_byte = resolve_screens([](std::string_view, std::string_view) -> int64_t { return 256; });
     CHECK(!screens_ready(out_of_byte));
 
     Layout l{};
-    CHECK(resolve_layout(valid_captures().fn(), valid_params_layout(), &l));
+    CHECK(resolve_layout(valid_captures().fn(), valid_params_layout(), kFrameNodeOff, &l));
 
     // 2. Vanilla backpacks (24 base, 56 Large) fit cleanly -> NO wrapping!
     const float root_1440[4] = {100.0f, 50.0f, 1200.0f, 1936.0f};
@@ -599,6 +662,53 @@ void test_screens_viewport_and_params() {
         const Viewport vs = compute_viewport(l, 0, 152, 8, r, g);
         CHECK(vs.wrap);
         CHECK(std::fabs(vs.height - v152.height * scale) < 0.05f);
+    }
+
+    // 5b. StorageChest / DualInventory ChestBackpackPane viewport geometry (left pane ~760px wide, 95px slots,
+    // header above grid, 1 action bar + hints below): vanilla <=56 stays unwrapped, +128 (152 slots) wraps
+    // cleanly without Frame-1/Frame-2 oscillation and preserves action bar + hint space.
+    {
+        const float chest_root_1080[4] = {50.0f, 30.0f, 760.0f, 1005.0f};
+        const float chest_grid_56[4] = {50.0f, 105.0f, 760.0f, 665.0f};
+        CHECK(!compute_viewport(l, 1, 24, 8, chest_root_1080, chest_grid_56).wrap);
+        CHECK(!compute_viewport(l, 1, 56, 8, chest_root_1080, chest_grid_56).wrap);
+
+        const float chest_grid_152_f1[4] = {50.0f, 105.0f, 760.0f, 1805.0f};
+        const Viewport ch1 = compute_viewport(l, 1, 152, 8, chest_root_1080, chest_grid_152_f1);
+        CHECK(ch1.wrap);
+        CHECK(ch1.rows == 19.0f);
+        CHECK(ch1.height <= chest_root_1080[3] - 75.0f - ch1.row_pitch * 2.5f + 0.01f);
+        const float chest_grid_152_f2[4] = {50.0f, 105.0f, 760.0f, ch1.height};
+        const Viewport ch2 = compute_viewport(l, 1, 152, 8, chest_root_1080, chest_grid_152_f2);
+        CHECK(ch2.wrap && std::fabs(ch2.height - ch1.height) < 0.001f);
+
+        for (float scale : {0.5f, 0.75f, 1.5f}) {
+            const float rs[4] = {chest_root_1080[0] * scale, chest_root_1080[1] * scale, chest_root_1080[2] * scale,
+                                 chest_root_1080[3] * scale};
+            const float gs[4] = {chest_grid_152_f1[0] * scale, chest_grid_152_f1[1] * scale, chest_grid_152_f1[2] * scale,
+                                 chest_grid_152_f1[3] * scale};
+            const Viewport cs = compute_viewport(l, 1, 152, 8, rs, gs);
+            CHECK(cs.wrap && std::fabs(cs.height - ch1.height * scale) < 0.05f);
+        }
+    }
+
+    // 5c. Frame-1 canvas-based chest viewport sizing (StorageChest/FactoryCrafting/CommerceProductChest player & storage panes):
+    // 1080 canvas @ 64px cell -> 10 rows (640) for player, 11 rows (704) for storage; vanilla <=56 player & <=88 storage stay untouched.
+    {
+        const Viewport p152 = compute_chest_viewport(l, 1, 152, 8, 64.0f, 1080.0f, true);
+        CHECK(p152.wrap && p152.rows == 19.0f && p152.height == 640.0f);
+        CHECK(compute_chest_viewport(l, 1, 152, 8, 64.0f, 720.0f, true).height == 256.0f);
+        CHECK(!compute_chest_viewport(l, 1, 56, 8, 64.0f, 1080.0f, true).wrap);
+        CHECK(!compute_chest_viewport(l, 1, 56, 8, 64.0f, 804.0f, true).wrap);  // ultrawide keeps vanilla <=56 untouched
+        CHECK(!compute_chest_viewport(l, l.actionbar_a, 152, 8, 64.0f, 1080.0f, true).wrap);
+        CHECK(!compute_chest_viewport(l, 1, 152, 0, 64.0f, 1080.0f, true).wrap);
+        CHECK(!compute_chest_viewport(l, 1, 152, 8, std::numeric_limits<float>::quiet_NaN(), 1080.0f, true).wrap);
+        CHECK(!compute_chest_viewport(l, 1, 152, 8, 64.0f, 0.0f, true).wrap);
+        CHECK(!compute_chest_viewport(l, 1, kMaxUiItems + 1, 8, 64.0f, 1080.0f, true).wrap);
+        const Viewport s128 = compute_chest_viewport(l, 1, 128, 8, 64.0f, 1080.0f, false);
+        CHECK(s128.wrap && s128.rows == 16.0f && s128.height == 704.0f);
+        CHECK(compute_chest_viewport(l, 1, 128, 8, 64.0f, 720.0f, false).height == 384.0f);
+        CHECK(!compute_chest_viewport(l, 1, 72, 8, 64.0f, 1080.0f, false).wrap);
     }
 
     // 6. Action-bar groups (kind 5 and 6) are NEVER wrapped, even with large slot counts.
