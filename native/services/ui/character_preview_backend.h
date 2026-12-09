@@ -374,6 +374,7 @@ class Backend final : public PreviewBackend {
     bool in_frame_ = false, disabled_ = false;
     char fault_[128] = {};
     bool fault_new_ = false;
+    const char* last_stage_ = "init";
     uint64_t next_ = 0;
     std::unordered_map<uint64_t, Instance> instances_;
     std::unordered_map<uint64_t, Target> targets_;
@@ -449,9 +450,14 @@ class Backend final : public PreviewBackend {
 
 public:
     Backend(Engine& engine, Bridge& bridge, const DescriptionConstants& k) : engine_(engine), bridge_(bridge), k_(k) {}
-    void begin_frame(const FrameState& f) { frame_ = f; in_frame_ = true; }
+    void begin_frame(const FrameState& f) {
+        frame_ = f;
+        in_frame_ = true;
+        last_stage_ = f.inputs ? "idle" : "skipped_no_inputs";
+    }
     void end_frame() { frame_ = FrameState{}; in_frame_ = false; }
     bool disabled() const { return disabled_; }
+    const char* last_stage() const { return last_stage_; }
     // A new fault's text, once (the glue logs it and turns the core off).
     bool take_fault(char (&out)[128]) {
         if (!fault_new_) return false;
@@ -482,15 +488,19 @@ public:
 
     KilnResult create_instance(uint32_t width, uint32_t height, uint64_t, uint32_t, uint64_t& out) override {
         out = 0;
-        if (disabled_ || !in_frame_ || !frame_.ready || !frame_.client) return KILN_ERR_UNAVAILABLE;
+        if (disabled_ || !in_frame_ || !frame_.ready || !frame_.client) {
+            last_stage_ = disabled_ ? "disabled" : !in_frame_ ? "no_frame" : !frame_.ready ? "client_not_ready" : "no_client";
+            return KILN_ERR_UNAVAILABLE;
+        }
         uintptr_t preview = 0;
         const Call c = engine_.create(frame_.client, &preview);
-        if (c == Call::faulted) return fault("creating a preview instance"), KILN_ERR_INTERNAL;
-        if (c != Call::ok || !preview) return KILN_ERR_UNAVAILABLE;
+        if (c == Call::faulted) { last_stage_ = "factory_fault"; return fault("creating a preview instance"), KILN_ERR_INTERNAL; }
+        if (c != Call::ok || !preview) { last_stage_ = "factory_refused"; return KILN_ERR_UNAVAILABLE; }
         Instance i;
         i.client = frame_.client; i.preview = preview; i.width = width; i.height = height;
         out = ++next_;
         instances_[out] = i;
+        last_stage_ = "factory_ok";
         return KILN_OK;
     }
     // At drain, after the instance's last fence: its targets go back, then its engine preview (unless the client's
@@ -557,12 +567,15 @@ public:
         ProducedFrame r;
         auto it = instances_.find(id);
         if (it == instances_.end() || disabled_) {
+            last_stage_ = disabled_ ? "disabled" : "no_instance";
             r.state = KILN_PREVIEW_FAILED;
             r.detail = !disabled_ ? "the preview instance is gone" : *fault_ ? fault_ : "the character preview backend is off for this session";
             return r;
         }
         Instance& i = it->second;
         if (!in_frame_ || !frame_.inputs || !frame_.context || frame_.client != i.client || i.destroyed) {
+            last_stage_ = !in_frame_ ? "no_frame" : !frame_.inputs ? "no_inputs" : !frame_.context ? "no_context"
+                        : frame_.client != i.client ? "client_mismatch" : "destroyed";
             r.skipped = true;  // nothing recorded this frame
             return r;
         }
@@ -572,14 +585,16 @@ public:
         if (use == i.newest && i.slot[use]) use = (use + 1) % kSlots;
         uint64_t& slot = i.slot[use];
         if (slot && !target_free(targets_[slot])) {
+            last_stage_ = "slot_busy";
             r.skipped = true;  // this slot's previous frame may still be in flight (engine or overlay)
             return r;
         }
         if (!slot) {
             ImageRef ref;
             const Call c = engine_.allocate(frame_.app, i.width, i.height, &ref);
-            if (c == Call::faulted) return failed(r, "allocating a preview target");
+            if (c == Call::faulted) { last_stage_ = "allocate_fault"; return failed(r, "allocating a preview target"); }
             if (c != Call::ok || !ref.lo) {
+                last_stage_ = "allocate_refused";
                 r.state = KILN_PREVIEW_FAILED;
                 r.detail = "the character preview target could not be allocated";
                 return r;
@@ -601,23 +616,27 @@ public:
             for (auto& s : i.slot) { abandon(s); s = 0; }
             i.destroyed = true;
             i.newest = kNoSlot;
+            last_stage_ = "render_fault";
             return failed(r, "recording a preview frame");
         }
         const uint32_t used = use;
         i.next = (use + 1) % kSlots;
         if (used == i.newest) i.newest = kNoSlot;  // never: the newest slot is skipped above
         if (rendered != Call::ok) {
+            last_stage_ = "render_skipped";
             r.detail = "waiting for the character preview's scene and model resources";
             return r;  // an allocated target is not evidence that this frame was recorded
         }
         PublishedTarget p;
         const Call c = engine_.published(t.ref, &p);
-        if (c == Call::faulted) return failed(r, "reading a preview target");
+        if (c == Call::faulted) { last_stage_ = "published_fault"; return failed(r, "reading a preview target"); }
         if (c != Call::ok) {
+            last_stage_ = "publish_pending";
             r.state = KILN_PREVIEW_WAITING;
             return r;
         }
         if (const char* why = bind_texture(t, r)) {
+            last_stage_ = r.state == KILN_PREVIEW_FAILED ? "texture_failed" : "texture_wait";
             r.detail = why;
             return r;  // WAITING (the overlay's budget), or FAILED (it cannot draw this image), or a fault
         }
@@ -628,6 +647,7 @@ public:
         r.record = p;
         r.state = KILN_PREVIEW_READY;
         i.newest = used;
+        last_stage_ = "ready";
         return r;
     }
 };

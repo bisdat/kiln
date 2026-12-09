@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "hud_screens.h"
+#include "character_preview.h"
 #include "kiln_game_enum.hpp"
 #include "kiln_hook.hpp"
 #include "menu_rows.h"
@@ -210,6 +211,7 @@ bool read_state(uintptr_t sys10, Raw* r) {
     r->interaction = r->language = r->target = 0;
     uintptr_t data = 0, state = 0, play = 0;
     if (!rd(sys10 + L.sys_data, data) || !data) return false;
+    kui::preview_note_ui_slot(data);
     if (!rd(data, state) || !state) return true;  // no state yet
     rd(state + L.state_ui, r->ui_state);
     if (rd(state + L.state_play, play) && play && r->ui_state == KILN_UI_STATE_PLAY) {

@@ -1033,6 +1033,34 @@
           "pattern": "48 8B 8F {preview/device.backend:d32} 48 8B D6 48 8B 01 FF 50 {preview/backend.create_texture:d8} 48 8B F8 48 85 C0"
         }
       ]
+    },
+    "preview/UiFrame": {
+      "comment": "kiln#167: GameUiFrame entry. Captures GameUiData* (the persistent resource slot holding [slot+0]=owner -> directory and [slot+slot.bundle]=FbUiBundle*) so preview camera and scene refs resolve even outside GameUiFrame when preview/UiContext is null.",
+      "find": [
+        {
+          "pattern": "40 55 53 57 41 54 48 8D 6C 24 88 48 81 EC 78 01 00 00 0F 29 BC 24 50 01 00 00"
+        }
+      ]
+    },
+    "@preview/UiFrame.pin": {
+      "comment": "Required entry uniqueness/shape guard; prevents rel32 promotion from bypassing the function pin.",
+      "find": [
+        {
+          "pattern": "40 55 53 57 41 54 48 8D 6C 24 88 48 81 EC 78 01 00 00 0F 29 BC 24 50 01 00 00"
+        }
+      ]
+    },
+    "@preview/UiFrame.slot": {
+      "comment": "kiln#167: GameUiFrame loads slot = *GameUiDataGet(), writes it to [UiContext+resource_slot], and loads bundle = [slot+slot.bundle] into [UiContext+bundle].",
+      "find": [
+        {
+          "scope": {
+            "symbol": "preview/UiFrame",
+            "size": 256
+          },
+          "pattern": "48 8D 54 24 20 48 8D 4C 24 60 E8 ?? ?? ?? ?? 48 8B 08 48 89 4D 30 48 8B 41 {preview/slot.bundle:d8} 48 89 45 28"
+        }
+      ]
     }
   },
   "constants": {
@@ -1359,6 +1387,11 @@
     "preview/target.zero_d": {
       "min_votes": 1
     },
+    "preview/slot.bundle": {
+      "value": 8,
+      "min_votes": 1,
+      "comment": "kiln#167: offset of FbUiBundle* inside persistent GameUiData*"
+    },
     "preview/target.zero_b0": {
       "min_votes": 1
     },
@@ -1416,6 +1449,8 @@
         "@preview/StockTarget.pin",
         "@preview/StockTarget.renderer",
         "@preview/TextureCreate.backend",
+        "@preview/UiFrame.pin",
+        "@preview/UiFrame.slot",
         "@preview/Update.contract",
         "@preview/Update.layout",
         "@preview/Update.pin",
@@ -1459,6 +1494,7 @@
         "preview/TeardownHook",
         "preview/TextureCreate",
         "preview/UiContext",
+        "preview/UiFrame",
         "preview/Update",
         "preview/ViewConfig",
         "preview/VkFormatOf",
@@ -1537,6 +1573,7 @@
         "preview/resources.scene",
         "preview/selection.count",
         "preview/selection.stride",
+        "preview/slot.bundle",
         "preview/target.depth",
         "preview/target.desc",
         "preview/target.desc_flags",
@@ -1645,6 +1682,7 @@
               "preview/resources.scene": 2256,
               "preview/selection.count": 24,
               "preview/selection.stride": 48,
+              "preview/slot.bundle": 8,
               "preview/target.depth": 212,
               "preview/target.desc": 200,
               "preview/target.desc_flags": 16842753,
@@ -1750,6 +1788,7 @@
               "preview/resources.scene": 2256,
               "preview/selection.count": 24,
               "preview/selection.stride": 48,
+              "preview/slot.bundle": 8,
               "preview/target.depth": 212,
               "preview/target.desc": 200,
               "preview/target.desc_flags": 16842753,
@@ -1855,6 +1894,7 @@
               "preview/resources.scene": 2256,
               "preview/selection.count": 24,
               "preview/selection.stride": 48,
+              "preview/slot.bundle": 8,
               "preview/target.depth": 212,
               "preview/target.desc": 200,
               "preview/target.desc_flags": 16842753,
@@ -1960,6 +2000,7 @@
               "preview/resources.scene": 2256,
               "preview/selection.count": 24,
               "preview/selection.stride": 48,
+              "preview/slot.bundle": 8,
               "preview/target.depth": 212,
               "preview/target.desc": 200,
               "preview/target.desc_flags": 16842753,
@@ -2065,6 +2106,7 @@
               "preview/resources.scene": 2256,
               "preview/selection.count": 24,
               "preview/selection.stride": 48,
+              "preview/slot.bundle": 8,
               "preview/target.depth": 212,
               "preview/target.desc": 200,
               "preview/target.desc_flags": 16842753,

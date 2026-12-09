@@ -3784,15 +3784,15 @@
         {
           "symbol": "ui/GameUiFrame",
           "mode": "observe",
-          "at": "native/services/ui/game.cpp:624"
+          "at": "native/services/ui/game.cpp:626"
         }
       ],
       "evidence": [
         "sigdb/symbols/client.d/ui.json:572",
-        "native/services/ui/game.cpp:590-600",
-        "native/services/ui/game.cpp:538-542",
-        "native/services/ui/game.cpp:443-477",
-        "native/services/ui/game.cpp:622-628",
+        "native/services/ui/game.cpp:592-602",
+        "native/services/ui/game.cpp:540-544",
+        "native/services/ui/game.cpp:445-479",
+        "native/services/ui/game.cpp:624-630",
         "managed/services/Kiln.Ui/HudScreenNames.cs:46"
       ],
       "confidence": "checked",
@@ -3826,7 +3826,7 @@
         "sigdb/symbols/client.d/ui-hooks.json:8",
         "native/core/src/services/ui_values_inventory.cpp:55-65",
         "native/core/src/services/ui_values_inventory.cpp:376-412",
-        "native/services/ui/input.cpp:815-836"
+        "native/services/ui/input.cpp:985-1006"
       ],
       "confidence": "checked",
       "note": "no hook of its own: rides ui.slots.inspect's three observe hooks (ensure_installed(kListSlots)) and kiln.ui's window-input path (subscribe_pointer_press); the steer is on window messages, not game memory"
@@ -3975,7 +3975,7 @@
         {
           "symbol": "ui/SystemMenuEntry",
           "mode": "steer",
-          "at": "native/services/ui/game.cpp:637"
+          "at": "native/services/ui/game.cpp:639"
         }
       ],
       "writes": [
@@ -3985,14 +3985,14 @@
             "ui/SystemMenuEntry",
             "ui/SystemMenuSettings"
           ],
-          "at": "native/services/ui/game.cpp:414"
+          "at": "native/services/ui/game.cpp:416"
         }
       ],
       "evidence": [
         "sigdb/symbols/client.d/ui.json:595",
-        "native/services/ui/game.cpp:403-423",
-        "native/services/ui/game.cpp:609",
-        "native/services/ui/game.cpp:636-639"
+        "native/services/ui/game.cpp:405-425",
+        "native/services/ui/game.cpp:611",
+        "native/services/ui/game.cpp:638-641"
       ],
       "confidence": "checked"
     },

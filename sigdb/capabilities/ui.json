@@ -1006,7 +1006,7 @@
       "evidence": [
         "native/services/ui/gpu_frames_core.h:122-156",
         "native/services/ui/gpu_frames.cpp:158-175",
-        "native/services/ui/character_preview.cpp:669-670",
+        "native/services/ui/character_preview.cpp:894-895",
         "managed/services/Kiln.Ui/UiCapabilities.cs:108-128"
       ],
       "confidence": "checked",
@@ -1190,11 +1190,11 @@
       "writes": [
         {
           "what": "see ui.character_preview_backend",
-          "at": "native/services/ui/character_preview.cpp:617"
+          "at": "native/services/ui/character_preview.cpp:649"
         }
       ],
       "evidence": [
-        "native/services/ui/character_preview.cpp:617",
+        "native/services/ui/character_preview.cpp:649",
         "managed/services/Kiln.Ui/UiCharacterPreview.cs:163"
       ],
       "confidence": "guess",
@@ -1211,12 +1211,12 @@
         {
           "symbol": "preview/RecordHook",
           "mode": "steer",
-          "at": "native/services/ui/character_preview.cpp:815"
+          "at": "native/services/ui/character_preview.cpp:1060"
         },
         {
           "symbol": "preview/TeardownHook",
           "mode": "steer",
-          "at": "native/services/ui/character_preview.cpp:808"
+          "at": "native/services/ui/character_preview.cpp:1053"
         }
       ],
       "writes": [
@@ -1229,13 +1229,13 @@
             "preview/ImageAllocate",
             "preview/Destroy"
           ],
-          "at": "native/services/ui/character_preview.cpp:704-709"
+          "at": "native/services/ui/character_preview.cpp:947-952"
         }
       ],
       "evidence": [
-        "native/services/ui/character_preview.cpp:176-178",
-        "native/services/ui/character_preview.cpp:704-709",
-        "native/services/ui/character_preview.cpp:808-815"
+        "native/services/ui/character_preview.cpp:183-185",
+        "native/services/ui/character_preview.cpp:947-952",
+        "native/services/ui/character_preview.cpp:1053-1060"
       ],
       "confidence": "guess",
       "note": "a local-character preview rendered with the game's preview factory; its record and teardown hooks steer the frame"
@@ -1251,7 +1251,7 @@
         {
           "symbol": "ui/CraftingMenu",
           "mode": "steer",
-          "at": "native/services/ui/game.cpp:643"
+          "at": "native/services/ui/game.cpp:645"
         }
       ],
       "writes": [
@@ -1260,12 +1260,12 @@
           "via": [
             "ui/CraftingMenu"
           ],
-          "at": "native/services/ui/game.cpp:643"
+          "at": "native/services/ui/game.cpp:645"
         }
       ],
       "evidence": [
-        "native/services/ui/game.cpp:621",
-        "native/services/ui/game.cpp:643"
+        "native/services/ui/game.cpp:623",
+        "native/services/ui/game.cpp:645"
       ],
       "confidence": "guess",
       "note": "the crafting menu hooked (Kiln's crafting extensions); the handler was not read"
@@ -1553,7 +1553,7 @@
         "Ui.Language"
       ],
       "evidence": [
-        "native/services/ui/game.cpp:606"
+        "native/services/ui/game.cpp:608"
       ],
       "confidence": "checked",
       "note": "the UI's current language read from the loca pool"
@@ -1569,7 +1569,7 @@
         {
           "symbol": "ui/MainMenuEntry",
           "mode": "steer",
-          "at": "native/services/ui/game.cpp:631"
+          "at": "native/services/ui/game.cpp:633"
         }
       ],
       "writes": [
@@ -1580,15 +1580,15 @@
             "ui/MainMenuSettingsA",
             "ui/MainMenuSettingsB"
           ],
-          "at": "native/services/ui/game.cpp:631"
+          "at": "native/services/ui/game.cpp:633"
         }
       ],
       "api": [
         "PageTools"
       ],
       "evidence": [
-        "native/services/ui/game.cpp:607-608",
-        "native/services/ui/game.cpp:631"
+        "native/services/ui/game.cpp:609-610",
+        "native/services/ui/game.cpp:633"
       ],
       "confidence": "guess",
       "note": "Kiln's entry inserted into the game's main menu (the hook on MainMenuEntry steers the menu build)"
@@ -1715,8 +1715,8 @@
       ],
       "evidence": [
         "native/services/ui/native_images.cpp:364-376",
-        "native/services/ui/character_preview.cpp:672-680",
-        "native/services/ui/game.cpp:544"
+        "native/services/ui/character_preview.cpp:899-907",
+        "native/services/ui/game.cpp:546"
       ],
       "confidence": "guess",
       "note": "kiln.ui.native_image v1 (kiln#184, Kiln-internal): keyed RGBA8 tiles kiln.map's layers supply, uploaded into the game's own GPU images at a pace the game's upload heap takes, handed out as the game's UI image ids, recycled only once the GPU frame clock is past their last use; a fault in a game call turns it off for the session and kiln-ui lowers this row. Not run in a game yet (the lab check and bisdat's roads test cover it)"
