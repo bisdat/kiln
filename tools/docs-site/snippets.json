@@ -241,6 +241,10 @@
       "8": { "wrap": "method", "stubs": ["UiDraw ui", "UiKit k", "UiRect foot", "UiHint[] Foot", "string _message"] }
     } },
     "docs/kiln/modding/registries/views.md": { "cover": "all", "fences": { "1": { "wrap": "method" }, "2": { "wrap": "method" }, "3": { "wrap": "method" }, "4": { "wrap": "method", "stubs": ["System.Guid template"] } } },
-    "docs/kiln/modding/registries/world.md": { "cover": "all", "fences": { "1": { "wrap": "file" } } }
+    "docs/kiln/modding/registries/world.md": { "cover": "all", "fences": { "1": { "wrap": "file" } } },
+    "docs/kiln/services/visuals.md": { "cover": "all", "fences": {
+      "1": { "wrap": "method", "stubs": ["EntityId player", "ItemId helmItem", "ItemId dyeItem", "ItemId swordItem", "ItemId gliderItem"] },
+      "2": { "wrap": "method", "stubs": ["ItemId chestItem"] }
+    } }
   }
 }

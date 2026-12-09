@@ -977,6 +977,10 @@ internal static partial class KilnApis
         "M:Kiln.Villager.get_Ranges", // Villager.Ranges.get: via AiAccess.GetNumber(string)
         "M:Kiln.Villagers.add_AppearedOrPresent(System.Action{Kiln.Villager})", // Villagers.AppearedOrPresent.add: Services.RequireTickThread
         "M:Kiln.Villagers.remove_AppearedOrPresent(System.Action{Kiln.Villager})", // Villagers.AppearedOrPresent.remove: Services.RequireTickThread
+        "M:Kiln.Visuals.Clear(Kiln.EntityId,Kiln.VisualSlot)", // Visuals.Clear(EntityId, VisualSlot): via VisualsRuntime.Clear(EntityId, VisualSlot)
+        "M:Kiln.Visuals.ClearAll(Kiln.EntityId)", // Visuals.ClearAll(EntityId): via VisualsRuntime.ClearAll(EntityId)
+        "M:Kiln.Visuals.Set(Kiln.EntityId,Kiln.VisualOverride)", // Visuals.Set(EntityId, VisualOverride): via VisualsRuntime.Set(EntityId, VisualOverride)
+        "M:Kiln.Visuals.Set(Kiln.EntityId,System.ReadOnlySpan{Kiln.VisualOverride})", // Visuals.Set(EntityId, ReadOnlySpan<VisualOverride>): via VisualsRuntime.SetBatch(EntityId, ReadOnlySpan<VisualOverride>)
         "M:Kiln.Voiceover.Narrate(Kiln.VoiceoverId,Kiln.UiText,System.UInt32,System.UInt32)", // Voiceover.Narrate(VoiceoverId, UiText?, uint, uint): via AudioRelay.Voice(byte, VoiceoverId, EntityId, WorldPosition?, EntityId, float)
         "M:Kiln.Voiceover.NarrateFor(Kiln.EntityId,Kiln.VoiceoverId)", // Voiceover.NarrateFor(EntityId, VoiceoverId): via Voiceover.Narrate(VoiceoverId, UiText?, uint, uint)
         "M:Kiln.Voiceover.Play(Kiln.VoiceoverId,Kiln.EntityId,Kiln.UiText)", // Voiceover.Play(VoiceoverId, EntityId, UiText?): Services.RequireTickThread
@@ -1241,6 +1245,8 @@ internal static partial class KilnApis
         "P:Kiln.UiWidgets.Available=kiln.ui.widgets", // via Kiln.WidgetsNative.Available
         "P:Kiln.UpgradeStation.Available=blocks.upgrade_station", // Is("blocks.upgrade_station")
         "P:Kiln.Villagers.Available=kiln.creatures", // t != null: Services.Get("kiln.creatures")
+        "P:Kiln.Visuals.Available=visuals.equipment", // [CapabilityGuard("visuals.equipment")]
+        "P:Kiln.Visuals.GliderAvailable=visuals.glider", // [CapabilityGuard("visuals.glider")]
         "P:Kiln.Water.Available=build.read,build.water,kiln.build,kiln.queries,queries.water", // [CapabilityGuard("build.water")]; via Kiln.Water.RawAvailable; via Kiln.Build.Available; via Kiln.Queries.WaterAvailable
         "P:Kiln.World.Available=kiln.world", // WorldNative.T != null: Services.Get("kiln.world")
         "P:Kiln.World.KeepAreaAvailable=world.keep_area", // Is("world.keep_area")
@@ -1299,6 +1305,7 @@ internal static partial class KilnApis
         "Tools",
         "Ui",
         "Vfx",
+        "Visuals",
         "World",
     };
 

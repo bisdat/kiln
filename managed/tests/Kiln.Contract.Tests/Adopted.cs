@@ -41,6 +41,7 @@ internal static class Adopted
         typeof(Blocks),
         typeof(CreatureControl),
         typeof(Taming),
+        typeof(Visuals),
     ];
 
     internal static IEnumerable<Assembly> Assemblies => Anchors.Select(t => t.Assembly).Distinct();

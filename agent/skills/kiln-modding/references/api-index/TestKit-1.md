@@ -513,6 +513,20 @@ enum: Entity, Item, Destroy, Cleanup
 - `SlotIndex { get; init; } -> byte` — The slot's index on its page; valid with flag 4.
 - `UnitsPerCharge { get; init; } -> uint` — The detail view's divisor for fuel (at least 1; default 1).
 
+## TestKit.FakeVisualsCall `upcoming` — One call recorded by the fake `kiln.visuals` service.
+- `FakeVisualsCall()`
+- `FakeVisualsCall(ulong Step, TestKit.FakeVisualsCallKind Kind, ulong Owner, EntityId Entity, VisualSlot? Slot, VisualOverride? Override, bool LocalPreview)`
+- `Entity { get; init; } -> EntityId` — Target entity id, or `EntityId.None` for owner-wide clears.
+- `Kind { get; init; } -> TestKit.FakeVisualsCallKind` — Which native operation was called.
+- `LocalPreview { get; init; } -> bool` — True when the call targeted the client-only local preview layer.
+- `Override { get; init; } -> VisualOverride?` — Override payload for set operations, or null for clear operations.
+- `Owner { get; init; } -> ulong` — Native owner id of the caller.
+- `Slot { get; init; } -> VisualSlot?` — Target visual slot, or null for entity-wide or owner-wide clears.
+- `Step { get; init; } -> ulong` — Harness step when the call was made.
+
+## TestKit.FakeVisualsCallKind `upcoming` — Which native `kiln.visuals` call was recorded by `HarnessVisuals`.
+enum: Set, SetBatch, ClearSlot, ClearEntity, ClearOwner
+
 ## TestKit.FakeVitals `0.2.17` — The local player's health, stamina and mana and their maxima, as the game has them.
 - `FakeVitals()`
 - `FakeVitals(uint Health, uint HealthMax, uint Stamina = 0, uint StaminaMax = 0, uint Mana = 0, uint ManaMax = 0)`
@@ -534,10 +548,3 @@ enum: Entity, Item, Destroy, Cleanup
 - `static operator !=(TestKit.FakeVoxelAnswer left, TestKit.FakeVoxelAnswer right) -> bool`
 - `static operator ==(TestKit.FakeVoxelAnswer left, TestKit.FakeVoxelAnswer right) -> bool`
 - `static Refused(string reason) -> TestKit.FakeVoxelAnswer` — Nothing is known, for `reason`: `NotLoaded`, `OutOfGrid`.
-
-## TestKit.FakeVoxelRay `0.2.3` — A voxel ray a mod asked for (`Queries.RaycastVoxels`, `GroundBelow`, `VoxelLineOfSight`, a brain's sight).
-- `FakeVoxelRay()`
-- `FakeVoxelRay(WorldPosition From, WorldPosition To, byte Realm)`
-- `From { get; init; } -> WorldPosition` — Where the ray starts.
-- `Realm { get; init; } -> byte` — The realm the ray was cast in (0: the overworld).
-- `To { get; init; } -> WorldPosition` — Where the ray ends.

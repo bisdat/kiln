@@ -1319,6 +1319,10 @@
       ],
       "capabilities": [
         {
+          "name": "queries.crops",
+          "members": 3
+        },
+        {
           "name": "queries.doors",
           "members": 1
         },
@@ -1913,6 +1917,10 @@
           "members": 1
         },
         {
+          "name": "ui.damage_numbers",
+          "members": 1
+        },
+        {
           "name": "ui.entity_screens",
           "members": 1
         },
@@ -2019,6 +2027,21 @@
         "ShaderSample",
         "VfxSample"
       ]
+    },
+    {
+      "assembly": "Kiln.Visuals",
+      "name": "Visuals",
+      "summary": "Entity equipment and glider visual overrides with priority layering, client local preview, and internal kiln:visuals replication",
+      "guides": [
+        "docs/kiln/services/visuals.md"
+      ],
+      "capabilities": [
+        {
+          "name": "visuals.equipment",
+          "members": 4
+        }
+      ],
+      "samples": []
     },
     {
       "assembly": "Kiln.World",

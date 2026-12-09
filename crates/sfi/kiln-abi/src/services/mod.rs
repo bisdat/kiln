@@ -122,6 +122,7 @@ pub mod kiln_ui_values;
 pub mod kiln_ui_widgets;
 pub mod kiln_vfx;
 pub mod kiln_villager_guard;
+pub mod kiln_visuals;
 pub mod kiln_window_clock;
 pub mod kiln_world;
 pub mod kiln_world_area;

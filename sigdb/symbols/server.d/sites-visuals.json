@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "side": "server",
+  "comment": "Mid-link site contract for kiln.visuals (ResolveSpawnEntityMid).",
+  "sites": {
+    "visuals/ResolveSpawnEntityMid": {
+      "reads": {
+        "rax": [
+          "call rel"
+        ],
+        "rsi": [
+          "mov rsi, r8"
+        ]
+      },
+      "writes": {
+        "rax": [
+          "use: movups xmm6, xmmword [rax+?]"
+        ]
+      }
+    }
+  }
+}

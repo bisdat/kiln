@@ -1,0 +1,9 @@
+{
+  "id": "visuals-test",
+  "name": "Kiln.Visuals lab test",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "entryAssembly": "VisualsTest.dll",
+  "side": "server",
+  "description": "PASS/FAIL lab verification for Kiln.Visuals: equipment and glider capabilities, main-hand weapon and shield visual overrides, shield hide preserving animation stance, glider override, two-mod priority resolution with visuals-test-peer, and clear/unload cleanup."
+}

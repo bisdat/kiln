@@ -131,6 +131,7 @@ row above and grows its own page.
 | [world-faces.md](world-faces.md) | `Render.CreateFaces` / kiln.render v7 `faces_*` (Kiln.Ui, client): owner-scoped batches of translucent faces in the world (`WorldFace`, `WorldFace.CellSide` for voxel sides), drawn by Kiln's overlay at every frame and tested against the game's scene depth (read at its upscaler pass), with a per-frame face budget; capabilities `ui.world_faces`, `ui.world_faces.depth` (since 0.2.0-dev.32.16) |
 | [client-build-cursor.md](client-build-cursor.md) | kiln.client.build_cursor / `BuildCursor` (Kiln.Ui, client, since 0.2.0-dev.32.16): a mod's session-scoped target (world position and surface normal) for the game's own building cursor: the hammer's shapes and held props are placed there instead of under the crosshair; the server judges the placement as always |
 | [gameplay-hammer.md](gameplay-hammer.md) | kiln.gameplay.hammer / `HammerMaterials` (Kiln.Gameplay, server, since 0.2.0-dev.32.16): a voxel material per player for the game's own hammer placements (any terrain or building material the game defines) |
+| [visuals.md](visuals.md) | kiln.visuals / `Kiln.Visuals` (since 0.2.0-dev.32.30): entity equipment and glider visual overrides with cross-mod priority layering, client-only local try-on preview, and internal `kiln:visuals` v1 replication |
 
 ### Kiln-internal pages
 
