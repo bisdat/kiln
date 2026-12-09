@@ -85,7 +85,7 @@ std::mutex g_qmu;
 std::deque<Msg> g_queue;
 // Kiln's place in the game window's procedure chain (wndproc_chain.h). `below` is what wndproc passes messages on to.
 chain::State g_chain;
-HWND g_attached = nullptr;
+std::atomic<HWND> g_attached{nullptr};
 bool g_loop_said = false;
 bool g_raw_keyboard_seen = false;
 hold::Keys g_keys;  // keys held, across a focus loss (key_hold.h; the wheel asks from other threads)
@@ -320,9 +320,10 @@ bool window_is_focused(HWND hwnd) {
 
 // Window thread only. SetCursor changes a thread's cursor, not ShowCursor's visibility counter. Restore only
 // a null cursor we own: a cursor the game/another overlay set in the meantime is never overwritten.
+HCURSOR real_set_cursor(HCURSOR c);
 void hide_arrow() {
     if (under_wine() || g_arrow_suspended || g_cursor_released.load()) return;
-    const HCURSOR was = SetCursor(nullptr);
+    const HCURSOR was = real_set_cursor(nullptr);
     if (!g_arrow_hidden) {
         g_arrow_saved = was;
         g_arrow_hidden = true;
@@ -331,7 +332,7 @@ void hide_arrow() {
 void restore_arrow() {
     if (!g_arrow_hidden) return;
     g_arrow_hidden = false;
-    if (!GetCursor()) SetCursor(g_arrow_saved);
+    if (!GetCursor()) real_set_cursor(g_arrow_saved);
     g_arrow_saved = nullptr;
 }
 
@@ -340,8 +341,10 @@ uint32_t button_capture_bit(UINT m, WPARAM w) {
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP: return 1u << 0;
         case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: case WM_RBUTTONUP: return 1u << 1;
         case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: case WM_MBUTTONUP: return 1u << 2;
-        case WM_XBUTTONDOWN: case WM_XBUTTONDBLCLK: case WM_XBUTTONUP:
-            return GET_XBUTTON_WPARAM(w) == XBUTTON1 ? (1u << 3) : (1u << 4);
+        case WM_XBUTTONDOWN: case WM_XBUTTONDBLCLK: case WM_XBUTTONUP: {
+            const WORD xb = GET_XBUTTON_WPARAM(w);
+            return ((xb & XBUTTON1) ? (1u << 3) : 0u) | ((xb & XBUTTON2) ? (1u << 4) : 0u);
+        }
         default: return 0;
     }
 }
@@ -560,12 +563,19 @@ UINT WINAPI hk_get_raw_input_data(HRAWINPUT h, UINT cmd, LPVOID data, PUINT size
 using SetCursorPosFn = BOOL(WINAPI*)(int, int);
 using ClipCursorFn = BOOL(WINAPI*)(const RECT*);
 using SetCursorFn = HCURSOR(WINAPI*)(HCURSOR);
-SetCursorPosFn g_real_set_cursor_pos = nullptr;
-ClipCursorFn g_real_clip_cursor = nullptr;
-SetCursorFn g_real_set_cursor = nullptr;
+std::atomic<SetCursorPosFn> g_real_set_cursor_pos{nullptr};
+std::atomic<ClipCursorFn> g_real_clip_cursor{nullptr};
+std::atomic<SetCursorFn> g_real_set_cursor{nullptr};
+std::atomic<bool> g_set_cursor_pos_hooked{false};
+std::atomic<bool> g_iat_installed{false};
 std::mutex g_clip_mu;
 RECT g_game_clip{};
 bool g_game_clipped = false;
+
+HCURSOR real_set_cursor(HCURSOR c) {
+    if (const auto real = g_real_set_cursor.load(std::memory_order_acquire)) return real(c);
+    return ::SetCursor(c);
+}
 
 uint32_t current_mods() {
     uint32_t m = 0;
@@ -1163,7 +1173,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             g_capture_events_said = 0;  // a capture starts: its own leave, focus and activation lines
             if (!cap) return 0;
             if (under_wine()) {
-                SetCursor(LoadCursorW(nullptr, IDC_ARROW));  // ends XWayland's pointer lock; WM_SETCURSOR hides it again
+                real_set_cursor(LoadCursorW(nullptr, IDC_ARROW));  // ends XWayland's pointer lock; WM_SETCURSOR hides it again
             } else {
                 // Windows: Kiln's drawn cursor is the only one. The arrow is hidden now, not at the next WM_SETCURSOR:
                 // Windows sends none while a window holds the mouse capture, and a second cursor that is not where
@@ -1489,7 +1499,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
         case WM_SETCURSOR:
             if (cap && !g_cursor_released.load() && (under_wine() || !g_arrow_suspended) && LOWORD(l) == HTCLIENT) {
-                if (under_wine()) SetCursor(nullptr);  // Wine's existing unlock / WM_SETCURSOR path
+                if (under_wine()) real_set_cursor(nullptr);  // Wine's existing unlock / WM_SETCURSOR path
                 else hide_arrow();  // remember the cursor even if WM_SETCURSOR beats the capture-start message
                 return TRUE;
             }
@@ -1541,16 +1551,30 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 HCURSOR WINAPI hk_set_cursor(HCURSOR c) {
-    const bool win_thread = GetCurrentThreadId() == g_win_thread.load(std::memory_order_relaxed);
-    if (win_thread && capturing() && !under_wine() && !g_cursor_released.load()) {
-        if (g_arrow_suspended) return g_real_set_cursor(c);
+    auto real = g_real_set_cursor.load(std::memory_order_acquire);
+    if (!real) {
+        if (HMODULE u = GetModuleHandleW(L"user32.dll"))
+            real = reinterpret_cast<SetCursorFn>(GetProcAddress(u, "SetCursor"));
+        if (!real) return nullptr;
+    }
+    static thread_local bool t_in_set_cursor = false;
+    if (t_in_set_cursor) return real(c);
+    t_in_set_cursor = true;
+    struct Leave {
+        bool& flag;
+        ~Leave() { flag = false; }
+    } leave{t_in_set_cursor};
+    const DWORD wt = g_win_thread.load(std::memory_order_acquire);
+    const bool win_thread = wt != 0 && GetCurrentThreadId() == wt;
+    if (win_thread && capturing() && !under_wine() && !g_cursor_released.load(std::memory_order_acquire)) {
+        if (g_arrow_suspended) return real(c);
         if (g_arrow_hidden) {
             const HCURSOR prev = g_arrow_saved;
             g_arrow_saved = c;
-            g_real_set_cursor(nullptr);
+            real(nullptr);
             return prev;
         }
-        const HCURSOR prev = g_real_set_cursor(nullptr);
+        const HCURSOR prev = real(nullptr);
         g_arrow_saved = c;
         g_arrow_hidden = true;
         return prev;
@@ -1559,12 +1583,13 @@ HCURSOR WINAPI hk_set_cursor(HCURSOR c) {
         g_arrow_hidden = false;
         g_arrow_saved = nullptr;
     }
-    return g_real_set_cursor(c);
+    return real(c);
 }
 
 BOOL WINAPI hk_set_cursor_pos(int x, int y) {
     if (capturing()) return TRUE;  // the game recentres the cursor for mouse look: not while Kiln has it
-    return g_real_set_cursor_pos(x, y);
+    if (const auto real = g_real_set_cursor_pos.load(std::memory_order_acquire)) return real(x, y);
+    return FALSE;
 }
 
 BOOL WINAPI hk_clip_cursor(const RECT* r) {
@@ -1577,8 +1602,10 @@ BOOL WINAPI hk_clip_cursor(const RECT* r) {
             g_game_clipped = false;
         }
     }
-    if (capturing()) return g_real_clip_cursor(nullptr);
-    return g_real_clip_cursor(r);
+    const auto real = g_real_clip_cursor.load(std::memory_order_acquire);
+    if (!real) return FALSE;
+    if (capturing()) return real(nullptr);
+    return real(r);
 }
 
 // Replaces the game's import slot user32!<name> with `hook`; returns the previous target.
@@ -1599,6 +1626,10 @@ void* patch_iat(HMODULE mod, const char* dll, const char* name, void* hook) {
             DWORD old = 0;
             if (!VirtualProtect(&slots->u1.Function, sizeof(void*), PAGE_READWRITE, &old)) return nullptr;
             void* prev = reinterpret_cast<void*>(slots->u1.Function);
+            if (prev == hook) {
+                VirtualProtect(&slots->u1.Function, sizeof(void*), old, &old);
+                return prev;
+            }
             slots->u1.Function = reinterpret_cast<ULONGLONG>(hook);
             VirtualProtect(&slots->u1.Function, sizeof(void*), old, &old);
             return prev;
@@ -2076,21 +2107,29 @@ void input_set_chat_sink(const ChatInputSink* sink) { g_chat_sink.store(sink, st
 void input_set_chat_pad(ChatPadFn fn) { g_chat_pad.store(fn, std::memory_order_release); }
 
 void input_install_iat() {
+    if (g_iat_installed.exchange(true, std::memory_order_acq_rel)) return;
     HMODULE exe = GetModuleHandleW(nullptr);
-    g_real_set_cursor_pos = reinterpret_cast<SetCursorPosFn>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetCursorPos"));
-    g_real_clip_cursor = reinterpret_cast<ClipCursorFn>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "ClipCursor"));
-    g_real_set_cursor = reinterpret_cast<SetCursorFn>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetCursor"));
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32) {
+        g_real_set_cursor_pos.store(reinterpret_cast<SetCursorPosFn>(GetProcAddress(user32, "SetCursorPos")), std::memory_order_release);
+        g_real_clip_cursor.store(reinterpret_cast<ClipCursorFn>(GetProcAddress(user32, "ClipCursor")), std::memory_order_release);
+        g_real_set_cursor.store(reinterpret_cast<SetCursorFn>(GetProcAddress(user32, "SetCursor")), std::memory_order_release);
+    }
     void* a = patch_iat(exe, "USER32.dll", "SetCursorPos", reinterpret_cast<void*>(&hk_set_cursor_pos));
     void* b = patch_iat(exe, "USER32.dll", "ClipCursor", reinterpret_cast<void*>(&hk_clip_cursor));
     void* s = patch_iat(exe, "USER32.dll", "SetCursor", reinterpret_cast<void*>(&hk_set_cursor));
-    if (a) g_real_set_cursor_pos = reinterpret_cast<SetCursorPosFn>(a);
-    if (b) g_real_clip_cursor = reinterpret_cast<ClipCursorFn>(b);
-    if (s) g_real_set_cursor = reinterpret_cast<SetCursorFn>(s);
+    if (a && a != reinterpret_cast<void*>(&hk_set_cursor_pos))
+        g_real_set_cursor_pos.store(reinterpret_cast<SetCursorPosFn>(a), std::memory_order_release);
+    g_set_cursor_pos_hooked.store(a != nullptr, std::memory_order_release);
+    if (b && b != reinterpret_cast<void*>(&hk_clip_cursor))
+        g_real_clip_cursor.store(reinterpret_cast<ClipCursorFn>(b), std::memory_order_release);
+    if (s && s != reinterpret_cast<void*>(&hk_set_cursor))
+        g_real_set_cursor.store(reinterpret_cast<SetCursorFn>(s), std::memory_order_release);
     // the raw-input read: set before the slot points at the hook (the window thread may call it at once)
-    if (!g_game_raw_read)
-        g_game_raw_read = reinterpret_cast<GetRawInputDataFn>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetRawInputData"));
+    if (!g_game_raw_read && user32)
+        g_game_raw_read = reinterpret_cast<GetRawInputDataFn>(GetProcAddress(user32, "GetRawInputData"));
     void* c = g_game_raw_read ? patch_iat(exe, "USER32.dll", "GetRawInputData", reinterpret_cast<void*>(&hk_get_raw_input_data)) : nullptr;
-    if (c) {
+    if (c && c != reinterpret_cast<void*>(&hk_get_raw_input_data)) {
         g_game_raw_read = reinterpret_cast<GetRawInputDataFn>(c);
         g_game_raw_read_hooked = true;
     }
@@ -2134,24 +2173,24 @@ void describe_procedure(WNDPROC p, char* out, size_t cap) {
 void input_attach(HWND hwnd) {
     const WNDPROC above_before = g_chain.hwnd == hwnd ? g_chain.above : nullptr;
     if (hwnd && IsWindow(hwnd))
-        g_win_thread.store(GetWindowThreadProcessId(hwnd, nullptr), std::memory_order_relaxed);
+        g_win_thread.store(GetWindowThreadProcessId(hwnd, nullptr), std::memory_order_release);
     switch (chain::attach(g_chain, hwnd, &wndproc, games_procedure)) {
         case chain::Result::Subclassed:
             read_client_size(hwnd);
             set_repeat_window();
             logf(KILN_LOG_INFO, "ui: game window %p subclassed (a key's down within %u ms of its last, without a release, "
                  "is a repeat)", reinterpret_cast<void*>(hwnd), g_keys.window());
-            g_attached = hwnd;
+            g_attached.store(hwnd, std::memory_order_release);
             break;
         case chain::Result::Again:
             logf(KILN_LOG_INFO, "ui: the game set its own window procedure again; game window %p subclassed again",
                  reinterpret_cast<void*>(hwnd));
             read_client_size(hwnd);
-            g_attached = hwnd;
+            g_attached.store(hwnd, std::memory_order_release);
             break;
         case chain::Result::Unchanged:
             read_client_size(hwnd);
-            g_attached = hwnd;
+            g_attached.store(hwnd, std::memory_order_release);
             break;
         case chain::Result::Below:
             read_client_size(hwnd);
@@ -2164,7 +2203,7 @@ void input_attach(HWND hwnd) {
             break;
         case chain::Result::Failed: {
             static HWND said_for = nullptr;  // once per window: this is looked at every second
-            if (hwnd && IsWindow(hwnd) && g_attached != hwnd && said_for != hwnd) {
+            if (hwnd && IsWindow(hwnd) && g_attached.load(std::memory_order_relaxed) != hwnd && said_for != hwnd) {
                 said_for = hwnd;
                 logf(KILN_LOG_WARN, "ui: subclassing window %p failed (%lu)", reinterpret_cast<void*>(hwnd), GetLastError());
             }
@@ -2198,7 +2237,7 @@ void input_poll_window() {
     if (candidate.hwnd) { g_hwnd.store(candidate.hwnd); input_attach(candidate.hwnd); }
 }
 
-bool input_attached() { return g_attached != nullptr; }
+bool input_attached() { return g_attached.load(std::memory_order_acquire) != nullptr; }
 
 bool input_key_held(uint32_t vk) { return g_keys.held(vk); }
 
@@ -2239,7 +2278,7 @@ void say_press(int button, const Msg* m, uint32_t time, const pointer::Space& sp
         std::snprintf(own, sizeof own, "a raw record only (no window message came)");
     char since[48] = "no window mouse move this capture";
     if (g_move_time_known) std::snprintf(since, sizeof since, "last window mouse move %d ms before", static_cast<int32_t>(time - g_move_time));
-    const HWND game = g_attached;
+    const HWND game = g_attached.load(std::memory_order_acquire);
     POINT c{};
     bool over = false;
     {
@@ -2274,8 +2313,9 @@ void feed_raw_presses(ImGuiIO& io, const std::vector<pointer::RawButtons::Press>
 void input_set_ui_state(uint8_t state) { g_ui_state.store(state, std::memory_order_relaxed); }
 
 void input_replay() {
-    note_pregame_foreground(g_attached);
-    if (g_attached) read_client_size(g_attached);
+    const HWND attached = g_attached.load(std::memory_order_acquire);
+    note_pregame_foreground(attached);
+    if (attached) read_client_size(attached);
     std::deque<Msg> q;
     {
         std::lock_guard<std::mutex> lk(g_qmu);
@@ -2339,8 +2379,11 @@ void input_replay() {
             batch_has_legacy_move = true;
             break;
         }
-    const pointer::CursorSample os_cursor = sample_os_cursor(g_attached);
-    const bool focused_now = window_is_focused(g_attached);
+    const pointer::CursorSample os_cursor = sample_os_cursor(attached);
+    const bool focused_now = window_is_focused(attached);
+    HWND cached_raw_hwnd = nullptr;
+    bool cached_no_legacy_known = false;
+    bool cached_no_legacy = false;
     // If capture just opened and no WM_MOUSEMOVE arrived yet (or a click landed on frame 0), place Kiln's cursor
     // at Windows' live OS cursor position immediately so frame 0 draws and hit-tests where Windows' pointer is.
     if (cap && !focus_lost && !g_vx_valid && !batch_has_legacy_move && focused_now && os_cursor.known &&
@@ -2417,10 +2460,19 @@ void input_replay() {
         const uint16_t flags = static_cast<uint16_t>(m.l & 0xFFFF), buttons = static_cast<uint16_t>((m.l >> 16) & 0xFFFF);
         const int16_t data = static_cast<int16_t>((m.l >> 32) & 0xFFFF);
         const float W = io.DisplaySize.x > 0 ? io.DisplaySize.x : 1920, H = io.DisplaySize.y > 0 ? io.DisplaySize.y : 1080;
-        const HWND raw_hwnd = m.hwnd ? m.hwnd : g_attached;
+        const float max_x = std::max(0.0f, W - 1.0f), max_y = std::max(0.0f, H - 1.0f);
+        const HWND raw_hwnd = m.hwnd ? m.hwnd : attached;
         const bool abs_move = (flags & MOUSE_MOVE_ABSOLUTE) != 0;
         const bool moved_raw = abs_move || dx != 0 || dy != 0;
-        const bool rid_no_legacy = cap && moved_raw && !batch_has_legacy_move && raw_input::no_legacy_for(2, raw_hwnd);
+        bool rid_no_legacy = false;
+        if (cap && moved_raw && !batch_has_legacy_move) {
+            if (!cached_no_legacy_known || raw_hwnd != cached_raw_hwnd) {
+                cached_raw_hwnd = raw_hwnd;
+                cached_no_legacy = raw_input::no_legacy_for(2, raw_hwnd);
+                cached_no_legacy_known = true;
+            }
+            rid_no_legacy = cached_no_legacy;
+        }
         if (abs_move) {
             if (g_raw_gate.allow_absolute(t, cap, focused_now, batch_has_legacy_move, rid_no_legacy, os_cursor)) {
                 ScopedWindowDpi dpi(raw_hwnd);
@@ -2432,8 +2484,8 @@ void input_replay() {
                 const bool has_rc = raw_hwnd && GetClientRect(raw_hwnd, &rc) && pointer::usable_size(0, rc.right - rc.left, rc.bottom - rc.top);
                 if (raw_hwnd && ScreenToClient(raw_hwnd, &p) &&
                     (!has_rc || pointer::in_client_rect(p.x, p.y, rc.right - rc.left, rc.bottom - rc.top))) {
-                    g_vx = std::clamp(space.map_x(static_cast<float>(p.x)), 0.0f, W - 1);
-                    g_vy = std::clamp(space.map_y(static_cast<float>(p.y)), 0.0f, H - 1);
+                    g_vx = std::clamp(space.map_x(static_cast<float>(p.x)), 0.0f, max_x);
+                    g_vy = std::clamp(space.map_y(static_cast<float>(p.y)), 0.0f, max_y);
                     g_vx_valid = true;
                     io.AddMousePosEvent(g_vx, g_vy);
                     pointer_moved = true;
@@ -2441,21 +2493,21 @@ void input_replay() {
             }
         } else if (dx || dy) {
             const pointer::RawGateInput gate_in{t, dx, dy, cap, focused_now, batch_has_legacy_move, rid_no_legacy,
-                                                under_wine(), g_real_set_cursor_pos != nullptr, os_cursor};
+                                                under_wine(), g_set_cursor_pos_hooked.load(std::memory_order_acquire), os_cursor};
             if (g_raw_gate.allow_relative(gate_in)) {
                 if (!g_vx_valid) {
                     if (os_cursor.known && os_cursor.in_client) {
-                        g_vx = std::clamp(space.map_x(static_cast<float>(os_cursor.x)), 0.0f, W - 1);
-                        g_vy = std::clamp(space.map_y(static_cast<float>(os_cursor.y)), 0.0f, H - 1);
+                        g_vx = std::clamp(space.map_x(static_cast<float>(os_cursor.x)), 0.0f, max_x);
+                        g_vy = std::clamp(space.map_y(static_cast<float>(os_cursor.y)), 0.0f, max_y);
                     } else {
                         const bool drawn = ImGui::IsMousePosValid(&io.MousePos);
-                        g_vx = drawn ? std::clamp(io.MousePos.x, 0.0f, W - 1) : W / 2;
-                        g_vy = drawn ? std::clamp(io.MousePos.y, 0.0f, H - 1) : H / 2;
+                        g_vx = drawn ? std::clamp(io.MousePos.x, 0.0f, max_x) : W / 2;
+                        g_vy = drawn ? std::clamp(io.MousePos.y, 0.0f, max_y) : H / 2;
                     }
                     g_vx_valid = true;
                 }
-                g_vx = std::clamp(g_vx + static_cast<float>(dx), 0.0f, W - 1);
-                g_vy = std::clamp(g_vy + static_cast<float>(dy), 0.0f, H - 1);
+                g_vx = std::clamp(g_vx + static_cast<float>(dx), 0.0f, max_x);
+                g_vy = std::clamp(g_vy + static_cast<float>(dy), 0.0f, max_y);
                 io.AddMousePosEvent(g_vx, g_vy);
                 pointer_moved = true;
             }
@@ -2512,11 +2564,12 @@ void input_replay() {
 }
 
 void input_new_frame(float width, float height, void (*backend_new_frame)()) {
-    if (g_attached) read_client_size(g_attached);
+    const HWND attached = g_attached.load(std::memory_order_acquire);
+    if (attached) read_client_size(attached);
     ImGuiContext* ctx = ImGui::GetCurrentContext();
     const int before = ctx ? ctx->InputEventsQueue.Size : 0;
     {
-        ScopedWindowDpi dpi(backend_new_frame ? nullptr : g_attached);
+        ScopedWindowDpi dpi(backend_new_frame ? nullptr : attached);
         if (backend_new_frame) backend_new_frame();
         else ImGui_ImplWin32_NewFrame();
     }
@@ -2543,8 +2596,9 @@ void input_new_frame(float width, float height, void (*backend_new_frame)()) {
             continue;
         }
         if (cap && !backend_new_frame && space.client_w > 0 && space.client_h > 0 &&
-            !pointer::in_client_rect(static_cast<int32_t>(e.MousePos.PosX), static_cast<int32_t>(e.MousePos.PosY),
-                                     space.client_w, space.client_h)) {
+            !(e.MousePos.PosX >= 0.0f && e.MousePos.PosY >= 0.0f &&
+              e.MousePos.PosX < static_cast<float>(space.client_w) &&
+              e.MousePos.PosY < static_cast<float>(space.client_h))) {
             events.erase(events.Data + i);
             ++g_cc.backend_dropped;
             continue;
@@ -2561,8 +2615,8 @@ void input_new_frame(float width, float height, void (*backend_new_frame)()) {
         }
         ++i;
     }
-    if (cap && !g_vx_valid && !backend_new_frame && window_is_focused(g_attached)) {
-        const pointer::CursorSample os_cursor = sample_os_cursor(g_attached);
+    if (cap && !g_vx_valid && !backend_new_frame && window_is_focused(attached)) {
+        const pointer::CursorSample os_cursor = sample_os_cursor(attached);
         if (os_cursor.known && os_cursor.in_client) {
             g_vx = space.map_x(static_cast<float>(os_cursor.x));
             g_vy = space.map_y(static_cast<float>(os_cursor.y));
@@ -2581,7 +2635,7 @@ void say_pointer_space() {
     const DpiCalls& d = dpi_calls();
     const ImVec2 ds = ImGui::GetCurrentContext() ? ImGui::GetIO().DisplaySize : ImVec2(0, 0);
     const pointer::Space sp = pointer_space(ds.x, ds.y);
-    const HWND h = g_attached;
+    const HWND h = g_attached.load(std::memory_order_acquire);
     void* wc = h && d.window_context ? d.window_context(h) : nullptr;
     const UINT dpi = h && d.window_dpi ? d.window_dpi(h) : 0;
     void* tc = d.thread_context ? d.thread_context() : nullptr;
@@ -2603,8 +2657,8 @@ void say_capture_counts() {
 }  // namespace
 
 void input_cursor_release() {
-    g_cursor_released.store(true);
-    if (const HWND h = g_attached) {
+    g_cursor_released.store(true, std::memory_order_release);
+    if (const HWND h = g_attached.load(std::memory_order_acquire)) {
         // Cleanup cannot depend on another render frame. On unload the window thread may already be stopping:
         // ask it synchronously with a bounded wait, then leave a queued restore if it was busy.
         DWORD_PTR result = 0;
@@ -2619,9 +2673,10 @@ void input_capture_changed() {
     const bool cap = capturing();
     if (cap == g_was_capturing) return;
     g_was_capturing = cap;
-    if (g_attached) read_client_size(g_attached);
+    const HWND attached = g_attached.load(std::memory_order_acquire);
+    if (attached) read_client_size(attached);
     if (cap) {
-        g_cursor_released.store(false);
+        g_cursor_released.store(false, std::memory_order_release);
         // The mouse input of play, still queued, is not the new screen's: during play the game keeps its cursor at the
         // window's centre for mouse look, so an attack click from just before the screen opened (or seconds of them,
         // after a hitch) clicked whatever the screen has there (a Close button, "Clear the list").
@@ -2644,9 +2699,9 @@ void input_capture_changed() {
             g_pads.reset();
         }
     }
-    if (g_real_clip_cursor) {
+    if (const auto real_clip = g_real_clip_cursor.load(std::memory_order_acquire)) {
         if (cap) {
-            g_real_clip_cursor(nullptr);
+            real_clip(nullptr);
         } else {
             RECT clip_copy{};
             bool should_clip = false;
@@ -2655,11 +2710,11 @@ void input_capture_changed() {
                 should_clip = g_game_clipped;
                 clip_copy = g_game_clip;
             }
-            if (should_clip) g_real_clip_cursor(&clip_copy);
+            if (should_clip) real_clip(&clip_copy);
         }
     }
     // SetCursor belongs on the window's thread: the system arrow hidden for the capture (shown under Wine) and back after
-    if (g_attached) PostMessageW(g_attached, cap ? kShowCursorMsg : kRestoreCursorMsg, 0, 0);
+    if (attached) PostMessageW(attached, cap ? kShowCursorMsg : kRestoreCursorMsg, 0, 0);
     if (!cap) say_capture_counts();
     logf(KILN_LOG_INFO, "ui: input capture %s", cap ? "on" : "off");
     g_vx = g_vy = -1;

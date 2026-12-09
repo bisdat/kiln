@@ -182,6 +182,26 @@ void raw_motion_gate() {
                   !g.allow_absolute(2008, true, true, true, true, inside_pin),
               "allow_absolute honors RIDEV_NOLEGACY and yields to batch WM_MOUSEMOVE");
     }
+    {
+        // A batch that saw WM_MOUSEMOVE and then WM_MOUSELEAVE keeps cursor_outside_ = true even when raw input also
+        // saw batch_has_legacy_move = true.
+        RawMotionGate g;
+        g.on_legacy_move();
+        g.on_leave_or_nonclient();
+        check(!g.allow_relative({1000, 10, 0, true, true, true, false, true, true, unknown}) && g.cursor_outside(),
+              "batch_has_legacy_move after leave does not clear cursor_outside_");
+        check(!g.allow_relative({1300, 30, 0, true, true, false, false, true, true, unknown}) && !g.raw_latched(),
+              "subsequent raw motion stays blocked while outside client after move+leave batch");
+    }
+    {
+        // When SetCursorPos is not hooked on Windows, sustained pinned OS cursor still permits raw fallback
+        RawMotionGate g;
+        g.on_legacy_move();
+        check(!g.allow_relative({1000, 10, 0, true, true, false, false, false, false, inside_pin}),
+              "unhooked SetCursorPos: packet 1 starts stall");
+        check(g.allow_relative({1260, 15, 0, true, true, false, false, false, false, inside_pin}) && g.raw_latched(),
+              "unhooked SetCursorPos: sustained pinned raw motion engages fallback");
+    }
 }
 
 using Presses = std::vector<RawButtons::Press>;

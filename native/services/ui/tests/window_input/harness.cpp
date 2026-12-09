@@ -1649,6 +1649,19 @@ void replay_pointer_cases() {
     check(at == " (300, 300)", "a leave in the click's batch: the press still lands at Kiln's pointer (300, 300):%s", at.c_str());
     imgui_events_taken();
 
+    // A batch with WM_MOUSEMOVE followed by WM_MOUSELEAVE and raw input must stay outside-client afterwards
+    send(WM_MOUSEMOVE, 0, MAKELPARAM(310, 300));
+    send(WM_MOUSELEAVE, 0, 0);
+    send(WM_INPUT, RIM_INPUT, raw_mouse(0, 40, 0));
+    kui::input_replay();
+    imgui_events_taken();
+    Sleep(270);
+    send(WM_INPUT, RIM_INPUT, raw_mouse(0, 40, 0));
+    kui::input_replay();
+    check(imgui_positions().empty(), "after move+leave+raw batch, sustained raw motion outside client stays blocked:%s",
+          imgui_positions().c_str());
+    imgui_events_taken();
+
     // a focus loss in the click's batch: Dear ImGui clears the mouse at the end of the frame with the loss, a press of
     // that frame with it; the press waits a frame and lands at Kiln's pointer, given back to Dear ImGui first
     send(WM_MOUSEMOVE, 0, MAKELPARAM(400, 300));
@@ -3124,8 +3137,36 @@ int main(int argc, char** argv) {
                   after_pos.c_str());
             imgui_events_taken();
 
+            // Negative drag coordinates remain valid across input_new_frame (g_vx_valid != g_vx >= 0), and multi-button
+            // SetCapture/ReleaseCapture tracks buttons cleanly while capture is on and never captures when capture is off.
+            const LPARAM neg_pt = MAKELPARAM(static_cast<WORD>(static_cast<int16_t>(-30)),
+                                            static_cast<WORD>(static_cast<int16_t>(-20)));
+            SendMessageW(rwin, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+            const bool cap_granted = GetCapture() == rwin;
+            if (cap_granted) {
+                SendMessageW(rwin, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, MAKELPARAM(20, 20));
+                SendMessageW(rwin, WM_LBUTTONUP, MK_RBUTTON, MAKELPARAM(20, 20));
+                check(GetCapture() == rwin, "multi-button release keeps Win32 capture until last button is up");
+                SendMessageW(rwin, WM_RBUTTONUP, 0, MAKELPARAM(20, 20));
+                check(GetCapture() == nullptr, "releasing last button releases Win32 capture");
+                SendMessageW(rwin, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+                check(GetCapture() == rwin, "re-pressing inside capture acquires Win32 capture");
+            }
+            SendMessageW(rwin, WM_MOUSEMOVE, MK_LBUTTON, neg_pt);
+            kui::input_replay();
+            kui::input_new_frame(320, 200, [] { ImGui::GetIO().AddMousePosEvent(99, 99); });
+            const std::string neg_pos = imgui_positions();
+            check(neg_pos == " (-30, -20)", "negative drag coords (-30, -20) stay valid and block backend overwrite:%s",
+                  neg_pos.c_str());
+            imgui_events_taken();
+            SendMessageW(rwin, WM_LBUTTONUP, 0, neg_pt);
+            if (cap_granted) check(GetCapture() == nullptr, "button up after drag ends Win32 capture");
+
             kui::g_interactive = 0;
             kui::input_capture_changed();
+            SendMessageW(rwin, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+            check(GetCapture() != rwin, "SetCapture never fires when capture is off");
+            SendMessageW(rwin, WM_LBUTTONUP, 0, MAKELPARAM(20, 20));
             ImGui_ImplWin32_Shutdown();
             ImGui::DestroyContext();
             DestroyWindow(rwin);

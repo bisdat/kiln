@@ -118,7 +118,8 @@ public:
             return false;
         }
         if (in.batch_has_legacy_move) {
-            on_legacy_move();
+            legacy_seen_ = true;
+            clear_raw_stall();
             return false;
         }
         if (in.cursor.known && !in.cursor.in_client) {
@@ -168,7 +169,8 @@ public:
             return false;
         }
         if (batch_has_legacy_move) {
-            on_legacy_move();
+            legacy_seen_ = true;
+            clear_raw_stall();
             return false;
         }
         if (cursor.known && !cursor.in_client) {
