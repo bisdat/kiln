@@ -6,18 +6,28 @@
   "pdb": "enshrouded_server.pdb",
   "steam_build": 27235125,
   "svn": 1321983,
-  "verified": false,
-  "note": "candidate: offline resolve and static port only (tools/sigport/build_record.py), not verified at runtime (no server lab run yet); build b975a41d, game svn 1321983: 279/279 features ON, 1141/1142 symbols ok (set/Hit.health_copy unresolved as on 27054986 and 27094742), 1173/1174 constants ok (0 value diffs vs 27094742; labbot/store.peers_capacity_at uncaptured as on 27094742). Statically qualified: net.receive_budget, ui.entity_check, tools.presentation, build.filtered_terrain, set.combat_xp. Pending server lab: verified=true, items.tool_wear_debit, set.game_build, writable regmap rows; pending client 27234833: markers.map_pair.",
+  "verified": true,
+  "note": "Server 27235125 (build b975a41d, game svn 1321983, PE 2026-12-08 16:01 UTC): sigport port from 27094742 plus lab verification (dev32-s27235125-wear and dev32-s27235125 on the anonymous SteamCMD copy, 0.2.0-dev.32.30 pack): 1141/1142 symbols (set/Hit.health_copy unresolved as on 27094742) and 1173/1173 constants in boot (labbot/store.peers_capacity_at uncaptured in static record as on 27094742), SimStep hooked, kiln.engine and bundled ShroudForge runtime selecting exact profile enshrouded-server-27235125, 853 programs (817 of the game's, 198 with no update). Qualified: build.filtered_terrain, tools.presentation, set.combat_xp, set.game_build (static) and items.tool_wear_debit (lab toolwear-test 12 PASS 0 FAIL). All 10 baseline self-tests matched 27094742 summaries; kilnctl regproof VERIFIED (458 ok, 22 unproven including 6 drops.entries rows blocked by 32.30 live set policy, 1 unmapped). Pending client 27234833: markers.map_pair.",
   "qualified": {
     "build.filtered_terrain": {
       "level": "static",
       "date": "2026-12-09",
       "evidence": "TerrainCarveKernel (0xa4c250), TerrainCarveDispatch (0xa44cc0) and RemoveBuildingVoxels (0x22b430) match 27094742 normalized bodies, exact guarded prologues, carve.report constants equal (128, 24)"
     },
+    "items.tool_wear_debit": {
+      "level": "lab",
+      "date": "2026-12-09",
+      "evidence": "ToolWearUpdate/ActorSpawnUpdate/WearItem/WearDelta 27094742 normalized bodies, contracts 0x0dfee8d1/0x66a956b1, lab dev32-s27235125-wear: toolwear-test 12 PASS 0 FAIL"
+    },
     "set.combat_xp": {
       "level": "static",
       "date": "2026-12-09",
       "evidence": "combat_xp_static.py HOLDS between 27094742 and 27235125 (0x948990, direct caller 0xf3caf, identical normalized bodies); set_catalog_sigdb_test 65/0 across all 4 servers"
+    },
+    "set.game_build": {
+      "level": "static",
+      "date": "2026-12-09",
+      "evidence": "combat_xp body and call site match 27094742 (combat_xp_static.py HOLDS, set_catalog_sigdb_test 17/17); lab dev32-s27235125-wear loaded kiln-set with combat_xp checked out"
     },
     "tools.presentation": {
       "level": "static",
