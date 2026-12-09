@@ -19,7 +19,7 @@
     }
   },
   "declared": {
-    "symbols": 2004,
+    "symbols": 2005,
     "constants": 2096,
     "features": 440
   },
@@ -1068,6 +1068,7 @@
     "preview/TextureCreate": "0x100ab10",
     "preview/UiContext": "0x287c4c8",
     "preview/UiFrame": "0xbdc650",
+    "preview/UiSlotHook": "0xbdc697",
     "preview/Update": "0x2464a0",
     "preview/ViewConfig": "0xb79dd0",
     "preview/VkFormatOf": "0x101ec30",
@@ -4417,6 +4418,7 @@
         "preview/TextureCreate": "static",
         "preview/UiContext": "static",
         "preview/UiFrame": "static",
+        "preview/UiSlotHook": "static",
         "preview/Update": "static",
         "preview/ViewConfig": "static",
         "preview/VkFormatOf": "static",

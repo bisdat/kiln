@@ -245,7 +245,7 @@ bool snapshot_locked(kpreview::Inputs* out) {
 // What sigdb found for this build (on_ready, before the game's entry point). Offsets are unsigned displacements.
 struct PreviewSites {
     uintptr_t factory = 0, destroy = 0, update = 0, render = 0, allocate = 0, release = 0, owner = 0, format = 0;
-    uintptr_t pending = 0, size = 0, format_of = 0, factory_size = 0, ui_context = 0, ui_frame = 0;
+    uintptr_t pending = 0, size = 0, format_of = 0, factory_size = 0, ui_context = 0, ui_slot_hook = 0;
     uintptr_t record_entry = 0, record_hook = 0, teardown_hook = 0;
     uintptr_t vulkan_vtable = 0;  // step 3: the Vulkan backend's vtable
     int32_t context = 0;  // the frame context's RBP displacement (-0x38)
@@ -535,7 +535,7 @@ static_assert(static_cast<uint32_t>(kui::vkext::State::pending) == kpreview::kTe
               static_cast<uint32_t>(kui::vkext::State::dropped) == kpreview::kTexDropped);
 OverlayBridge g_bridge;
 kpreview::Backend* g_backend = nullptr;  // process lifetime once attached (never destroyed: no implicit release)
-kiln::MidHook2 g_record_entry_hook, g_record_hook, g_teardown_hook;
+kiln::MidHook2 g_record_entry_hook, g_record_hook, g_teardown_hook, g_ui_slot_hook;
 uint32_t g_epoch = 0;  // RecordHook frames that did preview work (g_preview_mu)
 thread_local uintptr_t t_record_app = 0;
 
@@ -753,11 +753,24 @@ void diag_flush(const DiagLogOut& msg) {
 }
 
 // g_preview_mu held.
+void diag_reset_episode_locked() {
+    g_diag = {};
+    g_diag_entry_hits.store(0, std::memory_order_relaxed);
+    g_diag_hook_hits.store(0, std::memory_order_relaxed);
+    g_diag_r14_ok.store(false, std::memory_order_relaxed);
+    g_diag_ctx_ok.store(false, std::memory_order_relaxed);
+}
+void diag_reset_if_idle_locked() {
+    uint32_t waiting = 0, ready = 0;
+    g_previews.counts(&waiting, &ready);
+    if (waiting == 0 && ready == 0) diag_reset_episode_locked();
+}
+
 void diag_update_locked(bool count_frame, const DiagSnap* snap, DiagLogOut* out) {
     uint32_t waiting = 0, ready = 0;
     g_previews.counts(&waiting, &ready);
     if (waiting == 0 && ready == 0) {
-        g_diag = {};
+        diag_reset_episode_locked();
         return;
     }
     if (snap) g_diag.last_snap = *snap;
@@ -777,20 +790,22 @@ void diag_update_locked(bool count_frame, const DiagSnap* snap, DiagLogOut* out)
         d.backend_stage = g_backend ? (g_backend->disabled() ? "disabled" : g_backend->last_stage()) : "none";
     }
     const auto now = std::chrono::steady_clock::now();
-    if (!g_diag.has_wait_start) {
-        g_diag.has_wait_start = true;
-        g_diag.wait_started = now;
-    }
     if (waiting > 0) {
         g_diag.was_waiting = true;
-        if (ready == 0) g_diag.ready_logged = false;
+        g_diag.ready_logged = false;
+        if (!g_diag.has_wait_start) {
+            g_diag.has_wait_start = true;
+            g_diag.wait_started = now;
+        }
     }
-    if (ready > 0 && !g_diag.ready_logged && g_diag.was_waiting) {
+    if (ready > 0 && waiting == 0 && !g_diag.ready_logged && g_diag.was_waiting) {
+        const uint64_t waited_frames = g_diag.wait_frames;
         g_diag.ready_logged = true;
         g_diag.any_wait_logged = false;
+        g_diag.has_wait_start = false;
         g_diag.wait_frames = 0;
         g_diag.last_gate.clear();
-        diag_format(out, KILN_LOG_INFO, "ready", "none", g_diag.wait_frames, waiting, ready, d);
+        diag_format(out, KILN_LOG_INFO, "ready", "none", waited_frames, waiting, ready, d);
         return;
     }
     if (waiting == 0) return;
@@ -927,6 +942,11 @@ void hk_record_hook(KilnRegisters& regs) {
     diag_flush(diag_out);
     report_capability_if_dirty();
 }
+void hk_ui_slot(KilnRegisters& regs) {
+    const uintptr_t slot = regs.rcx;
+    if (g_ui_slot.load(std::memory_order_relaxed) != slot)
+        g_ui_slot.store(slot, std::memory_order_release);
+}
 void hk_teardown(KilnRegisters& regs) {
     if (!g_preview_work.load(std::memory_order_acquire)) return;
     {
@@ -936,6 +956,7 @@ void hk_teardown(KilnRegisters& regs) {
         g_backend->teardown(regs.r14);
         preview_check_fault();
         update_preview_demand();
+        diag_reset_if_idle_locked();
     }
     report_capability_if_dirty();
 }
@@ -948,7 +969,7 @@ bool preview_backend_resolve(const KilnApi* api, kpreview::DescriptionConstants*
         !sym("preview/Render", &s.render) || !sym("preview/ImageAllocate", &s.allocate) || !sym("preview/ImageRelease", &s.release) ||
         !sym("preview/RenderGraphOwner", &s.owner) || !sym("preview/ImageFormat", &s.format) || !sym("preview/ImagePending", &s.pending) ||
         !sym("preview/ImageSize", &s.size) || !sym("preview/ImageFormatOf", &s.format_of) || !sym("preview/FactorySize", &s.factory_size) ||
-        !sym("preview/UiContext", &s.ui_context) || !sym("preview/UiFrame", &s.ui_frame) ||
+        !sym("preview/UiContext", &s.ui_context) || !sym("preview/UiSlotHook", &s.ui_slot_hook) ||
         !sym("preview/RecordFrame", &s.record_entry) || !sym("preview/RecordHook", &s.record_hook) ||
         !sym("preview/TeardownHook", &s.teardown_hook)) return false;
     uint32_t disp8 = 0, valid = 0, snapshot = 0, payload = 0;
@@ -959,7 +980,7 @@ bool preview_backend_resolve(const KilnApi* api, kpreview::DescriptionConstants*
         !cst("preview/client.time_prev", &s.client_time_prev) || !cst("preview/client.resources", &s.client_resources) ||
         !cst("preview/client.renderer", &s.client_renderer) || !cst("preview/client.shared", &s.client_shared) ||
         !cst("preview/client.color_helper", &s.client_color_helper) || !cst("preview/app.target_renderer", &s.app_target_renderer) ||
-        !cst("preview/ui.bundle", &s.ui_bundle) || !cst("preview/slot.bundle", &s.slot_bundle) ||
+        !cst("preview/ui.bundle", &s.ui_bundle) || !cst("preview/slot.bundle", &s.slot_bundle) || s.slot_bundle > 0xff ||
         !cst("preview/bundle.full", &s.bundle_full) || !cst("preview/ui.resource_slot", &s.ui_resource_slot) ||
         !cst("preview/resources.directory", &s.resources_directory) ||
         !cst("preview/resources.scene", &s.resources_scene) || !cst("preview/resources.post", &s.resources_post) ||
@@ -1063,9 +1084,17 @@ bool preview_backend_install(const KilnApi* api, KilnOwner owner) {
         g_teardown_hook.revoke();
         return false;
     }
+    if (!g_ui_slot_hook.install(api, owner, g_sites.ui_slot_hook, &hk_ui_slot, "preview/UiSlotHook")) {
+        log_error(g_ui_slot_hook);
+        g_record_hook.revoke();
+        g_record_entry_hook.revoke();
+        g_teardown_hook.revoke();
+        return false;
+    }
     auto* backend = new kpreview::Backend(g_engine, g_bridge, constants);
     if (!g_previews.attach(backend, true)) {  // advertised (step 3): kiln.ui's image draws sample its targets
         delete backend;  // never reachable: the hooks act only through g_backend
+        g_ui_slot_hook.revoke();
         g_record_hook.revoke();
         g_record_entry_hook.revoke();
         g_teardown_hook.revoke();
@@ -1082,16 +1111,23 @@ KilnResult KILN_CALL preview_create(KilnOwner owner, uint32_t w, uint32_t h, Kil
     if (!kpreview::Core::valid_size(w, h)) return KILN_ERR_INVALID_ARGUMENT;
     std::lock_guard lock(g_preview_mu);
     preview_sync();
+    uint32_t pre_waiting = 0, pre_ready = 0;
+    g_previews.counts(&pre_waiting, &pre_ready);
+    if (pre_waiting == 0 && pre_ready == 0) diag_reset_episode_locked();
     const KilnHandle image = kui::image_create_preview(owner, w, h);
     if (!image) return KILN_ERR_INTERNAL;
     const auto rc = g_previews.create(owner, w, h, out, image);
     update_preview_demand();
     if (rc == KILN_OK) {
-        g_diag.was_waiting = true;
-        g_diag.ready_logged = false;
-        if (!g_diag.has_wait_start) {
-            g_diag.has_wait_start = true;
-            g_diag.wait_started = std::chrono::steady_clock::now();
+        uint32_t waiting = 0;
+        g_previews.counts(&waiting, nullptr);
+        if (waiting > 0) {
+            g_diag.was_waiting = true;
+            g_diag.ready_logged = false;
+            if (!g_diag.has_wait_start) {
+                g_diag.has_wait_start = true;
+                g_diag.wait_started = std::chrono::steady_clock::now();
+            }
         }
     } else {
         kui::image_free(image);
@@ -1123,6 +1159,7 @@ KilnResult KILN_CALL preview_release(KilnHandle handle) {
     KilnHandle image = 0;
     const auto rc = g_previews.release(handle, &image);
     update_preview_demand();
+    diag_reset_if_idle_locked();
     if (image) kui::image_free(image);
     return rc;
 }
@@ -1146,12 +1183,14 @@ void KILN_CALL preview_owner_retiring(KilnOwner owner, void*) {
     std::lock_guard lock(g_preview_mu);
     for (const auto image : g_previews.revoke_owner(owner)) kui::image_free(image);
     update_preview_demand();
+    diag_reset_if_idle_locked();
 }
 void KILN_CALL preview_world(const KilnWorldEvent* e, void*) {
     if (!e || e->kind != KILN_WORLD_CLIENT) return;
     std::lock_guard lock(g_preview_mu);
     if (g_previews.demand()) g_previews.bind(e->event == KILN_WORLD_STOPPING ? 0 : e->session, 0, e->session);
     update_preview_demand();
+    diag_reset_if_idle_locked();
 }
 const KilnPreviewApi kPreviewTable = {{sizeof(KilnPreviewApi), KILN_PREVIEW_VERSION}, &preview_create, &preview_resize,
                                     &preview_info, &preview_release, &preview_image, &preview_status,
@@ -1197,9 +1236,6 @@ bool preview_frame_link(char (&why)[160]) {
     else std::snprintf(why, sizeof why, "its links could not be installed (the log says which)");
     return false;
 }
-void preview_note_ui_slot(uintptr_t slot) {
-    g_ui_slot.store(slot, std::memory_order_release);
-}
 void preview_ready(const KilnApi* api, KilnOwner owner) {
     if (!api || !api->service) return;
     const auto* client = static_cast<const KilnClientApi*>(api->service(KilnStr{KILN_CLIENT_SERVICE, sizeof(KILN_CLIENT_SERVICE) - 1}, 1));
@@ -1209,11 +1245,8 @@ void preview_ready(const KilnApi* api, KilnOwner owner) {
         std::lock_guard lock(g_preview_mu);
         g_preview_api = api;
         g_preview_owner = owner;
-        g_diag_entry_hits.store(0, std::memory_order_relaxed);
-        g_diag_hook_hits.store(0, std::memory_order_relaxed);
-        g_diag_r14_ok.store(false, std::memory_order_relaxed);
-        g_diag_ctx_ok.store(false, std::memory_order_relaxed);
-        g_diag = {};
+        g_ui_slot.store(0, std::memory_order_relaxed);
+        diag_reset_episode_locked();
         g_caps = caps && caps->header.size >= offsetof(KilnCapsApi, report) + sizeof(caps->report) ? caps : nullptr;
         g_cap_client = !(api->size >= offsetof(KilnApi, side) + sizeof(api->side) && api->side) || api->side() == KILN_SIDE_CLIENT;
         g_cap_sites = false;

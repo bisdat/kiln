@@ -7,7 +7,6 @@
 namespace kui {
 const KilnPreviewApi* preview_table();
 void preview_ready(const KilnApi* api, KilnOwner owner);
-void preview_note_ui_slot(uintptr_t slot);
 // Main/client thread only (the recording hook in step 2c). Fresh singleton lookup every call, a completely owned
 // copy under SEH; false leaves an empty snapshot. No rendering, engine preview calls or UI play-data writes here.
 bool preview_snapshot(kpreview::Inputs* out);

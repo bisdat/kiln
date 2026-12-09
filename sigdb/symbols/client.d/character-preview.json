@@ -1061,6 +1061,19 @@
           "pattern": "48 8D 54 24 20 48 8D 4C 24 60 E8 ?? ?? ?? ?? 48 8B 08 48 89 4D 30 48 8B 41 {preview/slot.bundle:d8} 48 89 45 28"
         }
       ]
+    },
+    "preview/UiSlotHook": {
+      "comment": "kiln#167: GameUiFrame+0x47 (mov [rbp+0x30], rcx), right after loading RCX = GameUiData*. Mid-hook captures RCX directly without depending on ui.screens or game.cpp.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "preview/UiFrame",
+            "size": 256
+          },
+          "pattern": "48 8D 54 24 20 48 8D 4C 24 60 E8 ?? ?? ?? ?? 48 8B 08 48 89 4D 30 48 8B 41 ?? 48 89 45 28",
+          "offset": 18
+        }
+      ]
     }
   },
   "constants": {
@@ -1495,6 +1508,7 @@
         "preview/TextureCreate",
         "preview/UiContext",
         "preview/UiFrame",
+        "preview/UiSlotHook",
         "preview/Update",
         "preview/ViewConfig",
         "preview/VkFormatOf",

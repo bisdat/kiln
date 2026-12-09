@@ -3784,15 +3784,15 @@
         {
           "symbol": "ui/GameUiFrame",
           "mode": "observe",
-          "at": "native/services/ui/game.cpp:626"
+          "at": "native/services/ui/game.cpp:624"
         }
       ],
       "evidence": [
         "sigdb/symbols/client.d/ui.json:572",
-        "native/services/ui/game.cpp:592-602",
-        "native/services/ui/game.cpp:540-544",
-        "native/services/ui/game.cpp:445-479",
-        "native/services/ui/game.cpp:624-630",
+        "native/services/ui/game.cpp:590-600",
+        "native/services/ui/game.cpp:538-542",
+        "native/services/ui/game.cpp:443-477",
+        "native/services/ui/game.cpp:622-628",
         "managed/services/Kiln.Ui/HudScreenNames.cs:46"
       ],
       "confidence": "checked",
@@ -3975,7 +3975,7 @@
         {
           "symbol": "ui/SystemMenuEntry",
           "mode": "steer",
-          "at": "native/services/ui/game.cpp:639"
+          "at": "native/services/ui/game.cpp:637"
         }
       ],
       "writes": [
@@ -3985,14 +3985,14 @@
             "ui/SystemMenuEntry",
             "ui/SystemMenuSettings"
           ],
-          "at": "native/services/ui/game.cpp:416"
+          "at": "native/services/ui/game.cpp:414"
         }
       ],
       "evidence": [
         "sigdb/symbols/client.d/ui.json:595",
-        "native/services/ui/game.cpp:405-425",
-        "native/services/ui/game.cpp:611",
-        "native/services/ui/game.cpp:638-641"
+        "native/services/ui/game.cpp:403-423",
+        "native/services/ui/game.cpp:609",
+        "native/services/ui/game.cpp:636-639"
       ],
       "confidence": "checked"
     },
