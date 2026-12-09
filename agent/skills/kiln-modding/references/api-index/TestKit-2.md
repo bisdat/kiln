@@ -111,6 +111,7 @@
 - `Health(EntityId entity) -> TestKit.FakeHealth?` — The entity's health; null when it has none.
 - `Hit(EntityId target, int amount, EntityId attacker = default(EntityId), EntityId source = default(EntityId)) -> ulong` — The game deals a hit: `amount` damage (negative: a healing hit) on `target`.
 - `Hits { get; } -> IReadOnlyList<TestKit.FakeHit>` — Every hit, mods' and the game's, in the order they were dealt.
+- `HitWithImpact(EntityId target, int amount, EntityId attacker, EntityId source, uint impactId) -> ulong` `upcoming` — The game deals a hit with an explicit impact id (for matching gem and ability impacts in tests).
 - `Respawn(EntityId entity, int health) -> void` — A dead player (or creature) is alive again with `health`: `PlayerRespawnEvent` at the next step.
 - `SetHealth(EntityId entity, int current, int max) -> void` — Gives an entity health, as the game's Health component holds it (no event).
 

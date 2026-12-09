@@ -1,1 +1,2 @@
 #nullable enable
+Kiln.TestKit.HarnessCombat.HitWithImpact(Kiln.EntityId target, int amount, Kiln.EntityId attacker, Kiln.EntityId source, uint impactId) -> ulong

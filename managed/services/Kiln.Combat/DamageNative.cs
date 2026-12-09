@@ -193,6 +193,8 @@ internal static unsafe class DamageDispatch
         if (t != null && t->SetDispatcher != null && t->SetDispatcher(null, null) == DamageNative.Ok) _nativeSet = false;
     }
 
+    internal static Action<uint, EntityId, DamageVector, int>? GemDamageCalcObserver;
+
     /// <summary>Runs the handlers on one hit (the native dispatcher; the tests call it with their own record).</summary>
     internal static void Run(DamageNative.Hit* h)
     {
@@ -229,6 +231,8 @@ internal static unsafe class DamageDispatch
         {
             ModContext.CurrentMod = outer;
         }
+        if (GemDamageCalcObserver is { } gemCalc && (h->Flags & DamageNative.FlagHealing) == 0 && (h->Flags & DamageNative.FlagImmune) == 0 && h->Amount > 0)
+            gemCalc(h->ImpactId, new EntityId(h->Target), new DamageVector(h->Final), h->Amount);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

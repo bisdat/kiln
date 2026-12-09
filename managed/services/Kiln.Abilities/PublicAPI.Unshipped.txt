@@ -1,1 +1,49 @@
 #nullable enable
+Kiln.GemAttribution
+Kiln.GemAttribution.<Clone>$() -> Kiln.GemAttribution!
+Kiln.GemAttribution.DisplayName.get -> string!
+Kiln.GemAttribution.Equals(Kiln.GemAttribution? other) -> bool
+override Kiln.GemAttribution.Equals(object? obj) -> bool
+Kiln.GemAttribution.Gem.get -> Kiln.EquippedGem!
+override Kiln.GemAttribution.GetHashCode() -> int
+Kiln.GemAttribution.Info.get -> Kiln.GemInfo?
+Kiln.GemAttribution.Kind.get -> Kiln.GemDamageKind
+Kiln.GemAttribution.OriginEntity.get -> Kiln.EntityId
+Kiln.GemAttribution.Player.get -> Kiln.EntityId
+override Kiln.GemAttribution.ToString() -> string!
+static Kiln.GemAttribution.operator !=(Kiln.GemAttribution? left, Kiln.GemAttribution? right) -> bool
+static Kiln.GemAttribution.operator ==(Kiln.GemAttribution? left, Kiln.GemAttribution? right) -> bool
+Kiln.GemDamageEvent
+Kiln.GemDamageEvent.Amount.get -> int
+Kiln.GemDamageEvent.Attribution.get -> Kiln.GemAttribution!
+Kiln.GemDamageEvent.DamageByType.get -> Kiln.DamageAmounts
+Kiln.GemDamageEvent.DisplayName.get -> string!
+Kiln.GemDamageEvent.Flags.get -> Kiln.HitFlags
+Kiln.GemDamageEvent.Gem.get -> Kiln.EquippedGem!
+Kiln.GemDamageEvent.ImpactId.get -> uint
+Kiln.GemDamageEvent.Info.get -> Kiln.GemInfo?
+Kiln.GemDamageEvent.Involves(Kiln.EntityId entity) -> bool
+Kiln.GemDamageEvent.KillingBlow.get -> bool
+Kiln.GemDamageEvent.Kind.get -> Kiln.GemDamageKind
+Kiln.GemDamageEvent.Lethal.get -> bool
+Kiln.GemDamageEvent.Origin.get -> Kiln.CombatOrigin
+Kiln.GemDamageEvent.OriginEntity.get -> Kiln.EntityId
+Kiln.GemDamageEvent.Player.get -> Kiln.EntityId
+Kiln.GemDamageEvent.Step.get -> ulong
+Kiln.GemDamageEvent.Target.get -> Kiln.EntityId
+override Kiln.GemDamageEvent.ToString() -> string!
+Kiln.GemDamageKind
+Kiln.GemDamageKind.Buff = 1 -> Kiln.GemDamageKind
+Kiln.GemDamageKind.Direct = 0 -> Kiln.GemDamageKind
+Kiln.GemDamageKind.ModHandler = 4 -> Kiln.GemDamageKind
+Kiln.GemDamageKind.Spawned = 2 -> Kiln.GemDamageKind
+Kiln.GemDamageKind.Summon = 3 -> Kiln.GemDamageKind
+static Kiln.Gems.Attribute(Kiln.EntityDamagedEvent! hit) -> Kiln.GemAttribution?
+static Kiln.Gems.Attribute(Kiln.EntityHurtEvent! hit) -> Kiln.GemAttribution?
+static Kiln.Gems.Attribute(in Kiln.DamageCalculation hit) -> Kiln.GemAttribution?
+static Kiln.Gems.AttributeClientImpact(uint impactId) -> Kiln.GemAttribution?
+static Kiln.Gems.AttributeEntity(Kiln.EntityId entity) -> Kiln.GemAttribution?
+static Kiln.Gems.AttributeHit(Kiln.EntityId attacker, Kiln.EntityId source, uint impactId) -> Kiln.GemAttribution?
+static Kiln.Gems.BeginAttribution(Kiln.GemTriggerContext! context) -> System.IDisposable!
+static Kiln.Gems.EnableClientDamageAttribution() -> void
+static Kiln.Gems.WithAttribution(Kiln.GemTriggerContext! context, System.Action! action) -> void

@@ -283,6 +283,14 @@ enum: Key, Command, Server
 - `Slot { get; init; } -> GemImpactSlot` — The equipment impact slot the gem's item is in.
 - `Socket { get; init; } -> SocketedGem` — The gem in its socket, with the item that carries it.
 
+## GemAttribution `upcoming` — Provenance tying a damage hit, buff, or entity back to the player and socketed gem that caused it.
+- `DisplayName { get; } -> string` — Readable display name of the gem (never null).
+- `Gem { get; } -> EquippedGem` — The socketed gem and slot metadata.
+- `Info { get; } -> GemInfo?` — Static catalog details of the gem, or null when the gem item is unknown locally.
+- `Kind { get; } -> GemDamageKind` — How the gem caused the damage (direct impact, lingering buff, spawned hazard, summoned creature, or mod trigger).
+- `OriginEntity { get; } -> EntityId` — The gem impact, buff entity, spawned hazard, or summoned creature directly behind the hit (`EntityId.None` when...
+- `Player { get; } -> EntityId` — The player wearing the gem that caused the effect.
+
 ## GemConfigValue `0.2.5` — One config of a gem's impact program.
 - `GemConfigValue(uint Id, string? Alias, string Kind, double Value, double? ScaleFactor)`
 - `Alias { get; init; } -> string?` — The config's alias in the shared vocabulary (`ImpactConfigIds`); null when it has none.
@@ -356,6 +364,28 @@ enum: Socket, Unsocket, Upgrade, Recycle
 
 ## GemCraftStatus `0.2.5` — How a forge action ended.
 enum: Done, Refused, NotEnough, NoForge, NotFound, NoRoom, MaxLevel, Canceled, Unavailable, Dropped, Occupied
+
+## GemDamageEvent `upcoming` — Post-mitigation health loss caused by a gem effect (`GemDamageEvent.Amount` > 0).
+- `Amount { get; } -> int` — Actual health lost by the target (always > 0).
+- `Attribution { get; } -> GemAttribution` — The full attribution record (wearer, socketed gem, kind, origin entity, display name).
+- `DamageByType { get; } -> DamageAmounts` — Post-mitigation breakdown by damage type when available (scaled to `GemDamageEvent.Amount`), or unattributed.
+- `DisplayName { get; } -> string` — Readable display name of the gem (never null).
+- `Flags { get; } -> HitFlags` — Engine hit flags of the underlying damage event.
+- `Gem { get; } -> EquippedGem` — The socketed gem and slot metadata.
+- `ImpactId { get; } -> uint` — Native or Kiln impact identifier (0 when unavailable).
+- `Info { get; } -> GemInfo?` — Static catalog details of the gem, or null when unknown locally.
+- `Involves(EntityId entity) -> bool` — For event filters (`EventFilter`): the wearer, target, or origin entity.
+- `KillingBlow { get; } -> bool` — True when this hit took the target from above 0 health to 0 or below.
+- `Kind { get; } -> GemDamageKind` — How the gem caused this hit.
+- `Lethal { get; } -> bool` — True when this hit killed the target (including builds reporting lethal without `HitFlags.KillingBlow`).
+- `Origin { get; } -> CombatOrigin` — Whether the underlying hit came from the game engine or `Combat`.
+- `OriginEntity { get; } -> EntityId` — The direct gem impact, buff entity, spawned hazard, or summoned creature behind the hit.
+- `Player { get; } -> EntityId` — The player wearing the gem.
+- `Step { get; } -> ulong` — Simulation step in which the hit landed.
+- `Target { get; } -> EntityId` — The entity that lost health.
+
+## GemDamageKind `upcoming` — How a gem effect produced a hit (`GemAttribution` and `GemDamageEvent`).
+enum: Direct, Buff, Spawned, Summon, ModHandler
 
 ## GemDefinition `0.2.5` — A new gem for `Gems.Register`: a clone of a gem item (`GemDefinition.BaseOn`) with its own GUID, texts, icon, rarity and level range, and an effect: the base's...
 - `BaseOn { get; init; } -> string` — The gem to clone: a game gem's debug name (`T1_Gem_GemOfBleeding`), `"0x..."` id or GUID.
@@ -431,8 +461,16 @@ enum: Player, Container, BaseStorage, PlayerThenBaseStorage
 ## Gems `0.2.5` — Enshrouded's gems for mods: the catalog, the gems a player's equipment runs, sockets, new gems with their own effects (`Register`), the forge's actions and gem...
 - `static AddSocket(ItemInstanceRef item) -> Task<GemSocketResult>` — Gives an existing piece of gear without a socket an empty one: the game cannot add a component to an item entity, so...
 - `static AllowSockets(GemSocketKinds kinds, double rollChance = 0) -> GemSocketsSetup` — Lets gear of `kinds` hold a gem, for as long as the calling mod is loaded (a later call replaces this mod's...
+- `static Attribute(EntityDamagedEvent hit) -> GemAttribution?` `upcoming` — Resolves which player and gem caused a post-mitigation hit (`EntityDamagedEvent`), or null when not gem-attributed.
+- `static Attribute(EntityHurtEvent hit) -> GemAttribution?` `upcoming` — Resolves which player and gem caused a pre-mitigation hit (`EntityHurtEvent`), or null when not gem-attributed.
+- `static Attribute(in DamageCalculation hit) -> GemAttribution?` `upcoming` — Resolves which player and gem caused a `DamageCalculation` hit (safe inside `Combat.OnDamageCalculated` worker...
+- `static AttributeClientImpact(uint impactId) -> GemAttribution?` `upcoming` — Looks up gem attribution for a native or Kiln `impactId` on a joined client (populated by the `kiln:gemdmg` relay...
+- `static AttributeEntity(EntityId entity) -> GemAttribution?` `upcoming` — Resolves gem attribution for an impact entity, tracked buff entity, spawned hazard, or summoned creature, preserving...
+- `static AttributeHit(EntityId attacker, EntityId source, uint impactId) -> GemAttribution?` `upcoming` — Resolves gem attribution from hit identifiers (`attacker`, `source`, `impactId`), or null when unknown.
+- `static BeginAttribution(GemTriggerContext context) -> IDisposable` `upcoming` — Opens an attribution scope for `context` until the returned handle is disposed, preserving...
 - `static Catalog { get; } -> IReadOnlyList<GemInfo>` — Every gem item: the game's and those mods added (items of category `ItemCategory.WeaponGem`), with the program and...
 - `const CraftCapability = "gems.craft" -> string` — The capability row of the forge actions and their events.
+- `static EnableClientDamageAttribution() -> void` `upcoming` — Opts a joined Kiln client into `kiln:gemdmg` attribution packets so `Gems.AttributeClientImpact` stays populated...
 - `static Equipped(EntityId player) -> IReadOnlyList<EquippedGem>` — The gems whose effects run for a player now, one per equipment impact slot with a socketed gem (the held item...
 - `static Get(ItemId gem) -> GemInfo?` — One gem item's definition, or null when the item is not a gem.
 - `static OfferChestGems(EntityId player, EntityId holder, GemSourceOptions? options = null) -> GemSourceOffer` `0.2.7` — Offers the loose gems in `holder` (a container your mod lets the player use) to `player` at the Shroud Forge: on the...
@@ -447,6 +485,7 @@ enum: Player, Container, BaseStorage, PlayerThenBaseStorage
 - `const SourcesCapability = "gems.sources" -> string` `0.2.7` — The capability row of the offered chest gems (`Gems.OfferChestGems`, `GemForgeOpenedEvent`).
 - `static Unsocket(EntityId player, ItemInstanceRef carrier, EntityId forge, GemCraftOptions? options = null) -> Task<GemCraftResult>` — Takes the gem out of `carrier`'s socket into `player`'s backpack, as the player's own Remove at `forge` does (the...
 - `static Upgrade(EntityId player, ItemInstanceRef gemOrCarrier, EntityId forge, GemCraftOptions? options = null) -> Task<GemCraftResult>` — Raises a gem's level by one, as the player's own Upgrade at `forge` does: the game's cost in the forge's material...
+- `static WithAttribution(GemTriggerContext context, Action action) -> void` `upcoming` — Runs `action` with gem attribution for `context` active so delayed or follow-up `Combat.Damage` /...
 - `static WithdrawChestGems(EntityId player, EntityId holder = default(EntityId)) -> int` `0.2.7` — Withdraws your mod's offers to `player` in `holder` (none: every container).
 
 ## GemSocketChange `0.2.5` — What happened to a socket (`GemSocketChangedEvent`).

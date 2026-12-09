@@ -9,7 +9,7 @@ Every public type and member of the mod API, one line each, to grep: a name (`Bl
 
 | Assembly | `KilnServices` | Purpose | Skill guide | `docs/kiln/` page | Types | Members | File |
 |---|---|---|---|---|---:|---:|---|
-| Kiln.Abilities | `Abilities` | Scripted abilities, per-cast spell tweaks, Impact natives, gems | [api-content.md](../api-content.md) | `services/abilities.md`, `services/gems.md`, `modding/impact.md` | 117 | 870 | [Abilities.md](Abilities.md) (91 KB) |
+| Kiln.Abilities | `Abilities` | Scripted abilities, per-cast spell tweaks, Impact natives, gems | [api-content.md](../api-content.md) | `services/abilities.md`, `services/gems.md`, `modding/impact.md` | 120 | 907 | [Abilities.md](Abilities.md) (96 KB) |
 | Kiln.Api | (always) | The mod base class and context, events, config, mods, capabilities, ids and refs, tasks. Always referenced | [api-contract.md](../api-contract.md), [api-events.md](../api-events.md) | `modding/contract.md`, `modding/lifecycle.md`, `modding/tasks.md` | 180 | 1070 | [Api.md](Api.md) (map of 2 parts) |
 | Kiln.Assets | `Assets` | Mod resources, overrides, icons and retextures | [api-content.md](../api-content.md) | `services/assets.md` | 16 | 98 | [Assets.md](Assets.md) (10 KB) |
 | Kiln.Audio | `Audio` | Sounds, music, voice-over and narration | [quests-talents-sounds.md](../quests-talents-sounds.md) | `services/audio.md`, `modding/sounds.md` | 13 | 135 | [Audio.md](Audio.md) (15 KB) |
@@ -18,7 +18,7 @@ Every public type and member of the mod API, one line each, to grep: a name (`Bl
 | Kiln.Camera | `Camera` | Camera overrides as leases: stock camera modes the server holds, visual cameras on Kiln clients, projection | - | `services/camera.md` | 28 | 216 | [Camera.md](Camera.md) (15 KB) |
 | Kiln.Chat | `Chat` | Chat lines, commands and selectors | [api-events.md](../api-events.md) | `services/chat.md` | 47 | 349 | [Chat.md](Chat.md) (37 KB) |
 | Kiln.Client | `Client` | The local player's side: BuildingInput, the game's crosshair hit, client ticks and posts (SteamGuard is experimental) | [api-network.md](../api-network.md) | `services/client-building-input.md`, `services/client-crosshair.md`, `services/steamguard.md` | 19 | 120 | [Client.md](Client.md) (13 KB) |
-| Kiln.Combat | `Combat` | Health, damage, healing, kills, god mode, combat events and attributes | [api-world.md](../api-world.md) | `services/combat.md` | 40 | 414 | [Combat.md](Combat.md) (44 KB) |
+| Kiln.Combat | `Combat` | Health, damage, healing, kills, god mode, combat events and attributes | [api-world.md](../api-world.md) | `services/combat.md` | 40 | 415 | [Combat.md](Combat.md) (44 KB) |
 | Kiln.Content | `Content` | Registries and data packs: items, recipes, texts, gear stats, crafting groups | [api-content.md](../api-content.md), [api-gear.md](../api-gear.md) | `services/content.md` | 113 | 748 | [Content.md](Content.md) (86 KB) |
 | Kiln.CreatureControl | `CreatureControl` | Leases that take control of one creature | [api-content.md](../api-content.md) | `services/creature-control.md` | 11 | 73 | [CreatureControl.md](CreatureControl.md) (6 KB) |
 | Kiln.Creatures | `Creatures` | One creature's values, variants, arsenals, villagers and the AI rule helpers Is and Act | [api-content.md](../api-content.md), [api-contract.md](../api-contract.md) | `services/creatures.md`, `modding/npc-ai.md` | 76 | 729 | [Creatures.md](Creatures.md) (67 KB) |
@@ -51,7 +51,7 @@ Every public type and member of the mod API, one line each, to grep: a name (`Bl
 | Kiln.Systems | `Systems` | Wrapping the game's own ECS programs: typed system hooks | [world-programs.md](../world-programs.md), [api-world.md](../api-world.md) | `services/systems.md`, `modding/ecs-programs.md` | 26 | 155 | [Systems.md](Systems.md) (19 KB) |
 | Kiln.Taming | `Taming` | Taming: attempts, exact-cost steps with receipts, timeouts and refunds, a tame bound to a pet, the game's own wildlife taming | [api-taming.md](../api-taming.md) | `services/taming.md`, `modding/taming.md` | 53 | 285 | [Taming.md](Taming.md) (33 KB) |
 | Kiln.Terrain | `Terrain` | Terrain reads and edits | [api-world.md](../api-world.md) | `services/terrain.md` | 20 | 113 | [Terrain.md](Terrain.md) (12 KB) |
-| Kiln.TestKit | (package Kiln.TestKit) | Offline tests under dotnet test: fake server, fake world, fake services | [testing.md](../testing.md) | `modding/unit-tests.md` | 128 | 976 | [TestKit.md](TestKit.md) (map of 3 parts) |
+| Kiln.TestKit | (package Kiln.TestKit) | Offline tests under dotnet test: fake server, fake world, fake services | [testing.md](../testing.md) | `modding/unit-tests.md` | 128 | 977 | [TestKit.md](TestKit.md) (map of 3 parts) |
 | Kiln.Testing | `Testing` | In-server tests: [KilnTest], Assert, [ClientCheck] | [testing.md](../testing.md) | `modding/testing.md` | 16 | 92 | [Testing.md](Testing.md) (10 KB) |
 | Kiln.Time | `Time` | Time of day and weather | [api-world.md](../api-world.md) | `services/time.md` | 15 | 110 | [Time.md](Time.md) (14 KB) |
 | Kiln.Tools | `Tools` | Building tools: terrain tool actions, modes, tool materials | [api-world.md](../api-world.md) | `services/tools.md`, `services/tool-actions.md`, `services/tool-payment.md` | 5 | 20 | [Tools.md](Tools.md) (3 KB) |

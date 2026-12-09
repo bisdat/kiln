@@ -455,7 +455,12 @@ internal static class GemRegistry
             var json = ConfigsJson(name, d.Configs);
             Backend.ApplyConfigs(mod, json, () => { lock (Lock) return ById.TryGetValue(d.Id, out var now) && ReferenceEquals(now, e); });
         }
-        if (d.Trigger is not null) EnsureSignals();
+        GemDamageTracker.CacheDisplayName(new ItemId(item), !string.IsNullOrWhiteSpace(d.DisplayName) ? d.DisplayName : name);
+        if (d.Trigger is not null)
+        {
+            GemDamageTracker.NotifyTriggerGemRegistered();
+            EnsureSignals();
+        }
         mod.Log.Info($"gems: {d.Id} registered: item {name} (0x{item:x8}) from {d.BaseOn}, " +
                      (d.Trigger is { } t ? $"trigger {t}" : d.Program is { } g ? $"program {g}" : "the base's program") +
                      (d.Configs.Count > 0 ? $", {d.Configs.Count} config(s)" : ""));
@@ -754,6 +759,9 @@ internal static class GemRegistry
         var outerSync = SynchronizationContext.Current;
         ModContext.CurrentMod = e.Mod;
         SynchronizationContext.SetSynchronizationContext(e.Mod.Scheduler.SynchronizationContext);
+        using var attribScope = GemDamageTracker.EnterTriggerScope(
+            worn,
+            !string.IsNullOrWhiteSpace(e.Def.DisplayName) ? e.Def.DisplayName : (!string.IsNullOrWhiteSpace(e.Def.Name) ? e.Def.Name : e.Def.Id));
         try
         {
             handler(ctx);
@@ -840,6 +848,8 @@ internal static class GemRegistry
             _lookupFaults = 0;
             _lastPrune = 0;
         }
+        GemDamageTracker.ResetForTests();
+        GemDamageRelay.ResetForTests();
     }
 }
 

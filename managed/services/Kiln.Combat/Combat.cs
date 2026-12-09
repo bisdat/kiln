@@ -391,6 +391,7 @@ public static unsafe partial class Combat
             PendingHits.Add(p);
             Watch(mod);
         }
+        GemKilnHitObserver?.Invoke(id, target, attacker, o.Source, amount);
         return p.Source.Task;
     }
 
@@ -517,8 +518,8 @@ public static unsafe partial class Combat
         uint m = 0;
         if (Events.HasSubscribers<EntityHurtEvent>()) m |= CombatNative.Mask(CombatNative.Hurt);
         if (Events.HasSubscribers<EntityHealEvent>()) m |= CombatNative.Mask(CombatNative.Heal);
-        if (Events.HasSubscribers<EntityDamagedEvent>()) m |= CombatNative.Mask(CombatNative.Damaged);
-        if (Events.HasSubscribers<EntityDeathEvent>()) m |= CombatNative.Mask(CombatNative.Died);
+        if (Events.HasSubscribers<EntityDamagedEvent>() || Volatile.Read(ref _gemDamagedInterest)) m |= CombatNative.Mask(CombatNative.Damaged);
+        if (Events.HasSubscribers<EntityDeathEvent>() || Volatile.Read(ref _gemDiedInterest)) m |= CombatNative.Mask(CombatNative.Died);
         if (Events.HasSubscribers<PlayerRespawnEvent>()) m |= CombatNative.Mask(CombatNative.Respawned);
         if (Events.HasSubscribers<EntityDropsEvent>()) m |= CombatNative.Mask(CombatNative.Drops);
         if (Events.HasSubscribers<EntityKnockbackEvent>()) m |= CombatNative.Mask(CombatNative.Knockback);
@@ -555,6 +556,26 @@ public static unsafe partial class Combat
         fixed (uint* p = ids) return t->HoldFilter(p, (uint)ids.Length, Interest()) == CombatNative.Ok;
     }
 
+    internal readonly record struct GemDamagedCandidate(
+        int Index, uint ImpactId, EntityId Target, EntityId Attacker, EntityId Source,
+        int HealthBefore, int HealthAfter, ulong Step, CombatOrigin Origin);
+
+    private static bool _gemDamagedInterest;
+    private static bool _gemDiedInterest;
+    internal static Action<EntityHurtEvent>? GemHurtObserver;
+    internal static Func<bool>? GemHasPendingKilnHits;
+    internal static Action<IReadOnlyList<GemDamagedCandidate>>? GemBatchPreDispatch;
+    internal static Action<EntityDamagedEvent>? GemDamagedObserver;
+    internal static Action<EntityDeathEvent>? GemDiedObserver;
+    internal static Action<ulong, EntityId, EntityId, EntityId, int>? GemKilnHitObserver;
+
+    internal static void SetGemDamageTracking(bool damaged, bool died)
+    {
+        Volatile.Write(ref _gemDamagedInterest, damaged);
+        Volatile.Write(ref _gemDiedInterest, died);
+        if (damaged || died) EnsureListener();
+    }
+
     private static bool _sizeWarned;
     private static readonly HashSet<ulong> CanceledHits = new();
 
@@ -575,6 +596,19 @@ public static unsafe partial class Combat
                 return 0;
             }
             CanceledHits.Clear();
+            if (count > 0 && GemBatchPreDispatch is { } gemPre && GemHasPendingKilnHits?.Invoke() == true)
+            {
+                List<GemDamagedCandidate>? candidates = null;
+                for (uint i = 0; i < count; ++i)
+                {
+                    if (events[i].Kind != CombatNative.Damaged) continue;
+                    ref readonly var ev = ref events[i];
+                    (candidates ??= new()).Add(new GemDamagedCandidate(
+                        (int)i, ev.ImpactId, new EntityId(ev.Target), new EntityId(ev.Attacker), new EntityId(ev.Source),
+                        ev.HealthBefore, ev.HealthAfter, ev.Step, (CombatOrigin)ev.Origin));
+                }
+                if (candidates is not null) gemPre(candidates);
+            }
             for (uint i = 0; i < count; ++i) Dispatch(ref events[i]);
             CompleteHits();
             HitWatch.Refresh();
@@ -597,6 +631,7 @@ public static unsafe partial class Combat
                 e.Amount = ev.Amount;
                 e.Canceled = ev.Canceled ? (byte)1 : (byte)0;
                 if (ev.Canceled) CanceledHits.Add(e.Id);
+                else GemHurtObserver?.Invoke(ev);
                 break;
             }
             case CombatNative.Knockback when Events.HasSubscribers<EntityKnockbackEvent>():
@@ -626,12 +661,20 @@ public static unsafe partial class Combat
                 e.Canceled = ev.Canceled ? (byte)1 : (byte)0;
                 break;
             }
-            case CombatNative.Damaged when Events.HasSubscribers<EntityDamagedEvent>():
-                Events.Post(new EntityDamagedEvent(e));
+            case CombatNative.Damaged when Events.HasSubscribers<EntityDamagedEvent>() || Volatile.Read(ref _gemDamagedInterest):
+            {
+                var ev = new EntityDamagedEvent(e);
+                if (Events.HasSubscribers<EntityDamagedEvent>()) Events.Post(ev);
+                GemDamagedObserver?.Invoke(ev);
                 break;
-            case CombatNative.Died when Events.HasSubscribers<EntityDeathEvent>():
-                Events.Post(new EntityDeathEvent(e));
+            }
+            case CombatNative.Died when Events.HasSubscribers<EntityDeathEvent>() || Volatile.Read(ref _gemDiedInterest):
+            {
+                var ev = new EntityDeathEvent(e);
+                if (Events.HasSubscribers<EntityDeathEvent>()) Events.Post(ev);
+                GemDiedObserver?.Invoke(ev);
                 break;
+            }
             case CombatNative.Respawned when Events.HasSubscribers<PlayerRespawnEvent>():
                 Events.Post(new PlayerRespawnEvent(e));
                 break;

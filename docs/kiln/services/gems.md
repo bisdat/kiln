@@ -10,7 +10,7 @@ handler, layouts, signatures) is in [docs/re/gems-forge.md](../../re/gems-forge.
 |---|---|---|---|
 | How gems work, the game's gems, data packs | this page | kiln.gamedata's `items` section | — |
 | Reading gems | this page, "Reading gems from C#" | `Gems.Catalog`, `Get`, `Equipped(player)`, `Socket(item)` | `gems.read` |
-| Gem events | this page, "Events" | `GemTriggeredEvent`, `GemSocketChangedEvent` | `gems.triggers`, `gems.read` |
+| Gem events | this page, "Events" | `GemTriggeredEvent`, `GemDamageEvent`, `GemSocketChangedEvent`, `Gems.Attribute*` | `gems.triggers`, `gems.read` |
 | New gems | this page, "New gems"; [gems-new.md](gems-new.md) | `Gems.Register`, `GemDefinition`, `GemTrigger`, `GemTriggerContext` | `gems.triggers` |
 | Forge actions | this page, "Forge actions"; [gems-forge.md](gems-forge.md) | `Gems.Socket(player, ...)`, `Unsocket`, `Upgrade`, `Recycle`, `GemCraftingEvent`, `GemCraftedEvent` | `gems.craft` |
 | Sockets on other gear | this page, "Sockets on other gear"; [gems-sockets.md](gems-sockets.md) | `Gems.AllowSockets`, `Gear.GemSlot`, `Gems.AddSocket`, `Gems.ReturnSocketedGems` | `gems.sockets` |
@@ -168,6 +168,7 @@ effect runs: a socketed weapon in the backpack is not listed, the held one is. T
 | Event | When | Fields |
 |---|---|---|
 | `GemTriggeredEvent` | a gem did something: its impact ran `applyDamage`, `applyBuff`, `spawnEntity` (or a native passed to `Abilities.Natives.Observe`). Posted right after the matching `ImpactNativeEvent`, one Pre after the call | `Player`, `Gem` (`EquippedGem`), `Native` (the `ImpactDamageEvent` / `ImpactBuffEvent` / `ImpactSpawnEvent`), `Target` (the damage's or buff's target, the spawned entity), `Step`, `Info` |
+| `GemDamageEvent` | a gem effect actually dealt health loss (`Amount > 0`): direct hits, lingering DoTs (`Buff`), spawned hazards (`Spawned`), summoned creatures (`Summon`), or `Combat.Damage` / `Abilities.ApplyBuff` from C# trigger gems (`ModHandler`), across hotbar swaps and on subscribed joined clients over `kiln:gemdmg` | `Player`, `Target`, `Gem`, `Attribution` (`GemAttribution`), `Kind` (`GemDamageKind`), `OriginEntity`, `DisplayName`, `Amount`, `DamageByType`, `Flags`, `KillingBlow`, `Lethal`, `Origin`, `ImpactId`, `Step`, `Info` |
 | `GemSocketChangedEvent` | a socket of one of a player's items changed, however it happened | `Owner`, `Carrier`, `Before`, `After` (`SocketedGem?`), `Change` (`Socketed`, `Unsocketed`, `LevelChanged`, `Removed`), `Step` |
 | `GemCraftingEvent` | a player is about to use a forge (cancelable); "Forge actions" | `Player`, `Forge`, `Action`, `Carrier`, `Gem`, `GemLevel`, `Cost`, `Yield` |
 | `GemCraftedEvent` | a forge action happened: a player's, a `Gems` call, `Gems.ReturnSocketedGems`; "Forge actions" | `Result` (`GemCraftResult`), `ByCode`, `Paid`, `Received`, `LevelBefore`, `LevelAfter` |
@@ -228,10 +229,16 @@ Two forge actions that fall between two reads of a player come out of the poll a
 one `Socketed` with the new level). A player's action that a `GemCraftingEvent` handler canceled changes nothing and
 posts neither.
 
-`GemTriggeredEvent` is about effects, not sockets: a gem impact's `applyDamage`, `applyBuff`, `spawnEntity`. A new gem
+`GemTriggeredEvent` is about native calls on the gem impact itself: its `applyDamage`, `applyBuff`, `spawnEntity`. A new gem
 with a C# handler (`Gems.Register` with a `Trigger`) does its work in the handler; its trigger program sends
-`kiln.Signal` and calls none of those natives, so it posts no `GemTriggeredEvent` (lab-checked). What the handler itself
-does (`Abilities.ApplyBuff`, `Combat.Damage`) is not the gem impact's either.
+`kiln.Signal` and calls none of those natives, so it posts no `GemTriggeredEvent` (lab-checked). For tracking actual
+damage output after mitigation, use `GemDamageEvent` or `Gems.Attribute(...)` / `Gems.AttributeHit(...)` /
+`Gems.AttributeEntity(...)`: those resolve direct gem hits, lingering DoTs and hazards across hotbar swaps, summoned
+creatures (`Kind = GemDamageKind.Summon`), and `Combat.Damage` / `Abilities.ApplyBuff` called inside `OnTrigger`
+(`Kind = GemDamageKind.ModHandler`; wrap delayed or async follow-ups in `Gems.WithAttribution` or
+`using (Gems.BeginAttribution(ctx))`). Joined Kiln clients receive `GemDamageEvent` and populate
+`Gems.AttributeClientImpact(impactId)` over the opt-in `kiln:gemdmg` channel when subscribed to `GemDamageEvent` or
+after calling `Gems.EnableClientDamageAttribution()`.
 
 ## New gems
 Full reference: [gems-new.md](gems-new.md). A new gem is an item: a kiln.content clone of a game gem with its own GUID,

@@ -234,6 +234,7 @@ enum: Cut, Pierce, Blunt, Fire, Ice, Fog, Lightning, Healing, Poison, Wood, Ston
 - `HealthAfter { get; } -> int` — The target's health after the hit.
 - `HealthBefore { get; } -> int` — The target's health before the hit.
 - `HealthMax { get; } -> int` — The target's maximum health.
+- `ImpactId { get; } -> uint` `upcoming` — Native or Kiln impact identifier for matching against gem and ability events (0 when unavailable).
 - `Involves(EntityId entity) -> bool` `0.2.2` — For event filters (`EventFilter`): the target, the attacker or the source.
 - `IsPlayer { get; } -> bool` — True when the target is a player.
 - `KillingBlow { get; } -> bool` — This hit took the target from above 0 to 0 or below.
