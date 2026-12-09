@@ -107,6 +107,16 @@ public:
     uint32_t demand() const { std::lock_guard lock(mu_); return live_; }
     // Work for the main-loop stage: live handles, or queued instances/targets still to retire.
     bool busy() const { std::lock_guard lock(mu_); return live_ || !retired_.empty(); }
+    void counts(uint32_t* waiting, uint32_t* ready) const {
+        std::lock_guard lock(mu_);
+        uint32_t w = 0, r = 0;
+        for (const auto& [_, e] : entries_) {
+            if (e.info.state == KILN_PREVIEW_WAITING) ++w;
+            else if (e.info.state == KILN_PREVIEW_READY) ++r;
+        }
+        if (waiting) *waiting = w;
+        if (ready) *ready = r;
+    }
     // Install the backend once, before any handle exists (kiln-ui's on_ready). advertise=false keeps status.installed
     // (the ui.character_preview capability) at 0 while the backend renders nothing anyone can draw.
     bool attach(PreviewBackend* backend, bool advertise) {

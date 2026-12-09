@@ -56,7 +56,7 @@ pub fn channel(setting: Option<&str>, baked: &str, version: &str) -> &'static st
 /// CARGO_PKG_VERSION is the tree's placeholder 0.2.0-dev, which would make every release "dev"), as the update check
 /// reads it; the `updateChannel` setting counts only in a build that follows a channel (the Nexus build follows none,
 /// as commands/logs.rs `report_channel` has it: a settings file a direct build left does not move its count).
-fn current_channel() -> &'static str {
+pub(crate) fn current_channel() -> &'static str {
     let setting = if crate::distribution::CURRENT.self_updates() { crate::state::read_settings().ok().and_then(|s| s.update_channel) } else { None };
     channel(setting.as_deref(), env!("KILN_LAUNCHER_BUILD_CHANNEL"), crate::commands::community::version())
 }

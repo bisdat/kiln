@@ -69,6 +69,8 @@ ENTRIES = {
     # step 3: the Vulkan backend's texture creation (pinned through the vtable thunk right before it) and the backend's
     # constructor (its vtable)
     "VulkanCreateTexture": 0xFE4520, "VulkanBackendInit": 0xFC3730,
+    # kiln#167: GameUiFrame persists GameUiData* ([slot+0]=owner -> directory, [slot+8]=FbUiBundle*) outside UI frames
+    "UiFrame": 0xBD0F90, "UiSlotHook": 0xBD0F90 + 0x47,
 }
 CAPTURED = {
     "SelectionTarget": 0x384420, "DegreesToRadians": 0x13D6498, "UiContext": 0x283F4A8,
@@ -490,7 +492,7 @@ DELTA_27054636 = {
                 "RecordHook": 0x8684BF, "FrameFinalize": 0x10BA90, "LocalProducer": 0x38D6B0, "StockTarget": 0x85EB50,
                 "Description": 0xBB7CB0, "ViewConfig": 0xB79660, "PredicateResult": 0x38D747, "ClientCreate": 0x852040,
                 "ClientTeardown": 0x854630, "TeardownHook": 0x854B16, "VulkanCreateTexture": 0x10086C0,
-                "VulkanBackendInit": 0xFE61F0},
+                "VulkanBackendInit": 0xFE61F0, "UiFrame": 0xBDBED0, "UiSlotHook": 0xBDBED0 + 0x47},
     "captured": {"SelectionTarget": 0x388BA0, "DegreesToRadians": 0x14054D8, "UiContext": 0x287A4C8,
                  "AnimationGuidText": 0x1DC73A0, "HashGuidText": 0x1DC73C8, "Gender0Guid": 0x1DC6340,
                  "Gender1Guid": 0x1DC6330, "FactorySize": 0x1DA3F88, "ImagePending": 0x1057980, "ImageSize": 0x10570C0,
@@ -658,6 +660,8 @@ DELTA_27063612 = {
         "TeardownHook": 0x854AD6,
         "VulkanCreateTexture": 0x10091A0,
         "VulkanBackendInit": 0xFE6CD0,
+        "UiFrame": 0xBDBE70,
+        "UiSlotHook": 0xBDBE70 + 0x47,
     },
     "captured": {
         "SelectionTarget": 0x388BA0,
@@ -930,6 +934,8 @@ DELTA_27093864 = {
         "TeardownHook": 0x854BD6,
         "VulkanCreateTexture": 0x1009A30,
         "VulkanBackendInit": 0xFE7560,
+        "UiFrame": 0xBDC3D0,
+        "UiSlotHook": 0xBDC3D0 + 0x47,
     },
     "captured": {
         "SelectionTarget": 0x388CD0,
@@ -1200,6 +1206,8 @@ DELTA_27234833 = {
         "TeardownHook": 0x8552A6,
         "VulkanCreateTexture": 0x1009F50,
         "VulkanBackendInit": 0xFE7890,
+        "UiFrame": 0xBDC650,
+        "UiSlotHook": 0xBDC650 + 0x47,
     },
     "captured": {
         "SelectionTarget": 0x388DC0,
@@ -1756,6 +1764,39 @@ def cases(client, server):
                              self.client.base + self.F["captured"]["FactorySize"])
             self.assertEqual(self.symbols["preview/TeardownHook"]["rva"], self.E["ClientTeardown"] + 0x4E6)
             self.assertEqual(self.symbols["preview/RecordHook"]["rva"], self.E["RecordFrame"] + 0x5EF)
+
+        def test_ui_frame_slot_bundle_and_uicontext_clear(self):
+            # kiln#167: GameUiFrame writes preview/UiContext on entry (+0x186) and clears it to r12 (zero) on exit (+0x6a9),
+            # so preview/UiContext is always null during MainLoop::RecordFrame. The persistent GameUiData* slot read at +0x44
+            # carries owner at [slot+0] and FbUiBundle* at [slot + preview/slot.bundle] across frames.
+            # preview/UiSlotHook sits at +0x47 (RCX = GameUiData*), spanning non-RIP-relative instructions through +0x5a.
+            self.need_resolution()
+            self.assertEqual(self.constants["preview/slot.bundle"]["value"], 8)
+            self.assertEqual(self.symbols["preview/UiSlotHook"]["rva"], self.E["UiFrame"] + 0x47)
+            frame = self.decode("UiFrame")
+            self.assertEqual((frame[0x44].mnemonic, frame[0x44].op_str), ("mov", "rcx, qword ptr [rax]"))
+            self.assertEqual((frame[0x47].mnemonic, frame[0x47].op_str), ("mov", "qword ptr [rbp + 0x30], rcx"))
+            self.assertEqual((frame[0x4B].mnemonic, frame[0x4B].op_str), ("mov", "rax, qword ptr [rcx + 8]"))
+            self.assertEqual((frame[0x4F].mnemonic, frame[0x4F].op_str), ("mov", "qword ptr [rbp + 0x28], rax"))
+            self.assertEqual((frame[0x47].size, frame[0x4B].size, frame[0x4F].size, frame[0x53].size), (4, 4, 4, 7))
+            self.assertEqual(frame[0x53].mnemonic, "cmp")
+            for off in (0x47, 0x4B, 0x4F, 0x53):
+                ins = frame[off]
+                self.assertFalse(ins.mnemonic.startswith(("j", "call", "ret")))
+                self.assertFalse(any(op.type == X86_OP_MEM and self.decoder.reg_name(op.mem.base) == "rip" for op in ins.operands))
+            base = self.client.base + self.E["UiFrame"]
+            targets = {i.operands[0].imm - base for off, i in frame.items()
+                       if off < 0x725 and i.mnemonic.startswith("j") and i.operands and i.operands[0].type == X86_OP_IMM}
+            self.assertFalse([t for t in targets if 0x47 < t < 0x5A])
+            ui_ctx_va = self.client.base + self.F["captured"]["UiContext"]
+            self.assertEqual((frame[0x181].mnemonic, frame[0x181].op_str), ("lea", "rax, [rsp + 0x60]"))
+            store_ctx = frame[0x186]
+            self.assertEqual(store_ctx.mnemonic, "mov")
+            self.assertEqual(store_ctx.address + store_ctx.size + store_ctx.operands[0].mem.disp, ui_ctx_va)
+            clear_ctx = frame[0x6A9]
+            self.assertEqual(clear_ctx.mnemonic, "mov")
+            self.assertEqual(clear_ctx.address + clear_ctx.size + clear_ctx.operands[0].mem.disp, ui_ctx_va)
+            self.assertIn("r12", clear_ctx.op_str)
 
         def test_2c_constants_and_static_data(self):
             self.need_resolution()

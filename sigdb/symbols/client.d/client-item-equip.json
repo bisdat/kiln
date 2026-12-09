@@ -1,0 +1,104 @@
+{
+  "format": 1,
+  "side": "client",
+  "comment": "kiln.items.client equip path (kiln-items.dll, since 0.2.0-dev.32.33; docs/kiln/services/items.md): a joined client's own equip request, sent through the same UI command loop and UiDispatch (client-item-moves.json) as inventory transfers. UiDispatch switches on cmd[0]; its equip case (clientitems/UiEquipCase) allocates a keen::ecs::ChangeEquipmentEvent (equip_event.size bytes) via clientitems/AllocChangeEquipEvent (with type hash at clientitems/ChangeEquipEventHash), stamps the client's clock and local player (equip_event.player), copies cmd[equip_cmd.slot] (uint64_t keen::InventorySlotId) into equip_event.slot, copies cmd[equip_cmd.eq_slot] (uint8_t keen::EquipmentSlot) into equip_event.eq_slot, and writes equip_event.type = 0 (keen::ecs::ChangeEquipment::Equip; clientitems/UiUnequipCase writes 1 for Unequip). The client's InputWriter turns ChangeEquipmentEvent into ClientPlayerInput.changeEquipmentAction for the server (equipping spells and arrows in place from backpack/actionbar when EquipLocationKind == 4, or transferring/swapping worn gear and backpacks). Degrades independently of items.client_moves. Static only (tools/sigport/tests/test_client_item_equip.py): ChangeEquipmentEvent and all 20 EquipmentSlot enum names verified in sigdb/types/client reflection across all five client builds (26430625 through 27234833); client EXEs verified statically on builds 26404966 (cmd 0x2f) and 27234833 (cmd 0x33).",
+  "symbols": {
+    "clientitems/UiEquipCase": {
+      "comment": "the equip case of UiDispatch (rdi = the client, rsi = the command): allocates keen::ecs::ChangeEquipmentEvent in [client + client.world], stamps clock and local player, copies cmd slot (u64) and equipment slot (u8), sets type = 0 (Equip)",
+      "find": [
+        {
+          "scope": {
+            "symbol": "clientitems/UiDispatch",
+            "size": 8192
+          },
+          "pattern": "48 8B 8F {clientitems/client.world:d32} E8 {clientitems/AllocChangeEquipEvent:rel32} 48 8B D8 48 85 C0 0F 84 ?? ?? ?? ?? 48 8B 8F ?? ?? ?? 00 48 89 08 48 8D 8F ?? ?? ?? 00 E8 ?? ?? ?? ?? 89 43 {clientitems/equip_event.player:d8} 48 8B 4E {clientitems/equip_cmd.slot:d8} 48 89 4B {clientitems/equip_event.slot:d8} 0F B6 4E {clientitems/equip_cmd.eq_slot:d8} 88 4B {clientitems/equip_event.eq_slot:d8} C6 43 {clientitems/equip_event.type:d8} 00"
+        }
+      ]
+    },
+    "clientitems/UiUnequipCase": {
+      "comment": "the sibling unequip case of UiDispatch (identical copies, sets type = 1 for Unequip); corroborates the shared event and command offsets and AllocChangeEquipEvent",
+      "find": [
+        {
+          "scope": {
+            "symbol": "clientitems/UiDispatch",
+            "size": 8192
+          },
+          "pattern": "48 8B 8F {clientitems/client.world:d32} E8 {clientitems/AllocChangeEquipEvent:rel32} 48 8B D8 48 85 C0 0F 84 ?? ?? ?? ?? 48 8B 8F ?? ?? ?? 00 48 89 08 48 8D 8F ?? ?? ?? 00 E8 ?? ?? ?? ?? 89 43 {clientitems/equip_event.player:d8} 48 8B 4E {clientitems/equip_cmd.slot:d8} 48 89 4B {clientitems/equip_event.slot:d8} 0F B6 4E {clientitems/equip_cmd.eq_slot:d8} 88 4B {clientitems/equip_event.eq_slot:d8} C6 43 {clientitems/equip_event.type:d8} 01"
+        }
+      ]
+    },
+    "@clientitems/AllocChangeEquipEvent.layout": {
+      "comment": "ChangeEquipmentEvent allocation wrapper: passes equip_event.size in r8d and loads the ChangeEquipmentEvent reflection hash in edx from [ChangeEquipEventHash] before tail-jumping to the world's event allocator",
+      "find": [
+        {
+          "scope": {
+            "symbol": "clientitems/AllocChangeEquipEvent",
+            "size": 64
+          },
+          "pattern": "48 83 EC 28 E8 ?? ?? ?? ?? 44 0F B7 0D ?? ?? ?? ?? 41 B8 {clientitems/equip_event.size:d32} 8B 15 {clientitems/ChangeEquipEventHash:rel32} 48 8B C8 48 83 C4 28 E9 ?? ?? ?? ??"
+        }
+      ]
+    }
+  },
+  "constants": {
+    "clientitems/equip_event.size": {
+      "comment": "size passed by AllocChangeEquipEvent: checked against kiln.types keen::ecs::ChangeEquipmentEvent",
+      "min_votes": 1
+    },
+    "clientitems/equip_event.player": {
+      "comment": "ChangeEquipmentEvent.playerEntityId (checked by name against kiln.types)",
+      "min_votes": 2
+    },
+    "clientitems/equip_event.slot": {
+      "comment": "ChangeEquipmentEvent.inventorySlotId (checked by name against kiln.types)",
+      "min_votes": 2
+    },
+    "clientitems/equip_event.eq_slot": {
+      "comment": "ChangeEquipmentEvent.equipmentSlot (checked by name against kiln.types)",
+      "min_votes": 2
+    },
+    "clientitems/equip_event.type": {
+      "comment": "ChangeEquipmentEvent.type (checked by name against kiln.types)",
+      "min_votes": 2
+    },
+    "clientitems/equip_cmd.slot": {
+      "comment": "UI equip command's 8-byte keen::InventorySlotId offset (KilnSlotId)",
+      "min_votes": 2
+    },
+    "clientitems/equip_cmd.eq_slot": {
+      "comment": "UI equip command's 1-byte keen::EquipmentSlot offset",
+      "min_votes": 2
+    }
+  },
+  "features": {
+    "items.client_equip": {
+      "symbols": [
+        "clientitems/UiCommandLoop",
+        "@clientitems/UiCommandLoop.forward",
+        "clientitems/UiHostCommand",
+        "@clientitems/UiHostCommand.forward",
+        "clientitems/UiDispatch",
+        "clientitems/UiEquipCase",
+        "clientitems/UiUnequipCase",
+        "clientitems/AllocChangeEquipEvent",
+        "@clientitems/AllocChangeEquipEvent.layout",
+        "clientitems/ChangeEquipEventHash"
+      ],
+      "constants": [
+        "clientitems/app.client_host",
+        "clientitems/host.client",
+        "clientitems/client.world",
+        "clientitems/command.last",
+        "clientitems/command.index_table",
+        "clientitems/command.case_table",
+        "clientitems/equip_event.size",
+        "clientitems/equip_event.player",
+        "clientitems/equip_event.slot",
+        "clientitems/equip_event.eq_slot",
+        "clientitems/equip_event.type",
+        "clientitems/equip_cmd.slot",
+        "clientitems/equip_cmd.eq_slot"
+      ]
+    }
+  }
+}

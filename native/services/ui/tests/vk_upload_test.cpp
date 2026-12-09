@@ -796,6 +796,7 @@ const char* vk_name(VkResult) { return "fake result"; }
 struct Real {
 #define REAL(n, t) std::atomic<PFN_##t> n{nullptr};
     REAL(gipa, vkGetInstanceProcAddr) REAL(gdpa, vkGetDeviceProcAddr) REAL(create_instance, vkCreateInstance)
+    REAL(destroy_instance, vkDestroyInstance)
     REAL(create_device, vkCreateDevice) REAL(destroy_device, vkDestroyDevice) REAL(get_queue, vkGetDeviceQueue)
     REAL(get_queue2, vkGetDeviceQueue2) REAL(create_swapchain, vkCreateSwapchainKHR) REAL(destroy_swapchain, vkDestroySwapchainKHR)
     REAL(present, vkQueuePresentKHR) REAL(create_surface, vkCreateWin32SurfaceKHR)
@@ -918,6 +919,7 @@ void VKAPI_CALL hk_get_queue(VkDevice, uint32_t, uint32_t, VkQueue*) {}
 void VKAPI_CALL hk_get_queue2(VkDevice, const VkDeviceQueueInfo2*, VkQueue*) {}
 VkResult VKAPI_CALL hk_create_surface(VkInstance, const VkWin32SurfaceCreateInfoKHR*, const VkAllocationCallbacks*, VkSurfaceKHR*) { return VK_SUCCESS; }
 VkResult VKAPI_CALL hk_create_instance(const VkInstanceCreateInfo*, const VkAllocationCallbacks*, VkInstance*) { return VK_SUCCESS; }
+void VKAPI_CALL hk_destroy_instance(VkInstance, const VkAllocationCallbacks*) {}
 VkResult VKAPI_CALL hk_create_shader_module(VkDevice, const VkShaderModuleCreateInfo*, const VkAllocationCallbacks*, VkShaderModule*) { return VK_SUCCESS; }
 VkResult VKAPI_CALL hk_create_compute_pipelines(VkDevice, VkPipelineCache, uint32_t, const VkComputePipelineCreateInfo*, const VkAllocationCallbacks*, VkPipeline*) { return VK_SUCCESS; }
 #include "upload_dispatch_under_test.inc"

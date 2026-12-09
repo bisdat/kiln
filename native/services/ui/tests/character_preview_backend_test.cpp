@@ -1002,7 +1002,8 @@ static void glue() {
         {"preview/ImageSize", reinterpret_cast<uintptr_t>(&game::size)},
         {"preview/ImageFormatOf", reinterpret_cast<uintptr_t>(&game::format_of)},
         {"preview/FactorySize", reinterpret_cast<uintptr_t>(&factory_size)},
-        {"preview/UiContext", reinterpret_cast<uintptr_t>(&ui_context)},
+        {"preview/UiContext", reinterpret_cast<uintptr_t>(&ui_context)}, {"preview/UiFrame", 0x140bd0f90},
+        {"preview/UiSlotHook", 0x140bd0fd7},
         {"preview/AnimationGuidText", reinterpret_cast<uintptr_t>(animation_text)},
         {"preview/HashGuidText", reinterpret_cast<uintptr_t>(hash_text)},
         {"preview/Gender0Guid", reinterpret_cast<uintptr_t>(gender0)}, {"preview/Gender1Guid", reinterpret_cast<uintptr_t>(gender1)},
@@ -1018,7 +1019,7 @@ static void glue() {
         {"preview/client.preview", 0x466b00}, {"preview/client.time", 0x47d4c8}, {"preview/client.time_prev", 0x47d4d0},
         {"preview/client.resources", 0x58}, {"preview/client.renderer", 0x50}, {"preview/client.shared", 0x10},
         {"preview/client.color_helper", 0x466af8}, {"preview/instance.recorded", 0x508},
-        {"preview/app.target_renderer", 0x5a0}, {"preview/ui.bundle", 0xc8},
+        {"preview/app.target_renderer", 0x5a0}, {"preview/ui.bundle", 0xc8}, {"preview/slot.bundle", 8},
         {"preview/bundle.full", 0xd168}, {"preview/ui.resource_slot", 0xd0}, {"preview/resources.directory", 0x48},
         {"preview/resources.scene", 0x8d0}, {"preview/resources.post", 0x910}, {"preview/target.desc_flags", 0x1010001},
         {"preview/target.usage", 0x4c}, {"preview/options.valid", 0x8d0}, {"preview/options.snapshot_bytes", 0x8d4},
@@ -1063,6 +1064,11 @@ static void glue() {
     };
     hooks.revoke = [](KilnHandle) -> KilnResult { return KILN_OK; };
     KilnApi host{}; host.size = sizeof host;
+    static std::vector<std::pair<int32_t, std::string>> host_logs;
+    host_logs.clear();
+    host.log = [](KilnOwner owner, int32_t level, KilnStr text) {
+        if (owner == 99) host_logs.emplace_back(level, std::string(text.ptr ? text.ptr : "", text.len));
+    };
     static const char* build_hash = "5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77";
     host.build_info = [](KilnBuildInfo* out) -> KilnResult {
         out->side = KILN_SIDE_CLIENT;
@@ -1126,7 +1132,7 @@ static void glue() {
             kui::preview_ready(&host, 99);
             if (unknown == 2) {
                 CHECK(cap_state == KILN_CAP_AVAILABLE && cap_reason == KILN_CAP_REASON_NONE && cap_text.empty());
-                CHECK(g_backend && mids.size() == 4);
+                CHECK(g_backend && mids.size() == 5);
             } else {
                 CHECK(cap_state == KILN_CAP_UNAVAILABLE && cap_reason == KILN_CAP_REASON_POLICY &&
                       cap_text.find("executable") != std::string::npos);
@@ -1157,8 +1163,9 @@ static void glue() {
     CHECK(fakevk::listener != nullptr);
     fakevk::listener();
     CHECK(cap_state == KILN_CAP_AVAILABLE && cap_reason == KILN_CAP_REASON_NONE && cap_text.empty());
-    // the result site, the client teardown guard, RecordFrame's entry and RecordHook; never the shared predicate
-    CHECK(mids.size() == 4 && mids.count(0x140388ef7) && mids.count(0x14084e7e6) && mids.count(0x140861990) && mids.count(0x140861f7f));
+    // the result site, the client teardown guard, RecordFrame's entry, RecordHook and UiSlotHook; never the shared predicate
+    CHECK(mids.size() == 5 && mids.count(0x140388ef7) && mids.count(0x14084e7e6) && mids.count(0x140861990) &&
+          mids.count(0x140861f7f) && mids.count(0x140bd0fd7));
     const auto* api = kui::preview_table();
     CHECK(api->header.version == KILN_PREVIEW_VERSION && api->header.size == sizeof(KilnPreviewApi) && api->set_rotation != nullptr);
     KilnPreviewStatus status{}; status.size = sizeof status;
@@ -1391,6 +1398,80 @@ static void glue() {
     CHECK(game::calls.release == releases + 2 && game::calls.previews.empty() && game::calls.refs.empty());
     fakevk::present();
     CHECK(fakevk::ops.views.empty() && fakevk::ops.sets.empty() && fakevk::registry.size() == 0);
+
+    // kiln#167: GameUiFrame clears preview/UiContext before MainLoop runs RecordFrame; preview/UiSlotHook
+    // captures the persistent GameUiData* slot directly and transitions Waiting -> Ready without UiContext,
+    // with non-spammy gate diagnostics after >= 60 waiting frames, on gate change, and on transition to Ready.
+    const auto note_ui_slot = [&](uintptr_t p) {
+        KilnRegisters r{};
+        r.rcx = p;
+        mid(0x140bd0fd7, r);
+    };
+    host_logs.clear();
+    ui_context = 0;
+    note_ui_slot(0);
+    CHECK(api->create(10, 64, 64, &h) == KILN_OK);
+    refresh();
+    for (int f = 0; f != 65; ++f) frame(a, r14, rbp);
+    CHECK(api->info(h, &i) == KILN_OK && i.state == KILN_PREVIEW_WAITING && i.frame == 0);
+    CHECK(host_logs.size() == 1 && host_logs[0].first == KILN_LOG_WARN);
+    for (const char* field : {"gate=camera_failed", "record_entry_hits=", "record_hook_hits=", "r14_ok=1", "ctx_ok=1",
+                              "client_ptr=", "client_ready=1", "stock_preview=", "predicate_hits=", "fresh=1",
+                              "on_world_thread=1", "snapshot_ok=1", "camera_ok=0", "scene_refs_ok=0",
+                              "overlay_state=1", "backend_stage=skipped_no_inputs"})
+        CHECK(host_logs[0].second.find(field) != std::string::npos);
+
+    // Changing the blocking gate while stalled emits one gate-change diagnostic without spamming subsequent frames.
+    uintptr_t partial_slot[2] = {0, addr(bundle)};
+    note_ui_slot(reinterpret_cast<uintptr_t>(partial_slot));
+    for (int f = 0; f != 10; ++f) frame(a, r14, rbp);
+    CHECK(api->info(h, &i) == KILN_OK && i.state == KILN_PREVIEW_WAITING && i.frame == 0);
+    CHECK(host_logs.size() == 2 && host_logs[1].first == KILN_LOG_WARN);
+    CHECK(host_logs[1].second.find("waiting_gate_changed") != std::string::npos);
+    CHECK(host_logs[1].second.find("gate=scene_refs_failed") != std::string::npos);
+    CHECK(host_logs[1].second.find("camera_ok=1") != std::string::npos);
+    CHECK(host_logs[1].second.find("scene_refs_ok=0") != std::string::npos);
+
+    // Supplying real GameUiData* slot ({owner, bundle}) while preview/UiContext stays 0 produces Ready and logs once
+    // with the real waited frame count (frames=75, not 0).
+    uintptr_t persistent_slot[2] = {addr(owner), addr(bundle)};
+    note_ui_slot(reinterpret_cast<uintptr_t>(persistent_slot));
+    frame(a, r14, rbp);
+    CHECK(api->info(h, &i) == KILN_OK && i.state == KILN_PREVIEW_READY && i.frame > 0);
+    CHECK(host_logs.size() == 3 && host_logs[2].first == KILN_LOG_INFO);
+    CHECK(host_logs[2].second.find("frames=75") != std::string::npos);
+    CHECK(host_logs[2].second.find("gate=none") != std::string::npos);
+    CHECK(host_logs[2].second.find("backend_stage=ready") != std::string::npos);
+    CHECK(host_logs[2].second.find("camera_ok=1") != std::string::npos);
+    CHECK(host_logs[2].second.find("scene_refs_ok=1") != std::string::npos);
+    for (int f = 0; f != 10; ++f) { frame(a, r14, rbp); fakevk::present(); }
+    CHECK(host_logs.size() == 3);  // steady Ready frames never spam diagnostics
+
+    // Creating a second handle while the first is Ready does not emit a premature "ready" log while h2 is Waiting.
+    KilnHandle h2 = 0;
+    CHECK(api->create(10, 64, 64, &h2) == KILN_OK);
+    CHECK(api->info(h2, &i) == KILN_OK && i.state == KILN_PREVIEW_WAITING);
+    CHECK(host_logs.size() == 3);
+    frame(a, r14, rbp);
+    CHECK(api->info(h2, &i) == KILN_OK && i.state == KILN_PREVIEW_READY && i.frame > 0);
+    CHECK(host_logs.size() == 4 && host_logs[3].first == KILN_LOG_INFO);
+    CHECK(host_logs[3].second.find("waiting=0 ready=2") != std::string::npos);
+
+    CHECK(api->release(h) == KILN_OK && api->release(h2) == KILN_OK);
+    for (int f = 0; f != 4; ++f) { frame(a, r14, rbp); fakevk::present(); }
+
+    // Releasing all handles resets diagnostics cleanly so a new episode starts its 60-frame wait budget from 0.
+    note_ui_slot(0);
+    CHECK(api->create(10, 64, 64, &h) == KILN_OK);
+    refresh();
+    for (int f = 0; f != 59; ++f) frame(a, r14, rbp);
+    CHECK(host_logs.size() == 4);
+    frame(a, r14, rbp);
+    CHECK(host_logs.size() == 5 && host_logs[4].first == KILN_LOG_WARN);
+    CHECK(host_logs[4].second.find("frames=60") != std::string::npos);
+    CHECK(api->release(h) == KILN_OK);
+    for (int f = 0; f != 4; ++f) { frame(a, r14, rbp); fakevk::present(); }
+    ui_context = addr(ui);
 
     // the overlay's drawing goes off for the session (its device was lost): every handle FAILS with why, later ones too,
     // and the capability says so. A child process: it ends the session's backend.

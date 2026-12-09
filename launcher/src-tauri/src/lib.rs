@@ -47,6 +47,7 @@ pub mod selftest;
 #[cfg(feature = "self-update")]
 pub mod selfupdate;
 pub mod snapshot;
+pub mod status_feed;
 pub mod peers;
 pub mod state;
 /// (0.2.0-dev.31.31) The launcher as the supervisor of the servers it starts: restarts on Kiln.Admin's marker and after
@@ -58,7 +59,7 @@ pub mod watch;
 /// The page's web process ending (Linux: reload once, then a native fallback screen) and a close that never waits for a
 /// dead page (0.2.0-dev.31.13).
 pub mod webproc;
-/// Remembers the desktop window size and maximized state across restarts (`<data>/state/window.json`).
+/// Remembers the desktop window size, position, and maximized state across restarts (`<data>/state/window.json`).
 pub mod window;
 
 /// `--selftest [--out <file>] [--keep]`: runs the Rust side headless and returns the exit code (see selftest.rs).
@@ -95,7 +96,7 @@ pub fn run() {
         .setup(|app| {
             // the release version the relay hears, as About shows it (commands/community.rs)
             commands::community::set_version(app.handle());
-            // the main window (`create: false` in tauri.conf.json), sized from its saved logical bounds before first paint
+            // the main window (`create: false` in tauri.conf.json), sized and positioned from its saved bounds before first paint
             window::create_main_window(app)?;
             // the window exists: the render watchdog's clock starts, software mode reaches the webview (render.rs)
             render::window_created(app.handle());
@@ -117,6 +118,9 @@ pub fn run() {
         // and a dead or silent page must not keep the window open (webproc.rs)
         .on_window_event(|window, event| {
             window::on_window_event(window, event);
+            if let tauri::WindowEvent::Focused(true) = event && window.label() == "main" {
+                status_feed::wake();
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event && window.label() == "main" {
                 if tray::close_requested(window) {
                     api.prevent_close();
@@ -491,7 +495,10 @@ pub fn run() {
             commands::tray::tray_status,
             commands::tray::tray_menu,
             commands::tray::tray_hidden,
-            commands::tray::tray_notify
+            commands::tray::tray_notify,
+            commands::status_feed::status_feed_get,
+            commands::status_feed::status_feed_refresh,
+            commands::status_feed::status_feed_wake
         ]))
         .build(tauri::generate_context!())
         .expect("error while building the Kiln Launcher")
@@ -592,6 +599,9 @@ pub(crate) fn after_snapshot(app: &tauri::AppHandle) {
     std::thread::spawn(desktop::start);
     // the tray icon, when "Keep running in the tray when closed" is on and the system has a tray (tray.rs)
     tray::start(app);
+    // live status feed: after 5 s, then every 60-180 s (jittered, conditional ETag) and on focus/wake (status_feed.rs)
+    status_feed::start(app.clone());
+
     // self-update: the state for this start, then a check after 8 s and every 6 hours (crate::selfupdate)
     #[cfg(feature = "self-update")]
     selfupdate::start(app.clone());

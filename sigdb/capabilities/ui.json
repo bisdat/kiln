@@ -1006,7 +1006,7 @@
       "evidence": [
         "native/services/ui/gpu_frames_core.h:122-156",
         "native/services/ui/gpu_frames.cpp:158-175",
-        "native/services/ui/character_preview.cpp:669-670",
+        "native/services/ui/character_preview.cpp:909-910",
         "managed/services/Kiln.Ui/UiCapabilities.cs:108-128"
       ],
       "confidence": "checked",
@@ -1190,11 +1190,11 @@
       "writes": [
         {
           "what": "see ui.character_preview_backend",
-          "at": "native/services/ui/character_preview.cpp:617"
+          "at": "native/services/ui/character_preview.cpp:649"
         }
       ],
       "evidence": [
-        "native/services/ui/character_preview.cpp:617",
+        "native/services/ui/character_preview.cpp:649",
         "managed/services/Kiln.Ui/UiCharacterPreview.cs:163"
       ],
       "confidence": "guess",
@@ -1211,12 +1211,17 @@
         {
           "symbol": "preview/RecordHook",
           "mode": "steer",
-          "at": "native/services/ui/character_preview.cpp:815"
+          "at": "native/services/ui/character_preview.cpp:1081"
         },
         {
           "symbol": "preview/TeardownHook",
           "mode": "steer",
-          "at": "native/services/ui/character_preview.cpp:808"
+          "at": "native/services/ui/character_preview.cpp:1074"
+        },
+        {
+          "symbol": "preview/UiSlotHook",
+          "mode": "observe",
+          "at": "native/services/ui/character_preview.cpp:1087"
         }
       ],
       "writes": [
@@ -1229,13 +1234,13 @@
             "preview/ImageAllocate",
             "preview/Destroy"
           ],
-          "at": "native/services/ui/character_preview.cpp:704-709"
+          "at": "native/services/ui/character_preview.cpp:968-974"
         }
       ],
       "evidence": [
-        "native/services/ui/character_preview.cpp:176-178",
-        "native/services/ui/character_preview.cpp:704-709",
-        "native/services/ui/character_preview.cpp:808-815"
+        "native/services/ui/character_preview.cpp:183-185",
+        "native/services/ui/character_preview.cpp:968-974",
+        "native/services/ui/character_preview.cpp:1074-1087"
       ],
       "confidence": "guess",
       "note": "a local-character preview rendered with the game's preview factory; its record and teardown hooks steer the frame"
@@ -1715,7 +1720,7 @@
       ],
       "evidence": [
         "native/services/ui/native_images.cpp:364-376",
-        "native/services/ui/character_preview.cpp:672-680",
+        "native/services/ui/character_preview.cpp:914-922",
         "native/services/ui/game.cpp:544"
       ],
       "confidence": "guess",

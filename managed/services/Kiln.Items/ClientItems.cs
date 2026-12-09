@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: MIT
-// ClientItems (since 0.2.0-dev.32.13): a game client's own view of inventories, and the local player's item moves sent the
-// way the game's inventory and chest windows send them, so a mod on a joined player's client works on any server (one
-// without Kiln too). Native: kiln.items.client (native/core/abi/services/kiln_items_client.h, in kiln-items.dll); guide:
-// docs/kiln/services/items.md ("From a joined client"). Credit: GreeneyeDS's MIT mods Quick Deposit
-// (enshrouded-quick-deposit) and Find (find-enshrouded) found the game's client request path.
+// ClientItems (since 0.2.0-dev.32.13, equips since 0.2.0-dev.32.33): a game client's own view of inventories, and the
+// local player's item moves and equips sent the way the game's inventory and chest windows send them, so a mod on a
+// joined player's client works on any server (one without Kiln too). Native: kiln.items.client
+// (native/core/abi/services/kiln_items_client.h, in kiln-items.dll); guide: docs/kiln/services/items.md ("From a joined
+// client"). Credit: GreeneyeDS's MIT mods Quick Deposit (enshrouded-quick-deposit) and Find (find-enshrouded) found the
+// game's client request path.
 using System.Runtime.InteropServices;
 
 namespace Kiln;
 
-/// <summary>The blittable mirror of kiln.items.client v1: the move 40 bytes, the status 184, the move status 64, the table
-/// 72 (x64). Kiln.Items.Tests' ClientItemsTests check every size.</summary>
+/// <summary>The blittable mirror of kiln.items.client v2 (v1: move 40, status 184, move status 64, table 72; v2 adds
+/// equip 24, equip status 48, status2 184, table v2 96 on x64). Kiln.Items.Tests' ClientItemsTests check every size.</summary>
 internal static unsafe class ClientItemsNative
 {
     public const string Service = "kiln.items.client";
     public const uint Version = 1;
+    public const uint Version2 = 2;
     public const int Ok = 0, InvalidArgument = 1, NotFound = 2, Unavailable = 3, WrongThread = 4, BufferTooSmall = 5,
         Revoked = 6, InternalError = 7;
     public const int ErrBusy = 200, ErrStale = 201;  // KILN_ITEMS_CLIENT_ERR_BUSY, _STALE
@@ -45,6 +47,32 @@ internal static unsafe class ClientItemsNative
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    public struct Equip
+    {
+        public uint Size, Reserved;
+        public ulong From;
+        public uint Slot, Reserved2;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct EquipStatus
+    {
+        public uint Size, State;
+        public ulong AgeMs, Step;
+        public Equip Equip;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Status2
+    {
+        public uint Size;
+        public byte Equips, Reserved0, Reserved1, Reserved2;
+        public uint EquipCommand, EquipQueued;
+        public ulong EquipsSent;
+        public fixed byte Detail[160];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     public struct Vec3
     {
         public double X, Y, Z;
@@ -64,14 +92,26 @@ internal static unsafe class ClientItemsNative
         public delegate* unmanaged[Cdecl]<ulong, uint, uint*, int> CancelFn;
     }
 
-    internal static bool LayoutOk => sizeof(Move) == 40 && sizeof(Status) == 184 && sizeof(MoveStatus) == 64 && sizeof(Table) == 72;
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TableV2
+    {
+        public Table V1;
+        public delegate* unmanaged[Cdecl]<Status2*, int> GetStatus2;
+        public delegate* unmanaged[Cdecl]<ulong, ulong, Equip*, uint*, int> SubmitEquip;
+        public delegate* unmanaged[Cdecl]<ulong, uint, EquipStatus*, int> GetEquipStatus;
+    }
+
+    internal static bool LayoutOk =>
+        sizeof(Move) == 40 && sizeof(Status) == 184 && sizeof(MoveStatus) == 64 && sizeof(Table) == 72 &&
+        sizeof(Equip) == 24 && sizeof(EquipStatus) == 48 && sizeof(Status2) == 184 && sizeof(TableV2) == 96;
 
     private static Table* _table;
+    private static TableV2* _table2;
     private static Table* _forTests;
     private static bool _testSeam;
     private static readonly object Lock = new();
 
-    /// <summary>The table, or null when kiln-items.dll does not serve it (an older one; the test kit has none). A
+    /// <summary>The v1 table, or null when kiln-items.dll does not serve it (an older one; the test kit has none). A
     /// dedicated server serves it too, answering unavailable. Looked up until found.</summary>
     public static Table* T
     {
@@ -89,6 +129,33 @@ internal static unsafe class ClientItemsNative
         }
     }
 
+    /// <summary>The v2 table (equips), or null when kiln-items.dll is older than v2 or absent.</summary>
+    public static TableV2* T2
+    {
+        get
+        {
+            if (_testSeam)
+                return _forTests != null && _forTests->Header.Size >= (uint)sizeof(TableV2) &&
+                       _forTests->Header.Version >= Version2 && _forTests->CancelFn != null &&
+                       ((TableV2*)_forTests)->SubmitEquip != null && ((TableV2*)_forTests)->GetStatus2 != null &&
+                       ((TableV2*)_forTests)->GetEquipStatus != null
+                    ? (TableV2*)_forTests
+                    : null;
+            if (_table2 != null) return _table2;
+            if (!LayoutOk) return null;
+            lock (Lock)
+            {
+                if (_table2 != null) return _table2;
+                var t = Services.Get<TableV2>(Service, Version2);
+                return _table2 = t != null && t->V1.Header.Size >= (uint)sizeof(TableV2) &&
+                                 t->V1.Header.Version >= Version2 && t->V1.CancelFn != null &&
+                                 t->GetStatus2 != null && t->SubmitEquip != null && t->GetEquipStatus != null
+                    ? t
+                    : null;
+            }
+        }
+    }
+
     internal static void UseForTests(Table* table)
     {
         lock (Lock)
@@ -96,6 +163,7 @@ internal static unsafe class ClientItemsNative
             _forTests = table;
             _testSeam = true;
             _table = null;
+            _table2 = null;
         }
     }
 
@@ -106,6 +174,7 @@ internal static unsafe class ClientItemsNative
             _forTests = null;
             _testSeam = false;
             _table = null;
+            _table2 = null;
         }
     }
 }
@@ -129,6 +198,12 @@ internal static unsafe class ClientItemsNative
 /// read the inventories again to see what happened. Moves are paced (one per <see cref="MoveGapMilliseconds"/> and per two
 /// client steps), so a queue of 40 takes about four seconds. Off (<see cref="MoveCapability"/>) on a dedicated server, on a
 /// game build whose request path sigdb or the build's reflection does not qualify, and after a fault.</para>
+/// <para><b>Equips.</b> <see cref="Equip"/> queues one equipment change of the local player through the game client's UI
+/// dispatcher (<c>ChangeEquipmentEvent</c> -> <c>ClientPlayerInput.changeEquipmentAction</c>), equipping gear, backpacks,
+/// spells or arrows from the local player's inventory (selecting <see cref="EquipmentSlot.Spell"/> or
+/// <see cref="EquipmentSlot.Arrow"/> in place when in the backpack/action bar). Off (<see cref="EquipCapability"/>)
+/// independently of <see cref="MoveCapability"/> on a dedicated server, on a game build that does not qualify, or after
+/// a fault.</para>
 /// <para>Credit: GreeneyeDS's MIT mods Quick Deposit and Find found the game's client request path and its command; Kiln
 /// reads every value of it per game build.</para>
 /// </remarks>
@@ -141,16 +216,20 @@ public static unsafe class ClientItems
     /// Since 0.2.0-dev.32.13.</summary>
     public const string MoveCapability = "items.client_moves";
 
-    /// <summary>At least this many milliseconds (and two client steps) between two moves handed to the game. Since
-    /// 0.2.0-dev.32.13.</summary>
+    /// <summary>The capability row of the equips (sigdb feature, checked against the build's reflection at the first equip).
+    /// Since 0.2.0-dev.32.33.</summary>
+    public const string EquipCapability = "items.client_equip";
+
+    /// <summary>At least this many milliseconds (and two client steps) between two moves or equips handed to the game.
+    /// Since 0.2.0-dev.32.13.</summary>
     public const int MoveGapMilliseconds = 100;
 
-    /// <summary>A move still queued after this many milliseconds ends <see cref="ClientMoveState.TimedOut"/>. Since
-    /// 0.2.0-dev.32.13.</summary>
+    /// <summary>A move or equip still queued after this many milliseconds ends <see cref="ClientMoveState.TimedOut"/>.
+    /// Since 0.2.0-dev.32.13.</summary>
     public const int MoveQueueMilliseconds = 10000;
 
-    /// <summary>Moves queued at once, all mods together; one more is refused <see cref="ClientMoveRefusal.Busy"/>. Since
-    /// 0.2.0-dev.32.13.</summary>
+    /// <summary>Moves and equips queued at once, all mods together; one more is refused
+    /// <see cref="ClientMoveRefusal.Busy"/>. Since 0.2.0-dev.32.13.</summary>
     public const int MaxQueuedMoves = 256;
 
     internal static readonly ServiceCapRows Rows = new(ClientItemsNative.Service, LowerWithoutService);
@@ -159,7 +238,12 @@ public static unsafe class ClientItems
 
     private static void LowerWithoutService()
     {
-        if (ClientItemsNative.T == null) ServiceCaps.LowerFeatures(ClientItemsNative.Service, ReadCapability, MoveCapability);
+        var t = ClientItemsNative.T;
+        if (t == null)
+            ServiceCaps.LowerFeatures(ClientItemsNative.Service, ReadCapability, MoveCapability, EquipCapability);
+        else if (ClientItemsNative.T2 == null)
+            ServiceCaps.Lower(EquipCapability, CapabilityReason.ServiceOlder,
+                $"kiln.items.client v{t->Header.Version} has no equips (update Kiln)");
     }
 
     /// <summary>The reads work here: a game client whose kiln.items reads resolved. Any thread. Since 0.2.0-dev.32.13.</summary>
@@ -171,7 +255,12 @@ public static unsafe class ClientItems
     [AnyThread]
     public static bool MovesAvailable => ClientItemsNative.T != null && Capabilities.Is(MoveCapability) && Status is { Moves: true };
 
-    /// <summary>What works and the moves' counts; null when kiln.items.client is not here. Any thread. Since
+    /// <summary>The equips work here: a game client whose build qualifies the equip path, nothing faulted. Any thread.
+    /// Since 0.2.0-dev.32.33.</summary>
+    [AnyThread]
+    public static bool EquipAvailable => ClientItemsNative.T2 != null && Capabilities.Is(EquipCapability) && Status is { Equips: true };
+
+    /// <summary>What works and the moves' and equips' counts; null when kiln.items.client is not here. Any thread. Since
     /// 0.2.0-dev.32.13.</summary>
     [AnyThread]
     public static ClientItemsStatus? Status
@@ -183,8 +272,21 @@ public static unsafe class ClientItems
             ClientItemsNative.Status s = default;
             s.Size = (uint)sizeof(ClientItemsNative.Status);
             if (t->GetStatus(&s) != ClientItemsNative.Ok) return null;
-            return new ClientItemsStatus(s.Reads != 0, s.Moves != 0, s.World != 0, s.Hooked != 0, (int)s.Queued,
+            var status = new ClientItemsStatus(s.Reads != 0, s.Moves != 0, s.World != 0, s.Hooked != 0, (int)s.Queued,
                 (int)s.Command, s.Sent, ItemsNative.Text(s.Detail, 160));
+            var t2 = ClientItemsNative.T2;
+            if (t2 == null) return status;
+            ClientItemsNative.Status2 s2 = default;
+            s2.Size = (uint)sizeof(ClientItemsNative.Status2);
+            if (t2->GetStatus2(&s2) != ClientItemsNative.Ok) return status;
+            return status with
+            {
+                Equips = s2.Equips != 0,
+                EquipCommand = (int)s2.EquipCommand,
+                EquipQueued = (int)s2.EquipQueued,
+                EquipsSent = s2.EquipsSent,
+                EquipDetail = ItemsNative.Text(s2.Detail, 160),
+            };
         }
     }
 
@@ -377,8 +479,7 @@ public static unsafe class ClientItems
     {
         var flag = FlagOf(transfer, api);
         var t = RequireMoves(api);
-        var mod = ModContext.CurrentMod
-            ?? throw new InvalidOperationException($"{api} must be called from mod code (OnLoad, a tick, a client tick, Client.Post work, an event handler or a Kiln task)");
+        var mod = RequireMod(api);
         var owner = mod.Owner;
         var custom = transfer.Amount == ClientTransferAmount.CustomAmount;
         var m = new ClientItemsNative.Move
@@ -395,7 +496,7 @@ public static unsafe class ClientItems
         {
             ClientItemsNative.Ok when id != 0 => new ClientMoveResult(true, null, ClientMoveRefusal.None, new ClientMove(id, transfer, owner)),
             ClientItemsNative.ErrBusy => Refused(ClientMoveRefusal.Busy,
-                $"{MaxQueuedMoves} moves are queued already (all mods together); ask again when some are final"),
+                $"{MaxQueuedMoves} moves or equips are queued already (all mods together); ask again when some are final"),
             ClientItemsNative.ErrStale => Refused(ClientMoveRefusal.Stale, "no client world or local player (the main menu or a loading screen)"),
             ClientItemsNative.Revoked => Refused(ClientMoveRefusal.ModUnloaded, $"mod '{mod.Info.Id}' is unloading"),
             ClientItemsNative.Unavailable => throw ServiceCaps.Unavailable(MoveCapability, $"{api}: {Detail("the client's moves are off here")}"),
@@ -407,9 +508,64 @@ public static unsafe class ClientItems
         };
     }
 
+    // ------------------------------------------------------------------------------------------- equips ----------
+
+    /// <summary>Equips the item in <paramref name="from"/> into <paramref name="slot"/> as the local player, through the
+    /// game client's UI dispatcher (<c>ChangeEquipmentEvent</c> -> <c>ClientPlayerInput.changeEquipmentAction</c>). The
+    /// server checks and performs it on any server (hosted or dedicated, with or without Kiln): selecting spells, arrows,
+    /// ranged weapons and bait in place from the backpack/action bar, or equipping/swapping worn gear, rings, shields,
+    /// hookshots, gliders and backpacks. Since 0.2.0-dev.32.33.</summary>
+    /// <param name="from">The local player inventory slot holding the item, spell or ammo, from <see cref="Read"/>.</param>
+    /// <param name="slot">The equipment slot to equip into.</param>
+    /// <returns>Queued, or refused with the reason. Follow <see cref="ClientEquip.State"/> until
+    /// <see cref="ClientEquip.IsFinal"/> is true, then read the inventories again to see what changed.</returns>
+    /// <exception cref="ArgumentException"><paramref name="from"/> is no slot or <paramref name="slot"/> is not a defined
+    /// <see cref="EquipmentSlot"/>.</exception>
+    /// <exception cref="KilnUnavailableException"><see cref="EquipCapability"/> is off here.</exception>
+    /// <exception cref="InvalidOperationException">Called outside mod code.</exception>
+    [AnyThread, ClientOnly, RequiresCapability(EquipCapability)]
+    public static ClientEquipResult Equip(SlotId from, EquipmentSlot slot)
+    {
+        if (from.IsNone) throw new ArgumentException("ClientItems.Equip: no source slot", nameof(from));
+        if (!Enum.IsDefined(slot)) throw new ArgumentException("ClientItems.Equip: not an equipment slot", nameof(slot));
+        var t2 = RequireEquips("ClientItems.Equip");
+        var mod = RequireMod("ClientItems.Equip");
+        var owner = mod.Owner;
+        var eq = new ClientItemsNative.Equip
+        {
+            Size = (uint)sizeof(ClientItemsNative.Equip),
+            From = from.Value,
+            Slot = (uint)slot,
+        };
+        uint id = 0;
+        var rc = t2->SubmitEquip(owner, 0, &eq, &id);
+        return rc switch
+        {
+            ClientItemsNative.Ok when id != 0 => new ClientEquipResult(true, null, ClientMoveRefusal.None, new ClientEquip(id, from, slot, owner)),
+            ClientItemsNative.ErrBusy => RefusedEquip(ClientMoveRefusal.Busy,
+                $"{MaxQueuedMoves} moves or equips are queued already (all mods together); ask again when some are final"),
+            ClientItemsNative.ErrStale => RefusedEquip(ClientMoveRefusal.Stale, "no client world or local player (the main menu or a loading screen)"),
+            ClientItemsNative.Revoked => RefusedEquip(ClientMoveRefusal.ModUnloaded, $"mod '{mod.Info.Id}' is unloading"),
+            ClientItemsNative.Unavailable => throw ServiceCaps.Unavailable(EquipCapability, $"ClientItems.Equip: {EquipDetail("the client's equips are off here")}"),
+            ClientItemsNative.InvalidArgument when owner == 0 =>
+                throw new InvalidOperationException($"ClientItems.Equip: mod '{mod.Info.Id}' has no native owner (it was not loaded by Kiln's host)"),
+            ClientItemsNative.InvalidArgument => RefusedEquip(ClientMoveRefusal.Rejected,
+                $"kiln.items.client refused equip {from} -> {slot}: a field is outside its rule, or this game build does not name its equipment slot"),
+            _ => RefusedEquip(ClientMoveRefusal.Rejected, $"kiln.items.client refused the equip ({rc})"),
+        };
+    }
+
+    private static ModContext RequireMod(string api) =>
+        ModContext.CurrentMod
+            ?? throw new InvalidOperationException($"{api} must be called from mod code (OnLoad, a tick, a client tick, Client.Post work, an event handler or a Kiln task)");
+
     private static ClientMoveResult Refused(ClientMoveRefusal refusal, string reason) => new(false, reason, refusal, null);
 
+    private static ClientEquipResult RefusedEquip(ClientMoveRefusal refusal, string reason) => new(false, reason, refusal, null);
+
     private static string Detail(string fallback) => Status?.Detail is { Length: > 0 } d ? d : fallback;
+
+    private static string EquipDetail(string fallback) => Status?.EquipDetail is { Length: > 0 } d ? d : fallback;
 
     // A reads refusal that only means "no client world now" (the reads themselves are on).
     private static bool NoWorld(int rc) => rc == ClientItemsNative.Unavailable && ReadsAvailable;
@@ -430,6 +586,21 @@ public static unsafe class ClientItems
         return t;
     }
 
+    private static ClientItemsNative.TableV2* RequireEquips(string api)
+    {
+        var t = ClientItemsNative.T2;
+        if (t == null)
+        {
+            var v1 = ClientItemsNative.T;
+            throw ServiceCaps.Unavailable(EquipCapability,
+                v1 == null
+                    ? $"{api}: kiln.items.client is not loaded (a Kiln before 0.2.0-dev.32.13)"
+                    : $"{api}: kiln.items.client v{v1->Header.Version} has no equips (update Kiln)");
+        }
+        if (!Capabilities.Is(EquipCapability)) throw ServiceCaps.Unavailable(EquipCapability, $"{api}: {EquipDetail("the client's equips are off here")}");
+        return t;
+    }
+
     private static Exception Failure(string api, int rc) => rc switch
     {
         ClientItemsNative.WrongThread => new InvalidOperationException($"{api} must be called on the game's main thread (a client tick, a UI callback)"),
@@ -443,12 +614,34 @@ public static unsafe class ClientItems
 /// <param name="Moves">The moves work on this client's game build and nothing faulted.</param>
 /// <param name="World">A client world runs now (in game, not in the menu).</param>
 /// <param name="Hooked">The game's UI command loop is hooked (after the first move).</param>
-/// <param name="Queued">Moves waiting, all mods together.</param>
+/// <param name="Queued">Moves and equips waiting, all mods together.</param>
 /// <param name="TransferCommand">The game's transfer command id on this build (0 while moves are off).</param>
 /// <param name="Sent">Moves handed to the game since it started.</param>
 /// <param name="Detail">Why the moves (or the reads) are off, or what the last dropped move met; empty otherwise.</param>
 public readonly record struct ClientItemsStatus(bool Reads, bool Moves, bool World, bool Hooked, int Queued, int TransferCommand,
-    ulong Sent, string Detail);
+    ulong Sent, string Detail)
+{
+    private readonly string? _equipDetail;
+
+    /// <summary>The equips work on this client's game build and nothing faulted. Since 0.2.0-dev.32.33.</summary>
+    public bool Equips { get; init; }
+
+    /// <summary>The game's equip command id on this build (0 while equips are off). Since 0.2.0-dev.32.33.</summary>
+    public int EquipCommand { get; init; }
+
+    /// <summary>Equips waiting, all mods together. Since 0.2.0-dev.32.33.</summary>
+    public int EquipQueued { get; init; }
+
+    /// <summary>Equips handed to the game since it started. Since 0.2.0-dev.32.33.</summary>
+    public ulong EquipsSent { get; init; }
+
+    /// <summary>Why the equips are off, or what the last dropped equip met; empty otherwise. Since 0.2.0-dev.32.33.</summary>
+    public string EquipDetail
+    {
+        get => _equipDetail ?? "";
+        init => _equipDetail = value;
+    }
+}
 
 /// <summary>Where a client move is (<see cref="ClientMove.State"/>). Since 0.2.0-dev.32.13.</summary>
 public enum ClientMoveState : uint
@@ -561,4 +754,78 @@ public sealed unsafe class ClientMove
 
     /// <summary><c>client move 4 (ClientTransfer { ... })</c>.</summary>
     public override string ToString() => $"client move {Id} ({Request})";
+}
+
+/// <summary>The answer of <see cref="ClientItems.Equip"/>. <see cref="Ok"/> means queued, never "equipped". Since
+/// 0.2.0-dev.32.33.</summary>
+/// <param name="Ok">True when the equip was queued.</param>
+/// <param name="Reason">Why not; null when queued.</param>
+/// <param name="Refusal">Why not, as a value; <see cref="ClientMoveRefusal.None"/> when queued.</param>
+/// <param name="Equip">The queued equip; null when refused.</param>
+public sealed record ClientEquipResult(bool Ok, string? Reason, ClientMoveRefusal Refusal, ClientEquip? Equip) : IKilnResult;
+
+/// <summary>One queued client equip (<see cref="ClientItems.Equip"/>). Any thread; never waits, never throws. Since
+/// 0.2.0-dev.32.33.</summary>
+[ClientOnly]
+public sealed unsafe class ClientEquip
+{
+    private readonly ulong _owner;
+
+    internal ClientEquip(uint id, SlotId from, EquipmentSlot slot, ulong owner)
+    {
+        Id = id;
+        From = from;
+        Slot = slot;
+        _owner = owner;
+    }
+
+    /// <summary>kiln.items.client's id of the equip; never 0.</summary>
+    public uint Id { get; }
+
+    /// <summary>The source slot asked to equip.</summary>
+    public SlotId From { get; }
+
+    /// <summary>The target equipment slot asked for.</summary>
+    public EquipmentSlot Slot { get; }
+
+    private ClientItemsNative.EquipStatus Read()
+    {
+        var s = new ClientItemsNative.EquipStatus { Size = (uint)sizeof(ClientItemsNative.EquipStatus) };
+        var t = ClientItemsNative.T2;
+        if (t == null || t->GetEquipStatus(_owner, Id, &s) != ClientItemsNative.Ok) s.State = 0;
+        return s;
+    }
+
+    /// <summary>Where the equip is now.</summary>
+    [AnyThread]
+    public ClientMoveState State
+    {
+        get
+        {
+            var s = Read().State;
+            return s <= (uint)ClientMoveState.Dropped ? (ClientMoveState)s : ClientMoveState.Unknown;
+        }
+    }
+
+    /// <summary>True once <see cref="State"/> is not <see cref="ClientMoveState.Queued"/>.</summary>
+    [AnyThread]
+    public bool IsFinal => State != ClientMoveState.Queued;
+
+    /// <summary>The client world step it was handed to the game in (0 before <see cref="ClientMoveState.Sent"/>).</summary>
+    [AnyThread]
+    public ulong Step => Read().Step;
+
+    /// <summary>Cancels the equip while it is still queued. A sent equip cannot be called back.</summary>
+    /// <returns>True when it was queued and is now <see cref="ClientMoveState.Cancelled"/>.</returns>
+    [AnyThread]
+    public bool Cancel()
+    {
+        var t = ClientItemsNative.T;
+        if (t == null) return false;
+        uint cancelled = 0;
+        return t->CancelFn(_owner, Id, &cancelled) == ClientItemsNative.Ok && cancelled != 0;
+    }
+
+    /// <summary><c>client equip 4 (1000#2 -&gt; Spell)</c>.</summary>
+    public override string ToString() => $"client equip {Id} ({From} -> {Slot})";
 }

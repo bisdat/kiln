@@ -134,6 +134,7 @@ const char* vk_name(VkResult) { return "fake result"; }
 struct Real {
 #define REAL(n, t) std::atomic<PFN_##t> n{nullptr};
     REAL(gipa, vkGetInstanceProcAddr) REAL(gdpa, vkGetDeviceProcAddr) REAL(create_instance, vkCreateInstance)
+    REAL(destroy_instance, vkDestroyInstance)
     REAL(create_device, vkCreateDevice) REAL(destroy_device, vkDestroyDevice) REAL(get_queue, vkGetDeviceQueue)
     REAL(get_queue2, vkGetDeviceQueue2) REAL(create_swapchain, vkCreateSwapchainKHR) REAL(destroy_swapchain, vkDestroySwapchainKHR)
     REAL(present, vkQueuePresentKHR) REAL(create_surface, vkCreateWin32SurfaceKHR)
@@ -265,6 +266,7 @@ void VKAPI_CALL hk_get_queue(VkDevice, uint32_t, uint32_t, VkQueue*) {}
 void VKAPI_CALL hk_get_queue2(VkDevice, const VkDeviceQueueInfo2*, VkQueue*) {}
 VkResult VKAPI_CALL hk_create_surface(VkInstance, const VkWin32SurfaceCreateInfoKHR*, const VkAllocationCallbacks*, VkSurfaceKHR*) { return VK_SUCCESS; }
 VkResult VKAPI_CALL hk_create_instance(const VkInstanceCreateInfo*, const VkAllocationCallbacks*, VkInstance*) { return VK_SUCCESS; }
+void VKAPI_CALL hk_destroy_instance(VkInstance, const VkAllocationCallbacks*) {}
 VkResult VKAPI_CALL hk_create_shader_module(VkDevice, const VkShaderModuleCreateInfo*, const VkAllocationCallbacks*, VkShaderModule*) { return VK_SUCCESS; }
 VkResult VKAPI_CALL hk_create_compute_pipelines(VkDevice, VkPipelineCache, uint32_t, const VkComputePipelineCreateInfo*, const VkAllocationCallbacks*, VkPipeline*) { return VK_SUCCESS; }
 #include "vsync_dispatch_under_test.inc"
@@ -816,9 +818,80 @@ void scenarios() {
         cleanup(d);
     }
 }
+void dispatch_spec_checks() {
+    auto saved_gipa = R.gipa.load();
+    auto saved_gdpa = R.gdpa.load();
+    auto saved_ci = R.create_instance.load();
+    auto saved_di = R.destroy_instance.load();
+    auto saved_present = R.present.load();
+
+    // Null underlying resolvers must not crash.
+    R.gipa = nullptr; R.gdpa = nullptr;
+    check(hk_gipa(info().Instance, "vkGetInstanceProcAddr") == nullptr, "hk_gipa handles null underlying R.gipa");
+    check(hk_gdpa(info().Device, "vkQueuePresentKHR") == nullptr, "hk_gdpa handles null underlying R.gdpa");
+
+    static auto dummy_fn = +[]() {};
+    static auto fake_enum_inst = +[](uint32_t*) -> VkResult { return VK_SUCCESS; };
+    static auto fake_di = +[](VkInstance, const VkAllocationCallbacks*) {};
+    // Non-compliant underlying resolvers returning non-null for every name to verify Kiln's spec guards.
+    R.gipa = +[](VkInstance, const char* name) -> PFN_vkVoidFunction {
+        if (!name) return nullptr;
+        if (std::strcmp(name, "vkEnumerateInstanceVersion") == 0)
+            return reinterpret_cast<PFN_vkVoidFunction>(fake_enum_inst);
+        if (std::strcmp(name, "vkDestroyInstance") == 0)
+            return reinterpret_cast<PFN_vkVoidFunction>(fake_di);
+        return reinterpret_cast<PFN_vkVoidFunction>(dummy_fn);
+    };
+    R.gdpa = +[](VkDevice, const char* name) -> PFN_vkVoidFunction {
+        return name ? reinterpret_cast<PFN_vkVoidFunction>(dummy_fn) : nullptr;
+    };
+    R.create_instance = nullptr;
+    R.destroy_instance = nullptr;
+    R.present = nullptr;
+
+    check(hk_gipa(info().Instance, nullptr) == nullptr, "hk_gipa handles null name");
+    check(hk_gdpa(info().Device, nullptr) == nullptr, "hk_gdpa handles null name");
+    check(hk_gdpa(VK_NULL_HANDLE, "vkQueuePresentKHR") == nullptr, "hk_gdpa handles null device");
+
+    check(hk_gipa(VK_NULL_HANDLE, "vkGetInstanceProcAddr") == reinterpret_cast<PFN_vkVoidFunction>(hk_gipa),
+          "vkGetInstanceProcAddr(NULL, vkGetInstanceProcAddr) returns wrapped gipa");
+    check(hk_gipa(VK_NULL_HANDLE, "vkCreateInstance") == reinterpret_cast<PFN_vkVoidFunction>(hk_create_instance),
+          "vkGetInstanceProcAddr(NULL, vkCreateInstance) returns wrapped create_instance");
+    check(hk_gipa(VK_NULL_HANDLE, "vkEnumerateInstanceVersion") == reinterpret_cast<PFN_vkVoidFunction>(fake_enum_inst),
+          "vkGetInstanceProcAddr(NULL, vkEnumerateInstanceVersion) passes through global command");
+    check(hk_gipa(VK_NULL_HANDLE, "vkDestroyInstance") == nullptr,
+          "vkGetInstanceProcAddr(NULL, vkDestroyInstance) returns NULL");
+    check(hk_gipa(VK_NULL_HANDLE, "vkGetDeviceProcAddr") == nullptr,
+          "vkGetInstanceProcAddr(NULL, vkGetDeviceProcAddr) returns NULL");
+    check(hk_gipa(VK_NULL_HANDLE, "vkCreateDevice") == nullptr,
+          "vkGetInstanceProcAddr(NULL, vkCreateDevice) returns NULL");
+    check(hk_gipa(VK_NULL_HANDLE, "vkQueuePresentKHR") == nullptr && R.present.load() == nullptr,
+          "vkGetInstanceProcAddr(NULL, vkQueuePresentKHR) returns NULL without populating R.present");
+
+    check(hk_gipa(info().Instance, "vkDestroyInstance") == reinterpret_cast<PFN_vkVoidFunction>(hk_destroy_instance),
+          "vkGetInstanceProcAddr(inst, vkDestroyInstance) returns wrapped destroy_instance");
+    check(R.destroy_instance.load() == fake_di,
+          "vkGetInstanceProcAddr(inst, vkDestroyInstance) records real destroy_instance");
+
+    check(hk_gdpa(info().Device, "vkDestroyInstance") == nullptr,
+          "vkGetDeviceProcAddr(dev, vkDestroyInstance) returns NULL per Vulkan spec");
+    check(hk_gdpa(info().Device, "vkCreateInstance") == nullptr,
+          "vkGetDeviceProcAddr(dev, vkCreateInstance) returns NULL per Vulkan spec");
+    check(hk_gdpa(info().Device, "vkGetInstanceProcAddr") == nullptr,
+          "vkGetDeviceProcAddr(dev, vkGetInstanceProcAddr) returns NULL per Vulkan spec");
+    check(hk_gdpa(info().Device, "vkCreateDevice") == nullptr,
+          "vkGetDeviceProcAddr(dev, vkCreateDevice) returns NULL per Vulkan spec");
+    check(hk_gdpa(info().Device, "vkCreateWin32SurfaceKHR") == nullptr,
+          "vkGetDeviceProcAddr(dev, vkCreateWin32SurfaceKHR) returns NULL per Vulkan spec");
+    check(hk_gdpa(info().Device, "vkGetDeviceProcAddr") == reinterpret_cast<PFN_vkVoidFunction>(hk_gdpa),
+          "vkGetDeviceProcAddr(dev, vkGetDeviceProcAddr) returns wrapped gdpa");
+
+    R.gipa = saved_gipa; R.gdpa = saved_gdpa;
+    R.create_instance = saved_ci; R.destroy_instance = saved_di; R.present = saved_present;
+}
 } // namespace bridge
 int main() {
-    bridge::scenarios(); bridge::additional_scenarios();
+    bridge::scenarios(); bridge::additional_scenarios(); bridge::dispatch_spec_checks();
     std::printf("vk_vsync: %d checks, %d failures\n", checks, errors);
     return errors ? 1 : 0;
 }

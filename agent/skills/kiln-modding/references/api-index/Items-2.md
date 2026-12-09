@@ -1,5 +1,18 @@
 # Items (Kiln.Items): part 2 of 2
 
+## ItemMoveCause — How Kiln learned that a followed item moved (`ItemMovedEvent.Cause`).
+enum: Transaction, Transfer, Observed
+
+## ItemMovedEvent — A followed item moved: another holder or another slot.
+- `Cause { get; } -> ItemMoveCause` — How Kiln learned it.
+- `From { get; } -> ItemLocation` — Where it was when Kiln saw it last.
+- `Item { get; } -> ItemInstanceRef` — The item (the same entity and stamp before and after).
+- `Step { get; } -> ulong` — The step it was reported in.
+- `To { get; } -> ItemLocation` — Where it is now.
+
+## ItemRarity — The rarity of an item, from Common (the lowest) to Legendary (the highest).
+enum: Common, Uncommon, Rare, Epic, Legendary
+
 ## Items — Items in inventories: give and take (stacks and gear with a level and rarity), read an entity's inventory, and the game's item catalog.
 - `static All { get; } -> IReadOnlyList<ItemInfo>` — Every item of the server world's registry, sorted by debug name; empty until the world has loaded its items (a few...
 - `static ArmorAvailable { get; } -> bool` `0.2.12` — True when `Items.SetArmor` can act (capability `items.gear.armor`).

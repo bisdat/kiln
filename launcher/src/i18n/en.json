@@ -8918,5 +8918,41 @@
     "saveAction": "Apply save setting",
     "enabledToast": "{name} now uses its own worlds & characters",
     "disabledToast": "{name} now uses shared worlds & characters"
+  },
+  "liveNotice": {
+    "regionLabel": "Live updates and announcements",
+    "pillUpdateAvailable": "UPDATE AVAILABLE",
+    "pillDownloading": "DOWNLOADING",
+    "pillUpdateReady": "UPDATE READY",
+    "pillUpdated": "UPDATED",
+    "pillNexusUpdate": "NEW VERSION ON NEXUS",
+    "pillInfo": "NOTICE",
+    "pillWarning": "WARNING",
+    "pillCritical": "ALERT",
+    "updateAvailable": "Kiln {version} is available",
+    "downloading": "Downloading Kiln {version}",
+    "downloadingProgress": "Downloading Kiln {version}: {progress}",
+    "updateReady": "Kiln {version} is ready to apply",
+    "justUpdated": "Updated to Kiln {version}",
+    "nexusAvailable": "Kiln {version} is available on Nexus Mods",
+    "updateNow": "Update",
+    "downloadNow": "Download",
+    "releaseNotes": "Release notes",
+    "restartNow": "Update & Restart",
+    "later": "Later",
+    "ackOk": "OK",
+    "openNexus": "Open Nexus Mods",
+    "dismiss": "Dismiss",
+    "moreCount": {
+      "one": "+{count} more notice",
+      "other": "+{count} more notices"
+    },
+    "moreHeading": "Active notices",
+    "notesModalTitle": "Kiln {version} release notes",
+    "notesEmpty": "No summary was provided for this release.",
+    "openFullNotes": "Open full notes",
+    "close": "Close",
+    "installFailed": "Could not start the launcher update.",
+    "restartFailed": "Could not restart into the update."
   }
 }

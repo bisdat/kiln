@@ -542,7 +542,7 @@
     "native/services/ui/game.cpp:624": "cst(\"ui/ui.data\", &L",
     "native/services/ui/game.cpp:636-639": "const bool page = page_install",
     "native/services/ui/game.cpp:637": "const bool popups = popups_install",
-    "native/services/ui/input.cpp:815-836": "std::unordered_map<KilnHandle, std::shared_ptr<PointerSub",
+    "native/services/ui/input.cpp:985-1006": "std::unordered_map<KilnHandle, std::shared_ptr<PointerSub",
     "native/services/ui/tests/ui_entity_screens_nav_sigdb_test.py:1": "#!/usr/bin/env python3",
     "native/services/ui/tests/ui_entity_screens_v2_sigdb_test.py:1": "#!/usr/bin/env python3",
     "native/services/vfx/vfx.cpp:151": "return kiln_caps_held",

@@ -58,6 +58,7 @@
 #include "vk_external.h"
 #include "vk_hooks.h"
 #include "vk_present.h"
+#include "vk_rtss_stubs.h"
 #include "vk_memory_budget.h"
 #include "vk_swap_resources.h"
 #include "vk_work_gate.h"
@@ -1085,6 +1086,33 @@ bool run_pre_overlay(VkQueue queue, const VkPresentInfoKHR* info, VkSemaphore* w
 // ---------------------------------------------------------------------------------------------------------------
 // Detours
 
+// Aliases prevent host test extractors (vk_vsync_test.sh / vk_upload_test.sh) from matching forward decls by literal return type.
+namespace rtss_decl {
+using Void = void;
+using Result = VkResult;
+using VoidFn = PFN_vkVoidFunction;
+}  // namespace rtss_decl
+KUI_VK_NOINLINE rtss_decl::VoidFn VKAPI_CALL hk_gdpa(VkDevice dev, const char* name);
+KUI_VK_NOINLINE rtss_decl::VoidFn VKAPI_CALL hk_gipa(VkInstance inst, const char* name);
+KUI_VK_NOINLINE rtss_decl::Result VKAPI_CALL hk_create_instance(const VkInstanceCreateInfo* ci, const VkAllocationCallbacks* a, VkInstance* out);
+KUI_VK_NOINLINE rtss_decl::Void VKAPI_CALL hk_destroy_instance(VkInstance inst, const VkAllocationCallbacks* a);
+KUI_VK_NOINLINE rtss_decl::Result VKAPI_CALL hk_create_device(VkPhysicalDevice phys, const VkDeviceCreateInfo* ci, const VkAllocationCallbacks* a,
+                                                            VkDevice* out);
+KUI_VK_NOINLINE rtss_decl::Void VKAPI_CALL hk_destroy_device(VkDevice dev, const VkAllocationCallbacks* a);
+KUI_VK_NOINLINE rtss_decl::Void VKAPI_CALL hk_get_queue(VkDevice dev, uint32_t family, uint32_t index, VkQueue* out);
+KUI_VK_NOINLINE rtss_decl::Void VKAPI_CALL hk_get_queue2(VkDevice dev, const VkDeviceQueueInfo2* info, VkQueue* out);
+KUI_VK_NOINLINE rtss_decl::Result VKAPI_CALL hk_create_surface(VkInstance inst, const VkWin32SurfaceCreateInfoKHR* ci, const VkAllocationCallbacks* a,
+                                                             VkSurfaceKHR* out);
+KUI_VK_NOINLINE rtss_decl::Result VKAPI_CALL hk_create_shader_module(VkDevice dev, const VkShaderModuleCreateInfo* info, const VkAllocationCallbacks* a,
+                                                                   VkShaderModule* out);
+KUI_VK_NOINLINE rtss_decl::Result VKAPI_CALL hk_create_compute_pipelines(VkDevice dev, VkPipelineCache cache, uint32_t count,
+                                                                       const VkComputePipelineCreateInfo* infos, const VkAllocationCallbacks* a,
+                                                                       VkPipeline* out);
+KUI_VK_NOINLINE rtss_decl::Result VKAPI_CALL hk_create_swapchain(VkDevice dev, const VkSwapchainCreateInfoKHR* ci, const VkAllocationCallbacks* a,
+                                                               VkSwapchainKHR* out);
+KUI_VK_NOINLINE rtss_decl::Void VKAPI_CALL hk_destroy_swapchain(VkDevice dev, VkSwapchainKHR sc, const VkAllocationCallbacks* a);
+KUI_VK_NOINLINE rtss_decl::Result VKAPI_CALL hk_present(VkQueue queue, const VkPresentInfoKHR* info);
+
 VkResult VKAPI_CALL hk_create_instance(const VkInstanceCreateInfo* ci, const VkAllocationCallbacks* a, VkInstance* out) {
     // the upscaler backend's library making an instance of its own while Kiln asks it for its needs (inside the game's
     // vkCreateInstance, upscale_reentry.h): straight to the real function, not the game's instance
@@ -1721,48 +1749,95 @@ VkResult VKAPI_CALL hk_present(VkQueue queue, const VkPresentInfoKHR* info) {
 }
 
 // Windows (Khronos loader): hand out Kiln's functions for the names it needs.
+#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
+KUI_VK_RTSS_STUB(rtss_hk_gipa, PFN_vkVoidFunction, (VkInstance inst, const char* name), hk_gipa)
+KUI_VK_RTSS_STUB(rtss_hk_gdpa, PFN_vkVoidFunction, (VkDevice dev, const char* name), hk_gdpa)
+KUI_VK_RTSS_STUB(rtss_hk_create_instance, VkResult, (const VkInstanceCreateInfo* ci, const VkAllocationCallbacks* a, VkInstance* out),
+                 hk_create_instance)
+KUI_VK_RTSS_STUB(rtss_hk_destroy_instance, void, (VkInstance inst, const VkAllocationCallbacks* a), hk_destroy_instance)
+KUI_VK_RTSS_STUB(rtss_hk_create_device, VkResult,
+                 (VkPhysicalDevice phys, const VkDeviceCreateInfo* ci, const VkAllocationCallbacks* a, VkDevice* out), hk_create_device)
+KUI_VK_RTSS_STUB(rtss_hk_destroy_device, void, (VkDevice dev, const VkAllocationCallbacks* a), hk_destroy_device)
+KUI_VK_RTSS_STUB(rtss_hk_get_queue, void, (VkDevice dev, uint32_t family, uint32_t index, VkQueue* out), hk_get_queue)
+KUI_VK_RTSS_STUB(rtss_hk_get_queue2, void, (VkDevice dev, const VkDeviceQueueInfo2* info, VkQueue* out), hk_get_queue2)
+KUI_VK_RTSS_STUB(rtss_hk_create_swapchain, VkResult,
+                 (VkDevice dev, const VkSwapchainCreateInfoKHR* ci, const VkAllocationCallbacks* a, VkSwapchainKHR* out), hk_create_swapchain)
+KUI_VK_RTSS_STUB(rtss_hk_destroy_swapchain, void, (VkDevice dev, VkSwapchainKHR sc, const VkAllocationCallbacks* a), hk_destroy_swapchain)
+KUI_VK_RTSS_STUB(rtss_hk_present, VkResult, (VkQueue queue, const VkPresentInfoKHR* info), hk_present)
+KUI_VK_RTSS_STUB(rtss_hk_create_surface, VkResult,
+                 (VkInstance inst, const VkWin32SurfaceCreateInfoKHR* ci, const VkAllocationCallbacks* a, VkSurfaceKHR* out), hk_create_surface)
+KUI_VK_RTSS_STUB(rtss_hk_create_shader_module, VkResult,
+                 (VkDevice dev, const VkShaderModuleCreateInfo* info, const VkAllocationCallbacks* a, VkShaderModule* out),
+                 hk_create_shader_module)
+KUI_VK_RTSS_STUB(rtss_hk_create_compute_pipelines, VkResult,
+                 (VkDevice dev, VkPipelineCache cache, uint32_t count, const VkComputePipelineCreateInfo* infos,
+                  const VkAllocationCallbacks* a, VkPipeline* out),
+                 hk_create_compute_pipelines)
+#endif
+
 PFN_vkVoidFunction swap_in(const char* name, PFN_vkVoidFunction real) {
+#ifndef KUI_VK_ENTRY
+#define KUI_VK_ENTRY(fn) (&fn)
+#endif
     if (!real || !name) return real;
-#define KUI_SWAP(n, field, hk)                                                               \
-    if (std::strcmp(name, n) == 0) {                                                         \
-        auto empty = decltype(R.field.load()){nullptr};                                      \
-        if (real != reinterpret_cast<PFN_vkVoidFunction>(&hk))                               \
-            R.field.compare_exchange_strong(empty, reinterpret_cast<decltype(empty)>(real)); \
-        return R.field ? reinterpret_cast<PFN_vkVoidFunction>(&hk) : nullptr;                 \
+#define KUI_SWAP(n, field, hk)                                                                         \
+    if (std::strcmp(name, n) == 0) {                                                                   \
+        auto empty = decltype(R.field.load()){nullptr};                                                \
+        if (real != reinterpret_cast<PFN_vkVoidFunction>(KUI_VK_ENTRY(hk)))                            \
+            R.field.compare_exchange_strong(empty, reinterpret_cast<decltype(empty)>(real));           \
+        return R.field ? reinterpret_cast<PFN_vkVoidFunction>(KUI_VK_ENTRY(hk)) : nullptr;             \
     }
-    KUI_SWAP("vkCreateDevice", create_device, hk_create_device)
+    // Device-level commands only (instance and global commands are resolved exclusively in hk_gipa).
     KUI_SWAP("vkDestroyDevice", destroy_device, hk_destroy_device)
     KUI_SWAP("vkGetDeviceQueue", get_queue, hk_get_queue)
     KUI_SWAP("vkGetDeviceQueue2", get_queue2, hk_get_queue2)
     KUI_SWAP("vkCreateSwapchainKHR", create_swapchain, hk_create_swapchain)
     KUI_SWAP("vkDestroySwapchainKHR", destroy_swapchain, hk_destroy_swapchain)
     KUI_SWAP("vkQueuePresentKHR", present, hk_present)
-    KUI_SWAP("vkCreateWin32SurfaceKHR", create_surface, hk_create_surface)
     if (fog_shader_on()) {  // the fog shader patch (kiln#203): only when it is on
         KUI_SWAP("vkCreateShaderModule", create_shader_module, hk_create_shader_module)
         KUI_SWAP("vkCreateComputePipelines", create_compute_pipelines, hk_create_compute_pipelines)
     }
-#undef KUI_SWAP
-    if (std::strcmp(name, "vkGetDeviceProcAddr") == 0) return real;  // the wrapped one is returned below
     return real;
 }
 
+bool is_non_device_vk(const char* name) {
+    return std::strcmp(name, "vkGetInstanceProcAddr") == 0 || std::strcmp(name, "vkCreateInstance") == 0 ||
+           std::strcmp(name, "vkDestroyInstance") == 0 || std::strcmp(name, "vkCreateDevice") == 0 ||
+           std::strcmp(name, "vkCreateWin32SurfaceKHR") == 0;
+}
+
 PFN_vkVoidFunction VKAPI_CALL hk_gdpa(VkDevice dev, const char* name) {
-    return swap_in(name, R.gdpa.load()(dev, name));
+    const auto gdpa = R.gdpa.load();
+    if (!gdpa || !dev || !name) return nullptr;
+    // Per Vulkan spec, vkGetDeviceProcAddr must return NULL for global and instance-level commands.
+    if (is_non_device_vk(name)) return nullptr;
+    const PFN_vkVoidFunction real = gdpa(dev, name);
+    if (std::strcmp(name, "vkGetDeviceProcAddr") == 0 && real)
+        return R.gdpa ? reinterpret_cast<PFN_vkVoidFunction>(KUI_VK_ENTRY(hk_gdpa)) : real;
+    return swap_in(name, real);
 }
 
 PFN_vkVoidFunction VKAPI_CALL hk_gipa(VkInstance inst, const char* name) {
-    PFN_vkVoidFunction real = R.gipa.load()(inst, name);
-    if (name && std::strcmp(name, "vkGetDeviceProcAddr") == 0 && real)
-        return R.gdpa ? reinterpret_cast<PFN_vkVoidFunction>(&hk_gdpa) : real;
-    if (name && std::strcmp(name, "vkCreateInstance") == 0 && real) {
-        PFN_vkCreateInstance empty = nullptr;
-        if (real != reinterpret_cast<PFN_vkVoidFunction>(&hk_create_instance))
-            R.create_instance.compare_exchange_strong(empty, reinterpret_cast<PFN_vkCreateInstance>(real));
-        return R.create_instance ? reinterpret_cast<PFN_vkVoidFunction>(&hk_create_instance) : nullptr;
+    const auto gipa = R.gipa.load();
+    if (!gipa || !name) return nullptr;
+    const PFN_vkVoidFunction real = gipa(inst, name);
+    if (!real) return nullptr;
+    if (std::strcmp(name, "vkGetInstanceProcAddr") == 0)
+        return R.gipa ? reinterpret_cast<PFN_vkVoidFunction>(KUI_VK_ENTRY(hk_gipa)) : real;
+    KUI_SWAP("vkCreateInstance", create_instance, hk_create_instance)
+    if (!inst) {
+        // Per Vulkan spec, vkGetInstanceProcAddr(NULL, ...) only resolves global commands.
+        return std::strncmp(name, "vkEnumerateInstance", 19) == 0 ? real : nullptr;
     }
+    if (std::strcmp(name, "vkGetDeviceProcAddr") == 0)
+        return R.gdpa ? reinterpret_cast<PFN_vkVoidFunction>(KUI_VK_ENTRY(hk_gdpa)) : real;
+    KUI_SWAP("vkDestroyInstance", destroy_instance, hk_destroy_instance)
+    KUI_SWAP("vkCreateDevice", create_device, hk_create_device)
+    KUI_SWAP("vkCreateWin32SurfaceKHR", create_surface, hk_create_surface)
     return swap_in(name, real);
 }
+#undef KUI_SWAP
 
 // LoadLibraryExW can return inside another loader operation or a Vulkan call. Never wait for another installer
 // while holding those locks, or re-enter installation on the same thread. This mutex does not protect detour calls:
@@ -2024,10 +2099,11 @@ bool enable_hook(const PreparedHook& p) {
 void prepare_fog_shader_hooks(HMODULE vulkan, bool& attempted, std::vector<PreparedHook>& prepared) {
     if (!fog_shader_on()) return;
     auto P = [&](const char* n) { return reinterpret_cast<void*>(GetProcAddress(vulkan, n)); };
-    hook(h_create_shader_module, P("vkCreateShaderModule"), reinterpret_cast<void*>(&hk_create_shader_module), R.create_shader_module,
-         "vkCreateShaderModule", attempted, prepared, false);
-    hook(h_create_compute_pipelines, P("vkCreateComputePipelines"), reinterpret_cast<void*>(&hk_create_compute_pipelines),
-         R.create_compute_pipelines, "vkCreateComputePipelines", attempted, prepared, false);
+    hook(h_create_shader_module, P("vkCreateShaderModule"), reinterpret_cast<void*>(KUI_VK_ENTRY(hk_create_shader_module)),
+         R.create_shader_module, "vkCreateShaderModule", attempted, prepared, false);
+    hook(h_create_compute_pipelines, P("vkCreateComputePipelines"),
+         reinterpret_cast<void*>(KUI_VK_ENTRY(hk_create_compute_pipelines)), R.create_compute_pipelines,
+         "vkCreateComputePipelines", attempted, prepared, false);
 }
 
 }  // namespace
@@ -2066,20 +2142,30 @@ bool vk_install() {
     // Prepare every original before enabling ANY new hook: a concurrent Windows proc-address lookup or device
     // creation must not observe null/stale resolver/command originals halfway through an install.
     if (!wine) {
-        ok &= hook(h_gdpa, P("vkGetDeviceProcAddr"), reinterpret_cast<void*>(&hk_gdpa), R.gdpa, "vkGetDeviceProcAddr", attempted, prepared);
-        ok &= hook(h_gipa, P("vkGetInstanceProcAddr"), reinterpret_cast<void*>(&hk_gipa), R.gipa, "vkGetInstanceProcAddr", attempted, prepared);
+        ok &= hook(h_gdpa, P("vkGetDeviceProcAddr"), reinterpret_cast<void*>(KUI_VK_ENTRY(hk_gdpa)), R.gdpa, "vkGetDeviceProcAddr", attempted, prepared);
+        ok &= hook(h_gipa, P("vkGetInstanceProcAddr"), reinterpret_cast<void*>(KUI_VK_ENTRY(hk_gipa)), R.gipa, "vkGetInstanceProcAddr", attempted, prepared);
     }
-    const bool instance_ok = hook(h_create_instance, P("vkCreateInstance"), reinterpret_cast<void*>(&hk_create_instance), R.create_instance, "vkCreateInstance", attempted, prepared, wine);
+    const bool instance_ok = hook(h_create_instance, P("vkCreateInstance"), reinterpret_cast<void*>(KUI_VK_ENTRY(hk_create_instance)),
+                                  R.create_instance, "vkCreateInstance", attempted, prepared, wine);
     if (wine) ok &= instance_ok;
-    hook(h_destroy_instance, P("vkDestroyInstance"), reinterpret_cast<void*>(&hk_destroy_instance), R.destroy_instance, "vkDestroyInstance", attempted, prepared, false);
-    ok &= hook(h_create_device, P("vkCreateDevice"), reinterpret_cast<void*>(&hk_create_device), R.create_device, "vkCreateDevice", attempted, prepared);
-    ok &= hook(h_destroy_device, P("vkDestroyDevice"), reinterpret_cast<void*>(&hk_destroy_device), R.destroy_device, "vkDestroyDevice", attempted, prepared);
-    ok &= hook(h_get_queue, P("vkGetDeviceQueue"), reinterpret_cast<void*>(&hk_get_queue), R.get_queue, "vkGetDeviceQueue", attempted, prepared);
-    hook(h_get_queue2, P("vkGetDeviceQueue2"), reinterpret_cast<void*>(&hk_get_queue2), R.get_queue2, "vkGetDeviceQueue2", attempted, prepared, false);
-    ok &= hook(h_create_swapchain, P("vkCreateSwapchainKHR"), reinterpret_cast<void*>(&hk_create_swapchain), R.create_swapchain, "vkCreateSwapchainKHR", attempted, prepared);
-    ok &= hook(h_destroy_swapchain, P("vkDestroySwapchainKHR"), reinterpret_cast<void*>(&hk_destroy_swapchain), R.destroy_swapchain, "vkDestroySwapchainKHR", attempted, prepared);
-    ok &= hook(h_present, P("vkQueuePresentKHR"), reinterpret_cast<void*>(&hk_present), R.present, "vkQueuePresentKHR", attempted, prepared);
-    const bool surface_ok = hook(h_create_surface, P("vkCreateWin32SurfaceKHR"), reinterpret_cast<void*>(&hk_create_surface), R.create_surface, "vkCreateWin32SurfaceKHR", attempted, prepared, wine);
+    hook(h_destroy_instance, P("vkDestroyInstance"), reinterpret_cast<void*>(KUI_VK_ENTRY(hk_destroy_instance)),
+         R.destroy_instance, "vkDestroyInstance", attempted, prepared, false);
+    ok &= hook(h_create_device, P("vkCreateDevice"), reinterpret_cast<void*>(KUI_VK_ENTRY(hk_create_device)),
+               R.create_device, "vkCreateDevice", attempted, prepared);
+    ok &= hook(h_destroy_device, P("vkDestroyDevice"), reinterpret_cast<void*>(KUI_VK_ENTRY(hk_destroy_device)),
+               R.destroy_device, "vkDestroyDevice", attempted, prepared);
+    ok &= hook(h_get_queue, P("vkGetDeviceQueue"), reinterpret_cast<void*>(KUI_VK_ENTRY(hk_get_queue)),
+               R.get_queue, "vkGetDeviceQueue", attempted, prepared);
+    hook(h_get_queue2, P("vkGetDeviceQueue2"), reinterpret_cast<void*>(KUI_VK_ENTRY(hk_get_queue2)),
+         R.get_queue2, "vkGetDeviceQueue2", attempted, prepared, false);
+    ok &= hook(h_create_swapchain, P("vkCreateSwapchainKHR"), reinterpret_cast<void*>(KUI_VK_ENTRY(hk_create_swapchain)),
+               R.create_swapchain, "vkCreateSwapchainKHR", attempted, prepared);
+    ok &= hook(h_destroy_swapchain, P("vkDestroySwapchainKHR"), reinterpret_cast<void*>(KUI_VK_ENTRY(hk_destroy_swapchain)),
+               R.destroy_swapchain, "vkDestroySwapchainKHR", attempted, prepared);
+    ok &= hook(h_present, P("vkQueuePresentKHR"), reinterpret_cast<void*>(KUI_VK_ENTRY(hk_present)),
+               R.present, "vkQueuePresentKHR", attempted, prepared);
+    const bool surface_ok = hook(h_create_surface, P("vkCreateWin32SurfaceKHR"), reinterpret_cast<void*>(KUI_VK_ENTRY(hk_create_surface)),
+                                 R.create_surface, "vkCreateWin32SurfaceKHR", attempted, prepared, wine);
     if (wine) ok &= surface_ok;
     if (wine) prepare_fog_shader_hooks(vulkan.module, attempted, prepared);
     for (const PreparedHook& p : prepared) {

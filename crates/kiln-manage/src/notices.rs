@@ -43,10 +43,16 @@ fn lock_across_processes(path: &std::path::Path) -> Option<crate::util::LockedFi
     Some(crate::util::LockedFile(file))
 }
 
+pub(crate) fn valid_game_id(game_id: &str) -> bool {
+    !game_id.is_empty()
+        && game_id.len() <= 128
+        && game_id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && !game_id.starts_with('.')
+}
+
 fn file(dirs: &DataDirs, game_id: &str) -> Result<PathBuf> {
     // game ids are file names in installs/ already (`<id>.json`): nothing that leaves the folder
-    if game_id.is_empty() || game_id.len() > 128 || !game_id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        || game_id.starts_with('.') {
+    if !valid_game_id(game_id) {
         return Err(Error::invalid("invalid game id"));
     }
     Ok(dirs.installs().join(format!("{game_id}.notices-seen.json")))
