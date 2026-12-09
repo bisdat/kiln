@@ -64,6 +64,10 @@ internal sealed partial class PageMods : IKilnPage
     private bool _focusRow, _focusEngine, _focusTabs, _focusEntries;
     private bool _searchFocused, _searchTyping, _engineOpen;
 
+    internal const double DoubleClickMs = 500;
+    private string? _lastClickKey;
+    private double _lastClickMs = double.NegativeInfinity;
+
     /// <summary>The library's model (tests, the preview).</summary>
     internal ModsLibrary Library => _lib;
 
@@ -117,9 +121,11 @@ internal sealed partial class PageMods : IKilnPage
         if (!UiWidgets.Available)
         {
             _drawsItself = false;
+            ClearClick();
             Legacy.Draw(ui, ctx);  // an older kiln-ui.dll: today's page, as the shell would show it
             return;
         }
+        if (ctx.Entry != ShellEntry.None) ClearClick();
         _drawsItself = true;
         _inDirectory = ctx.Route == EntriesRoute;
         _t = UiGameLook.Tokens;
@@ -159,6 +165,8 @@ internal sealed partial class PageMods : IKilnPage
     // UiWidgets.HeldBack); X / Square clears a term from the focused box.
     public bool Back(ShellPageContext ctx) => !UiWidgets.Available && Legacy.Back(ctx);
 
+    public void Hidden() => ClearClick();
+
     public void Hints(ShellHintList hints, ShellPageContext ctx)
     {
         if (!UiWidgets.Available)
@@ -187,6 +195,7 @@ internal sealed partial class PageMods : IKilnPage
         if (ctx.Route.Length > 0) ctx.PopToRoot();
         _lib.Want(engine, mod);
         _focusRow = true;
+        ClearClick();
         return true;
     }
 
@@ -241,6 +250,44 @@ internal sealed partial class PageMods : IKilnPage
     // the Settings page's one definition (typed configs, Ui.AddConfigPage pages and settings action rows: SettingsOwners.Has)
     private static bool HasSettingsFor(string modId) => UiEngine.HasSettingsFor(modId);
 
+    private void ClearClick()
+    {
+        _lastClickKey = null;
+        _lastClickMs = double.NegativeInfinity;
+    }
+
+    // A mouse double-click on a mod row opens that mod's Settings page when it has one (pointer activations only; keyboard
+    // or controller navigation and clicks behind a modal only select or ignore).
+    private bool IsRowDoubleClick(UiDraw ui, ShellPageContext ctx, in UiWidgetState st, string key)
+    {
+        if (ctx.ModalUp || _engineOpen || ctx.Device == ShellDevice.Gamepad || ctx.NavVisible ||
+            ui.KeyPressed(UiKey.Enter) || !PointerOverRow(ui, st))
+        {
+            ClearClick();
+            return false;
+        }
+        var now = ctx.NowMs;
+        if (string.Equals(_lastClickKey, key, StringComparison.Ordinal) &&
+            now >= _lastClickMs && now - _lastClickMs <= DoubleClickMs)
+        {
+            ClearClick();
+            return true;
+        }
+        _lastClickKey = key;
+        _lastClickMs = now;
+        return false;
+    }
+
+    private static bool PointerOverRow(UiDraw ui, in UiWidgetState st)
+    {
+        if (st.Width > 0 && st.Height > 0)
+        {
+            if (!st.Hovered) return false;
+            if (ui.Pointer is { } p && (p.X < st.MinX || p.X > st.MaxX || p.Y < st.MinY || p.Y > st.MaxY)) return false;
+        }
+        return true;
+    }
+
     // ---- the library ----
 
     private float U(float units) => units * _s;
@@ -267,9 +314,14 @@ internal sealed partial class PageMods : IKilnPage
             if (ui.BeginChild("##kiln.mods.rows", list.Width, list.Height, UiChildFlags.NavFlattened,
                     UiWindowFlags.NoBackground | UiWindowFlags.NoScrollbar | UiWindowFlags.NoScrollWithMouse))
             {
-                if (_lib.Rows.Count == 0) Empty(ui, ctx, list);
+                if (_lib.Rows.Count == 0)
+                {
+                    ClearClick();
+                    Empty(ui, ctx, list);
+                }
                 else Rows(ui, ctx);
             }
+            else ClearClick();
             ui.EndChild();
             Foot(ui, ctx, r);
         }
@@ -326,6 +378,7 @@ internal sealed partial class PageMods : IKilnPage
             _searchFocused = true;
             ctx.Focused(FocusList);
         }
+        if (st.Clicked || st.Active) ClearClick();
         _searchTyping = st.Active;
 
         var engine = (int)_lib.Engine;
@@ -338,6 +391,7 @@ internal sealed partial class PageMods : IKilnPage
         ui.Dropdown("##kiln.mods.engine", ref engine, _engines);
         st = ui.LastWidget;
         _engineOpen = st.Active;  // its list is open: Esc / B close it (the shell waits by itself), X / S wait (Shortcuts)
+        if (st.Clicked || st.Active) ClearClick();
         if (st.Focused) ctx.Focused(FocusEngine);
 
         var tab = (int)_lib.Tab;
@@ -348,11 +402,17 @@ internal sealed partial class PageMods : IKilnPage
             _focusTabs = false;
         }
         ui.TabStrip("##kiln.mods.state", _tabs, ref tab);
-        if (ui.LastWidget.Focused) ctx.Focused(FocusTabs);
+        st = ui.LastWidget;
+        if (st.Clicked || st.Changed) ClearClick();
+        if (st.Focused) ctx.Focused(FocusTabs);
 
         var e2 = Enum.IsDefined((ModsEngine)engine) ? (ModsEngine)engine : ModsEngine.All;
         var t2 = Enum.IsDefined((ModsStateTab)tab) ? (ModsStateTab)tab : ModsStateTab.All;
-        if (_lib.SetFilters(search, e2, t2)) _lib.Update(snap, _facts);  // this frame's list shows the new matches
+        if (_lib.SetFilters(search, e2, t2))
+        {
+            ClearClick();
+            _lib.Update(snap, _facts);  // this frame's list shows the new matches
+        }
     }
 
     // The rows in view (UiScrollList: the rail, the fades, the arrows and the selection following free scrolling).
@@ -362,8 +422,13 @@ internal sealed partial class PageMods : IKilnPage
         if (_lib.TakeTop()) _list.ScrollToTop();
         _list.Selected = _lib.SelectedIndex;
         if (_lib.TakeReveal() || _focusRow) _list.Reveal();
-        if (!_list.Begin(ui, "kiln.mods.library", rows.Count, _t.Metric(UiMetric.LibraryRow))) return;
+        if (!_list.Begin(ui, "kiln.mods.library", rows.Count, _t.Metric(UiMetric.LibraryRow)))
+        {
+            ClearClick();
+            return;
+        }
         var focused = false;
+        var rowClicked = false;
         foreach (var i in _list.Visible)
         {
             if ((uint)i >= (uint)rows.Count) break;
@@ -379,14 +444,20 @@ internal sealed partial class PageMods : IKilnPage
                 Title = row.Title, Subtitle = row.Subtitle, Trailing = row.Version, Badge = row.Badge, Tone = row.Tone,
                 Icon = IconOf(row.Mod),  // the rows in view only: a texture is made the first time a row shows
             };
-            if (ui.ListRow(row.Key, content, new UiWidgetOptions { Selected = i == _list.Selected }))
+            var clicked = ui.ListRow(row.Key, content, new UiWidgetOptions { Selected = i == _list.Selected });
+            var st = ui.LastWidget;
+            if (clicked)
             {
+                rowClicked = true;
                 _list.Selected = i;
                 _lib.SelectIndex(i);
+                if (IsRowDoubleClick(ui, ctx, st, row.Key) && SettingsOf(row) is { } owner)
+                    OpenSettings(ctx, owner);
             }
-            if (ui.LastWidget.Focused) focused = true;
+            if (st.Focused) focused = true;
         }
         _list.End();
+        if (!rowClicked && (_list.SelectionMoved || _list.Selected != _lib.SelectedIndex)) ClearClick();
         if (_list.SelectionMoved || _list.Selected != _lib.SelectedIndex) _lib.SelectIndex(_list.Selected);
         if (focused || _list.Focused) ctx.Focused(FocusList);
     }
