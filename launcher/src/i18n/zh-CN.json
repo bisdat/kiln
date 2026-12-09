@@ -7929,5 +7929,56 @@
     "saveAction": "应用存档设置",
     "enabledToast": "{name} 现已使用独立世界与角色",
     "disabledToast": "{name} 现已使用共享世界与角色"
+  },
+  "saveTransfer": {
+    "title": "便携导出与导入",
+    "sub": "在 Windows、Linux 与 Steam Deck 之间迁移 Kiln 模组数据或完整存档。",
+    "exportAction": "导出...",
+    "importAction": "导入...",
+    "summaryLine": "{chars} 个角色数据 · {worlds} 个世界数据 · {saves} 个原版存档",
+    "activeProfileBadge": "配置: {name}",
+    "cloudHint": "当 Steam 云存档已自动同步原版存档时，默认仅迁移 Kiln 模组数据。",
+    "exportTitle": "导出便携存档包",
+    "exportDialogTitle": "导出 Kiln 存档迁移包",
+    "exportSubmit": "选择文件并导出...",
+    "scopeLabel": "导出范围",
+    "scopeKiln": "仅 Kiln 模组数据",
+    "scopeFull": "完整存档 + Kiln 模组数据",
+    "scopeKilnHint": "导出 Kiln 角色与世界模组数据 (kiln/data/characters, worlds, terrain 与 build regions)。适合已开启 Steam 云存档的环境。",
+    "scopeFullHint": "将 Enshrouded 原版角色与世界存档连同 Kiln 模组数据一并导出。适合重装恢复或未启用 Steam 云存档的环境。",
+    "charDataLabel": "角色模组数据",
+    "worldDataLabel": "世界模组数据",
+    "vanillaSavesLabel": "原版存档",
+    "profileLabel": "配置",
+    "totalLabel": "总计",
+    "nothingToExport": "所选导出范围内未找到任何文件。",
+    "exportedToast": {
+      "other": "已导出 {count} 个文件"
+    },
+    "importTitle": "导入便携存档包",
+    "importDialogTitle": "选择 Kiln 存档迁移包",
+    "importSubmit": "导入",
+    "chooseAnother": "选择其他文件...",
+    "dropTitle": "将迁移 .zip 拖放至此",
+    "dropHint": "在修改任何文件前，Kiln 会逐一检查并校验所有路径与校验和。",
+    "archivePathLabel": "压缩包文件",
+    "inspectAction": "检查",
+    "inspectRefusedTitle": "迁移压缩包被拒绝",
+    "crossPlatformHint": "导出自 {os}。路径将自动规范化以适配当前系统。",
+    "formatLabel": "格式",
+    "sourceOsLabel": "来源系统",
+    "exportedAtLabel": "导出时间",
+    "contentsLabel": "内容",
+    "previewContents": "{chars} 个角色数据 · {worlds} 个世界数据 · {saves} 个原版存档 (共 {total} 个，{size})",
+    "overwriteTitle": {
+      "other": "将覆盖 {count} 个现有文件"
+    },
+    "overwriteHint": "替换任何现有文件前，Kiln 都会自动创建安全备份。",
+    "overwriteConfirm": "先备份现有文件，并在导入时覆盖它们",
+    "cleanImportHint": "不会覆盖此设备上的任何现有文件。",
+    "importedToast": {
+      "other": "已导入 {count} 个文件"
+    },
+    "importedBackupDetail": "导入前安全备份: {backupId}"
   }
 }

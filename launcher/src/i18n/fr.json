@@ -7577,5 +7577,59 @@
     "saveAction": "Appliquer le réglage",
     "enabledToast": "{name} utilise maintenant ses propres mondes et personnages",
     "disabledToast": "{name} utilise maintenant les mondes et personnages partagés"
+  },
+  "saveTransfer": {
+    "title": "Export et import portables",
+    "sub": "Transférez vos données de mods Kiln ou vos sauvegardes complètes entre Windows, Linux et Steam Deck.",
+    "exportAction": "Exporter...",
+    "importAction": "Importer...",
+    "summaryLine": "{chars} données personnage · {worlds} données monde · {saves} sauvegardes de base",
+    "activeProfileBadge": "Profil : {name}",
+    "cloudHint": "Données Kiln uniquement est le choix par défaut lorsque Steam Cloud synchronise déjà vos sauvegardes.",
+    "exportTitle": "Exporter un paquet portable",
+    "exportDialogTitle": "Exporter le paquet de transfert Kiln",
+    "exportSubmit": "Choisir le fichier et exporter...",
+    "scopeLabel": "Contenu à exporter",
+    "scopeKiln": "Données de mods Kiln uniquement",
+    "scopeFull": "Sauvegardes complètes + données Kiln",
+    "scopeKilnHint": "Exporte les données de mods Kiln des personnages et mondes (kiln/data/characters, worlds, terrain et build regions). Idéal avec Steam Cloud.",
+    "scopeFullHint": "Exporte les sauvegardes de personnages et mondes Enshrouded avec les données Kiln. Idéal après réinitialisation ou sans Steam Cloud.",
+    "charDataLabel": "Données mods personnage",
+    "worldDataLabel": "Données mods monde",
+    "vanillaSavesLabel": "Sauvegardes de base",
+    "profileLabel": "Profil",
+    "totalLabel": "Total",
+    "nothingToExport": "Aucun fichier trouvé pour le périmètre sélectionné.",
+    "exportedToast": {
+      "one": "{count} fichier exporté",
+      "other": "{count} fichiers exportés"
+    },
+    "importTitle": "Importer un paquet portable",
+    "importDialogTitle": "Sélectionner le paquet de transfert Kiln",
+    "importSubmit": "Importer",
+    "chooseAnother": "Choisir un autre...",
+    "dropTitle": "Déposez un .zip de transfert ici",
+    "dropHint": "Kiln inspecte et vérifie chaque chemin et somme de contrôle avant de modifier quoi que ce soit.",
+    "archivePathLabel": "Fichier archive",
+    "inspectAction": "Inspecter",
+    "inspectRefusedTitle": "Archive de transfert refusée",
+    "crossPlatformHint": "Exporté depuis {os}. Les chemins sont normalisés automatiquement pour ce système.",
+    "formatLabel": "Format",
+    "sourceOsLabel": "Système source",
+    "exportedAtLabel": "Exporté le",
+    "contentsLabel": "Contenu",
+    "previewContents": "{chars} données personnage · {worlds} données monde · {saves} sauvegardes ({total} au total, {size})",
+    "overwriteTitle": {
+      "one": "{count} fichier existant sera remplacé",
+      "other": "{count} fichiers existants seront remplacés"
+    },
+    "overwriteHint": "Kiln crée automatiquement une sauvegarde de sécurité avant de remplacer des fichiers existants.",
+    "overwriteConfirm": "Sauvegarder les fichiers existants et les remplacer à l'import",
+    "cleanImportHint": "Aucun fichier existant sur cet appareil ne sera écrasé.",
+    "importedToast": {
+      "one": "{count} fichier importé",
+      "other": "{count} fichiers importés"
+    },
+    "importedBackupDetail": "Sauvegarde avant import : {backupId}"
   }
 }

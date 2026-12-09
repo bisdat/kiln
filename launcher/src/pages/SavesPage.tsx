@@ -8,6 +8,7 @@ import type { LogicalSaveSlot, SaveSlot } from "../api/commands";
 import { qk, useGame, useGameStatus } from "../api/hooks";
 import { ArchiveSlotModal, ProfileSavesCard, SaveArchivesCard, formatSlotLabel } from "../components/SaveArchives";
 import { SaveBackups } from "../components/SaveBackups";
+import { SaveTransferCard } from "../components/SaveTransfer";
 import { useT, type TFunction } from "../i18n";
 import { Badge, Banner, Button, Card, EmptyState, Menu, Page, PageHeader, Table, errorText, fmtAgo, fmtBytes, toast, type Column } from "../ui";
 
@@ -39,6 +40,7 @@ export default function SavesPage() {
     qc.invalidateQueries({ queryKey: qk.saves(game.id) });
     qc.invalidateQueries({ queryKey: qk.saveArchives(game.id) });
     qc.invalidateQueries({ queryKey: qk.profileSaves(game.id) });
+    qc.invalidateQueries({ queryKey: qk.saveTransferSummary(game.id) });
     qc.invalidateQueries({ queryKey: qk.backups(game.id) });
     void qc.resetQueries({ queryKey: ["saves_archive_slots", game.id] });
   };
@@ -153,6 +155,7 @@ export default function SavesPage() {
         )}
       />
       <ProfileSavesCard gameId={game.id} />
+      <SaveTransferCard gameId={game.id} running={running} onDone={refreshAll} />
       <Card
         flush
         title={t("saves.worldsAndChars")}

@@ -7577,5 +7577,59 @@
     "saveAction": "Aplicar configuração de saves",
     "enabledToast": "{name} agora usa seus próprios mundos e personagens",
     "disabledToast": "{name} agora usa mundos e personagens compartilhados"
+  },
+  "saveTransfer": {
+    "title": "Exportação e importação portátil",
+    "sub": "Transfira dados de mods do Kiln ou saves completos entre Windows, Linux e Steam Deck.",
+    "exportAction": "Exportar...",
+    "importAction": "Importar...",
+    "summaryLine": "{chars} dados de personagem · {worlds} dados de mundo · {saves} saves originais",
+    "activeProfileBadge": "Perfil: {name}",
+    "cloudHint": "Apenas dados de mods do Kiln é o padrão quando a Steam Cloud já sincroniza seus saves entre máquinas.",
+    "exportTitle": "Exportar pacote portátil de saves",
+    "exportDialogTitle": "Exportar pacote de transferência do Kiln",
+    "exportSubmit": "Escolher arquivo e exportar...",
+    "scopeLabel": "Escopo da exportação",
+    "scopeKiln": "Apenas dados de mods do Kiln",
+    "scopeFull": "Saves completos + dados de mods do Kiln",
+    "scopeKilnHint": "Exporta os dados de mods de personagens e mundos do Kiln (kiln/data/characters, worlds, terrain e build regions). Ideal com Steam Cloud.",
+    "scopeFullHint": "Exporta saves originais de personagens e mundos do Enshrouded junto com dados do Kiln. Ideal para restauração ou sem Steam Cloud.",
+    "charDataLabel": "Dados de personagem (mods)",
+    "worldDataLabel": "Dados de mundo (mods)",
+    "vanillaSavesLabel": "Saves originais",
+    "profileLabel": "Perfil",
+    "totalLabel": "Total",
+    "nothingToExport": "Nenhum arquivo encontrado para o escopo selecionado.",
+    "exportedToast": {
+      "one": "{count} arquivo exportado",
+      "other": "{count} arquivos exportados"
+    },
+    "importTitle": "Importar pacote portátil de saves",
+    "importDialogTitle": "Selecionar pacote de transferência do Kiln",
+    "importSubmit": "Importar",
+    "chooseAnother": "Escolher outro...",
+    "dropTitle": "Solte um .zip de transferência aqui",
+    "dropHint": "O Kiln inspeciona e verifica cada caminho e soma de verificação antes de alterar qualquer arquivo.",
+    "archivePathLabel": "Arquivo compactado",
+    "inspectAction": "Inspecionar",
+    "inspectRefusedTitle": "Arquivo de transferência recusado",
+    "crossPlatformHint": "Exportado no {os}. Os caminhos são normalizados automaticamente para este sistema.",
+    "formatLabel": "Formato",
+    "sourceOsLabel": "Sistema de origem",
+    "exportedAtLabel": "Exportado",
+    "contentsLabel": "Conteúdo",
+    "previewContents": "{chars} dados de personagem · {worlds} dados de mundo · {saves} saves originais ({total} no total, {size})",
+    "overwriteTitle": {
+      "one": "{count} arquivo existente será substituído",
+      "other": "{count} arquivos existentes serão substituídos"
+    },
+    "overwriteHint": "O Kiln cria um backup de segurança automático antes de substituir arquivos existentes.",
+    "overwriteConfirm": "Fazer backup dos arquivos existentes e substituí-los durante a importação",
+    "cleanImportHint": "Nenhum arquivo existente neste computador será substituído.",
+    "importedToast": {
+      "one": "{count} arquivo importado",
+      "other": "{count} arquivos importados"
+    },
+    "importedBackupDetail": "Backup de segurança antes da importação: {backupId}"
   }
 }

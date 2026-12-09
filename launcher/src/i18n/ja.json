@@ -7402,5 +7402,56 @@
     "saveAction": "セーブ設定を適用",
     "enabledToast": "{name} で専用ワールドとキャラクターを使うようにしました",
     "disabledToast": "{name} で共有ワールドとキャラクターを使うようにしました"
+  },
+  "saveTransfer": {
+    "title": "ポータブルエクスポート / インポート",
+    "sub": "Kiln の Mod データや完全なセーブデータを Windows、Linux、Steam Deck 間で移行します。",
+    "exportAction": "エクスポート...",
+    "importAction": "インポート...",
+    "summaryLine": "キャラクターデータ {chars} 件 · ワールドデータ {worlds} 件 · バニラセーブ {saves} 件",
+    "activeProfileBadge": "プロファイル: {name}",
+    "cloudHint": "Steam クラウドで通常セーブを同期している場合、既定では Kiln の Mod データのみを移行します。",
+    "exportTitle": "ポータブルセーブバンドルをエクスポート",
+    "exportDialogTitle": "Kiln セーブ移行バンドルをエクスポート",
+    "exportSubmit": "保存先を選んでエクスポート...",
+    "scopeLabel": "エクスポート範囲",
+    "scopeKiln": "Kiln Mod データのみ",
+    "scopeFull": "完全セーブ + Kiln Mod データ",
+    "scopeKilnHint": "Kiln のキャラクターとワールドの Mod データ (kiln/data/characters, worlds, terrain, build regions) を出力します。Steam クラウド利用時に最適です。",
+    "scopeFullHint": "Enshrouded 本体のキャラクターとワールドセーブも Kiln データと一緒に出力します。初期化復旧や Steam クラウド未使用時に最適です。",
+    "charDataLabel": "キャラクター Mod データ",
+    "worldDataLabel": "ワールド Mod データ",
+    "vanillaSavesLabel": "バニラセーブ",
+    "profileLabel": "プロファイル",
+    "totalLabel": "合計",
+    "nothingToExport": "選択したエクスポート範囲にファイルが見つかりませんでした。",
+    "exportedToast": {
+      "other": "{count} 個のファイルをエクスポートしました"
+    },
+    "importTitle": "ポータブルセーブバンドルをインポート",
+    "importDialogTitle": "Kiln セーブ移行バンドルを選択",
+    "importSubmit": "インポート",
+    "chooseAnother": "別のファイルを選択...",
+    "dropTitle": "移行用 .zip をここにドロップ",
+    "dropHint": "ファイルを変更する前に、Kiln がすべてのパスとチェックサムを検査して検証します。",
+    "archivePathLabel": "アーカイブファイル",
+    "inspectAction": "検査",
+    "inspectRefusedTitle": "移行アーカイブが拒否されました",
+    "crossPlatformHint": "{os} でエクスポートされました。このシステム向けにパスが自動正規化されます。",
+    "formatLabel": "形式",
+    "sourceOsLabel": "出力元 OS",
+    "exportedAtLabel": "エクスポート日時",
+    "contentsLabel": "内容",
+    "previewContents": "キャラクター {chars} · ワールド {worlds} · バニラセーブ {saves} (合計 {total} 件、{size})",
+    "overwriteTitle": {
+      "other": "{count} 個の既存ファイルが上書きされます"
+    },
+    "overwriteHint": "既存ファイルを置き換える前に、Kiln が自動で安全バックアップを作成します。",
+    "overwriteConfirm": "既存ファイルをバックアップしてから上書きインポートする",
+    "cleanImportHint": "この環境上の既存ファイルは上書きされません。",
+    "importedToast": {
+      "other": "{count} 個のファイルをインポートしました"
+    },
+    "importedBackupDetail": "インポート前の安全バックアップ: {backupId}"
   }
 }

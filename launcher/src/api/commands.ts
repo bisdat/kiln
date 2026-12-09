@@ -1425,6 +1425,63 @@ export interface SetIsolationResult {
   backupId?: string | null;
   steamCloudWarning: boolean;
 }
+export type TransferScope = "kiln-only" | "full";
+export interface TransferProfileMeta {
+  id: ProfileId;
+  name: string;
+  isolatedSaves: boolean;
+  dataDir: "shared" | "profile";
+}
+export interface TransferSummary {
+  characterDataFiles: number;
+  characterDataBytes: number;
+  worldDataFiles: number;
+  worldDataBytes: number;
+  vanillaSaveFiles: number;
+  vanillaSaveBytes: number;
+  steamCloud: boolean;
+  profile?: TransferProfileMeta | null;
+}
+export interface TransferExportResult {
+  path: string;
+  scope: TransferScope;
+  files: number;
+  bytes: number;
+  archiveBytes: number;
+  characterDataFiles: number;
+  worldDataFiles: number;
+  vanillaSaveFiles: number;
+}
+export interface TransferInspectResult {
+  format: number;
+  scope: TransferScope;
+  created: string;
+  sourceOs: string;
+  sourcePlatform: Platform;
+  sourceGameId: string;
+  kilnVersion?: string | null;
+  profile?: TransferProfileMeta | null;
+  totalFiles: number;
+  totalBytes: number;
+  characterDataFiles: number;
+  worldDataFiles: number;
+  vanillaSaveFiles: number;
+  overwriteCount: number;
+  overwriteFiles: string[];
+  steamCloudWarning: boolean;
+  crossPlatform: boolean;
+}
+export interface TransferImportResult {
+  scope: TransferScope;
+  importedFiles: number;
+  importedBytes: number;
+  characterDataFiles: number;
+  worldDataFiles: number;
+  vanillaSaveFiles: number;
+  overwrittenFiles: number;
+  backupId?: string | null;
+  steamCloudWarning: boolean;
+}
 export interface EditorSaveFile {
   path: string;
   file: string;
@@ -2931,6 +2988,14 @@ export const savesProfileSetIsolation = (
   isolated: boolean,
   seedMode: SeedMode | null = null,
 ) => call<SetIsolationResult>("saves_profile_set_isolation", { profileId, gameId, isolated, seedMode });
+export const savesTransferSummary = (gameId: GameId) =>
+  call<TransferSummary>("saves_transfer_summary", { gameId });
+export const savesExportTransfer = (gameId: GameId, path: string, scope: TransferScope) =>
+  call<TransferExportResult>("saves_export_transfer", { gameId, path, scope });
+export const savesInspectTransfer = (gameId: GameId, path: string) =>
+  call<TransferInspectResult>("saves_inspect_transfer", { gameId, path });
+export const savesImportTransfer = (gameId: GameId, path: string, allowOverwrite: boolean) =>
+  call<TransferImportResult>("saves_import_transfer", { gameId, path, allowOverwrite });
 
 // editor.rs (the vendored Save Editor's commands)
 const bytes = (data: Uint8Array | number[]) => (data instanceof Uint8Array ? Array.from(data) : data);
@@ -3260,6 +3325,7 @@ export const COMMANDS = [
   "saves_list", "saves_backups", "saves_backup", "saves_restore", "saves_delete",
   "saves_slots", "saves_archives", "saves_archive", "saves_archive_slots", "saves_archive_restore", "saves_archive_delete",
   "saves_profile_status", "saves_profile_set_isolation",
+  "saves_transfer_summary", "saves_export_transfer", "saves_inspect_transfer", "saves_import_transfer",
   "editor_list_saves", "editor_file_info", "editor_read_file", "editor_zstd_decompress", "editor_zstd_compress",
   "editor_game_running", "editor_backup_file", "editor_write_save", "editor_list_backups", "editor_restore_backup", "editor_open_backups",
   "editor_storage_read", "editor_return_storage",

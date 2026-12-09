@@ -7577,5 +7577,59 @@
     "saveAction": "Spielstand-Einstellung anwenden",
     "enabledToast": "{name} nutzt jetzt eigene Welten & Charaktere",
     "disabledToast": "{name} nutzt jetzt gemeinsame Welten & Charaktere"
+  },
+  "saveTransfer": {
+    "title": "Portabler Export & Import",
+    "sub": "Übertrage Kiln-Mod-Daten oder komplette Spielstände zwischen Windows, Linux und Steam Deck.",
+    "exportAction": "Exportieren...",
+    "importAction": "Importieren...",
+    "summaryLine": "{chars} Charakterdaten · {worlds} Weltdaten · {saves} Vanilla-Spielstände",
+    "activeProfileBadge": "Profil: {name}",
+    "cloudHint": "Nur Kiln-Mod-Daten ist Standard, wenn Steam Cloud deine regulären Spielstände bereits synchronisiert.",
+    "exportTitle": "Portables Spielstand-Paket exportieren",
+    "exportDialogTitle": "Kiln-Transferpaket exportieren",
+    "exportSubmit": "Datei wählen & exportieren...",
+    "scopeLabel": "Exportumfang",
+    "scopeKiln": "Nur Kiln-Mod-Daten",
+    "scopeFull": "Komplette Spielstände + Kiln-Mod-Daten",
+    "scopeKilnHint": "Exportiert Kiln-Charakter- und Welt-Mod-Daten (kiln/data/characters, worlds, terrain und build regions). Ideal mit aktiver Steam Cloud.",
+    "scopeFullHint": "Exportiert reguläre Enshrouded-Charaktere und -Welten zusammen mit Kiln-Mod-Daten. Ideal zur Wiederherstellung oder ohne Steam Cloud.",
+    "charDataLabel": "Charakter-Mod-Daten",
+    "worldDataLabel": "Welt-Mod-Daten",
+    "vanillaSavesLabel": "Reguläre Spielstände",
+    "profileLabel": "Profil",
+    "totalLabel": "Gesamt",
+    "nothingToExport": "Keine Dateien für den gewählten Exportumfang gefunden.",
+    "exportedToast": {
+      "one": "{count} Datei exportiert",
+      "other": "{count} Dateien exportiert"
+    },
+    "importTitle": "Portables Spielstand-Paket importieren",
+    "importDialogTitle": "Kiln-Transferpaket auswählen",
+    "importSubmit": "Importieren",
+    "chooseAnother": "Andere wählen...",
+    "dropTitle": "Transfer-.zip hier ablegen",
+    "dropHint": "Kiln prüft jeden Pfad und jede Prüfsumme vor dem Überschreiben.",
+    "archivePathLabel": "Archivdatei",
+    "inspectAction": "Prüfen",
+    "inspectRefusedTitle": "Transferarchiv abgelehnt",
+    "crossPlatformHint": "Exportiert unter {os}. Pfade werden automatisch für dieses System angepasst.",
+    "formatLabel": "Format",
+    "sourceOsLabel": "Quellsystem",
+    "exportedAtLabel": "Exportiert",
+    "contentsLabel": "Inhalt",
+    "previewContents": "{chars} Charakterdaten · {worlds} Weltdaten · {saves} Vanilla-Spielstände ({total} gesamt, {size})",
+    "overwriteTitle": {
+      "one": "{count} vorhandene Datei wird überschrieben",
+      "other": "{count} vorhandene Dateien werden überschrieben"
+    },
+    "overwriteHint": "Kiln erstellt vor dem Überschreiben automatisch eine Sicherheitskopie.",
+    "overwriteConfirm": "Vorhandene Dateien sichern und beim Import überschreiben",
+    "cleanImportHint": "Auf diesem Gerät werden keine vorhandenen Dateien überschrieben.",
+    "importedToast": {
+      "one": "{count} Datei importiert",
+      "other": "{count} Dateien importiert"
+    },
+    "importedBackupDetail": "Sicherung vor Import: {backupId}"
   }
 }

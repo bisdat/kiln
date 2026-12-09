@@ -355,7 +355,7 @@ fn join_rel(sub: &str, file: &str) -> String {
     }
 }
 
-fn is_kiln_dir_label(label: &str) -> bool {
+pub(super) fn is_kiln_dir_label(label: &str) -> bool {
     kiln_restore_folder(label).is_some()
 }
 
