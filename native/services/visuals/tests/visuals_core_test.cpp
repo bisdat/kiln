@@ -268,6 +268,41 @@ void test_validation_and_composition() {
     CHECK_EQ(store.clear_slot(mod_a, player, KILN_VISUAL_HEAD, 0), KILN_ERR_REVOKED);
     CHECK_EQ(store.clear_entity(mod_a, player, 0), KILN_ERR_REVOKED);
     CHECK_EQ(store.clear_owner(mod_a), KILN_ERR_REVOKED);
+
+    // get_effective validation, larger-size preservation, clear_entity layer isolation, PRESERVE_ANIM_SETS round-trip
+    CHECK_EQ(store.get_effective(player, KILN_VISUAL_HEAD, nullptr), KILN_ERR_INVALID_ARGUMENT);
+    KilnVisualOverride small_out{};
+    small_out.size = 16;
+    CHECK_EQ(store.get_effective(player, KILN_VISUAL_HEAD, &small_out), KILN_ERR_INVALID_ARGUMENT);
+    CHECK_EQ(store.get_effective(0, KILN_VISUAL_HEAD, &eff), KILN_ERR_INVALID_ARGUMENT);
+    CHECK_EQ(store.get_effective(player, KILN_VISUAL_SLOT_COUNT, &eff), KILN_ERR_INVALID_ARGUMENT);
+
+    CHECK_EQ(store.clear_slot(0, player, KILN_VISUAL_HEAD, 0), KILN_ERR_INVALID_ARGUMENT);
+    CHECK_EQ(store.clear_slot(mod_b, 0, KILN_VISUAL_HEAD, 0), KILN_ERR_INVALID_ARGUMENT);
+    CHECK_EQ(store.clear_slot(mod_b, player, KILN_VISUAL_SLOT_COUNT, 0), KILN_ERR_INVALID_ARGUMENT);
+    CHECK_EQ(store.clear_slot(mod_b, player, KILN_VISUAL_HEAD, 1u << 12), KILN_ERR_INVALID_ARGUMENT);
+    CHECK_EQ(store.clear_entity(0, player, 0), KILN_ERR_INVALID_ARGUMENT);
+    CHECK_EQ(store.clear_entity(mod_b, 0, 0), KILN_ERR_INVALID_ARGUMENT);
+    CHECK_EQ(store.clear_entity(mod_b, player, 1u << 12), KILN_ERR_INVALID_ARGUMENT);
+    CHECK_EQ(store.clear_owner(0), KILN_ERR_INVALID_ARGUMENT);
+
+    const auto main_anim = make_ov(player, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, 555, 0,
+                                   KILN_VISUAL_FLAG_PRESERVE_ANIM_SETS, 3);
+    const auto main_prev = make_ov(player, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, 666, 0,
+                                   KILN_VISUAL_FLAG_LOCAL_PREVIEW, 1);
+    CHECK_EQ(store.set(mod_b, &main_anim), KILN_OK);
+    CHECK_EQ(store.set(mod_b, &main_prev), KILN_OK);
+    KilnVisualOverride big_out{};
+    big_out.size = 64;
+    CHECK_EQ(store.get_effective(player, KILN_VISUAL_MAIN_HAND, &big_out), KILN_OK);
+    CHECK_EQ(big_out.size, 64u);
+    CHECK_EQ(big_out.item_id, 666u);
+    CHECK_EQ(store.clear_entity(mod_b, player, 0), KILN_OK); // only normal layer cleared; preview stays
+    CHECK_EQ(store.get_effective(player, KILN_VISUAL_MAIN_HAND, &big_out), KILN_OK);
+    CHECK_EQ(big_out.item_id, 666u);
+    CHECK_EQ(store.clear_entity(mod_b, player, KILN_VISUAL_FLAG_LOCAL_PREVIEW), KILN_OK);
+    CHECK_EQ(store.get_effective(player, KILN_VISUAL_MAIN_HAND, &big_out), KILN_ERR_NOT_FOUND);
+    CHECK_EQ(big_out.size, 64u);
 }
 
 void test_equipment_visuals_simulation() {
@@ -405,6 +440,38 @@ void test_equipment_visuals_simulation() {
     CHECK_EQ(out_buf[22].item_info, &shield_xmog);
     CHECK_EQ(out_buf[23].item_info, &sword_xmog);
     CHECK((hide_mask & ((1u << 22) | (1u << 23))) == 0);
+
+    // 4. Null opt_out_blend_mask path (used by equipment_visuals caller)
+    hide_mask = 0x00000001u;
+    store.apply_equipment_visuals(layout, mem, &span, &hide_mask, nullptr, &params, fake_orig_resolve, &world);
+    CHECK_EQ(out_buf[15].item_info, &helm_xmog);
+    CHECK_EQ(out_buf[22].item_info, &shield_xmog);
+    CHECK_EQ(hide_mask,
+             0x00000001u | helm_xmog.hide_mask | cloak.hide_mask | chest_xmog.hide_mask |
+                 shield_xmog.hide_mask | sword_xmog.hide_mask);
+
+    // 5. Simulated SEH memory fault still invokes orig_resolve and leaves worn slots intact
+    hide_mask = 0x00000001u;
+    blend_mask = 0x00000008u;
+    world.fail_mem = true;
+    store.apply_equipment_visuals(layout, mem, &span, &hide_mask, &blend_mask, &params, fake_orig_resolve, &world);
+    world.fail_mem = false;
+    CHECK_EQ(out_buf[15].item_info, &helm_worn);
+    CHECK_EQ(out_buf[16].item_info, &chest_worn);
+    CHECK_EQ(hide_mask, 0x00000001u | helm_worn.hide_mask | chest_worn.hide_mask | cloak.hide_mask |
+                            shield_worn.hide_mask | sword_worn.hide_mask);
+
+    // 6. Missing override item_id leaves worn item intact; missing OVERRIDE_DYE item_id clears dye safely
+    CHECK_EQ(set_ov(make_ov(entity, KILN_VISUAL_HEAD, KILN_VISUAL_ITEM, 999998u)), KILN_OK);
+    CHECK_EQ(set_ov(make_ov(entity, KILN_VISUAL_SHIELD, KILN_VISUAL_ITEM, shield_xmog.item_id, 999999u,
+                            KILN_VISUAL_FLAG_OVERRIDE_DYE)), KILN_OK);
+    hide_mask = 0;
+    blend_mask = 0;
+    store.apply_equipment_visuals(layout, mem, &span, &hide_mask, &blend_mask, &params, fake_orig_resolve, &world);
+    CHECK_EQ(out_buf[15].item_info, &helm_worn);
+    CHECK_EQ(out_buf[22].item_info, &shield_xmog);
+    CHECK_EQ(out_buf[22].dye_palette_item_id, 0u);
+    CHECK_EQ(out_buf[22].dye_item_info, nullptr);
 }
 
 void test_glider_spawn_simulation() {
@@ -475,17 +542,26 @@ void test_concurrent_rcu_reads_and_writes() {
     FakeWorld world;
     kvis::VisualMemOps mem{host_copy_in, host_copy_out, host_current_entity_id, host_item_registry_find, &world};
 
-    FakeItemInfo g1{}, g2{}, g_base{};
+    FakeItemInfo g1{}, g2{}, g_base{}, h_base{}, h1{}, h2{};
     g_base.item_id = 700; g_base.equip_slot = 35; g_base.placed_entity = {1, 1};
     g1.item_id = 701;     g1.equip_slot = 35;     g1.placed_entity = {2, 2};
     g2.item_id = 702;     g2.equip_slot = 35;     g2.placed_entity = {3, 3};
-    world.items[700] = &g_base;
-    world.items[701] = &g1;
-    world.items[702] = &g2;
+    h_base.item_id = 800; h_base.hide_mask = 0x1u; h_base.blend_shape_mask = 0x1u;
+    h1.item_id = 801;     h1.hide_mask = 0x2u;     h1.blend_shape_mask = 0x2u;
+    h2.item_id = 802;     h2.hide_mask = 0x4u;     h2.blend_shape_mask = 0x4u;
+    for (const FakeItemInfo* p : {&g_base, &g1, &g2, &h_base, &h1, &h2}) {
+        world.items[p->item_id] = p;
+    }
 
     int dummy_ctx = 1, dummy_reg = 2;
     world.ctx_entities[&dummy_ctx] = 1234;
+    world.base_slots[15].item_id = h_base.item_id;
+    world.base_slots[15].item_info = &h_base;
     FakeSpawnIter iter{&dummy_ctx, &dummy_reg};
+    FakeResolveParams eq_params{&dummy_ctx, &dummy_reg};
+
+    FakeWorld eq_world = world;
+    kvis::VisualMemOps eq_mem{host_copy_in, host_copy_out, host_current_entity_id, host_item_registry_find, &eq_world};
 
     std::atomic<bool> stop{false};
     std::vector<std::thread> readers;
@@ -500,14 +576,40 @@ void test_concurrent_rcu_reads_and_writes() {
             }
         });
     }
+    readers.emplace_back([&]() {
+        kvis::GameVisualSlot local_out[24]{};
+        kvis::GameVisualSpan local_span{local_out, 24};
+        while (!stop.load(std::memory_order_relaxed)) {
+            uint32_t hide = 0;
+            uint32_t blend = 0;
+            store.apply_equipment_visuals(layout, eq_mem, &local_span, &hide, &blend, &eq_params,
+                                          fake_orig_resolve, &eq_world);
+            assert(local_out[15].item_info == &h_base ||
+                   local_out[15].item_info == &h1 ||
+                   local_out[15].item_info == &h2);
+        }
+    });
 
     for (int i = 0; i < 400; ++i) {
         const KilnOwner o = static_cast<KilnOwner>((i % 3) + 1);
-        const uint32_t item = (i & 1) ? 701u : 702u;
-        const auto ov = make_ov(1234, KILN_VISUAL_GLIDER, KILN_VISUAL_ITEM, item, 0, 0, i % 5);
-        CHECK_EQ(store.set(o, &ov), KILN_OK);
+        const uint32_t g_item = (i & 1) ? 701u : 702u;
+        const uint32_t h_item = (i & 1) ? 801u : 802u;
+        const auto gov = make_ov(1234, KILN_VISUAL_GLIDER, KILN_VISUAL_ITEM, g_item, 0, 0, i % 5);
+        const auto hov = make_ov(1234, KILN_VISUAL_HEAD, KILN_VISUAL_ITEM, h_item, 0, 0, i % 5);
+        CHECK_EQ(store.set(o, &gov), KILN_OK);
+        CHECK_EQ(store.set(o, &hov), KILN_OK);
         if ((i % 17) == 0) {
             CHECK_EQ(store.clear_slot(o, 1234, KILN_VISUAL_GLIDER, 0), KILN_OK);
+            CHECK_EQ(store.clear_slot(o, 1234, KILN_VISUAL_HEAD, 0), KILN_OK);
+        }
+        if ((i % 20) == 19) {
+            const KilnOwner ephemeral = static_cast<KilnOwner>(10 + (i / 20));
+            const auto eov = make_ov(1234, KILN_VISUAL_GLIDER, KILN_VISUAL_ITEM, 701u, 0, 0, 10);
+            CHECK_EQ(store.set(ephemeral, &eov), KILN_OK);
+            store.retire_owner(ephemeral);
+        }
+        if ((i % 29) == 0) {
+            CHECK_EQ(store.clear_owner(o), KILN_OK);
         }
     }
     stop.store(true, std::memory_order_relaxed);

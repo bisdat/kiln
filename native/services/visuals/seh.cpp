@@ -7,8 +7,12 @@
 
 namespace kvis::seh {
 
-bool copy_in(uintptr_t addr, void* dst, size_t n) {
-    if (!addr || !dst) return false;
+namespace {
+constexpr uintptr_t kMinUserAddr = 0x10000; // kiln-game-value: not a game value: Win64 null-guard page floor
+} // namespace
+
+__declspec(noinline) bool copy_in(uintptr_t addr, void* dst, size_t n) {
+    if (addr < kMinUserAddr || !dst) return false;
     if (n == 0) return true;
     __try {
         std::memcpy(dst, reinterpret_cast<const void*>(addr), n);
@@ -18,8 +22,8 @@ bool copy_in(uintptr_t addr, void* dst, size_t n) {
     }
 }
 
-bool copy_out(uintptr_t addr, const void* src, size_t n) {
-    if (!addr || !src) return false;
+__declspec(noinline) bool copy_out(uintptr_t addr, const void* src, size_t n) {
+    if (addr < kMinUserAddr || !src) return false;
     if (n == 0) return true;
     __try {
         std::memcpy(reinterpret_cast<void*>(addr), src, n);
@@ -29,8 +33,8 @@ bool copy_out(uintptr_t addr, const void* src, size_t n) {
     }
 }
 
-bool current_entity_id(CurrentEntityIdFn fn, const void* ctx, uint32_t* out_id) {
-    if (!fn || !ctx || !out_id) return false;
+__declspec(noinline) bool current_entity_id(CurrentEntityIdFn fn, const void* ctx, uint32_t* out_id) {
+    if (!fn || reinterpret_cast<uintptr_t>(ctx) < kMinUserAddr || !out_id) return false;
     __try {
         uint32_t id = 0;
         fn(ctx, &id);
@@ -42,8 +46,8 @@ bool current_entity_id(CurrentEntityIdFn fn, const void* ctx, uint32_t* out_id) 
     }
 }
 
-bool item_registry_find(ItemRegistryFindFn fn, uint32_t item_id, const void* registry, const void** out_info) {
-    if (!fn || !registry || !out_info || item_id == 0) return false;
+__declspec(noinline) bool item_registry_find(ItemRegistryFindFn fn, uint32_t item_id, const void* registry, const void** out_info) {
+    if (!fn || reinterpret_cast<uintptr_t>(registry) < kMinUserAddr || !out_info || item_id == 0) return false;
     __try {
         const void* found = fn(item_id, registry);
         *out_info = found;

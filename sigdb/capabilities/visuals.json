@@ -23,12 +23,12 @@
             "visuals/ResolveEquipmentVisuals",
             "visuals/ResolveSpawnEntityMid"
           ],
-          "at": "native/services/visuals/visuals.cpp:302"
+          "at": "native/services/visuals/visuals.cpp:329"
         }
       ],
       "evidence": [
         "native/core/abi/services/kiln_visuals.h:25",
-        "native/services/visuals/visuals.cpp:377",
+        "native/services/visuals/visuals.cpp:415",
         "managed/services/Kiln.Visuals/VisualsNative.cs:9"
       ],
       "confidence": "checked",
@@ -51,7 +51,7 @@
         {
           "symbol": "visuals/ResolveEquipmentVisuals",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:302"
+          "at": "native/services/visuals/visuals.cpp:329"
         }
       ],
       "writes": [
@@ -74,7 +74,7 @@
         "Visuals.ClearAllLocalPreview"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:151",
+        "native/services/visuals/visuals.cpp:152",
         "native/services/visuals/visuals_core.cpp:419",
         "managed/services/Kiln.Visuals/Visuals.cs:32"
       ],
@@ -98,7 +98,7 @@
         {
           "symbol": "visuals/ResolveSpawnEntityMid",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:330"
+          "at": "native/services/visuals/visuals.cpp:362"
         }
       ],
       "writes": [
@@ -115,7 +115,7 @@
         "Visuals.Set"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:156",
+        "native/services/visuals/visuals.cpp:157",
         "native/services/visuals/visuals_core.cpp:541",
         "managed/services/Kiln.Visuals/Visuals.cs:35"
       ],

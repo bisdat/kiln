@@ -40,7 +40,21 @@
             "symbol": "visuals/ResolveEquipmentVisuals",
             "size": 2500
           },
-          "pattern": "41 0F 11 45 00 41 0F 11 4D 10 41 0F 11 7D 20 8B 86 {visuals/item.hide_mask:d32} 09 01 48 8B 4C 24 60 4D 85 F6 74 10 8B 86 {visuals/item.blend_shape_mask:d32} 41 09 06"
+          "pattern": "4F 8D 2C 64 48 89 45 14 49 C1 E5 04 0F 57 FF 4C 03 E9"
+        },
+        {
+          "scope": {
+            "symbol": "visuals/ResolveEquipmentVisuals",
+            "size": 2500
+          },
+          "pattern": "89 4C 24 44 E8 {items/ItemRegistryFind:rel32} 48 89 44 24 50 F3 0F 6F 7C 24 50"
+        },
+        {
+          "scope": {
+            "symbol": "visuals/ResolveEquipmentVisuals",
+            "size": 2500
+          },
+          "pattern": "0F 10 44 24 30 4C 8B B5 A0 00 00 00 48 89 74 24 48 0F 10 4C 24 40 41 0F 11 45 00 41 0F 11 4D 10 41 0F 11 7D 20 8B 86 {visuals/item.hide_mask:d32} 09 01 48 8B 4C 24 60 4D 85 F6 74 10 8B 86 {visuals/item.blend_shape_mask:d32} 41 09 06"
         },
         {
           "scope": {
