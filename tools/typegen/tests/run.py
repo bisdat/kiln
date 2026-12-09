@@ -495,6 +495,21 @@ def test_catalog_server_27094742_is_checked_against_its_lab():
     assert rc == 1 and "815 programs, 197 with no update; the lab's directory counted 816 and 197" in so, so + se
 
 
+def test_catalog_server_27235125_is_checked_against_its_lab():
+    # server 27235125 (41bef056..., game build 1321983): kiln.world's directory row in lab dev32-s27235125 read
+    # "853 programs (817 of the game's, 198 of them with no update in this world)"; one fewer is refused
+    sha = "41bef0566eefafc2c40e44d40d3c95249c718958f11a4677980a063e9fa35ea3"
+    with open(os.path.join(CATALOGS, "server", sha + ".json"), encoding="utf-8") as f:
+        d = json.load(f)
+    d["programs"] = [p for p in d["programs"] if p["name"] != "durability_loss"]
+    path = os.path.join(work("catalog-27235125-counts"), "server", sha + ".json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(d, indent=1) + "\n")
+    rc, so, se = catalog_run("check", path)
+    assert rc == 1 and "816 programs, 198 with no update; the lab's directory counted 817 and 198" in so, so + se
+
+
 def test_catalog_client_27054636_holds_its_game_builds_programs():
     # client 27054636 (9dc2f50d...) is server 27054986's game build: the 816 programs that server's lab directory counted,
     # every one with an update on a client; one fewer is refused
