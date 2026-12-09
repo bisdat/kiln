@@ -136,6 +136,10 @@ static void command_ids() {
     const uint8_t bad[] = {0, 7};
     CHECK(command_of(bad, 2, cases, 3, 0x4000) == 0);  // an index past the case table
     CHECK(command_of(bad, 2, cases, 3, 0x1000) == 1);  // found before the bad index
+    uint8_t idx256[256] = {};
+    idx256[255] = 1;
+    const uint32_t cases256[] = {0x1000, 0x3000};
+    CHECK(command_of(idx256, 256, cases256, 2, 0x3000) == 256);  // find_command must guard id > 0xFF
 }
 
 static void rules() {
@@ -275,6 +279,17 @@ static void commands() {
     EquipGameValues missing_eq = eg;
     missing_eq.slots[KILN_ITEMS_CLIENT_EQUIP_BACKPACK] = -1;
     CHECK(!encode(el, 0x33, missing_eq, eq, buf));
+    // Every KILN_ITEMS_CLIENT_EQUIP_* (0..19) encodes to the reflected keen::EquipmentSlot (0..16, 21..23)
+    const int expected_eq[KILN_ITEMS_CLIENT_EQUIP_COUNT] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 21, 22, 23,
+    };
+    for (uint32_t s = 0; s < KILN_ITEMS_CLIENT_EQUIP_COUNT; ++s) {
+        eq.slot = s;
+        CHECK(encode(el, 0x33, eg, eq, buf));
+        CHECK(buf[12] == static_cast<uint8_t>(expected_eq[s]));
+    }
+    eq.slot = KILN_ITEMS_CLIENT_EQUIP_COUNT;
+    CHECK(!encode(el, 0x33, eg, eq, buf));
 }
 
 static void queue() {
@@ -360,6 +375,18 @@ static void queue() {
     uint32_t eid2 = 0;
     CHECK(mixed.add_equip(a, 1, equip_req(), 1200, &eid2) == KILN_OK);
     CHECK(mixed.cancel(a, eid2) == 1 && mixed.queued() == 0);
+
+    // Clock earlier than entry timestamp / last sent timestamp must not underflow
+    Queue skew;
+    uint32_t sid1 = 0, sid2 = 0;
+    CHECK(skew.add(a, 1, m, 5000, &sid1) == KILN_OK);
+    skew.expire(4999);
+    CHECK(skew.queued() == 1 && skew.find(a, sid1, &seen) && seen.state == KILN_ITEMS_CLIENT_MOVE_QUEUED);
+    CHECK(skew.take(5000, 10, &e) && e.id == sid1);
+    skew.finish(e, KILN_ITEMS_CLIENT_MOVE_SENT, 10, 5000);
+    CHECK(skew.add(a, 1, m, 5050, &sid2) == KILN_OK);
+    CHECK(!skew.take(4999, 20, &e));  // now < last_ms_: must stay paced
+    CHECK(skew.take(5100, 12, &e) && e.id == sid2);
 }
 
 int main() {

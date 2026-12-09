@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder inventoryState (kiln.items.client: the client world's inventories read; the local player's own transfer and equip requests handed to the game client's UI dispatcher, which the server checks and performs)
-// kiln.items.client (since 0.2.0-dev.32.13, equips since 0.2.0-dev.32.31): a game client's own view of inventories, and
+// kiln.items.client (since 0.2.0-dev.32.13, equips since 0.2.0-dev.32.33): a game client's own view of inventories, and
 // the local player's item moves and equips sent the way the game's inventory windows send them, so a joined player's
 // mods work on any server. ABI: native/core/abi/services/kiln_items_client.h; pure part: client_items_logic.h (host test
 // tests/client_items_test.cpp); symbols: sigdb client.d/client-item-moves.json, client.d/client-item-equip.json
@@ -231,7 +231,14 @@ uint32_t find_command(uintptr_t dispatch_case, const char* case_name, int64_t la
         return 0;
     }
     const uint32_t id = cm::command_of(index.data(), count, cases.data(), case_count, static_cast<uint32_t>(dispatch_case - base));
-    if (!id) std::snprintf(why, cap, "no command id of UiDispatch leads to %s", case_name);
+    if (!id) {
+        std::snprintf(why, cap, "no command id of UiDispatch leads to %s", case_name);
+        return 0;
+    }
+    if (id > 0xFF) {
+        std::snprintf(why, cap, "UiDispatch command id %u for %s does not fit in a byte", id, case_name);
+        return 0;
+    }
     return id;
 }
 
@@ -420,10 +427,10 @@ void pump(uintptr_t app) {
     KilnClientState cs;
     if (!client_state(&cs)) return;
     const uintptr_t world = g_api->world(KILN_WORLD_CLIENT);
-    const uint64_t now = now_ms();
     cm::Entry e;
     {
         std::lock_guard lock(g_mu);
+        const uint64_t now = now_ms();
         const bool took = g_queue.take(now, cs.client_steps, &e);
         g_pending = g_queue.queued();
         if (!took) return;
@@ -470,6 +477,7 @@ void pump(uintptr_t app) {
         }
     }
     std::lock_guard lock(g_mu);
+    const uint64_t now = now_ms();
     g_queue.finish(e, state, cs.client_steps, now);
     g_pending = g_queue.queued();
     if (why) {
@@ -669,14 +677,14 @@ KilnResult KILN_CALL t_move_status(KilnOwner owner, uint32_t move_id, KilnItemsC
     out->size = sizeof *out;
     if (retired(owner)) return KILN_ERR_REVOKED;
     if (!g_api || g_api->side() != KILN_SIDE_CLIENT) return KILN_ERR_UNAVAILABLE;
-    const uint64_t now = now_ms();
     std::lock_guard lock(g_mu);
+    const uint64_t now = now_ms();
     g_queue.expire(now);
     g_pending = g_queue.queued();
     cm::Entry e;
     if (!g_queue.find(owner, move_id, &e) || e.kind != cm::EntryKind::Move) return KILN_OK;  // UNKNOWN
     out->state = e.state;
-    out->age_ms = now - e.at_ms;
+    out->age_ms = now >= e.at_ms ? now - e.at_ms : 0;
     out->step = e.step;
     out->move = e.move;
     return KILN_OK;
@@ -688,14 +696,14 @@ KilnResult KILN_CALL t_equip_status(KilnOwner owner, uint32_t equip_id, KilnItem
     out->size = sizeof *out;
     if (retired(owner)) return KILN_ERR_REVOKED;
     if (!g_api || g_api->side() != KILN_SIDE_CLIENT) return KILN_ERR_UNAVAILABLE;
-    const uint64_t now = now_ms();
     std::lock_guard lock(g_mu);
+    const uint64_t now = now_ms();
     g_queue.expire(now);
     g_pending = g_queue.queued();
     cm::Entry e;
     if (!g_queue.find(owner, equip_id, &e) || e.kind != cm::EntryKind::Equip) return KILN_OK;  // UNKNOWN
     out->state = e.state;
-    out->age_ms = now - e.at_ms;
+    out->age_ms = now >= e.at_ms ? now - e.at_ms : 0;
     out->step = e.step;
     out->equip = e.equip;
     return KILN_OK;

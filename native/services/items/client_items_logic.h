@@ -187,7 +187,8 @@ public:
 
     // Moves queued past KILN_ITEMS_CLIENT_QUEUE_MS end TIMEOUT.
     void expire(uint64_t now) {
-        while (!queued_.empty() && now - queued_.front().at_ms >= KILN_ITEMS_CLIENT_QUEUE_MS) {
+        while (!queued_.empty() && now >= queued_.front().at_ms &&
+               now - queued_.front().at_ms >= KILN_ITEMS_CLIENT_QUEUE_MS) {
             Entry e = queued_.front();
             queued_.pop_front();
             finish(e, KILN_ITEMS_CLIENT_MOVE_TIMEOUT, 0);
@@ -196,7 +197,8 @@ public:
 
     // Whether the pacing lets a move go at `now` in client step `step`.
     bool paced(uint64_t now, uint64_t step) const {
-        return !any_sent_ || (now - last_ms_ >= KILN_ITEMS_CLIENT_GAP_MS && step >= last_step_ + KILN_ITEMS_CLIENT_GAP_STEPS);
+        return !any_sent_ || (now >= last_ms_ && now - last_ms_ >= KILN_ITEMS_CLIENT_GAP_MS &&
+                              step >= last_step_ + KILN_ITEMS_CLIENT_GAP_STEPS);
     }
 
     // Takes the next move when one is queued, none is in flight and the pacing allows; it is in flight until finish().

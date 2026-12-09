@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * kiln.items.client v2 (v1 since 0.2.0-dev.32.13, equips since 0.2.0-dev.32.31; kiln-items.dll): a game client's own
+ * kiln.items.client v2 (v1 since 0.2.0-dev.32.13, equips since 0.2.0-dev.32.33; kiln-items.dll): a game client's own
  * view of inventories, and the local player's item moves and equips sent the way the game's inventory and chest windows
  * send them. For a player who joined someone else's world, on any server (a Kiln server or a vanilla one): the server
  * checks and performs every move and equip as the player's own. Managed face: Kiln.ClientItems (Kiln.Items).
@@ -141,7 +141,7 @@ typedef struct KilnItemsClientMoveStatus {
     KilnItemsClientMove move; /* a copy of the move (zero for UNKNOWN) */
 } KilnItemsClientMoveStatus;
 
-/* ---- v2 equips (since 0.2.0-dev.32.31; capability items.client_equip) ---- */
+/* ---- v2 equips (since 0.2.0-dev.32.33; capability items.client_equip) ---- */
 
 #define KILN_ITEMS_CLIENT_EQUIP_COUNT 20u /* VanityHead (0) .. Backpack (19), matching Kiln.EquipmentSlot */
 
