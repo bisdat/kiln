@@ -106,7 +106,7 @@ pub(super) fn owned_engine(server: &Path, dir: &Path, kind: ModKind, copies: &En
 }
 
 /// A copy the launcher synced (as [`owned_engine`]), with the files the mod wrote into it since: what it added and its
-/// changed settings files (engine_mods::settings_files). None: not the launcher's copy, or a synced file changed.
+/// changed settings or runtime files (`engine_mods::is_settings_file`). None: not the launcher's copy, or a synced file changed.
 /// A receipt from before the file list is read against its Library entry when `dirs` is given and that entry still
 /// matches the receipt's payload.
 pub(super) fn engine_player_files(server: &Path, dir: &Path, kind: ModKind, copies: &EngineCopies, dirs: Option<&DataDirs>)

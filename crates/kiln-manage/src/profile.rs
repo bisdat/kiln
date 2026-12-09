@@ -1818,9 +1818,8 @@ fn sync_copies(dirs: &DataDirs, profile: &Profile, install: &GameInstall, warnin
 struct ChangedCopy {
     /// The files that are not as the Library has them (changed, missing, or added and not the mod's own output), relative.
     files: Vec<String>,
-    /// The same version, and only its kind's settings files changed (engine_mods::settings_files: EML's config.txt and
-    /// config.ini, SET's settings.json) or the mod added its own output: the player's settings, kept as they are, as
-    /// placement keeps them in a placed copy.
+    /// The same version, and only its kind's settings or runtime files changed (`engine_mods::is_settings_file`) or the
+    /// mod added its own output: the player's settings, kept as they are, as placement keeps them in a placed copy.
     settings_only: bool,
 }
 
@@ -1845,7 +1844,7 @@ fn changed_copy(dirs: &DataDirs, k: ModKind, m: &ProfileMod, src: &Path, dst: &P
     let mut files: Vec<String> = listed.iter().filter(|(rel, hash)| now.get(*rel) != Some(hash)).map(|(rel, _)| rel.clone()).collect();
     let added: Vec<String> = now.keys().filter(|rel| !listed.contains_key(*rel)).cloned().collect();
     let output = added.iter().all(|rel| crate::engine_mods::is_runtime_output(rel));
-    let settings = |rel: &String| crate::engine_mods::settings_files(k).iter().any(|s| s.eq_ignore_ascii_case(rel));
+    let settings = |rel: &String| crate::engine_mods::is_settings_file(k, rel);
     let settings_only = base == src && output && files.iter().all(settings);
     files.extend(added.into_iter().filter(|rel| !crate::engine_mods::is_runtime_output(rel)));
     files.sort();
