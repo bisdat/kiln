@@ -80,6 +80,8 @@ conf test_api_settings "-Dgmtime_s(t,s)=gmtime_r(s,t)" -I"$here/../../../third_p
     "$here/../src/settings.cpp" "$out/conformance_util_text.o"
 # the v20 teleport cases: api_game.cpp's teleport through fill_game() over a fake kiln.world
 conf test_api_teleport "$here/../src/api_game.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+# the v15 command_sender cases: commands.cpp's chat and commands.txt paths over a fake kiln.chat
+conf test_api_sender "$here/../src/commands.cpp" "$out/conformance_util_text.o"
 # on_chat's waiting lines through the production commands.cpp: the overflow warning is logged once per burst.
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread \
     -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
