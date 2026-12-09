@@ -260,6 +260,11 @@ uint32_t api_give_item(EmfWorld* w, uint32_t player, uint32_t item, uint32_t cou
     KilnVec3 p{};
     if (S.world->position(player, &p) != KILN_OK) return refuse(m, "give_item", "the player has no position"), 0;
     p.y += 1.0;
+    if (S.items && S.items->item_info) {  // an id that is no item would spawn a broken pickup
+        KilnItemInfo k{};
+        k.size = sizeof k;
+        if (S.items->item_info(item, &k) != KILN_OK) return refuse(m, "give_item", "unknown item"), 0;
+    }
     const uint32_t e = spawn_pickup_for(m, item, count, p);  // api_spawn.cpp: kiln.spawn records emf:<package> as its maker
     if (!e) return refuse(m, "give_item", "the pickup could not be spawned (kiln.log)"), 0;
     return e;

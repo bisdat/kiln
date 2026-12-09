@@ -189,6 +189,9 @@ KilnResult KILN_CALL sv_next_event(uint64_t after, KilnSaveEvent* out) {
     return KILN_ERR_NOT_FOUND;
 }
 KilnSavesApi g_ksaves{};
+// the item registry: kiln.items knows 0x22 only
+KilnItemsApi g_kitems{};
+KilnResult KILN_CALL i_info(uint32_t id, KilnItemInfo*) { return id == 0x22 ? KILN_OK : KILN_ERR_NOT_FOUND; }
 
 bool logged(const std::string& needle) {
     for (const auto& l : g_lines)
@@ -229,6 +232,10 @@ struct Fixture {
         g_ksaves.header = {sizeof g_ksaves, KILN_SAVES_VERSION};
         g_ksaves.next_event = &sv_next_event;
         S.saves = &g_ksaves;
+        g_kitems = {};
+        g_kitems.header = {sizeof g_kitems, KILN_ITEMS_VERSION};
+        g_kitems.item_info = &i_info;
+        S.items = &g_kitems;
         mod.id = "emf_tests";
         mod.owner = 42;
         table.size = sizeof table;
@@ -240,6 +247,7 @@ struct Fixture {
         S.spawn = nullptr;
         S.world = nullptr;
         S.saves = nullptr;
+        S.items = nullptr;
         g_api = nullptr;
     }
     // the server world's next step: what kiln.saves queued is read
@@ -392,9 +400,9 @@ TEST_CASE("api v5: version 5 with the item functions") {
     CHECK(api->item_info);
 }
 
-TEST_CASE("api v5: give_item drops a pickup at the player, only inside a callback on that world [differs?]") {
-    // EMF checks the item against the world's registry ("give_item: unknown item", 0). kiln-emf does not look the item
-    // up (kiln.spawn's spawn_item says it does not check it either): an item id nobody has still gets a pickup.
+TEST_CASE("api v5: give_item drops a pickup at the player, only inside a callback on that world") {
+    // As in EMF, the item is checked against the item registry (kiln.items item_info) before a pickup is spawned: an
+    // item id nobody has is refused ("unknown item", 0) and spawns nothing.
     Fixture f;
     const EmfApi* api = &f.table;
     g_lines.clear();
@@ -410,9 +418,10 @@ TEST_CASE("api v5: give_item drops a pickup at the player, only inside a callbac
     }
     CHECK(given == 7001u);
     CHECK(no_player == 0u);
-    CHECK(unknown == 7001u);  // EMF: 0
-    REQUIRE(g_item.calls == 2);
-    CHECK(g_item.item == 0x99u);  // the last call is the unknown item's
+    CHECK(unknown == 0u);
+    CHECK(logged("give_item refused: unknown item"));
+    REQUIRE(g_item.calls == 1);  // the unknown item spawned nothing
+    CHECK(g_item.item == 0x22u);
     CHECK(g_item.position.x == 5);
     CHECK(g_item.position.y == 1);  // dropped 1 m above the player
     CHECK(g_item.position.z == 0);
