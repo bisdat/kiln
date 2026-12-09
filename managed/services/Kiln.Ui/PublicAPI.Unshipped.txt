@@ -73,3 +73,5 @@ static Kiln.Ui.DamageNumbers.Hidden.set -> void
 static Kiln.Ui.DamageNumbers.Live.get -> System.Collections.Generic.IReadOnlyList<Kiln.DamageNumberSnapshot!>!
 static Kiln.Ui.DamageNumbers.Subscribe(System.Action<Kiln.DamageNumberEvent!>! handler, int order = 0) -> System.IDisposable!
 static Kiln.Ui.DamageNumbers.UnavailableReason.get -> string!
+Kiln.UiCharacterPreview.Rotation.get -> float
+Kiln.UiCharacterPreview.Rotation.set -> void

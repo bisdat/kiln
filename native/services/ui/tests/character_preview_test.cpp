@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Linux host only: the lifetime model and real service table, with no game, GPU or Wine.
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -82,10 +83,11 @@ static void inputs_contract() {
 }
 
 struct FakeBackend final : kpreview::PreviewBackend {
-    unsigned creates = 0, destroys = 0, sizes = 0, produces = 0, polls = 0, releases = 0;
+    unsigned creates = 0, destroys = 0, sizes = 0, rotations = 0, produces = 0, polls = 0, releases = 0;
     uint32_t width = 0, height = 0;
+    float rotation = 0.0f;
     uint64_t completed = 0, fence = 0, targets = 1000;
-    bool fail_create = false, fail_size = false, fail_frame = false, ready = true, skip = false;
+    bool fail_create = false, fail_size = false, fail_rotation = false, fail_frame = false, ready = true, skip = false;
     KilnResult create_instance(uint32_t w, uint32_t h, uint64_t, uint32_t, uint64_t& instance) override {
         ++creates; width = w; height = h;
         instance = fail_create ? 0 : creates;
@@ -96,6 +98,10 @@ struct FakeBackend final : kpreview::PreviewBackend {
         ++sizes; width = w; height = h;
         retire.push_back({++targets, fence});  // the old size's target, with its last use
         return fail_size ? KILN_ERR_INTERNAL : KILN_OK;
+    }
+    KilnResult set_rotation(uint64_t, float radians) override {
+        ++rotations; rotation = radians;
+        return fail_rotation ? KILN_ERR_INTERNAL : KILN_OK;
     }
     kpreview::ProducedFrame produce(uint64_t, uint64_t) override {
         ++produces;
@@ -140,9 +146,25 @@ int main() {
     CHECK(core.resize(h, 300, 400) == KILN_OK);
     CHECK(core.resize(h, 500, 600) == KILN_OK);
     CHECK(core.resize(h, 0, 600) == KILN_ERR_INVALID_ARGUMENT);
-    CHECK(b.sizes == 0);
+    CHECK(core.set_rotation(h, std::numeric_limits<float>::quiet_NaN()) == KILN_ERR_INVALID_ARGUMENT);
+    CHECK(core.set_rotation(h, std::numeric_limits<float>::infinity()) == KILN_ERR_INVALID_ARGUMENT);
+    CHECK(core.set_rotation(h, -std::numeric_limits<float>::infinity()) == KILN_ERR_INVALID_ARGUMENT);
+    CHECK(core.set_rotation(999, 1.0f) == KILN_ERR_NOT_FOUND);
+    CHECK(core.set_rotation(h, 0.25f) == KILN_OK);
+    CHECK(core.set_rotation(h, 1.25f) == KILN_OK);
+    CHECK(b.sizes == 0 && b.rotations == 0);
     core.tick(2);
-    CHECK(b.creates == 2 && b.produces == 2 && b.sizes == 0);
+    CHECK(b.creates == 2 && b.produces == 2 && b.sizes == 0 && b.rotations == 1 && b.rotation == 1.25f);
+    CHECK(core.set_rotation(h, -0.0f) == KILN_OK);
+    core.tick(2);
+    CHECK(b.rotations == 2 && b.rotation == 0.0f && std::signbit(b.rotation));
+    CHECK(core.set_rotation(h, 1e6f) == KILN_OK);
+    core.tick(2);
+    CHECK(b.rotations == 3 && b.rotation == 1e6f);
+    CHECK(core.set_rotation(h, -std::numeric_limits<float>::max()) == KILN_OK);
+    core.tick(2);
+    CHECK(b.rotations == 4 && b.rotation == -std::numeric_limits<float>::max());
+    CHECK(core.set_rotation(h, -2.5f) == KILN_OK);
     CHECK(info(core, h).state == KILN_PREVIEW_READY && info(core, h).frame == 2);
     CHECK(info(core, h).width == 500 && info(core, h).height == 600);
     kpreview::PublishedTarget pub;
@@ -154,7 +176,7 @@ int main() {
     // retires through its own fence. Only the last queued size reaches the backend.
     b.ready = false;
     core.tick(3);
-    CHECK(b.sizes == 1 && b.produces == 4 && b.width == 900 && b.height == 1000);
+    CHECK(b.sizes == 1 && b.rotations == 5 && b.rotation == -2.5f && b.produces == 10 && b.width == 900 && b.height == 1000);
     CHECK(info(core, h).state == KILN_PREVIEW_WAITING && core.published(h, &pub) == KILN_ERR_UNAVAILABLE);
     CHECK(core.retiring() == 1 && b.releases == 0);  // still in flight
     b.ready = true;
@@ -176,12 +198,14 @@ int main() {
     CHECK(core.release(h) == KILN_OK);
     CHECK(info(core, h).state == KILN_PREVIEW_ENDED && info(core, h).reason == KILN_PREVIEW_RELEASED);
     CHECK(core.resize(h, 10, 20) == KILN_ERR_UNAVAILABLE);
+    CHECK(core.set_rotation(h, 0.5f) == KILN_ERR_UNAVAILABLE);
     CHECK(core.demand() == 1 && b.destroys == 0);
     CHECK(core.published(h, &pub) == KILN_ERR_UNAVAILABLE);
     core.revoke_owner(2);
     CHECK(core.info(other, &short_info) == KILN_ERR_INVALID_ARGUMENT);
     short_info.size = sizeof short_info;
     CHECK(core.info(other, &short_info) == KILN_ERR_NOT_FOUND);
+    CHECK(core.set_rotation(other, 1.0f) == KILN_ERR_NOT_FOUND);
     CHECK(core.demand() == 0);
     const auto produced = b.produces;
     core.tick(7);
@@ -226,6 +250,17 @@ int main() {
     CHECK(info(core, h).state == KILN_PREVIEW_FAILED && core.demand() == 0);
     core.tick(15); core.revoke_owner(41);
     b.fail_size = false;
+    b.fail_rotation = true;
+    CHECK(core.create(45, 10, 20, &h) == KILN_OK);
+    core.tick(15); b.completed = b.fence;
+    CHECK(core.set_rotation(h, 0.5f) == KILN_OK);
+    core.tick(15);
+    CHECK(info(core, h).state == KILN_PREVIEW_FAILED && info(core, h).reason == KILN_PREVIEW_BACKEND_FAILED);
+    CHECK(std::strcmp(info(core, h).detail, "the character preview rotation could not be set") == 0);
+    CHECK(core.set_rotation(h, 0.25f) == KILN_ERR_UNAVAILABLE);
+    CHECK(core.demand() == 0);
+    core.tick(15); core.revoke_owner(45);
+    b.fail_rotation = false;
     // 2c: a fault turns the backend off: every live handle FAILS with its text; later creates fail at once; queued
     // retirement still drains.
     KilnHandle a1 = 0, a2 = 0;
@@ -270,6 +305,7 @@ int main() {
             KilnHandle x = 0;
             concurrent.create(5, 10, 10, &x);
             concurrent.resize(x, 20, 30);
+            concurrent.set_rotation(x, static_cast<float>(n) * 0.1f);
             KilnPreviewInfo i{}; i.size = sizeof i;
             concurrent.info(x, &i);
             concurrent.release(x); concurrent.release(x);
@@ -281,10 +317,15 @@ int main() {
 
     // Production service: a genuine UI-image record, but no backend or GPU work.
     const auto* api = kui::preview_table();
-    CHECK(api->header.version == 1 && api->header.size == sizeof(KilnPreviewApi));
+    CHECK(api->header.version == KILN_PREVIEW_VERSION && api->header.version == 2 &&
+          api->header.size == sizeof(KilnPreviewApi) && api->set_rotation != nullptr);
     KilnPreviewStatus status{}; status.size = sizeof status;
     CHECK(api->status(&status) == KILN_OK && status.installed == 0 && status.live_handles == 0);
     CHECK(api->create(6, 123, 234, &h) == KILN_OK);
+    CHECK(api->set_rotation(h, 1.5f) == KILN_OK);
+    CHECK(api->set_rotation(h, std::numeric_limits<float>::quiet_NaN()) == KILN_ERR_INVALID_ARGUMENT);
+    CHECK(api->set_rotation(h, std::numeric_limits<float>::infinity()) == KILN_ERR_INVALID_ARGUMENT);
+    CHECK(api->set_rotation(99999, 1.0f) == KILN_ERR_NOT_FOUND);
     KilnPreviewInfo i{}; i.size = sizeof i;
     CHECK(api->info(h, &i) == KILN_OK && i.state == KILN_PREVIEW_UNAVAILABLE);
     CHECK(std::strcmp(i.detail, "the character preview backend is not in this build yet") == 0);
@@ -292,6 +333,7 @@ int main() {
     CHECK(api->image(h, &image) == KILN_OK && image != 0 && kui::images.count(image) == 1);
     CHECK(api->image(h, nullptr) == KILN_ERR_INVALID_ARGUMENT);
     CHECK(api->release(h) == KILN_OK && api->release(h) == KILN_OK);
+    CHECK(api->set_rotation(h, 0.25f) == KILN_ERR_UNAVAILABLE);
     CHECK(kui::images.empty());
     CHECK(api->info(h, &i) == KILN_OK && i.state == KILN_PREVIEW_ENDED);
     CHECK(api->image(h, &image) == KILN_OK && image == 0);
@@ -381,6 +423,7 @@ int main() {
     CHECK(api->info(h, &i) == KILN_OK && i.session == 3 && i.player == 17);
     CHECK(api->resize(h, 30, 40) == KILN_OK);
     client_state.local_player = 18;
+    CHECK(api->set_rotation(h, 0.5f) == KILN_ERR_UNAVAILABLE);
     CHECK(api->info(h, &i) == KILN_OK && i.state == KILN_PREVIEW_ENDED && i.player == 17);
     // kiln.client cannot tell the session (KILN_ERR_UNAVAILABLE after Kiln's tick faulted): no world, as in the menu.
     // The binding ends even though the record still names a world: a preview never stays bound to one Kiln cannot see.

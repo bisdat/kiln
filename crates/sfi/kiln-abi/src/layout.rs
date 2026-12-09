@@ -5424,7 +5424,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_preview::KilnPreviewStatus, installed) == 4);
     assert!(core::mem::offset_of!(crate::services::kiln_preview::KilnPreviewStatus, live_handles) == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_preview::KilnPreviewStatus, detail) == 12);
-    assert!(core::mem::size_of::<crate::services::kiln_preview::KilnPreviewApi>() == 56);
+    assert!(core::mem::size_of::<crate::services::kiln_preview::KilnPreviewApi>() == 64);
     assert!(core::mem::align_of::<crate::services::kiln_preview::KilnPreviewApi>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_preview::KilnPreviewApi, header) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_preview::KilnPreviewApi, create) == 8);
@@ -5433,6 +5433,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_preview::KilnPreviewApi, release) == 32);
     assert!(core::mem::offset_of!(crate::services::kiln_preview::KilnPreviewApi, image) == 40);
     assert!(core::mem::offset_of!(crate::services::kiln_preview::KilnPreviewApi, status) == 48);
+    assert!(core::mem::offset_of!(crate::services::kiln_preview::KilnPreviewApi, set_rotation) == 56);
     assert!(core::mem::size_of::<crate::services::kiln_profile::KilnProfileMod>() == 64);
     assert!(core::mem::align_of::<crate::services::kiln_profile::KilnProfileMod>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_profile::KilnProfileMod, size) == 0);

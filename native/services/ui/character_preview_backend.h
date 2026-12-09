@@ -524,6 +524,13 @@ public:
         i.width = width; i.height = height; i.next = 0; i.newest = kNoSlot;
         return KILN_OK;
     }
+    KilnResult set_rotation(uint64_t id, float radians) override {
+        if (!std::isfinite(radians)) return KILN_ERR_INVALID_ARGUMENT;
+        auto it = instances_.find(id);
+        if (it == instances_.end()) return KILN_ERR_NOT_FOUND;
+        it->second.rotation = radians;
+        return KILN_OK;
+    }
     // After the engine fence: the overlay's last frame that sampled it must be complete too, then its texture is released
     // and the image goes only once the overlay destroyed its view and descriptor set ("ask again" until then).
     bool release_target(uint64_t id) override {

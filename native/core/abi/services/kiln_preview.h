@@ -27,7 +27,7 @@ extern "C" {
 #endif
 
 #define KILN_PREVIEW_SERVICE "kiln.preview"
-#define KILN_PREVIEW_VERSION 1u
+#define KILN_PREVIEW_VERSION 2u /* v2 (0.2.0-dev.32.30) appends set_rotation: check header.size before using it */
 
 enum {
     KILN_PREVIEW_WAITING = 0,
@@ -72,6 +72,11 @@ typedef struct KilnPreviewApi {
     KilnResult(KILN_CALL* release)(KilnHandle handle);
     KilnResult(KILN_CALL* image)(KilnHandle handle, KilnHandle* out_ui_image);
     KilnResult(KILN_CALL* status)(KilnPreviewStatus* out);
+    /* Queues a yaw rotation in radians (0 = default front view); last value wins on the next frame. v2 (0.2.0-dev.32.30;
+     * check header.size >= offsetof(KilnPreviewApi, set_rotation) + sizeof(void*)): keeps READY; rejects non-finite
+     * radians with KILN_ERR_INVALID_ARGUMENT, unknown handle with KILN_ERR_NOT_FOUND, terminal handle with
+     * KILN_ERR_UNAVAILABLE. Any thread. */
+    KilnResult(KILN_CALL* set_rotation)(KilnHandle handle, float radians);
 } KilnPreviewApi;
 
 #ifdef __cplusplus
@@ -79,7 +84,8 @@ static_assert(sizeof(KilnPreviewInfo) == 168 && offsetof(KilnPreviewInfo, sessio
               offsetof(KilnPreviewInfo, frame) == 32 && offsetof(KilnPreviewInfo, detail) == 40, "KilnPreviewInfo: 168 bytes");
 static_assert(sizeof(KilnPreviewStatus) == 140 && offsetof(KilnPreviewStatus, detail) == 12, "KilnPreviewStatus: 140 bytes");
 static_assert(offsetof(KilnPreviewApi, create) == 8 && offsetof(KilnPreviewApi, image) == 40 &&
-              offsetof(KilnPreviewApi, status) == 48 && sizeof(KilnPreviewApi) == 56, "kiln.preview v1: 56 bytes");
+              offsetof(KilnPreviewApi, status) == 48 && offsetof(KilnPreviewApi, set_rotation) == 56 &&
+              sizeof(KilnPreviewApi) == 64, "kiln.preview v2: 64 bytes (v1: 56 bytes)");
 } /* extern C */
 #endif
 #endif /* KILN_PREVIEW_H */

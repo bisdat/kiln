@@ -1339,9 +1339,14 @@ preview = null;
   runs its own animation graph. Up to eight previews draw at once; more wait (`Detail` says so) until one is disposed.
   Create, resize, read and dispose on any thread; draw inside Kiln's UI and render callbacks only. Mod unload disposes a
   mod's previews.
-- **C** (native plugins): `kiln.preview` v1, [`native/core/abi/services/kiln_preview.h`](../../native/core/abi/services/kiln_preview.h):
+- **Rotation** (since 0.2.0-dev.32.30): `UiCharacterPreview.Rotation` sets the character's yaw in radians (`0` is the
+  default front-facing view; any finite float is accepted, NaN and infinity throw `ArgumentOutOfRangeException`). The next
+  rendered frame uses the new angle without dropping `Ready`. On an older native runtime without `set_rotation`, setting
+  it keeps the value in memory without failing. Any thread.
+- **C** (native plugins): `kiln.preview` v2, [`native/core/abi/services/kiln_preview.h`](../../native/core/abi/services/kiln_preview.h):
   its `image` handle is a kiln.ui image for the existing image and kiln.render image calls; `status.installed` and kiln.caps'
-  `ui.character_preview` row say whether it works here.
+  `ui.character_preview` row say whether it works here. `set_rotation(handle, radians)` is a size-guarded v2 tail slot
+  (check `header.size >= offsetof(KilnPreviewApi, set_rotation) + sizeof(void*)` before calling it).
 
 ### Not yet seen in a real game (0.2.0-dev.32.2)
 Every engine address is checked on client builds 26430625 and 27054636 byte by byte (`character_preview_sigdb_test.py`,
