@@ -94,11 +94,12 @@
 // 61 "api v16: a job without a change set is refused before the game's writeOther runs"  events
 // 62 "api v16: an inconclusive first check ... writes nothing, checks again"           events
 // 63 "api: a refusal logged once is logged again in a later hosted session (a new world)"  events
-// The header of each of the other four files says which of these it holds, with its assertion counts in the commit that
-// added it. Where a file is not in the tree, its cases were not done yet.
+// The header of each of the other four files says which of these it holds. Case 52 has two halves: its wheel_open part is
+// in test_api_core_ui.cpp and its put_items_ex / take_items part in test_api_core_items.cpp (the same name in both).
+// Left out, with the reasons in the files that name them: 1, 2, 9 (here), 33 and 35 (items), 61 and 63 (events).
 //
 // Re-seated here: 3, 4, 5, 6, 7, 8, 10, 31, 34, 36, 46, 53 (12 of the 63), and 4 cases of this file's own (marked in their
-// names). Left out here: 1, 2, 9 (reasons above).
+// names). Left out here: 1, 2, 9 (reasons above). In all five files: 56 of the 63 re-seated and 7 left out (52 is in two files, so the five hold 57 test cases of EMF's).
 // ---------------------------------------------------------------------------------------------------------------------
 #include <doctest.h>
 

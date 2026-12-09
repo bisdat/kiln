@@ -104,6 +104,17 @@ conf test_api_net -DKEMF_NET_CLIENT_TEST "$here/../src/api_net.cpp" "$here/../sr
 # stand-ins (conformance/host_pe, found before tests/host), so this binary has its own include order and is not made by conf()
 g++ "${conf_flags[@]}" -D__fastcall= -I"$here/conformance/host_pe" "${conf_inc[@]}" -I"$here/../../../third_party"     "$here/conformance/test_api_patterns.cpp" "$here/../src/api_hooks.cpp" "$here/../src/api_core.cpp" "$out/conformance_util_text.o"     "$out/conformance_doctest_main.o" -Wl,--gc-sections -o "$out/conformance_test_api_patterns"
 "$out/conformance_test_api_patterns"
+# EMF's main API file (test_api.cpp, 63 cases) as conformance checks, split by area over five binaries (kiln#215): the programs
+# and events (api_events.cpp over a fake kiln.world), the items (api_game.cpp and api_text.cpp over fake kiln.items and
+# kiln.content), spawn, destroy and saves (api_spawn.cpp and api_game.cpp), the commands, wheel, notes and HUD (commands.cpp,
+# api_wheel.cpp and api_game.cpp over a fake kiln.ui); the worlds, components, ticks and signatures (api_core.cpp and
+# api_hooks.cpp) have their own g++ line like test_api_patterns: the Win32 stand-ins of conformance/host_pe come first
+conf test_api_core_events "$here/../src/api_events.cpp" "$out/conformance_util_text.o"
+conf test_api_core_items "$here/../src/api_game.cpp" "$here/../src/api_text.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+conf test_api_core_spawn "$here/../src/api_game.cpp" "$here/../src/api_spawn.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+conf test_api_core_ui "$here/../src/api_game.cpp" "$here/../src/api_wheel.cpp" "$here/../src/commands.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+g++ "${conf_flags[@]}" -D__fastcall= -I"$here/conformance/host_pe" "${conf_inc[@]}" -I"$here/../../../third_party"     "$here/conformance/test_api_core.cpp" "$here/../src/api_hooks.cpp" "$here/../src/api_core.cpp" "$out/conformance_util_text.o"     "$out/conformance_doctest_main.o" -Wl,--gc-sections -o "$out/conformance_test_api_core"
+"$out/conformance_test_api_core"
 # on_chat's waiting lines through the production commands.cpp: the overflow warning is logged once per burst.
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread \
     -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
