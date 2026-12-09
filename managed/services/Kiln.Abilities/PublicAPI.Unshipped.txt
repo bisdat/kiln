@@ -54,3 +54,44 @@ static Kiln.Gems.AttributeHit(Kiln.EntityId attacker, Kiln.EntityId source, uint
 static Kiln.Gems.BeginAttribution(Kiln.GemTriggerContext! context) -> System.IDisposable!
 static Kiln.Gems.EnableClientDamageAttribution() -> void
 static Kiln.Gems.WithAttribution(Kiln.GemTriggerContext! context, System.Action! action) -> void
+Kiln.HitCause
+Kiln.HitCause.<Clone>$() -> Kiln.HitCause!
+Kiln.HitCause.Deconstruct(out Kiln.EntityId OwnerPlayer, out Kiln.HitCauseKind Kind, out Kiln.ItemId Item, out uint SkillId, out uint ProgramId, out string? TemplateName, out string! DisplayName, out Kiln.EntityId OriginEntity) -> void
+Kiln.HitCause.DisplayName.get -> string!
+Kiln.HitCause.DisplayName.init -> void
+Kiln.HitCause.Equals(Kiln.HitCause? other) -> bool
+Kiln.HitCause.HitCause(Kiln.EntityId OwnerPlayer, Kiln.HitCauseKind Kind, Kiln.ItemId Item, uint SkillId, uint ProgramId, string? TemplateName, string! DisplayName, Kiln.EntityId OriginEntity) -> void
+Kiln.HitCause.Item.get -> Kiln.ItemId
+Kiln.HitCause.Item.init -> void
+Kiln.HitCause.Kind.get -> Kiln.HitCauseKind
+Kiln.HitCause.Kind.init -> void
+Kiln.HitCause.OriginEntity.get -> Kiln.EntityId
+Kiln.HitCause.OriginEntity.init -> void
+Kiln.HitCause.OwnerPlayer.get -> Kiln.EntityId
+Kiln.HitCause.OwnerPlayer.init -> void
+Kiln.HitCause.ProgramId.get -> uint
+Kiln.HitCause.ProgramId.init -> void
+Kiln.HitCause.SkillId.get -> uint
+Kiln.HitCause.SkillId.init -> void
+Kiln.HitCause.TemplateName.get -> string?
+Kiln.HitCause.TemplateName.init -> void
+Kiln.HitCauseKind
+Kiln.HitCauseKind.Direct = 1 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.DoT = 3 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.Gem = 6 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.Mod = 7 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.Proc = 4 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.Skill = 5 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.Summon = 2 -> Kiln.HitCauseKind
+Kiln.HitCauseKind.Unknown = 0 -> Kiln.HitCauseKind
+override Kiln.HitCause.Equals(object? obj) -> bool
+override Kiln.HitCause.GetHashCode() -> int
+override Kiln.HitCause.ToString() -> string!
+static Kiln.Abilities.CauseOf(Kiln.EntityDamagedEvent! hit) -> Kiln.HitCause!
+static Kiln.Abilities.CauseOf(Kiln.EntityHurtEvent! hit) -> Kiln.HitCause!
+static Kiln.Abilities.CauseOf(Kiln.EntityId attacker, Kiln.EntityId source, uint impactId, uint programId = 0) -> Kiln.HitCause!
+static Kiln.Abilities.CauseOf(in Kiln.DamageCalculation hit) -> Kiln.HitCause!
+static Kiln.Abilities.EnableOwnerResolution() -> void
+static Kiln.Abilities.OwnerPlayerOf(Kiln.EntityId entity) -> Kiln.EntityId
+static Kiln.HitCause.operator !=(Kiln.HitCause? left, Kiln.HitCause? right) -> bool
+static Kiln.HitCause.operator ==(Kiln.HitCause? left, Kiln.HitCause? right) -> bool

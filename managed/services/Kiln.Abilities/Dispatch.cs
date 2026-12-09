@@ -146,10 +146,10 @@ internal static unsafe class AbilitiesDispatch
     private static uint Interest()
     {
         uint m = 0;
-        if (Events.HasSubscribers<ImpactStartedEvent>()) m |= AbilitiesNative.Bit(AbilitiesNative.EvImpactStarted);
+        if (HitCauseTracker.IsActive || Events.HasSubscribers<ImpactStartedEvent>()) m |= AbilitiesNative.Bit(AbilitiesNative.EvImpactStarted);
         if (Events.HasSubscribers<ImpactStartingEvent>()) m |= AbilitiesNative.InterestHold;
         if (Events.HasSubscribers<ImpactEndedEvent>()) m |= AbilitiesNative.Bit(AbilitiesNative.EvImpactEnded);
-        if (Events.HasSubscribers<ImpactNativeEvent>() || Events.HasSubscribers<GemTriggeredEvent>()) m |= AbilitiesNative.Bit(AbilitiesNative.EvNative);
+        if (HitCauseTracker.IsActive || Events.HasSubscribers<ImpactNativeEvent>() || Events.HasSubscribers<GemTriggeredEvent>()) m |= AbilitiesNative.Bit(AbilitiesNative.EvNative);
         if (GemDamageTracker.NeedImpactEvents)
             m |= AbilitiesNative.Bit(AbilitiesNative.EvImpactStarted) | AbilitiesNative.Bit(AbilitiesNative.EvImpactEnded) | AbilitiesNative.Bit(AbilitiesNative.EvNative);
         if (Events.HasSubscribers<ImpactSignalEvent>()) m |= AbilitiesNative.Bit(AbilitiesNative.EvSignal);
@@ -209,6 +209,8 @@ internal static unsafe class AbilitiesDispatch
             switch (ev.Kind)
             {
                 case AbilitiesNative.EvImpactStarted:
+                    if (HitCauseTracker.IsActive)
+                        HitCauseTracker.RecordImpactStarted(impact.ImpactId, impact.ProgramId, impact.Self, EntityId.None, impact.Root);
                     if (ev.Held != 0 && Events.HasSubscribers<ImpactStartingEvent>())
                     {
                         var se = Events.Post(new ImpactStartingEvent(impact, ev.Step, Unsafe.AsPointer(ref ev)));
@@ -226,7 +228,8 @@ internal static unsafe class AbilitiesDispatch
                     var wantNative = Events.HasSubscribers<ImpactNativeEvent>();
                     var wantGem = Events.HasSubscribers<GemTriggeredEvent>();  // gem wave G1: the same call, as the gem's
                     var wantAttrib = GemDamageTracker.NeedImpactEvents;
-                    if (!wantNative && !wantGem && !wantAttrib) break;
+                    var wantCause = HitCauseTracker.IsActive && ev.NativeHash == 0x91f30b26;
+                    if (!wantNative && !wantGem && !wantAttrib && !wantCause) break;
                     var snap = Snapshot(ref ev, impact);
                     ImpactNativeEvent native = ev.NativeHash switch
                     {
@@ -235,6 +238,8 @@ internal static unsafe class AbilitiesDispatch
                         0x61b11b03 => new ImpactSpawnEvent(snap),
                         _ => new ImpactNativeEvent(snap),
                     };
+                    if (wantCause && native is ImpactBuffEvent buffEv)
+                        HitCauseTracker.RecordBuffApplied(impact.Self, impact.ImpactId, impact.ProgramId, buffEv.Target);
                     if (wantNative) Events.Post(native);
                     if (wantGem) GemTriggers.Deliver(native, ev.Step);
                     if (wantAttrib) GemDamageTracker.OnImpactNative(native, ev.Step);

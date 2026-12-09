@@ -1,0 +1,146 @@
+{
+  "format": 1,
+  "side": "server",
+  "comment": "Deterministic game-spawn ownership hooks (Ask 1: broken ImpactHierarchy actor spawns like thrown totems, and Impact VM spawns with unconnected args[0]/parent). Resolves identically on dedicated server (27094742) and hosted-server client (27093864); verified by native/services/spawn/tests/spawn_owner_sigdb_test.py.",
+  "symbols": {
+    "spawn/ActorSpawnEntity": {
+      "comment": "Actor sequence spawn builder (server 0x431c0, client 0x227570): takes rcx = spawner entity accessor (CurrentEntityId at +8), rdx = ActorSpawnParams* (usedItem.itemId at +0x98, ammunitionItem.itemId at +0xac, breakImpactHierarchy at +0xe6). Clears ImpactHierarchy when breakImpactHierarchy is set, then delegates creation to CommandCreateEntity.",
+      "find": [
+        {
+          "pattern": "40 55 56 41 54 41 56 48 8D AC 24 28 9A FE FF B8 D8 66 01 00 E8 ?? ?? ?? ?? 48 2B E0 4C 8B 42 08 4C 8B F2 48 8B 42 10 4C"
+        }
+      ]
+    },
+    "abilities/SpawnFromImpact": {
+      "comment": "Impact VM entity spawn helper (server 0x18faa0, client 0x3f0890): called by spawnEntity (0x61b11b03) and itemBasedMaterialReaction (0xad415283). rcx = NativeCtx* (iter_ctx +0x30, impact_id +0x40, program_id +0x54), rdx = SpawnParams* (template +0x38, parent +0x48, root_override +0x4c, breakHierarchy +0x6e). Returns allocated EntityId even when args[0] is unbound.",
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 55 56 57 41 56 41 57 48 8D AC 24 20 F3 FF FF 48 81 EC E0 0D 00 00 48 8D 85 E0 00 00 00 48 C7 85 C8 00 00 00 20 00 00 00 48 89 85"
+        }
+      ]
+    },
+    "@spawn/ActorSpawnCall": {
+      "comment": "Cross-check inside items/ActorSpawnUpdate confirming it dispatches to spawn/ActorSpawnEntity.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/ActorSpawnUpdate",
+            "size": 8192
+          },
+          "pattern": "48 8D 55 A0 88 85 8E 00 00 00 49 8B CC 0F B6 83 48 01 00 00 88 85 81 00 00 00 E8 {spawn/ActorSpawnEntity:rel32}"
+        },
+        {
+          "scope": {
+            "symbol": "items/ActorSpawnUpdate",
+            "size": 8192
+          },
+          "pattern": "48 8D 55 A0 48 89 45 70 E8 {spawn/ActorSpawnEntity:rel32}"
+        }
+      ]
+    },
+    "@spawn/ActorSpawnEntity.fields": {
+      "comment": "Field offsets on ActorSpawnParams inside spawn/ActorSpawnEntity: usedItem.itemId (+0x98), ammunitionItem.itemId (+0xac), breakImpactHierarchy (+0xe6).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "spawn/ActorSpawnEntity",
+            "size": 16000
+          },
+          "pattern": "45 8B AE {spawn/actor_params.ammo_item:d32} 49 8D 8E {spawn/actor_params.used_item:d32} 41 8B FD 45 85 ED 75 02 8B 39"
+        },
+        {
+          "scope": {
+            "symbol": "spawn/ActorSpawnEntity",
+            "size": 16000
+          },
+          "pattern": "41 8B 8E ?? ?? ?? ?? 0F 46 D0 89 4D B0 89 55 B4 41 80 BE {spawn/actor_params.break_hierarchy:d32} 00"
+        }
+      ]
+    },
+    "@abilities/SpawnFromImpact.fields": {
+      "comment": "Field offsets on Impact NativeCtx and SpawnParams inside abilities/SpawnFromImpact: iter_ctx (+0x30), parent (+0x48), root_override (+0x4c), breakHierarchy (+0x6e).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "abilities/SpawnFromImpact",
+            "size": 6000
+          },
+          "pattern": "49 8B 4F {abilities/impact_ctx.iter_ctx:d8} 48 8D 85 18 04 00 00 F2 41 0F 10 4E 30 41 8B 5E {abilities/impact_spawn.parent:d8}"
+        },
+        {
+          "scope": {
+            "symbol": "abilities/SpawnFromImpact",
+            "size": 6000
+          },
+          "pattern": "41 8B 4E {abilities/impact_spawn.parent:d8} 41 8B 46 {abilities/impact_spawn.root_override:d8} 89 44 24 60 89 4C 24 64"
+        },
+        {
+          "scope": {
+            "symbol": "abilities/SpawnFromImpact",
+            "size": 6000
+          },
+          "pattern": "8B 4A 0C 89 4C 24 6C 41 38 76 {abilities/impact_spawn.break_hierarchy:d8}"
+        }
+      ]
+    },
+    "@items/CommandCreateEntity.fields": {
+      "comment": "Field offsets on CommandCreateEntity queue and spec: comp_count (+0x20), comps (+0x18), world_tag (+0x38).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/CommandCreateEntity",
+            "size": 512
+          },
+          "pattern": "4D 8B 56 {items/cmd_create.comp_count:d8} 4D 85 D2 74 ?? 4D 8B 4E {items/cmd_create.comps:d8} 49 83 C1 10"
+        },
+        {
+          "scope": {
+            "symbol": "items/CommandCreateEntity",
+            "size": 512
+          },
+          "pattern": "85 DB 75 0F 48 8B 47 {items/cmd_create.world_tag:d8} BB 01 00 00 00 F0 0F C1 18"
+        }
+      ]
+    }
+  },
+  "constants": {
+    "spawn/actor_params.used_item": {},
+    "spawn/actor_params.ammo_item": {},
+    "spawn/actor_params.break_hierarchy": {},
+    "abilities/impact_ctx.iter_ctx": {},
+    "abilities/impact_spawn.parent": {
+      "min_votes": 2
+    },
+    "abilities/impact_spawn.root_override": {},
+    "abilities/impact_spawn.break_hierarchy": {},
+    "items/cmd_create.comp_count": {},
+    "items/cmd_create.comps": {},
+    "items/cmd_create.world_tag": {}
+  },
+  "features": {
+    "spawn.owner": {
+      "comment": "Observe hooks on items/CommandCreateEntity, spawn/ActorSpawnEntity, and abilities/SpawnFromImpact tracking transitive spawner/owner chains for game-spawned entities.",
+      "symbols": [
+        "items/CommandCreateEntity",
+        "spawn/ActorSpawnEntity",
+        "abilities/SpawnFromImpact",
+        "@spawn/ActorSpawnCall",
+        "@spawn/ActorSpawnEntity.fields",
+        "@abilities/SpawnFromImpact.fields",
+        "@items/CommandCreateEntity.fields"
+      ],
+      "constants": [
+        "spawn/actor_params.used_item",
+        "spawn/actor_params.ammo_item",
+        "spawn/actor_params.break_hierarchy",
+        "abilities/impact_ctx.iter_ctx",
+        "abilities/impact_spawn.parent",
+        "abilities/impact_spawn.root_override",
+        "abilities/impact_spawn.break_hierarchy",
+        "items/cmd_create.comp_count",
+        "items/cmd_create.comps",
+        "items/cmd_create.world_tag"
+      ]
+    }
+  }
+}

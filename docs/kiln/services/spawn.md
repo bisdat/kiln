@@ -187,6 +187,31 @@ with the owner, the mod id the spawn named (else the owner's mod) and the spawn 
 - Test: `native/services/spawn/tests/origin_test.cpp` (`origin_test.sh`, from `run.sh`): the real `spawn.cpp` over a fake
   engine; every path above, despawn, id and generation reuse, a Kiln respawn under the same id, a world restart, the sweep.
 
+## Game-spawned summons, totems, and owner resolution
+
+When the engine spawns an entity from an actor sequence, thrown item, projectile landing, or Impact `spawnEntity`
+(such as `Player Ally Totem Projectile Fire`, necromancy skulls, wisps, or buff/proc entities), it often clears or
+omits `OwnerRelationship`, `DespawnLink`, and `ImpactHierarchy` (for example, a thrown totem's shots report the totem
+itself as root). When sigdb feature `spawn.owner` (`KILN_SPAWN_CAP_OWNER`) is active, `kiln.spawn` observes
+`spawn/ActorSpawnEntity`, `abilities/SpawnFromImpact`, and `items/CommandCreateEntity` to record bounded
+parent-to-child chains per world generation and resolve them transitively back to the owning player:
+
+- **`Spawn.OwnerPlayerOf(entity)`** (`[ServerOnly]`, `[AnyThread]`): walks up to 16 hops through the recorded
+  spawn-owner graph (falling back to live ECS links `ImpactHierarchy`, `DespawnLink`, `OwnerRelationship`, and
+  `WeaponReference`) and returns the transitive root player `EntityId`, or `EntityId.None` if unowned, spawned by a
+  non-player actor, or queried on a joined client.
+- **`Spawn.SpawnerOf(entity)`** (`[ServerOnly]`, `[AnyThread]`): returns the immediate spawning entity `EntityId`
+  (player, thrown projectile, totem, or impact entity), or `EntityId.None`.
+- **`EntitySpawnedByOwnerEvent`** (`[ServerOnly]`, tick thread, posted in Pre, observe-only `IEntityEvent`): fires
+  when the engine creates a tracked child entity with properties `OwnerPlayer`, `Spawner`, `Spawned`, `Template`,
+  `TemplateName`, `Item`, `ImpactId`, `ProgramId`, `SkillId`, `Step`, and `Involves`.
+
+**Server-only vs joined-client availability.** Dedicated servers and hosting game clients run the server simulation and
+populate spawn-owner chains for all players in the world. On a joined client there is no server world simulation:
+`Spawn.OwnerPlayerOf` and `Spawn.SpawnerOf` return `EntityId.None` cleanly and `EntitySpawnedByOwnerEvent` never
+fires. Native proof: `native/services/spawn/tests/spawn_owner_sigdb_test.py` and
+`native/services/spawn/tests/spawn_owner_test.cpp`.
+
 ## Admin contract
 
 | Admin op | Kiln |
@@ -202,7 +227,9 @@ with the owner, the mod id the spawn named (else the owner's mod) and the spawn 
 `entity_info(id, &snapshot)`, `find(guid|name filter, center, radius, ids, cap, &count)`, `template_find`,
 `template_get`, `template_count`, `template_at`, `tracked_count`, `tracked_at`, `cleanup(tag, origin, &result)`,
 `refresh(&live)`, `world_key`, `world_state`, `capabilities`, `spawn_by`, `destroy_by`, and since 0.2.0-dev.32.12
-`origin(entity, &out)` ([Who made an entity](#who-made-an-entity-since-020-dev3212); any thread). Game-state functions return `KILN_ERR_WRONG_THREAD` off the tick
+`origin(entity, &out)` ([Who made an entity](#who-made-an-entity-since-020-dev3212); any thread), and `owner_player_of(entity)`,
+`spawner_of(entity)`, `owner_info(entity, &out)`, and `set_owner_listener(fn, user)` when `KILN_SPAWN_CAP_OWNER` is
+published (any thread for queries). Game-state functions return `KILN_ERR_WRONG_THREAD` off the tick
 thread and `KILN_ERR_UNAVAILABLE` before the world runs; the catalog and tracked-list reads work from any thread.
 `spawn`, `spawn_item`, `destroy` and `cleanup` also return `KILN_ERR_WRONG_THREAD` on the tick thread inside a program
 wrap's stage or a Kiln program's callback (kiln.world's `in_program` answers 1 and kiln.types' `in_system_callback` 0:

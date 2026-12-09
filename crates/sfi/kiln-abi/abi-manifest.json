@@ -9407,11 +9407,15 @@
             "find": 40,
             "header": 0,
             "origin": 152,
+            "owner_info": 184,
+            "owner_player_of": 168,
             "refresh": 104,
+            "set_owner_listener": 192,
             "spawn": 8,
             "spawn_by": 136,
             "spawn_item": 16,
             "spawn_item_ex": 160,
+            "spawner_of": 176,
             "template_at": 72,
             "template_count": 64,
             "template_find": 48,
@@ -9421,7 +9425,7 @@
             "world_key": 112,
             "world_state": 120
           },
-          "size": 168
+          "size": 200
         },
         "KilnSpawnCleanup": {
           "align": 4,
@@ -9455,6 +9459,48 @@
             "state": 4
           },
           "size": 96
+        },
+        "KilnSpawnOwnerEvent": {
+          "align": 8,
+          "fields": {
+            "flags": 8,
+            "hop_count": 12,
+            "impact_id": 32,
+            "item_id": 28,
+            "owner_player": 16,
+            "program_id": 36,
+            "reserved": 44,
+            "size": 0,
+            "skill_id": 40,
+            "source_kind": 4,
+            "spawned": 24,
+            "spawner": 20,
+            "step": 64,
+            "template_name": 72,
+            "tmpl": 48
+          },
+          "size": 200
+        },
+        "KilnSpawnOwnerInfo": {
+          "align": 8,
+          "fields": {
+            "entity": 16,
+            "flags": 12,
+            "hop_count": 44,
+            "impact_id": 32,
+            "item_id": 28,
+            "owner_player": 24,
+            "program_id": 36,
+            "size": 0,
+            "skill_id": 40,
+            "source_kind": 8,
+            "spawner": 20,
+            "state": 4,
+            "step": 64,
+            "template_name": 72,
+            "tmpl": 48
+          },
+          "size": 200
         },
         "KilnSpawnRequest": {
           "align": 8,
@@ -9508,7 +9554,7 @@
           "size": 352
         }
       },
-      "sha256": "84cd43a902aa8c2b5ebbc554c20c33de669d89f82d4e7d3cc311930c472997f7"
+      "sha256": "33bcd7c772b8b761ab549ca38db727b0f1032da132fbd52ecd854468672b919e"
     },
     "native/core/abi/services/kiln_station_menus.h": {
       "function_macros": [],
@@ -14223,7 +14269,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "df2d9ae3a1f7a2e8af49235bc7f647cd6c626d4726e3ec8809bcd2946fdb9112",
+    "src/layout.rs": "52a53dbaa0ebb737ea1db8895cc8535ed18c0e8738accd1d7a8b638c592dc376",
     "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
     "src/services/kiln_action_speed.rs": "a06289a6762a788439d26ef4beb86f3918103f0db1492a41f3e1441dfef246b2",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -14311,7 +14357,7 @@
     "src/services/kiln_settings.rs": "c2b371407f1abf45cdc8e813343cd7d11b6933efbd63b83409e0ddefc4b87626",
     "src/services/kiln_skills_canvas.rs": "f8b8f9b8c336e37e3a118dd2840c037490c38e1464722b923feaadc9088c5db3",
     "src/services/kiln_skills_client.rs": "77c319c395ef94591f37bfb76a007a25a5b8a3f8f971a9613fb01bf133de21ed",
-    "src/services/kiln_spawn.rs": "134e047f72d8781ce3d3fc153ad27ec2e69a8fa88302832a0d41cabb5906fbf2",
+    "src/services/kiln_spawn.rs": "dbe5d1057ec41b3701b8909c3ea8a856b97eb5aef06d14c4a00c6136f10c1edb",
     "src/services/kiln_station_menus.rs": "f9755639d612efc6c34785105f36e6798337387dfe8a642b78ca413a1e70cac8",
     "src/services/kiln_stations.rs": "36c552b8d5e1243e7a4a3ea7413453466b5fa811ffeba6dca389f9c4c7ddaf85",
     "src/services/kiln_stations_client.rs": "de710dc230986c0b606b9594a313660301616c2e4dfde3fdbcd80fbfd6c4eb4b",

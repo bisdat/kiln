@@ -189,6 +189,33 @@ destroyed before the first run). Keys: a variable alias or debug name of the pro
 
 Since 0.2.0-dev.32.16, `NativeCall` resolves the `keen::ImpactVariable` stride and named fields once through `kiln.types`. A missing `size` or `offsetInBytes` refuses that argument's byte view (empty, so typed setters write nothing); a missing type field makes `VariableType` return 0. The two readers have separate checks, so losing a data offset does not disable the type read. A warning in `kiln.log` names a missing or invalid layout. No raw access is allowed by this change; the advanced gate still applies to `Bytes`.
 
+## Hit cause attribution and owner resolution
+
+Combat events arrive after transient impact or buff entities may already have despawned, wrapper templates often read
+`Generic_Empty` or `Base_Impact_Equipment`, and related spawns (such as Fire and Ice totems) can share one Impact
+`ProgramId`. `Kiln.Abilities` provides bounded, lazy snapshot attribution (zero overhead until a mod queries
+`Abilities.CauseOf`, `Abilities.OwnerPlayerOf`, or calls `Abilities.EnableOwnerResolution()`):
+
+- **`Abilities.OwnerPlayerOf(entity)`** (`[ServerOnly]`, `[AnyThread]`): resolves the transitive root player `EntityId`
+  across `Spawn.OwnerPlayerOf` chains, snapshotted impact parents, buff casters, and player equipment/perk/gem links.
+- **`Abilities.CauseOf(...)`** (`[ServerOnly]`, `[AnyThread]`): overloads for `EntityDamagedEvent`, `EntityHurtEvent`,
+  `in DamageCalculation`, and `(EntityId attacker, EntityId source, uint impactId, uint programId = 0)`. Returns a
+  `HitCause` (`OwnerPlayer`, `Kind`, `Item`, `SkillId`, `ProgramId`, `TemplateName`, never-null `DisplayName`, and
+  `OriginEntity`).
+- **`HitCauseKind`**: `Unknown` (0), `Direct` (1, weapon/spell/ammo/consumable), `Summon` (2, totem/skull/wisp),
+  `DoT` (3, `applyBuff` status effects), `Proc` (4, armor/weapon perk procs), `Skill` (5, `SkillIdComponent` skill
+  node impacts), `Gem` (6, weapon socketed gems), and `Mod` (7, entities created through `Kiln.Spawn`).
+- **Generic wrapper skipping and shared programs:** when an impact shot has `Generic_Empty` or `Base_Impact_Equipment`,
+  `CauseOf` walks snapshotted parents (such as a thrown totem entity and thrown consumable `ItemId`) so Fire Totem and
+  Ice Totem hits remain distinct even when both share the same Impact `ProgramId`.
+- **`Abilities.EnableOwnerResolution()`**: activates snapshot tracking eagerly (and connects `Kiln.Combat`'s owner
+  resolver when available on the loaded host).
+
+**Server-only vs joined-client availability.** Attribution APIs are `[ServerOnly]`: on a dedicated server or a hosting
+game client, all server-side impacts, buffs, equipment procs, and spawn chains resolve. On a joined client there is no
+local server simulation, so `Abilities.OwnerPlayerOf` returns `EntityId.None` and `Abilities.CauseOf` returns
+`HitCauseKind.Unknown` (passing null for an event argument still throws `ArgumentNullException`).
+
 ## Running impacts, programs and sequences
 - `RunImpact(template, position, ImpactOptions)`: spawns the template (DoNotSave, untracked unless `Track`) with
   `ImpactHierarchy {parent, root, -, permission} = Root` and the root's `Faction` (or `Faction`) as spawn components,
