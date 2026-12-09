@@ -14,7 +14,7 @@ mkdir -p "$out"
 "${CXX:-c++}" -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
     -I"$src" -I"$native/third_party" -I"$native/plugins/emf/lua/third_party/doctest" \
     "$here/host_main.cpp" "$here/json_test.cpp" "$here/protocol_test.cpp" "$here/log_test.cpp" \
-    "$here/console_file_test.cpp" "$here/switch_state_test.cpp" "$here/service_test.cpp" \
+    "$here/console_file_test.cpp" "$here/folder_path_test.cpp" "$here/switch_state_test.cpp" "$here/service_test.cpp" \
     "$src/json.cpp" "$src/json_out.cpp" "$src/protocol.cpp" "$src/state.cpp" "$src/service.cpp" \
     -pthread -o "$out/host_test"
 "$out/host_test"

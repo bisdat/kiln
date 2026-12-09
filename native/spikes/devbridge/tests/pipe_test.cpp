@@ -113,11 +113,28 @@ private:
     bool broken_ = false;
 };
 
+// Replaces how this process's own integrity level is read, for one test (pipe_server.h's seam), and puts the real one back.
+struct OwnIntegrity {
+    static std::wstring sid;
+    static uint32_t level;
+    OwnIntegrity(const std::wstring& s, uint32_t l) {
+        sid = s;
+        level = l;
+        set_own_integrity_for_tests([](uint32_t* rid) {
+            if (rid) *rid = level;
+            return sid;
+        });
+    }
+    ~OwnIntegrity() { set_own_integrity_for_tests(nullptr); }
+};
+std::wstring OwnIntegrity::sid;
+uint32_t OwnIntegrity::level = 0;
+
 // A pipe server wired to a service with fake sources, the way the core wires them.
 struct Rig {
     std::wstring name;
+    std::unique_ptr<Service> service;  // declared before pipe: ~PipeServer stops its thread before the service goes
     PipeServer pipe;
-    std::unique_ptr<Service> service;
     bool started = false;
     std::string why;
     explicit Rig(const wchar_t* tag) : name(unique_pipe_name(tag)) {
@@ -499,8 +516,8 @@ TEST_CASE("bridge pipe: a second server cannot take a pipe name that is in use")
     REQUIRE_MESSAGE(first.started, first.why);
     PipeServer second;
     std::string why;
-    CHECK_FALSE(second.start(first.name, pipe_sddl(current_user_sid(), L""), PipeHandler{}, kMaxLineIn, 4, &why));
-    CHECK(why.find("pipe") != std::string::npos);
+    CHECK_FALSE(second.start(first.name, pipe_sddl(current_user_sid(), current_integrity_sid()), PipeHandler{}, kMaxLineIn, 4, &why));
+    CHECK(why.find("already in use") != std::string::npos);
     CHECK(first.pipe.stop(3000));
 }
 
@@ -519,4 +536,72 @@ TEST_CASE("bridge pipe: five over-long lines in a row disconnect the client; a g
     CHECK(c.read_line(2000).empty());
     CHECK(c.broken());
     CHECK(rig.pipe.stop(3000));
+}
+
+TEST_CASE("bridge pipe: with no integrity level to label the pipe with there is no descriptor and no pipe") {
+    const std::wstring user = current_user_sid();
+    const std::wstring il = current_integrity_sid();
+    REQUIRE_FALSE(user.empty());
+    REQUIRE_FALSE(il.empty());
+    // a missing SID is no descriptor (it used to be one without the mandatory label)
+    CHECK(pipe_sddl(user, L"").empty());
+    CHECK(pipe_sddl(L"", il).empty());
+    CHECK(pipe_sddl(L"", L"").empty());
+    CHECK_FALSE(pipe_sddl(user, il).empty());
+    {  // the lookup fails: current_integrity_sid() is empty, and so is the descriptor built from it
+        OwnIntegrity fail(L"", 0);
+        CHECK(current_integrity_sid().empty());
+        CHECK(pipe_sddl(user, current_integrity_sid()).empty());
+        PipeServer pipe;
+        std::string why;
+        const std::wstring name = unique_pipe_name(L"nolabel");
+        CHECK_FALSE(pipe.start(name, pipe_sddl(user, current_integrity_sid()), PipeHandler{}, kMaxLineIn, 4, &why));
+        CHECK(why.find("integrity") != std::string::npos);
+        CHECK_FALSE(pipe.running());
+        HANDLE h = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(h == INVALID_HANDLE_VALUE);  // no pipe was created
+        CHECK(GetLastError() == ERROR_FILE_NOT_FOUND);
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+    CHECK(current_integrity_sid() == il);  // the real lookup is back
+    PipeServer pipe;
+    std::string why;
+    CHECK_FALSE(pipe.start(unique_pipe_name(L"empty"), L"", PipeHandler{}, kMaxLineIn, 4, &why));  // an empty text is refused as is
+    CHECK(why.find("integrity") != std::string::npos);
+}
+
+TEST_CASE("bridge pipe: a client is refused when this process's own integrity level cannot be read") {
+    struct Case {
+        const wchar_t* tag;
+        std::wstring sid;
+        uint32_t level;
+    };
+    const Case cases[] = {{L"nosid", L"", 0x2000},               // the SID did not come back
+                          {L"norid", L"S-1-16-8192", 0}};        // a SID with no usable level
+    for (const Case& c : cases) {
+        PipeServer pipe;  // the real client check (check_pipe_client), not a stub
+        std::atomic<int> connected{0};
+        std::string refused;
+        std::mutex m;
+        PipeHandler h;
+        h.connected = [&](ClientId) { ++connected; };
+        h.refused = [&](const std::string& why) {
+            const std::lock_guard<std::mutex> l(m);
+            refused = why;
+        };
+        std::string why;
+        const std::wstring name = unique_pipe_name(c.tag);
+        REQUIRE(pipe.start(name, pipe_sddl(current_user_sid(), current_integrity_sid()), h, kMaxLineIn, 8, &why));
+        OwnIntegrity seam(c.sid, c.level);  // after the server started: only the client check meets the failing lookup
+        TestClient cl(name);
+        REQUIRE(cl.ok());
+        CHECK(cl.read_line(2000).empty());
+        CHECK(cl.broken());
+        CHECK(connected.load() == 0);
+        {
+            const std::lock_guard<std::mutex> l(m);
+            CHECK(refused.find("integrity level cannot be read") != std::string::npos);
+        }
+        CHECK(pipe.stop(3000));
+    }
 }

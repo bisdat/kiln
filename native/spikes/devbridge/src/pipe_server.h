@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// Ported from EMF's core/bridge/pipe_server.h (MIT, EMF contributors).
+// Ported from EMF's core/bridge/pipe_server.h (MIT, EMF contributors); the two fail-closed integrity checks are Kiln's.
 // The dev bridge's transport: a named pipe only the current user (and SYSTEM) can open, never from another machine
 // (PIPE_REJECT_REMOTE_CLIENTS, and network logons are denied), with up to 8 clients at once. Each client's process is
 // checked again on connect (same user, integrity level at least the game's). One thread with overlapped I/O hands each
@@ -23,15 +23,22 @@ std::wstring current_user_sid();
 // The SID of this process's integrity level ("S-1-16-8192" = medium), or "" on a failure.
 std::wstring current_integrity_sid();
 // The pipe's security descriptor: network logons denied, `user_sid` and SYSTEM allowed, nobody else (a protected DACL:
-// nothing inherited); with `integrity_sid`, a mandatory label that keeps lower-integrity processes out even when they
-// run as the same user (no write up, no read up).
+// nothing inherited), and a mandatory label with `integrity_sid` that keeps lower-integrity processes out even when they
+// run as the same user (no write up, no read up). "" when either SID is empty: start() refuses an empty descriptor, so
+// the bridge stays off instead of running without the label.
 std::wstring pipe_sddl(const std::wstring& user_sid, const std::wstring& integrity_sid);
+
+// Test seam, never set in the plugin: replaces how this process's own integrity level is read (the SID text; *rid, when
+// not null, gets the level's RID). Return "" for a failed lookup. nullptr restores the real lookup. Not thread safe: set it
+// before a server starts and clear it after.
+using OwnIntegrityFn = std::wstring (*)(uint32_t* rid);
+void set_own_integrity_for_tests(OwnIntegrityFn fn);
 
 // Whether a client may stay: its user is ours and its integrity level (the RID of S-1-16-<rid>) is at least ours.
 bool client_identity_ok(const std::wstring& client_user, uint32_t client_integrity, const std::wstring& our_user,
                         uint32_t our_integrity);
 // The real check for a connected pipe: the client process's token (GetNamedPipeClientProcessId). "" = allowed, else
-// why not.
+// why not; also refused when this process's own integrity level cannot be read.
 std::string check_pipe_client(HANDLE pipe);
 
 struct PipeHandler {

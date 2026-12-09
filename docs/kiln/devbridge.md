@@ -26,7 +26,8 @@ Nothing at all happens (no thread, no pipe, no file) unless **both** hold:
    `"client"` or `"server"` section of this process replaces it; comments are allowed; a value that is not true or false is
    ignored). The same key makes the core write `kiln/state/debug/<pid>.json` for `kiln debug`
    ([modding/debugging.md](modding/debugging.md)).
-2. The file `<game>/kiln/control/devbridge.on` exists.
+2. The file `<game>/kiln/control/devbridge.on` exists and is a plain file (a folder, a symlink, a junction or a dangling
+   link does not switch it on).
 
 With one of them missing, kiln.log has one line that says which (`dev bridge: off (...)`), and the capability row
 `devbridge.bridge` (`kiln.caps`) is unavailable for `policy` with the same words. When it runs, the row is available and
@@ -35,7 +36,7 @@ kiln.log says `dev bridge: on, pipe ...` as a warning, so a log never hides that
 ## The pipe and the info file
 - Pipe: `\\.\pipe\kiln-bridge-<pid>`, the game's process id.
 - Info file: `<game>/kiln/state/devbridge.txt` (`KILN_PATH_STATE`), written when the bridge starts and removed at a clean
-  unload: lines `pipe=<name>`, `pid=<pid>`, `protocol=1`. A killed game leaves it behind: a client checks that `pid`
+  unload and at a normal exit of the process (`std::atexit`): lines `pipe=<name>`, `pid=<pid>`, `protocol=1`. A killed game leaves it behind: a client checks that `pid`
   runs and that the pipe's server process is that pid.
 - One JSON object per line, UTF-8. Request `{"id": 1, "cmd": "hello", ...}` (`id` a number or a string up to 200 bytes).
   Reply `{"id": 1, "ok": true, ...}` or `{"id": 1, "ok": false, "code": "...", "error": "plain words"}`. Codes:
@@ -102,6 +103,13 @@ dropped from events at 2 MiB waiting and disconnected at 8 MiB. 5000 log lines i
   another process took the name meanwhile, the bridge stops instead of joining it).
 - Each connecting client's process token is checked again: the same user, an integrity level at least the game's.
 - The thread catches C++ exceptions and hardware faults: a fault stops the bridge, never the game.
+- Fail closed, Kiln's additions to the ported code: if Kiln cannot name a folder the bridge needs (`kiln`, `kiln/control`,
+  `kiln/logs`), or names a relative path, the bridge stays off and kiln.log says so; it never falls back to the game's current
+  directory. If this process's integrity level cannot be read, the pipe is not created (it would have no mandatory label) and
+  a connecting client is refused. kiln.json, the state files, `kiln.log`, the console result files and the files the plugin
+  writes (`devbridge.txt` and the console `.cmd` files, with their `.tmp`) are opened without following links and refused
+  when what is open is a folder or a reparse point; the console folder itself must not be a link; the start-up sweep skips
+  folders and links named like stale files.
 - It is a developer tool: it can run console commands and ask the game to close. Do not leave the marker file in a
   folder you give to anyone.
 
@@ -139,9 +147,13 @@ its `shot`, `key`, `events` and `load_world` get `unknown_command`. A client cha
   file contract, the switch decision, state and mods shaping, and the service against fake sources.
 - `devbridge-pipe-test.exe` (`--target devbridge-pipe-test`, Windows): the pipe server with a stub service: hello, one
   owner per pipe name, over-long lines and five bad lines, 8 clients, the security descriptor as text and as read back from the
-  live pipe, a low-integrity process kept out.
+  live pipe, a low-integrity process kept out, no pipe without an integrity level and no client when ours cannot be read (a
+  test seam, `set_own_integrity_for_tests`, replaces the lookup; the plugin never sets it).
 - `devbridge-plugin-test.exe` (`--target devbridge-plugin-test`, Windows, next to `kiln-devbridge.dll`): the DLL loaded
   against a fake `KilnApi` in a scratch game folder: both switches, the info file, every command through the pipe, the console
-  folder (played by the test), a rotated `kiln.log`, the unload. `DEVBRIDGE_HOLD_MS=<ms>` keeps it up for a client.
+  folder (played by the test), a rotated `kiln.log`, the unload, folders Kiln cannot name (the current directory is not
+  touched), the marker, `kiln.json`, `kiln.log`, the info file and the console folder as folders and links (junctions;
+  a reparse-point file; symlinks only where the account may create them, else the case says it was skipped), the sweep, and the
+  info file taken away at a normal exit (a child process of the test). `DEVBRIDGE_HOLD_MS=<ms>` keeps it up for a client.
 
 Run in the game once (client 1317040, a build of `main`): `hello`, `state`, `mods`, `log` and `console` in the main menu and in a hosted world, and `quit`.

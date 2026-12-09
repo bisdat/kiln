@@ -337,6 +337,10 @@ BAD_NAMES = [
     # channel, mods/tests/labbot-test) go to lab servers only (tools/deploy-server.sh, policy "any"); no player's bundle,
     # server pack, SDK or sample may carry them, in any archive ("!" separates an archive from a file in it)
     (re.compile(r"(?i)(^|[/!])kiln-labbot\.(dll|pdb)$"), "kiln-labbot, the lab-only bot player service (lab servers only)"),
+    # kiln-devbridge (native/spikes/devbridge, a developer tool that serves the console and WM_CLOSE over a local pipe)
+    # and its Windows test programs are built on request only and never shipped, in any archive
+    (re.compile(r"(?i)(^|[/!])kiln-devbridge\.(dll|pdb)$"), "kiln-devbridge, the developer bridge (a developer tool, never shipped)"),
+    (re.compile(r"(?i)(^|[/!])devbridge-(pipe|plugin)-test\.(exe|pdb)$"), "a kiln-devbridge test program (a developer tool, never shipped)"),
     (re.compile(r"(?i)(^|[/!])labbot-test/"), "the labbot-test mod (lab servers only)"),
     (re.compile(r"(?i)(^|[/!])LabBotTest\.(dll|pdb)$"), "the labbot-test mod's assembly (lab servers only)"),
     (re.compile(r"(?i)(^|[/!])tools-test/"), "the tools-test mod (lab servers only)"),

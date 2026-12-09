@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Ported from EMF's core/bridge/pipe_server.cpp (MIT, EMF contributors): only the namespace changed.
+// Ported from EMF's core/bridge/pipe_server.cpp (MIT, EMF contributors): only the namespace changed, plus two fail-closed
+// checks that are Kiln's additions (a reviewer's hardening notes): with no readable integrity level of our own, the pipe's
+// descriptor is empty and the server does not start (it used to leave the mandatory label out), and a client is refused
+// when our own integrity level cannot be read (the comparison used to pass with our level at 0). Test seam: see
+// set_own_integrity_for_tests() in pipe_server.h.
 #include "pipe_server.h"
 
 #include <sddl.h>
@@ -43,6 +47,12 @@ std::wstring token_sid(TOKEN_INFORMATION_CLASS what, uint32_t* rid = nullptr) {
     return out;
 }
 
+// Tests replace how this process's own integrity level is read (null: the real lookup).
+OwnIntegrityFn g_own_integrity = nullptr;
+std::wstring own_integrity(uint32_t* rid) {
+    return g_own_integrity ? g_own_integrity(rid) : token_sid(TokenIntegrityLevel, rid);
+}
+
 std::string win_error(const char* what, DWORD e) {
     return std::string(what) + " (error " + std::to_string(e) + ")";
 }
@@ -50,7 +60,8 @@ std::string win_error(const char* what, DWORD e) {
 }  // namespace
 
 std::wstring current_user_sid() { return token_sid(TokenUser); }
-std::wstring current_integrity_sid() { return token_sid(TokenIntegrityLevel); }
+std::wstring current_integrity_sid() { return own_integrity(nullptr); }
+void set_own_integrity_for_tests(OwnIntegrityFn fn) { g_own_integrity = fn; }
 
 bool client_identity_ok(const std::wstring& client_user, uint32_t client_integrity, const std::wstring& our_user,
                         uint32_t our_integrity) {
@@ -72,15 +83,18 @@ std::string check_pipe_client(HANDLE pipe) {
     sid_of(token, TokenIntegrityLevel, &client_il);
     CloseHandle(token);
     const std::wstring our_user = token_sid(TokenUser);
-    token_sid(TokenIntegrityLevel, &our_il);
+    // Kiln: our own level must have been read (RID 0 is no level this process runs at), or "at least ours" means nothing
+    if (own_integrity(&our_il).empty() || our_il == 0) return who + ": this process's own integrity level cannot be read";
     if (!client_identity_ok(client_user, client_il, our_user, our_il))
         return who + " runs as another user or below the game's integrity level";
     return "";
 }
 
 std::wstring pipe_sddl(const std::wstring& user_sid, const std::wstring& integrity_sid) {
+    // Kiln: without either SID there is no descriptor (start() then fails); never one without the mandatory label
+    if (user_sid.empty() || integrity_sid.empty()) return L"";
     std::wstring s = L"D:P(D;;GA;;;NU)(A;;GA;;;" + user_sid + L")(A;;GA;;;SY)";
-    if (!integrity_sid.empty()) s += L"S:(ML;;NWNR;;;" + integrity_sid + L")";
+    s += L"S:(ML;;NWNR;;;" + integrity_sid + L")";
     return s;
 }
 
@@ -525,6 +539,8 @@ bool PipeServer::start(const std::wstring& name, const std::wstring& sddl, PipeH
     };
     State& s = *s_;
     if (s.running) return fail("the pipe server is already running");
+    if (sddl.empty())  // Kiln: pipe_sddl() found no user or integrity SID; no pipe without the full descriptor
+        return fail("the pipe's security descriptor is empty (this process's user or integrity level could not be read)");
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &s.sd, nullptr))
         return fail(win_error("the pipe's security descriptor could not be built", GetLastError()));
     s.name = name;
