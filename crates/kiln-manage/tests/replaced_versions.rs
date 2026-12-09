@@ -21,7 +21,9 @@ impl Drop for Tmp {
     }
 }
 fn tmp(tag: &str) -> Tmp {
-    let p = std::env::temp_dir().join(format!("km-replaced-{tag}-{}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let p = std::env::temp_dir().join(format!("km-replaced-{tag}-{}-{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&p);
     std::fs::create_dir_all(&p).unwrap();
     Tmp(p.canonicalize().unwrap())
@@ -207,7 +209,8 @@ fn while_the_game_runs_the_old_version_stays_and_the_add_says_so() {
 fn unreadable_reference_sources_hold_automatic_removal() {
     for rel in ["profiles/broken/meta.json", "profiles/broken/pack/undo/meta.json", "profiles/broken/pack/undo.new/meta.json",
                 "snapshots/before-beta/profiles/broken/meta.json", "installs/broken.json", "installs/broken.active.json",
-                "installs/broken.unknown.json", "installs/.launch.json",
+                "installs/broken.unknown.json", "installs/.launch.json", "installs/..launch.json",
+                "installs/broken.bar.launch.json", "installs/..notices-seen.json",
                 "servers/broken.json", "library/kiln-kept.json"] {
         let w = world(&format!("bad-{}", rel.replace('/', "-")), r#"{ "removeReplacedVersions": true, "keepVersions": 0 }"#);
         w.drop_stacks("1.0.0", false);
@@ -269,8 +272,13 @@ fn install_sidecars_do_not_block_remove_replaced_versions_or_cleanup() {
     // stash path), plus all 5 sidecars including *.saves-swap.journal.json for another install in installs/.
     write_realistic_install_sidecars(&w.dirs, &w.g.id, &pid, false);
     write_realistic_install_sidecars(&w.dirs, "other-game", &pid, true);
-    // Case-insensitive sidecar suffix match (e.g. mixed-case Windows names) also passes.
+    // Case-insensitive sidecar suffix match (e.g. mixed-case Windows names) and notices '.'/'_' game ids also pass.
     put(&w.dirs.root, "installs/case-game.LAUNCH.JSON", br#"{"fingerprint":"kms1:0","mode":"vanilla","launched":"2026-12-09T17:00:00Z"}"#);
+    put(&w.dirs.root, "installs/foo.bar.notices-seen.json", b"{broken");
+    put(&w.dirs.root, "installs/foo_bar.notices-seen.json", b"{broken");
+    // servers/rented subdir and non-JSON files in servers/ do not block removal.
+    put(&w.dirs.root, "servers/rented/r1/connection.json", b"{broken");
+    put(&w.dirs.root, "servers/readme.txt", b"ignored");
 
     let r = w.drop_stacks("1.1.0", false);
     assert_eq!(r.removed_from_library.iter().map(|m| m.version.as_str()).collect::<Vec<_>>(), ["1.0.0"], "{r:?}");
@@ -329,16 +337,34 @@ fn corrupted_active_or_install_record_still_refuses_replaced_removal() {
     }
 }
 
+#[cfg(unix)]
 #[test]
-fn a_stopped_server_profile_not_in_installs_still_pins_the_old_version() {
-    let w = world("server-profile", r#"{ "removeReplacedVersions": true, "keepVersions": 0 }"#);
+fn symlinked_install_sidecar_holds_replaced_removal() {
+    let w = world("sym-sidecar", r#"{ "removeReplacedVersions": true, "keepVersions": 0 }"#);
     w.drop_stacks("1.0.0", false);
-    let server = w.root.join("server");
-    put(&server, "kiln/profile.json", &std::fs::read(w.g.path.join("kiln/profile.json")).unwrap());
-    put(&w.dirs.root, "servers/local.json", serde_json::to_string(&serde_json::json!({"dir": server})).unwrap().as_bytes());
+    let outside = w.root.join("outside.launch.json");
+    std::fs::write(&outside, b"{}").unwrap();
+    std::fs::create_dir_all(w.dirs.installs()).unwrap();
+    std::os::unix::fs::symlink(&outside, w.dirs.installs().join("other-game.launch.json")).unwrap();
     let r = w.drop_stacks("1.1.0", false);
     assert!(r.removed_from_library.is_empty(), "{r:?}");
     assert_eq!(w.entry("1.0.0").version, "1.0.0");
+    assert_eq!(r.not_removed.len(), 1, "{r:?}");
+    assert!(!r.notices.is_empty(), "{r:?}");
+}
+
+#[test]
+fn a_stopped_server_profile_not_in_installs_still_pins_the_old_version() {
+    for name in ["local.json", "local.JSON"] {
+        let w = world(&format!("server-profile-{name}"), r#"{ "removeReplacedVersions": true, "keepVersions": 0 }"#);
+        w.drop_stacks("1.0.0", false);
+        let server = w.root.join("server");
+        put(&server, "kiln/profile.json", &std::fs::read(w.g.path.join("kiln/profile.json")).unwrap());
+        put(&w.dirs.root, &format!("servers/{name}"), serde_json::to_string(&serde_json::json!({"dir": server})).unwrap().as_bytes());
+        let r = w.drop_stacks("1.1.0", false);
+        assert!(r.removed_from_library.is_empty(), "{name}: {r:?}");
+        assert_eq!(w.entry("1.0.0").version, "1.0.0", "{name}");
+    }
 }
 
 #[test]

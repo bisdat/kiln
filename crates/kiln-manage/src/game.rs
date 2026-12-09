@@ -594,7 +594,11 @@ pub fn known(dirs: &crate::paths::DataDirs) -> Result<Vec<GameInstall>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
         Err(e) => return Err(e.into()),
     };
-    let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    let mut files: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| crate::library::classify_install_json(p) == Some(crate::library::InstallJsonKind::Record))
+        .collect();
     files.sort();
     for f in files {
         let Ok(text) = std::fs::read_to_string(&f) else { continue };
