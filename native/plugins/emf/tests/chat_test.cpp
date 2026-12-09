@@ -167,6 +167,30 @@ int main() {
     reset(); on_tick = false; post_ok = false;
     CHECK(!api_chat_tell(w, 1, "not queued") && posted.empty() && sent.empty());
 
+    // post_tick drops what was queued for another world or session instead of running it in the new one
+    // (damage here; attribute_add and the chat calls use the same queue).
+    KilnCombatApi combat{};
+    combat.header = {sizeof combat, KILN_COMBAT_VERSION};
+    static std::vector<KilnDamageRequest> hits;
+    combat.damage = [](KilnOwner, const KilnDamageRequest* r, uint64_t*) -> KilnResult { hits.push_back(*r); return KILN_OK; };
+    S.combat = &combat;
+    reset(); hits.clear(); on_tick = false;
+    CHECK(api_damage(w, 0, 5, 10) && hits.empty() && posted.size() == 1);
+    drain();
+    CHECK(hits.size() == 1 && hits[0].target == 5 && hits[0].amount == 10);  // the normal path still runs
+    reset(); hits.clear(); on_tick = false;
+    CHECK(api_damage(w, 0, 5, 10) && posted.size() == 1);
+    ++session_id;  // a new session in the same world
+    drain();
+    CHECK(hits.empty());
+    reset(); hits.clear(); on_tick = false;
+    CHECK(api_damage(w, 0, 5, 10) && posted.size() == 1);
+    server = 0x2000;  // another world
+    drain();
+    CHECK(hits.empty());
+    server = reinterpret_cast<uintptr_t>(w);
+    S.combat = nullptr;
+
     // A service refusal is returned, not reported as a delivered line or retried as a notice.
     reset(); send_rc = KILN_ERR_UNAVAILABLE;
     CHECK(!api_chat_tell(w, 1, "no"));

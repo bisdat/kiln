@@ -32,18 +32,26 @@ KilnOwner owner_of(const Mod* m) { return m && m->owner ? m->owner : g_owner; }
 
 }  // namespace
 
-// a posted task that runs `f` on the tick thread (Pre of the next step)
+// a posted task that runs `f` on the tick thread (Pre of the next step); it remembers the server world and
+// session it was queued in, and is dropped (not run) when another one is running by then
 namespace {
 struct Posted {
     std::function<void()> f;
+    std::function<void()> dropped;  // runs instead of `f` when the world or session changed (may be empty)
+    uintptr_t world;
+    uint32_t session;
 };
 void KILN_CALL posted_thunk(void* p) {
     std::unique_ptr<Posted> t(static_cast<Posted*>(p));
+    if (g_api->world(KILN_WORLD_SERVER) != t->world || server_session() != t->session) {
+        if (t->dropped) t->dropped();
+        return;
+    }
     t->f();
 }
 }  // namespace
-bool post_tick(std::function<void()> f) {
-    auto* t = new Posted{std::move(f)};
+bool post_tick(std::function<void()> f, std::function<void()> dropped) {
+    auto* t = new Posted{std::move(f), std::move(dropped), g_api->world(KILN_WORLD_SERVER), server_session()};
     if (g_api->post(g_owner, &posted_thunk, t) == KILN_OK) return true;
     delete t;
     return false;
@@ -563,14 +571,8 @@ bool chat_tell(Mod* m, const char* fn, EmfWorld* w, uint32_t player, const char*
     for (const auto& l : lines) mod_logf(m, KILN_LOG_INFO, "[tell %u] %s", player, l.c_str());
     const KilnOwner owner = owner_of(m);
     if (g_api->on_tick_thread()) return send_lines(m, fn, owner, player, lines, system);
-    const uint32_t session = server_session();
-    return post_tick([m, fn, owner, w, session, player, lines, system] {
-        if (!is_server_world(w) || server_session() != session) {
-            refuse(m, fn, "not sent: the world it was meant for is gone");
-            return;
-        }
-        send_lines(m, fn, owner, player, lines, system);
-    });
+    return post_tick([m, fn, owner, player, lines, system] { send_lines(m, fn, owner, player, lines, system); },
+                     [m, fn] { refuse(m, fn, "not sent: the world it was meant for is gone"); });
 }
 
 bool chat_broadcast(Mod* m, const char* fn, const char* text, bool system = false) {
@@ -582,14 +584,8 @@ bool chat_broadcast(Mod* m, const char* fn, const char* text, bool system = fals
     for (const auto& l : lines) mod_logf(m, KILN_LOG_INFO, "[broadcast] %s", l.c_str());
     const KilnOwner owner = owner_of(m);
     if (g_api->on_tick_thread()) return send_lines(m, fn, owner, 0, lines, system);
-    const uint32_t session = server_session();
-    return post_tick([m, fn, owner, world, session, lines, system] {
-        if (g_api->world(KILN_WORLD_SERVER) != world || server_session() != session) {
-            refuse(m, fn, "not sent: the world it was meant for is gone");
-            return;
-        }
-        send_lines(m, fn, owner, 0, lines, system);
-    });
+    return post_tick([m, fn, owner, lines, system] { send_lines(m, fn, owner, 0, lines, system); },
+                     [m, fn] { refuse(m, fn, "not sent: the world it was meant for is gone"); });
 }
 
 bool api_chat_tell(EmfWorld* w, uint32_t player, const char* text) {

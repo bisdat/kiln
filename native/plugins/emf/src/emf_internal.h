@@ -436,8 +436,10 @@ void map_shutdown();
 void buffs_server_pre();                           // starts queued gives and removals (the server world's Pre)
 void buffs_after_step(EmfWorld* w, uint8_t kind);  // server: answers, on_buff; client: texts, the view's copy
 void buffs_world_stopping();                       // the server world's: waiting requests are refused at the next Post
-// a posted task that runs `f` on the server world's tick thread (Pre of the next step); false when it was not queued
-bool post_tick(std::function<void()> f);
+// a posted task that runs `f` on the server world's tick thread (Pre of the next step); false when it was not queued.
+// The task is dropped, not run, when another server world or session is running by then;
+// `dropped` (optional) runs instead, on the same thread, so the caller can tell the mod
+bool post_tick(std::function<void()> f, std::function<void()> dropped = {});
 // kiln.ui v2 slots (a core with an older kiln.ui ends its table above them)
 inline bool ui_has_wheel() {
     return S.ui && S.ui->header.size >= offsetof(KilnUiApi, wheel_active) + sizeof(void*) && S.ui->wheel_open && S.ui->wheel_close &&
