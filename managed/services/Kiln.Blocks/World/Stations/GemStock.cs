@@ -5,7 +5,6 @@
 // client, the server sends the player's Gems-opted linked counts on kiln:craftstock (message 13, required: false), and the
 // client caches them and hands them to kiln.stations.set_gem_stock (which updates kiln.ui.values' gemforge_linked_stock
 // price-test hooks and AvailableListRet) ONLY while HudScreen.ShroudForge is open.
-using System.Collections.Concurrent;
 using System.Text;
 
 namespace Kiln;
@@ -58,14 +57,18 @@ internal static class GemStock
 
     private sealed class Session
     {
-        public int Links;     // live Gems-opted handles of this player
-        public string? Sent;  // key of the last message that went out; null: none or failed
+        public int Links;          // live Gems-opted handles of this player
+        public string? Sent;       // key of the last message that went out; null: none or failed
         public bool Due = true;
+        public bool HasHello;
+        public ulong LastHelloStep;
     }
 
     private static readonly object Gate = new();
     private static readonly Dictionary<uint, Session> Sessions = [];
-    private static readonly ConcurrentQueue<EntityId> HelloInbox = new();
+    private static readonly object HelloGate = new();
+    private static readonly HashSet<uint> HelloSet = [];
+    private static readonly Queue<uint> HelloQueue = new();
     private static NetChannel? _channel;
     private static IDisposable? _tick;
     private static bool _attached, _playersWatched, _clientStarted;
@@ -163,20 +166,49 @@ internal static class GemStock
             if (!Sessions.TryGetValue(player.Value, out var s)) return;
             s.Sent = null;
             s.Due = true;
+            s.HasHello = false;
+        }
+    }
+
+    private static void Hello(EntityId player, ulong step)
+    {
+        if (player.IsNone) return;
+        lock (Gate)
+        {
+            if (!Sessions.TryGetValue(player.Value, out var s)) return;
+            if (s.HasHello && s.Sent is not null && step >= s.LastHelloStep && step - s.LastHelloStep < RefreshSteps) return;
+            s.Sent = null;
+            s.Due = true;
+            s.HasHello = true;
+            s.LastHelloStep = step;
         }
     }
 
     internal static void EnqueueHello(EntityId player)
     {
-        if (player.IsNone || HelloInbox.Count > 1024) return;
-        HelloInbox.Enqueue(player);
+        if (player.IsNone) return;
+        lock (HelloGate)
+        {
+            if (HelloSet.Count >= 1024 || !HelloSet.Add(player.Value)) return;
+            HelloQueue.Enqueue(player.Value);
+        }
     }
 
     internal static void Pump(ulong step)
     {
-        var n = 0;
-        while (n++ < 256 && HelloInbox.TryDequeue(out var helloPlayer))
-            Joined(helloPlayer);
+        List<uint>? hellos = null;
+        lock (HelloGate)
+        {
+            var n = 0;
+            while (n++ < 256 && HelloQueue.TryDequeue(out var helloPlayer))
+            {
+                HelloSet.Remove(helloPlayer);
+                (hellos ??= []).Add(helloPlayer);
+            }
+        }
+        if (hellos is not null)
+            foreach (var helloPlayer in hellos)
+                Hello(new EntityId(helloPlayer), step);
         List<(EntityId Player, Session S)>? due = null;
         lock (Gate)
         {
@@ -395,7 +427,11 @@ internal static class GemStock
             _tick = null;
             _lastStep = 0;
         }
-        while (HelloInbox.TryDequeue(out _)) { }
+        lock (HelloGate)
+        {
+            HelloSet.Clear();
+            HelloQueue.Clear();
+        }
         lock (ClientGate)
         {
             _latest = Off;

@@ -815,7 +815,9 @@ counts and pays Archaic Essence for **Shroud Forge Insert and Upgrade** (`Crafti
   `GemPayer.BaseStorage`, `GemPayer.PlayerThenBaseStorage`) stay strictly on their configured payers, and Recycle is
   untouched.
 - **The forge screen** (a Kiln client): the server sends the player's `Gems`-opted linked counts (excluding the current
-  base's Magic chests) over `kiln:craftstock` (message 13, `required: false`; in-process on a host). While
+  base's Magic chests) over `kiln:craftstock` (message 13, `required: false`; in-process on a host), and the client
+  requests a resend with `GemStockHello` (message 16) if it enters Play or opens the forge without a cached snapshot for
+  the current world session. While
   `HudScreen.ShroudForge` is open, `kiln-items` forwards those counts to `kiln.ui.values` (`gemforge_linked_stock`,
   sharing the `ui/GemForgeAffordSlot` and `ui/GemForgeAffordUpgrade` price-test hooks with `ui.gemforge.sources`) and
   adds them to the forge's essence display row (`AvailableListRet`); leaving the forge clears them immediately. A

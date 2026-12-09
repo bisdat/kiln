@@ -365,4 +365,48 @@ public sealed class GemStockTests : IDisposable
         Assert.Equal([false], hellos);
         Assert.Equal([(true, 1)], applied);
     }
+
+    [Fact]
+    public void Spamming_GemStockHello_coalesces_per_peer_without_starving_others_and_rate_limits_resends()
+    {
+        var sent = new List<(EntityId Player, GemStockRows Rows)>();
+        var p1 = new EntityId(10);
+        var p2 = new EntityId(11);
+        GemStock.SupportedHook = () => true;
+        GemStock.RowsHook = _ => (StationsNative.Ok, [new StationsNative.Stack { Item = Essence, Count = 10 }]);
+        GemStock.SendHook = (p, m) => { sent.Add((p, m)); return true; };
+
+        _ = GemStock.Track(p1);
+        _ = GemStock.Track(p2);
+        GemStock.Pump(100);
+        Assert.Equal(2, sent.Count);
+        sent.Clear();
+
+        // Attacker spams 2000 hellos before p2 sends one: p1 must coalesce to 1 slot so p2 is never dropped
+        for (var i = 0; i < 2000; i++) GemStock.EnqueueHello(p1);
+        GemStock.EnqueueHello(p2);
+        GemStock.Pump(105);
+        Assert.Equal([p1, p2], sent.Select(x => x.Player).OrderBy(p => p.Value));
+        sent.Clear();
+
+        // Repeated hellos within RefreshSteps are rate-limited (no per-tick resend DoS)
+        GemStock.EnqueueHello(p1);
+        GemStock.Pump(106);
+        GemStock.EnqueueHello(p1);
+        GemStock.Pump(120);
+        Assert.Empty(sent);
+
+        // After RefreshSteps cooldown, hello triggers resend cleanly
+        GemStock.EnqueueHello(p1);
+        GemStock.Pump(135);
+        Assert.Single(sent);
+        Assert.Equal(p1, sent[0].Player);
+        sent.Clear();
+
+        // A true PlayerJoinedEvent (Joined) bypasses hello cooldown immediately
+        GemStock.Joined(p1);
+        GemStock.Pump(136);
+        Assert.Single(sent);
+        Assert.Equal(p1, sent[0].Player);
+    }
 }
