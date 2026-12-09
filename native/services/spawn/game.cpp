@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "kiln_hook.hpp"
+#include "spawn_owner.h"
 
 namespace kspawn {
 
@@ -67,6 +68,11 @@ struct ComponentRef {
     uint64_t size;
 };
 using GetComponentFn = ComponentRef*(__cdecl*)(ComponentRef* out, uintptr_t world, uint32_t hash, uint32_t id);
+using CurrentEntityIdFn = uint32_t*(__fastcall*)(uintptr_t iter, uint32_t* out);
+using ActorSpawnEntityFn = uint8_t(__fastcall*)(uintptr_t actor_iter, const uint8_t* params);
+using SpawnFromImpactFn = uint32_t(__fastcall*)(uintptr_t native_ctx, const uint8_t* spawn_params);
+using CommandCreateEntityFn = uint32_t*(__fastcall*)(uintptr_t queue, uint32_t* out_id, uint32_t meta, uint32_t id_override,
+                                                   const uint8_t* spec);
 
 struct Offsets {
     int64_t storage = 0;  // world -> entity storage
@@ -95,6 +101,11 @@ bool g_have_family = false;  // spawn/template.family resolved (since 0.2.0-dev.
 uintptr_t(KILN_CALL* g_core_world)(void) = nullptr;
 kiln::RawHook g_capture;
 std::atomic<uintptr_t> g_captured{0};  // storage pointer seen by the fallback hook
+
+CurrentEntityIdFn g_current_entity_id = nullptr;
+kiln::RawHook g_hk_actor_spawn, g_hk_impact_spawn, g_hk_cmd_create;
+std::atomic<kspawn::owner::Registry*> g_owner_reg{nullptr};
+std::atomic<bool> g_owner_ok{false};
 
 uintptr_t __fastcall hk_sim_step(uintptr_t storage, uintptr_t ticked, uintptr_t r8, uintptr_t r9) {
     if (*reinterpret_cast<const uint8_t*>(storage + g_o.kind) == 0) g_captured.store(storage, std::memory_order_relaxed);
@@ -150,6 +161,140 @@ bool seh_component(uintptr_t world, uint32_t id, uint32_t hash, ComponentRef* ou
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+struct OwnerOffsets {
+    int64_t actor_used_item = -1, actor_ammo_item = -1, actor_break_hier = -1;
+    int64_t ctx_iter_ctx = -1, imp_parent = -1, imp_root_override = -1, imp_break_hier = -1;
+    int64_t cmd_comp_count = -1, cmd_comps = -1, cmd_world_tag = -1;
+} g_owner_offs;
+
+bool seh_actor_hint(uintptr_t actor_iter, const uint8_t* params, uint32_t* spawner, uint32_t* used_item,
+                    uint32_t* ammo_item, uint8_t* break_hier) {
+    __try {
+        *spawner = 0;
+        *used_item = 0;
+        *ammo_item = 0;
+        *break_hier = 0;
+        if (actor_iter && g_current_entity_id) g_current_entity_id(actor_iter, spawner);
+        if (params) {
+            if (g_owner_offs.actor_used_item >= 0)
+                *used_item = *reinterpret_cast<const uint32_t*>(params + g_owner_offs.actor_used_item);
+            if (g_owner_offs.actor_ammo_item >= 0)
+                *ammo_item = *reinterpret_cast<const uint32_t*>(params + g_owner_offs.actor_ammo_item);
+            if (g_owner_offs.actor_break_hier >= 0)
+                *break_hier = *reinterpret_cast<const uint8_t*>(params + g_owner_offs.actor_break_hier);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool seh_impact_hint(uintptr_t ctx, const uint8_t* params, uint32_t* impact_id, uint32_t* program_id,
+                     uint32_t* parent, uint32_t* root_override, uint8_t* break_hier) {
+    __try {
+        // kiln-game-value: kept: matches keen::impact NativeCtx::impact_id (+0x40) in native/services/abilities/engine.h:52
+        *impact_id = ctx ? *reinterpret_cast<const uint32_t*>(ctx + 0x40) : 0u;
+        // kiln-game-value: kept: matches keen::impact NativeCtx::program_id (+0x54) in native/services/abilities/engine.h:54
+        *program_id = ctx ? *reinterpret_cast<const uint32_t*>(ctx + 0x54) : 0u;
+        *parent = (params && g_owner_offs.imp_parent >= 0)
+                      ? *reinterpret_cast<const uint32_t*>(params + g_owner_offs.imp_parent)
+                      : 0u;
+        *root_override = (params && g_owner_offs.imp_root_override >= 0)
+                             ? *reinterpret_cast<const uint32_t*>(params + g_owner_offs.imp_root_override)
+                             : 0u;
+        *break_hier = (params && g_owner_offs.imp_break_hier >= 0)
+                          ? *reinterpret_cast<const uint8_t*>(params + g_owner_offs.imp_break_hier)
+                          : 0u;
+        if (!*parent && !*root_override && ctx && g_owner_offs.ctx_iter_ctx >= 0 && g_current_entity_id) {
+            const auto iter_ctx = *reinterpret_cast<const uintptr_t*>(ctx + g_owner_offs.ctx_iter_ctx);
+            if (iter_ctx) g_current_entity_id(iter_ctx, parent);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool seh_cmd_create_snapshot(uintptr_t queue, const uint32_t* out_id, const uint8_t* spec,
+                             kspawn::owner::CaptureIn* cap) {
+    __try {
+        *cap = kspawn::owner::CaptureIn{};
+        const uint32_t spawned = out_id ? *out_id : 0u;
+        if (!spawned || !spec) return false;
+        cap->spawned = spawned;
+        if (queue && g_owner_offs.cmd_world_tag >= 0)
+            cap->world_tag = static_cast<uint64_t>(*reinterpret_cast<const uintptr_t*>(queue + g_owner_offs.cmd_world_tag));
+        std::memcpy(cap->tmpl.b, spec + 4, 16);
+        const uint64_t comp_count = (g_owner_offs.cmd_comp_count >= 0)
+                                        ? *reinterpret_cast<const uint64_t*>(spec + g_owner_offs.cmd_comp_count)
+                                        : 0u;
+        const auto* comps = (g_owner_offs.cmd_comps >= 0)
+                                ? *reinterpret_cast<const kspawn::owner::RawComp* const*>(spec + g_owner_offs.cmd_comps)
+                                : nullptr;
+        if (comps && comp_count > 0 && comp_count <= 256) {
+            cap->comps = kspawn::owner::parse_comps(comps, comp_count);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void init_owner_hooks(const KilnApi* api, KilnOwner owner);
+
+uint8_t __fastcall hk_actor_spawn(uintptr_t actor_iter, const uint8_t* params) {
+    kspawn::owner::Hint h{};
+    if (g_owner_reg.load(std::memory_order_acquire) != nullptr) {
+        uint32_t spawner = 0, used = 0, ammo = 0;
+        uint8_t brk = 0;
+        if (seh_actor_hint(actor_iter, params, &spawner, &used, &ammo, &brk) && (spawner || used || ammo)) {
+            h.active = true;
+            h.source_kind = KILN_SPAWN_OWNER_SOURCE_ACTOR;
+            h.spawner = spawner;
+            h.item_id = ammo ? ammo : used;
+            if (ammo) h.flags |= KILN_SPAWN_OWNER_FLAG_AMMO_ITEM;
+            if (brk) h.flags |= KILN_SPAWN_OWNER_FLAG_BROKEN_HIERARCHY;
+        }
+    }
+    kspawn::owner::ScopeHint scope(h);
+    return g_hk_actor_spawn.call<uint8_t>(actor_iter, params);
+}
+
+uint32_t __fastcall hk_impact_spawn(uintptr_t ctx, const uint8_t* params) {
+    kspawn::owner::Hint h{};
+    if (g_owner_reg.load(std::memory_order_acquire) != nullptr) {
+        uint32_t impact_id = 0, program_id = 0, parent = 0, root_override = 0;
+        uint8_t brk = 0;
+        if (seh_impact_hint(ctx, params, &impact_id, &program_id, &parent, &root_override, &brk) &&
+            (impact_id || program_id || parent || root_override)) {
+            h.active = true;
+            h.source_kind = KILN_SPAWN_OWNER_SOURCE_IMPACT;
+            h.spawner = parent;
+            h.root_override = root_override;
+            h.impact_id = impact_id;
+            h.program_id = program_id;
+            if (brk) h.flags |= KILN_SPAWN_OWNER_FLAG_BROKEN_HIERARCHY;
+        }
+    }
+    kspawn::owner::ScopeHint scope(h);
+    return g_hk_impact_spawn.call<uint32_t>(ctx, params);
+}
+
+uint32_t* __fastcall hk_cmd_create(uintptr_t queue, uint32_t* out_id, uint32_t meta, uint32_t id_override,
+                                   const uint8_t* spec) {
+    uint32_t* const res = g_hk_cmd_create.call<uint32_t*>(queue, out_id, meta, id_override, spec);
+    if (kspawn::owner::Registry* const reg = g_owner_reg.load(std::memory_order_acquire)) {
+        if (world_ready()) {
+            kspawn::owner::CaptureIn cap{};
+            if (seh_cmd_create_snapshot(queue, out_id, spec, &cap)) {
+                cap.hint = kspawn::owner::thread_hint();
+                reg->on_create(cap);
+            }
+        }
+    }
+    return res;
 }
 
 uint32_t entity_hash(uint32_t k) {  // 0x650c50
@@ -357,6 +502,44 @@ bool cst(const KilnApi* api, const char* name, int64_t* out) {
     return api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK;
 }
 
+void init_owner_hooks(const KilnApi* api, KilnOwner owner) {
+    g_owner_ok.store(false, std::memory_order_release);
+    if (!api->feature(KilnStr{"spawn.owner", 11})) return;
+    uintptr_t a_cmd = 0, a_actor = 0, a_imp = 0, a_cur = 0;
+    if (!sym(api, "items/CommandCreateEntity", &a_cmd) || !sym(api, "spawn/ActorSpawnEntity", &a_actor) ||
+        !sym(api, "abilities/SpawnFromImpact", &a_imp) || !sym(api, "world/CurrentEntityId", &a_cur))
+        return;
+    OwnerOffsets offs{};
+    if (!cst(api, "spawn/actor_params.used_item", &offs.actor_used_item) ||
+        !cst(api, "spawn/actor_params.ammo_item", &offs.actor_ammo_item) ||
+        !cst(api, "spawn/actor_params.break_hierarchy", &offs.actor_break_hier) ||
+        !cst(api, "abilities/impact_ctx.iter_ctx", &offs.ctx_iter_ctx) ||
+        !cst(api, "abilities/impact_spawn.parent", &offs.imp_parent) ||
+        !cst(api, "abilities/impact_spawn.root_override", &offs.imp_root_override) ||
+        !cst(api, "abilities/impact_spawn.break_hierarchy", &offs.imp_break_hier) ||
+        !cst(api, "items/cmd_create.comp_count", &offs.cmd_comp_count) ||
+        !cst(api, "items/cmd_create.comps", &offs.cmd_comps) ||
+        !cst(api, "items/cmd_create.world_tag", &offs.cmd_world_tag))
+        return;
+    g_owner_offs = offs;
+    g_current_entity_id = reinterpret_cast<CurrentEntityIdFn>(a_cur);
+    if (!g_hk_actor_spawn.install(api, owner, a_actor, reinterpret_cast<void*>(&hk_actor_spawn),
+                                  "spawn/ActorSpawnEntity"))
+        return;
+    if (!g_hk_impact_spawn.install(api, owner, a_imp, reinterpret_cast<void*>(&hk_impact_spawn),
+                                   "abilities/SpawnFromImpact")) {
+        g_hk_actor_spawn.revoke();
+        return;
+    }
+    if (!g_hk_cmd_create.install(api, owner, a_cmd, reinterpret_cast<void*>(&hk_cmd_create),
+                                 "items/CommandCreateEntity")) {
+        g_hk_impact_spawn.revoke();
+        g_hk_actor_spawn.revoke();
+        return;
+    }
+    g_owner_ok.store(true, std::memory_order_release);
+}
+
 }  // namespace
 
 bool init(const KilnApi* api, KilnOwner owner, std::string& why) {
@@ -388,6 +571,8 @@ bool init(const KilnApi* api, KilnOwner owner, std::string& why) {
     if (!cst(api, "spawn/registry.component_map", &g_o.cmap)) g_o.cmap = -1;
     cst(api, "spawn/template.components", &g_o.tcomps);
 
+    init_owner_hooks(api, owner);
+
     if (api->size >= offsetof(KilnApi, server_world) + sizeof(api->server_world) && api->server_world) {
         g_core_world = api->server_world;
         return true;
@@ -402,6 +587,8 @@ bool can_destroy() { return g_destroy != nullptr; }
 bool can_list_templates() { return g_have_templates; }
 bool can_list_entities() { return g_have_entities; }
 bool world_ready() { return world_ptr() != 0; }
+bool can_track_owner() { return g_owner_ok.load(std::memory_order_acquire); }
+void attach_owner_registry(kspawn::owner::Registry* reg) { g_owner_reg.store(reg, std::memory_order_release); }
 bool world_from_core() { return g_core_world != nullptr; }
 
 int64_t ecs_now() {

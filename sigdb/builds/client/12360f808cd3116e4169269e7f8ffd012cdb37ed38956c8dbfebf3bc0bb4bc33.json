@@ -18,9 +18,9 @@
     }
   },
   "declared": {
-    "symbols": 1944,
-    "constants": 2019,
-    "features": 433
+    "symbols": 1950,
+    "constants": 2029,
+    "features": 434
   },
   "features": {
     "abilities.attributes": true,
@@ -342,6 +342,7 @@
     "spawn.create": true,
     "spawn.destroy": true,
     "spawn.entities": true,
+    "spawn.owner": true,
     "spawn.templates": true,
     "stations.client_view": true,
     "stations.control": true,
@@ -476,6 +477,7 @@
     "abilities/ParallelAffinity": "0x9b507a",
     "abilities/RegisterNative": "0x126ee20",
     "abilities/RunImpact": "0x12741c0",
+    "abilities/SpawnFromImpact": "0x3f0890",
     "abilities/TriggerSequence": "0x21bfd0",
     "assets/AsyncIoCreate": "0xf62470",
     "assets/ContentSubmit": "0x10ab2a0",
@@ -1275,6 +1277,7 @@
     "skills/UiRebuild": "0xea7030",
     "skills/UiScopeClose": "0xa46b90",
     "skills/WriteAccess": "0x2c4d50",
+    "spawn/ActorSpawnEntity": "0x227570",
     "spawn/CreateEntity": "0x98e6f0",
     "spawn/DestroyEntity": "0x9a9340",
     "speed/BowParams": "0x47c400",
@@ -1730,6 +1733,10 @@
     "abilities/actor.trigger_size": "0x170",
     "abilities/actor.trigger_type": "0x20",
     "abilities/impact.pin": "0x3d17f8",
+    "abilities/impact_ctx.iter_ctx": "0x30",
+    "abilities/impact_spawn.break_hierarchy": "0x6e",
+    "abilities/impact_spawn.parent": "0x48",
+    "abilities/impact_spawn.root_override": "0x4c",
     "abilities/inst.entity": "0x8",
     "abilities/inst.flags": "0x1f2",
     "abilities/inst.program": "0x4",
@@ -2263,6 +2270,9 @@
     "items/attr.fuel_max": "0xa00e2601",
     "items/attr.level": "0x724bf568",
     "items/attr.level_max": "0x638a979a",
+    "items/cmd_create.comp_count": "0x20",
+    "items/cmd_create.comps": "0x18",
+    "items/cmd_create.world_tag": "0x38",
     "items/guard.iter.player_input": "0x10",
     "items/guard.pi.amount": "0x26",
     "items/guard.pi.flags": "0x25",
@@ -3076,6 +3086,9 @@
     "skills/ui.records_keys_at": "0x44c790",
     "skills/ui.records_values_at": "0x44c7a8",
     "skills/ui.unlock_levels": "0x20",
+    "spawn/actor_params.ammo_item": "0xac",
+    "spawn/actor_params.break_hierarchy": "0xe6",
+    "spawn/actor_params.used_item": "0x98",
     "spawn/record.id": "0x10",
     "spawn/record.parent": "0x14",
     "spawn/record.template": "0x28",
@@ -8361,6 +8374,34 @@
         "spawn.destroy": "static",
         "spawn.entities": "static",
         "spawn.templates": "static"
+      }
+    },
+    "spawn-owner": {
+      "level": "static",
+      "date": "2026-12-08",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@abilities/SpawnFromImpact.fields": "static",
+        "@items/CommandCreateEntity.fields": "static",
+        "@spawn/ActorSpawnCall": "static",
+        "@spawn/ActorSpawnEntity.fields": "static",
+        "abilities/SpawnFromImpact": "static",
+        "spawn/ActorSpawnEntity": "static"
+      },
+      "constants": {
+        "abilities/impact_ctx.iter_ctx": "static",
+        "abilities/impact_spawn.break_hierarchy": "static",
+        "abilities/impact_spawn.parent": "static",
+        "abilities/impact_spawn.root_override": "static",
+        "items/cmd_create.comp_count": "static",
+        "items/cmd_create.comps": "static",
+        "items/cmd_create.world_tag": "static",
+        "spawn/actor_params.ammo_item": "static",
+        "spawn/actor_params.break_hierarchy": "static",
+        "spawn/actor_params.used_item": "static"
+      },
+      "features": {
+        "spawn.owner": "static"
       }
     },
     "stations": {

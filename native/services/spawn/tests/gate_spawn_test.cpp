@@ -108,6 +108,8 @@ bool entities(std::vector<EntityRow>& out) {
     return false;
 }
 std::string entity_map_stats() { return "fake"; }
+bool can_track_owner() { return false; }
+void attach_owner_registry(kspawn::owner::Registry*) {}
 }  // namespace kspawn::game
 
 namespace gst {

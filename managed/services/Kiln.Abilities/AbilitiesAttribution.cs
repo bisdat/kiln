@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: MIT
+namespace Kiln;
+
+public static unsafe partial class Abilities
+{
+    /// <summary>Enables deterministic owner resolution for game-spawned allies, totems, skulls, buffs, and impacts,
+    /// activating snapshot capture in <c>Kiln.Abilities</c> and connecting <c>Kiln.Combat</c>'s owner resolver when
+    /// available. Server only (dedicated server or hosted client world). Since 0.2.0-dev.32.30.</summary>
+    [ServerOnly]
+    [AnyThread]
+    public static void EnableOwnerResolution() => HitCauseTracker.EnsureActive();
+
+    /// <summary>Resolves the transitive owning player of <paramref name="entity"/> through captured spawn chains
+    /// (<see cref="Spawn.OwnerPlayerOf"/>), snapshotted transient impacts/buffs, and live ECS parent/root links.
+    /// Returns <see cref="EntityId.None"/> when non-player, unknown, or on a joined client.
+    /// Since 0.2.0-dev.32.30.</summary>
+    [ServerOnly]
+    [AnyThread]
+    public static EntityId OwnerPlayerOf(EntityId entity)
+    {
+        HitCauseTracker.EnsureActive();
+        if (entity.IsNone) return EntityId.None;
+        if (entity.IsPlayer) return entity;
+        var sp = Spawn.OwnerPlayerOf(entity);
+        return !sp.IsNone ? sp : HitCauseTracker.TryGetCachedOwner(entity);
+    }
+
+    /// <summary>Resolves the cause attribution (item id, skill id, kind, owner player, template, and non-null display name)
+    /// for a damaged hit event. Since 0.2.0-dev.32.30.</summary>
+    [ServerOnly]
+    [AnyThread]
+    public static HitCause CauseOf(EntityDamagedEvent hit)
+    {
+        ArgumentNullException.ThrowIfNull(hit);
+        HitCauseTracker.EnsureActive();
+        return HitCauseTracker.Resolve(hit.Attacker, hit.Source, 0, 0);
+    }
+
+    /// <summary>Resolves the cause attribution for a pending hit event (<see cref="EntityHurtEvent"/>).
+    /// Since 0.2.0-dev.32.30.</summary>
+    [ServerOnly]
+    [AnyThread]
+    public static HitCause CauseOf(EntityHurtEvent hit)
+    {
+        ArgumentNullException.ThrowIfNull(hit);
+        HitCauseTracker.EnsureActive();
+        return HitCauseTracker.Resolve(hit.Attacker, hit.Source, hit.ImpactId, 0);
+    }
+
+    /// <summary>Resolves the cause attribution inside a synchronous damage calculation callback.
+    /// Since 0.2.0-dev.32.30.</summary>
+    [ServerOnly]
+    [AnyThread]
+    public static HitCause CauseOf(in DamageCalculation hit)
+    {
+        HitCauseTracker.EnsureActive();
+        return HitCauseTracker.Resolve(hit.Attacker, EntityId.None, hit.ImpactId, hit.ProgramId);
+    }
+
+    /// <summary>Resolves the cause attribution from raw hit identifiers (attacker entity, source/impact entity,
+    /// impact instance id, and optional impact program id). Since 0.2.0-dev.32.30.</summary>
+    [ServerOnly]
+    [AnyThread]
+    public static HitCause CauseOf(EntityId attacker, EntityId source, uint impactId, uint programId = 0)
+    {
+        HitCauseTracker.EnsureActive();
+        return HitCauseTracker.Resolve(attacker, source, impactId, programId);
+    }
+}

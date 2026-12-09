@@ -11,6 +11,10 @@
 
 namespace kspawn {
 
+namespace owner {
+class Registry;
+}
+
 struct Guid {
     uint8_t b[16]{};
     bool zero() const;
@@ -104,6 +108,10 @@ bool templates(std::vector<TemplateRow>& out);
 bool entities(std::vector<EntityRow>& out);
 // Diagnostics of the entity map: capacity, the map's own count field, occupied slots, key/record mismatches.
 std::string entity_map_stats();
+
+// Deterministic game-spawn ownership hooks (spawn.owner sigdb feature).
+bool can_track_owner();
+void attach_owner_registry(owner::Registry* reg);
 
 }  // namespace game
 

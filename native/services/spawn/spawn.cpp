@@ -25,6 +25,7 @@
 #include "midstep.h"
 #include "origin.h"
 #include "pickup.h"
+#include "spawn_owner.h"
 #include "nlohmann/json.hpp"
 #include "services/kiln_saves.h"
 #include "services/kiln_spawn.h"
@@ -39,7 +40,7 @@ static_assert(sizeof(KilnSpawnRequest) == 120 && sizeof(KilnSpawnComponent) == 2
               offsetof(KilnSpawnRequest, components) == KILN_SPAWN_REQUEST_V1_SIZE && sizeof(KilnTemplateInfo) == 232 &&
               offsetof(KilnTemplateInfo, family) == KILN_TEMPLATE_INFO_V1_SIZE && sizeof(KilnTrackedEntity) == 352 &&
               sizeof(KilnEntitySnapshot) == 96 && sizeof(KilnSpawnCleanup) == 16 && sizeof(KilnGuid) == 16 &&
-              sizeof(KilnSpawnOrigin) == 96);
+              sizeof(KilnSpawnOrigin) == 96 && sizeof(KilnSpawnOwnerInfo) == 200 && sizeof(KilnSpawnOwnerEvent) == 200);
 
 namespace {
 
@@ -133,6 +134,54 @@ origin::Registry g_origins;
 std::atomic<uint32_t> g_origin_session{0};
 std::atomic<bool> g_origin_told{false};
 double g_last_origin_sweep = 0;
+
+// ---- deterministic game-spawn ownership (spawn.owner; Ask 1) ----
+owner::Registry g_spawn_owners;
+double g_last_owner_sweep = 0;
+
+struct OwnerListener {
+    KilnOwner owner = 0;
+    KilnSpawnOwnerListenerFn fn = nullptr;
+    void* user = nullptr;
+};
+std::mutex g_owner_listen_mu;
+std::vector<OwnerListener> g_owner_listeners;
+
+bool owner_fetch_comp(void*, uint32_t entity, uint32_t hash, const void** data, uint64_t* size) {
+    void* p = nullptr;
+    uint64_t sz = 0;
+    if (!game::component(entity, hash, &p, &sz) || !p) return false;
+    *data = p;
+    *size = sz;
+    return true;
+}
+
+bool owner_fetch_tmpl(void*, uint32_t entity, KilnGuid* tmpl, uint32_t* parent) {
+    Guid g;
+    if (!game::entity_template(entity, &g, parent)) return false;
+    if (tmpl) std::memcpy(tmpl->b, g.b, 16);
+    return true;
+}
+
+const owner::EcsQueryFn kOwnerEcs{nullptr, &owner_fetch_comp, &owner_fetch_tmpl};
+
+bool owner_still_live(void*, uint32_t entity) {
+    if (owner::is_player(entity)) return true;
+    Guid g;
+    if (game::entity_template(entity, &g, nullptr)) return true;
+    WorldTransform xf{};
+    return game::transform(entity, &xf);
+}
+
+void resolve_owner_template_name(const KilnGuid& tg, char* out, size_t cap) {
+    if (!out || !cap) return;
+    out[0] = 0;
+    Guid g;
+    std::memcpy(g.b, tg.b, 16);
+    if (g.zero()) return;
+    catalog::Entry ce;
+    if (catalog::get(g, &ce) && !ce.name.empty()) copy_c(out, cap, ce.name);
+}
 
 // kiln.world's table when its ECS reads work here (KILN_WORLD_CAP_ECS_READ: entity_open and ecs_snapshot), else null.
 // may_lookup false (origin(), any thread): only the table kiln.spawn already found (a create's structural_call looks it
@@ -780,12 +829,14 @@ void attach_world_state();  // the Gate's worldState hub (below the table)
 void gate_spawn_pump();     // the Gate's spawns waiting for the engine's template list (below the table)
 void gate_spawn_drop(const char* why);
 void sweep_origins();       // origin records of entities gone (below the table)
+void drain_spawn_owners();  // Pre event emission and tag verification for game-spawned entities
 
 void KILN_CALL on_pre(const KilnTickInfo* tick, void*) {
     if (tick && (tick->step & 63) == 0) attach_world_state();
     g_pre_at = g_part_at = now_s();
     g_nparts = 0;
     guarded("tick", [] { return pre_impl(), KILN_OK; });
+    guarded("spawn ownership", [] { return drain_spawn_owners(), KILN_OK; });
     guarded("the Gate's waiting spawns", [] { return gate_spawn_pump(), KILN_OK; });
     guarded("origin records", [] { return sweep_origins(), KILN_OK; });
     report_slow_pre();
@@ -840,8 +891,11 @@ void KILN_CALL on_world(const KilnWorldEvent* ev, void*) {
     if (ev->kind != KILN_WORLD_SERVER) return;
     // origin records belong to one server world: ids start again in the next one (origin.h)
     if (ev->event == KILN_WORLD_STOPPING || ev->event == KILN_WORLD_STARTED) {
-        g_origin_session.store(ev->event == KILN_WORLD_STARTED ? (ev->session ? ev->session : 1) : 0, std::memory_order_release);
+        const uint32_t sess = ev->event == KILN_WORLD_STARTED ? (ev->session ? ev->session : 1) : 0;
+        g_origin_session.store(sess, std::memory_order_release);
         g_origins.clear();
+        g_spawn_owners.reset(sess);
+        g_last_owner_sweep = 0;
     }
     if (ev->event == KILN_WORLD_STOPPING) {
         gate_spawn_drop("the server world closed before the spawn ran");
@@ -1295,6 +1349,114 @@ void sweep_origins() {
     }
 }
 
+void drain_spawn_owners() {
+    g_spawn_owners.set_step(g_steps);
+    const uint32_t sess = g_origin_session.load(std::memory_order_acquire);
+    if (!sess) return;
+    const owner::EcsQueryFn* ecs = game::world_ready() ? &kOwnerEcs : nullptr;
+    if (ecs && g_spawn_owners.server_world_tag() == 0) {
+        g_spawn_owners.verify_world_tag(sess, ecs);
+    }
+    if (g_spawn_owners.has_listener()) {
+        std::vector<KilnSpawnOwnerEvent> events;
+        g_spawn_owners.drain_events(sess, ecs, &events);
+        if (!events.empty()) {
+            std::vector<OwnerListener> ls;
+            {
+                std::lock_guard lock(g_owner_listen_mu);
+                ls = g_owner_listeners;
+            }
+            for (KilnSpawnOwnerEvent& ev : events) {
+                resolve_owner_template_name(ev.tmpl, ev.template_name, sizeof ev.template_name);
+                for (const OwnerListener& l : ls) {
+                    if (l.fn) l.fn(&ev, l.user);
+                }
+            }
+        }
+    }
+    const double t = now_s();
+    if (t - g_last_owner_sweep >= 5.0 && g_spawn_owners.size() > 0 && game::world_ready()) {
+        g_last_owner_sweep = t;
+        g_spawn_owners.sweep(sess, t - 15.0, &owner_still_live, nullptr);
+    }
+}
+
+KilnResult i_owner_info_query(KilnEntity entity, KilnSpawnOwnerInfo* out) {
+    if (!out || out->size < sizeof(KilnSpawnOwnerInfo)) return KILN_ERR_INVALID_ARGUMENT;
+    const uint32_t sz = out->size;
+    std::memset(out, 0, sizeof *out);
+    out->size = sz;
+    if (!entity) return KILN_ERR_INVALID_ARGUMENT;
+    const uint32_t sess = g_origin_session.load(std::memory_order_acquire);
+    const owner::EcsQueryFn* ecs = (on_tick() && game::world_ready()) ? &kOwnerEcs : nullptr;
+    if (!g_spawn_owners.find_info(entity, sess, ecs, out)) return KILN_ERR_NOT_FOUND;
+    out->size = sz;
+    resolve_owner_template_name(out->tmpl, out->template_name, sizeof out->template_name);
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL t_owner_player_of(KilnEntity entity, KilnEntity* out_player) {
+    return guarded("owner_player_of", [&]() -> KilnResult {
+        if (!out_player) return KILN_ERR_INVALID_ARGUMENT;
+        *out_player = 0;
+        if (!entity) return KILN_ERR_INVALID_ARGUMENT;
+        if (owner::is_player(entity)) {
+            *out_player = entity;
+            return KILN_OK;
+        }
+        KilnSpawnOwnerInfo info{};
+        info.size = sizeof info;
+        const KilnResult rc = i_owner_info_query(entity, &info);
+        if (rc != KILN_OK) return rc;
+        if (!info.owner_player) return KILN_ERR_NOT_FOUND;
+        *out_player = info.owner_player;
+        return KILN_OK;
+    });
+}
+
+KilnResult KILN_CALL t_spawner_of(KilnEntity entity, KilnEntity* out_spawner) {
+    return guarded("spawner_of", [&]() -> KilnResult {
+        if (!out_spawner) return KILN_ERR_INVALID_ARGUMENT;
+        *out_spawner = 0;
+        if (!entity) return KILN_ERR_INVALID_ARGUMENT;
+        KilnSpawnOwnerInfo info{};
+        info.size = sizeof info;
+        const KilnResult rc = i_owner_info_query(entity, &info);
+        if (rc != KILN_OK) return rc;
+        if (!info.spawner) return KILN_ERR_NOT_FOUND;
+        *out_spawner = info.spawner;
+        return KILN_OK;
+    });
+}
+
+KilnResult KILN_CALL t_owner_info(KilnEntity entity, KilnSpawnOwnerInfo* out) {
+    return guarded("owner_info", [&]() -> KilnResult { return i_owner_info_query(entity, out); });
+}
+
+KilnResult KILN_CALL t_set_owner_listener(KilnOwner owner, KilnSpawnOwnerListenerFn fn, void* user) {
+    return guarded("set_owner_listener", [&]() -> KilnResult {
+        if (!owner) return KILN_ERR_INVALID_ARGUMENT;
+        std::lock_guard lock(g_owner_listen_mu);
+        for (auto it = g_owner_listeners.begin(); it != g_owner_listeners.end(); ++it) {
+            if (it->owner == owner) {
+                if (fn) {
+                    it->fn = fn;
+                    it->user = user;
+                } else {
+                    g_owner_listeners.erase(it);
+                }
+                g_spawn_owners.set_has_listener(!g_owner_listeners.empty());
+                return KILN_OK;
+            }
+        }
+        if (fn) {
+            g_owner_listeners.push_back({owner, fn, user});
+            g_spawn_owners.set_has_listener(true);
+        }
+        return KILN_OK;
+    });
+}
+
 void noted(KilnOwner owner, const std::atomic<uint32_t>& field, const nlohmann::json& args, const nlohmann::json& receipt,
            const char* source) {
     const KilnWorldStateApi* ws = g_ws.load();
@@ -1542,7 +1704,8 @@ KilnResult KILN_CALL t_refresh(uint32_t* live) {
 uint32_t KILN_CALL t_world_state() { return world_state(); }
 uint32_t KILN_CALL t_capabilities() {
     return static_cast<uint32_t>(KILN_SPAWN_CAP_COMPONENTS) | (world_reads() ? static_cast<uint32_t>(KILN_SPAWN_CAP_ORIGIN) : 0u) |
-        (g_pickup_state.load(std::memory_order_acquire) == 1 && g_pickup.rarity >= 0 ? static_cast<uint32_t>(KILN_SPAWN_CAP_PICKUP_RARITY) : 0u);
+        (g_pickup_state.load(std::memory_order_acquire) == 1 && g_pickup.rarity >= 0 ? static_cast<uint32_t>(KILN_SPAWN_CAP_PICKUP_RARITY) : 0u) |
+        (game::can_track_owner() ? static_cast<uint32_t>(KILN_SPAWN_CAP_OWNER) : 0u);
 }
 
 const KilnSpawnApi kTable = {
@@ -1567,6 +1730,10 @@ const KilnSpawnApi kTable = {
     &t_destroy_by,
     &t_origin,  // since 0.2.0-dev.32.12
     &t_spawn_item_ex,
+    &t_owner_player_of,
+    &t_spawner_of,
+    &t_owner_info,
+    &t_set_owner_listener,
 };
 
 }  // namespace
@@ -1590,6 +1757,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
             logw("kiln.spawn: unavailable: %s", why.c_str());
             return KILN_ERR_UNAVAILABLE;
         }
+        game::attach_owner_registry(&g_spawn_owners);
     } catch (...) {
         logw("kiln.spawn: unavailable: init threw");
         return KILN_ERR_UNAVAILABLE;
