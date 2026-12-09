@@ -610,6 +610,20 @@ class LabOnlyReleaseScanTests(unittest.TestCase):
         self.assertEqual(len([p for p in problems if "kiln-labbot" in p]), 2, problems)
         self.assertTrue(all("lab" in p for p in problems), problems)
 
+    def test_kiln_devbridge_and_its_test_programs_are_refused_anywhere(self):
+        problems = self.scan({"kiln-runtime-0.2.0.zip": {"core/kiln/plugins/kiln-devbridge.dll": b"MZ fixture",
+                                                          "core/kiln/plugins/kiln-devbridge.pdb": b"pdb",
+                                                          "core/kiln/plugins/kiln-world.dll": b"MZ fixture"},
+                              "sdk/kiln-sdk.zip": {"bundle/kiln-runtime.zip": {"devbridge-pipe-test.exe": b"MZ fixture",
+                                                                              "devbridge-plugin-test.pdb": b"pdb"}},
+                              "devbridge-plugin-test.exe": b"MZ fixture"})
+        self.assertEqual(len([p for p in problems if "devbridge" in p]), 5, problems)
+        self.assertFalse(any("kiln-world" in p for p in problems), problems)
+        # the source of the tool is source, not a built part
+        src = "source/kiln-0.2.0-dev.32-src.tar.gz"
+        self.assertEqual(self.scan({src: {"native/spikes/devbridge/src/plugin.cpp": b"// source"}}), [])
+        self.assertTrue(self.scan({src: {"bin/kiln-devbridge.dll": b"MZ fixture"}}))
+
     def test_labbot_test_mod_in_a_server_pack_is_refused(self):
         problems = self.scan({"server/kiln-server-pack.zip": {"kiln/mods/labbot-test/kiln.mod.json": b"{}",
                                                               "kiln/mods/labbot-test/LabBotTest.dll": b"MZ fixture",
