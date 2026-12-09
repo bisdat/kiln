@@ -4,8 +4,9 @@
 // the DLL is copied and loaded the way Kiln loads a plugin (kiln_plugin_main, then on_ready, later on_unload) with a fake
 // KilnApi whose folders are a scratch game folder. It checks that the plugin does nothing without both switches and says
 // why, and that with both it serves a client through the pipe the info file names: hello, state, log (with a rotated
-// kiln.log), mods, console (a thread in this test plays the console folder's reader), wait, quit, and that a clean unload
-// takes the info file away. No game, no Kiln: only the plugin's own glue is under test.
+// kiln.log), mods, console (a thread in this test plays the console folder's reader), wait, screenshot (against a fake
+// kiln.render and kiln.ui: pictures, failures, limits, the screens folder), quit, and that a clean unload takes the info file
+// away. No game, no Kiln: only the plugin's own glue is under test.
 #include <windows.h>
 #include <winioctl.h>
 
@@ -25,10 +26,13 @@
 
 #include "json.h"
 #include "kiln_api.h"
+#include "png_decode.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_client.h"
 #include "services/kiln_players.h"
+#include "services/kiln_render.h"
 #include "services/kiln_time.h"
+#include "services/kiln_ui.h"
 
 namespace json = kiln::devbridge::json;
 
@@ -38,7 +42,30 @@ std::wstring g_dll_dir;  // the folder that holds kiln-devbridge.dll
 
 // ---- the fake Kiln ----
 
+// kiln.render's render textures and kiln.ui's status: just what the screenshot command calls, scripted by the test
+struct FakeRender {
+    bool render_present = true;
+    bool ui_present = true;
+    size_t table_size = sizeof(KilnRenderApi);  // the table's header.size (a shorter one is an older kiln.render)
+    // the game's picture (kiln.ui status)
+    bool swapchain = true;
+    uint32_t pic_w = 64, pic_h = 36, color_space = 0;
+    // how the texture behaves
+    enum Mode { Good, CaptureRefused, CreateFailed, ZeroSize, OverLimit, WrongSize, ShortRead, EndedWorld, WorldChangeOnRead, NoPixels, ReadNoPixels, ReadFails, DroppedLater };
+    std::atomic<int> mode{Good};
+    std::atomic<bool> available{true};
+    std::atomic<uint32_t> delay_ms{60};  // the capture "completes" this long after it was asked for
+    // what the plugin did
+    std::atomic<int> created{0}, released{0}, captured{0}, cleared{0}, statuses{0}, reads{0};
+    std::atomic<uint32_t> asked_w{0}, asked_h{0}, capture_flags{0};
+    std::atomic<bool> bad_request{false};  // a capture that was not "the whole picture, read-back, size and reserved right"
+    std::atomic<uint64_t> captured_at{0};
+};
+
 struct FakeKiln {
+    FakeRender r;
+    std::atomic<uint32_t> side{KILN_SIDE_CLIENT};
+    std::atomic<uint32_t> generation{3};
     std::wstring game;  // scratch game folder, with a trailing backslash
     std::atomic<uint32_t> session_state{KILN_SESSION_NONE};
     std::atomic<uint32_t> local_player{0};
@@ -103,7 +130,7 @@ void KILN_CALL f_log(KilnOwner, int32_t, KilnStr text) {
 KilnResult KILN_CALL f_build_info(KilnBuildInfo* out) {
     std::memset(out->exe_sha256, 0, sizeof out->exe_sha256);
     std::memcpy(out->exe_sha256, "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", 64);
-    out->side = KILN_SIDE_CLIENT;
+    out->side = g_k->side;
     out->verified = 1;
     out->hooks_enabled = 1;
     out->kiln_version = kstr("0.2.0-dev.test");
@@ -137,11 +164,11 @@ KilnResult KILN_CALL f_path(int32_t kind, char* buf, size_t cap, size_t* out_len
     std::memcpy(buf, s.data(), s.size());
     return KILN_OK;
 }
-uint32_t KILN_CALL f_side() { return KILN_SIDE_CLIENT; }
+uint32_t KILN_CALL f_side() { return g_k->side; }
 KilnResult KILN_CALL f_session(KilnSessionInfo* out) {
     out->state = g_k->session_state;
-    out->side = KILN_SIDE_CLIENT;
-    out->generation = 3;
+    out->side = g_k->side;
+    out->generation = g_k->generation;
     std::memset(out->worlds, 0, sizeof out->worlds);
     std::memset(out->steps, 0, sizeof out->steps);
     if (out->state != KILN_SESSION_NONE) {
@@ -181,12 +208,131 @@ KilnResult KILN_CALL caps_report(KilnOwner, KilnStr name, uint32_t state, uint32
 }
 KilnCapsApi g_caps_api;
 
+KilnResult KILN_CALL u_status(KilnUiStatus* out) {
+    if (out->size < sizeof(KilnUiStatus)) return KILN_ERR_INVALID_ARGUMENT;
+    std::memset(reinterpret_cast<char*>(out) + sizeof out->size, 0, sizeof *out - sizeof out->size);
+    out->swapchain = g_k->r.swapchain;
+    out->width = g_k->r.swapchain ? g_k->r.pic_w : 0;
+    out->height = g_k->r.swapchain ? g_k->r.pic_h : 0;
+    out->color_space = g_k->r.color_space;
+    if (!g_k->r.swapchain) std::strcpy(out->error, "no swapchain test");
+    return KILN_OK;
+}
+KilnUiApi g_ui_api;
+
+KilnResult KILN_CALL r_status(KilnRenderTextureStatus* out) {
+    ++g_k->r.statuses;
+    out->available = g_k->r.available;
+    if (!out->available) std::strcpy(out->detail, "the overlay has not drawn yet");
+    return KILN_OK;
+}
+KilnResult KILN_CALL r_create(KilnOwner owner, uint32_t w, uint32_t h, KilnHandle* out) {
+    if (!out || w == 0 || h == 0 || w > 4096 || h > 4096 || owner != 1234) return KILN_ERR_INVALID_ARGUMENT;
+    g_k->r.asked_w = w;
+    g_k->r.asked_h = h;
+    g_k->r.captured_at = 0;
+    *out = 100 + ++g_k->r.created;
+    return KILN_OK;
+}
+KilnResult KILN_CALL r_capture(KilnHandle, const KilnRenderCapture* req) {
+    const FakeRender& r = g_k->r;
+    if (req->size != sizeof *req || req->reserved != 0 || req->x0 != 0 || req->y0 != 0 || req->x1 != 0 || req->y1 != 0 ||
+        req->flags != KILN_RENDER_CAPTURE_READBACK)
+        g_k->r.bad_request = true;
+    g_k->r.capture_flags = req->flags;
+    if (r.mode == FakeRender::CaptureRefused) return KILN_ERR_UNAVAILABLE;
+    ++g_k->r.captured;
+    g_k->r.captured_at = GetTickCount64();
+    return KILN_OK;
+}
+KilnResult KILN_CALL r_info(KilnHandle, KilnRenderTextureInfo* out) {
+    FakeRender& r = g_k->r;
+    if (out->size < sizeof *out) return KILN_ERR_INVALID_ARGUMENT;
+    std::memset(reinterpret_cast<char*>(out) + sizeof out->size, 0, sizeof *out - sizeof out->size);
+    out->width = r.asked_w;
+    out->height = r.asked_h;
+    const int mode = r.mode;
+    if (mode == FakeRender::CreateFailed) {
+        out->state = KILN_RENDER_TEXTURE_FAILED;
+        out->reason = KILN_RENDER_TEXTURE_MEMORY_LIMIT;
+        std::strcpy(out->detail, "128 MiB test");
+        return KILN_OK;
+    }
+    if (mode == FakeRender::CaptureRefused) {
+        out->refusal = KILN_RENDER_TEXTURE_UNREADABLE;
+        std::strcpy(out->detail, "no TRANSFER_SRC test");
+    }
+    if (!r.captured_at) {
+        out->state = KILN_RENDER_TEXTURE_WAITING;
+        return KILN_OK;
+    }
+    if (mode == FakeRender::DroppedLater) {  // queued, then the overlay frame could not record it: no PENDING, a refusal
+        out->state = KILN_RENDER_TEXTURE_WAITING;
+        out->refusal = KILN_RENDER_TEXTURE_FORMAT;
+        std::strcpy(out->detail, "no blit test");
+        return KILN_OK;
+    }
+    if (mode == FakeRender::EndedWorld) {
+        out->state = KILN_RENDER_TEXTURE_ENDED;
+        out->reason = KILN_RENDER_TEXTURE_WORLD;
+        return KILN_OK;
+    }
+    if (GetTickCount64() - r.captured_at < r.delay_ms) {
+        out->state = KILN_RENDER_TEXTURE_WAITING;
+        out->flags = KILN_RENDER_TEXTURE_PENDING;
+        return KILN_OK;
+    }
+    out->state = KILN_RENDER_TEXTURE_READY;
+    out->captures = 1;
+    if (mode != FakeRender::NoPixels) out->flags = KILN_RENDER_TEXTURE_PIXELS;
+    if (mode == FakeRender::ZeroSize) out->width = out->height = 0;
+    if (mode == FakeRender::OverLimit) out->width = 5000;
+    if (mode == FakeRender::WrongSize) out->width = r.asked_w + 1;
+    return KILN_OK;
+}
+KilnResult KILN_CALL r_read(KilnHandle, uint8_t* rgba, size_t cap, size_t* bytes) {
+    FakeRender& r = g_k->r;
+    ++r.reads;
+    const size_t need = size_t{r.asked_w} * r.asked_h * 4;
+    if (r.mode == FakeRender::ReadNoPixels) return KILN_ERR_UNAVAILABLE;
+    if (r.mode == FakeRender::ReadFails) return KILN_ERR_INTERNAL;
+    if (cap < need) {
+        if (bytes) *bytes = need;
+        return KILN_ERR_BUFFER_TOO_SMALL;
+    }
+    const auto px = pngtest::pattern(r.asked_w, r.asked_h);
+    if (r.mode == FakeRender::ShortRead) {
+        std::memcpy(rgba, px.data(), need / 2);
+        if (bytes) *bytes = need / 2;
+        return KILN_OK;
+    }
+    std::memcpy(rgba, px.data(), need);
+    if (bytes) *bytes = need;
+    if (r.mode == FakeRender::WorldChangeOnRead) ++g_k->generation;
+    return KILN_OK;
+}
+KilnResult KILN_CALL r_release(KilnHandle) {
+    ++g_k->r.released;
+    return KILN_OK;
+}
+KilnResult KILN_CALL r_clear(KilnOwner) {
+    ++g_k->r.cleared;
+    return KILN_OK;
+}
+KilnRenderApi g_render_api;
+
+
 const void* KILN_CALL f_service(KilnStr name, uint32_t) {
     const std::string n = str(name);
     if (n == KILN_CLIENT_SERVICE) return &g_client_api;
     if (n == KILN_PLAYERS_SERVICE) return &g_players_api;
     if (n == KILN_TIME_SERVICE) return &g_time_api;
     if (n == KILN_CAPS_SERVICE) return &g_caps_api;
+    if (n == KILN_RENDER_SERVICE && g_k->r.render_present) {
+        g_render_api.header.size = static_cast<uint32_t>(g_k->r.table_size);
+        return &g_render_api;
+    }
+    if (n == KILN_UI_SERVICE && g_k->r.ui_present) return &g_ui_api;
     return nullptr;
 }
 
@@ -215,6 +361,18 @@ void init_api() {
     std::memset(&g_caps_api, 0, sizeof g_caps_api);
     g_caps_api.header = {sizeof g_caps_api, KILN_CAPS_VERSION};
     g_caps_api.report = caps_report;
+    std::memset(&g_ui_api, 0, sizeof g_ui_api);
+    g_ui_api.header = {sizeof g_ui_api, KILN_UI_VERSION};
+    g_ui_api.status = u_status;
+    std::memset(&g_render_api, 0, sizeof g_render_api);
+    g_render_api.header = {sizeof g_render_api, KILN_RENDER_VERSION};
+    g_render_api.texture_status = r_status;
+    g_render_api.texture_create = r_create;
+    g_render_api.texture_capture = r_capture;
+    g_render_api.texture_info = r_info;
+    g_render_api.texture_read = r_read;
+    g_render_api.texture_release = r_release;
+    g_render_api.texture_clear = r_clear;
 }
 
 // Plays Kiln.Chat's console folder: a .cmd is read and deleted, its result written atomically, in the folder's format.
@@ -554,7 +712,7 @@ TEST_CASE("devbridge plugin: with both switches it serves a client through the p
     CHECK(hello.get("process")->s == "client");
     CHECK(hello.get("pid")->n == GetCurrentProcessId());
     CHECK(hello.get("protocol")->n == 1);
-    CHECK(hello.get("commands")->arr.size() == 7);
+    CHECK(hello.get("commands")->arr.size() == 8);  // with screenshot: kiln.render and kiln.ui are here
 
     // state: no world
     auto s = c.ask(R"({"id":2,"cmd":"state"})");
@@ -666,7 +824,7 @@ TEST_CASE("devbridge plugin: with both switches it serves a client through the p
     // quit: this host has no game window
     CHECK(c.ask(R"({"id":19,"cmd":"quit"})").get("code")->s == "unavailable");
     // not this bridge's
-    CHECK(c.ask(R"({"id":20,"cmd":"screenshot"})").get("code")->s == "unknown_command");
+    CHECK(c.ask(R"({"id":20,"cmd":"mod_key"})").get("code")->s == "unknown_command");
 
     // DEVBRIDGE_HOLD_MS=<ms>: keep the bridge up so a real client (EMF's emf_bridge.py) can be pointed at it by hand
     if (const char* hold = std::getenv("DEVBRIDGE_HOLD_MS")) {
@@ -974,6 +1132,444 @@ TEST_CASE("devbridge plugin: a console folder that is a link keeps the bridge of
     CHECK(exists(target + L"devbridge-1-1.cmd"));
     st.p.unload();
     g_k = nullptr;
+}
+
+// ---- screenshot ----
+
+namespace {
+
+// A started plugin on a scratch game folder with both switches, a fake kiln.render and kiln.ui, and a client on its pipe.
+struct ShotRig {
+    FakeKiln k;
+    Plugin p;
+    std::unique_ptr<Client> c;
+    std::wstring screens;  // kiln/state/devbridge-screens\ (not made yet)
+    bool loaded = false;
+
+    explicit ShotRig(const wchar_t* tag, const std::function<void(FakeKiln&)>& setup = {}) {
+        init_api();
+        static int n = 0;
+        k.game = game_with_switches(tag);
+        screens = k.game + L"kiln\\state\\devbridge-screens\\";
+        g_k = &k;
+        if (setup) setup(k);
+        loaded = p.load((L"kiln-devbridge-shot" + std::to_wstring(++n) + L".dll").c_str());
+        REQUIRE(loaded);
+        p.ready();
+        c = std::make_unique<Client>(L"\\\\.\\pipe\\kiln-bridge-" + std::to_wstring(GetCurrentProcessId()));
+        REQUIRE(c->ok());
+    }
+    bool unloaded = false;
+    void unload_now() {
+        c.reset();
+        p.unload();
+        unloaded = true;
+    }
+    ~ShotRig() {
+        c.reset();
+        if (!unloaded) p.unload();
+        g_k = nullptr;
+    }
+    json::Value shot(const std::string& extra = "", DWORD ms = 8000) {
+        return c->ask(R"({"id":"s","cmd":"screenshot")" + (extra.empty() ? std::string() : "," + extra) + "}", ms);
+    }
+    // the names of the plain files in the screens folder
+    std::vector<std::wstring> files(const wchar_t* pattern = L"*") const {
+        std::vector<std::wstring> out;
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((screens + pattern).c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return out;
+        do {
+            if (!(fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) out.push_back(fd.cFileName);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+};
+
+pngtest::Decoded decode_file(const std::wstring& path) {
+    std::string bytes;
+    REQUIRE_MESSAGE(read_file(path, &bytes), narrow(path));
+    return pngtest::decode(bytes);
+}
+
+bool lists(const json::Value& hello, const char* cmd) {
+    for (const auto& c : hello.get("commands")->arr)
+        if (c.s == cmd) return true;
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("devbridge plugin screenshot: a good capture is a PNG of the fake's pixels, under kiln/state/devbridge-screens") {
+    ShotRig r(L"shot");
+    CHECK(lists(r.c->ask(R"({"id":1,"cmd":"hello"})"), "screenshot"));
+    const auto a = r.shot();
+    REQUIRE(a.get("ok")->b);
+    CHECK(a.get("width")->n == 64);
+    CHECK(a.get("height")->n == 36);
+    CHECK_FALSE(a.get("hdr")->b);
+    CHECK_FALSE(a.get("overlay")->b);  // EMF's default is overlay true: the answer says what Kiln did
+    REQUIRE(a.get("note"));
+    CHECK(a.get("note")->s.find("never has Kiln's overlay") != std::string::npos);
+    const std::wstring path = widen(a.get("path")->s);
+    CHECK(path.compare(0, r.screens.size(), r.screens) == 0);  // absolute, under the state folder
+    CHECK(path.find(L"\\shot-") == r.screens.size() - 1);
+    CHECK(path.size() > 4);
+    CHECK(path.substr(path.size() - 4) == L".png");
+    const auto d = decode_file(path);
+    REQUIRE_MESSAGE(d.ok, d.why);
+    CHECK(d.w == 64);
+    CHECK(d.h == 36);
+    CHECK(d.rgba == pngtest::pattern(64, 36));
+    // what was asked of kiln.render: a texture of the picture's size, read-back, the whole picture, released again
+    CHECK(r.k.r.created == 1);
+    CHECK(r.k.r.asked_w == 64);
+    CHECK(r.k.r.asked_h == 36);
+    CHECK(r.k.r.captured == 1);
+    CHECK(r.k.r.capture_flags == KILN_RENDER_CAPTURE_READBACK);
+    CHECK_FALSE(r.k.r.bad_request);
+    CHECK(r.k.r.reads == 1);
+    CHECK(r.k.r.released == 1);
+    CHECK(r.k.r.statuses >= 1);
+    CHECK(r.files(L"*.tmp").empty());
+    CHECK(r.files().size() == 1);
+    CHECK(log_has("dev bridge: screenshot "));
+
+    // overlay false: no note; the same field says what the picture is
+    const auto b = r.shot(R"("overlay":false)");
+    REQUIRE(b.get("ok")->b);
+    CHECK_FALSE(b.get("overlay")->b);
+    CHECK(b.get("note") == nullptr);
+    CHECK(b.get("path")->s != a.get("path")->s);  // the next number
+    CHECK(r.files().size() == 2);
+    CHECK(r.k.r.released == 2);
+}
+
+TEST_CASE("devbridge plugin screenshot: max_width scales down with a box filter, keeps the aspect and never scales up") {
+    ShotRig r(L"shotw");
+    auto a = r.shot(R"("max_width":32)");
+    REQUIRE(a.get("ok")->b);
+    CHECK(a.get("width")->n == 32);
+    CHECK(a.get("height")->n == 18);
+    auto d = decode_file(widen(a.get("path")->s));
+    REQUIRE_MESSAGE(d.ok, d.why);
+    REQUIRE(d.w == 32);
+    REQUIRE(d.h == 18);
+    const auto src = pngtest::pattern(64, 36);
+    for (uint32_t y = 0; y < 18; ++y)  // 64x36 -> 32x18: every pixel is the rounded mean of a 2x2 block
+        for (uint32_t x = 0; x < 32; ++x)
+            for (int ch = 0; ch < 4; ++ch) {
+                unsigned sum = 0;
+                for (uint32_t dy = 0; dy < 2; ++dy)
+                    for (uint32_t dx = 0; dx < 2; ++dx) sum += src[((2 * y + dy) * 64 + 2 * x + dx) * 4 + static_cast<size_t>(ch)];
+                REQUIRE(d.rgba[(y * 32 + x) * 4 + static_cast<size_t>(ch)] == (sum + 2) / 4);
+            }
+    // a width that does not divide: the aspect holds to the nearest pixel
+    a = r.shot(R"("max_width":50)");
+    CHECK(a.get("width")->n == 50);
+    CHECK(a.get("height")->n == 28);  // 36 * 50 / 64 = 28.1
+    d = decode_file(widen(a.get("path")->s));
+    CHECK(d.ok);
+    CHECK(d.w == 50);
+    CHECK(d.h == 28);
+    // wider than the picture: the picture, not larger
+    a = r.shot(R"("max_width":1000)");
+    CHECK(a.get("width")->n == 64);
+    CHECK(a.get("height")->n == 36);
+    // a request kiln.render's limit and ours do not allow is refused as EMF refuses it
+    a = r.shot(R"("max_width":15)");
+    CHECK_FALSE(a.get("ok")->b);
+    CHECK(a.get("code")->s == "bad_request");
+    a = r.shot(R"("overlay":"no")");
+    CHECK(a.get("code")->s == "bad_request");
+    a = r.shot(R"("path":"C:\\x.png")");
+    CHECK(a.get("code")->s == "bad_request");
+    CHECK(r.k.r.created == 3);  // the three good ones only
+}
+
+TEST_CASE("devbridge plugin screenshot: a picture over kiln.render's 4096 limit is asked for at 4096 and keeps its aspect; HDR is reported") {
+    ShotRig r(L"shotbig", [](FakeKiln& k) {
+        k.r.pic_w = 4200;
+        k.r.pic_h = 30;
+        k.r.color_space = 1000104008;  // HDR10 (PQ)
+    });
+    const auto a = r.shot();
+    REQUIRE(a.get("ok")->b);
+    CHECK(r.k.r.asked_w == 4096);
+    CHECK(r.k.r.asked_h == 29);  // 30 * 4096 / 4200 = 29.3
+    CHECK(a.get("width")->n == 4096);
+    CHECK(a.get("height")->n == 29);
+    CHECK(a.get("hdr")->b);
+    const auto d = decode_file(widen(a.get("path")->s));
+    REQUIRE_MESSAGE(d.ok, d.why);
+    CHECK(d.rgba == pngtest::pattern(4096, 29));
+}
+
+TEST_CASE("devbridge plugin screenshot: one at a time; a second request while one runs is busy, and the next one works") {
+    ShotRig r(L"shotbusy", [](FakeKiln& k) { k.r.delay_ms = 700; });
+    Client c2(L"\\\\.\\pipe\\kiln-bridge-" + std::to_wstring(GetCurrentProcessId()));
+    REQUIRE(c2.ok());
+    r.c->send(R"({"id":1,"cmd":"screenshot"})");
+    Sleep(150);  // the first is waiting for its picture
+    auto b = r.c->ask(R"({"id":2,"cmd":"screenshot"})", 3000);  // same client
+    CHECK(b.get("id")->n == 2);
+    CHECK_FALSE(b.get("ok")->b);
+    CHECK(b.get("code")->s == "busy");
+    b = c2.ask(R"({"id":3,"cmd":"screenshot"})", 3000);  // another client
+    CHECK(b.get("code")->s == "busy");
+    auto a = json::parse(r.c->read_line(8000));
+    REQUIRE(a.value);
+    CHECK(a.value->get("id")->n == 1);
+    CHECK(a.value->get("ok")->b);
+    CHECK(r.k.r.created == 1);  // the refused ones took nothing
+    r.k.r.delay_ms = 20;
+    CHECK(c2.ask(R"({"id":4,"cmd":"screenshot"})", 8000).get("ok")->b);
+    CHECK(r.files().size() == 2);
+}
+
+TEST_CASE("devbridge plugin screenshot: whatever kiln.render's read-back does wrong is an error with its words, and no file") {
+    struct Case {
+        FakeRender::Mode mode;
+        const char* contains;
+        const char* code;
+    };
+    const Case cases[] = {
+        {FakeRender::CaptureRefused, "refused the capture", "unavailable"},
+        {FakeRender::CreateFailed, "memory budget", "unavailable"},
+        {FakeRender::ZeroSize, "size 0", "unavailable"},
+        {FakeRender::OverLimit, "over its own limit of 4096", "unavailable"},
+        {FakeRender::WrongSize, "not the 64x36 asked for", "unavailable"},
+        {FakeRender::ShortRead, "short read: kiln.render gave 4608 of 9216 bytes", "unavailable"},
+        {FakeRender::EndedWorld, "world stopped or another started", "unavailable"},
+        {FakeRender::WorldChangeOnRead, "world changed during the capture", "unavailable"},
+        {FakeRender::ReadNoPixels, "texture_read has none", "unavailable"},
+        {FakeRender::ReadFails, "texture_read failed", "unavailable"},
+        {FakeRender::DroppedLater, "dropped the capture", "unavailable"},
+    };
+    for (const Case& cs : cases) {
+        INFO("mode ", static_cast<int>(cs.mode));
+        ShotRig r(L"shotbad", [&](FakeKiln& k) { k.r.mode = cs.mode; });
+        const auto a = r.shot();
+        CHECK_FALSE(a.get("ok")->b);
+        CHECK(a.get("code")->s == cs.code);
+        CHECK(a.get("error")->s.find(cs.contains) != std::string::npos);
+        CHECK(a.get("path") == nullptr);
+        CHECK(r.files().empty());  // no picture, no half of one
+        CHECK(r.k.r.released == r.k.r.created);  // the texture always goes back
+        CHECK(log_has("dev bridge: screenshot failed"));
+        if (cs.mode == FakeRender::CaptureRefused) CHECK(a.get("error")->s.find("TRANSFER_SRC") != std::string::npos);  // the words of kiln.render
+        if (cs.mode == FakeRender::DroppedLater) {  // at once, not after the 5 s wait
+            CHECK(a.get("error")->s.find("cannot be blitted") != std::string::npos);
+            CHECK(a.get("error")->s.find("no blit test") != std::string::npos);
+            CHECK(a.get("error")->s.find("did not arrive") == std::string::npos);
+        }
+        // and the bridge is not stuck: the next one is not busy
+        r.k.r.mode = FakeRender::Good;
+        const auto b = r.shot();
+        CHECK(b.get("ok")->b);
+        CHECK(r.files().size() == 1);
+    }
+}
+
+TEST_CASE("devbridge plugin screenshot: no picture to take, textures off, and a capture that never completes (timeout after 5 s)") {
+    {
+        ShotRig r(L"shotns", [](FakeKiln& k) { k.r.swapchain = false; });
+        const auto a = r.shot();
+        CHECK_FALSE(a.get("ok")->b);
+        CHECK(a.get("error")->s.find("no picture to take yet") != std::string::npos);
+        CHECK(a.get("error")->s.find("no swapchain test") != std::string::npos);  // kiln.ui's own words
+        CHECK(r.k.r.created == 0);
+    }
+    {
+        ShotRig r(L"shotzero", [](FakeKiln& k) { k.r.pic_h = 0; });
+        const auto a = r.shot();
+        CHECK_FALSE(a.get("ok")->b);
+        CHECK(r.k.r.created == 0);
+        CHECK(r.files().empty());
+    }
+    {
+        ShotRig r(L"shotoff", [](FakeKiln& k) { k.r.available = false; });
+        const auto a = r.shot();
+        CHECK_FALSE(a.get("ok")->b);
+        CHECK(a.get("error")->s.find("render textures do not work now: the overlay has not drawn yet") != std::string::npos);
+        CHECK(r.k.r.created == 0);
+    }
+    {
+        ShotRig r(L"shottmo", [](FakeKiln& k) { k.r.mode = FakeRender::NoPixels; });
+        const ULONGLONG t0 = GetTickCount64();
+        const auto a = r.shot("", 12000);
+        const ULONGLONG took = GetTickCount64() - t0;
+        CHECK_FALSE(a.get("ok")->b);
+        CHECK(a.get("code")->s == "timeout");
+        CHECK(a.get("error")->s.find("did not arrive within 5 s") != std::string::npos);
+        CHECK(a.get("error")->s.find("made no read-back pixels") != std::string::npos);
+        CHECK(took >= 4900);
+        CHECK(took < 9000);
+        CHECK(r.k.r.released == 1);
+        CHECK(r.files().empty());
+        r.k.r.mode = FakeRender::Good;  // the gate is free again
+        CHECK(r.shot().get("ok")->b);
+    }
+}
+
+TEST_CASE("devbridge plugin screenshot: where there is no kiln.render, kiln.ui, a v6 table or a client, it is not in hello and says why") {
+    struct Case {
+        const char* what;
+        std::function<void(FakeKiln&)> setup;
+        const char* why;
+    };
+    const Case cases[] = {
+        {"no kiln.render", [](FakeKiln& k) { k.r.render_present = false; }, "kiln.render is not here"},
+        {"an older kiln.render", [](FakeKiln& k) { k.r.table_size = offsetof(KilnRenderApi, texture_status); }, "older than v6"},
+        {"no kiln.ui", [](FakeKiln& k) { k.r.ui_present = false; }, "kiln.ui is not here"},
+        {"the server side", [](FakeKiln& k) { k.side = KILN_SIDE_SERVER; }, "dedicated server has no screen"},
+    };
+    for (const Case& cs : cases) {
+        INFO(cs.what);
+        ShotRig r(L"shotun", cs.setup);
+        CHECK_FALSE(lists(r.c->ask(R"({"id":1,"cmd":"hello"})"), "screenshot"));
+        const auto a = r.shot();
+        CHECK_FALSE(a.get("ok")->b);
+        CHECK(a.get("code")->s == "unavailable");
+        CHECK(a.get("error")->s.find(cs.why) != std::string::npos);
+        CHECK(r.k.r.created == 0);
+        CHECK(r.k.r.captured == 0);
+        CHECK_FALSE(exists(r.screens));  // nothing was made
+        // a bad request is still a bad request first, as in EMF
+        CHECK(r.shot(R"("max_width":1)").get("code")->s == "bad_request");
+    }
+}
+
+TEST_CASE("devbridge plugin screenshot: a link, a dangling link or a file in place of the screens folder refuses; nothing goes through it") {
+    {  // a junction to a folder with something in it
+        ShotRig r(L"shotj");
+        const std::wstring target = r.k.game + L"elsewhere\\";
+        CreateDirectoryW(target.c_str(), nullptr);
+        write_file(target + L"keep.txt", "keep");
+        if (make_junction(r.k.game + L"kiln\\state\\devbridge-screens", target)) {
+            const auto a = r.shot();
+            CHECK_FALSE(a.get("ok")->b);
+            CHECK(a.get("code")->s == "refused");
+            CHECK(a.get("error")->s.find("link or not a folder") != std::string::npos);
+            std::string text;
+            CHECK(read_file(target + L"keep.txt", &text));
+            CHECK(text == "keep");
+            WIN32_FIND_DATAW fd;
+            HANDLE h = FindFirstFileW((target + L"*").c_str(), &fd);
+            int entries = 0;
+            do {
+                const std::wstring name = fd.cFileName;
+                if (name != L"." && name != L"..") ++entries;
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+            CHECK(entries == 1);  // only keep.txt
+            CHECK(is_reparse(r.k.game + L"kiln\\state\\devbridge-screens"));
+            CHECK(r.k.r.released == r.k.r.created);
+        } else {
+            MESSAGE("SKIPPED the junction: it could not be created");
+        }
+    }
+    {  // a dangling junction
+        ShotRig r(L"shotd");
+        const std::wstring target = r.k.game + L"gone\\";
+        CreateDirectoryW(target.c_str(), nullptr);
+        if (make_junction(r.k.game + L"kiln\\state\\devbridge-screens", target)) {
+            RemoveDirectoryW(target.c_str());
+            const auto a = r.shot();
+            CHECK_FALSE(a.get("ok")->b);
+            CHECK(a.get("code")->s == "refused");
+            CHECK_FALSE(exists(target));  // nothing made it again
+        } else {
+            MESSAGE("SKIPPED the dangling junction: it could not be created");
+        }
+    }
+    {  // a plain file with that name
+        ShotRig r(L"shotf");
+        write_file(r.k.game + L"kiln\\state\\devbridge-screens", "i am a file");
+        const auto a = r.shot();
+        CHECK_FALSE(a.get("ok")->b);
+        CHECK(a.get("code")->s == "refused");
+        std::string text;
+        CHECK(read_file(r.k.game + L"kiln\\state\\devbridge-screens", &text));
+        CHECK(text == "i am a file");
+    }
+    {  // kiln/state itself is a link
+        bool made = false;
+        ShotRig r(L"shots", [&](FakeKiln& k) {
+            const std::wstring target = k.game + L"elsewhere\\";
+            CreateDirectoryW(target.c_str(), nullptr);
+            RemoveDirectoryW((k.game + L"kiln\\state").c_str());
+            made = make_junction(k.game + L"kiln\\state", target);
+            if (!made) CreateDirectoryW((k.game + L"kiln\\state").c_str(), nullptr);
+        });
+        if (made) {
+            const auto a = r.shot();
+            CHECK_FALSE(a.get("ok")->b);
+            CHECK(a.get("code")->s == "refused");
+            CHECK(a.get("error")->s.find("kiln/state is a link") != std::string::npos);
+            CHECK_FALSE(exists(r.k.game + L"elsewhere\\devbridge-screens"));
+        } else {
+            MESSAGE("SKIPPED the junction for kiln/state: it could not be created");
+        }
+    }
+}
+
+TEST_CASE("devbridge plugin screenshot: only the newest 50 of its own pictures are kept; folders, links and other names are left alone") {
+    ShotRig r(L"shotkeep");
+    CreateDirectoryW((r.k.game + L"kiln\\state\\devbridge-screens").c_str(), nullptr);
+    auto old_name = [](int n) { return L"shot-20200101-000000-" + std::to_wstring(n) + L".png"; };
+    for (int n = 1; n <= 55; ++n) write_file(r.screens + old_name(n), "old picture");
+    write_file(r.screens + L"notes.txt", "not a picture");
+    write_file(r.screens + L"shot-x.png", "not ours either");
+    write_file(r.screens + L"shot-20200101-000000-3.png.tmp", "a crash's leftover");
+    write_file(r.screens + L"other.png.tmp", "not ours");
+    CreateDirectoryW((r.screens + old_name(98)).c_str(), nullptr);  // a folder named like a picture
+    write_file(r.screens + old_name(98) + L"\\inside.txt", "keep");
+    const std::wstring target = r.k.game + L"elsewhere\\";
+    CreateDirectoryW(target.c_str(), nullptr);
+    write_file(target + L"keep.txt", "keep");
+    const bool junction = make_junction(r.screens + old_name(99), target);  // a link named like a picture
+
+    const auto a = r.shot();
+    REQUIRE(a.get("ok")->b);
+    const std::wstring fresh = widen(a.get("path")->s);
+    CHECK(exists(fresh));
+    for (int n = 1; n <= 6; ++n) CHECK_FALSE(exists(r.screens + old_name(n)));  // 55 + 1 = 56: the six oldest
+    for (int n = 7; n <= 55; ++n) CHECK(exists(r.screens + old_name(n)));
+    CHECK(exists(r.screens + L"notes.txt"));
+    CHECK(exists(r.screens + L"shot-x.png"));
+    CHECK(exists(r.screens + L"other.png.tmp"));
+    CHECK_FALSE(exists(r.screens + L"shot-20200101-000000-3.png.tmp"));  // our own leftover goes
+    CHECK(exists(r.screens + old_name(98) + L"\\inside.txt"));
+    if (junction) {
+        CHECK(is_reparse(r.screens + old_name(99)));
+        CHECK(exists(target + L"keep.txt"));
+    } else {
+        MESSAGE("SKIPPED the junction named like a picture: it could not be created");
+    }
+    CHECK(r.files(L"shot-*.png").size() == 50 + 1);  // 49 old + the new one + "shot-x.png" (not ours, not counted)
+    // a second picture: the oldest of the 50 goes
+    const auto b = r.shot();
+    REQUIRE(b.get("ok")->b);
+    CHECK_FALSE(exists(r.screens + old_name(7)));
+    CHECK(exists(r.screens + old_name(8)));
+    CHECK(exists(fresh));
+    CHECK(exists(widen(b.get("path")->s)));
+}
+
+TEST_CASE("devbridge plugin screenshot: an unload while a picture is waiting ends it, releases the texture and leaves no file") {
+    ShotRig r(L"shotul", [](FakeKiln& k) { k.r.delay_ms = 3000; });
+    r.c->send(R"({"id":1,"cmd":"screenshot"})");
+    Sleep(200);
+    REQUIRE(r.k.r.captured == 1);
+    const ULONGLONG t0 = GetTickCount64();
+    r.unload_now();
+    CHECK(GetTickCount64() - t0 < 2500);  // it did not wait for the picture
+    CHECK(r.k.r.released == r.k.r.created);
+    CHECK(r.k.r.cleared == 1);
+    CHECK(r.files().empty());
 }
 
 // A child of this test program: loads the plugin, starts it, and exits normally WITHOUT unloading it (a clean exit of the game).

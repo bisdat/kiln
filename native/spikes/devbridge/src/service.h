@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 // The dev bridge's commands (docs/kiln/devbridge.md), apart from any transport; the shape of EMF's core/bridge/service.h
-// (MIT, EMF contributors) with the commands this plugin has: hello, state, wait, log, mods, console, quit. The pipe server
+// (MIT, EMF contributors) with the commands this plugin has: hello, state, wait, log, mods, console, screenshot (where kiln.render can), quit. The pipe server
 // hands it each client's lines and sends what it answers. Everything it reads comes through Sources, so tests run it
 // against fakes. Lines may arrive on one thread while answers come back on others (the console runner's worker); it is
 // thread-safe, and it never calls a source while holding its own lock.
@@ -59,6 +59,23 @@ struct ConsoleResult {
     bool truncated = false;
 };
 
+// screenshot (docs/kiln/devbridge.md): the request as EMF's, and what the picture is.
+struct ShotOptions {
+    bool overlay = true;     // asked for: Kiln's capture never has Kiln's overlay, so the answer says what it did instead
+    uint32_t max_width = 0;  // 0 = full size; else scaled down to at most this width (16..16384)
+};
+
+struct ShotResult {
+    bool ok = false;
+    std::string code;   // when not ok: one of code::
+    std::string error;  // when not ok
+    std::string path;   // the PNG, absolute, UTF-8
+    uint32_t width = 0, height = 0;
+    bool hdr = false;      // the game's picture was HDR and is mapped to 8-bit sRGB
+    bool overlay = false;  // the picture has Kiln's overlay in it (Kiln's captures never do)
+    std::string note;      // "" or one plain sentence (the reply's "note")
+};
+
 struct Sources {
     HelloInfo hello;
     std::function<uint64_t()> now_ms;
@@ -73,6 +90,11 @@ struct Sources {
     std::function<bool()> player_exists;
     // Asks the game to close (after this request's reply went out), or why not.
     std::function<Refusal()> quit;
+    // Takes one screenshot: done(result) once, from any thread, now or later (the source keeps its own time budget); a
+    // Refusal when it cannot start (done is then not called). Not set, or shot_unavailable not empty: the command answers
+    // "unavailable" with that reason, and hello does not list it.
+    std::function<Refusal(const ShotOptions&, std::function<void(const ShotResult&)> done)> shot_start;
+    std::string shot_unavailable;
 };
 
 struct Output {
@@ -84,6 +106,7 @@ struct Output {
 
 constexpr size_t kMaxPendingPerClient = 8;  // requests waiting for an answer; console lines the world has not run
 constexpr uint32_t kConsoleBackstopMs = 5000;  // the runner answers at its own deadline; the service waits this much longer
+// (the screenshot's backstop, kShotBackstopMs, is in shot.h)
 
 class Service {
 public:
@@ -106,7 +129,7 @@ private:
     std::shared_ptr<Impl> impl_;  // answers that come back late hold it weakly
 };
 
-// The commands, for hello and the error for an unknown one.
-const std::vector<std::string>& command_names();
+// The commands, for hello and the error for an unknown one; screenshot only where it can be taken.
+std::vector<std::string> command_names(bool with_screenshot = false);
 
 }  // namespace kiln::devbridge

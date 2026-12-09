@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Linux host tests of kiln-devbridge's Windows-free code (the JSON reader and writer, the protocol, the log ring and tailer,
-# the console file contract, the switch, state and mods, and the service against fake sources). No Wine, no game.
+# the console file contract, the switch, state and mods, the PNG writer against an independent reader, the screenshot sizes,
+# box filter, file names and retention, and the service against fake sources). No Wine, no game.
 #   native/spikes/devbridge/tests/run.sh
 # The Windows half (the pipe server, its security descriptor, real clients) is devbridge-pipe-test.exe, built with
 # `cmake --build <build> --target devbridge-pipe-test` and run on Windows: docs/kiln/devbridge.md "Tests".
@@ -14,7 +15,7 @@ mkdir -p "$out"
 "${CXX:-c++}" -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
     -I"$src" -I"$native/third_party" -I"$native/plugins/emf/lua/third_party/doctest" \
     "$here/host_main.cpp" "$here/json_test.cpp" "$here/protocol_test.cpp" "$here/log_test.cpp" \
-    "$here/console_file_test.cpp" "$here/folder_path_test.cpp" "$here/switch_state_test.cpp" "$here/service_test.cpp" \
+    "$here/console_file_test.cpp" "$here/folder_path_test.cpp" "$here/switch_state_test.cpp" "$here/service_test.cpp" "$here/png_test.cpp" "$here/shot_test.cpp" \
     "$src/json.cpp" "$src/json_out.cpp" "$src/protocol.cpp" "$src/state.cpp" "$src/service.cpp" \
     -pthread -o "$out/host_test"
 "$out/host_test"

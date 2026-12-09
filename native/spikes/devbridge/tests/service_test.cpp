@@ -11,6 +11,7 @@
 #include "json.h"
 #include "protocol.h"
 #include "service.h"
+#include "shot.h"
 
 using namespace kiln::devbridge;
 
@@ -31,6 +32,10 @@ struct Rig {
     std::deque<Console> consoles;
     Refusal quit_answer;
     int quits = 0;
+    Refusal shot_answer;                                    // what shot_start answers (empty: it started)
+    int shots = 0;
+    ShotOptions shot_opt;                                   // the last request's options
+    std::function<void(const ShotResult&)> shot_done;       // the waiting screenshot's answer
     std::unique_ptr<Service> svc;
 
     Rig() {
@@ -54,6 +59,13 @@ struct Rig {
         s.quit = [this] {
             if (!quit_answer.refused()) ++quits;
             return quit_answer;
+        };
+        s.shot_start = [this](const ShotOptions& opt, std::function<void(const ShotResult&)> done) {
+            if (shot_answer.refused()) return shot_answer;
+            ++shots;
+            shot_opt = opt;
+            shot_done = std::move(done);
+            return Refusal{};
         };
         Output o;
         o.send = [this](ClientId c, std::string line, bool) { sent.emplace_back(c, std::move(line)); };
@@ -100,18 +112,19 @@ TEST_CASE("service hello: EMF's fields, Kiln's values, and exactly the commands 
     CHECK(h.get("events")->arr.empty());
     std::vector<std::string> names;
     for (const auto& c : h.get("commands")->arr) names.push_back(c.s);
-    CHECK(names == std::vector<std::string>{"hello", "console", "state", "mods", "log", "wait", "quit"});
-    CHECK(names == command_names());
+    CHECK(names == std::vector<std::string>{"hello", "console", "state", "mods", "log", "wait", "screenshot", "quit"});
+    CHECK(names == command_names(true));
+    CHECK(command_names() == std::vector<std::string>{"hello", "console", "state", "mods", "log", "wait", "quit"});
 }
 
 TEST_CASE("service: EMF's other commands are unknown and say which ones there are") {
     Rig r;
-    for (const char* cmd : {"screenshot", "mod_key", "events", "load_world", "join", "nope"}) {
+    for (const char* cmd : {"mod_key", "events", "load_world", "join", "nope"}) {
         r.say(std::string(R"({"id":"q","cmd":")") + cmd + R"("})");
         const auto e = r.last();
         CHECK_FALSE(e.get("ok")->b);
         CHECK(e.get("code")->s == "unknown_command");
-        CHECK(e.get("error")->s.find("hello, console, state, mods, log, wait, quit") != std::string::npos);
+        CHECK(e.get("error")->s.find("hello, console, state, mods, log, wait, screenshot, quit") != std::string::npos);
     }
 }
 
@@ -371,5 +384,197 @@ TEST_CASE("service: a client that leaves takes its waiting requests with it") {
     CHECK(r.sent.empty());
     CHECK(r.svc->clients() == 0);
     r.say(R"({"id":2,"cmd":"hello"})");  // a line from a client that is gone is ignored
+    CHECK(r.sent.empty());
+}
+
+// ---- screenshot ----
+
+namespace {
+
+ShotResult good_shot() {
+    ShotResult s;
+    s.ok = true;
+    s.path = "C:\\game\\kiln\\state\\devbridge-screens\\shot-20261209-101530-1.png";
+    s.width = 1280;
+    s.height = 720;
+    return s;
+}
+
+}  // namespace
+
+TEST_CASE("service screenshot: hello lists it only where it can be taken, and elsewhere the command says why not") {
+    {  // no source at all: not listed, "unavailable"
+        Sources s;
+        std::vector<std::string> out;
+        Output o;
+        o.send = [&](ClientId, std::string line, bool) { out.push_back(line); };
+        Service svc(s, o);
+        svc.on_connect(1);
+        svc.on_line(1, R"({"id":1,"cmd":"hello"})");
+        svc.on_line(1, R"({"id":2,"cmd":"screenshot"})");
+        REQUIRE(out.size() == 2);
+        const auto h = *json::parse(out[0]).value;
+        for (const auto& c : h.get("commands")->arr) CHECK(c.s != "screenshot");
+        const auto e = *json::parse(out[1]).value;
+        CHECK_FALSE(e.get("ok")->b);
+        CHECK(e.get("code")->s == "unavailable");
+    }
+    {  // a source that says why it is off here
+        Sources s;
+        s.shot_start = [](const ShotOptions&, std::function<void(const ShotResult&)>) { return Refusal{}; };
+        s.shot_unavailable = "a dedicated server has no screen";
+        std::vector<std::string> out;
+        Output o;
+        o.send = [&](ClientId, std::string line, bool) { out.push_back(line); };
+        Service svc(s, o);
+        svc.on_connect(1);
+        svc.on_line(1, R"({"id":1,"cmd":"hello"})");
+        svc.on_line(1, R"({"id":2,"cmd":"screenshot"})");
+        svc.on_line(1, R"({"id":3,"cmd":"nope"})");
+        REQUIRE(out.size() == 3);
+        const auto h = *json::parse(out[0]).value;
+        for (const auto& c : h.get("commands")->arr) CHECK(c.s != "screenshot");
+        const auto e = *json::parse(out[1]).value;
+        CHECK(e.get("code")->s == "unavailable");
+        CHECK(e.get("error")->s == "a dedicated server has no screen");
+        CHECK(json::parse(out[2]).value->get("error")->s.find("wait, quit)") != std::string::npos);  // not in the list
+    }
+}
+
+TEST_CASE("service screenshot: the request is checked as EMF checks it, and nothing starts on a bad one") {
+    Rig r;
+    struct Case {
+        const char* line;
+        const char* error;
+    };
+    for (const Case& c : {Case{R"({"id":1,"cmd":"screenshot","overlay":"yes"})", "overlay must be true or false"},
+                          Case{R"({"id":1,"cmd":"screenshot","overlay":1})", "overlay must be true or false"},
+                          Case{R"({"id":1,"cmd":"screenshot","max_width":15})", "max_width must be a whole number from 16 to 16384"},
+                          Case{R"({"id":1,"cmd":"screenshot","max_width":16385})", "max_width must be a whole number from 16 to 16384"},
+                          Case{R"({"id":1,"cmd":"screenshot","max_width":100.5})", "max_width must be a whole number from 16 to 16384"},
+                          Case{R"({"id":1,"cmd":"screenshot","max_width":"640"})", "max_width must be a whole number from 16 to 16384"},
+                          Case{R"({"id":1,"cmd":"screenshot","max_width":null})", "max_width must be a whole number from 16 to 16384"},
+                          Case{R"({"id":1,"cmd":"screenshot","path":"C:\\x.png"})", "screenshot takes no path"}}) {
+        r.say(c.line);
+        const auto e = r.last();
+        INFO(c.line);
+        CHECK_FALSE(e.get("ok")->b);
+        CHECK(e.get("code")->s == "bad_request");
+        CHECK(e.get("error")->s.find(c.error) != std::string::npos);
+    }
+    CHECK(r.shots == 0);
+}
+
+TEST_CASE("service screenshot: the options reach the source, the defaults are EMF's, and the reply has EMF's fields") {
+    Rig r;
+    r.say(R"({"id":1,"cmd":"screenshot"})");
+    CHECK(r.shots == 1);
+    CHECK(r.shot_opt.overlay);  // EMF's default
+    CHECK(r.shot_opt.max_width == 0);
+    CHECK(r.sent.empty());  // waiting for the source
+    ShotResult g = good_shot();
+    g.hdr = true;
+    r.shot_done(g);
+    auto a = r.last();
+    CHECK(a.get("ok")->b);
+    CHECK(a.get("id")->n == 1);
+    CHECK(a.get("path")->s == g.path);
+    CHECK(a.get("width")->n == 1280);
+    CHECK(a.get("height")->n == 720);
+    CHECK(a.get("hdr")->b);
+    CHECK_FALSE(a.get("overlay")->b);
+    CHECK(a.get("note") == nullptr);
+
+    r.say(R"({"id":2,"cmd":"screenshot","overlay":false,"max_width":640})");
+    CHECK(r.shots == 2);
+    CHECK_FALSE(r.shot_opt.overlay);
+    CHECK(r.shot_opt.max_width == 640);
+    g.note = "Kiln's capture never has Kiln's overlay";
+    r.shot_done(g);
+    a = r.last();
+    CHECK(a.get("note")->s == g.note);
+
+    r.say(R"({"id":3,"cmd":"screenshot","max_width":16})");
+    CHECK(r.shot_opt.max_width == 16);
+    r.say(R"({"id":4,"cmd":"screenshot","max_width":16384})");  // busy: the third has not answered
+    CHECK(r.last().get("code")->s == "busy");
+}
+
+TEST_CASE("service screenshot: one at a time, whoever asks, and a finished one makes room") {
+    Rig r;
+    r.svc->on_connect(2);
+    r.say(R"({"id":1,"cmd":"screenshot"})");
+    REQUIRE(r.shots == 1);
+    r.say(R"({"id":2,"cmd":"screenshot"})", 1);  // the same client
+    auto e = r.last(1);
+    CHECK(e.get("id")->n == 2);
+    CHECK(e.get("code")->s == "busy");
+    r.say(R"({"id":"b","cmd":"screenshot"})", 2);  // another client
+    e = r.last(2);
+    CHECK(e.get("code")->s == "busy");
+    CHECK(e.get("error")->s.find("another screenshot") != std::string::npos);
+    CHECK(r.shots == 1);
+    r.say(R"({"id":3,"cmd":"hello"})", 2);  // everything else still answers
+    CHECK(r.last(2).get("ok")->b);
+    r.shot_done(good_shot());
+    CHECK(r.last(1).get("id")->n == 1);
+    CHECK(r.last(1).get("ok")->b);
+    r.say(R"({"id":5,"cmd":"screenshot"})", 2);
+    CHECK(r.shots == 2);
+}
+
+TEST_CASE("service screenshot: errors come with the source's code and words, and a refusal at the start answers at once") {
+    Rig r;
+    r.say(R"({"id":1,"cmd":"screenshot"})");
+    ShotResult bad;
+    bad.ok = false;
+    bad.code = "timeout";
+    bad.error = "the picture did not arrive within 5 s";
+    r.shot_done(bad);
+    auto e = r.last();
+    CHECK_FALSE(e.get("ok")->b);
+    CHECK(e.get("code")->s == "timeout");
+    CHECK(e.get("error")->s == bad.error);
+    CHECK(e.get("path") == nullptr);
+
+    r.say(R"({"id":2,"cmd":"screenshot"})");
+    bad.code = "";
+    bad.error = "";
+    r.shot_done(bad);
+    e = r.last();
+    CHECK(e.get("code")->s == "unavailable");  // EMF's default
+    CHECK(e.get("error")->s == "the screenshot failed");
+
+    r.shot_answer = Refusal{code::kBusy, "a screenshot is still being written"};
+    r.say(R"({"id":3,"cmd":"screenshot"})");
+    e = r.last();
+    CHECK(e.get("code")->s == "busy");
+    CHECK(e.get("error")->s == "a screenshot is still being written");
+    r.shot_answer = Refusal{};
+    r.say(R"({"id":4,"cmd":"screenshot"})");  // the refused one left nothing pending
+    CHECK(r.shots == 3);
+}
+
+TEST_CASE("service screenshot: no answer within the backstop is a timeout, and then the next one may start") {
+    Rig r;
+    r.say(R"({"id":1,"cmd":"screenshot"})");
+    r.advance(kShotBackstopMs - 1);
+    CHECK(r.sent.empty());
+    r.advance(1);
+    const auto e = r.last();
+    CHECK(e.get("code")->s == "timeout");
+    CHECK(e.get("error")->s.find("30 s") != std::string::npos);
+    r.shot_done(good_shot());  // a late answer is dropped
+    CHECK(r.sent.size() == 1);
+    r.say(R"({"id":2,"cmd":"screenshot"})");
+    CHECK(r.shots == 2);
+}
+
+TEST_CASE("service screenshot: a client that leaves takes its waiting request with it, and the answer is dropped") {
+    Rig r;
+    r.svc->on_connect(2);
+    r.say(R"({"id":1,"cmd":"screenshot"})", 2);
+    r.svc->on_disconnect(2);
+    r.shot_done(good_shot());
     CHECK(r.sent.empty());
 }

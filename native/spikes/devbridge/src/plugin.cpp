@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // kiln-devbridge: a developer tool that lets a script talk to a running game over a named pipe (docs/kiln/devbridge.md).
 // EMF's debug bridge protocol 1 (one JSON object per line), served from a plugin that uses only what Kiln already offers:
-//   hello, state, wait, log, mods, console, quit.
+//   hello, state, wait, log, mods, console, screenshot, quit.
 // It never reads or writes game memory. State comes from the any-thread calls of KilnApi (session) and of kiln.client,
 // kiln.players and kiln.time; the log is kiln/logs/kiln.log followed by this plugin's worker; mods are Kiln's own state
-// files; console lines go through the console drop folder (kiln/control/console/<name>.cmd -> <name>.result.json).
+// files; console lines go through the console drop folder (kiln/control/console/<name>.cmd -> <name>.result.json);
+// screenshots are kiln.render's read-back of a render texture (client only), written as PNG files under
+// kiln/state/devbridge-screens by the plugin's own thread (the game's threads never wait for it).
 // Never shipped: built only on request into bin/tests/devbridge/ (native/spikes/devbridge/CMakeLists.txt). Off unless
 // kiln.json has "developer_debugging": true AND kiln/control/devbridge.on exists; off, it starts nothing and writes nothing.
 // It fails closed: a Kiln folder it cannot name (no path, or a relative one) keeps it off, never a path relative to the
@@ -21,6 +23,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "console_file.h"
@@ -30,12 +33,16 @@
 #include "log_ring.h"
 #include "log_tail.h"
 #include "pipe_server.h"
+#include "png.h"
 #include "protocol.h"
 #include "service.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_client.h"
 #include "services/kiln_players.h"
+#include "services/kiln_render.h"
 #include "services/kiln_time.h"
+#include "services/kiln_ui.h"
+#include "shot.h"
 #include "state.h"
 #include "switch.h"
 
@@ -60,6 +67,8 @@ const KilnCapsApi* g_caps = nullptr;
 const KilnClientApi* g_client = nullptr;
 const KilnPlayersApi* g_players = nullptr;
 const KilnTimeApi* g_time = nullptr;
+const KilnRenderApi* g_render = nullptr;
+const KilnUiApi* g_ui = nullptr;
 
 void say(int level, const std::string& text) {
     if (g_api) g_api->log(g_owner, level, KilnStr{text.data(), text.size()});
@@ -183,10 +192,11 @@ int read_text_file(const std::wstring& path, size_t cap, std::string* out) {
     return result;
 }
 
-// Writes `bytes` to `path` through a temporary file and a rename, so a reader never sees half of it. Refuses a path where
-// the file, its .tmp or the folder is a link or a folder: the .tmp is created new (a leftover plain file of a crash is
-// removed first, anything else is left alone and refused), and a link or folder at the target is not replaced.
-bool write_file_atomic(const std::wstring& path, const std::string& bytes, bool replace) {
+// Writes `size` bytes at `data` to `path` through a temporary file and a rename, so a reader never sees half of it. Refuses a
+// path where the file, its .tmp or the folder is a link or a folder: the .tmp is created new (a leftover plain file of a crash
+// is removed first, anything else is left alone and refused), and a link or folder at the target is not replaced. With
+// `replace` false an existing target (of any kind) makes it fail and stay as it was.
+bool write_file_atomic(const std::wstring& path, const void* data, size_t size, bool replace) {
     if (path.empty()) return false;
     const std::wstring tmp = path + L".tmp";
     HANDLE h = open_plain(tmp, GENERIC_WRITE, 0, CREATE_NEW);
@@ -196,14 +206,22 @@ bool write_file_atomic(const std::wstring& path, const std::string& bytes, bool 
         h = open_plain(tmp, GENERIC_WRITE, 0, CREATE_NEW);
     }
     if (h == INVALID_HANDLE_VALUE) return false;
-    DWORD n = 0;
-    const bool wrote = WriteFile(h, bytes.data(), static_cast<DWORD>(bytes.size()), &n, nullptr) && n == bytes.size();
+    bool wrote = true;
+    for (size_t at = 0; wrote && at < size;) {  // WriteFile takes a DWORD: a big picture goes in pieces
+        const DWORD want = static_cast<DWORD>(size - at < (1u << 28) ? size - at : (1u << 28));
+        DWORD n = 0;
+        wrote = WriteFile(h, static_cast<const char*>(data) + at, want, &n, nullptr) && n == want;
+        at += n;
+    }
     CloseHandle(h);
     if (wrote && !(replace && is_link_or_folder(path)) &&
         MoveFileExW(tmp.c_str(), path.c_str(), replace ? MOVEFILE_REPLACE_EXISTING : 0))
         return true;
     DeleteFileW(tmp.c_str());
     return false;
+}
+bool write_file_atomic(const std::wstring& path, const std::string& bytes, bool replace) {
+    return write_file_atomic(path, bytes.data(), bytes.size(), replace);
 }
 
 // ---- what the game says (Kiln's any-thread calls only) ----
@@ -478,12 +496,383 @@ private:
     std::vector<Orphan> orphans_;
 };
 
+// ---- screenshot: kiln.render's read-back ----
+//
+// The call sequence, all on the shot thread (kiln.render's texture functions: "any thread", kiln_render.h "Threads: every
+// texture function on any thread"; kiln.ui's status: "any thread", kiln_ui.h; KilnApi::session: "Any thread"), never on a
+// game thread and never on the pipe thread:
+//   ui.status -> the game's picture size (swapchain extent) and colour space
+//   render.texture_status -> available? (0: its detail says why)
+//   render.texture_create(owner, w, h) -> a texture (w, h = the picture, at most 4096 a side)
+//   render.texture_capture(texture, READBACK, whole picture) -> queued for Kiln's next overlay frame
+//   render.texture_info(texture) every 10 ms until flags has PIXELS (or the texture ends or fails, or 5 s pass)
+//   render.texture_read(texture, buffer, w * h * 4) -> 8-bit sRGB RGBA, rows top down
+//   render.texture_release(texture) -> always, on every path
+// then box filter (max_width), PNG, and the file, with no kiln.render call and no game thread involved.
+
+// kiln.render's words for a texture's reason (KilnRenderTextureInfo.reason, and a capture's refusal).
+std::string render_reason_words(uint32_t reason) {
+    switch (reason) {
+        case KILN_RENDER_TEXTURE_OK: return "no reason given";
+        case KILN_RENDER_TEXTURE_NO_BACKEND: return "this process has no render textures (a dedicated server, or no Kiln overlay)";
+        case KILN_RENDER_TEXTURE_OVERLAY_OFF: return "Kiln's overlay does not draw with Vulkan in this session";
+        case KILN_RENDER_TEXTURE_UNREADABLE: return "the game's swapchain cannot be copied from (the surface offers no TRANSFER_SRC usage)";
+        case KILN_RENDER_TEXTURE_FORMAT: return "the game's picture format cannot be blitted on this GPU";
+        case KILN_RENDER_TEXTURE_RELEASED: return "the texture was released";
+        case KILN_RENDER_TEXTURE_OWNER: return "the plugin was unloaded";
+        case KILN_RENDER_TEXTURE_WORLD: return "the client world stopped or another started during the capture";
+        case KILN_RENDER_TEXTURE_DEVICE: return "the game's graphics device went away or changed";
+        case KILN_RENDER_TEXTURE_GPU_MEMORY: return "the GPU image or its read-back buffer could not be made";
+        case KILN_RENDER_TEXTURE_OWNER_LIMIT: return "this plugin already holds 16 render textures";
+        case KILN_RENDER_TEXTURE_TOTAL_LIMIT: return "64 render textures exist";
+        case KILN_RENDER_TEXTURE_MEMORY_LIMIT: return "the render textures' memory budget is used up";
+        case KILN_RENDER_TEXTURE_PICTURE_CHANGED: return "the game's picture format changed since the capture";
+        case KILN_RENDER_TEXTURE_IMAGE_LIMIT: return "kiln.ui's 960 overlay images exist";
+        default: return "an unknown reason";
+    }
+}
+
+std::string render_why(const char* what, uint32_t reason, const KilnRenderTextureInfo& info) {
+    std::string s = std::string(what) + ": " + render_reason_words(reason) + " (kiln.render reason " + std::to_string(reason);
+    const size_t n = strnlen(info.detail, sizeof info.detail);
+    if (n) s += ": " + std::string(info.detail, n);
+    return s + ")";
+}
+
+// The hdr flag: the game's swapchain is HDR10 (PQ) or scRGB (VK_COLOR_SPACE_HDR10_ST2084_EXT, _EXTENDED_SRGB_LINEAR_EXT), the
+// two kiln.render maps to 8-bit sRGB.
+bool hdr_color_space(uint32_t color_space) { return color_space == 1000104008u || color_space == 1000104002u; }
+
+// The folder for the pictures, made when it is not there, and held open: a folder open without FILE_SHARE_DELETE cannot be
+// renamed or replaced by a link while the plugin writes into it. INVALID_HANDLE_VALUE (and *why) when Kiln has no state
+// folder, or anything but a plain folder is in the way (*refused: a link or a non-folder).
+HANDLE open_screens_folder(std::wstring* dir_out, std::string* why, bool* refused) {
+    *refused = false;
+    const std::wstring state = folder(KILN_PATH_STATE);
+    if (state.empty()) {
+        *why = "Kiln did not name its state folder";
+        return INVALID_HANDLE_VALUE;
+    }
+    if (!folder_is_plain(state)) {
+        *refused = true;
+        *why = "kiln/state is a link or not a folder";
+        return INVALID_HANDLE_VALUE;
+    }
+    const std::wstring dir = join_folder(state, L"devbridge-screens\\");
+    *dir_out = dir;
+    if (!folder_is_plain(dir)) {
+        *refused = true;
+        *why = "kiln/state/devbridge-screens is a link or not a folder: no picture is written";
+        return INVALID_HANDLE_VALUE;
+    }
+    CreateDirectoryW(dir.c_str(), nullptr);  // already there is fine; the open below tells what is there now
+    std::wstring bare = dir;
+    while (bare.size() > 3 && bare.back() == L'\\') bare.pop_back();
+    HANDLE h = CreateFileW(bare.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (h == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(h, &info) || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        const DWORD e = GetLastError();
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        *refused = h != INVALID_HANDLE_VALUE;  // opened, but not a plain folder
+        *why = *refused ? "kiln/state/devbridge-screens is a link or not a folder: no picture is written"
+                        : "kiln/state/devbridge-screens could not be made or opened (error " + std::to_string(e) + ")";
+        return INVALID_HANDLE_VALUE;
+    }
+    return h;
+}
+
+// Keeps the newest kShotKeep pictures of the ones this plugin wrote (names in exactly shot-<date>-<time>-<n>.png form, plain
+// files only: a folder or a link named like one is not counted and not touched), and takes away leftover .tmp files of them.
+void prune_screens(const std::wstring& dir) {
+    std::vector<std::string> names;
+    std::vector<std::string> tmps;
+    for (const wchar_t* pattern : {L"shot-*.png", L"shot-*.png.tmp"}) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((dir + pattern).c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            std::string n;
+            bool ascii = true;
+            for (const wchar_t* c = fd.cFileName; *c; ++c) {
+                ascii = ascii && *c < 0x80;
+                n += static_cast<char>(*c);
+            }
+            if (!ascii) continue;
+            if (n.size() > 4 && n.compare(n.size() - 4, 4, ".tmp") == 0) {
+                if (parse_shot_name(n.substr(0, n.size() - 4))) tmps.push_back(n);
+            } else {
+                names.push_back(n);
+            }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    for (const auto& n : retention_victims(names, kShotKeep)) DeleteFileW((dir + to_wide(n)).c_str());
+    for (const auto& n : tmps) DeleteFileW((dir + to_wide(n)).c_str());
+}
+
+class ShotRunner {
+public:
+    // Pipe thread: starts the shot on a thread of its own, or says why not. `done` runs once, from that thread.
+    Refusal start(const ShotOptions& opt, std::function<void(const ShotResult&)> done) {
+        if (!gate_.try_begin()) return Refusal{code::kBusy, "another screenshot is still being taken: wait for it"};
+        const std::lock_guard<std::mutex> l(m_);
+        if (stopping_) {  // unload has begun: no new thread may start after stop() has joined the last one
+            gate_.end();
+            return Refusal{code::kUnavailable, "the bridge is stopping"};
+        }
+        if (thread_.joinable()) thread_.join();  // the last one has answered (it let go of the gate first)
+        cancel_ = false;
+        try {
+            thread_ = std::thread([this, opt, done = std::move(done)] {
+                ShotResult r = take(opt);
+                gate_.end();  // before the answer: a client that asks again at once is not told "busy"
+                done(r);
+            });
+        } catch (...) {
+            gate_.end();
+            return Refusal{code::kUnavailable, "the screenshot thread could not be started"};
+        }
+        return {};
+    }
+
+    // Unload: a shot that runs is told to stop and joined (its loops look at the flag every 10 ms).
+    // From now on start() refuses.
+    void stop() {
+        cancel_ = true;
+        const std::lock_guard<std::mutex> l(m_);
+        stopping_ = true;
+        if (thread_.joinable()) thread_.join();
+    }
+
+private:
+    ShotGate gate_;
+    std::mutex m_;
+    std::thread thread_;
+    bool stopping_ = false;  // guarded by m_
+    std::atomic<bool> cancel_{false};
+    std::atomic<uint32_t> counter_{0};
+
+    static ShotResult fail(const char* code, std::string error) {
+        ShotResult r;
+        r.code = code;
+        r.error = std::move(error);
+        say(KILN_LOG_WARN, "dev bridge: screenshot failed: " + r.error);
+        return r;
+    }
+
+    // The texture, ended however the shot ends.
+    struct Texture {
+        KilnHandle h = 0;
+        Texture() = default;
+        Texture(const Texture&) = delete;
+        Texture& operator=(const Texture&) = delete;
+        void release() {
+            if (h) g_render->texture_release(h);
+            h = 0;
+        }
+        ~Texture() { release(); }
+    };
+
+    bool session_generation(uint32_t* gen) const {
+        KilnSessionInfo si{};
+        si.size = sizeof si;
+        if (g_api->session(&si) != KILN_OK) return false;
+        *gen = si.generation;
+        return true;
+    }
+
+    ShotResult take(const ShotOptions& opt) {
+        const uint64_t t0 = GetTickCount64();
+        // the picture: its size and colour space
+        KilnUiStatus ui{};
+        ui.size = sizeof ui;
+        if (g_ui->status(&ui) != KILN_OK) return fail(code::kUnavailable, "kiln.ui could not say how big the game's picture is");
+        if (!ui.swapchain || ui.width == 0 || ui.height == 0) {
+            const size_t n = strnlen(ui.error, sizeof ui.error);
+            return fail(code::kUnavailable, "the game has no picture to take yet (no swapchain" +
+                                                (n ? ": " + std::string(ui.error, n) : std::string()) + ")");
+        }
+        const PictureSize tex = texture_size_for(ui.width, ui.height);
+        if (tex.empty() || tex.w > kRenderMaxSide || tex.h > kRenderMaxSide)
+            return fail(code::kUnavailable, "the game's picture has no usable size");
+        const bool hdr = hdr_color_space(ui.color_space);
+        uint32_t gen0 = 0;
+        if (!session_generation(&gen0)) return fail(code::kUnavailable, "Kiln cannot tell the world's state (a world tick faulted)");
+
+        KilnRenderTextureStatus st{};
+        st.size = sizeof st;
+        if (g_render->texture_status(&st) != KILN_OK) return fail(code::kUnavailable, "kiln.render could not say whether render textures work");
+        if (!st.available) {
+            const size_t n = strnlen(st.detail, sizeof st.detail);
+            return fail(code::kUnavailable, "render textures do not work now" + (n ? ": " + std::string(st.detail, n) : std::string()));
+        }
+
+        Texture t;
+        KilnRenderTextureInfo info{};
+        info.size = sizeof info;
+        const KilnResult created = g_render->texture_create(g_owner, tex.w, tex.h, &t.h);
+        if (created != KILN_OK || !t.h) {
+            t.h = 0;
+            return fail(code::kUnavailable, "kiln.render did not make a texture of " + std::to_string(tex.w) + "x" + std::to_string(tex.h) +
+                                                " (error " + std::to_string(created) + ")");
+        }
+        if (g_render->texture_info(t.h, &info) != KILN_OK) return fail(code::kUnavailable, "kiln.render does not know the texture it just made");
+        if (info.state == KILN_RENDER_TEXTURE_FAILED || info.state == KILN_RENDER_TEXTURE_UNAVAILABLE || info.state == KILN_RENDER_TEXTURE_ENDED)
+            return fail(code::kUnavailable, render_why("kiln.render has no texture for us", info.reason, info));
+
+        KilnRenderCapture req{};
+        req.size = sizeof req;
+        req.flags = KILN_RENDER_CAPTURE_READBACK;  // x0..y1 all 0: the whole picture
+        const KilnResult asked = g_render->texture_capture(t.h, &req);
+        if (asked != KILN_OK) {
+            info = KilnRenderTextureInfo{};
+            info.size = sizeof info;
+            g_render->texture_info(t.h, &info);
+            if (asked == KILN_ERR_UNAVAILABLE) return fail(code::kUnavailable, render_why("kiln.render refused the capture", info.refusal, info));
+            return fail(code::kUnavailable, "kiln.render did not take the capture request (error " + std::to_string(asked) + ")");
+        }
+
+        // wait for the picture: Kiln's next overlay frame copies it (and its pixels) in
+        const uint64_t wait_from = GetTickCount64();
+        for (;;) {
+            if (cancel_) return fail(code::kUnavailable, "the bridge is stopping");
+            info = KilnRenderTextureInfo{};
+            info.size = sizeof info;
+            if (g_render->texture_info(t.h, &info) != KILN_OK) return fail(code::kUnavailable, "kiln.render lost the texture during the capture");
+            if (info.state == KILN_RENDER_TEXTURE_ENDED)
+                return fail(code::kUnavailable, render_why("the capture ended", info.reason, info));
+            if (info.state == KILN_RENDER_TEXTURE_FAILED || info.state == KILN_RENDER_TEXTURE_UNAVAILABLE)
+                return fail(code::kUnavailable, render_why("the capture failed", info.reason, info));
+            // the overlay could not record the queued capture (overlay off, swapchain unreadable or of a format it cannot blit):
+            // kiln.render drops it and says why, so there is nothing to wait for
+            if (info.refusal != KILN_RENDER_TEXTURE_OK && !(info.flags & KILN_RENDER_TEXTURE_PENDING))
+                return fail(code::kUnavailable, render_why("kiln.render dropped the capture", info.refusal, info));
+            uint32_t gen = 0;
+            if (!session_generation(&gen) || gen != gen0) return fail(code::kUnavailable, "the world changed during the capture: no picture was written");
+            if ((info.flags & KILN_RENDER_TEXTURE_PIXELS) && info.captures >= 1) break;
+            if (GetTickCount64() - wait_from >= kShotFrameMs) {
+                std::string why = "the picture did not arrive within " + std::to_string(kShotFrameMs / 1000) + " s (Kiln's overlay draws it at a frame; state " +
+                                  std::to_string(info.state) + ", flags " + std::to_string(info.flags) + ", captures " + std::to_string(info.captures);
+                if (info.state == KILN_RENDER_TEXTURE_READY && !(info.flags & KILN_RENDER_TEXTURE_PIXELS))
+                    why += "; captured, but kiln.render made no read-back pixels";
+                const size_t n = strnlen(info.detail, sizeof info.detail);
+                if (n) why += "; " + std::string(info.detail, n);
+                return fail(code::kTimeout, why + ")");
+            }
+            Sleep(10);
+        }
+        if (info.width == 0 || info.height == 0)
+            return fail(code::kUnavailable, "kiln.render reports a picture of size 0: no file is written");
+        if (info.width > kRenderMaxSide || info.height > kRenderMaxSide)
+            return fail(code::kUnavailable, "kiln.render reports a picture of " + std::to_string(info.width) + "x" + std::to_string(info.height) +
+                                                ", over its own limit of 4096 a side: no file is written");
+        if (info.width != tex.w || info.height != tex.h)
+            return fail(code::kUnavailable, "kiln.render's picture is " + std::to_string(info.width) + "x" + std::to_string(info.height) +
+                                                ", not the " + std::to_string(tex.w) + "x" + std::to_string(tex.h) + " asked for");
+
+        // read it
+        const size_t want = size_t{tex.w} * tex.h * 4;
+        std::vector<uint8_t> pixels(want);
+        size_t got = 0;
+        const KilnResult read = g_render->texture_read(t.h, pixels.data(), pixels.size(), &got);
+        if (read == KILN_ERR_BUFFER_TOO_SMALL)
+            return fail(code::kUnavailable, "kiln.render's read-back is " + std::to_string(got) + " bytes, more than the " + std::to_string(want) + " asked for");
+        if (read == KILN_ERR_UNAVAILABLE) return fail(code::kUnavailable, "kiln.render said the pixels were ready, but texture_read has none");
+        if (read != KILN_OK) return fail(code::kUnavailable, "kiln.render's texture_read failed (error " + std::to_string(read) + ")");
+        if (got != want)
+            return fail(code::kUnavailable, "short read: kiln.render gave " + std::to_string(got) + " of " + std::to_string(want) + " bytes");
+        {  // the world and the texture must still be the ones the pixels came from
+            uint32_t gen = 0;
+            info = KilnRenderTextureInfo{};
+            info.size = sizeof info;
+            if (!session_generation(&gen) || gen != gen0) return fail(code::kUnavailable, "the world changed during the capture: no picture was written");
+            if (g_render->texture_info(t.h, &info) != KILN_OK || info.state == KILN_RENDER_TEXTURE_ENDED ||
+                info.state == KILN_RENDER_TEXTURE_FAILED || info.state == KILN_RENDER_TEXTURE_UNAVAILABLE)
+                return fail(code::kUnavailable, render_why("the texture ended while it was read", info.reason, info));
+        }
+        t.release();  // the GPU side is not needed any more
+
+        return finish(opt, std::move(pixels), tex, hdr, t0);
+    }
+
+    // Everything after the read: no kiln.render call, no game thread.
+    ShotResult finish(const ShotOptions& opt, std::vector<uint8_t> pixels, PictureSize size, bool hdr, uint64_t t0) {
+        const PictureSize out = scaled_size(size.w, size.h, opt.max_width);
+        if (out.w != size.w || out.h != size.h) {
+            pixels = box_downscale(pixels.data(), size.w, size.h, out.w, out.h);
+            size = out;
+        }
+        if (pixels.size() != size_t{size.w} * size.h * 4) return fail(code::kUnavailable, "the picture could not be scaled");
+        const std::vector<uint8_t> png = png_rgba(size.w, size.h, pixels.data(), pixels.size());
+        if (png.empty()) return fail(code::kUnavailable, "the picture could not be made into a PNG");
+        if (cancel_) return fail(code::kUnavailable, "the bridge is stopping");
+        if (GetTickCount64() - t0 >= kShotBackstopMs) return fail(code::kTimeout, "the picture was not ready to write within 30 s");
+
+        std::wstring dir;
+        std::string why;
+        bool refused = false;
+        HANDLE guard = open_screens_folder(&dir, &why, &refused);
+        if (guard == INVALID_HANDLE_VALUE) return fail(refused ? code::kRefused : code::kUnavailable, why);
+        std::wstring path;
+        bool written = false;
+        for (int tries = 0; tries < 100 && !written; ++tries) {
+            SYSTEMTIME t{};
+            GetSystemTime(&t);
+            const ShotStamp stamp{t.wYear * 10000u + t.wMonth * 100u + t.wDay, t.wHour * 10000u + t.wMinute * 100u + t.wSecond,
+                                  ++counter_};
+            path = join_folder(dir, to_wide(shot_file_name(stamp)).c_str());
+            if (path.empty()) break;
+            written = write_file_atomic(path, png.data(), png.size(), false);
+            if (!written && !is_link_or_folder(path) && !exists(path)) break;  // not a name that is taken: a real failure
+        }
+        if (written && GetTickCount64() - t0 >= kShotBackstopMs) {  // answered "timeout" already: leave nothing behind
+            DeleteFileW(path.c_str());
+            CloseHandle(guard);
+            return fail(code::kTimeout, "the file took too long to write (30 s in all): it was taken away again");
+        }
+        if (written) prune_screens(dir);
+        CloseHandle(guard);
+        if (!written) return fail(code::kUnavailable, "the picture could not be written to kiln/state/devbridge-screens");
+        ShotResult r;
+        r.ok = true;
+        r.path = to_utf8(path);
+        r.width = size.w;
+        r.height = size.h;
+        r.hdr = hdr;
+        r.overlay = false;
+        if (opt.overlay)
+            r.note = "Kiln's capture never has Kiln's overlay in it (windows, HUD lines, drawings): the picture is the game's own, "
+                     "8-bit sRGB; ask with overlay false to say so";
+        say(KILN_LOG_INFO, "dev bridge: screenshot " + r.path + " (" + std::to_string(r.width) + "x" + std::to_string(r.height) + ")");
+        return r;
+    }
+};
+
+// Why screenshot is off in this process, or "" when it can be taken: the plugin needs the client, kiln.render v6's texture
+// calls and kiln.ui's status (the picture's size), each slot checked against its table's header.size.
+std::string shot_unavailable_reason() {
+    if (g_side != KILN_SIDE_CLIENT) return "a dedicated server has no screen";
+    if (!g_render) return "kiln.render is not here (kiln-ui is not loaded)";
+    if (g_render->header.size < offsetof(KilnRenderApi, texture_status) + sizeof(void*))
+        return "this kiln.render is older than v6: it has no render textures";
+    if (!g_render->texture_create || !g_render->texture_capture || !g_render->texture_info || !g_render->texture_read ||
+        !g_render->texture_release || !g_render->texture_status)
+        return "this kiln.render lacks a render texture call";
+    if (!g_ui || g_ui->header.size < offsetof(KilnUiApi, status) + sizeof(void*) || !g_ui->status)
+        return "kiln.ui is not here: the game's picture size is not known";
+    return "";
+}
+
 // ---- the plugin ----
 
 struct Bridge {
     std::unique_ptr<Service> service;  // declared before pipe: ~PipeServer stops its thread before the service goes
     PipeServer pipe;
     ConsoleRunner console;
+    ShotRunner shots;
     HANDLE stop_ev = nullptr;
     HANDLE worker = nullptr;
     std::atomic<uint64_t> quit_at{0};
@@ -620,6 +1009,8 @@ void start_bridge() {
     src.world_running = world_running;
     src.player_exists = player_exists;
     src.quit = quit_source;
+    src.shot_unavailable = shot_unavailable_reason();
+    src.shot_start = [b](const ShotOptions& opt, std::function<void(const ShotResult&)> done) { return b->shots.start(opt, std::move(done)); };
     Output out;
     out.send = [b](ClientId c, std::string line, bool droppable) { b->pipe.send(c, std::move(line), droppable); };
     out.disconnect = [b](ClientId c) { b->pipe.disconnect(c); };
@@ -669,6 +1060,8 @@ void KILN_CALL on_ready(void*) {
     if (const void* t = g_api->service(KilnStr{KILN_CAPS_SERVICE, std::strlen(KILN_CAPS_SERVICE)}, KILN_CAPS_VERSION)) g_caps = static_cast<const KilnCapsApi*>(t);
     if (const void* t = g_api->service(KilnStr{KILN_CLIENT_SERVICE, std::strlen(KILN_CLIENT_SERVICE)}, KILN_CLIENT_VERSION)) g_client = static_cast<const KilnClientApi*>(t);
     if (const void* t = g_api->service(KilnStr{KILN_PLAYERS_SERVICE, std::strlen(KILN_PLAYERS_SERVICE)}, KILN_PLAYERS_VERSION)) g_players = static_cast<const KilnPlayersApi*>(t);
+    if (const void* t = g_api->service(KilnStr{KILN_RENDER_SERVICE, std::strlen(KILN_RENDER_SERVICE)}, 1)) g_render = static_cast<const KilnRenderApi*>(t);
+    if (const void* t = g_api->service(KilnStr{KILN_UI_SERVICE, std::strlen(KILN_UI_SERVICE)}, 1)) g_ui = static_cast<const KilnUiApi*>(t);
     if (const void* t = g_api->service(KilnStr{KILN_TIME_SERVICE, std::strlen(KILN_TIME_SERVICE)}, 1)) g_time = static_cast<const KilnTimeApi*>(t);
     if (!g_path_problem.empty()) {  // Kiln did not name a folder the switch needs: off, and not for policy
         report(KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, g_path_problem);
@@ -685,7 +1078,10 @@ void KILN_CALL on_unload(void*) {
     Bridge* b = g_bridge;
     if (!b) return;
     if (b->stop_ev) SetEvent(b->stop_ev);
+    b->shots.stop();  // a picture in the making is dropped (its answer goes out through the pipe, which still runs)
     if (b->worker) WaitForSingleObject(b->worker, 1000);
+    if (g_render && g_render->header.size >= offsetof(KilnRenderApi, texture_status) + sizeof(void*) && g_render->texture_clear)
+        g_render->texture_clear(g_owner);
     b->console.cancel_all();
     b->pipe.stop(1000);
     if (b->info_written.exchange(false)) DeleteFileW(b->info_path.c_str());

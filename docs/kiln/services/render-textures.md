@@ -165,5 +165,6 @@ r->texture_clear(owner);
   Kiln draws world images on its overlay, over the game's picture, with no depth.
 
 ## Not yet verified
-Host tests only. No running game client has made a capture: the Vulkan copy, its image layouts and barriers, HDR pictures,
-read-back, the capability's changes at runtime and the cost per frame are unverified in game.
+Host tests, and one run in the game: an 8-bit SDR capture with `READBACK` and `texture_read` ran in the native Windows
+client, game build 1317040 (the devbridge `screenshot`). Not checked in the game: HDR pictures, the capability's changes at
+runtime, Wine and Proton, `WorldDraw.Image`, and the cost per frame.

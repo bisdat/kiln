@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Adapted from EMF's core/bridge/service.cpp (MIT, EMF contributors): the same dispatch, limits, error codes, log and
-// wait handling; the commands EMF has that need the game's own hooks (events, screenshot, mod_key, load_world, join) are
-// not here, and state, mods and console answer from what the plugin can read through Kiln.
+// wait handling; the commands EMF has that need the game's own hooks (events, mod_key, load_world, join) are not here,
+// state, mods and console answer from what the plugin can read through Kiln, and screenshot comes from kiln.render's
+// read-back (one at a time; its time budget is the source's, this service only keeps a backstop).
 #include "service.h"
 
 #include <chrono>
@@ -13,11 +14,14 @@
 #include "console_file.h"
 #include "json_out.h"
 #include "protocol.h"
+#include "shot.h"
 
 namespace kiln::devbridge {
 
-const std::vector<std::string>& command_names() {
-    static const std::vector<std::string> k = {"hello", "console", "state", "mods", "log", "wait", "quit"};
+std::vector<std::string> command_names(bool with_screenshot) {
+    std::vector<std::string> k = {"hello", "console", "state", "mods", "log", "wait"};
+    if (with_screenshot) k.push_back("screenshot");
+    k.push_back("quit");
     return k;
 }
 
@@ -63,7 +67,7 @@ struct Service::Impl : std::enable_shared_from_this<Impl> {
     };
     std::map<ClientId, Client> clients;
 
-    enum class Kind { Console, State, Wait };
+    enum class Kind { Console, State, Wait, Shot };
     enum class WaitFor { World, Player, Log };
     struct Pending {
         ClientId client = 0;
@@ -125,17 +129,30 @@ struct Service::Impl : std::enable_shared_from_this<Impl> {
     // Registers `p`; false (after answering the client) when it has too many waiting.
     bool add_pending(ClientId c, Pending p, uint64_t* no) {
         const std::string id = p.id;
+        bool busy_shot = false;
         {
             const std::lock_guard<std::mutex> l(m);
             if (!clients.count(c)) return false;
             size_t n = 0;
-            for (const auto& [k, q] : pending) n += q.client == c;
+            bool shot_running = false;
+            for (const auto& [k, q] : pending) {
+                n += q.client == c;
+                shot_running = shot_running || q.kind == Kind::Shot;
+            }
+            if (p.kind == Kind::Shot && shot_running) {  // one at a time, whoever asked
+                busy_shot = true;
+                n = kMaxPendingPerClient;
+            }
             if (n < kMaxPendingPerClient) {
                 *no = next_no++;
                 p.client = c;
                 pending.emplace(*no, std::move(p));
                 return true;
             }
+        }
+        if (busy_shot) {
+            reply_error(c, id, code::kBusy, "another screenshot is still being taken: wait for it");
+            return false;
         }
         reply_error(c, id, code::kBusy,
                     "too many requests waiting (" + std::to_string(kMaxPendingPerClient) + "): wait for some answers first");
@@ -249,7 +266,7 @@ struct Service::Impl : std::enable_shared_from_this<Impl> {
         if (!h.exe_sha256.empty()) o.str("exe_sha256", h.exe_sha256);
         o.boolean("verified", h.verified).boolean("hooks_enabled", h.hooks_enabled);
         o.str("process", h.dedicated ? "dedicated server" : "client").num("pid", h.pid);
-        o.num("protocol", kProtocolVersion).raw("commands", strings_json(command_names()));
+        o.num("protocol", kProtocolVersion).raw("commands", strings_json(command_names(shot_listed())));
         o.raw("events", "[]").num("max_clients", kMaxClients);
         reply_ok(c, r.id, o.members());
     }
@@ -258,6 +275,46 @@ struct Service::Impl : std::enable_shared_from_this<Impl> {
         const Refusal no = src.quit();
         if (no.refused()) return reply_error(c, r.id, no.code.empty() ? code::kUnavailable : no.code, no.error);
         reply_ok(c, r.id, "\"quitting\":true");
+    }
+
+    // ---- screenshot ----
+    bool shot_listed() const { return src.shot_start && src.shot_unavailable.empty(); }
+    void shot_done(uint64_t no, const ShotResult& r) {
+        auto p = take(no);
+        if (!p) return;
+        if (!r.ok)
+            return reply_error(p->client, p->id, r.code.empty() ? code::kUnavailable : r.code,
+                               r.error.empty() ? "the screenshot failed" : r.error);
+        JsonObj o;
+        o.str("path", r.path).num("width", r.width).num("height", r.height).boolean("hdr", r.hdr).boolean("overlay", r.overlay);
+        if (!r.note.empty()) o.str("note", r.note);
+        reply_ok(p->client, p->id, o.members());
+    }
+    void do_screenshot(ClientId c, const Request& r) {
+        if (r.body.get("path")) return bad(c, r.id, "screenshot takes no path: pictures always go to kiln/state/devbridge-screens");
+        std::string err;
+        std::optional<bool> overlay;
+        uint32_t max_width = 0;
+        if (!read_bool(r.body, "overlay", &overlay, &err)) return bad(c, r.id, err);
+        if (!read_ms(r.body, "max_width", 0, 16, 16384, &max_width, &err))
+            return bad(c, r.id, "max_width must be a whole number from 16 to 16384");
+        if (!src.shot_start) return reply_error(c, r.id, code::kUnavailable, "screenshots are not available");
+        if (!src.shot_unavailable.empty()) return reply_error(c, r.id, code::kUnavailable, src.shot_unavailable);
+        ShotOptions opt;
+        opt.overlay = overlay.value_or(true);
+        opt.max_width = max_width;
+        Pending p;
+        p.id = r.id;
+        p.kind = Kind::Shot;
+        p.deadline = now() + kShotBackstopMs;
+        uint64_t no = 0;
+        if (!add_pending(c, std::move(p), &no)) return;
+        std::weak_ptr<Impl> weak = weak_from_this();
+        const Refusal why = src.shot_start(opt, [weak, no](const ShotResult& res) {
+            if (auto s = weak.lock()) s->shot_done(no, res);
+        });
+        if (!why.refused()) return;
+        if (take(no)) reply_error(c, r.id, why.code.empty() ? code::kUnavailable : why.code, why.error);
     }
 
     // ---- log ----
@@ -447,6 +504,9 @@ struct Service::Impl : std::enable_shared_from_this<Impl> {
                     reply_error(p.client, p.id, code::kTimeout, "the state did not answer within 2 s");
                     break;
                 case Kind::Wait: reply_error(p.client, p.id, code::kTimeout, "timed out"); break;
+                case Kind::Shot:
+                    reply_error(p.client, p.id, code::kTimeout, "the screenshot did not finish within 30 s");
+                    break;
             }
         }
     }
@@ -459,9 +519,10 @@ struct Service::Impl : std::enable_shared_from_this<Impl> {
         if (cmd == "mods") return do_mods(c, r);
         if (cmd == "log") return do_log(c, r);
         if (cmd == "wait") return do_wait(c, r);
+        if (cmd == "screenshot") return do_screenshot(c, r);
         if (cmd == "quit") return do_quit(c, r);
         reply_error(c, r.id, code::kUnknownCommand,
-                    "unknown command '" + cmd + "' (commands: " + joined(command_names()) + ")");
+                    "unknown command '" + cmd + "' (commands: " + joined(command_names(shot_listed())) + ")");
     }
 };
 
