@@ -2924,6 +2924,43 @@ pub fn unused(dirs: &DataDirs) -> Result<Vec<LibraryRef>> {
     Ok(out)
 }
 
+/// Non-usage sidecar JSON suffixes written in `<data>/installs/` alongside `<id>.json` (`InstallRecord`) and
+/// `<id>.active.json` (`Activation`): last launch (`launch.rs`), seen notices (`notices.rs`), save-ownership state and
+/// swap journal (`saves/profile_saves.rs`), and SFI plan state (`sfi_profile.rs`). None reference Library versions or
+/// game folders, and some tolerate malformed bytes on read, so `Unused::checked` skips them without parsing.
+const INSTALL_SIDECAR_SUFFIXES: [&str; 5] = [
+    ".launch.json",
+    ".notices-seen.json",
+    ".saves-owner.json",
+    ".saves-swap.journal.json",
+    ".sfi.json",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InstallJsonKind {
+    Record,
+    Activation,
+    Sidecar,
+}
+
+fn classify_install_json(path: &Path) -> Option<InstallJsonKind> {
+    let ext = path.extension()?;
+    if !ext.eq_ignore_ascii_case("json") {
+        return None;
+    }
+    if let Some(name) = path.file_name().map(|n| n.to_string_lossy()) {
+        let lower = name.to_ascii_lowercase();
+        let has_suffix = |s: &str| lower.len() > s.len() && lower.ends_with(s);
+        if has_suffix(".active.json") {
+            return Some(InstallJsonKind::Activation);
+        }
+        if INSTALL_SIDECAR_SUFFIXES.iter().any(|s| has_suffix(s)) {
+            return Some(InstallJsonKind::Sidecar);
+        }
+    }
+    Some(InstallJsonKind::Record)
+}
+
 /// Clean up's rule ([`unused`]), read once for any number of versions: a version no roll back keeps ([`crate::kept`])
 /// and nothing lists ([`users`]). The one rule both Clean up and "Remove replaced versions" ([`remove_unused_of`]) go by.
 struct Unused {
@@ -2965,16 +3002,20 @@ impl Unused {
             }
         }
         // Validate install and local-server records too: game::known and game_folders deliberately skip bad records.
-        for p in entries(&dirs.root, &dirs.installs())?.into_iter().filter(|p| p.extension().is_some_and(|e| e == "json")) {
-            if p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".active.json")) {
-                read::<crate::profile::Activation>(&dirs.root, &p)?;
-            } else {
-                read::<crate::game::InstallRecord>(&dirs.root, &p)?;
+        for p in entries(&dirs.root, &dirs.installs())? {
+            match classify_install_json(&p) {
+                Some(InstallJsonKind::Activation) => {
+                    read::<crate::profile::Activation>(&dirs.root, &p)?;
+                }
+                Some(InstallJsonKind::Record) => {
+                    read::<crate::game::InstallRecord>(&dirs.root, &p)?;
+                }
+                Some(InstallJsonKind::Sidecar) | None => {}
             }
         }
         #[derive(Deserialize)]
         struct ServerFolder { dir: Option<PathBuf>, prefix: Option<PathBuf> }
-        for p in entries(&dirs.root, &dirs.root.join("servers"))?.into_iter().filter(|p| p.extension().is_some_and(|e| e == "json")) {
+        for p in entries(&dirs.root, &dirs.root.join("servers"))?.into_iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))) {
             if let Some(s) = read::<ServerFolder>(&dirs.root, &p)? { let _ = (s.dir, s.prefix); }
         }
         let now = crate::util::now_unix();
@@ -3388,3 +3429,172 @@ pub fn icon_of(dirs: &DataDirs, r: &LibraryRef) -> Result<Option<Vec<u8>>> {
 #[cfg(test)]
 #[path = "library_restore_tests.rs"]
 mod library_restore_tests;
+
+#[cfg(test)]
+mod unused_checked_tests {
+    use super::*;
+    use crate::game::{GameInstall, GameKind, PathMode, Platform};
+
+    struct Tmp(PathBuf);
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tmp(tag: &str) -> Tmp {
+        let p = std::env::temp_dir().join(format!("km-lib-sidecar-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        Tmp(p.canonicalize().unwrap())
+    }
+
+    fn put(root: &Path, rel: &str, data: &[u8]) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, data).unwrap();
+    }
+
+    fn import_mod(dirs: &DataDirs, root: &Path, version: &str) -> LibraryRef {
+        let src = root.join(format!("src/m-{version}"));
+        put(&src, "kiln.mod.json", format!(
+            r#"{{ "id": "sidecar-mod", "name": "Sidecar Mod", "version": "{version}", "apiVersion": "0.2", "entryAssembly": "M.dll", "side": "both" }}"#
+        ).as_bytes());
+        put(&src, "M.dll", format!("dll {version}").as_bytes());
+        import(dirs, std::slice::from_ref(&src), &mut crate::task::NoProgress).unwrap().imported.into_iter().next().unwrap()
+    }
+
+    fn write_all_sidecars(dirs: &DataDirs, game_id: &str, profile_id: &str) {
+        put(&dirs.root, &format!("installs/{game_id}.launch.json"), serde_json::to_string_pretty(&serde_json::json!({
+            "fingerprint": "kms1:0000000000000000000000000000000000000000000000000000000000000000",
+            "mode": "profile",
+            "profileId": profile_id,
+            "launched": "2026-12-09T17:00:00Z"
+        })).unwrap().as_bytes());
+        put(&dirs.root, &format!("installs/{game_id}.notices-seen.json"), serde_json::to_string_pretty(&serde_json::json!({
+            "format": 1,
+            "seen": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+        })).unwrap().as_bytes());
+        put(&dirs.root, &format!("installs/{game_id}.notices-seen.lock"), b"");
+        put(&dirs.root, &format!("installs/{game_id}.saves-owner.json"), serde_json::to_string_pretty(&serde_json::json!({
+            "format": 1,
+            "gameId": game_id,
+            "active": { "kind": "shared" },
+            "updated": "2026-12-09T17:00:00Z"
+        })).unwrap().as_bytes());
+        put(&dirs.root, &format!("installs/{game_id}.saves-swap.journal.json"), serde_json::to_string_pretty(&serde_json::json!({
+            "format": 1,
+            "gameId": game_id,
+            "from": { "kind": "shared" },
+            "to": { "kind": "profile", "profileId": profile_id },
+            "fromStashDir": "/tmp/from",
+            "toStashDir": "/tmp/to",
+            "backupId": "20261209T170000Z",
+            "phase": "swapping",
+            "started": "2026-12-09T17:00:00Z"
+        })).unwrap().as_bytes());
+        put(&dirs.root, &format!("installs/{game_id}.sfi.json"), serde_json::to_string_pretty(&serde_json::json!({
+            "format": 1,
+            "active": { "profileId": profile_id, "generation": 1, "outcome": "written" }
+        })).unwrap().as_bytes());
+    }
+
+    fn setup(tag: &str) -> (Tmp, DataDirs, GameInstall, LibraryRef) {
+        let t = tmp(tag);
+        let dirs = DataDirs::at(t.0.join("data"));
+        let game = t.0.join("game");
+        put(&game, "enshrouded.exe", b"MZ");
+        std::fs::create_dir_all(game.join("kiln")).unwrap();
+        let g = GameInstall {
+            id: "g-unit".into(),
+            kind: GameKind::Client,
+            path: game,
+            exe: "enshrouded.exe".into(),
+            app_id: crate::CLIENT_APP_ID,
+            library: None,
+            platform: Platform::Proton,
+            prefix: None,
+            build_id: None,
+            exe_sha256: None,
+            steam_flavor: None,
+            path_mode: PathMode::Copy,
+            source: "manual".into(),
+        };
+        crate::game::write_record(&dirs, &g, None).unwrap();
+        let v1 = import_mod(&dirs, &t.0, "1.0.0");
+        let v2 = import_mod(&dirs, &t.0, "1.1.0");
+        let mut p = crate::profile::create(&dirs, "Default", None).unwrap();
+        p.mods.kiln.push(crate::profile::ProfileMod { id: v2.id.clone(), version: v2.version.clone(), hash: v2.hash.clone(), enabled: true });
+        let p = crate::profile::save(&dirs, &p).unwrap();
+        crate::profile::activate(&dirs, &p.id, &g).unwrap();
+        (t, dirs, g, v1)
+    }
+
+    #[test]
+    fn classify_install_json_distinguishes_records_activations_and_sidecars() {
+        assert_eq!(classify_install_json(Path::new("g-1.json")), Some(InstallJsonKind::Record));
+        assert_eq!(classify_install_json(Path::new("g-1.JSON")), Some(InstallJsonKind::Record));
+        assert_eq!(classify_install_json(Path::new("g-1.active.json")), Some(InstallJsonKind::Activation));
+        assert_eq!(classify_install_json(Path::new("g-1.Active.Json")), Some(InstallJsonKind::Activation));
+        for suffix in ["launch.json", "notices-seen.json", "saves-owner.json", "saves-swap.journal.json", "sfi.json"] {
+            assert_eq!(classify_install_json(Path::new(&format!("g-1.{suffix}"))), Some(InstallJsonKind::Sidecar), "{suffix}");
+            assert_eq!(classify_install_json(Path::new(&format!("g-1.{}", suffix.to_uppercase()))), Some(InstallJsonKind::Sidecar), "{suffix}");
+            // Dotfile with empty install id is not treated as a known sidecar.
+            assert_eq!(classify_install_json(Path::new(&format!(".{suffix}"))), Some(InstallJsonKind::Record), ".{suffix}");
+        }
+        assert_eq!(classify_install_json(Path::new(".active.json")), Some(InstallJsonKind::Record));
+        assert_eq!(classify_install_json(Path::new("g-1.unknown.json")), Some(InstallJsonKind::Record));
+        assert_eq!(classify_install_json(Path::new("g-1.notices-seen.lock")), None);
+    }
+
+    #[test]
+    fn checked_and_remove_unused_of_allow_all_sidecars_even_when_malformed() {
+        let (_t, dirs, g, v1) = setup("ok");
+        write_all_sidecars(&dirs, &g.id, "default");
+        for suffix in ["launch.json", "notices-seen.json", "saves-owner.json", "saves-swap.journal.json", "sfi.json"] {
+            put(&dirs.root, &format!("installs/other.{suffix}"), b"{broken");
+        }
+        assert!(Unused::checked(&dirs).unwrap().unused(&dirs, &v1));
+        assert_eq!(unused(&dirs).unwrap(), [v1.clone()]);
+        let report = remove_unused_of(&dirs, std::slice::from_ref(&v1), &mut |_, _| Ok(None));
+        assert_eq!(report.removed, [v1]);
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+    }
+
+    #[test]
+    fn checked_and_remove_unused_of_reject_corrupt_records_activations_and_unknown_json() {
+        for (rel, code) in [
+            ("installs/g-unit.json", ErrorCode::Parse),
+            ("installs/g-unit.active.json", ErrorCode::Parse),
+            ("installs/stray.unknown.json", ErrorCode::Parse),
+            ("installs/.launch.json", ErrorCode::Parse),
+        ] {
+            let (_t, dirs, _g, v1) = setup(&format!("bad-{}", rel.replace('/', "-")));
+            put(&dirs.root, rel, b"{\"broken\":true}");
+            let err = Unused::checked(&dirs).err().expect("must refuse corrupt file");
+            assert_eq!(err.code, code, "{rel}: {err:?}");
+            let report = remove_unused_of(&dirs, std::slice::from_ref(&v1), &mut |_, _| Ok(None));
+            assert!(report.removed.is_empty(), "{rel}: {report:?}");
+            assert_eq!(report.failed.len(), 1, "{rel}: {report:?}");
+            assert!(path_of(&dirs, &v1).unwrap().is_dir(), "{rel}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checked_refuses_symlinked_install_and_activation_records() {
+        for rel in ["installs/g-unit.json", "installs/g-unit.active.json"] {
+            let (t, dirs, _g, v1) = setup(&format!("sym-{}", rel.replace('/', "-")));
+            let target = dirs.root.join(rel);
+            let outside = t.0.join("outside.json");
+            std::fs::rename(&target, &outside).unwrap();
+            std::os::unix::fs::symlink(&outside, &target).unwrap();
+            let err = Unused::checked(&dirs).err().expect("must refuse symlink");
+            assert_eq!(err.code, ErrorCode::Refused, "{rel}: {err:?}");
+            let report = remove_unused_of(&dirs, std::slice::from_ref(&v1), &mut |_, _| Ok(None));
+            assert!(report.removed.is_empty(), "{rel}: {report:?}");
+            assert_eq!(report.failed.len(), 1, "{rel}: {report:?}");
+            assert_eq!(report.failed[0].error.code, ErrorCode::Refused, "{rel}");
+        }
+    }
+}

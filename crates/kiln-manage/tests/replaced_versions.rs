@@ -206,7 +206,8 @@ fn while_the_game_runs_the_old_version_stays_and_the_add_says_so() {
 #[test]
 fn unreadable_reference_sources_hold_automatic_removal() {
     for rel in ["profiles/broken/meta.json", "profiles/broken/pack/undo/meta.json", "profiles/broken/pack/undo.new/meta.json",
-                "snapshots/before-beta/profiles/broken/meta.json", "installs/broken.json",
+                "snapshots/before-beta/profiles/broken/meta.json", "installs/broken.json", "installs/broken.active.json",
+                "installs/broken.unknown.json", "installs/.launch.json",
                 "servers/broken.json", "library/kiln-kept.json"] {
         let w = world(&format!("bad-{}", rel.replace('/', "-")), r#"{ "removeReplacedVersions": true, "keepVersions": 0 }"#);
         w.drop_stacks("1.0.0", false);
@@ -215,6 +216,116 @@ fn unreadable_reference_sources_hold_automatic_removal() {
         assert!(r.removed_from_library.is_empty(), "{rel}: {r:?}");
         assert_eq!(w.entry("1.0.0").version, "1.0.0", "{rel}");
         assert!(!r.not_removed.is_empty() && !r.notices.is_empty(), "{rel}: {r:?}");
+    }
+}
+
+fn write_realistic_install_sidecars(dirs: &DataDirs, game_id: &str, profile_id: &str, include_swap_journal: bool) {
+    put(&dirs.root, &format!("installs/{game_id}.launch.json"), serde_json::to_string_pretty(&serde_json::json!({
+        "fingerprint": "kms1:0000000000000000000000000000000000000000000000000000000000000000",
+        "mode": "profile",
+        "profileId": profile_id,
+        "launched": "2026-12-09T17:00:00Z"
+    })).unwrap().as_bytes());
+    put(&dirs.root, &format!("installs/{game_id}.notices-seen.json"), serde_json::to_string_pretty(&serde_json::json!({
+        "format": 1,
+        "seen": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    })).unwrap().as_bytes());
+    put(&dirs.root, &format!("installs/{game_id}.notices-seen.lock"), b"");
+    put(&dirs.root, &format!("installs/{game_id}.saves-owner.json"), serde_json::to_string_pretty(&serde_json::json!({
+        "format": 1,
+        "gameId": game_id,
+        "active": { "kind": "shared" },
+        "updated": "2026-12-09T17:00:00Z"
+    })).unwrap().as_bytes());
+    if include_swap_journal {
+        put(&dirs.root, &format!("installs/{game_id}.saves-swap.journal.json"), serde_json::to_string_pretty(&serde_json::json!({
+            "format": 1,
+            "gameId": game_id,
+            "from": { "kind": "shared" },
+            "to": { "kind": "profile", "profileId": profile_id },
+            "fromStashDir": "/tmp/stash-from",
+            "toStashDir": "/tmp/stash-to",
+            "backupId": "20261209T170000Z",
+            "phase": "swapping",
+            "started": "2026-12-09T17:00:00Z"
+        })).unwrap().as_bytes());
+    }
+    put(&dirs.root, &format!("installs/{game_id}.sfi.json"), serde_json::to_string_pretty(&serde_json::json!({
+        "format": 1,
+        "active": {
+            "profileId": profile_id,
+            "generation": 1,
+            "outcome": "written"
+        }
+    })).unwrap().as_bytes());
+}
+
+#[test]
+fn install_sidecars_do_not_block_remove_replaced_versions_or_cleanup() {
+    let w = world("sidecars-replaced", r#"{ "removeReplacedVersions": true, "keepVersions": 0 }"#);
+    w.drop_stacks("1.0.0", false);
+    let pid = w.pid();
+    // Write non-journal sidecars for the active game (so quick::add doesn't invoke save swap recovery against a fake
+    // stash path), plus all 5 sidecars including *.saves-swap.journal.json for another install in installs/.
+    write_realistic_install_sidecars(&w.dirs, &w.g.id, &pid, false);
+    write_realistic_install_sidecars(&w.dirs, "other-game", &pid, true);
+    // Case-insensitive sidecar suffix match (e.g. mixed-case Windows names) also passes.
+    put(&w.dirs.root, "installs/case-game.LAUNCH.JSON", br#"{"fingerprint":"kms1:0","mode":"vanilla","launched":"2026-12-09T17:00:00Z"}"#);
+
+    let r = w.drop_stacks("1.1.0", false);
+    assert_eq!(r.removed_from_library.iter().map(|m| m.version.as_str()).collect::<Vec<_>>(), ["1.0.0"], "{r:?}");
+    assert!(r.not_removed.is_empty() && r.notices.is_empty(), "{r:?}");
+    assert_eq!(w.versions(), [v("1.1.0", false)]);
+
+    // Library Clean up (unused + remove_many_with) also succeeds with all 5 sidecars present on the game install itself.
+    let w2 = world("sidecars-cleanup", r#"{ "removeReplacedVersions": false, "keepVersions": 0 }"#);
+    w2.drop_stacks("1.0.0", false);
+    w2.drop_stacks("1.1.0", false);
+    write_realistic_install_sidecars(&w2.dirs, &w2.g.id, &w2.pid(), true);
+    let unused = library::unused(&w2.dirs).unwrap();
+    assert_eq!(unused, [w2.entry("1.0.0")]);
+    let cleanup = library::remove_many_with(&w2.dirs, &unused, false, &mut |_, _| Ok(None)).unwrap();
+    assert_eq!(cleanup.removed, unused);
+    assert!(cleanup.failed.is_empty(), "{cleanup:?}");
+    assert_eq!(w2.versions(), [v("1.1.0", false)]);
+}
+
+#[test]
+fn malformed_install_sidecars_still_do_not_block_replaced_removal() {
+    for suffix in ["launch.json", "notices-seen.json", "saves-owner.json", "saves-swap.journal.json", "sfi.json"] {
+        let w = world(&format!("sidecar-bad-{suffix}"), r#"{ "removeReplacedVersions": true, "keepVersions": 0 }"#);
+        w.drop_stacks("1.0.0", false);
+        // quick::add reads w.g.id's save-owner/swap-journal during profile activation before remove_unused_of runs;
+        // use another install id for those two so Unused::checked exercises them in installs/.
+        let id = if matches!(suffix, "saves-owner.json" | "saves-swap.journal.json") {
+            "other-game"
+        } else {
+            w.g.id.as_str()
+        };
+        put(&w.dirs.root, &format!("installs/{id}.{suffix}"), b"{broken");
+        let r = w.drop_stacks("1.1.0", false);
+        assert_eq!(r.removed_from_library.iter().map(|m| m.version.as_str()).collect::<Vec<_>>(), ["1.0.0"], "{suffix}: {r:?}");
+        assert!(r.not_removed.is_empty() && r.notices.is_empty(), "{suffix}: {r:?}");
+    }
+}
+
+#[test]
+fn corrupted_active_or_install_record_still_refuses_replaced_removal() {
+    for target in ["install", "active"] {
+        let w = world(&format!("corrupt-{target}"), r#"{ "removeReplacedVersions": true, "keepVersions": 0 }"#);
+        w.drop_stacks("1.0.0", false);
+        // Corrupt a second install's record/activation so quick::add on w.g does not overwrite it before remove_unused_of runs.
+        let rel = if target == "install" {
+            "installs/other-game.json"
+        } else {
+            "installs/other-game.active.json"
+        };
+        put(&w.dirs.root, rel, b"{\"format\":1,\"broken\":true}");
+        let r = w.drop_stacks("1.1.0", false);
+        assert!(r.removed_from_library.is_empty(), "{target}: {r:?}");
+        assert_eq!(w.entry("1.0.0").version, "1.0.0", "{target}");
+        assert_eq!(r.not_removed.len(), 1, "{target}: {r:?}");
+        assert!(!r.notices.is_empty(), "{target}: {r:?}");
     }
 }
 
