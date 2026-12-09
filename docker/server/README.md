@@ -4,5 +4,5 @@ Docker image, Compose setup, lifecycle manager, and tests for hosting a Kiln-mod
 
 - Full guide and configuration reference: [`docs/kiln/docker-server.md`](../../docs/kiln/docker-server.md)
 - Quick start: copy `compose.yml` and `.env.example` (to `.env`), then run `docker compose up -d`
-- Build & push helpers: `./build.sh` and `./push.sh`
+- Build & push helpers: `./build.sh` and `./push.sh` (`push.sh` uses `scripts/oci_push.py` for `registry.frostdev.io` with 16 MiB chunked blob uploads and auto-loads `~/.config/kiln-release/registry.env`, while `--ghcr` pushes mirrors via `docker push`)
 - Run unit tests: `python3 -m unittest discover -s docker/server/tests -v`

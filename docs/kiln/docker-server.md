@@ -183,6 +183,10 @@ Run multiple independent modded servers on the same host by copying the Compose 
 # Build directly from a staged release directory or Cargo workspace build
 ./docker/server/build.sh --release-dir /path/to/release --ghcr
 ./docker/server/build.sh --from-source --bundle /path/to/kiln-runtime-*.zip
+
+# Push to registry.frostdev.io (16 MiB chunked uploads via scripts/oci_push.py;
+# auto-loads ~/.config/kiln-release/registry.env when env vars are unset)
+./docker/server/push.sh --release-dir /path/to/release --channel dev --ghcr
 ```
 
 ## See also

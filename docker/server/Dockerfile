@@ -90,7 +90,9 @@ RUN set -eux; \
     rm -f /tmp/steamcmd.tar.gz; \
     chmod 0755 /opt/steamcmd/steamcmd.sh
 
-# Pinned GE-Proton bundled Wine for headless Enshrouded + .NET 10 Kiln runtime
+# Pinned GE-Proton bundled Wine for headless Enshrouded + .NET 10 Kiln runtime.
+# Enshrouded server runs headless with Graphics=null, so prune graphics-only DXVK/vkd3d-proton/NVAPI
+# and Steam Proton launcher files while preserving core Wine, wineserver, share/wine, and mscoree.
 RUN set -eux; \
     mkdir -p /usr/share/steam/compatibilitytools.d /opt/kiln; \
     curl -fsSL --retry 3 --retry-delay 2 \
@@ -102,6 +104,39 @@ RUN set -eux; \
     wine_path=$(find /usr/share/steam/compatibilitytools.d -maxdepth 4 -type f -path '*/files/bin/wine' | head -n 1); \
     test -n "$wine_path"; \
     ge_dir=$(basename "$(dirname "$(dirname "$(dirname "$wine_path")")")"); \
+    ge_root="/usr/share/steam/compatibilitytools.d/${ge_dir}"; \
+    rm -rf \
+      "$ge_root/proton" \
+      "$ge_root/protonfixes" \
+      "$ge_root/proton_3.7_tracked_files" \
+      "$ge_root/__pycache__" \
+      "$ge_root"/*.py \
+      "$ge_root/files/lib/wine/dxvk" \
+      "$ge_root/files/lib/wine/d7vk" \
+      "$ge_root/files/lib/wine/vkd3d-proton" \
+      "$ge_root/files/lib/wine/nvapi" \
+      "$ge_root/files/lib/wine/nvidia-libs" \
+      "$ge_root/files/lib/wine/igdext" \
+      "$ge_root/files/lib/wine/discord-rpc-bridge" \
+      "$ge_root/files/lib64/wine/dxvk" \
+      "$ge_root/files/lib64/wine/d7vk" \
+      "$ge_root/files/lib64/wine/vkd3d-proton" \
+      "$ge_root/files/lib64/wine/nvapi" \
+      "$ge_root/files/lib64/wine/nvidia-libs" \
+      "$ge_root/files/lib64/wine/igdext" \
+      "$ge_root/files/lib64/wine/discord-rpc-bridge" \
+      "$ge_root/files/share/default_pfx" \
+      "$ge_root/files/share/dxvk-nvapi-vkreflex-layer" \
+      "$ge_root/files/share/fonts" \
+      "$ge_root/files/share/low_latency_layer" \
+      "$ge_root/files/share/openxr" \
+      "$ge_root/files/share/pyroveil" \
+      "$ge_root/files/share/steam-overlay-wayland" \
+      "$ge_root/files/share/vkbasalt" \
+      "$ge_root/files/share/xalia"; \
+    test -x "$ge_root/files/bin/wine"; \
+    test -x "$ge_root/files/bin/wineserver"; \
+    test -f "$ge_root/files/lib/wine/x86_64-windows/mscoree.dll"; \
     printf 'ge:%s\n' "$ge_dir" > /opt/kiln/wine-spec
 
 # Install kilnctl + Kiln server runtime bundle (from staged .artifacts or verified frostdev.io downloads)
