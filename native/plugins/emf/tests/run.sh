@@ -42,13 +42,40 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread -ffunc
     -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
     "$here/chat_test.cpp" "$here/../src/v26_model.cpp" -Wl,--gc-sections -o "$out/chat_test"
 "$out/chat_test"
-# EMF's own API cases as conformance checks of kiln-emf (conformance/, kiln#215): doctest, the same production
-# api_game.cpp over fake services. A case tagged [differs] asserts what Kiln does where EMF does something else.
-g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread -ffunction-sections -fdata-sections \
-    -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
-    -I"$here/../lua/third_party/doctest" \
-    "$here/conformance/test_api_chat.cpp" "$here/../src/v26_model.cpp" -Wl,--gc-sections -o "$out/conformance_api_chat"
-"$out/conformance_api_chat"
+# EMF's own API cases as conformance checks of kiln-emf (conformance/, kiln#215): doctest, the production adapters
+# (api_game.cpp, commands.cpp, api_v40.cpp) over fake services, one binary per conformance/test_*.cpp and one shared
+# doctest main. A case tagged [differs] asserts what Kiln does where EMF does something else; [differs?] is a
+# difference nobody has decided yet (the case asserts what kiln-emf does today).
+conf_flags=(-std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread -ffunction-sections -fdata-sections)
+conf_inc=(-I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players"
+    -I"$here/../lua/third_party/doctest")
+g++ "${conf_flags[@]}" "${conf_inc[@]}" -c "$here/conformance/doctest_main.cpp" -o "$out/conformance_doctest_main.o"
+# the string helpers of src/util.cpp (the rest of that file is Win32), cut out verbatim and compiled on their own
+{
+    echo '#include <cstdarg>'
+    echo '#include <cstdio>'
+    echo '#include <cstring>'
+    echo '#include <fstream>'
+    echo '#include <sstream>'
+    echo '#include "emf_internal.h"'
+    echo 'namespace kemf {'
+    awk '/^[A-Za-z0-9_:<>]+ (vformat|format|lower|iequals|copy_cstr|read_file|fnv1a)\(/ {p=1} p {print} p && /^}/ {p=0}' "$here/../src/util.cpp"
+    echo '}'
+} > "$out/conformance_util_slice.cpp"
+g++ "${conf_flags[@]}" "${conf_inc[@]}" -c "$out/conformance_util_slice.cpp" -o "$out/conformance_util_slice.o"
+conf() {  # conf <name> <extra sources...>
+    local name=$1
+    shift
+    g++ "${conf_flags[@]}" "${conf_inc[@]}" "$here/conformance/$name.cpp" "$@" "$out/conformance_doctest_main.o" \
+        -Wl,--gc-sections -o "$out/conformance_$name"
+    "$out/conformance_$name"
+}
+conf test_api_chat "$here/../src/v26_model.cpp"
+conf test_api_chat_game "$here/../src/v26_model.cpp" "$out/conformance_util_slice.o"
+conf test_api_chat_on_chat "$here/../src/commands.cpp" "$out/conformance_util_slice.o"
+conf test_api_chat_v40 "$here/../src/api_v40.cpp"
+conf test_api_chat_helpers "$here/../src/api_game.cpp" "$here/../src/commands.cpp" "$here/../src/api_v40.cpp" \
+    "$here/../src/v26_model.cpp" "$out/conformance_util_slice.o"
 # on_chat's waiting lines through the production commands.cpp: the overflow warning is logged once per burst.
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread \
     -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
