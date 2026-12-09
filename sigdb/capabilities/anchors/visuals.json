@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "area": "visuals",
+  "comment": "Written by tools/capdeps/capdeps.py --anchor. Each citation of sigdb/capabilities/visuals.json -> a snippet of the code it cites (on its first line; with an offset: that many lines below it). sigdb/capabilities/README.md, Anchors.",
+  "anchors": {
+    "native/core/abi/services/kiln_visuals.h:25": "#define KILN_VISUALS_SERVICE",
+    "native/services/visuals/visuals.cpp:151": "g_store.apply_equipment_visuals",
+    "native/services/visuals/visuals.cpp:156": "g_store.apply_glider_spawn",
+    "native/services/visuals/visuals.cpp:302": "g_hk_equipment = kiln",
+    "native/services/visuals/visuals.cpp:330": "g_hk_glider = kiln::",
+    "native/services/visuals/visuals.cpp:377": "return api->register_service",
+    "native/services/visuals/visuals_core.cpp:419": "void Store::apply_equipment_visuals",
+    "native/services/visuals/visuals_core.cpp:541": "void Store::apply_glider_spawn"
+  }
+}

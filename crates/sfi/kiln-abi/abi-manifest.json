@@ -13254,6 +13254,53 @@
       },
       "sha256": "659f238436367719b1e56f6d9f75db74547d07f5b926416d31b6986cd67cf489"
     },
+    "native/core/abi/services/kiln_visuals.h": {
+      "function_macros": [],
+      "inline_helpers": [],
+      "layouts": {
+        "KilnVisualOverride": {
+          "align": 4,
+          "fields": {
+            "dye_item_id": 20,
+            "entity_id": 4,
+            "flags": 24,
+            "item_id": 16,
+            "mode": 12,
+            "priority": 28,
+            "size": 0,
+            "slot": 8
+          },
+          "size": 32
+        },
+        "KilnVisualsApi": {
+          "align": 8,
+          "fields": {
+            "clear_entity": 32,
+            "clear_owner": 40,
+            "clear_slot": 24,
+            "get_effective": 48,
+            "header": 0,
+            "set": 8,
+            "set_batch": 16,
+            "status": 56
+          },
+          "size": 64
+        },
+        "KilnVisualsStatus": {
+          "align": 4,
+          "fields": {
+            "active_entities": 12,
+            "active_entries": 16,
+            "detail": 20,
+            "equipment_hook_installed": 4,
+            "glider_hook_installed": 8,
+            "size": 0
+          },
+          "size": 148
+        }
+      },
+      "sha256": "78960b2dc714986c2c6bba72520f2444d71c32387ac6ff166193df73229d78ca"
+    },
     "native/core/abi/services/kiln_window_clock.h": {
       "function_macros": [],
       "inline_helpers": [
@@ -14269,7 +14316,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "52a53dbaa0ebb737ea1db8895cc8535ed18c0e8738accd1d7a8b638c592dc376",
+    "src/layout.rs": "8b6ede8ed88b137e2969da249f2dace2fa22173a247efa244e57623fac2610b8",
     "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
     "src/services/kiln_action_speed.rs": "a06289a6762a788439d26ef4beb86f3918103f0db1492a41f3e1441dfef246b2",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -14392,12 +14439,13 @@
     "src/services/kiln_ui_widgets.rs": "dc801f232c09105e3580d35f60f940ad9eb264f7b819ec0261bd3f74cca0f482",
     "src/services/kiln_vfx.rs": "2d96d142aa54613571ea436f11398b27fc0e9f4694a31b5b553f141ed94bb0f3",
     "src/services/kiln_villager_guard.rs": "39c3f91855060f8606774b295f836fbd190c2e68a8db4a2996b51e867127417d",
+    "src/services/kiln_visuals.rs": "be1d2b308f5c61b60ecb7d9b391ad57d63eb641df52cd434c08f63c6f57f6e6d",
     "src/services/kiln_window_clock.rs": "0fedf0f1d97e6aa1959ec46a483181fb930a6f83025a813c31b77bd820a8fa71",
     "src/services/kiln_world.rs": "320641b9898417e32464aa8cb2e2941a654cf0677c6627c766dcf17af93d259d",
     "src/services/kiln_world_area.rs": "dd53fafd521a4c1e9e8de84f1c1c9e4e5c724c10de8c32772911aa5dc8697f30",
     "src/services/kiln_world_budget.rs": "b196426492d0525df1317c08e4927f3f3ff35817990bed8f2b58c02d174bab98",
     "src/services/kiln_worldtables.rs": "3d423bb8cfd5235f82230a1942bbc334d86b55d343e5e5880c671a57d1469fce",
-    "src/services/mod.rs": "126f448db5145761ad49d4673472fca0aa9ff796636a6d628b96062db42b9474"
+    "src/services/mod.rs": "2495ef2872aa0f58a240eefaeea96e2d09cef2b073157184f1129f504830491c"
   },
   "schema": 1,
   "target": "x86_64-pc-windows-msvc"

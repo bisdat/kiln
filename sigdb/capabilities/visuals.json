@@ -1,0 +1,109 @@
+{
+  "format": 1,
+  "area": "visuals",
+  "capabilities": {
+    "kiln.visuals": {
+      "kind": "service",
+      "sides": [
+        "client",
+        "server"
+      ],
+      "producer": "core",
+      "class": 3,
+      "inputs": {
+        "capabilities": [
+          "visuals.equipment",
+          "visuals.glider"
+        ]
+      },
+      "writes": [
+        {
+          "what": "see visuals.equipment and visuals.glider",
+          "via": [
+            "visuals/ResolveEquipmentVisuals",
+            "visuals/ResolveSpawnEntityMid"
+          ],
+          "at": "native/services/visuals/visuals.cpp:302"
+        }
+      ],
+      "evidence": [
+        "native/core/abi/services/kiln_visuals.h:25",
+        "native/services/visuals/visuals.cpp:377"
+      ],
+      "confidence": "checked",
+      "note": "kiln.visuals v1 C ABI table (equipment and glider transmog overrides)"
+    },
+    "visuals.equipment": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "client",
+        "server"
+      ],
+      "producer": "kiln.visuals",
+      "class": 3,
+      "inputs": {
+        "capabilities": [
+          "kiln.types"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "visuals/ResolveEquipmentVisuals",
+          "mode": "steer",
+          "at": "native/services/visuals/visuals.cpp:302"
+        }
+      ],
+      "writes": [
+        {
+          "what": "ResolvedVisualSlot entries (armor 15..19, shield 22, mainhand 23) and recomputed hideMask / blendShapeMask",
+          "via": [
+            "visuals/ResolveEquipmentVisuals"
+          ],
+          "at": "native/services/visuals/visuals_core.cpp:419"
+        }
+      ],
+      "evidence": [
+        "native/services/visuals/visuals.cpp:151",
+        "native/services/visuals/visuals_core.cpp:419"
+      ],
+      "confidence": "checked",
+      "note": "Detour on ResolveEquipmentVisuals saving original masks, applying overrides/dyes, setting hide bits 22/23 without clearing itemInfo on weapon/shield hide, and recomputing masks across all 24 slots"
+    },
+    "visuals.glider": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "client",
+        "server"
+      ],
+      "producer": "kiln.visuals",
+      "class": 3,
+      "inputs": {
+        "capabilities": [
+          "kiln.types"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "visuals/ResolveSpawnEntityMid",
+          "mode": "steer",
+          "at": "native/services/visuals/visuals.cpp:330"
+        }
+      ],
+      "writes": [
+        {
+          "what": "RAX ItemInfo* for equipment.placedEntity GUID spawn template load in ResolveSpawnEntityRequest",
+          "via": [
+            "visuals/ResolveSpawnEntityMid"
+          ],
+          "at": "native/services/visuals/visuals_core.cpp:541"
+        }
+      ],
+      "evidence": [
+        "native/services/visuals/visuals.cpp:156",
+        "native/services/visuals/visuals_core.cpp:541"
+      ],
+      "confidence": "checked",
+      "note": "Mid-hook inside ResolveSpawnEntityRequest substituting override glider ItemInfo* when usedItem is EquipmentSlotType::Glider and override placedEntity GUID is non-zero"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Host unit tests for kiln.visuals (no game binary or Wine required):
+# - C11 ABI layout check
+# - Core composition, RCU snapshot, ResolveEquipmentVisuals and Glider simulation under ASan+UBSan
+# - Concurrent snapshot reads vs writer mutations under ThreadSanitizer
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+abi=$here/../../../core/abi
+: "${KILN_OUT:?set KILN_OUT to a dedicated build directory}"
+out=$KILN_OUT/visuals-tests
+mkdir -p "$out"
+
+cc=${CC:-$(command -v gcc || command -v clang)}
+cxx=${CXX:-$(command -v g++ || command -v clang++)}
+
+"$cc" -std=c11 -Wall -Wextra -Werror -pedantic -I"$abi" "$here/abi_test.c" -o "$out/abi-test"
+"$out/abi-test"
+
+"$cxx" -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -pthread \
+    -I"$abi" -I"$here/.." "$here/visuals_core_test.cpp" "$here/../visuals_core.cpp" -o "$out/visuals-core-asan"
+"$out/visuals-core-asan"
+
+"$cxx" -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=thread -pthread \
+    -I"$abi" -I"$here/.." "$here/visuals_core_test.cpp" "$here/../visuals_core.cpp" -o "$out/visuals-core-tsan"
+"$out/visuals-core-tsan" --threads-only
+
+echo "visuals-tests: PASS (C11 ABI + ASan/UBSan + TSan)"
