@@ -58,7 +58,8 @@ const BLOCKED_EXTENSIONS: &[&str] = &[
     "exe", "dll", "so", "dylib", "asi", "pdb", "sys", "drv", "ocx", "scr", "com", "bat", "cmd", "ps1", "psm1",
     "psd1", "vbs", "vbe", "js", "jse", "mjs", "cjs", "wsf", "wsh", "sh", "bash", "zsh", "fish", "ksh", "csh",
     "py", "pyc", "pyo", "rb", "pl", "php", "jar", "class", "appimage", "deb", "rpm", "msi", "msix", "apk", "dmg",
-    "pkg", "lnk", "url", "desktop", "reg", "inf", "hta", "cpl",
+    "pkg", "lnk", "url", "desktop", "reg", "inf", "hta", "cpl", "pif", "scf", "sct", "wsc", "msp", "mst", "chm",
+    "gadget", "application", "command", "scpt", "elf",
 ];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,8 +251,8 @@ pub(crate) fn normalize_transfer_path(raw: &str, marked_dir: bool) -> Result<(St
     if raw.is_empty() {
         return bad("empty path");
     }
-    if raw.chars().any(|c| (c as u32) < 32 || c == ':') {
-        return bad("control character, NUL, or drive/stream separator");
+    if raw.chars().any(|c| c.is_control() || matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*')) {
+        return bad("control character, NUL, drive/stream separator, or invalid filename character");
     }
     if raw.starts_with('/') || raw.starts_with('\\') {
         return bad("absolute or UNC path");
@@ -277,7 +278,7 @@ pub(crate) fn normalize_transfer_path(raw: &str, marked_dir: bool) -> Result<(St
         if part.starts_with('.') {
             return bad("hidden dotfile segment");
         }
-        if windows_device(part) {
+        if windows_device(part) || crate::winpath::dos_device_name(part) {
             return bad("Windows reserved device name");
         }
     }
@@ -439,6 +440,135 @@ fn active_profile_meta(dirs: &DataDirs, install: &GameInstall) -> Option<Transfe
     })
 }
 
+fn is_symlink_or_reparse(md: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    let reparse = {
+        use std::os::windows::fs::MetadataExt;
+        md.file_attributes() & 0x400 != 0
+    };
+    #[cfg(not(windows))]
+    let reparse = false;
+    md.file_type().is_symlink() || reparse
+}
+
+fn refuse_save_dir_ancestors(save_dir: &Path) -> Result<()> {
+    let mut cur = Some(save_dir);
+    for depth in 0..=2 {
+        let Some(p) = cur else { break };
+        if depth > 0 && p.parent().and_then(|g| g.parent()).is_none() {
+            break;
+        }
+        match std::fs::symlink_metadata(p) {
+            Ok(md) if is_symlink_or_reparse(&md) => {
+                return Err(Error::new(
+                    ErrorCode::Refused,
+                    format!("refusing symlinked save folder: {}", p.display()),
+                ));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        cur = p.parent();
+    }
+    Ok(())
+}
+
+#[cfg(feature = "zip")]
+fn resolve_for_containment(p: &Path) -> Result<PathBuf> {
+    let abs = std::path::absolute(p)?;
+    let mut tail = Vec::new();
+    let mut cur = abs.as_path();
+    loop {
+        match std::fs::symlink_metadata(cur) {
+            Ok(_) => {
+                let base = std::fs::canonicalize(cur).unwrap_or_else(|_| cur.to_path_buf());
+                let mut out = crate::winpath::plain(base);
+                for seg in tail.into_iter().rev() {
+                    out.push(seg);
+                }
+                return Ok(out);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let Some(name) = cur.file_name() else {
+                    return Ok(crate::winpath::plain(abs));
+                };
+                tail.push(name.to_os_string());
+                cur = cur.parent().ok_or_else(|| Error::invalid("invalid destination path"))?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+#[cfg(feature = "zip")]
+fn path_is_inside(candidate: &Path, dir: &Path) -> bool {
+    let mut c_comps: Vec<String> = candidate
+        .components()
+        .map(|c| {
+            let s = c.as_os_str().to_string_lossy();
+            if cfg!(windows) { s.to_lowercase() } else { s.into_owned() }
+        })
+        .collect();
+    let d_comps: Vec<String> = dir
+        .components()
+        .map(|c| {
+            let s = c.as_os_str().to_string_lossy();
+            if cfg!(windows) { s.to_lowercase() } else { s.into_owned() }
+        })
+        .collect();
+    if c_comps.len() < d_comps.len() {
+        return false;
+    }
+    c_comps.truncate(d_comps.len());
+    c_comps == d_comps
+}
+
+#[cfg(feature = "zip")]
+fn refuse_export_destination(install: &GameInstall, saves: &[SaveDir], out_path: &Path) -> Result<()> {
+    if let Ok(md) = std::fs::symlink_metadata(out_path)
+        && is_symlink_or_reparse(&md)
+    {
+        return Err(Error::new(
+            ErrorCode::Refused,
+            format!("refusing to export through a symlinked path: {}", out_path.display()),
+        ));
+    }
+    let resolved_out = resolve_for_containment(out_path)?;
+    let kiln_dir = resolve_for_containment(&install.path.join(crate::paths::game::KILN))?;
+    if path_is_inside(&resolved_out, &kiln_dir) {
+        return Err(Error::new(
+            ErrorCode::Refused,
+            "Cannot export a save transfer zip inside the game's kiln folder. Choose another folder.",
+        ));
+    }
+    for d in saves {
+        let save_root = resolve_for_containment(&d.path)?;
+        if path_is_inside(&resolved_out, &save_root) {
+            return Err(Error::new(
+                ErrorCode::Refused,
+                "Cannot export a save transfer zip inside an Enshrouded save folder. Choose another folder.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "zip")]
+fn settle_pending_profile_swap(
+    dirs: &DataDirs,
+    install: &GameInstall,
+    saves: &[SaveDir],
+    running: &dyn Fn() -> Result<bool>,
+) -> Result<()> {
+    let jp = super::profile_saves::journal_path(dirs, &install.id);
+    crate::engine_mods::refuse_symlink_path(&dirs.root, &jp)?;
+    if jp.is_file() {
+        let _ = super::profile_saves::recover_pending_locked(dirs, install, saves, running)?;
+    }
+    Ok(())
+}
+
 fn ensure_client_install(install: &GameInstall) -> Result<()> {
     if install.kind != GameKind::Client {
         return Err(Error::invalid(
@@ -484,7 +614,7 @@ fn walk_export_dir(
         let path = e.path();
         let md = std::fs::symlink_metadata(&path)?;
         let ft = md.file_type();
-        if ft.is_symlink() {
+        if is_symlink_or_reparse(&md) {
             return Err(Error::new(
                 ErrorCode::Refused,
                 format!("refusing symlinked path in save data: {}", path.display()),
@@ -557,8 +687,9 @@ fn collect_export_candidates(
 
     for &(category, rel_root, recursive) in &KILN_DATA_ROOTS {
         let root = restore_path(&install.path, rel_root)?;
+        crate::engine_mods::refuse_symlink_path(&install.path, &root)?;
         match std::fs::symlink_metadata(&root) {
-            Ok(md) if md.file_type().is_symlink() => {
+            Ok(md) if is_symlink_or_reparse(&md) => {
                 return Err(Error::new(
                     ErrorCode::Refused,
                     format!("refusing symlinked Kiln data folder: {}", root.display()),
@@ -598,8 +729,9 @@ fn collect_export_candidates(
             if !valid_save_dir_label(&d.label) {
                 continue;
             }
+            refuse_save_dir_ancestors(&d.path)?;
             match std::fs::symlink_metadata(&d.path) {
-                Ok(md) if md.file_type().is_symlink() => {
+                Ok(md) if is_symlink_or_reparse(&md) => {
                     return Err(Error::new(
                         ErrorCode::Refused,
                         format!("refusing symlinked save folder: {}", d.path.display()),
@@ -759,6 +891,8 @@ pub fn export_transfer_in(
             "Quit Enshrouded before exporting save data.",
         ));
     }
+    settle_pending_profile_swap(dirs, install, saves, running)?;
+    refuse_export_destination(install, saves, out_path)?;
 
     let limits = TransferLimits::default();
     let candidates = collect_export_candidates(install, saves, scope, limits)?;
@@ -793,7 +927,7 @@ pub fn export_transfer_in(
 
         for c in &candidates {
             let src_md = std::fs::symlink_metadata(&c.abs_path)?;
-            if src_md.file_type().is_symlink() || !src_md.file_type().is_file() {
+            if is_symlink_or_reparse(&src_md) || !src_md.file_type().is_file() {
                 return Err(Error::new(
                     ErrorCode::Refused,
                     format!("source path is not a regular file: {}", c.abs_path.display()),
@@ -986,57 +1120,73 @@ fn discover_target_save_dirs(
     entries: &[TransferEntry],
 ) -> Vec<SaveDir> {
     let mut dirs = save_dirs_in(install, roots);
-    if dirs.iter().any(|d| !is_kiln_dir_label(&d.label)) {
-        return dirs;
-    }
+    let has_steam = dirs.iter().any(|d| !is_kiln_dir_label(&d.label) && d.steam_id.is_some());
+    let has_local = dirs.iter().any(|d| !is_kiln_dir_label(&d.label) && d.steam_id.is_none());
 
     let wanted_steam_ids: Vec<&str> = entries
         .iter()
         .filter(|e| e.category == "save")
         .filter_map(|e| e.dir.strip_prefix("steam-"))
         .collect();
+    let wants_local = entries.iter().any(|e| e.category == "save" && e.dir.starts_with("local"));
 
-    let preferred_roots: Vec<SteamRoot> = match install.library.as_deref().and_then(|l| steam::root_of_library(roots, l)) {
-        Some(r) => vec![r],
-        None => roots.to_vec(),
-    };
-    let mut user_dirs: Vec<(String, PathBuf)> = Vec::new();
-    for r in &preferred_roots {
-        for e in std::fs::read_dir(r.path.join("userdata")).into_iter().flatten().flatten() {
-            let p = e.path();
-            let Some(uid) = p.file_name().and_then(|n| n.to_str()) else {
-                continue;
+    if !has_steam && !wanted_steam_ids.is_empty() {
+        let preferred_roots: Vec<SteamRoot> =
+            match install.library.as_deref().and_then(|l| steam::root_of_library(roots, l)) {
+                Some(r) => vec![r],
+                None => roots.to_vec(),
             };
-            if uid.bytes().all(|b| b.is_ascii_digit()) && p.is_dir() {
-                user_dirs.push((uid.to_string(), p));
+        let mut user_dirs: Vec<(String, PathBuf)> = Vec::new();
+        for r in &preferred_roots {
+            let userdata = r.path.join("userdata");
+            if std::fs::symlink_metadata(&userdata).is_ok_and(|md| is_symlink_or_reparse(&md)) {
+                continue;
+            }
+            for e in std::fs::read_dir(&userdata).into_iter().flatten().flatten() {
+                let p = e.path();
+                let Some(uid) = p.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if uid.bytes().all(|b| b.is_ascii_digit())
+                    && std::fs::symlink_metadata(&p).is_ok_and(|md| !is_symlink_or_reparse(&md) && md.is_dir())
+                {
+                    user_dirs.push((uid.to_string(), p));
+                }
             }
         }
-    }
-    user_dirs.sort_by(|a, b| a.0.cmp(&b.0));
+        user_dirs.sort_by(|a, b| a.0.cmp(&b.0));
 
-    if let Some((uid, user_dir)) = user_dirs
-        .iter()
-        .find(|(uid, _)| wanted_steam_ids.contains(&uid.as_str()))
-        .or_else(|| (user_dirs.len() == 1).then(|| &user_dirs[0]))
-    {
-        dirs.push(SaveDir {
-            label: format!("steam-{uid}"),
-            path: user_dir.join(install.app_id.to_string()).join("remote"),
-            steam_id: Some(uid.clone()),
-            recursive: false,
-        });
+        if let Some((uid, user_dir)) = user_dirs
+            .iter()
+            .find(|(uid, _)| wanted_steam_ids.contains(&uid.as_str()))
+            .or_else(|| (user_dirs.len() == 1).then(|| &user_dirs[0]))
+        {
+            dirs.push(SaveDir {
+                label: format!("steam-{uid}"),
+                path: user_dir.join(install.app_id.to_string()).join("remote"),
+                steam_id: Some(uid.clone()),
+                recursive: false,
+            });
+        }
     }
 
-    if !dirs.iter().any(|d| !is_kiln_dir_label(&d.label))
+    if !has_local
+        && wants_local
         && let Some(local) = local_settings_dirs(install).into_iter().next()
-        && local.parent().is_some_and(|p| p.is_dir())
     {
-        dirs.push(SaveDir {
-            label: "local".into(),
-            path: local,
-            steam_id: None,
-            recursive: true,
-        });
+        let parent_ok = local.parent().is_some_and(|p| p.is_dir());
+        let saved_games_ok = local
+            .parent()
+            .and_then(|p| p.parent())
+            .is_some_and(|sg| sg.is_dir());
+        if parent_ok || saved_games_ok {
+            dirs.push(SaveDir {
+                label: "local".into(),
+                path: local,
+                steam_id: None,
+                recursive: true,
+            });
+        }
     }
 
     dirs
@@ -1142,9 +1292,24 @@ fn read_and_verify_zip(
             return Err(Error::new(ErrorCode::Parse, "invalid local zip header"));
         }
         let word = |off: usize| u16::from_le_bytes([local[off], local[off + 1]]);
+        let dword = |off: usize| u32::from_le_bytes(local[off..off + 4].try_into().unwrap());
         let mut raw_local_name = vec![0u8; word(26) as usize];
         headers.read_exact(&mut raw_local_name)?;
-        if raw_local_name != entry.name_raw() || word(6) & 0x41 != 0 {
+        let size_matches = |size: u32, expected: u64| size == u32::MAX || u64::from(size) == expected;
+        let compression_matches = matches!(
+            (word(8), entry.compression()),
+            (0, zip::CompressionMethod::Stored) | (8, zip::CompressionMethod::Deflated)
+        );
+        let descriptors_ok = word(6) & 8 != 0
+            || (dword(14) == entry.crc32()
+                && size_matches(dword(18), entry.compressed_size())
+                && size_matches(dword(22), entry.size()));
+        if raw_local_name != entry.name_raw()
+            || word(6) != entry.flags().as_u16()
+            || word(6) & 0x41 != 0
+            || !compression_matches
+            || !descriptors_ok
+        {
             return Err(Error::new(
                 ErrorCode::Refused,
                 "inconsistent or encrypted local zip entry header",
@@ -1386,7 +1551,8 @@ fn read_and_verify_zip(
         let allowance = limits
             .max_file_bytes
             .min(limits.max_total_bytes.saturating_sub(total_actual));
-        let mut reader = entry.by_ref().take(allowance.saturating_add(1));
+        let cap = allowance.min(scanned.declared_size);
+        let mut reader = entry.by_ref().take(cap.saturating_add(1));
         let mut hasher = sha2::Sha256::new();
         let mut actual_size: u64 = 0;
 
@@ -1471,15 +1637,12 @@ fn build_import_plan(
 
     for (entry, _idx, staged) in verified.files {
         let target = if let Some(kiln_rel) = kiln_restore_folder(&entry.category) {
-            restore_path(&install.path, &format!("{kiln_rel}/{}", entry.rel))?
+            let target = restore_path(&install.path, &format!("{kiln_rel}/{}", entry.rel))?;
+            crate::engine_mods::refuse_symlink_path(&install.path, &target)?;
+            target
         } else if entry.category == "save" {
             let target_dir = resolve_transfer_save_dir(saves, &entry.dir)?;
-            if std::fs::symlink_metadata(&target_dir.path).is_ok_and(|m| m.file_type().is_symlink()) {
-                return Err(Error::new(
-                    ErrorCode::Refused,
-                    format!("refusing symlinked save folder: {}", target_dir.path.display()),
-                ));
-            }
+            refuse_save_dir_ancestors(&target_dir.path)?;
             if target_dir.steam_id.is_some() {
                 steam_cloud_warning = true;
             }
@@ -1488,7 +1651,9 @@ fn build_import_plan(
             } else {
                 entry.rel.rsplit('/').next().unwrap_or(&entry.rel).to_string()
             };
-            restore_path(&target_dir.path, &target_rel)?
+            let target = restore_path(&target_dir.path, &target_rel)?;
+            crate::engine_mods::refuse_symlink_path(&target_dir.path, &target)?;
+            target
         } else {
             return Err(Error::new(
                 ErrorCode::Schema,
@@ -1509,7 +1674,7 @@ fn build_import_plan(
         }
 
         match std::fs::symlink_metadata(&target) {
-            Ok(md) if md.file_type().is_symlink() => {
+            Ok(md) if is_symlink_or_reparse(&md) => {
                 return Err(Error::new(
                     ErrorCode::Refused,
                     format!("target path is a symlink: {}", target.display()),
@@ -1626,6 +1791,12 @@ pub fn import_transfer(
 }
 
 #[cfg(feature = "zip")]
+enum TargetSaveDirs<'a> {
+    Fixed(&'a [SaveDir]),
+    Discover(&'a [SteamRoot]),
+}
+
+#[cfg(feature = "zip")]
 pub fn import_transfer_with_roots(
     dirs: &DataDirs,
     install: &GameInstall,
@@ -1633,15 +1804,14 @@ pub fn import_transfer_with_roots(
     zip_path: &Path,
     allow_overwrite: bool,
 ) -> Result<TransferImportResult> {
-    let verified = read_and_verify_zip(zip_path, None, TransferLimits::default())?;
-    let saves = discover_target_save_dirs(install, roots, &verified.manifest.entries);
-    import_transfer_in(
+    import_transfer_core(
         dirs,
         install,
-        &saves,
+        TargetSaveDirs::Discover(roots),
         zip_path,
         allow_overwrite,
         &|| game_is_running(install),
+        TransferLimits::default(),
     )
 }
 
@@ -1675,6 +1845,27 @@ pub(crate) fn import_transfer_in_with_limits(
     running: &dyn Fn() -> Result<bool>,
     limits: TransferLimits,
 ) -> Result<TransferImportResult> {
+    import_transfer_core(
+        dirs,
+        install,
+        TargetSaveDirs::Fixed(saves),
+        zip_path,
+        allow_overwrite,
+        running,
+        limits,
+    )
+}
+
+#[cfg(feature = "zip")]
+fn import_transfer_core(
+    dirs: &DataDirs,
+    install: &GameInstall,
+    target_saves: TargetSaveDirs<'_>,
+    zip_path: &Path,
+    allow_overwrite: bool,
+    running: &dyn Fn() -> Result<bool>,
+    limits: TransferLimits,
+) -> Result<TransferImportResult> {
     ensure_client_install(install)?;
     let _lock = backup_lock(dirs, install)?;
     let _core = new_build_lock(&install.path)?;
@@ -1685,9 +1876,25 @@ pub(crate) fn import_transfer_in_with_limits(
         ));
     }
 
+    match target_saves {
+        TargetSaveDirs::Fixed(saves) => settle_pending_profile_swap(dirs, install, saves, running)?,
+        TargetSaveDirs::Discover(roots) => {
+            let current_saves = save_dirs_in(install, roots);
+            settle_pending_profile_swap(dirs, install, &current_saves, running)?;
+        }
+    }
+
     std::fs::create_dir_all(dirs.backups())?;
     let stage = TempDir::new(&dirs.backups(), "kiln-transfer-import")?;
     let verified = read_and_verify_zip(zip_path, Some(stage.path()), limits)?;
+    let discovered_saves;
+    let saves: &[SaveDir] = match target_saves {
+        TargetSaveDirs::Fixed(s) => s,
+        TargetSaveDirs::Discover(roots) => {
+            discovered_saves = discover_target_save_dirs(install, roots, &verified.manifest.entries);
+            &discovered_saves
+        }
+    };
     let plan = build_import_plan(install, saves, verified)?;
 
     if !plan.overwrite_files.is_empty() && !allow_overwrite {
@@ -1856,9 +2063,13 @@ mod tests {
             "C:\\Users\\test\\file.json",
             "C:relative.json",
             "kiln/data/characters/foo:bar",
+            "kiln/data/characters/foo?bar.json",
+            "kiln/data/characters/foo*bar.json",
             "kiln/data/characters/foo\0bar.json",
+            "kiln/data/characters/foo\x7fbar.json",
             "kiln/data/characters/CON",
             "kiln/data/characters/nul.json",
+            "kiln/data/worlds/COM0/a.json",
             "kiln/data/worlds/LPT1/a.json",
             "kiln/data/characters/trailing.",
             "kiln/data/characters/trailing ",
@@ -1881,6 +2092,12 @@ mod tests {
             classify_transfer_path("kiln/data/characters/0123.json", false).unwrap(),
             TransferPathKind::Kiln { category, .. } if category == "kiln-characters"
         ));
+        for ext in ["json", "bin", "ksd", "dat", "txt", "db", "json.prev"] {
+            assert!(
+                classify_transfer_path(&format!("kiln/data/characters/moddata.{ext}"), false).is_ok(),
+                "expected legitimate mod data extension .{ext} to be allowed"
+            );
+        }
         assert!(matches!(
             classify_transfer_path("kiln/data/worlds/guid/manifests/7.json", false).unwrap(),
             TransferPathKind::Kiln { category, .. } if category == "kiln-worlds"
@@ -1906,8 +2123,13 @@ mod tests {
             "kiln/data/worlds/guid/inject.dll",
             "kiln/data/worlds/guid/run.bat",
             "kiln/data/worlds/guid/script.ps1",
+            "kiln/data/worlds/guid/script.sh",
+            "kiln/data/worlds/guid/macro.vbs",
+            "kiln/data/worlds/guid/setup.msi",
+            "kiln/data/worlds/guid/shortcut.lnk",
             "kiln/data/worlds/guid/payload.so",
             "kiln/data/kiln.terrain/guid/evil.dll.prev",
+            "kiln/data/kiln.terrain/guid/evil.exe.bak",
             "saves/steam-12345/sub/world0.ksd",
             "saves/steam-12345/global.ksd",
             "saves/steam-12345/user_settings.json",
@@ -2029,6 +2251,81 @@ mod tests {
         let err = inspect_transfer_in_with_limits(&install, &[], &bomb_zip, TransferLimits::default()).unwrap_err();
         assert_eq!(err.code, ErrorCode::HashMismatch);
 
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(feature = "zip")]
+    #[test]
+    fn discover_target_save_dirs_finds_both_steam_and_missing_local_parent() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "kiln-transfer-discover-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let remote = root.join("steam/userdata/999999/1203620/remote");
+        let saved_games = root.join("prefix/drive_c/users/steamuser/Saved Games");
+        std::fs::create_dir_all(root.join("game/kiln")).unwrap();
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::create_dir_all(&saved_games).unwrap();
+
+        #[cfg(windows)]
+        {
+            super::super::TEST_SAVED_GAMES.with(|p| *p.borrow_mut() = Some(saved_games.clone()));
+        }
+
+        let install = GameInstall {
+            id: "unit-discover".into(),
+            kind: GameKind::Client,
+            path: root.join("game"),
+            exe: "enshrouded.exe".into(),
+            app_id: crate::CLIENT_APP_ID,
+            library: None,
+            platform: Platform::Proton,
+            prefix: Some(root.join("prefix")),
+            build_id: None,
+            exe_sha256: None,
+            steam_flavor: None,
+            path_mode: crate::game::PathMode::Copy,
+            source: "manual".into(),
+        };
+        let roots = vec![SteamRoot {
+            path: root.join("steam"),
+            flavor: steam::SteamFlavor::Native,
+        }];
+        let entries = vec![
+            TransferEntry {
+                category: "save".into(),
+                dir: "steam-111111".into(),
+                archive_path: "saves/steam-111111/world0.ksd".into(),
+                rel: "world0.ksd".into(),
+                size: 4,
+                sha256: "0".repeat(64),
+            },
+            TransferEntry {
+                category: "save".into(),
+                dir: "local".into(),
+                archive_path: "saves/local/0/character0.ksd".into(),
+                rel: "0/character0.ksd".into(),
+                size: 4,
+                sha256: "0".repeat(64),
+            },
+        ];
+
+        let dirs = discover_target_save_dirs(&install, &roots, &entries);
+
+        #[cfg(windows)]
+        {
+            super::super::TEST_SAVED_GAMES.with(|p| *p.borrow_mut() = None);
+        }
+
+        assert!(dirs.iter().any(|d| d.label == "steam-999999"), "missing steam dir: {dirs:?}");
+        assert!(
+            dirs.iter().any(|d| d.label == "local" && d.path == saved_games.join("keen games").join("Enshrouded")),
+            "missing local dir: {dirs:?}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }

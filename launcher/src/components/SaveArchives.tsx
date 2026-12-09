@@ -664,6 +664,7 @@ export function SaveArchivesCard({ gameId }: { gameId: string }) {
     qc.invalidateQueries({ queryKey: qk.saveArchives(gameId) });
     qc.invalidateQueries({ queryKey: qk.saveSlots(gameId) });
     qc.invalidateQueries({ queryKey: qk.saves(gameId) });
+    qc.invalidateQueries({ queryKey: qk.saveTransferSummary(gameId) });
     qc.invalidateQueries({ queryKey: qk.backups(gameId) });
     void qc.resetQueries({ queryKey: ["saves_archive_slots", gameId] });
   };

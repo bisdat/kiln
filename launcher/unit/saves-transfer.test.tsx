@@ -185,6 +185,24 @@ test("ExportTransferModal disables submit when empty or running, and ImportTrans
     expect(emptyHtml).toContain('data-testid="save-transfer-empty-warn"');
     const submitBtn = emptyHtml.match(/<button\b[^>]*data-testid="save-transfer-export-submit"[^>]*>/)?.[0] ?? "";
     expect(submitBtn).toContain('disabled=""');
+    expect(submitBtn).not.toContain("data-autofocus");
+
+    const loadingHtml = renderToStaticMarkup(
+      <QueryClientProvider client={qc}>
+        <ExportTransferModal
+          open
+          onClose={() => {}}
+          gameId="client-steam"
+          running={false}
+          summary={null}
+          onDone={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    expect(loadingHtml).not.toContain('data-testid="save-transfer-empty-warn"');
+    const loadingBtn = loadingHtml.match(/<button\b[^>]*data-testid="save-transfer-export-submit"[^>]*>/)?.[0] ?? "";
+    expect(loadingBtn).toContain('disabled=""');
+    expect(loadingBtn).not.toContain("data-autofocus");
 
     const impHtml = renderToStaticMarkup(
       <QueryClientProvider client={qc}>

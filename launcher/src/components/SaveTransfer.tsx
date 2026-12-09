@@ -37,6 +37,8 @@ export function transferFileName(scope: TransferScope, d = new Date()): string {
 }
 
 function folderOf(filePath: string): string {
+  const m = /^([A-Za-z]:)[\\/][^\\/]+$/.exec(filePath);
+  if (m) return `${m[1]}\\`;
   return filePath.replace(/[\\/][^\\/]+$/, "");
 }
 
@@ -57,30 +59,37 @@ export function SaveTransferCard({
     queryFn: () => api.savesTransferSummary(gameId),
   });
   const [exportOpen, setExportOpen] = useState(false);
+  const [pickingImport, setPickingImport] = useState(false);
   const [importState, setImportState] = useState<{ open: boolean; initialPath: string | null }>({
     open: false,
     initialPath: null,
   });
 
   const handleOpenImport = async () => {
-    if (api.isTauri()) {
-      try {
-        const picked = await pickPaths({
-          multiple: false,
-          filters: [{ name: "Zip", extensions: ["zip"] }],
-          title: tr("saveTransfer.importDialogTitle"),
-          kind: "saveImport",
-        });
-        if (!picked?.[0]) return;
-        setImportState({ open: true, initialPath: picked[0] });
-      } catch (e) {
-        toast.error(e);
+    if (pickingImport) return;
+    setPickingImport(true);
+    try {
+      if (api.isTauri()) {
+        try {
+          const picked = await pickPaths({
+            multiple: false,
+            filters: [{ name: "Zip", extensions: ["zip"] }],
+            title: tr("saveTransfer.importDialogTitle"),
+            kind: "saveImport",
+          });
+          if (!picked?.[0]) return;
+          setImportState({ open: true, initialPath: picked[0] });
+        } catch (e) {
+          toast.error(e);
+        }
+        return;
       }
-      return;
+      const m = await api.loadMock();
+      const queued = m.mockConsumeTransferPick();
+      setImportState({ open: true, initialPath: queued });
+    } finally {
+      setPickingImport(false);
     }
-    const m = await api.loadMock();
-    const queued = m.mockConsumeTransferPick();
-    setImportState({ open: true, initialPath: queued });
   };
 
   const refreshAfterTransfer = () => {
@@ -110,7 +119,7 @@ export function SaveTransferCard({
           <Button
             size="s"
             icon={<FolderOpen />}
-            disabled={running}
+            disabled={running || pickingImport}
             title={running ? tr("saveArchives.closeGame") : undefined}
             onClick={() => void handleOpenImport()}
             data-testid="save-transfer-import-btn"
@@ -249,9 +258,9 @@ export function ExportTransferModal({
           </Button>
           <Button
             variant="primary"
-            data-autofocus
+            data-autofocus={!running && !!summary && totalFiles > 0 ? "" : undefined}
             loading={exportMut.isPending}
-            disabled={running || totalFiles === 0}
+            disabled={running || !summary || totalFiles === 0}
             title={running ? tr("saveArchives.closeGame") : undefined}
             onClick={() => exportMut.mutate()}
             data-testid="save-transfer-export-submit"
@@ -277,36 +286,42 @@ export function ExportTransferModal({
             ]}
           />
         </Field>
-        <KeyValue
-          rows={[
-            [
-              tr("saveTransfer.charDataLabel"),
-              `${tr("saves.fileCount", { count: charFiles })} (${fmtBytes(charBytes)})`,
-            ],
-            [
-              tr("saveTransfer.worldDataLabel"),
-              `${tr("saves.fileCount", { count: worldFiles })} (${fmtBytes(worldBytes)})`,
-            ],
-            scope === "full" && [
-              tr("saveTransfer.vanillaSavesLabel"),
-              `${tr("saves.fileCount", { count: saveFiles })} (${fmtBytes(saveBytes)})`,
-            ],
-            summary?.profile && [
-              tr("saveTransfer.profileLabel"),
-              summary.profile.isolatedSaves
-                ? `${summary.profile.name} (${tr("profileSaves.modeIsolated")})`
-                : summary.profile.name,
-            ],
-            [
-              tr("saveTransfer.totalLabel"),
-              `${tr("saves.fileCount", { count: totalFiles })} (${fmtBytes(totalBytes)})`,
-            ],
-          ]}
-        />
-        {totalFiles === 0 && (
-          <div data-testid="save-transfer-empty-warn">
-            <Banner tone="info">{tr("saveTransfer.nothingToExport")}</Banner>
-          </div>
+        {!summary ? (
+          <Skeleton lines={3} />
+        ) : (
+          <>
+            <KeyValue
+              rows={[
+                [
+                  tr("saveTransfer.charDataLabel"),
+                  `${tr("saves.fileCount", { count: charFiles })} (${fmtBytes(charBytes)})`,
+                ],
+                [
+                  tr("saveTransfer.worldDataLabel"),
+                  `${tr("saves.fileCount", { count: worldFiles })} (${fmtBytes(worldBytes)})`,
+                ],
+                scope === "full" && [
+                  tr("saveTransfer.vanillaSavesLabel"),
+                  `${tr("saves.fileCount", { count: saveFiles })} (${fmtBytes(saveBytes)})`,
+                ],
+                summary.profile && [
+                  tr("saveTransfer.profileLabel"),
+                  summary.profile.isolatedSaves
+                    ? `${summary.profile.name} (${tr("profileSaves.modeIsolated")})`
+                    : summary.profile.name,
+                ],
+                [
+                  tr("saveTransfer.totalLabel"),
+                  `${tr("saves.fileCount", { count: totalFiles })} (${fmtBytes(totalBytes)})`,
+                ],
+              ]}
+            />
+            {totalFiles === 0 && (
+              <div data-testid="save-transfer-empty-warn">
+                <Banner tone="info">{tr("saveTransfer.nothingToExport")}</Banner>
+              </div>
+            )}
+          </>
         )}
       </div>
     </Modal>
@@ -333,6 +348,7 @@ export function ImportTransferModal({
   const [path, setPath] = useState(initialPath ?? "");
   const [draftPath, setDraftPath] = useState(initialPath ?? "");
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -355,29 +371,39 @@ export function ImportTransferModal({
   const selectPath = (next: string) => {
     const trimmed = next.trim();
     if (!trimmed) return;
-    setPath(trimmed);
     setDraftPath(trimmed);
     setConfirmOverwrite(false);
+    if (trimmed === path) {
+      void inspectQ.refetch();
+    } else {
+      setPath(trimmed);
+    }
   };
 
   const chooseFile = async () => {
-    if (api.isTauri()) {
-      try {
-        const picked = await pickPaths({
-          multiple: false,
-          filters: [{ name: "Zip", extensions: ["zip"] }],
-          title: tr("saveTransfer.importDialogTitle"),
-          kind: "saveImport",
-        });
-        if (picked?.[0]) selectPath(picked[0]);
-      } catch (e) {
-        toast.error(e);
+    if (picking) return;
+    setPicking(true);
+    try {
+      if (api.isTauri()) {
+        try {
+          const picked = await pickPaths({
+            multiple: false,
+            filters: [{ name: "Zip", extensions: ["zip"] }],
+            title: tr("saveTransfer.importDialogTitle"),
+            kind: "saveImport",
+          });
+          if (picked?.[0]) selectPath(picked[0]);
+        } catch (e) {
+          toast.error(e);
+        }
+        return;
       }
-      return;
+      const m = await api.loadMock();
+      const queued = m.mockConsumeTransferPick();
+      if (queued) selectPath(queued);
+    } finally {
+      setPicking(false);
     }
-    const m = await api.loadMock();
-    const queued = m.mockConsumeTransferPick();
-    if (queued) selectPath(queued);
   };
 
   const inspect = inspectQ.data;
@@ -398,13 +424,19 @@ export function ImportTransferModal({
       onDone();
       onClose();
     },
-    onError: (e) => toast.error(e),
+    onError: (e) => {
+      toast.error(e);
+      if (e && typeof e === "object" && "code" in e && e.code === "conflict") {
+        setConfirmOverwrite(false);
+        void inspectQ.refetch();
+      }
+    },
   });
 
   const blocked =
     running ||
     !path.trim() ||
-    inspectQ.isPending ||
+    inspectQ.isFetching ||
     !!inspectQ.error ||
     !inspect ||
     needsOverwriteConfirm;
@@ -446,7 +478,7 @@ export function ImportTransferModal({
               <Button
                 size="s"
                 variant="ghost"
-                disabled={importMut.isPending}
+                disabled={importMut.isPending || picking}
                 onClick={() => void chooseFile()}
                 data-testid="save-transfer-pick-another"
               >
@@ -510,13 +542,13 @@ export function ImportTransferModal({
           </div>
         )}
 
-        {path && inspectQ.isPending && (
+        {path && inspectQ.isFetching && (
           <div data-testid="save-transfer-inspecting">
             <Skeleton lines={4} />
           </div>
         )}
 
-        {path && inspectQ.error && (
+        {path && !inspectQ.isFetching && inspectQ.error && (
           <div data-testid="save-transfer-inspect-error">
             <Banner tone="err" title={tr("saveTransfer.inspectRefusedTitle")}>
               {errorText(inspectQ.error)}
@@ -524,7 +556,7 @@ export function ImportTransferModal({
           </div>
         )}
 
-        {inspect && (
+        {inspect && !inspectQ.isFetching && (
           <div className="k-stack" style={{ gap: 12 }} data-testid="save-transfer-preview">
             {inspect.crossPlatform && (
               <Banner tone="info">
