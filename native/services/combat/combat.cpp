@@ -41,6 +41,7 @@
 #include "max_health_core.h"
 #include "gate_binder.h"
 #include "damage_core.h"
+#include "damaged_capture.h"
 #include "hold_filter.h"
 #include "reflected_hit.h"
 #include "inline_hit.h"
@@ -186,6 +187,8 @@ struct Held {
     uint64_t step;
     uint64_t request;  // damage() id for AS_GAME_HIT requests, else 0
     HitBuf rec;
+    uint32_t program_id = 0;
+    bool has_damage_parts = false;
     float damage_parts[KILN_DAMAGE_TYPES] = {};
 };
 struct Request {
@@ -215,6 +218,8 @@ std::unordered_map<uint64_t, ReqState> g_req_state;
 std::unordered_map<uint32_t, uint64_t> g_req_by_impact;
 std::vector<uint64_t> g_injected;  // damage() requests put into the list by the running conclusion
 std::vector<KilnCombatEvent> g_damaged;
+kc::damaged::ActiveLandings g_active_landings;
+std::vector<kc::damaged::DamagedParts> g_damaged_parts;
 std::unordered_map<uint32_t, Kill> g_kills;
 std::vector<uint32_t> g_died;                                           // the game's EntityDiedEvents
 std::unordered_map<uint32_t, uint64_t> g_dying;                         // may have died (killing blow, set 0) -> step
@@ -396,6 +401,8 @@ PendingImpacts pending_impacts() {
 void before_conclusion(void* sys, const kc::damage::Landings& parts) {
     std::lock_guard lock(g_mu);
     const uint64_t step = g_step.load();
+    g_active_landings.clear();
+    std::unordered_set<uint64_t> held_groups;
     if (g_holding.load()) {
         const PendingImpacts pending = pending_impacts();
         uint8_t* data = nullptr;
@@ -433,7 +440,13 @@ void before_conclusion(void* sys, const kc::damage::Landings& parts) {
                     if (copy_bytes(h.rec.b, rec, static_cast<size_t>(H.size))) {
                         const uint64_t key = hit_group(rec, H);
                         for (const auto& p : parts)
-                            if (p.group == key) { std::memcpy(h.damage_parts, p.final_value, sizeof h.damage_parts); break; }
+                            if (p.group == key) {
+                                h.program_id = p.program_id;
+                                h.has_damage_parts = true;
+                                std::memcpy(h.damage_parts, p.final_value, sizeof h.damage_parts);
+                                break;
+                            }
+                        held_groups.insert(key);
                         g_held_new.push_back(h);
                         c_held.fetch_add(1, std::memory_order_relaxed);
                         continue;
@@ -445,6 +458,7 @@ void before_conclusion(void* sys, const kc::damage::Landings& parts) {
             if (kept != count) write_count(sys, kept);
         }
     }
+    kc::damaged::stage_unheld(g_active_landings, parts, held_groups);
     // Hits held earlier that no Pre has looked at for two steps (listener gone, Pre not running) go back unchanged.
     for (auto it = g_held_new.begin(); it != g_held_new.end();) {
         if (step > it->step + 2) {
@@ -455,7 +469,10 @@ void before_conclusion(void* sys, const kc::damage::Landings& parts) {
         }
     }
     for (auto& h : g_release) {
-        if (inject(sys, h.rec)) c_released.fetch_add(1, std::memory_order_relaxed);
+        if (inject(sys, h.rec)) {
+            c_released.fetch_add(1, std::memory_order_relaxed);
+            if (!h.request) kc::damaged::stage_released(g_active_landings, hit_group(h.rec.b, H), h.program_id, h.has_damage_parts, h.damage_parts);
+        }
         if (h.request) {
             auto s = g_req_state.find(h.request);
             if (s != g_req_state.end() && s->second.st.state == KILN_HIT_HELD) {
@@ -528,6 +545,7 @@ void after_conclusion() {
         s->second.st.steps = static_cast<uint32_t>(step - s->second.step_req);
     }
     g_injected.clear();
+    g_active_landings.clear();
 }
 
 // kiln.combat.damage: the step's fresh pending list (nothing held, released or injected yet) gets the damage handlers
@@ -882,7 +900,8 @@ void __fastcall hk_apply_hit(uint8_t* prop, void* handle, void* ctx, uint8_t* hi
     if (before >= 0 && (interest & KILN_COMBAT_MASK(KILN_COMBAT_DAMAGED)) && g_damaged.size() < 20000) {
         KilnCombatEvent ev = blank(KILN_COMBAT_DAMAGED);
         HitBuf copy;
-        if (copy_bytes(copy.b, hit, static_cast<size_t>(H.size))) fill_from_hit(ev, copy.b);
+        const bool copied = copy_bytes(copy.b, hit, static_cast<size_t>(H.size));
+        if (copied) fill_from_hit(ev, copy.b);
         ev.target = target;  // the entity whose health changed (each hierarchy level reports itself)
         ev.amount = after >= 0 ? before - after : -hc;
         ev.health_before = before;
@@ -891,6 +910,7 @@ void __fastcall hk_apply_hit(uint8_t* prop, void* handle, void* ctx, uint8_t* hi
         ev.lethal = killing;
         if (killing) ev.hit_flags |= HB.killing_blow;  // 0 on a build without WasKillingBlow: `lethal` still says it
         ev.id = g_next_id++;
+        if (copied) kc::damaged::attach_damaged(g_active_landings, hit_group(copy.b, H), kiln, ev, g_damaged_parts);
         g_damaged.push_back(ev);
     }
 }
@@ -1046,6 +1066,8 @@ void reset_world(const char* why) {
         g_requests.clear();
         g_injected.clear();
         g_damaged.clear();
+        g_active_landings.clear();
+        g_damaged_parts.clear();
         g_kills.clear();
         g_died.clear();
         g_dying.clear();
@@ -1346,11 +1368,13 @@ void on_pre_impl(const KilnTickInfo* tick) {
     const uint32_t interest = fn ? g_interest.load() : 0;
     std::vector<Held> held;
     std::vector<KilnCombatEvent> events;
+    std::vector<kc::damaged::DamagedParts> damaged_parts;
     std::vector<uint32_t> died;
     {
         std::lock_guard lock(g_mu);
         held.swap(g_held_new);
         events.swap(g_damaged);
+        damaged_parts.swap(g_damaged_parts);
         died.swap(g_died);
         // Prune memory.
         const uint64_t step = tick->step;
@@ -1369,6 +1393,8 @@ void on_pre_impl(const KilnTickInfo* tick) {
     if (!(interest & KILN_COMBAT_MASK(KILN_COMBAT_DAMAGED))) events.clear();
 
     kc::damage::clear_events();
+    if (interest & KILN_COMBAT_MASK(KILN_COMBAT_DAMAGED))
+        for (const auto& dp : damaged_parts) kc::damage::remember_event(dp.id, dp.final_value);
     // HURT / HEAL for held hits.
     std::vector<Group> groups;
     if (!held.empty()) {
@@ -1404,7 +1430,8 @@ void on_pre_impl(const KilnTickInfo* tick) {
             KilnCombatEvent ev = blank(kind);
             fill_from_hit(ev, r);
             ev.id = held[g.leader].id;
-            kc::damage::remember_event(ev.id, held[g.leader].damage_parts);
+            ev.program_id = held[g.leader].program_id;
+            if (held[g.leader].has_damage_parts) kc::damage::remember_event(ev.id, held[g.leader].damage_parts);
             ev.step = held[g.leader].step;
             ev.amount = std::abs(hc);
             ev.cause = KILN_HEAL_HIT;
@@ -1689,7 +1716,7 @@ void on_pre_impl(const KilnTickInfo* tick) {
     }
 
     kc::damage::clear_events();
-    kc::damage::capture_events((next & KILN_COMBAT_MASK(KILN_COMBAT_HURT)) != 0);
+    kc::damage::capture_events(kc::damaged::wants_damage_capture(next));
     // Apply HURT / HEAL decisions, then queue every held hit for this step's conclusion.
     std::lock_guard lock(g_mu);
     std::vector<bool> drop(held.size(), false);
@@ -2709,6 +2736,7 @@ void widen_interest(uint32_t mask) {
                           g_hits_ok;
         if (hold) began = !g_holding.exchange(true);
     }
+    if (on_tick() && kc::damaged::wants_damage_capture(next)) kc::damage::capture_events(true);
     if (next == old) return;
     if (began) LOGI("holding entity hits for the listener (interest 0x%x, a handler was added)", next);
     else LOGI("listener interest 0x%x (a handler was added)", next);

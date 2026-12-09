@@ -558,6 +558,19 @@ public static unsafe partial class Combat
     private static bool _sizeWarned;
     private static readonly HashSet<ulong> CanceledHits = new();
 
+    internal static Func<EntityId, EntityId, uint, EntityId>? OwnerPlayerResolver;
+
+    internal static EntityId ResolveOwnerPlayer(EntityId attacker, EntityId source, uint impactId)
+    {
+        var custom = OwnerPlayerResolver;
+        if (custom is not null)
+        {
+            var resolved = custom(attacker, source, impactId);
+            if (!resolved.IsNone) return resolved;
+        }
+        return attacker.IsPlayer ? attacker : EntityId.None;
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static uint OnEvents(CombatNative.Event* events, uint count, void* user)
     {
@@ -627,7 +640,7 @@ public static unsafe partial class Combat
                 break;
             }
             case CombatNative.Damaged when Events.HasSubscribers<EntityDamagedEvent>():
-                Events.Post(new EntityDamagedEvent(e));
+                Events.Post(new EntityDamagedEvent(e, DamageNative.Parts(e.Id)));
                 break;
             case CombatNative.Died when Events.HasSubscribers<EntityDeathEvent>():
                 Events.Post(new EntityDeathEvent(e));

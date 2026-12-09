@@ -17,7 +17,7 @@
  *   final       susceptible after the target's armour (Armor_*_Mod, then ArmorPoints_* per type, not below 0).
  * The health change is round_half_away(|healing| - sum of the other twelve): negative for damage.
  *
- * While a dispatcher or hurt-event subscriber is present, the six mid links read those parts in every applyDamage call, and the dispatcher runs once
+ * While a dispatcher or HURT/HEAL/DAMAGED event subscriber is present, the six mid links read those parts in every applyDamage call, and the dispatcher runs once
  * for each hit that LANDS: in impact_hit_conclusion, before the game applies the step's pending hits (and before kiln.combat
  * holds them for EntityHurtEvent), for the hit the conclusion will apply of each merge group (root target and impact: the
  * one with the largest abs(healthChange), the first of equals), never for a repeat the game skips (ignoreConsecutiveHits
@@ -33,7 +33,7 @@
  * Threads: the dispatcher runs on the thread that runs the game's impact_hit_conclusion (a worker of the server world's
  * step), inside the simulation step: it must not block or call tick-only functions. set_dispatcher on the tick thread
  * (it installs six kiln.hooks mid links inside applyDamage the first time a dispatcher is set; nothing is hooked
- * before (hurt-event subscribers also enable native-only capture for event_parts); it needs kiln.combat's conclusion hook, sigdb combat.hits); status on any thread. Server worlds: a dedicated
+ * before (HURT/HEAL/DAMAGED subscribers also enable native-only capture for event_parts); it needs kiln.combat's conclusion hook, sigdb combat.hits); status on any thread. Server worlds: a dedicated
  * server, or a client that hosts its own game (its server world runs applyDamage and the conclusion; a joined client
  * runs neither).
  *
@@ -123,7 +123,7 @@ typedef struct KilnCombatDamageApi {
     KilnResult(KILN_CALL* set_dispatcher)(KilnDamageFn fn, void* user);
     /* What the service is doing now: whether it is available and installed, its counters and why not. Any thread. */
     KilnResult(KILN_CALL* status)(KilnDamageStatus* out);
-    /* Original post-armour type weights for a held combat event id, available only during the listener call. Tick
+    /* Original post-armour type weights for a held or damaged combat event id, available only during the listener call. Tick
      * thread. Copies KILN_DAMAGE_TYPES floats; NOT_FOUND when no applyDamage parts exist (e.g. Kiln true damage). Callers scale
      * them to the event's current amount; no field or stride of the existing kiln.combat event ABI changes. */
     KilnResult(KILN_CALL* event_parts)(uint64_t event_id, float* out, uint32_t count);

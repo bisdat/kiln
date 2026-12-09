@@ -71,7 +71,7 @@ internal static unsafe class CombatAbi
         public Vec3 Direction;
         public float FallDistance, FallFraction;
         public byte PushBack, Cause, R2, R3;
-        public uint R4;
+        public uint ProgramId;
     }
 
     [StructLayout(LayoutKind.Sequential)]

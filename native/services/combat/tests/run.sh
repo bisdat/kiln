@@ -107,6 +107,9 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread "$here/shelter_te
 # what it may change (eax, the crit byte) and what is never touched; ASan/UBSan
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../../core/abi" "$here/damage_test.cpp" -o "$out/damage-test"
 "$out/damage-test"
+# EntityDamagedEvent program_id and post-armour type-weight capture across unheld, held, weakspot and Kiln hits
+g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../../core/abi" "$here/damaged_events_test.cpp" -o "$out/damaged-events-test"
+"$out/damaged-events-test"
 
 # Read-only environment observations: real slice-wrap coordinator and owner-draining subscriptions.
 sed -n '/^void KILN_CALL on_world_event(/,/^}/p' "$here/../combat.cpp" > "$out/environment_world_event.h"

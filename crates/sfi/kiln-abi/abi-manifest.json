@@ -1828,6 +1828,7 @@
             "origin": 58,
             "part": 20,
             "position": 72,
+            "program_id": 140,
             "push_back": 136,
             "reaction": 54,
             "reserved": 62,
@@ -1996,7 +1997,7 @@
           "size": 32
         }
       },
-      "sha256": "9bdc0031d1524f3650ee3dea7c79aeb2e84ff0037e4b73f280114adbbbea7b4a"
+      "sha256": "f5462aaa90c14182384cb62ab92f12bc59542f46c02482492004c0647c8d93e4"
     },
     "native/core/abi/services/kiln_combat_damage.h": {
       "function_macros": [],
@@ -2065,7 +2066,7 @@
           "size": 256
         }
       },
-      "sha256": "5e9c1cb8946a01b7384c49ebbc3d2228315dc04b3d893c24ba39eb88ba331fb7"
+      "sha256": "c95bbaec6c088d54b6093c5180d7f7e11bd01047a7843d96cc5d138c2beca215"
     },
     "native/core/abi/services/kiln_combat_hostility.h": {
       "function_macros": [],
@@ -14100,7 +14101,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "42340f58321881284e119de522c7f5700407ac11587ed652ea2b4005f3517e9c",
+    "src/layout.rs": "8cd56230c8dbc19bbcdf9422aa889bba54c031414ae05cb39e8f33620122376b",
     "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
     "src/services/kiln_action_speed.rs": "a06289a6762a788439d26ef4beb86f3918103f0db1492a41f3e1441dfef246b2",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -14119,7 +14120,7 @@
     "src/services/kiln_client_crosshair.rs": "09a1563a385122b9a6c5952bc016876c03c4c72a31fe41ef76ccff8702a27dda",
     "src/services/kiln_client_game_input.rs": "f3c09a9f48c6039ed583293afa8f640c9f44b2a816164cecba22638211c07a2a",
     "src/services/kiln_client_skill_input.rs": "125cc4cba2d3500ec8968e9f439eed401ebafd3f65615b89d5b2a4e95c7e96f5",
-    "src/services/kiln_combat.rs": "c06956c82a22ed3a709302ac644d7c43c0fad6af47900da6f2eb37d8039c08b0",
+    "src/services/kiln_combat.rs": "50fd6a0c704bfdcda83e65184d2c443b47e63d91f43eec947cb87757c1fd1532",
     "src/services/kiln_combat_damage.rs": "2dde09c4e2270751f57bb3c50b3c5904f2c395d5043a86e90a5533ab01c90073",
     "src/services/kiln_combat_hostility.rs": "d8f6cf1dbe9b38b4d8be20738b07c05dee1f3bd4085f1f047eca4f3acb87fa0b",
     "src/services/kiln_combat_shelter.rs": "dcff034c19d3adafcabcd8c60bc8054adaec731df566a0ae6aee1926577b964a",
