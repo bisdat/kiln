@@ -5458,6 +5458,8 @@
       "other": "Pominięto {count} pliku"
     },
     "failed": "Nie udało się odczytać raportu",
+    "loading": "Sprawdzam logi i pliki do raportu...",
+    "timedOut": "Odczyt raportu trwał zbyt długo. Ponów próbę lub kliknij Zapisz, aby zapisać raport bezpośrednio.",
     "view": "Pokaż summary.txt",
     "hideSummary": "Ukryj summary.txt",
     "viewTitle": "summary.txt",

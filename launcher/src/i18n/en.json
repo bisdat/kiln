@@ -5246,6 +5246,8 @@
       "other": "{count} files left out"
     },
     "failed": "The report could not be read",
+    "loading": "Checking logs and files for the report...",
+    "timedOut": "Reading the report took too long. Retry, or click Save to write the report directly.",
     "view": "View summary.txt",
     "hideSummary": "Hide summary.txt",
     "viewTitle": "summary.txt",

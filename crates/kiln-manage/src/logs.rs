@@ -201,8 +201,8 @@ pub fn read_path(path: &Path, offset: Option<u64>, max_bytes: Option<u64>) -> Re
     };
     let want = (size - start).min(max) as usize;
     f.seek(SeekFrom::Start(start))?;
-    let mut buf = vec![0u8; want];
-    f.read_exact(&mut buf)?;
+    let mut buf = Vec::with_capacity(want);
+    (&f).take(want as u64).read_to_end(&mut buf)?;
     let mut from = 0usize;
     if tail && start > 0 {
         // begin at the first full line (unless the chunk has no line break at all)

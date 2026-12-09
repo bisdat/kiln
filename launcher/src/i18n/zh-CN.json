@@ -4439,6 +4439,8 @@
       "other": "已排除 {count} 个文件"
     },
     "failed": "无法读取报告",
+    "loading": "正在检查报告所需的日志和文件...",
+    "timedOut": "读取报告耗时过长。请重试，或点击“保存”直接生成报告。",
     "view": "查看 summary.txt",
     "hideSummary": "收起 summary.txt",
     "viewTitle": "summary.txt",

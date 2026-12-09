@@ -4063,6 +4063,8 @@
       "other": "{count} fichiers retirés"
     },
     "failed": "Impossible de lire le rapport",
+    "loading": "Vérification des journaux et des fichiers du rapport...",
+    "timedOut": "La lecture du rapport a pris trop de temps. Réessayez ou cliquez sur Enregistrer pour écrire le rapport directement.",
     "view": "Voir summary.txt",
     "hideSummary": "Masquer summary.txt",
     "viewTitle": "summary.txt",

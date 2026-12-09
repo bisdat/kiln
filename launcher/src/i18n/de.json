@@ -4063,6 +4063,8 @@
       "other": "{count} Dateien weggelassen"
     },
     "failed": "Der Bericht konnte nicht gelesen werden",
+    "loading": "Logs und Dateien für den Bericht werden geprüft...",
+    "timedOut": "Das Lesen des Berichts hat zu lange gedauert. Versuche es erneut oder klicke auf Speichern, um den Bericht direkt zu schreiben.",
     "view": "summary.txt ansehen",
     "hideSummary": "summary.txt ausblenden",
     "viewTitle": "summary.txt",

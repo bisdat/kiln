@@ -4063,6 +4063,8 @@
       "other": "{count} archivos fuera"
     },
     "failed": "No se pudo leer el informe",
+    "loading": "Comprobando los registros y archivos del informe...",
+    "timedOut": "Leer el informe ha tardado demasiado. Reinténtalo o haz clic en Guardar para escribir el informe directamente.",
     "view": "Ver summary.txt",
     "hideSummary": "Ocultar summary.txt",
     "viewTitle": "summary.txt",
