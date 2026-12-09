@@ -293,16 +293,14 @@ TEST_CASE("api v14: find_pattern searches the exe's .text (or a named section), 
     CHECK(a->find_pattern(nullptr) == 0);
 }
 
-TEST_CASE("api sizes: find_pattern takes the v14 size (the end of rel32_tail, not sizeof); game_build likewise [differs?]") {
+TEST_CASE("api sizes: find_pattern takes the v14 size (the end of rel32_tail, not sizeof); game_build likewise") {
     // EMF takes a pattern whose size field is the v14 size (36: sizeof is 40 with the padding) and refuses 35. kiln-emf
-    // takes only sizeof(EmfPattern) (api_hooks.cpp, find()): a 36-byte pattern is refused as "bad EmfPattern". A mod
-    // built with emf.hpp or the header sets sizeof, so only a caller that counts the v14 end itself is refused.
+    // does the same (api_hooks.cpp, find()): bytes 36..39 are struct padding and are never read.
     Fixture f;
     const EmfApi* a = &f.table;
     EmfPattern p = pat("48 89 5C 24 08 57");
     p.size = kPatternV14Size;
-    CHECK(a->find_pattern(&p) == 0);  // EMF: at(0x1100)
-    CHECK(logged("bad EmfPattern"));
+    CHECK(a->find_pattern(&p) == at(0x1100));
     p.size = sizeof p;
     CHECK(a->find_pattern(&p) == at(0x1100));
     p.size = kPatternV14Size - 1;

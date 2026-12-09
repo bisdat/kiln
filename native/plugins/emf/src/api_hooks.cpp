@@ -13,6 +13,7 @@
 #include <intrin.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <fstream>
 #include <map>
 #include <vector>
@@ -265,7 +266,9 @@ bool parse_pattern(std::string_view s, std::vector<int16_t>* out, std::string* w
 }
 
 uintptr_t find(Mod* m, const EmfPattern* p, const char* fn) {
-    if (!p || p->size < sizeof(EmfPattern) || !p->bytes) return refuse(m, fn, "bad EmfPattern"), 0;
+    // v14 size: the end of rel32_tail (36). sizeof is 40 with trailing padding; nothing past rel32_tail is read.
+    constexpr size_t kPatternV14Size = offsetof(EmfPattern, rel32_tail) + sizeof(EmfPattern::rel32_tail);
+    if (!p || p->size < kPatternV14Size || !p->bytes) return refuse(m, fn, "bad EmfPattern"), 0;
     std::call_once(g_exe_once, load_exe);
     const std::string want = p->section ? p->section : ".text";
     const Section* sec = nullptr;
