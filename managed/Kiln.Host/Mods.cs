@@ -59,6 +59,9 @@ internal sealed class ModManagerOptions
     /// <summary><c>kiln/state/mods.json</c> for the launcher (schema/state-mods.schema.json), rewritten on every change.</summary>
     public string? ModsJsonFile { get; init; }
 
+    /// <summary>This start's <c>boot.json</c> <c>bootId</c> so the launcher can tell whether <c>mods.json</c> belongs to this boot.</summary>
+    public string? BootId { get; init; }
+
     /// <summary><c>kiln/state/settings-bounds.json</c>: the difficulty bounds kiln.settings widened for the values mods set outside
     /// the game's range, submitted at each start for the installed mods (SettingsBounds, dev.32); null: none.</summary>
     public string? SettingsBoundsFile { get; init; }
@@ -1966,6 +1969,7 @@ internal sealed partial class ModManager : IModsBackend, IDisposable
                 },
                 ["mods"] = list,
             };
+            if (!string.IsNullOrEmpty(_options.BootId)) doc["bootId"] = _options.BootId;
             System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
             File.WriteAllText(file + ".tmp", doc.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n");
             File.Move(file + ".tmp", file, overwrite: true);

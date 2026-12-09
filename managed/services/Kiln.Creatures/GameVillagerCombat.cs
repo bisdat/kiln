@@ -340,12 +340,16 @@ internal static unsafe class VillagerCombatCaps
 /// row <c>villagers.combat</c> is there from the start, also when no mod has used Kiln.Creatures yet (before, it came at
 /// Kiln.Creatures' first use, so a world whose mods only asked the row had none), and it follows the death guard, the brain
 /// gate and the worker skip every 25 steps (the brain gate's state changes after the start: kiln.world applies its stage in a
-/// later Pre). An order reports it at once as before.</summary>
+/// later Pre). An order reports it at once as before. It also registers Kiln's built-in <c>/creature</c> admin command.</summary>
 internal static class VillagerCombatStartup
 {
     internal static readonly ServiceCapRows Rows = new(VillagerCombat.Capability, static () => VillagerCombatCaps.Report(), everySteps: 25);
 
-    static VillagerCombatStartup() => Rows.Ensure();
+    static VillagerCombatStartup()
+    {
+        Rows.Ensure();
+        CreatureAdminCommands.Start();
+    }
 }
 
 /// <summary>kiln.log's <c>villagers.combat:</c> lines (since 0.2.0-dev.32.3, LL #52): a check's refusal when it starts or

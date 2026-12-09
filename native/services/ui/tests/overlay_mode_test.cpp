@@ -96,5 +96,18 @@ int main() {
     assert(check_on(-1, R"({"ui": {"overlayMemoryCheck": false})"));  // broken file: the default
     assert(!check_on(0, "") && !check_on(0, R"({"ui": {"overlayMemoryCheck": true}})") && !check_on(0, R"({"ui": {"overlayMemoryCheck": false}})"));
     assert(check_on(1, R"({"ui": {"overlayMemoryCheck": false}})") && check_on(1, "") && check_on(1, R"({"ui": {"overlayMemoryCheck": true}})"));
+    // keybinds.json "bindings"."kiln.menu": defaults to Insert unless explicitly rebound
+    assert(menu_key_is_insert(""));
+    assert(menu_key_is_insert("{}"));
+    assert(menu_key_is_insert(R"({"bindings": {}})"));
+    assert(menu_key_is_insert(R"({"bindings": {"kiln.menu": "Insert"}})"));
+    assert(menu_key_is_insert(R"({"bindings": {"kiln.menu": "None"}})"));
+    assert(menu_key_is_insert(R"({"bindings": {"kiln.menu": ""}})"));
+    assert(menu_key_is_insert(R"({"bindings": {"kiln.menu": "WheelUp"}})"));
+    assert(menu_key_is_insert(R"({"bindings": {"kiln.menu": "Pad:A"}})"));
+    assert(menu_key_is_insert(R"({"bindings": {"kiln.menu": "Key45"}})"));
+    assert(!menu_key_is_insert(R"({"bindings": {"kiln.menu": "F8"}})"));
+    assert(!menu_key_is_insert(R"({"bindings": {"kiln.menu": "F8",}})"));
+    assert(!menu_key_is_insert("// comment\n{\"bindings\": {\"kiln.menu\": \"Home\"}}"));
     std::printf("overlay_mode: %u combinations passed, %u kiln.json settings, %u chat settings, %u memory-check settings\n", count, settings, chats, memory);
 }

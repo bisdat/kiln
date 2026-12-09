@@ -81,7 +81,10 @@ public sealed unsafe partial class UiDraw
     /// The game-look widget drawn last (after a <see cref="UiScrollList"/>: the list): what it did this frame
     /// (<see cref="UiWidgetState.GestureBegin"/> and <see cref="UiWidgetState.GestureEnd"/> frame one Undo step,
     /// <see cref="UiWidgetState.Submitted"/>, <see cref="UiWidgetState.Cancelled"/>), its hover and focus, its rectangle.
-    /// Default outside a draw callback or without kiln.ui.widgets. Experimental (KILNX033).
+    /// A clipped or scrolled-away widget still records its real screen-pixel rectangle and id with
+    /// <see cref="UiWidgetResult.None"/>; when the current window skips items (for example a collapsed window, a clipped
+    /// child or a hidden table column), this is cleared to default. <see cref="InfoTip"/> leaves it on the widget it is the
+    /// tip of. Default outside a draw callback or without kiln.ui.widgets. Experimental (KILNX033).
     /// </summary>
     [Experimental("KILNX033", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/analyzers.md#kilnx033")]
     public UiWidgetState LastWidget

@@ -21,6 +21,7 @@
 #include <bcrypt.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include "boot_internal.h"
 #include "boot_with_chain.h"
 #include "chain_status.h"
 #include "clr.h"
@@ -93,6 +94,7 @@ void unload_abandon() noexcept;
 namespace {
 
 bool g_booted = false;
+std::string g_boot_id;
 bool g_chain_started = false;  // start_proxy_chain ran (once per start, whatever it decided)
 bool g_chain_allowed = true;   // preserve the build decision even if boot throws before starting the chain
 PrepareChainFn g_prepare_chain = nullptr;
@@ -902,6 +904,7 @@ void boot() {
     const std::string started_utc = progress_state::utc_now_ms();
     // this boot's identity, before anything can write boot.json or capabilities.json (since 0.2.0-dev.32.17)
     f.boot_id = new_boot_id();
+    g_boot_id = f.boot_id;
     f.boot_started = started_utc;
     caps::set_boot(f.boot_id, f.boot_started);
     const std::string kiln_build = std::string(kVersion) + KILN_BUILD;
@@ -1137,8 +1140,18 @@ void boot() {
     }
 }
 
+KilnStr KILN_CALL internal_boot_id() {
+    return g_boot_id.empty() ? KilnStr{nullptr, 0} : KilnStr{g_boot_id.data(), g_boot_id.size()};
+}
+
+const KilnBootInternalApi g_boot_internal_api = {
+    {sizeof(KilnBootInternalApi), KILN_BOOT_INTERNAL_VERSION},
+    &internal_boot_id,
+};
+
 }  // namespace
 
+const KilnBootInternalApi* boot_internal_table() { return &g_boot_internal_api; }
 const KilnBootInfo& boot_info() { return g_boot_info; }
 
 }  // namespace kiln

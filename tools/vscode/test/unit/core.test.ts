@@ -4,7 +4,7 @@ import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Catalog, describeEntry, locateCatalog, stringAt } from "../../src/core/catalog";
+import { Catalog, catalogCompletions, describeEntry, locateCatalog, resolveForRefs, stringAt } from "../../src/core/catalog";
 import { sendControl } from "../../src/core/control";
 import { blankNonCode, findTests } from "../../src/core/csharpTests";
 import { globToRegExp, matchFiles } from "../../src/core/glob";
@@ -281,6 +281,68 @@ suite("glob and idrefs", () => {
     assert.equal(ix.match(["/m/assets/assets.json"], ["items", "add", 0, "base"], false), undefined);
     const custom = new IdRefIndex({ format: 1, refs: [{ files: ["**/x.json"], pointer: "/a~1b/*/c~0d", section: "items" }] });
     assert.equal(custom.match(["/x.json"], ["a/b", 2, "c~d"], false)?.section, "items");
+  });
+  test("schema/idrefs.json: template base and copyComponents donors separate bare templates from item: refs", () => {
+    const table = JSON.parse(fs.readFileSync(path.join(REPO, "schema", "idrefs.json"), "utf8"));
+    const ix = new IdRefIndex(table);
+    const cat = Catalog.load(path.join(FIX, "catalog", "client.json"));
+    const f = ["/m/content/pack.json"];
+    for (const jp of [
+      ["templates", "add", 0, "base"],
+      ["templates", "add", 0, "copyComponents", "Health"],
+    ]) {
+      const refs = ix.matchAll(f, jp, false);
+      assert.deepEqual(
+        refs.map((r) => r.section).sort(),
+        ["items", "templates"],
+        `${jp.join("/")} matches both items and templates`,
+      );
+      for (const r of refs) {
+        if (r.section === "templates") assert.ok(!r.forms?.includes("item:"), `${jp.join("/")} templates ref must not include item:`);
+        if (r.section === "items") assert.deepEqual(r.forms, ["item:"]);
+      }
+      const items = catalogCompletions(cat, refs, true);
+      const inserts = items.map((i) => i.insertText);
+      assert.ok(inserts.includes("Explosion_Test_1"), `${jp.join("/")} offers bare template name`);
+      assert.ok(!inserts.includes("item:Explosion_Test_1"), `${jp.join("/")} must not prefix templates with item:`);
+      assert.ok(inserts.includes("item:Test_Sword_T2"), `${jp.join("/")} offers item: from items catalog`);
+      assert.ok(!inserts.includes("Test_Sword_T2"), `${jp.join("/")} must not offer bare item names`);
+      assert.equal(items.find((i) => i.insertText === "Explosion_Test_1")?.section, "templates");
+      assert.equal(items.find((i) => i.insertText === "item:Test_Sword_T2")?.section, "items");
+      assert.ok(items.find((i) => i.insertText === "Explosion_Test_1")!.sortText.startsWith("0_"));
+      assert.ok(items.find((i) => i.insertText === "item:Test_Sword_T2")!.sortText.startsWith("1_"));
+
+      // Typing "item:" or "item:Sw" inside quotes keeps replacement range covering the whole string value,
+      // so accepting "item:Test_Sword_T2" never produces "item:item:Test_Sword_T2".
+      const swordSpec = items.find((i) => i.insertText === "item:Test_Sword_T2")!;
+      for (const line of ['"base": "item:"', '"base": "item:Sw"', '"base": "item:']) {
+        const str = stringAt(line, line.indexOf("item:") + 5)!;
+        const replaced = line.slice(0, str.start) + swordSpec.insertText + line.slice(str.end);
+        assert.equal(replaced.includes("item:item:"), false, `${line} -> ${replaced}`);
+        assert.ok(replaced.startsWith('"base": "item:Test_Sword_T2'), `${line} -> ${replaced}`);
+      }
+
+      // Hover resolution enforces bare templates vs item: items strictly.
+      assert.equal(resolveForRefs(cat, "Explosion_Test_1", refs)?.section, "templates");
+      assert.equal(resolveForRefs(cat, "item:Test_Sword_T2", refs)?.section, "items");
+      assert.equal(resolveForRefs(cat, "Test_Sword_T2", refs), undefined);
+      assert.equal(resolveForRefs(cat, "item:Explosion_Test_1", refs), undefined);
+      assert.equal(resolveForRefs(cat, "template:Explosion_Test_1", refs), undefined);
+
+      const unquoted = catalogCompletions(cat, refs, false).map((i) => i.insertText);
+      assert.ok(unquoted.includes('"Explosion_Test_1"'));
+      assert.ok(unquoted.includes('"item:Test_Sword_T2"'));
+    }
+
+    // Even if a table mixes bare template forms with `item:`, templates stay bare and `item:` uses items.
+    const mixed = catalogCompletions(
+      cat,
+      [{ files: ["**/content/*.json"], pointer: "/templates/add/*/base", section: "templates", forms: ["name", "id", "guid", "item:"] }],
+      true,
+    ).map((i) => i.insertText);
+    assert.ok(mixed.includes("Explosion_Test_1"));
+    assert.ok(!mixed.includes("item:Explosion_Test_1"));
+    assert.ok(mixed.includes("item:Test_Sword_T2"));
   });
 });
 

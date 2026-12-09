@@ -1,0 +1,331 @@
+{
+  "format": 1,
+  "side": "client",
+  "comment": "Native Backpack grid scrolling and >128 slot vector growth (kiln#206, contributed by sdfox945; docs/kiln/ui.md, docs/re/game-ui.md). The local inventory model holds inline vectors of 128 generic slot indices (+bp.model_indices) and 128 item views (+bp.model_views) with no allocator, and the Backpack tab collects filtered views into a third 128-item stack vector (BackpackCollectSlots). Supplying a bounded tagged allocator through the game's allocator vtable lets the game's own resize and teardown paths grow and free them. The Backpack builder draws its grid slots in one call to ui/BackpackGridDraw between BackpackGridDrawCall and BackpackGridAfterDraw (+14 bytes), before drawing the two action bars separately; wrapping that call in the game's own scroll view bounds the grid height with BackpackNodeFixedHeight while keeping both action bars visible.",
+  "symbols": {
+    "ui/BackpackLocalModelFill": {
+      "find": [
+        {
+          "pattern": "48 8B CF 48 8B 85 18 01 00 00 48 89 85 00 05 00 00 E8 {ui/BackpackModelFill:rel32} 48 8B 8D 18 01 00 00 0F B6 87 34 6B 00 00",
+          "offset": 17
+        }
+      ]
+    },
+    "ui/BackpackModelCtor": {
+      "find": [
+        {
+          "pattern": "45 33 C0 48 C7 41 {ui/bp.model_indices_cap:d8} {ui/bp.inline_cap:d32} 4C 89 41 {ui/bp.model_indices_alloc:d8} 48 8D 41 {ui/bp.model_indices_inline:d8} 48 89 41 {ui/bp.model_indices:d8} 4C 8D 0D {ui/BackpackViewsGrow:rel32} 4C 89 41 {ui/bp.model_indices_count:d8} 48 8D 05 ?? ?? ?? ?? 48 89 41 {ui/bp.model_indices_grow:d8} 48 8D 91 ?? ?? 00 00 44 88 81 ?? ?? 00 00 48 8D 81 {ui/bp.model_views_inline:d32} 48 89 81 {ui/bp.model_views:d32} B8 27 00 00 00 4C 89 81 {ui/bp.model_views_alloc:d32} 4C 89 81 {ui/bp.model_views_count:d32} 48 C7 81 {ui/bp.model_views_cap:d32} {ui/bp.inline_cap:d32} 4C 89 89 {ui/bp.model_views_grow:d32}"
+        }
+      ]
+    },
+    "@ui/BackpackViewsGrow.resize": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/BackpackViewsGrow",
+            "size": 72
+          },
+          "pattern": "45 0F B6 C1 E9 {ui/BackpackViewsResize:rel32}"
+        }
+      ]
+    },
+    "@ui/BackpackViewsResize.layout": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/BackpackViewsResize",
+            "size": 420
+          },
+          "pattern": "48 85 F6 75 04 33 DB EB ?? 48 3B F2 77 06 48 8D 59 {ui/bp.vec_inline:d8}"
+        },
+        {
+          "scope": {
+            "symbol": "ui/BackpackViewsResize",
+            "size": 420
+          },
+          "pattern": "48 8B 41 {ui/bp.vec_alloc:d8} 48 8B C8 48 83 E1 FE 75 ?? 45 84 C0 0F 84 ?? ?? ?? ?? EB ?? A8 {ui/bp.alloc_tag:d8} 75 ?? 45 84 C0 0F 84 ?? ?? ?? ?? EB ?? 48 8D 14 F6 48 C1 E2 03 45 84 C0 41 B8 {ui/bp.alloc_align:d32} 74 ?? 4C 8D 4C 24 ?? C6 44 24 ?? 00 E8 {ui/BackpackAllocCall:rel32}"
+        },
+        {
+          "scope": {
+            "symbol": "ui/BackpackViewsResize",
+            "size": 420
+          },
+          "pattern": "48 85 ED 74 ?? 49 81 FF {ui/bp.inline_cap:d32} 76 ?? 48 8B 4F {ui/bp.vec_alloc:d8} 48 8B D5 48 83 E1 FE E8 {ui/BackpackFreeCall:rel32} 48 89 1F 4C 89 77 {ui/bp.vec_count:d8} 48 89 77 {ui/bp.vec_cap:d8}"
+        }
+      ]
+    },
+    "@ui/BackpackAllocSlot": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/BackpackAllocCall",
+            "size": 32
+          },
+          "pattern": "48 83 EC ?? 41 0F B6 01 4C 8B 09 88 44 24 ?? 4D 8B 51 {ui/bp.alloc_slot:d8} 41 B1 04 41 FF D2"
+        }
+      ]
+    },
+    "@ui/BackpackFreeSlot": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/BackpackFreeCall",
+            "size": 16
+          },
+          "pattern": "48 8B 01 45 33 C0 48 FF 60 {ui/bp.free_slot:d8}"
+        }
+      ]
+    },
+    "ui/BackpackCollectSlots": {
+      "find": [
+        {
+          "pattern": "66 89 4C 24 79 49 8B CF 48 89 45 88 44 88 6C 24 58 E8 {ui/BackpackSlotCollector:rel32} 48 8B 45 D0 41 0F 28 CF 4C 8B B5 58 07 00 00",
+          "offset": 17
+        }
+      ]
+    },
+    "@ui/BackpackCollectSlots.vec": {
+      "find": [
+        {
+          "pattern": "33 C9 48 C7 85 ?? ?? 00 00 {ui/bp.inline_cap:d32} 48 8D 85 ?? ?? 00 00 48 89 8D ?? ?? 00 00 48 89 85 ?? ?? 00 00 4C 8D 4C 24 ?? 48 8D 05 {ui/BackpackViewsGrow:rel32} 48 89 8D ?? ?? 00 00 48 89 85 ?? ?? 00 00 4C 8D 45 ?? 49 8B 47 {ui/bp.model_indices:d8} 48 8D 95 ?? ?? 00 00 48 89 45 ?? 49 8B 47 {ui/bp.model_indices_count:d8}"
+        }
+      ]
+    },
+    "@ui/BackpackSlotCollector.stride": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/BackpackSlotCollector",
+            "size": 1536
+          },
+          "pattern": "48 85 D2 74 ?? 48 8B 83 ?? ?? 00 00 39 30 0F 84 ?? ?? ?? ?? 48 FF C1 48 83 C0 {ui/bp.item_view_bytes:d8} 48 3B CA 72"
+        }
+      ]
+    },
+    "ui/BackpackGridDrawCall": {
+      "find": [
+        {
+          "pattern": "4D 8B C6 48 8B D7 49 8B CF E8 {ui/BackpackGridDraw:rel32} 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 0F C6 F6 AA",
+          "offset": 0
+        }
+      ]
+    },
+    "ui/BackpackGridAfterDraw": {
+      "find": [
+        {
+          "pattern": "4D 8B C6 48 8B D7 49 8B CF E8 {ui/BackpackGridDraw:rel32} 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 0F C6 F6 AA",
+          "offset": 14
+        }
+      ]
+    },
+    "@ui/BackpackBuilder.layout": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/BackpackCollectSlots",
+            "size": 1792
+          },
+          "pattern": "48 8B 4D {ui/bp.root_node:d8} E8 ?? ?? ?? ?? 48 8B 8D ?? ?? 00 00 F3 0F 10 48 08 E8"
+        },
+        {
+          "scope": {
+            "symbol": "ui/BackpackCollectSlots",
+            "size": 1792
+          },
+          "pattern": "66 44 89 AD ?? ?? 00 00 C6 85 ?? ?? 00 00 {ui/bp.expected_columns:d8} 44 88 AD ?? ?? 00 00 48 8B 88"
+        },
+        {
+          "scope": {
+            "symbol": "ui/BackpackCollectSlots",
+            "size": 1792
+          },
+          "pattern": "48 8B 8D {ui/bp.grid_node:d32} E8 ?? ?? ?? ?? 48 8B 8D {ui/bp.grid_node:d32} F3 44 0F 11 85 ?? ?? 00 00 48 8B 95 ?? ?? 00 00 0F 10 30 E8 ?? ?? ?? ?? 4D 8B C6 48 8B D7 49 8B CF E8"
+        }
+      ]
+    },
+    "@ui/BackpackGridDraw.group": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/BackpackGridDraw",
+            "size": 600
+          },
+          "pattern": "F2 0F 10 47 ?? 4C 8D 85 ?? ?? 00 00 0F B6 57 {ui/bp.group_columns:d8} 45 33 C9 48 8B 4D"
+        },
+        {
+          "scope": {
+            "symbol": "ui/BackpackGridDraw",
+            "size": 600
+          },
+          "pattern": "0F B6 47 {ui/bp.group_kind:d8} 4C 89 AC 24 ?? ?? 00 00 3C {ui/bp.actionbar_a:d8} 0F 84 ?? ?? ?? ?? 3C {ui/bp.actionbar_b:d8} 0F 84"
+        },
+        {
+          "scope": {
+            "symbol": "ui/BackpackGridDraw",
+            "size": 600
+          },
+          "pattern": "45 32 ED 45 33 E4 4C 39 67 {ui/bp.group_slots:d8} 0F 86"
+        }
+      ]
+    },
+    "@ui/BackpackScrollParams.begin": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ScrollLayoutBegin",
+            "size": 320
+          },
+          "pattern": "48 8D 5F {ui/bp.layout_params:d8} 4C 89 6F ?? 48 8B CB 44 88 6F ?? 44 88 6F ?? E8"
+        }
+      ]
+    },
+    "@ui/BackpackScrollParams.end": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ScrollLayoutEnd",
+            "size": 2304
+          },
+          "pattern": "88 4D ?? 88 4D ?? 38 8F {ui/bp.layout_global_focus:d32} 75 04 48 8D 5F"
+        },
+        {
+          "scope": {
+            "symbol": "ui/ScrollLayoutEnd",
+            "size": 2304
+          },
+          "pattern": "48 8B 05 ?? ?? ?? ?? 44 0F B6 8F {ui/bp.layout_consume_input:d32} 48 8B 4B 08 48 8B 50 10 44 38 67 28 75 ?? C7 45 ?? 01 00 6E 00"
+        },
+        {
+          "scope": {
+            "symbol": "ui/ScrollLayoutEnd",
+            "size": 2304
+          },
+          "pattern": "45 33 F6 0F 57 C0 41 8B CE 44 38 B7 {ui/bp.layout_content_drag:d32} 0F 84"
+        }
+      ]
+    },
+    "ui/BackpackNodeFixedHeight": {
+      "find": [
+        {
+          "pattern": "0F 57 C0 C7 81 94 00 00 00 00 00 00 00 F3 0F 5F C8 F3 0F 11 49 7C F3 0F 11 89 8C 00 00 00 F3 0F 11 89 84 00 00 00 C3"
+        }
+      ]
+    }
+  },
+  "constants": {
+    "ui/bp.model_indices": { "min_votes": 2 },
+    "ui/bp.model_indices_count": { "min_votes": 2 },
+    "ui/bp.model_indices_cap": { "min_votes": 1 },
+    "ui/bp.model_indices_grow": { "min_votes": 1 },
+    "ui/bp.model_indices_alloc": { "min_votes": 1 },
+    "ui/bp.model_indices_inline": { "min_votes": 1 },
+    "ui/bp.model_views": { "min_votes": 1 },
+    "ui/bp.model_views_count": { "min_votes": 1 },
+    "ui/bp.model_views_cap": { "min_votes": 1 },
+    "ui/bp.model_views_grow": { "min_votes": 1 },
+    "ui/bp.model_views_alloc": { "min_votes": 1 },
+    "ui/bp.model_views_inline": { "min_votes": 1 },
+    "ui/bp.vec_count": { "min_votes": 1 },
+    "ui/bp.vec_cap": { "min_votes": 1 },
+    "ui/bp.vec_alloc": { "min_votes": 2 },
+    "ui/bp.vec_inline": { "min_votes": 1 },
+    "ui/bp.inline_cap": { "min_votes": 4 },
+    "ui/bp.item_view_bytes": { "min_votes": 1 },
+    "ui/bp.alloc_slot": { "min_votes": 1 },
+    "ui/bp.free_slot": { "min_votes": 1 },
+    "ui/bp.alloc_tag": { "min_votes": 1 },
+    "ui/bp.alloc_align": { "min_votes": 1 },
+    "ui/bp.root_node": { "min_votes": 1 },
+    "ui/bp.grid_node": { "min_votes": 2 },
+    "ui/bp.group_kind": { "min_votes": 1 },
+    "ui/bp.actionbar_a": { "min_votes": 1 },
+    "ui/bp.actionbar_b": { "min_votes": 1 },
+    "ui/bp.group_slots": { "min_votes": 1 },
+    "ui/bp.group_columns": { "min_votes": 1 },
+    "ui/bp.expected_columns": { "min_votes": 1 },
+    "ui/bp.layout_params": { "min_votes": 1 },
+    "ui/bp.layout_global_focus": { "min_votes": 1 },
+    "ui/bp.layout_consume_input": { "min_votes": 1 },
+    "ui/bp.layout_content_drag": { "min_votes": 1 }
+  },
+  "features": {
+    "ui.backpack_scroll": {
+      "symbols": [
+        "ui/BackpackLocalModelFill",
+        "ui/BackpackModelCtor",
+        "ui/BackpackViewsGrow",
+        "ui/BackpackViewsResize",
+        "ui/BackpackAllocCall",
+        "ui/BackpackFreeCall",
+        "ui/BackpackCollectSlots",
+        "ui/BackpackSlotCollector",
+        "ui/BackpackGridDrawCall",
+        "ui/BackpackGridAfterDraw",
+        "ui/BackpackGridDraw",
+        "ui/BackpackNodeFixedHeight",
+        "@ui/BackpackViewsGrow.resize",
+        "@ui/BackpackViewsResize.layout",
+        "@ui/BackpackAllocSlot",
+        "@ui/BackpackFreeSlot",
+        "@ui/BackpackCollectSlots.vec",
+        "@ui/BackpackSlotCollector.stride",
+        "@ui/BackpackBuilder.layout",
+        "@ui/BackpackGridDraw.group",
+        "@ui/BackpackScrollParams.begin",
+        "@ui/BackpackScrollParams.end",
+        "ui/UiVStack",
+        "ui/UiFrameEnd",
+        "ui/UiNodeAlign",
+        "ui/UiNodeSize",
+        "ui/UiNodeRect",
+        "ui/ScrollLayoutBegin",
+        "ui/ScrollLayoutEnd",
+        "ui/ScrollLayoutSpeed",
+        "ui/ScrollLayoutSetSpeed",
+        "ui/ScrollParamsInit",
+        "ui/ScrollbarParamsInit",
+        "ui/UiFrameState",
+        "ui/UiStateNop",
+        "ui/UiStateIsNew",
+        "ui/UiApp"
+      ],
+      "constants": [
+        "ui/ui.config",
+        "ui/bp.model_indices",
+        "ui/bp.model_indices_count",
+        "ui/bp.model_indices_cap",
+        "ui/bp.model_indices_grow",
+        "ui/bp.model_indices_alloc",
+        "ui/bp.model_indices_inline",
+        "ui/bp.model_views",
+        "ui/bp.model_views_count",
+        "ui/bp.model_views_cap",
+        "ui/bp.model_views_grow",
+        "ui/bp.model_views_alloc",
+        "ui/bp.model_views_inline",
+        "ui/bp.vec_count",
+        "ui/bp.vec_cap",
+        "ui/bp.vec_alloc",
+        "ui/bp.vec_inline",
+        "ui/bp.inline_cap",
+        "ui/bp.item_view_bytes",
+        "ui/bp.alloc_slot",
+        "ui/bp.free_slot",
+        "ui/bp.alloc_tag",
+        "ui/bp.alloc_align",
+        "ui/bp.root_node",
+        "ui/bp.grid_node",
+        "ui/bp.group_kind",
+        "ui/bp.actionbar_a",
+        "ui/bp.actionbar_b",
+        "ui/bp.group_slots",
+        "ui/bp.group_columns",
+        "ui/bp.expected_columns",
+        "ui/bp.layout_params",
+        "ui/bp.layout_global_focus",
+        "ui/bp.layout_consume_input",
+        "ui/bp.layout_content_drag"
+      ]
+    }
+  }
+}

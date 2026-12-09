@@ -614,6 +614,8 @@ export interface Profile {
   /** The last few mod sets from before a bulk switch, oldest first (kiln_manage::profile::ModSet, at most
    *  MOD_SETS_KEPT): "Restore the mod set from before …". Absent when none; a copy of the profile starts without. */
   modSets?: ModSet[];
+  /** Opt-in per-profile worlds and characters (default false: shared saves across profiles). */
+  isolatedSaves?: boolean;
 }
 /** The mods that were on and off right before a bulk switch, as "<kind>/<id>". */
 export interface ModSet {
@@ -638,6 +640,7 @@ export interface ProfileSummary {
   counts: Record<ModKind, number>;
   server: BoundServer | null;
   active: GameId[];
+  isolatedSaves?: boolean;
 }
 export interface Activation {
   gameId: GameId;
@@ -1316,7 +1319,7 @@ export interface SaveSlot {
 export interface SaveBackup {
   id: string;
   created: string;
-  reason: "launch" | "modpack" | "manual" | "restore";
+  reason: "launch" | "modpack" | "manual" | "restore" | "profile-swap";
   profileId: ProfileId | null;
   fingerprint: string | null;
   note: string | null;
@@ -1329,6 +1332,98 @@ export interface SaveBackup {
   /** (0.2.0-dev.32.14) Made by Kiln's core in the game folder (kiln/backups/new-build) before the first start of a game build
    *  it has no verified record of, whoever started it (the launcher or Steam's Play button): that exe's SHA-256. */
   newBuild?: string | null;
+}
+export type ArchiveKind = "world" | "character";
+export type SlotFormat = "ksd" | "legacy-hex" | "legacy-characters";
+export interface LogicalSaveSlot {
+  id: string;
+  kind: ArchiveKind;
+  format: SlotFormat;
+  slotKey: string;
+  slotIndex?: number | null;
+  primaryFile: string;
+  primaryPath: string;
+  files: string[];
+  fileCount: number;
+  size: number;
+  modified: string;
+  dirLabel: string;
+  subdir: string;
+  steamId?: string | null;
+  steamCloud: boolean;
+  entityGuid?: string | null;
+  displayName?: string | null;
+  hasKilnData: boolean;
+  kilnDataFiles: number;
+}
+export interface SaveArchive {
+  id: string;
+  gameId: GameId;
+  name: string;
+  kind: ArchiveKind;
+  slotFormat: SlotFormat;
+  originalSlot: string;
+  originalSlotIndex?: number | null;
+  sourceDirLabel: string;
+  sourceSubdir?: string;
+  steamId?: string | null;
+  entityGuid?: string | null;
+  created: string;
+  note?: string | null;
+  freedSlot: boolean;
+  hasKilnData: boolean;
+  files: number;
+  bytes: number;
+  manifestSha256: string;
+}
+export interface ArchiveSlotResult {
+  archive: SaveArchive;
+  freedFiles: string[];
+  steamCloudWarning: boolean;
+}
+export interface SlotOccupancy {
+  slotKey: string;
+  slotIndex?: number | null;
+  file: string;
+  occupied: boolean;
+  existingFile?: string | null;
+  isOriginal: boolean;
+  recommended: boolean;
+  targetDirLabel: string;
+  steamCloud: boolean;
+}
+export interface RestoreArchiveResult {
+  archiveId: string;
+  restoredSlot: string;
+  restoredFiles: string[];
+  backupId?: string | null;
+  steamCloudWarning: boolean;
+}
+export type SaveOwner = { kind: "shared" } | { kind: "profile"; profileId: ProfileId };
+export type SeedMode = "copy-current" | "empty" | "keep-existing";
+export interface StashedProfileInfo {
+  profileId: ProfileId;
+  profileName: string;
+  files: number;
+  bytes: number;
+  updated: string;
+}
+export interface ProfileSavesStatus {
+  gameId: GameId;
+  activeProfileId?: ProfileId | null;
+  activeProfileName?: string | null;
+  isolated: boolean;
+  liveOwner: SaveOwner;
+  steamCloud: boolean;
+  recoveryNote?: string | null;
+  pendingRecovery: boolean;
+  stashedProfiles: StashedProfileInfo[];
+}
+export interface SetIsolationResult {
+  profile: Profile;
+  status?: ProfileSavesStatus | null;
+  backupId?: string | null;
+  steamCloudWarning: boolean;
 }
 export interface EditorSaveFile {
   path: string;
@@ -2355,6 +2450,16 @@ export interface ClashMod {
   modulePath?: string;
   /** In the profile: on or off; null: the profile does not list it (no switch for it here). */
   on: boolean | null;
+  /** The version in the profile (else the Library's newest when known; absent for an unmanaged DLL). */
+  version?: string | null;
+}
+export interface AcknowledgedClash {
+  /** Order-independent normalized pair key ("<aId>|<bId>", sorted), matching ForeignClash.key. */
+  key: string;
+  aId: string;
+  aVersion: string;
+  bId: string;
+  bVersion: string;
 }
 export interface ClashPlace {
   how: ClashHow;
@@ -2374,8 +2479,16 @@ export interface ForeignClashes {
   curated: { rule: string; key: string }[];
   /** Tests that did not run on this start's data, and why. */
   off: string[];
+  /** Pairs the player marked OK for this profile (each pinned to both mods' versions). */
+  acknowledged?: AcknowledgedClash[];
 }
 export const foreignClashes = (profileId: ProfileId, gameId: GameId) => call<ForeignClashes>("foreign_clashes", { profileId, gameId });
+export const foreignClashAck = (profileId: ProfileId, aId: string, aVersion: string, bId: string, bVersion: string) =>
+  call<AcknowledgedClash[]>("foreign_clash_ack", { profileId, aId, aVersion, bId, bVersion });
+export const foreignClashUnack = (profileId: ProfileId, key: string) =>
+  call<AcknowledgedClash[]>("foreign_clash_unack", { profileId, key });
+export const foreignClashAckClear = (profileId: ProfileId) =>
+  call<null>("foreign_clash_ack_clear", { profileId });
 
 // mod_age.rs (kiln_manage::mod_age, 0.2.0-dev.32.17): mods made before the current game update (a note, never a block)
 /** Explicit older native build lists or Flame keys. Artifact-date signals (`built`, `files`) are reserved,
@@ -2724,6 +2837,23 @@ export const savesBackups = (gameId: GameId) => call<SaveBackup[]>("saves_backup
 export const savesBackup = (gameId: GameId, note: string | null = null) => call<SaveBackup>("saves_backup", { gameId, note });
 export const savesRestore = (gameId: GameId, backupId: string) => call<null>("saves_restore", { gameId, backupId });
 export const savesDelete = (gameId: GameId, backupId: string) => call<null>("saves_delete", { gameId, backupId });
+export const savesSlots = (gameId: GameId) => call<LogicalSaveSlot[]>("saves_slots", { gameId });
+export const savesArchives = (gameId: GameId) => call<SaveArchive[]>("saves_archives", { gameId });
+export const savesArchive = (gameId: GameId, path: string, name: string, note: string | null, freeSlot: boolean) =>
+  call<ArchiveSlotResult>("saves_archive", { gameId, path, name, note, freeSlot });
+export const savesArchiveSlots = (gameId: GameId, archiveId: string) =>
+  call<SlotOccupancy[]>("saves_archive_slots", { gameId, archiveId });
+export const savesArchiveRestore = (gameId: GameId, archiveId: string, targetSlot: string | null, allowOverwrite: boolean) =>
+  call<RestoreArchiveResult>("saves_archive_restore", { gameId, archiveId, targetSlot, allowOverwrite });
+export const savesArchiveDelete = (gameId: GameId, archiveId: string) =>
+  call<null>("saves_archive_delete", { gameId, archiveId });
+export const savesProfileStatus = (gameId: GameId) => call<ProfileSavesStatus>("saves_profile_status", { gameId });
+export const savesProfileSetIsolation = (
+  profileId: ProfileId,
+  gameId: GameId | null,
+  isolated: boolean,
+  seedMode: SeedMode | null = null,
+) => call<SetIsolationResult>("saves_profile_set_isolation", { profileId, gameId, isolated, seedMode });
 
 // editor.rs (the vendored Save Editor's commands)
 const bytes = (data: Uint8Array | number[]) => (data instanceof Uint8Array ? Array.from(data) : data);
@@ -3051,6 +3181,8 @@ export const COMMANDS = [
   "registry_report_read", "registry_pack_level_cap",
   "registry_rollback", "registry_replay_opt_ins", "registry_replay_opt",
   "saves_list", "saves_backups", "saves_backup", "saves_restore", "saves_delete",
+  "saves_slots", "saves_archives", "saves_archive", "saves_archive_slots", "saves_archive_restore", "saves_archive_delete",
+  "saves_profile_status", "saves_profile_set_isolation",
   "editor_list_saves", "editor_file_info", "editor_read_file", "editor_zstd_decompress", "editor_zstd_compress",
   "editor_game_running", "editor_backup_file", "editor_write_save", "editor_list_backups", "editor_restore_backup", "editor_open_backups",
   "editor_storage_read", "editor_return_storage",
@@ -3070,7 +3202,7 @@ export const COMMANDS = [
   "deck_browse", "deck_gamepad", "deck_fullscreen", "deck_quit",
   "nexus_account", "nexus_sign_in", "nexus_sign_out", "nexus_search", "nexus_mod", "nexus_installed", "nexus_download", "nexus_links", "nexus_link_install", "nexus_link_dismiss", "nexus_handler_status", "nexus_handler_set",
   "engine_settings_get", "engine_settings_set", "engine_status", "engine_own_folders", "engine_adopt_folder", "engine_config_default", "engine_config_restore", "eml_backup", "eml_restore", "eml_data_plan", "eml_data_apply", "eml_data_undo", "eml_data_latest",
-  "chain_view", "chain_set_late", "shroudlink_notice", "foreign_clashes", "mod_age",
+  "chain_view", "chain_set_late", "shroudlink_notice", "foreign_clashes", "foreign_clash_ack", "foreign_clash_unack", "foreign_clash_ack_clear", "mod_age",
   "found_scan", "found_add",
   "cook_plan", "cook_run", "boot_snapshot_run",
   "report_save", "report_summary", "report_preview", "report_note",

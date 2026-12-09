@@ -77,9 +77,17 @@ internal static class HelpPages
         return s[..n] + "...";
     }
 
+    internal static bool IncludeServerPrefix(CommandSource source)
+    {
+        if (!source.IsPlayer || source.Player.IsNone) return true;
+        var (hosting, local) = ChatLinesNetwork.LocalState();
+        return !(hosting && !local.IsNone && source.Player == local);
+    }
+
     internal static void Reply(CommandContext ctx, IReadOnlyList<CommandInfo> commands, int page)
     {
-        foreach (var line in Lines(commands, page)) ctx.ReplyRich(line);
+        var serverPrefix = IncludeServerPrefix(ctx.Source);
+        foreach (var line in Lines(commands, page)) ctx.ReplyRich(line, serverPrefix);
     }
 
     internal static void ResetForTests() => Features = Chat.ClientFeatures;

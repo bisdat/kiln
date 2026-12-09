@@ -82,6 +82,7 @@ struct OptiScalerIni {
     bool read = false;          // the file was there and read
     int overlay_menu = -1;      // [Menu] OverlayMenu: -1 auto (OptiScaler's default: on), 0 false, 1 true
     std::string fg_input, fg_output;  // [FrameGen] FGInput / FGOutput, lower case; "" or "auto" = OptiScaler's nofg
+    std::string shortcut_key;         // [Menu] ShortcutKey, lower case; "" or "auto" = OptiScaler's default VK_INSERT (0x2D)
     // Frame generation is set up: an input and an output other than nofg (Vulkan_Hooks.cpp CreateFGFeature needs both;
     // OptiScaler drops an input without an output). [FrameGen] Enabled only turns frame generation on and off while it
     // runs: the stand-in swapchain and the own present queue are there with Enabled=false too.
@@ -89,10 +90,39 @@ struct OptiScalerIni {
         auto none = [](const std::string& v) { return v.empty() || v == "auto" || v == "nofg"; };
         return !none(fg_input) && !none(fg_output);
     }
+    bool shortcut_is_insert() const {
+        if (shortcut_key.empty() || shortcut_key == "auto" || shortcut_key == "insert" ||
+            shortcut_key == "vk_insert" || shortcut_key == "2d") {
+            return true;
+        }
+        if (shortcut_key.size() > 2 && shortcut_key[0] == '0' && shortcut_key[1] == 'x') {
+            uint64_t val = 0;
+            for (size_t i = 2; i < shortcut_key.size(); ++i) {
+                const char c = shortcut_key[i];
+                uint64_t d = 0;
+                if (c >= '0' && c <= '9') d = static_cast<uint64_t>(c - '0');
+                else if (c >= 'a' && c <= 'f') d = static_cast<uint64_t>(10 + (c - 'a'));
+                else return false;
+                if (val > 0x2du) return false;
+                val = (val << 4) | d;
+            }
+            return val == 0x2du;
+        }
+        if (!shortcut_key.empty()) {
+            uint64_t val = 0;
+            for (const char c : shortcut_key) {
+                if (c < '0' || c > '9') return false;
+                val = val * 10u + static_cast<uint64_t>(c - '0');
+                if (val > 45u) return false;
+            }
+            return val == 45u;
+        }
+        return false;
+    }
 };
 
 // OptiScaler.ini's text (SimpleIni's rules as OptiScaler reads it: sections and keys case ignored, ';' and '#' start a
-// comment line, a value is the rest of the line, trimmed; the last of two equal keys wins).
+// comment line or inline comment, the last of two equal keys wins).
 inline OptiScalerIni parse_optiscaler_ini(std::string_view text) {
     OptiScalerIni out;
     out.read = true;
@@ -121,8 +151,14 @@ inline OptiScalerIni parse_optiscaler_ini(std::string_view text) {
         const size_t eq = line.find('=');
         if (eq == std::string_view::npos) continue;
         const std::string key = lower(std::string(trim(line.substr(0, eq))));
-        const std::string value = lower(std::string(trim(line.substr(eq + 1))));
-        if (section == "menu" && key == "overlaymenu") out.overlay_menu = value == "false" ? 0 : value == "true" ? 1 : -1;
+        std::string_view raw_val = line.substr(eq + 1);
+        if (const size_t cpos = raw_val.find_first_of(";#"); cpos != std::string_view::npos)
+            raw_val = raw_val.substr(0, cpos);
+        const std::string value = lower(std::string(trim(raw_val)));
+        if (section == "menu" && key == "overlaymenu")
+            out.overlay_menu = (value == "false" || value == "0" || value == "no") ? 0
+                             : (value == "true" || value == "1" || value == "yes") ? 1 : -1;
+        else if (section == "menu" && key == "shortcutkey") out.shortcut_key = value;
         else if (section == "framegen" && key == "fginput") out.fg_input = value;
         else if (section == "framegen" && key == "fgoutput") out.fg_output = value;
     }
@@ -193,6 +229,19 @@ inline OptiScaler detect_optiscaler(const std::filesystem::path& game, const std
     }
     out.ini_only = !game.empty() && !optiscaler_ini_next_to(game / L"x").empty();
     return out;
+}
+
+inline bool is_dbghelp_name(std::string_view name) {
+    const size_t slash = name.find_last_of("/\\");
+    if (slash != std::string_view::npos) name.remove_prefix(slash + 1);
+    if (name.size() != 11) return false;
+    constexpr std::string_view kTarget = "dbghelp.dll";
+    for (size_t i = 0; i < 11; ++i) {
+        char c = name[i];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (c != kTarget[i]) return false;
+    }
+    return true;
 }
 
 }  // namespace kui::overlay_guard

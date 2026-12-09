@@ -1087,6 +1087,48 @@ void world_convention_tests() {
                 old_call.error ? "fault" : "returned", old_call.value, old_call.error);
     CHECK(old_call.called && old_call.value == 0 && old_call.error == 0xc0000005u && creates == creates_before);
 
+    // 1b. SEH fault capture on remove(), clear_holder_references(), and reference_write() (only_from / fault paths).
+    destroy_fault = true;
+    NativeCall remove_call{};
+    CHECK(!remove(game_storage(), 9999, &remove_call) && remove_call.called && remove_call.value == 0 &&
+          remove_call.error == 0xe0000013u);
+    destroy_fault = false;
+    {
+        auto saved_get = E.get_component;
+        auto saved_write = E.write_other;
+        Holder ref_h;
+        ref_h.entity = 7100;
+        ref_h.pages = {7101};
+        components[{1, kHashSlotSelection}].assign(216, 0);
+        const uint64_t slot_from = KILN_SLOT_ID(7101, 2);
+        const uint64_t slot_other = KILN_SLOT_ID(7202, 1);
+        const uint64_t slot_new = KILN_SLOT_ID(7303, 0);
+        std::memcpy(components[{1, kHashSlotSelection}].data() + 14 * 8, &slot_from, 8);
+        const std::vector<uint32_t> empty_from;
+        const std::vector<uint32_t> wrong_from{9999};
+        const std::vector<uint32_t> match_from{7101};
+        CHECK(reference_write(a, 1, 14, slot_new, false, &empty_from));
+        CHECK(kitems::storage::read<uint64_t>(components[{1, kHashSlotSelection}].data(), 14 * 8) == slot_from);
+        CHECK(reference_write(a, 1, 14, slot_new, false, &wrong_from));
+        CHECK(kitems::storage::read<uint64_t>(components[{1, kHashSlotSelection}].data(), 14 * 8) == slot_from);
+        CHECK(reference_write(a, 1, 14, slot_new, false, &match_from));
+        CHECK(kitems::storage::read<uint64_t>(components[{1, kHashSlotSelection}].data(), 14 * 8) == slot_new);
+        std::memcpy(components[{1, kHashSlotSelection}].data() + 14 * 8, &slot_other, 8);
+        E.write_other = +[](PtrSize*, void*, void*, uint64_t, uint32_t, uint8_t) -> PtrSize* {
+            RaiseException(0xe0000015, 0, 0, nullptr);
+            return nullptr;
+        };
+        CHECK(!reference_write(a, 1, 14, slot_new));
+        E.write_other = saved_write;
+        E.get_component = +[](PtrSize*, uintptr_t, uint32_t, uint32_t) -> PtrSize* {
+            RaiseException(0xe0000016, 0, 0, nullptr);
+            return nullptr;
+        };
+        CHECK(!clear_holder_references(game_world(), 1, ref_h));
+        E.get_component = saved_get;
+        components[{1, kHashSlotSelection}].assign(216, 0);
+    }
+
     // 2. The adapter now hands it the World: root and pages are built.
     Holder h;
     HolderBuild build;

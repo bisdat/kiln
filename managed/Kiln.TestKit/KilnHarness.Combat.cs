@@ -145,6 +145,14 @@ public sealed class HarnessCombat
         return _harness.Run(() => Fake.GameHit(target.Value, amount, attacker.Value, source.Value));
     }
 
+    /// <summary>The game deals a hit with an explicit impact id (for matching gem and ability impacts in tests).</summary>
+    /// <exception cref="ArgumentException">An amount of 0.</exception>
+    public ulong HitWithImpact(EntityId target, int amount, EntityId attacker, EntityId source, uint impactId)
+    {
+        if (amount == 0) throw new ArgumentException("a hit of 0 changes nothing", nameof(amount));
+        return _harness.Run(() => Fake.GameHit(target.Value, amount, attacker.Value, source.Value, impactId));
+    }
+
     /// <summary>A dead player (or creature) is alive again with <paramref name="health"/>: <c>PlayerRespawnEvent</c> at the
     /// next step.</summary>
     /// <exception cref="ArgumentException">The entity has no health.</exception>

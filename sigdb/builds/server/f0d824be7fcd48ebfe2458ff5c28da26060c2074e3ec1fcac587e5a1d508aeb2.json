@@ -44,9 +44,9 @@
     }
   },
   "declared": {
-    "symbols": 1122,
-    "constants": 1147,
-    "features": 272
+    "symbols": 1124,
+    "constants": 1150,
+    "features": 274
   },
   "features": {
     "abilities.attributes": true,
@@ -98,8 +98,10 @@
     "content.recipes": true,
     "content.reflection": true,
     "content.stack_guard": true,
+    "crafting.altar_sources": true,
     "crafting.build_sources": true,
     "crafting.dye_sources": true,
+    "crafting.gem_sources": false,
     "crafting.respec_sources": true,
     "crafting.sources": true,
     "creatures.ai": true,
@@ -341,6 +343,7 @@
     "abilities/RegisterNative": "0x996b70",
     "abilities/RunImpact": "0x99c1d0",
     "abilities/TriggerSequence": "0x369d0",
+    "altar/WorkshopCheck": "0x8aff9",
     "assets/AsyncIoCreate": "0x5abed0",
     "assets/ContentSubmit": "0x82c380",
     "assets/KfcContentMap": "0xa63780",
@@ -1057,6 +1060,9 @@
     "abilities/programs.keys": "0x90",
     "abilities/programs.values": "0xa8",
     "abilities/system.registry": "0x8",
+    "altar/recipe.workshop": "0x24",
+    "altar/workshop.altar": "0xb326e042",
+    "altar/workshop.flame": "0x6f7d5d2f",
     "assets/svc.by_key": "0x7d8",
     "assets/svc.by_type": "0x7d0",
     "assets/svc.data": "0x7e8",
@@ -2262,6 +2268,22 @@
         "abilities.natives": "static",
         "abilities.programs": "static",
         "abilities.sequences": "static"
+      }
+    },
+    "altar-sources": {
+      "level": "static",
+      "date": "2026-12-08",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "altar/WorkshopCheck": "static"
+      },
+      "constants": {
+        "altar/recipe.workshop": "static",
+        "altar/workshop.altar": "static",
+        "altar/workshop.flame": "static"
+      },
+      "features": {
+        "crafting.altar_sources": "static"
       }
     },
     "assets": {
@@ -3675,6 +3697,24 @@
         "gameplay.transfer": "static"
       }
     },
+    "gem-sources": {
+      "level": "static",
+      "date": "2026-12-08",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@gems/PayLines.body": "unresolved",
+        "gems/PayLines": "unresolved"
+      },
+      "constants": {},
+      "features": {
+        "crafting.gem_sources": "unresolved"
+      },
+      "unresolved": {
+        "@gems/PayLines.body": "no match",
+        "crafting.gem_sources": "needs gems/PayLines, @gems/PayLines.body",
+        "gems/PayLines": "gems/PayLines.find[0]: 0 matches"
+      }
+    },
     "gems-forge": {
       "level": "static",
       "date": "2026-11-16",
@@ -3689,7 +3729,6 @@
         "gems/GemUpgradeCost": "static",
         "gems/MaterialMultiplier": "static",
         "gems/MultiplierOne": "static",
-        "gems/PayLines": "unresolved",
         "gems/PayMaterial": "static",
         "gems/PaySlot": "static",
         "gems/PayUnslot": "static",
@@ -3722,9 +3761,6 @@
       "features": {
         "gems.craft": "static",
         "gems.payers": "static"
-      },
-      "unresolved": {
-        "gems/PayLines": "not captured: no pattern that captures it matched"
       }
     },
     "gems-sockets": {

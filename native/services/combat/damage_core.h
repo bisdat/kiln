@@ -73,6 +73,7 @@ struct Stage {
 // The original winning vector, carried with a held hit into its next-Pre event. No game record or old combat ABI grows.
 struct Landing {
     uint64_t group = 0;
+    uint32_t program_id = 0;
     float final_value[kTypes] = {};
 };
 using Landings = std::vector<Landing>;
@@ -266,6 +267,7 @@ uint32_t land(uint8_t* data, uint64_t count, const HitLayout& L, AlreadyHit&& al
         if (out) {
             Landing snapshot;
             snapshot.group = hit_group(win, L);
+            snapshot.program_id = p->program_id;
             std::memcpy(snapshot.final_value, p->final_value, sizeof snapshot.final_value);
             out->push_back(snapshot);
         }

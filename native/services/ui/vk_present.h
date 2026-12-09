@@ -134,4 +134,51 @@ void look_up_requested(const std::vector<Requested>& requested, Get&& get, std::
         }
 }
 
+// Vulkan VkResult integer values (checked with static_assert against vulkan_core.h in vk.cpp).
+inline constexpr int32_t kVkSuccess = 0;
+inline constexpr int32_t kVkSuboptimalKhr = 1000001003;
+inline constexpr int32_t kVkErrorOutOfHostMemory = -1;
+inline constexpr int32_t kVkErrorOutOfDeviceMemory = -2;
+inline constexpr int32_t kVkErrorDeviceLost = -4;
+inline constexpr int32_t kVkErrorSurfaceLostKhr = -1000000000;
+inline constexpr int32_t kVkErrorOutOfDateKhr = -1000001004;
+inline constexpr int32_t kVkErrorPresentTimingQueueFullExt = -1000208000;
+inline constexpr int32_t kVkErrorFullScreenExclusiveModeLostExt = -1000255000;
+
+// Outcome of vkQueuePresentKHR for one swapchain. VK_SUCCESS and VK_SUBOPTIMAL_KHR are both Vulkan success codes:
+// presentation succeeded and image ownership returns to the app on the next vkAcquireNextImageKHR, so the overlay keeps
+// drawing (Wine/Proton's winevulkan may return VK_SUBOPTIMAL_KHR indefinitely without recreating the swapchain).
+// Negative errors pause overlay drawing on that swapchain until recreation.
+enum class PresentOutcome : uint8_t {
+    ok,
+    suboptimal,
+    pause,
+};
+
+inline constexpr PresentOutcome classify_present(int32_t result) {
+    if (result == kVkSuboptimalKhr) return PresentOutcome::suboptimal;
+    if (result >= 0) return PresentOutcome::ok;
+    return PresentOutcome::pause;
+}
+
+inline constexpr bool uses_per_swap_results(int32_t aggregate, bool has_results) {
+    return has_results && (aggregate > 0 || aggregate == kVkErrorOutOfDateKhr ||
+                           aggregate == kVkErrorSurfaceLostKhr ||
+                           aggregate == kVkErrorFullScreenExclusiveModeLostExt ||
+                           aggregate == kVkErrorPresentTimingQueueFullExt);
+}
+
+// Only the two OOM results guarantee nothing was enqueued. DEVICE_LOST makes no such promise;
+// OUT_OF_DATE, SURFACE_LOST, fullscreen loss and presentation-timing queue-full still enqueue waits.
+inline constexpr bool should_restore_present_waits(int32_t aggregate) {
+    return aggregate == kVkErrorOutOfHostMemory || aggregate == kVkErrorOutOfDeviceMemory;
+}
+
+// Updates one drawable swapchain's drawability from its present result and returns the classified outcome.
+inline constexpr PresentOutcome apply_present_result(bool& drawable, int32_t result) {
+    const PresentOutcome outcome = classify_present(result);
+    if (outcome == PresentOutcome::pause) drawable = false;
+    return outcome;
+}
+
 }  // namespace kui::vk_present

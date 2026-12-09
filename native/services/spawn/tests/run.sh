@@ -24,3 +24,8 @@ g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -fsanitize=address,undefined \
 ASAN_OPTIONS=detect_leaks=0 "$KILN_OUT/spawn-tests/gate-spawn-test"
 # origin(): who made an entity, checked against the entity under the id now (since 0.2.0-dev.32.12).
 KILN_OUT=$KILN_OUT "$here/origin_test.sh"
+# deterministic game-spawn ownership (spawn_owner.h + real spawn.cpp): multi-hop chains, Fire vs Ice totem, co-op tag, ECS fallback.
+g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+    -I"$here/host" -I"$here/../../../core/abi" -I"$here/../../../third_party" -I"$here/.." \
+    "$here/spawn_owner_test.cpp" "$here/../catalog.cpp" "$here/../tracker.cpp" -o "$KILN_OUT/spawn-tests/spawn-owner-test"
+ASAN_OPTIONS=detect_leaks=0 "$KILN_OUT/spawn-tests/spawn-owner-test"

@@ -847,8 +847,17 @@
       "labelSize": "Rozmiar tekstu",
       "iconSize": "Rozmiar ikon",
       "labelFont": "Czcionka etykiet",
-      "size": {"s": "Mały", "m": "Średni", "l": "Duży", "xl": "Bardzo duży"},
-      "font": {"original": "Oryginalna", "sans": "Sans", "system": "Systemowa"},
+      "size": {
+        "s": "Mały",
+        "m": "Średni",
+        "l": "Duży",
+        "xl": "Bardzo duży"
+      },
+      "font": {
+        "original": "Oryginalna",
+        "sans": "Sans",
+        "system": "Systemowa"
+      },
       "chestGold": "Złota skrzynia",
       "chestSilver": "Srebrna skrzynia",
       "chestWood": "Drewniana skrzynia",
@@ -2559,7 +2568,18 @@
         "many": "Na serwerze wczytuje się {count} modów.",
         "other": "Na serwerze wczytuje się {count} modów."
       },
-      "notLoadingCount": "Włączone, ale się nie wczytują: {count}."
+      "notLoadingCount": "Włączone, ale się nie wczytują: {count}.",
+      "copyModList": "Kopiuj listę modów",
+      "copied": "Skopiowano",
+      "copiedTitle": "Skopiowano listę modów",
+      "copiedDetail": {
+        "one": "Skopiowano {count} mod do schowka.",
+        "few": "Skopiowano {count} mody do schowka.",
+        "many": "Skopiowano {count} modów do schowka.",
+        "other": "Skopiowano {count} modów do schowka."
+      },
+      "copyFailed": "Nie udało się skopiować listy modów",
+      "noClipboard": "Schowek nie jest tutaj dostępny."
     },
     "list": {
       "inGameFolder": "W folderze gry",
@@ -5330,7 +5350,9 @@
     "copyOf": "Kopia {name}: jego mody, przełączniki i konfiguracje.",
     "copyName": "{name} kopia",
     "renamed": "Zmieniono nazwę na {name}",
-    "renameTitle": "Zmień nazwę: {name}"
+    "renameTitle": "Zmień nazwę: {name}",
+    "ownSaves": "Własne zapisy",
+    "savesIsolation": "Światy i postacie…"
   },
   "restoreDataOffer": {
     "title": "Przywróć dane gry",
@@ -5353,7 +5375,8 @@
       "restore": "przed przywróceniem",
       "withoutMods": "przed uruchomieniem bez modów",
       "unverified": "przed niezweryfikowanym uruchomieniem",
-      "newBuild": "przed nową wersją gry"
+      "newBuild": "przed nową wersją gry",
+      "profileSwap": "przed zmianą profilu"
     },
     "title": "Kopie zapasowe",
     "when": "Kiedy",
@@ -5403,7 +5426,21 @@
     },
     "lastStart": "Wykryto przy ostatnim starcie gry ({when}).",
     "fix": "Kiln nie zatrzymuje żadnego z nich. Aby mieć pewność, że oba działają, wyłącz jeden z nich.",
-    "switchOff": "Wyłącz {name}"
+    "switchOff": "Wyłącz {name}",
+    "markOk": "U mnie działa, nie pokazuj ponownie",
+    "showAgain": "Pokaż ponownie",
+    "hiddenCount": {
+      "one": "{count} para oznaczona jako OK.",
+      "few": "{count} pary oznaczone jako OK.",
+      "many": "{count} par oznaczonych jako OK.",
+      "other": "{count} pary oznaczone jako OK."
+    },
+    "manageMenu": "Ukryte ostrzeżenia o konfliktach ({count})",
+    "manageTitle": "Ukryte ostrzeżenia o konfliktach",
+    "manageHint": "Ostrzeżenia dla tych par pozostają ukryte, dopóki nie zmieni się wersja któregokolwiek z modów.",
+    "manageEmpty": "Żadne pary nie są obecnie oznaczone jako OK.",
+    "clearAll": "Pokaż wszystkie ponownie",
+    "pairItem": "{a} + {b}"
   },
   "reportContents": {
     "title": "Co jest w tym raporcie",
@@ -5421,6 +5458,8 @@
       "other": "Pominięto {count} pliku"
     },
     "failed": "Nie udało się odczytać raportu",
+    "loading": "Sprawdzam logi i pliki do raportu...",
+    "timedOut": "Odczyt raportu trwał zbyt długo. Ponów próbę lub kliknij Zapisz, aby zapisać raport bezpośrednio.",
     "view": "Pokaż summary.txt",
     "hideSummary": "Ukryj summary.txt",
     "viewTitle": "summary.txt",
@@ -6765,7 +6804,9 @@
       "file": "Plik",
       "kind": "Rodzaj",
       "changed": "Zmieniono",
-      "size": "Rozmiar"
+      "size": "Rozmiar",
+      "save": "Zapis",
+      "slot": "Miejsce"
     },
     "sub": {
       "one": "{count} plik zapisu. Kiln robi ich kopię przed uruchomieniem z innymi modami i trzyma ostatnie kopie.",
@@ -6777,7 +6818,20 @@
     "steamUser": "Użytkownik Steam {id}",
     "openFolder": "Otwórz folder zapisów",
     "unavailable": "Zapisy niedostępne",
-    "none": "Nie znaleziono zapisów"
+    "none": "Nie znaleziono zapisów",
+    "worldsAndChars": "Światy i postacie",
+    "slotUsageKsd": "{worlds} / 10 światów · {characters} / 10 postaci",
+    "slotUsageSimple": "{worlds} światów · {characters} postaci",
+    "runningSaves": "Zamknij grę przed zwalnianiem miejsc, przywracaniem archiwów lub zmianą izolacji zapisów.",
+    "noneSlots": "Nie znaleziono światów ani postaci w aktywnym folderze zapisów",
+    "fileCount": {
+      "one": "{count} plik",
+      "few": "{count} pliki",
+      "many": "{count} plików",
+      "other": "{count} pliku"
+    },
+    "kilnDataBadge": "Dane Kiln",
+    "steamCloudBadge": "Steam Cloud"
   },
   "ticks": {
     "now": "teraz",
@@ -9218,5 +9272,95 @@
     "kept": "kiln/data/characters i kiln/data/worlds pozostają. Chronią schowek gracza do czasu ponownej instalacji Kiln.",
     "unreadable": "Niektórych zapisanych rekordów nie można wyświetlić. Pozostają bez zmian.",
     "modItems": "{count} stosów przedmiotów z modów pozostaje w schowku: wymagają swojego moda."
+  },
+  "saveArchives": {
+    "title": "Zarchiwizowane światy i postacie",
+    "sub": "Zweryfikowane migawki przechowywane przez Kiln. Przywróć je w dowolnym wolnym miejscu, kiedy zechcesz.",
+    "label": "Archiwa zapisów",
+    "unavailable": "Archiwa niedostępne",
+    "none": "Brak zarchiwizowanych światów ani postaci",
+    "noneHint": "Zarchiwizuj świat lub postać powyżej, aby zapisać zweryfikowaną kopię i opcjonalnie zwolnić miejsce w grze.",
+    "closeGame": "Najpierw zamknij grę",
+    "archiveSlot": "Archiwizuj kopię…",
+    "freeSlot": "Archiwizuj i zwolnij miejsce",
+    "archiveAction": "Archiwizuj kopię",
+    "freeSlotAction": "Archiwizuj i zwolnij miejsce",
+    "archiveTitle": "Archiwizuj {slot}",
+    "archiveName": "Nazwa archiwum",
+    "archiveNamePlaceholder": "Główny świat przetrwania",
+    "archiveNote": "Notatka",
+    "archiveNotePlaceholder": "Przed nową budową",
+    "freeSlotToggle": "Zwolnij to miejsce w grze po weryfikacji archiwum",
+    "freeSlotHint": "Kiln zapisuje i weryfikuje każdy plik oraz sumę kontrolną w archiwum przed usunięciem aktywnych plików.",
+    "steamCloudFreeTitle": "Steam Cloud może ponownie pobrać usunięte zapisy",
+    "steamCloudFreeWarning": "Ten zapis znajduje się w Steam Cloud. Steam może przywrócić usunięte pliki przy kolejnym uruchomieniu, jeśli nie wstrzymasz Steam Cloud dla Enshrouded lub nie wybierzesz plików lokalnych przy konflikcie.",
+    "archivedToast": "Zarchiwizowano {name}",
+    "archivedFreedToast": "Zarchiwizowano {name} i zwolniono miejsce",
+    "archivedCloudDetail": "Jeśli Steam zapyta o konflikt chmury przy kolejnym uruchomieniu, wybierz pliki lokalne.",
+    "slotWorld": "Miejsce świata {n}",
+    "slotCharacter": "Miejsce postaci {n}",
+    "slotLegacyWorld": "Miejsce świata {n} ({id})",
+    "slotLegacyCharacters": "Starsze postacie",
+    "restore": "Przywróć",
+    "restoreTitle": "Przywróć {name}",
+    "restoreSlot": "Miejsce docelowe",
+    "restoreSlotFree": "{slot} (wolne)",
+    "restoreSlotOriginalFree": "{slot} (oryginalne · wolne)",
+    "restoreSlotOccupied": "{slot} (zajęte: {file})",
+    "restoreAllFull": "Wszystkie miejsca w grze są zajęte. Najpierw zwolnij jedno z nich albo wybierz poniżej miejsce do zastąpienia po wykonaniu kopii.",
+    "restoreOccupiedBanner": "To miejsce zajmuje obecnie {file}. Kiln wykona kopię zapasową bieżących zapisów przed zastąpieniem.",
+    "restoreOverwriteConfirm": "Wykonaj kopię bieżących zapisów i zastąp to zajęte miejsce",
+    "restoreSteamCloud": "Jeśli Steam Cloud zapyta, którą kopię zachować przy kolejnym uruchomieniu, wybierz {local}.",
+    "restoredToast": "Przywrócono {name} w {slot}",
+    "more": "Więcej dla {name}",
+    "deleteAsk": "Usunąć archiwum {name}?",
+    "deleteMessage": "Trwale usuwa zarchiwizowaną migawkę z magazynu Kiln. Aktywne zapisy w folderze gry pozostają nienaruszone.",
+    "deletedToast": "Archiwum usunięte",
+    "col": {
+      "name": "Archiwum",
+      "kind": "Rodzaj",
+      "originalSlot": "Pierwotne miejsce",
+      "archived": "Zarchiwizowano",
+      "size": "Rozmiar"
+    }
+  },
+  "profileSaves": {
+    "title": "Zapisy profilu",
+    "pillShared": "Wspólne zapisy",
+    "pillIsolated": "{name}: własne zapisy",
+    "sharedTitle": "Wspólne światy i postacie",
+    "isolatedTitle": "Własne światy i postacie ({name})",
+    "sharedDesc": "{name} korzysta ze wspólnych światów i postaci Enshrouded, jak każdy inny nieizolowany profil.",
+    "sharedDescNoProfile": "Nie załadowano żadnego profilu. Enshrouded korzysta ze wspólnych światów i postaci.",
+    "isolatedDesc": "Przełączanie profili automatycznie tworzy kopię, odkłada i podmienia światy, postacie oraz dane Kiln tego profilu. Ustawienia konta pozostają wspólne.",
+    "pendingRecovery": "Wykryto przerwaną zamianę zapisów profilu. Kiln bezpiecznie ją dokończy przy następnej operacji.",
+    "steamCloudHint": "Steam Cloud synchronizuje aktywny folder zapisów. Jeśli po zmianie profilu pojawi się konflikt chmury, wybierz pliki lokalne.",
+    "stashedSummary": "Odłożone zestawy zapisów: {list}",
+    "enableAction": "Używaj własnych zapisów…",
+    "disableAction": "Zarządzaj izolacją…",
+    "configureAction": "Konfiguruj…",
+    "fieldLabel": "Światy i postacie",
+    "fieldHint": "Opcjonalnie: nadaj temu profilowi własne światy i postacie zamiast współdzielić miejsca zapisu Enshrouded.",
+    "modalTitle": "Światy i postacie dla {name}",
+    "modeLabel": "Miejsca zapisu dla tego profilu",
+    "modeHint": "Domyślnie wyłączone. Po włączeniu Kiln wykonuje kopię bezpieczeństwa i podmienia światy oraz postacie przy każdej zmianie profilu.",
+    "modeShared": "Wspólne zapisy",
+    "modeIsolated": "Własne zapisy",
+    "seedLabel": "Początkowe światy i postacie",
+    "seedCopy": "Skopiuj bieżące światy i postacie",
+    "seedCopyHint": "Zachowuje kopię bieżących zapisów w tym profilu, pozostawiając wspólny zestaw bez zmian.",
+    "seedEmpty": "Zacznij z pustymi miejscami",
+    "seedEmptyHint": "Daje temu profilowi czyste, puste miejsca na światy i postacie. Wspólne zapisy zostają bezpiecznie odłożone.",
+    "seedKeep": {
+      "one": "Zachowaj już odłożony zapis tego profilu ({count} plik)",
+      "few": "Zachowaj już odłożone zapisy tego profilu ({count} pliki)",
+      "many": "Zachowaj już odłożone zapisy tego profilu ({count} plików)",
+      "other": "Zachowaj już odłożone zapisy tego profilu ({count} pliku)"
+    },
+    "seedKeepHint": "Ponownie używa światów i postaci wcześniej odłożonych dla tego profilu.",
+    "disableNotice": "Wyłączenie tej opcji przywraca wspólne światy i postacie. Odizolowane zapisy tego profilu pozostają odłożone, więc nic nie zginie.",
+    "saveAction": "Zastosuj ustawienie zapisów",
+    "enabledToast": "{name} korzysta teraz z własnych światów i postaci",
+    "disabledToast": "{name} korzysta teraz ze wspólnych światów i postaci"
   }
 }

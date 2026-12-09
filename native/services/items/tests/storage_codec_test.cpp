@@ -7,6 +7,7 @@
 #include <iterator>
 namespace kitems {
 Engine E;
+const KilnApi* items_api() { return nullptr; }
 }
 using namespace kitems::storage;
 using nlohmann::json;

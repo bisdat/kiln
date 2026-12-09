@@ -153,7 +153,8 @@ typedef struct KilnCombatEvent {
     float fall_fraction;    /* FALL: the game's damage as a fraction of max health */
     uint8_t push_back;      /* KNOCKBACK: push-back strength 0..255 (writable) */
     uint8_t cause;          /* HEAL: KILN_HEAL_* */
-    uint8_t reserved2[6];
+    uint8_t reserved2[2];
+    uint32_t program_id;    /* HURT/HEAL/DAMAGED: hit program hash when kiln.combat.damage observes applyDamage, else 0 */
 } KilnCombatEvent;
 
 /* Called on the tick thread in Pre, once per step, with the events gathered since the last call (count may be 0; the
@@ -445,6 +446,8 @@ typedef struct KilnCombatApi {
 #ifdef __cplusplus
 }
 #include <cstddef>
+static_assert(sizeof(KilnCombatEvent) == 144 && offsetof(KilnCombatEvent, program_id) == 140,
+              "KilnCombatEvent layout (managed mirror: Kiln.Combat/Native.cs Event)");
 static_assert(sizeof(KilnMaxHealth) == 32 && offsetof(KilnMaxHealth, refusal) == 4 && offsetof(KilnMaxHealth, current) == 8 &&
                   offsetof(KilnMaxHealth, max) == 12 && offsetof(KilnMaxHealth, natural) == 16 && offsetof(KilnMaxHealth, bonus) == 20 &&
                   offsetof(KilnMaxHealth, target) == 24 && offsetof(KilnMaxHealth, own_target) == 28,

@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "side": "server",
+  "comment": "GitHub #211: Flame Altar upgrades (AltarUpgrade, workshop 0xb326e042) and Flame upgrades (FlameUpgrade, workshop 0x6f7d5d2f) count and pay their items from a player's crafting sources linked with CraftSourceOptions.Altar (after the bag and the base's Magic chests). Both upgrades are crafting recipes processed by handle_crafting_events: it checks the recipe's workshop against altar/workshop.altar and altar/workshop.flame, checks CanExtendBase (bit 0x10), opens a stock-mode-2 transaction and calls gameplay/CraftRecipe -> items/RecipeApply -> rules/InventoryPay (return rules/RecipePaid). kiln-items scopes items/RecipeApply on demand to read recipe+altar/recipe.workshop, routes altar/flame workshops to Altar-opted links only (never regular crafting links, never station outputs) and logs the CraftRecipe / RecipeApply / InventoryPay path. Measured on server 26430253 (0x8aff9), server 27054986/27094742 (0x8bedb) and client 27093864 (0x27b77b). Evidence: docs/re/stations.md.",
+  "symbols": {
+    "altar/WorkshopCheck": {
+      "comment": "handle_crafting_events' workshop check before CanExtendBase (bit 0x10): mov eax, [rax+altar/recipe.workshop]; cmp eax, altar/workshop.altar; je +7; cmp eax, altar/workshop.flame; jne skip; call PlayerPermissions; test [rbp+...], 0x10. Captures altar/recipe.workshop (0x24), altar/workshop.altar (0xb326e042) and altar/workshop.flame (0x6f7d5d2f). Strategy 0: server 27054986/27094742 (0x8bedb) and client 27093864 (0x27b77b); strategy 1: server 26430253 (0x8aff9) and client 26430625.",
+      "find": [
+        {
+          "pattern": "8B 40 {altar/recipe.workshop:d8} 3D {altar/workshop.altar:d32} 74 07 3D {altar/workshop.flame:d32} 75 22 4C 8B 85 ?? ?? 00 00 48 8D 8D ?? ?? 00 00 8B 16 E8 ?? ?? ?? ?? F6 85 ?? ?? 00 00 10"
+        },
+        {
+          "pattern": "8B 40 {altar/recipe.workshop:d8} 3D {altar/workshop.altar:d32} 74 07 3D {altar/workshop.flame:d32} 75 20 4C 8B 45 ?? 48 8D 8D ?? ?? 00 00 41 8B 17 E8 ?? ?? ?? ?? F6 85 ?? ?? 00 00 10"
+        }
+      ]
+    }
+  },
+  "constants": {
+    "altar/recipe.workshop": {
+      "comment": "RecipeInfo's workshop field offset (0x24): compared against altar/workshop.altar and altar/workshop.flame.",
+      "min_votes": 1
+    },
+    "altar/workshop.altar": {
+      "comment": "Altar Upgrade workshop id (0xb326e042).",
+      "min_votes": 1
+    },
+    "altar/workshop.flame": {
+      "comment": "Flame Upgrade ('Strengthen the Flame') workshop id (0x6f7d5d2f).",
+      "min_votes": 1
+    }
+  },
+  "features": {
+    "crafting.altar_sources": {
+      "symbols": [
+        "altar/WorkshopCheck",
+        "items/RecipeApply",
+        "rules/RecipePaid",
+        "rules/InventoryPay"
+      ],
+      "constants": [
+        "altar/recipe.workshop",
+        "altar/workshop.altar",
+        "altar/workshop.flame",
+        "crafting/bases.players",
+        "crafting/player.stride",
+        "crafting/player.permissions",
+        "players/info.handle"
+      ]
+    }
+  }
+}

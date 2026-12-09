@@ -95,4 +95,23 @@ public sealed class BlockLoweringTests
         Assert.Equal("volume", Assert.Throws<BlockError>(() => Lower(new SoundBlock { Clips = ["audio/a.wav"], Volume = n })).Field);
         Assert.Equal("range", Assert.Throws<BlockError>(() => Lower(new SoundBlock { Clips = ["audio/a.wav"], Range = [0, n] })).Field);
     }
+
+    [Fact]
+    public void Lowered_clone_emits_copyComponents_when_given_and_omits_when_empty()
+    {
+        var mod = new ModBlocks("lowering-test", 1) { ManifestClients = "mod" };
+        var low = new Lowered(mod);
+        var guid1 = Guid.Parse("6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d41");
+        var guid2 = Guid.Parse("6b1e0c52-93a4-4f7e-b2d8-1c5a7e9f3d42");
+        low.Clone("templates", guid1, "m.copy", "Base_Prop", new JsonObject(),
+            copyComponents: new Dictionary<string, string> { ["Destructible"] = "Donor_Door", ["LogicGraphNodeComponent"] = "Donor_Door" });
+        low.Clone("templates", guid2, "m.plain", "Base_Prop", new JsonObject(),
+            copyComponents: new Dictionary<string, string>());
+        var arr = low.Json["templates"]!.AsArray();
+        var withCopy = arr[0]!.AsObject();
+        var withoutCopy = arr[1]!.AsObject();
+        Assert.Equal("Donor_Door", (string)withCopy["copyComponents"]!["Destructible"]!);
+        Assert.Equal("Donor_Door", (string)withCopy["copyComponents"]!["LogicGraphNodeComponent"]!);
+        Assert.Null(withoutCopy["copyComponents"]);
+    }
 }

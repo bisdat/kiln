@@ -1,1 +1,10 @@
 #nullable enable
+Kiln.EntityDamagedEvent.DamageByType.get -> Kiln.DamageAmounts
+Kiln.EntityDamagedEvent.ImpactId.get -> uint
+Kiln.EntityDamagedEvent.OwnerPlayer.get -> Kiln.EntityId
+Kiln.EntityDamagedEvent.ProgramId.get -> uint
+Kiln.EntityHealEvent.EffectiveAmount.get -> int
+Kiln.EntityHealEvent.HealthAfter.get -> int
+Kiln.EntityHealEvent.Overheal.get -> int
+Kiln.PendingHitEvent.OwnerPlayer.get -> Kiln.EntityId
+Kiln.PendingHitEvent.ProgramId.get -> uint

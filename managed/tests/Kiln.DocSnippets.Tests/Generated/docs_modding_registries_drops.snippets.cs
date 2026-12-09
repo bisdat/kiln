@@ -11,7 +11,7 @@ namespace DocSnippets.docs_modding_registries_drops_1
         {
             if (!Kiln.Registry.Registries.Available) return;
             var registry = Kiln.Registry.Registries.For(context);
-#line 66 "docs/kiln/modding/registries/drops.md"
+#line 70 "docs/kiln/modding/registries/drops.md"
 registry.Alter(stage =>
 {
     var table = stage.Drops["game:lootcontainer_enemy_skeleton_elite"];
@@ -35,14 +35,14 @@ namespace DocSnippets.docs_modding_registries_drops_2
         {
             if (!Kiln.Registry.Registries.Available) return;
             var registry = Kiln.Registry.Registries.For(context);
-#line 90 "docs/kiln/modding/registries/drops.md"
+#line 94 "docs/kiln/modding/registries/drops.md"
 if (Capabilities.Is("registry.drops.add"))  // adding a table has its own row (GameStart only)
     registry.Add(stage =>
     {
-        // a copy of the gentian harvest's table (Food_T5_raw_herb_Gentian x2..3)
+        // a copy of the gentian harvest's table (Food_T5_raw_herb_Gentian x2..3), cleared so gentian never drops
         stage.Drops.AddLike(new("nightcrops:lily_harvest"), new("game:scatter_loot_coldheights_yellow_gentian_c_01_harvest"), table =>
         {
-            table.Entries[0].Chance = 0;                     // the copied gentian stack: never (a stack's item cannot change)
+            table.Entries.Clear();                           // drop the copied gentian stack at GameStart
             var lily = table.Entries.AppendNew();            // the mod's harvest
             lily.Item = new RegistryId("nightcrops:midnight_lily");
             lily.Count.Min = 2; lily.Count.Max = 3; lily.Chance = 1;

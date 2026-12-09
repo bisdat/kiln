@@ -372,7 +372,32 @@ json drop_table_definition(const registry::EntryRef& ref, const registry::EntryD
     std::string guid;
     uint32_t num = 0;
     if (!added_identity(ref, in, &guid, &num, why)) return nullptr;
-    return json{{"guid", guid}, {"base", lower_text(like->second)}, {"registryId", ref.id}, {"registryKind", ref.registry}};
+    bool clear_stacks = false;
+    if (const auto fo = in.result.fields.find(registry::FieldRef{ref.registry, ref.id, "entries"}); fo != in.result.fields.end()) {
+        auto keeps_prefix = [](const Value& res, const Value& base) {
+            if (base.kind != Value::List) return true;
+            if (res.kind != Value::List || res.list.size() < base.list.size()) return false;
+            for (size_t i = 0; i < base.list.size(); ++i) {
+                const Value *a = res.list[i].leaf("item"), *b = base.list[i].leaf("item");
+                if (!a || !b || !(*a == *b)) return false;
+            }
+            return true;
+        };
+        for (const registry::ChainRow& r : fo->second.chain) {
+            if (r.kind != registry::WriterKind::Registry || r.stand_in || r.element.on) continue;
+            if (r.list == registry::ListOp::Clear || r.list == registry::ListOp::Replace) {
+                clear_stacks = true;
+                break;
+            }
+            if (r.op.set && (fo->second.base.kind != Value::List || !keeps_prefix(fo->second.result, fo->second.base))) {
+                clear_stacks = true;
+                break;
+            }
+        }
+    }
+    json body{{"guid", guid}, {"base", lower_text(like->second)}, {"registryId", ref.id}, {"registryKind", ref.registry}};
+    if (clear_stacks) body["clearStacks"] = true;
+    return body;
 }
 }  // namespace
 
@@ -694,6 +719,21 @@ bool drop_table_put(const KilnAssetsApi* a, KilnOwner owner, const registry::jso
     size_t got = 0;
     if (a->resource_read(&from, bytes.data(), bytes.size(), &got) != KILN_OK || got != len)
         return *why = "like " + base + ": its table could not be read", false;
+    if (body.value("clearStacks", false)) {
+        // An added table whose GameStart edits clear or replace entries starts with no copied vanilla stacks in memory;
+        // preserving isSelector keeps the table's walk mode without carrying phantom entries into immediate_loot_action.
+        const uint32_t res_size = g_registry_type_size("keen::ecs::DefaultInventoryResource");
+        const int64_t root_off = g_registry_field_offset("keen::ecs::DefaultInventoryResource", "rootGroup");
+        const int64_t sel_off = g_registry_field_offset("keen::ecs::DefaultInventoryGroupResource", "isSelector");
+        if (!res_size || root_off < 0 || sel_off < 0 ||
+            static_cast<uint64_t>(root_off) + static_cast<uint64_t>(sel_off) >= res_size ||
+            static_cast<uint64_t>(root_off) + static_cast<uint64_t>(sel_off) >= bytes.size()) {
+            return *why = "like " + base + ": DefaultInventoryResource reflection is missing on this build", false;
+        }
+        const uint8_t is_sel = bytes[static_cast<size_t>(root_off + sel_off)];
+        bytes.assign(res_size, 0);
+        bytes[static_cast<size_t>(root_off + sel_off)] = is_sel;
+    }
     {
         std::lock_guard lock(g_drop_mu);
         if (const auto it = g_drop_put.find(guid); it != g_drop_put.end() && it->second == bytes) {

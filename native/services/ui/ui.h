@@ -13,6 +13,7 @@
 
 #include "kiln_api.h"
 #include "overlay_mode.h"
+#include "pregame_diag.h"
 #include "services/kiln_render.h"
 #include "services/kiln_ui.h"
 #include "services/kiln_ui_input.h"
@@ -277,6 +278,7 @@ KilnResult input_feed_unsubscribe(KilnHandle h);  // KILN_ERR_NOT_FOUND: not a w
 // subscribe_pointer_press (0.2.0-dev.30): left/right presses over the game's UI for native subscribers. Any thread.
 KilnResult input_pointer_subscribe(KilnOwner owner, KilnUiPointerFn fn, void* user, KilnHandle* out);
 KilnResult input_pointer_unsubscribe(KilnHandle h);  // KILN_ERR_NOT_FOUND: not a pointer subscription
+void input_set_ui_state(uint8_t state);           // game.cpp: current keen::UiState (KILN_UI_STATE_*)
 
 // ---- keys.cpp (the key subscribers: subscribe_key, v7 subscribe_key_ex) ----
 KilnResult keys_subscribe(KilnOwner owner, KilnUiKeyFn fn, void* user, uint32_t flags, KilnHandle* out);  // KILN_UI_KEYS_*
@@ -311,6 +313,9 @@ bool own_claimed();                 // a press is claimed (an owner's or nobody'
 // game. A new press of a claimed code ends that claim (lost) and answers false: offer it.
 bool own_route(const OwnInput& e, bool down, bool repeat, bool* keep);
 bool own_offer(const OwnInput& e);              // a new press, to the owners; true = one took it (keep it from the game)
+void pad_keep_clear();
+void pad_keep_record(pregame_diag::PadKeepKind kind, KilnOwner owner, uint32_t vk);
+pregame_diag::PadKeeper pad_keep_get();
 void own_leak(uint32_t vk, uint32_t controller);  // the game saw this press go down after all: its release reaches it
 bool own_hidden(uint32_t vk, uint32_t controller);  // held, and the game has not seen it go down
 uint32_t own_hidden_mk();                       // MK_* bits of such mouse buttons (cleared from the game's mouse messages)
@@ -375,6 +380,11 @@ void scroll_entry_drawn(bool chosen);          // UI thread, after each call of 
 void scroll_rows_drawn(uint32_t n);            // UI thread: Kiln drew n rows of its own in the pause menu (Settings' call)
 void scroll_after_frame(uint64_t frame);       // UI thread, after each UI frame: the frame count, the crash guard
 void scroll_exit();                            // on_unload (the process exits with code 0): the crash guard's marker goes
+// ---- backpack_scroll.cpp (kiln#206: native Backpack grid scrolling and >128 slot vector growth) ----
+bool backpack_scroll_install();                // game_install: resolve feature ui.backpack_scroll, install 4 mid hooks
+void backpack_scroll_ready();                  // game_ready: resolve keen::HudScreenType Backpack/InGameMenu from kiln.types
+void backpack_scroll_after_frame();            // UI thread, after each UI frame: crash guard idle/world-stop clearing
+void backpack_scroll_exit();                   // on_unload: crash guard marker goes on orderly exit
 bool game_unsubscribe(KilnHandle h);
 void game_status_line(char* out, size_t cap);
 uint64_t game_frames();                        // UI frames finished so far (any thread)

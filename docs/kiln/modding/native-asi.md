@@ -27,6 +27,8 @@ static int already_started(void) {
 /* Kiln calls this when native.json names it. This is the start under Kiln. */
 __declspec(dllexport) int KILN_CALL kiln_native_init(const KilnNativeContext* ctx) {
     if (!ctx || ctx->size < sizeof(KilnNativeContext) || !ctx->api) return KILN_NATIVE_INIT_UNSUPPORTED;
+    /* When returning KILN_NATIVE_INIT_UNSUPPORTED (2) for an unsupported build/symbol check, call
+       ctx->api->log(ctx->owner, KILN_LOG_WARN, ...) first so players and triage reports see which check failed. */
     if (already_started()) {
         /* Another copy runs already, without the API (the .asi build, started where Kiln's proxy was not in the
            process). Report it: KILN_NATIVE_INIT_OK would show the mod as running under Kiln. */

@@ -137,6 +137,10 @@ public sealed class ItemsFakeTests
             Assert.Throws<NotSupportedException>(() => kiln.Run(() => Items.Read(ada.Entity)));
             kiln.Capabilities.ClearOverride("kiln.items");
             Assert.False(kiln.Capabilities.Is("items.equip"));
+            Assert.False(kiln.Run(() => Items.InPlaceEquipsAvailable));
+            var equipEx = Assert.Throws<KilnUnavailableException>(() =>
+                kiln.Run(() => { _ = Items.Equip(ada.Entity, ada.Inventory.Slots[0].Slot, EquipmentSlot.Arrow, EquipOptions.InPlace); }));
+            Assert.Equal("items.equip", equipEx.Capability);
             Assert.Contains("offline", kiln.Capabilities.Why("items.move"));
         }
         using var next = new KilnHarness();

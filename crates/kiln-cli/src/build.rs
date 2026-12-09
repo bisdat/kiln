@@ -458,10 +458,10 @@ mod tests {
         std::fs::write(p.dir.join("nuget.config"), no_mapping).unwrap();
         let w = nuget_warning_in(&p, Some(&root)).expect("a warning");
         assert!(w.contains("no `<packageSourceMapping>`"), "{w}");
-        // Kiln.* to nuget.org as well: not a folder only
+        // Kiln.* to nuget.org as well: not a trusted Kiln source only
         std::fs::write(p.dir.join("nuget.config"), MAPPED.replace(r#"<package pattern="*" />"#, r#"<package pattern="*" /><package pattern="Kiln.*" />"#)).unwrap();
         let w = nuget_warning_in(&p, Some(&root)).expect("a warning");
-        assert!(w.contains("does not send Kiln.Sdk to a local folder only") && w.contains("it goes to nuget.org"), "{w}");
+        assert!(w.contains("does not send Kiln.Sdk to a local folder or Kiln's hosted feed only") && w.contains("it goes to nuget.org"), "{w}");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -469,6 +469,10 @@ mod tests {
     fn build_does_not_warn_when_kiln_is_mapped_to_a_folder() {
         let (root, p) = nuget_case("mapped", KILN_SDK_PROJECT);
         std::fs::write(p.dir.join("nuget.config"), MAPPED).unwrap();
+        assert_eq!(nuget_warning_in(&p, Some(&root)), None);
+        // Kiln's official hosted feed is also allowed without warning
+        let hosted = MAPPED.replace("/opt/kiln/mdk/nuget", "https://frostdev.io/kiln/downloads/0.2.0-dev.32.28/sdk/feed/index.json");
+        std::fs::write(p.dir.join("nuget.config"), hosted).unwrap();
         assert_eq!(nuget_warning_in(&p, Some(&root)), None);
         std::fs::remove_dir_all(root).unwrap();
     }

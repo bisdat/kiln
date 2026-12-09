@@ -58,6 +58,7 @@ internal static class ConsoleControl
         ChatCompletionNetwork.StartServer(); // optional completion channel, player-scoped tick checks
         ChatLinesNetwork.StartTick();         // optional kiln:chatlines (rich lines, issue 44 phase 2): Caps in, RichLine out
         AdminCommands.Register();  // /kick, /ban, /unban, /bans (dev.27)
+        Commands.EnsureSummarySubscription();
     }
 
     public static string Directory => Path.Combine(KilnPaths.Control, "console");
@@ -66,6 +67,8 @@ internal static class ConsoleControl
 
     private static void OnTick(in TickInfo tick)
     {
+        Commands.EnsureSummarySubscription();
+        if (Lifecycle.IsServerRunning) Commands.LogWorldStartSummary();
         var now = Environment.TickCount64;
         if (now < _nextPoll) return;
         _nextPoll = now + PollEveryMs;

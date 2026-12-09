@@ -4,26 +4,32 @@
 use crate::*;
 pub use super::kiln_items::*;
 pub type KilnStationDoneFn = Option<unsafe extern "C" fn(*const KilnStationResult, *mut core::ffi::c_void)>;
+pub const KILN_CRAFT_SOURCE_ALTAR: i32 = 32;
 pub const KILN_CRAFT_SOURCE_BUILDING: i32 = 4;
 pub const KILN_CRAFT_SOURCE_FILLS: i32 = 2;
+pub const KILN_CRAFT_SOURCE_GEMS: i32 = 16;
 pub const KILN_CRAFT_SOURCE_LOCKS: i32 = 1;
 pub const KILN_CRAFT_SOURCE_REQUEST_V1: u32 = 32;
 pub const KILN_CRAFT_SOURCE_RESPEC: i32 = 8;
 pub const KILN_CRAFT_SOURCE_STOCK_ALL: i32 = 1;
+pub const KILN_CRAFT_SOURCE_STOCK_ALTAR: i32 = 64;
 pub const KILN_CRAFT_SOURCE_STOCK_BUILDING: i32 = 8;
 pub const KILN_CRAFT_SOURCE_STOCK_FILLS: i32 = 4;
+pub const KILN_CRAFT_SOURCE_STOCK_GEMS: i32 = 32;
 pub const KILN_CRAFT_SOURCE_STOCK_LOCKS: i32 = 2;
 pub const KILN_CRAFT_SOURCE_STOCK_RESPEC: i32 = 16;
 pub const KILN_RESPEC_SOURCE_BAG: i32 = 1;
 pub const KILN_RESPEC_SOURCE_BASE_CHEST: i32 = 2;
 pub const KILN_RESPEC_SOURCE_LINK: i32 = 3;
 pub const KILN_STATIONS_MAX_ALTARS: u32 = 16;
+pub const KILN_STATIONS_MAX_ALTAR_STOCK: u32 = 1024;
 pub const KILN_STATIONS_MAX_BASES: u32 = 16;
 pub const KILN_STATIONS_MAX_BASE_STOCK: u32 = 1024;
 pub const KILN_STATIONS_MAX_CHANGES: u32 = 32;
 pub const KILN_STATIONS_MAX_CHESTS: u32 = 64;
 pub const KILN_STATIONS_MAX_CRAFT_STOCK: u32 = 1024;
 pub const KILN_STATIONS_MAX_FILL_KEYS: u32 = 16;
+pub const KILN_STATIONS_MAX_GEM_STOCK: u32 = 1024;
 pub const KILN_STATIONS_MAX_INPUTS: u32 = 32;
 pub const KILN_STATIONS_MAX_KEEP: u32 = 64;
 pub const KILN_STATIONS_MAX_LOCK_ASKS: u32 = 16;
@@ -413,6 +419,8 @@ pub struct KilnStationsApi {
     pub base_stock_lists: Option<unsafe extern "C" fn(*mut u8, u32, *mut u32, *mut u8, u32, *mut u32) -> KilnResult>,
     pub set_base_stock_lists: Option<unsafe extern "C" fn(*const u8, u32, *const u8, u32) -> KilnResult>,
     pub respec_sources: Option<unsafe extern "C" fn(KilnEntity, *mut KilnRespecPayInfo, *mut KilnRespecSource, u32, *mut u32) -> KilnResult>,
+    pub set_gem_stock: Option<unsafe extern "C" fn(u32, *const KilnStationStack, u32) -> KilnResult>,
+    pub set_altar_stock: Option<unsafe extern "C" fn(u32, *const KilnStationStack, u32) -> KilnResult>,
 }
 
 #[repr(C)]

@@ -16,4 +16,10 @@
     <!-- 0.2.0-dev.32.18: TemplateInfo.Family's names in place of kiln.types' (Spawn.FamilyValuesOverride) -->
     <InternalsVisibleTo Include="Kiln.TestKit.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kiln.Abilities" />
+    <InternalsVisibleTo Include="Kiln.Abilities.Tests" />
+    <InternalsVisibleTo Include="Kiln.Contract.Tests" />
+    <InternalsVisibleTo Include="Kiln.TestKit" />
+  </ItemGroup>
 </Project>

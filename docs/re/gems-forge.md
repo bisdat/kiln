@@ -224,6 +224,32 @@ differs, kiln-items' layout per build).
   decides; a refusal of a player short in the bag is `NotEnough`), and a done action reports the price (the bag and the
   base, one transaction). Recycle's give (`0x147a12`) and the Unslot move (`0x147c96`) are the same calls as before.
 
+### Shroud Forge linked essence (GitHub #210, server 27094742 / client 27093864) **[dis] [sig]**
+Static analysis on server 27094742 (`3eda8e4e…`, identical RVAs to 27054986 `d6037fd6…`) and client 27093864
+(`12360f80…`); no live game run yet:
+- **RVAs**: `gems/PayLines` = S `0x149360` / C `0x38c020`, `gems/PaySlot` (`call rules/InventoryPay`) = S `0x1493ec` /
+  C `0x38c0ac` (`PayLines + 0x8c`), `rules/InventoryPay` = S `0x19d000` / C `0x3fddf0`, `gems/GemAction` = S `0x1474a0` /
+  C `0x38a140`. On client 27093864: `ui/GemForgeActions` = `0xd3c600`, `ui/GemForgeAffordSlot` = `0xd3caf9`,
+  `ui/GemForgeAffordUpgrade` = `0xd3ce19`, `stations/client.UiAvailableCount` = `0xd52200`.
+- **Wilds forges (outside any base)**: in `gems/GemAction` (S `0x1475a9..0x14763b`), the setup block always populates
+  flags `0x204` (`stockMode = 2`), `PlayerBasesSystemServer` (`+0xd8`), and the player's position (`+0xe0..0xec`), and
+  zeros the Fuel accessor (`+0x70`). Outside a base, `BaseStockForPlayer` returns error `0x1f` (no base); `craft_pay_impl`
+  checks `access_from_tx_reads` (InventorySetup + Inventory only, no Fuel required) and completes the shortfall from
+  `Gems`-opted links after the bag.
+- **Trampoline-safe scoping and coexistence**: because `gems.payers` places a SafetyHook mid hook at `gems/PaySlot`
+  (changing `InventoryPay`'s return address to a trampoline when active), `crafting.gem_sources` places a `RawHook` on
+  `gems/PayLines` (`hk_gems_pay_lines`) to record `t_gems_pay_tx = tx` across the call and checks `gems_in_routed_pay()`
+  so explicit `GemPayer` groups (`t_in_code && t_route.active && t_route.n > 0`) are never intercepted.
+- **Client price-test sharing**: `kiln.ui.values`'s additive `gemforge_linked_stock` slot (`KilnUiValuesApi` offset 152,
+  total size 160) shares `src_install_price_locked` with `gemforge_sources` so either feature can install the
+  `GemForgeAffordSlot` / `GemForgeAffordUpgrade` mid hooks in any order; explicit `GemPayer` rows (`row.group != 0`) keep
+  their payer-group count while player gems and default-payer offered gems (`row.group == 0`) add linked essence.
+- **sigdb**: `server.d/gem-sources.json` and `client.d/gem-sources.json` (`@gems/PayLines.body` qualifies the full body
+  so any patched byte disables `crafting.gem_sources`; `server.d/gems-forge.json` and `client.d/gems-forge.json` capture
+  `gems/PayLines` from `SlotCostCall` / `UnslotCostCall` / `UpgradeCostCall`). Verified by
+  `native/services/items/tests/gem_sources_sigdb_test.py` (36 passed on 27094742, 27054986, 26430253, and 27093864;
+  correctly off on 26430253).
+
 ## Lab
 `mods/tests/gems-forge-test` (lab `gems-g3`, a copy of the gems-g1 world, server 26430253, no client): a spawned
 `1_Player` and a spawned `Shroud_Gem_Forge_01_Grassland`. Results: see the G3 report

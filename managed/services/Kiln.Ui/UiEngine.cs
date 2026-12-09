@@ -475,6 +475,7 @@ internal static unsafe partial class UiEngine
         GameHintsRuntime.RemoveOwnedBy(mod);  // its entries leave the game's key-hint bar on the next UI frame
         GameCompassRuntime.RemoveOwnedBy(mod);  // its marks leave the game's compass
         GameScreenRowsRuntime.RemoveOwnedBy(mod);  // its rows leave the game's screens (kiln-core drops its owner's too)
+        DamageNumbersRuntime.RemoveOwnedBy(mod);   // its handlers and global hide leave damage numbers
         KeyBindings.RemoveOwnedBy(mod);
         KeyInput.RemoveOwnedBy(mod);
         FrameHandlers.RemoveOwnedBy(mod);
@@ -1176,9 +1177,9 @@ internal static unsafe partial class UiEngine
     }
 
     /// <summary>The binding fires only during play or while a Kiln screen is open (unless <see cref="KeyBinding.OnGameScreens"/>):
-    /// a key that types, or the wheel without Ctrl or Alt (the game's own screens scroll with it).</summary>
+    /// a key that types, the wheel without Ctrl or Alt (the game's own screens scroll with it), or a game controller button.</summary>
     internal static bool ForPlay(uint vk, KeyMods mods) =>
-        TypesText(vk, mods) || (MouseKeys.IsWheel(vk) && (mods & (KeyMods.Ctrl | KeyMods.Alt)) == 0);
+        TypesText(vk, mods) || (MouseKeys.IsWheel(vk) && (mods & (KeyMods.Ctrl | KeyMods.Alt)) == 0) || PadKeys.IsPad(vk);
 
     /// <summary>The key would type a character in a text field (Shift still types).</summary>
     internal static bool TypesText(uint vk, KeyMods mods)

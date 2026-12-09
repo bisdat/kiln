@@ -214,7 +214,7 @@ internal static partial class KilnApis
         "M:Kiln.Chat.BroadcastRich(Kiln.ChatText)", // Chat.BroadcastRich(ChatText): Services.RequireTickThread
         "M:Kiln.Chat.Diagnostics.LastLine", // Chat.Diagnostics.LastLine(): Services.RequireTickThread
         "M:Kiln.Chat.Say(Kiln.EntityId,System.String,Kiln.EntityId)", // Chat.Say(EntityId, string, EntityId): Services.RequireTickThread
-        "M:Kiln.Chat.Tell(Kiln.EntityId,System.String)", // Chat.Tell(EntityId, string): Services.RequireTickThread
+        "M:Kiln.Chat.Tell(Kiln.EntityId,System.String)", // Chat.Tell(EntityId, string): via Chat.Tell(EntityId, string, bool)
         "M:Kiln.Chat.TellIfOnline(Kiln.PlayerRef,System.String)", // Chat.TellIfOnline(PlayerRef, string): Services.RequireTickThread
         "M:Kiln.Chat.TellRich(Kiln.EntityId,Kiln.ChatText)", // Chat.TellRich(EntityId, ChatText): Services.RequireTickThread
         "M:Kiln.Chat.TellRichIfOnline(Kiln.PlayerRef,Kiln.ChatText)", // Chat.TellRichIfOnline(PlayerRef, ChatText): Services.RequireTickThread
@@ -232,8 +232,9 @@ internal static partial class KilnApis
         "M:Kiln.Combat.TryGetHealth(Kiln.EntityId,Kiln.Health@)", // Combat.TryGetHealth(EntityId, out Health): Services.RequireTickThread
         "M:Kiln.CombatPreview.Context(Kiln.EntityId)", // CombatPreview.Context(EntityId): Services.RequireTickThread
         "M:Kiln.CombatPreview.PreviewSpell(Kiln.EntityId,Kiln.ItemInstanceRef,Kiln.ItemId,System.Int32,Kiln.SpellTargetProfile,System.UInt64)", // CombatPreview.PreviewSpell(EntityId, ItemInstanceRef, ItemId, int, SpellTargetProfile, ulong): Services.RequireTickThread
-        "M:Kiln.CommandContext.Reply(System.String)", // CommandContext.Reply(string): via Chat.Tell(EntityId, string)
-        "M:Kiln.CommandContext.ReplyRich(Kiln.ChatText)", // CommandContext.ReplyRich(ChatText): via Chat.TellReply(EntityId, ChatText)
+        "M:Kiln.CombatPreview.PreviewSpellInstance(Kiln.EntityId,Kiln.ItemInstanceRef,Kiln.ItemInstanceRef,Kiln.SpellTargetProfile,System.UInt64)", // CombatPreview.PreviewSpellInstance(EntityId, ItemInstanceRef, ItemInstanceRef, SpellTargetProfile, ulong): Services.RequireTickThread
+        "M:Kiln.CommandContext.Reply(System.String)", // CommandContext.Reply(string): via CommandContext.Reply(string, bool)
+        "M:Kiln.CommandContext.ReplyRich(Kiln.ChatText)", // CommandContext.ReplyRich(ChatText): via CommandContext.ReplyRich(ChatText, bool)
         "M:Kiln.Commands.Execute(Kiln.CommandSource,System.String)", // Commands.Execute(CommandSource, string): Services.RequireTickThread
         "M:Kiln.ComponentChanges.Resume(Kiln.ComponentWatch)", // ComponentChanges.Resume(ComponentWatch): Services.RequireTickThread
         "M:Kiln.ComponentChanges.Watch(Kiln.ComponentWatchRequest)", // ComponentChanges.Watch(ComponentWatchRequest): Services.RequireTickThread
@@ -470,7 +471,10 @@ internal static partial class KilnApis
         "M:Kiln.Gameplay.Recipe(System.UInt32)", // Gameplay.Recipe(uint): Services.RequireTickThread
         "M:Kiln.Gameplay.WatchTeleports(Kiln.EntityId,System.Boolean)", // Gameplay.WatchTeleports(EntityId, bool): Services.RequireTickThread
         "M:Kiln.Gameplay.WorkshopRecipes(System.UInt32)", // Gameplay.WorkshopRecipes(uint): Services.RequireTickThread
+        "M:Kiln.GemAttribution.get_Info", // GemAttribution.Info.get: via Gems.Get(ItemId)
+        "M:Kiln.GemDamageEvent.get_Info", // GemDamageEvent.Info.get: via Gems.Get(ItemId)
         "M:Kiln.GemTriggeredEvent.get_Info", // GemTriggeredEvent.Info.get: via Gems.Get(ItemId)
+        "M:Kiln.Gems.BeginAttribution(Kiln.GemTriggerContext)", // Gems.BeginAttribution(GemTriggerContext): via GemDamageTracker.BeginAttributionScope(GemTriggerContext)
         "M:Kiln.Gems.Equipped(Kiln.EntityId)", // Gems.Equipped(EntityId): Services.RequireTickThread
         "M:Kiln.Gems.Get(Kiln.ItemId)", // Gems.Get(ItemId): Services.RequireTickThread
         "M:Kiln.Gems.OfferChestGems(Kiln.EntityId,Kiln.EntityId,Kiln.GemSourceOptions)", // Gems.OfferChestGems(EntityId, EntityId, GemSourceOptions?): Services.RequireTickThread
@@ -479,6 +483,7 @@ internal static partial class KilnApis
         "M:Kiln.Gems.Socket(Kiln.ItemInstanceRef)", // Gems.Socket(ItemInstanceRef): Services.RequireTickThread
         "M:Kiln.Gems.Unsocket(Kiln.EntityId,Kiln.ItemInstanceRef,Kiln.EntityId,Kiln.GemCraftOptions)", // Gems.Unsocket(EntityId, ItemInstanceRef, EntityId, GemCraftOptions?): via GemCrafting.Check(string, EntityId, EntityId)
         "M:Kiln.Gems.Upgrade(Kiln.EntityId,Kiln.ItemInstanceRef,Kiln.EntityId,Kiln.GemCraftOptions)", // Gems.Upgrade(EntityId, ItemInstanceRef, EntityId, GemCraftOptions?): via GemCrafting.Check(string, EntityId, EntityId)
+        "M:Kiln.Gems.WithAttribution(Kiln.GemTriggerContext,System.Action)", // Gems.WithAttribution(GemTriggerContext, Action): via GemDamageTracker.WithAttributionScope(GemTriggerContext, Action)
         "M:Kiln.Gems.WithdrawChestGems(Kiln.EntityId,Kiln.EntityId)", // Gems.WithdrawChestGems(EntityId, EntityId): via GemSources.Withdraw(EntityId, EntityId)
         "M:Kiln.Gems.get_Catalog", // Gems.Catalog.get: Services.RequireTickThread
         "M:Kiln.Harvesting.Hit(Kiln.EntityId,Kiln.EntityId)", // Harvesting.Hit(EntityId, EntityId): Game.AssertTickThread
@@ -1149,6 +1154,7 @@ internal static partial class KilnApis
         "P:Kiln.Items.GearReadAvailable=items.gear.read", // Can("items.gear.read")
         "P:Kiln.Items.GearWriteAvailable=items.gear.write", // Can("items.gear.write")
         "P:Kiln.Items.GiveEquipAvailable=items.give_equip", // Can("items.give_equip")
+        "P:Kiln.Items.InPlaceEquipsAvailable=items.equip", // Can("items.equip")
         "P:Kiln.Items.MoveMarksAvailable=kiln.items", // Can("kiln.items")
         "P:Kiln.Items.MovesAvailable=items.move", // Can("items.move")
         "P:Kiln.Items.MovesWithinAvailable=items.move", // Can("items.move")
@@ -1221,6 +1227,7 @@ internal static partial class KilnApis
         "P:Kiln.Ui.Available=kiln.ui", // via Kiln.UiNative.Available
         "P:Kiln.Ui.CanConfirm=ui.confirm", // [CapabilityGuard("ui.confirm")]
         "P:Kiln.Ui.Crafting.MenuAvailable=kiln.craftmenu", // UiNative.Craft != null: Services.Get("kiln.craftmenu")
+        "P:Kiln.Ui.DamageNumbers.Available=ui.damage_numbers", // [CapabilityGuard("ui.damage_numbers")]
         "P:Kiln.Ui.EntityScreenNavAvailable=ui.entity_screens.nav", // [CapabilityGuard("ui.entity_screens.nav")]
         "P:Kiln.Ui.GameCompass.Available=ui.game_compass", // [CapabilityGuard("ui.game_compass")]
         "P:Kiln.Ui.GameHints.Available=ui.game_hints", // [CapabilityGuard("ui.game_hints")]

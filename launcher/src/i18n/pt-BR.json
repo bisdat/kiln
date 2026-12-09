@@ -510,8 +510,17 @@
       "labelSize": "Tamanho do texto",
       "iconSize": "Tamanho dos ícones",
       "labelFont": "Fonte dos rótulos",
-      "size": {"s": "Pequeno", "m": "Médio", "l": "Grande", "xl": "Muito grande"},
-      "font": {"original": "Original", "sans": "Sans", "system": "Sistema"},
+      "size": {
+        "s": "Pequeno",
+        "m": "Médio",
+        "l": "Grande",
+        "xl": "Muito grande"
+      },
+      "font": {
+        "original": "Original",
+        "sans": "Sans",
+        "system": "Sistema"
+      },
       "chestGold": "Baú de ouro",
       "chestSilver": "Baú de prata",
       "chestWood": "Baú de madeira",
@@ -1866,7 +1875,16 @@
         "one": "{count} mod carrega num servidor.",
         "other": "{count} mods carregam num servidor."
       },
-      "notLoadingCount": "{count} ativados, mas sem carregar."
+      "notLoadingCount": "{count} ativados, mas sem carregar.",
+      "copyModList": "Copiar lista de mods",
+      "copied": "Copiado",
+      "copiedTitle": "Lista de mods copiada",
+      "copiedDetail": {
+        "one": "{count} mod copiado para a área de transferência.",
+        "other": "{count} mods copiados para a área de transferência."
+      },
+      "copyFailed": "Não foi possível copiar a lista de mods",
+      "noClipboard": "Nenhuma área de transferência está disponível aqui."
     },
     "list": {
       "inGameFolder": "Na pasta do jogo",
@@ -3950,7 +3968,9 @@
     "copyOf": "Uma cópia de {name}: seus mods, chaves e configurações.",
     "copyName": "{name} cópia",
     "renamed": "Renomeado para {name}",
-    "renameTitle": "Renomear {name}"
+    "renameTitle": "Renomear {name}",
+    "ownSaves": "Saves próprios",
+    "savesIsolation": "Mundos e personagens…"
   },
   "restoreDataOffer": {
     "title": "Restaurar os dados do jogo",
@@ -3973,7 +3993,8 @@
       "restore": "antes de restaurar",
       "withoutMods": "antes de iniciar sem mods",
       "unverified": "antes de um início não verificado",
-      "newBuild": "antes de uma nova versão do jogo"
+      "newBuild": "antes de uma nova versão do jogo",
+      "profileSwap": "antes da troca de perfil"
     },
     "title": "Backups",
     "when": "Quando",
@@ -4009,6 +4030,27 @@
     "title": "Addon de cliente Shroudlink",
     "switchOn": "Ativar addon"
   },
+  "foreignClashNotice": {
+    "title": {
+      "one": "Dois mods alteram o mesmo código do jogo",
+      "other": "{count} pares de mods alteram o mesmo código do jogo"
+    },
+    "lastStart": "Detectado na última inicialização do jogo ({when}).",
+    "fix": "O Kiln não impede nenhum dos dois. Para ter certeza de que ambos funcionem, desative um deles.",
+    "switchOff": "Desativar {name}",
+    "markOk": "Funciona para mim, não mostrar novamente",
+    "showAgain": "Mostrar novamente",
+    "hiddenCount": {
+      "one": "{count} par marcado como OK.",
+      "other": "{count} pares marcados como OK."
+    },
+    "manageMenu": "Avisos de conflito ocultos ({count})",
+    "manageTitle": "Avisos de conflito ocultos",
+    "manageHint": "Os avisos para estes pares permanecem ocultos até que a versão de um dos mods mude.",
+    "manageEmpty": "Nenhum par está marcado como OK no momento.",
+    "clearAll": "Mostrar todos novamente",
+    "pairItem": "{a} + {b}"
+  },
   "reportContents": {
     "title": "O que tem neste relatório",
     "intro": "Cada arquivo do relatório e o que o Kiln substituiu nele antes de qualquer coisa sair do seu PC. Os logs do próprio Kiln sempre vão junto: o suporte precisa deles para ver o que deu errado. Os logs de outros mods você pode deixar de fora.",
@@ -4021,6 +4063,8 @@
       "other": "{count} arquivos deixados de fora"
     },
     "failed": "Não foi possível ler o relatório",
+    "loading": "Verificando os logs e arquivos para o relatório...",
+    "timedOut": "A leitura do relatório demorou demais. Tente de novo ou clique em Salvar para gravar o relatório diretamente.",
     "view": "Ver summary.txt",
     "hideSummary": "Ocultar summary.txt",
     "viewTitle": "summary.txt",
@@ -5207,7 +5251,9 @@
       "file": "Arquivo",
       "kind": "Tipo",
       "changed": "Alterado",
-      "size": "Tamanho"
+      "size": "Tamanho",
+      "save": "Save",
+      "slot": "Slot"
     },
     "sub": {
       "one": "{count} arquivo de save. O Kiln faz backup deles antes de um início com mods diferentes e guarda os últimos.",
@@ -5217,7 +5263,18 @@
     "steamUser": "Usuário Steam {id}",
     "openFolder": "Abrir pasta de saves",
     "unavailable": "Saves indisponíveis",
-    "none": "Nenhum save encontrado"
+    "none": "Nenhum save encontrado",
+    "worldsAndChars": "Mundos e personagens",
+    "slotUsageKsd": "{worlds} / 10 mundos · {characters} / 10 personagens",
+    "slotUsageSimple": "{worlds} mundos · {characters} personagens",
+    "runningSaves": "Feche o jogo antes de liberar slots, restaurar arquivos ou alterar o isolamento de saves.",
+    "noneSlots": "Nenhum mundo ou personagem encontrado na pasta de saves ativa",
+    "fileCount": {
+      "one": "{count} arquivo",
+      "other": "{count} arquivos"
+    },
+    "kilnDataBadge": "Dados do Kiln",
+    "steamCloudBadge": "Steam Cloud"
   },
   "ticks": {
     "now": "agora",
@@ -7432,5 +7489,93 @@
     "kept": "kiln/data/characters e kiln/data/worlds são mantidos. Eles preservam o armazenamento do jogador até você instalar o Kiln novamente.",
     "unreadable": "Alguns registros armazenados não podem ser exibidos. Eles ficam inalterados.",
     "modItems": "{count} pilhas de itens de mods ficam no armazenamento: elas precisam do mod correspondente."
+  },
+  "saveArchives": {
+    "title": "Mundos e personagens arquivados",
+    "sub": "Cópias verificadas guardadas pelo Kiln. Restaure em qualquer slot livre quando quiser.",
+    "label": "Arquivos de saves",
+    "unavailable": "Arquivos indisponíveis",
+    "none": "Nenhum mundo ou personagem arquivado",
+    "noneHint": "Arquive um mundo ou personagem acima para guardar uma cópia verificada e opcionalmente liberar o slot do jogo.",
+    "closeGame": "Feche o jogo primeiro",
+    "archiveSlot": "Arquivar cópia…",
+    "freeSlot": "Arquivar e liberar slot",
+    "archiveAction": "Arquivar cópia",
+    "freeSlotAction": "Arquivar e liberar slot",
+    "archiveTitle": "Arquivar {slot}",
+    "archiveName": "Nome do arquivo",
+    "archiveNamePlaceholder": "Mundo principal de sobrevivência",
+    "archiveNote": "Nota",
+    "archiveNotePlaceholder": "Antes de começar uma nova construção",
+    "freeSlotToggle": "Liberar este slot do jogo após verificar o arquivo",
+    "freeSlotHint": "O Kiln grava e verifica cada arquivo e soma de verificação antes de remover os arquivos ativos do slot.",
+    "steamCloudFreeTitle": "O Steam Cloud pode baixar novamente os saves removidos",
+    "steamCloudFreeWarning": "Este save está no Steam Cloud. O Steam pode restaurar os arquivos removidos na próxima inicialização, a menos que você pause o Steam Cloud para Enshrouded ou escolha os arquivos locais em caso de conflito.",
+    "archivedToast": "{name} arquivado",
+    "archivedFreedToast": "{name} arquivado e slot liberado",
+    "archivedCloudDetail": "Se o Steam perguntar sobre um conflito da nuvem na próxima inicialização, escolha os arquivos locais.",
+    "slotWorld": "Slot de mundo {n}",
+    "slotCharacter": "Slot de personagem {n}",
+    "slotLegacyWorld": "Slot de mundo {n} ({id})",
+    "slotLegacyCharacters": "Personagens legados",
+    "restore": "Restaurar",
+    "restoreTitle": "Restaurar {name}",
+    "restoreSlot": "Slot de destino",
+    "restoreSlotFree": "{slot} (livre)",
+    "restoreSlotOriginalFree": "{slot} (original · livre)",
+    "restoreSlotOccupied": "{slot} (ocupado: {file})",
+    "restoreAllFull": "Todos os slots do jogo estão ocupados. Libere um primeiro ou escolha um abaixo para substituir após o backup.",
+    "restoreOccupiedBanner": "O slot está ocupado por {file}. O Kiln faz backup dos saves atuais antes de substituir.",
+    "restoreOverwriteConfirm": "Fazer backup dos saves atuais e substituir este slot ocupado",
+    "restoreSteamCloud": "Se o Steam Cloud perguntar qual cópia manter na próxima inicialização, escolha {local}.",
+    "restoredToast": "{name} restaurado em {slot}",
+    "more": "Mais para {name}",
+    "deleteAsk": "Excluir o arquivo {name}?",
+    "deleteMessage": "Remove permanentemente a cópia arquivada do armazenamento do Kiln. Os saves ativos na pasta do jogo não são alterados.",
+    "deletedToast": "Arquivo excluído",
+    "col": {
+      "name": "Arquivo",
+      "kind": "Tipo",
+      "originalSlot": "Slot original",
+      "archived": "Arquivado",
+      "size": "Tamanho"
+    }
+  },
+  "profileSaves": {
+    "title": "Saves do perfil",
+    "pillShared": "Saves compartilhados",
+    "pillIsolated": "{name}: saves próprios",
+    "sharedTitle": "Mundos e personagens compartilhados",
+    "isolatedTitle": "Mundos e personagens próprios ({name})",
+    "sharedDesc": "{name} usa os mundos e personagens compartilhados do Enshrouded, como qualquer outro perfil não isolado.",
+    "sharedDescNoProfile": "Nenhum perfil carregado. O Enshrouded usa os mundos e personagens compartilhados.",
+    "isolatedDesc": "Ao trocar de perfil, o Kiln faz backup, guarda e alterna automaticamente os mundos, personagens e dados do Kiln deste perfil. As configurações da conta continuam compartilhadas.",
+    "pendingRecovery": "Uma troca de saves de perfil interrompida foi detectada. O Kiln vai recuperá-la com segurança na próxima ação.",
+    "steamCloudHint": "O Steam Cloud sincroniza a pasta de saves ativa. Se o Steam perguntar sobre conflito após trocar de perfil, escolha os arquivos locais.",
+    "stashedSummary": "Conjuntos guardados: {list}",
+    "enableAction": "Usar saves próprios…",
+    "disableAction": "Gerenciar isolamento…",
+    "configureAction": "Configurar…",
+    "fieldLabel": "Mundos e personagens",
+    "fieldHint": "Opcional: dê a este perfil seus próprios mundos e personagens em vez de compartilhar os slots do Enshrouded.",
+    "modalTitle": "Mundos e personagens para {name}",
+    "modeLabel": "Slots de save deste perfil",
+    "modeHint": "Desativado por padrão. Quando ativado, o Kiln faz um backup de segurança e alterna mundos e personagens sempre que você troca de perfil.",
+    "modeShared": "Saves compartilhados",
+    "modeIsolated": "Saves próprios",
+    "seedLabel": "Mundos e personagens iniciais",
+    "seedCopy": "Copiar mundos e personagens atuais",
+    "seedCopyHint": "Mantém uma cópia dos seus saves atuais neste perfil sem alterar o conjunto compartilhado.",
+    "seedEmpty": "Começar com slots vazios",
+    "seedEmptyHint": "Dá a este perfil slots vazios de mundos e personagens. Seus saves compartilhados ficam guardados com segurança.",
+    "seedKeep": {
+      "one": "Manter o save guardado deste perfil ({count} arquivo)",
+      "other": "Manter os saves guardados deste perfil ({count} arquivos)"
+    },
+    "seedKeepHint": "Reaproveita os mundos e personagens guardados anteriormente para este perfil.",
+    "disableNotice": "Desativar volta aos mundos e personagens compartilhados. Os saves isolados deste perfil continuam guardados para nada se perder.",
+    "saveAction": "Aplicar configuração de saves",
+    "enabledToast": "{name} agora usa seus próprios mundos e personagens",
+    "disabledToast": "{name} agora usa mundos e personagens compartilhados"
   }
 }

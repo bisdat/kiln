@@ -461,11 +461,156 @@ fn stage(path: &Path, tag: &str, bytes: &[u8]) -> Result<PathBuf> {
     written.inspect_err(|_| { let _ = std::fs::remove_file(&staged); })?;
     // Keep the file's identity until its receipt commits. Equal bytes alone cannot prove that we published it.
     let proof = side_file(path, tag, "owned");
-    ownership_link(&staged, &proof).map_err(|e| Error::new(ErrorCode::Refused, format!(
-        "{}: cannot record file ownership ({e}); game-folder mods need a drive that supports hard links and allows writing", proof.display())))
+    ownership_link(&staged, &proof)
+        .map_err(|e| ownership_error(dir, &e))
         .inspect_err(|_| { let _ = std::fs::remove_file(&staged); })?;
     crate::durable::flush_dir(dir)?;
     Ok(staged)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VolumeFilesystem {
+    volume: String,
+    filesystem: String,
+    hard_links: bool,
+}
+
+fn hard_links_unsupported_error(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::Unsupported {
+        return true;
+    }
+    #[cfg(windows)]
+    if matches!(err.raw_os_error(), Some(1 | 50 | 87 | 120)) {
+        // ERROR_INVALID_FUNCTION (1: exFAT / FAT32), ERROR_NOT_SUPPORTED (50),
+        // ERROR_INVALID_PARAMETER (87), ERROR_CALL_NOT_IMPLEMENTED (120)
+        return true;
+    }
+    #[cfg(unix)]
+    if matches!(err.raw_os_error(), Some(libc::EOPNOTSUPP | libc::ENOSYS)) {
+        return true;
+    }
+    false
+}
+
+#[cfg(windows)]
+fn volume_filesystem(dir: &Path) -> Option<VolumeFilesystem> {
+    use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+    const FILE_SUPPORTS_HARD_LINKS: u32 = 0x0040_0000; // winnt.h (Win32_System_SystemServices)
+    let wide_dir = crate::util::win32_path(dir).ok()?;
+    let mut vol_buf = vec![0u16; 32_768];
+    // SAFETY: wide_dir is NUL-terminated and vol_buf has vol_buf.len() UTF-16 units.
+    if unsafe { GetVolumePathNameW(wide_dir.as_ptr(), vol_buf.as_mut_ptr(), vol_buf.len() as u32) } == 0 {
+        return None;
+    }
+    let vol_len = vol_buf.iter().position(|c| *c == 0)?;
+    let vol_with_nul = &vol_buf[..=vol_len];
+    let mut fs_buf = [0u16; 64];
+    let mut flags = 0u32;
+    // SAFETY: vol_with_nul is NUL-terminated; fs_buf receives up to fs_buf.len() UTF-16 units.
+    if unsafe {
+        GetVolumeInformationW(
+            vol_with_nul.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut flags,
+            fs_buf.as_mut_ptr(),
+            fs_buf.len() as u32,
+        )
+    } == 0
+    {
+        return None;
+    }
+    let fs_len = fs_buf.iter().position(|c| *c == 0).unwrap_or(fs_buf.len());
+    let filesystem = String::from_utf16_lossy(&fs_buf[..fs_len]);
+    let raw_vol = String::from_utf16_lossy(&vol_buf[..vol_len]);
+    let volume = crate::winpath::plain_path(&raw_vol).into_owned();
+    if volume.is_empty() || filesystem.is_empty() {
+        return None;
+    }
+    Some(VolumeFilesystem {
+        volume,
+        filesystem,
+        hard_links: (flags & FILE_SUPPORTS_HARD_LINKS) != 0,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn volume_filesystem(dir: &Path) -> Option<VolumeFilesystem> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: c is a NUL-terminated path and st receives statfs output.
+    if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    const MSDOS_SUPER_MAGIC: u64 = 0x4d44;
+    const EXFAT_SUPER_MAGIC: u64 = 0x2011_bab0;
+    let filesystem = match st.f_type as u64 {
+        EXFAT_SUPER_MAGIC => "exFAT",
+        MSDOS_SUPER_MAGIC => "FAT32/FAT",
+        _ => return None,
+    };
+    Some(VolumeFilesystem {
+        volume: dir.display().to_string(),
+        filesystem: filesystem.into(),
+        hard_links: false,
+    })
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn volume_filesystem(_dir: &Path) -> Option<VolumeFilesystem> {
+    None
+}
+
+fn ownership_error(dir: &Path, err: &std::io::Error) -> Error {
+    let volume = volume_filesystem(dir);
+    format_ownership_error(dir, err, volume.as_ref())
+}
+
+fn format_ownership_error(dir: &Path, err: &std::io::Error, volume: Option<&VolumeFilesystem>) -> Error {
+    let unsupported_on_volume = |v: &VolumeFilesystem| {
+        if v.hard_links {
+            return false;
+        }
+        #[cfg(unix)]
+        if err.raw_os_error() == Some(libc::EPERM) {
+            return true;
+        }
+        err.kind() != std::io::ErrorKind::PermissionDenied
+    };
+    let (code, message) = if let Some(v) = volume.filter(|v| unsupported_on_volume(v)) {
+        (
+            ErrorCode::Refused,
+            format!(
+                "{}: game-folder mods cannot be used on {} ({} lacks NTFS hard links, which Kiln needs to verify file ownership safely; {err}); move the game to an NTFS drive to use game-folder mods",
+                dir.display(), v.volume, v.filesystem
+            ),
+        )
+    } else if hard_links_unsupported_error(err) {
+        (
+            ErrorCode::Refused,
+            format!(
+                "{}: game-folder mods require a drive that supports hard links (such as NTFS on Windows; exFAT and FAT32 lack hard links that Kiln needs to verify file ownership safely: {err})",
+                dir.display()
+            ),
+        )
+    } else {
+        let code = if err.kind() == std::io::ErrorKind::PermissionDenied {
+            ErrorCode::Refused
+        } else {
+            ErrorCode::Io
+        };
+        (
+            code,
+            format!(
+                "{}: cannot record file ownership ({err}); game-folder mods need a drive that supports hard links and allows writing",
+                dir.display()
+            ),
+        )
+    };
+    Error::new(code, message)
 }
 
 fn ownership_link(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -1666,6 +1811,92 @@ mod tests {
         assert_eq!(std::fs::read(game.join("old.dll")).unwrap(), b"old", "filesystem refusal must precede every package change");
         assert!(!game.join("plugins/new.dll").exists());
         assert!(read_receipts(&game).unwrap().pending.is_empty());
+    }
+
+    #[test]
+    fn unsupported_hard_links_explain_ntfs_and_exfat_fat32_without_internal_probe_names() {
+        let (root, _gone) = entry("unsupported-links-msg", NATIVE, &[]);
+        let source = root.join("package");
+        put(&source, "native.json", NATIVE.as_bytes());
+        put(&source, "powrprof.dll", &build_test_dll(&[], b"plugins\\"));
+        put(&source, "plugins/new.dll", &build_test_dll(&[], b"plugin"));
+        let dirs = DataDirs::at(root.join("data"));
+        let report = crate::library::import(&dirs, &[source], &mut crate::task::NoProgress).unwrap();
+        let m = &report.imported[0];
+        let game = root.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        FAIL_OWNERSHIP_LINK.with(|s| s.set(true));
+        let err = place_mods(&dirs, &[ProfileMod { id: m.id.clone(), version: m.version.clone(), hash: m.hash.clone(), enabled: true }], &game).unwrap_err();
+        FAIL_OWNERSHIP_LINK.with(|s| s.set(false));
+        assert_eq!(err.code, ErrorCode::Refused);
+        assert!(!err.message.contains("kiln-check") && !err.message.contains("kiln-owned"), "{}", err.message);
+        assert!(err.message.contains(&game.display().to_string()), "{}", err.message);
+        assert!(err.message.contains("NTFS") && err.message.contains("exFAT") && err.message.contains("FAT32"), "{}", err.message);
+        assert!(err.message.contains("hard links") && err.message.contains("ownership"), "{}", err.message);
+        assert!(read_receipts(&game).unwrap().cleanup.is_empty());
+    }
+
+    #[test]
+    fn ownership_error_formats_exfat_fat32_and_write_errors_distinctly() {
+        let dir = Path::new("/tmp/game");
+        let exfat = VolumeFilesystem { volume: "D:\\".into(), filesystem: "exFAT".into(), hard_links: false };
+        let fat32 = VolumeFilesystem { volume: "E:\\".into(), filesystem: "FAT32".into(), hard_links: false };
+        let ntfs = VolumeFilesystem { volume: "C:\\".into(), filesystem: "NTFS".into(), hard_links: true };
+        #[cfg(windows)]
+        let unsupported_os_err = || std::io::Error::from_raw_os_error(1);
+        #[cfg(not(windows))]
+        let unsupported_os_err = || std::io::Error::from_raw_os_error(libc::EOPNOTSUPP);
+
+        let exfat_err = format_ownership_error(dir, &unsupported_os_err(), Some(&exfat));
+        assert_eq!(exfat_err.code, ErrorCode::Refused);
+        assert!(!exfat_err.message.contains("kiln-check") && !exfat_err.message.contains("kiln-owned"), "{}", exfat_err.message);
+        assert!(exfat_err.message.contains("D:\\") && exfat_err.message.contains("exFAT") && exfat_err.message.contains("NTFS"), "{}", exfat_err.message);
+
+        let fat32_err = format_ownership_error(dir, &unsupported_os_err(), Some(&fat32));
+        assert!(fat32_err.message.contains("E:\\") && fat32_err.message.contains("FAT32") && fat32_err.message.contains("NTFS"), "{}", fat32_err.message);
+
+        #[cfg(unix)]
+        {
+            let linux_exfat = format_ownership_error(dir, &std::io::Error::from_raw_os_error(libc::EPERM), Some(&exfat));
+            assert!(linux_exfat.message.contains("exFAT") && linux_exfat.message.contains("NTFS"), "{}", linux_exfat.message);
+
+            let linux_unknown_eperm = format_ownership_error(dir, &std::io::Error::from_raw_os_error(libc::EPERM), None);
+            assert_eq!(linux_unknown_eperm.code, ErrorCode::Refused);
+            assert!(!linux_unknown_eperm.message.contains("exFAT"), "{}", linux_unknown_eperm.message);
+            assert!(!linux_unknown_eperm.message.contains("kiln-check") && !linux_unknown_eperm.message.contains("kiln-owned"), "{}", linux_unknown_eperm.message);
+        }
+
+        #[cfg(windows)]
+        {
+            let win_invalid_param = format_ownership_error(dir, &std::io::Error::from_raw_os_error(87), None);
+            assert_eq!(win_invalid_param.code, ErrorCode::Refused);
+            assert!(win_invalid_param.message.contains("NTFS") && win_invalid_param.message.contains("exFAT") && win_invalid_param.message.contains("FAT32"), "{}", win_invalid_param.message);
+        }
+
+        let denied = format_ownership_error(dir, &std::io::Error::from(std::io::ErrorKind::PermissionDenied), Some(&ntfs));
+        assert_eq!(denied.code, ErrorCode::Refused);
+        assert!(denied.message.contains("cannot record file ownership") && denied.message.contains("allows writing"), "{}", denied.message);
+        assert!(denied.message.contains(&dir.display().to_string()), "{}", denied.message);
+        assert!(!denied.message.contains("kiln-check") && !denied.message.contains("kiln-owned"), "{}", denied.message);
+        assert!(!denied.message.contains("exFAT"), "{}", denied.message);
+
+        let disk_full = format_ownership_error(dir, &std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left"), Some(&ntfs));
+        assert_eq!(disk_full.code, ErrorCode::Io);
+        assert!(disk_full.message.contains("no space left") && disk_full.message.contains(&dir.display().to_string()), "{}", disk_full.message);
+        assert!(!disk_full.message.contains("kiln-check") && !disk_full.message.contains("kiln-owned"), "{}", disk_full.message);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_volume_filesystem_reports_temp_drive() {
+        let (g, _gone) = entry("volume-fs", NATIVE, &[]);
+        let fs = volume_filesystem(&g).expect("temp folder volume info");
+        assert!(!fs.volume.is_empty() && !fs.filesystem.is_empty(), "{fs:?}");
+        assert!(fs.hard_links, "Windows test scratch drive should support hard links: {fs:?}");
+        let deep = g.join("a".repeat(120)).join("b".repeat(120)).join("c".repeat(60));
+        std::fs::create_dir_all(&deep).unwrap();
+        let deep_fs = volume_filesystem(&deep).expect("long path volume info");
+        assert_eq!(deep_fs, fs);
     }
 
     #[test]

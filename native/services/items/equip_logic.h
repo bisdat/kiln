@@ -44,13 +44,28 @@ inline uint8_t slot_type_of(uint8_t game_slot) {
     return game_slot < 24 ? t[game_slot] : 0;
 }
 
+// The keen::EquipmentSlot an EquipLocationKind-4 item with `item_slot_type` targets for in-place selection: matches an
+// explicit `game_slot` via `slot_type_of`, or selects among RangedWeapon (12), Arrow (14), Spell (15), FishingBait (16)
+// when `game_slot` is KILN_ITEMS_EQUIP_ANY. Returns 0xFF when unknown or mismatched.
+inline uint8_t in_place_slot_of(uint8_t game_slot, uint8_t item_slot_type) {
+    if (item_slot_type == 0) return 0xFF;
+    if (game_slot != KILN_ITEMS_EQUIP_ANY)
+        return selection_index(game_slot) >= 0 && slot_type_of(game_slot) == item_slot_type ? game_slot : 0xFF;
+    static constexpr uint8_t kSlots[] = {12, 14, 15, 16};
+    for (const uint8_t gs : kSlots)
+        if (slot_type_of(gs) == item_slot_type) return gs;
+    return 0xFF;
+}
+
 // The request's flags, slot and ids as the C ABI allows them (kiln_items.h "equipment").
 inline bool equip_request_valid(const KilnItemsEquipRequest& r) {
-    if (r.player == 0 || (r.flags & ~(KILN_ITEMS_EQUIP_UNEQUIP | KILN_ITEMS_EQUIP_DRY_RUN))) return false;
+    if (r.player == 0 || (r.flags & ~(KILN_ITEMS_EQUIP_UNEQUIP | KILN_ITEMS_EQUIP_DRY_RUN | KILN_ITEMS_EQUIP_IN_PLACE)))
+        return false;
     if (r.reserved[0] || r.reserved[1] || r.reserved[2] || r.reserved2) return false;
     const bool any = r.equipment_slot == KILN_ITEMS_EQUIP_ANY;
     if (!any && selection_index(r.equipment_slot) < 0) return false;
-    if (r.flags & KILN_ITEMS_EQUIP_UNEQUIP) return !any && r.slot == 0 && r.pide == 0;
+    if (r.flags & KILN_ITEMS_EQUIP_UNEQUIP)
+        return (r.flags & KILN_ITEMS_EQUIP_IN_PLACE) == 0 && !any && r.slot == 0 && r.pide == 0;
     return r.slot != 0 && (r.slot >> 40) == 0 && KILN_SLOT_INDEX(r.slot) <= 7 && KILN_SLOT_INVENTORY(r.slot) != 0;
 }
 

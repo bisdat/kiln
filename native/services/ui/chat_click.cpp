@@ -342,8 +342,9 @@ uint32_t chat_click_changes() { return g_changes.load(std::memory_order_acquire)
 static_assert(sizeof(KilnUiChatLineRect) == 24 && sizeof(KilnUiChatLineRects) == 792 &&
                   offsetof(KilnUiChatLineRects, frame) == 16 && offsetof(KilnUiChatLineRects, lines) == 24,
               "kiln_ui.h KilnUiChatLineRects (chat_lines op 5; Kiln.Ui ChatLineOverlay.cs mirrors it)");
-static_assert(cc::kMaxPublished == KILN_UI_CHAT_RECTS_MAX && cc::kHud == KILN_UI_CHAT_SURFACE_HUD &&
-                  cc::kSocial == KILN_UI_CHAT_SURFACE_SOCIAL,
+static_assert(cc::kMaxPublished == KILN_UI_CHAT_RECTS_MAX &&
+                  static_cast<uint32_t>(cc::kHud) == static_cast<uint32_t>(KILN_UI_CHAT_SURFACE_HUD) &&
+                  static_cast<uint32_t>(cc::kSocial) == static_cast<uint32_t>(KILN_UI_CHAT_SURFACE_SOCIAL),
               "chat_click.h's limits and surfaces are kiln_ui.h's");
 
 }  // namespace kui

@@ -259,6 +259,12 @@ puts the next one in a rectangle instead). Call them inside a draw callback.
 - **What it did.** Interactive widgets answer true when clicked or changed. `ui.LastWidget` tells more about the one
   drawn last: `Hovered`, `Focused`, `Active`, its rectangle, and `GestureBegin` / `GestureEnd` around a slider drag,
   a held key or typing (one Undo step: save the value when the gesture ends), `Submitted` (Enter), `Cancelled` (Esc / B).
+  A widget clipped or scrolled out of its window or child still records its own screen-space rectangle (`MinX`, `MinY`,
+  `MaxX`, `MaxY`), id and flags in `ui.LastWidget` with `Result = UiWidgetResult.None` (never leaving an earlier widget
+  stale, so layouts chaining from `ui.LastWidget.MaxY` and overlays drawn over `ui.LastWidget` stay aligned while
+  scrolling). When the current window skips items altogether (for example a collapsed window, a clipped child whose
+  `BeginChild` answered false, or a hidden table column), `ui.LastWidget` is cleared to `default` (zero rectangle, id 0,
+  `UiWidgetResult.None`).
 
 ### ActionButton
 
@@ -387,8 +393,10 @@ _ = ui.InfoLine("Changes apply as you make them.");
 ```
 
 `InfoTip` is no widget of its own: `ui.LastWidget` (and Dear ImGui's last item) still answer for the widget it is the tip
-of, before and after the tip alike, so a tip between a slider and its `LastWidget.GestureEnd` check changes nothing.
-`InfoLine` is a widget in the layout: after it `LastWidget` is the line's, so read the widget before's state first.
+of, before and after the tip alike, so a tip between a slider and its `LastWidget.GestureEnd` check changes nothing. Over a
+scrolled-away or skipped widget `InfoTip` draws nothing and leaves `LastWidget` as that widget left it (the clipped
+widget's rectangle with `Result = None`, or `default` when the window skips items). `InfoLine` is a widget in the layout:
+after it `LastWidget` is the line's, so read the widget before's state first.
 
 ```csharp
 ui.ValueSlider("Radius", ref _radius, 4, 64, 1, "%.0f m");

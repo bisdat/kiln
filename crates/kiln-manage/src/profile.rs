@@ -399,6 +399,9 @@ pub struct Profile {
     /// read (another launcher's form) is dropped, never a reason the profile does not read.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_mod_sets")]
     pub mod_sets: Vec<ModSet>,
+    /// Opt-in per-profile worlds and characters (default false: shared saves across profiles).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub isolated_saves: bool,
 }
 
 /// How many [`ModSet`]s a profile keeps (`save` drops the oldest beyond it).
@@ -515,6 +518,9 @@ pub struct ProfileSummary {
     pub server: Option<BoundServer>,
     /// Game install ids this profile is active on.
     pub active: Vec<String>,
+    /// True when this profile keeps its own isolated worlds and characters.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub isolated_saves: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -838,6 +844,7 @@ pub fn list(dirs: &DataDirs) -> Result<Vec<ProfileSummary>> {
         out.push(ProfileSummary {
             counts: counts(&p),
             active: active.iter().filter(|(pid, _)| *pid == p.id).map(|(_, g)| g.clone()).collect(),
+            isolated_saves: p.isolated_saves,
             id: p.id,
             name: p.name,
             updated: p.updated,
@@ -891,6 +898,8 @@ pub fn create(dirs: &DataDirs, name: &str, copy_from: Option<&str>) -> Result<Pr
         late: src.as_ref().map(|s| s.late.clone()).unwrap_or_default(),
         // the copy's own history starts now: "Restore the mod set from before …" never names the original's switches
         mod_sets: Vec::new(),
+        // opt-in per profile, always off by default so players explicitly choose how to seed isolated saves
+        isolated_saves: false,
     };
     check_profile(&p)?;
     let dir = dirs.profile(&id);
@@ -973,6 +982,8 @@ pub fn save(dirs: &DataDirs, profile: &Profile) -> Result<Profile> {
     #[cfg(test)]
     save_pause(&dirs.root);
     let mut p = profile.clone();
+    // Isolation mode owns save stashes and live save ownership; changes must go through saves::profile_saves::set_profile_isolation.
+    p.isolated_saves = stored.isolated_saves;
     p.generation = next_generation(p.generation)?;
     p.created = stored.created.clone();
     p.updated = now_rfc3339();
@@ -991,11 +1002,34 @@ pub fn save(dirs: &DataDirs, profile: &Profile) -> Result<Profile> {
     Ok(p)
 }
 
+/// Updates `isolated_saves` on `id` while the caller already holds `one_at_a_time()` and `references_lock(dirs)`.
+pub(crate) fn set_isolated_saves_locked(dirs: &DataDirs, id: &str, isolated: bool) -> Result<Profile> {
+    let mut p = get(dirs, id)?;
+    if p.isolated_saves == isolated {
+        return Ok(p);
+    }
+    p.isolated_saves = isolated;
+    p.generation = next_generation(p.generation)?;
+    p.updated = now_rfc3339();
+    let extra = p.mod_sets.len().saturating_sub(MOD_SETS_KEPT);
+    p.mod_sets.drain(..extra);
+    let mut text = serde_json::to_string_pretty(&p)?;
+    text.push('\n');
+    crate::durable::replace(&meta_path(dirs, &p.id), text.as_bytes())?;
+    Ok(p)
+}
+
 /// Moves the profile folder to `<data>/backups/profiles/<id>-<ts>/`.
 pub fn delete(dirs: &DataDirs, id: &str) -> Result<()> {
     let _one = one_at_a_time();
     let _references = references_lock(dirs)?;
     get(dirs, id)?;
+    if crate::saves::profile_saves::is_live_owner(dirs, id)? {
+        return Err(Error::new(
+            ErrorCode::Conflict,
+            "This profile's isolated worlds and characters are currently active in the game. Activate another profile first so its saves can be stashed safely.",
+        ));
+    }
     let base = format!("{id}-{}", ts_compact(crate::util::now_unix()));
     let mut to = dirs.backups().join("profiles").join(&base);
     // the same profile id deleted twice in one second (Pack Studio's test instance): a free name
@@ -1784,9 +1818,8 @@ fn sync_copies(dirs: &DataDirs, profile: &Profile, install: &GameInstall, warnin
 struct ChangedCopy {
     /// The files that are not as the Library has them (changed, missing, or added and not the mod's own output), relative.
     files: Vec<String>,
-    /// The same version, and only its kind's settings files changed (engine_mods::settings_files: EML's config.txt and
-    /// config.ini, SET's settings.json) or the mod added its own output: the player's settings, kept as they are, as
-    /// placement keeps them in a placed copy.
+    /// The same version, and only its kind's settings or runtime files changed (`engine_mods::is_settings_file`) or the
+    /// mod added its own output: the player's settings, kept as they are, as placement keeps them in a placed copy.
     settings_only: bool,
 }
 
@@ -1811,7 +1844,7 @@ fn changed_copy(dirs: &DataDirs, k: ModKind, m: &ProfileMod, src: &Path, dst: &P
     let mut files: Vec<String> = listed.iter().filter(|(rel, hash)| now.get(*rel) != Some(hash)).map(|(rel, _)| rel.clone()).collect();
     let added: Vec<String> = now.keys().filter(|rel| !listed.contains_key(*rel)).cloned().collect();
     let output = added.iter().all(|rel| crate::engine_mods::is_runtime_output(rel));
-    let settings = |rel: &String| crate::engine_mods::settings_files(k).iter().any(|s| s.eq_ignore_ascii_case(rel));
+    let settings = |rel: &String| crate::engine_mods::is_settings_file(k, rel);
     let settings_only = base == src && output && files.iter().all(settings);
     files.extend(added.into_iter().filter(|rel| !crate::engine_mods::is_runtime_output(rel)));
     files.sort();
@@ -2347,7 +2380,13 @@ fn activate_inner(dirs: &DataDirs, profile_id: &str, install: &GameInstall) -> R
     let previous = crate::game_files::placed(&install.path)?;
     let chain_path = install.path.join(crate::paths::game::CHAIN);
     let old_chain = if chain_path.is_file() { Some(std::fs::read(&chain_path).map_err(io_at(&chain_path, "reading"))?) } else { None };
+    let prev_owner = if install.kind == crate::game::GameKind::Client {
+        Some(crate::saves::profile_saves::read_owner_state(dirs, &install.id)?.active)
+    } else {
+        None
+    };
     let mut chain_written = false;
+    let mut saves_synced = false;
     let changes: Result<_> = (|| {
         // native mods that run from the game folder itself (game_files): before chain.ini, which names the Ultimate ASI
         // Loader placed for them
@@ -2362,14 +2401,21 @@ fn activate_inner(dirs: &DataDirs, profile_id: &str, install: &GameInstall) -> R
         // Greeneye and Flame mods run from the copies place() just made in <game>/greeneye/ and <game>/mods/
         // (engine_mods::game_path_of)
         file.mods = render_routed(dirs, &profile, install, mode, &sfi.route, false)?.mods;
+        // Opt-in per-profile worlds & characters: swap save sets safely before committing profile.json.
+        let (save_notes, _) = crate::saves::profile_saves::sync_for_profile_activation(dirs, install, &profile)?;
+        saves_synced = true;
         crate::durable::json(&pj, &file, &[])?;
-        Ok((game_files, order_notes, placed))
+        Ok((game_files, order_notes, placed, save_notes))
     })();
-    let (game_files, order_notes, placed) = match changes {
+    let (game_files, order_notes, placed, save_notes) = match changes {
         Ok(done) => done,
         Err(mut error) => {
-            // profile.json still names the old activation. Restore the packages that were actually placed,
-            // including when the saved profile has since been edited or placement stopped halfway through.
+            // profile.json still names the old activation. Roll back any save swap, then restore game-folder files.
+            if saves_synced && let Some(prev) = &prev_owner {
+                if let Err(e) = crate::saves::profile_saves::sync_for_owner(dirs, install, prev) {
+                    error.message.push_str(&format!("; could not restore the earlier saves: {}", e.message));
+                }
+            }
             if let Err(e) = crate::game_files::place_mods(dirs, &previous, &install.path) {
                 error.message.push_str(&format!("; could not restore the earlier game-folder files: {}", e.message));
             }
@@ -2400,6 +2446,7 @@ fn activate_inner(dirs: &DataDirs, profile_id: &str, install: &GameInstall) -> R
         warnings: skipped_native_loaders(dirs, &profile).into_iter().chain(copy_warnings).chain(placed.warnings).chain(placed.own_notes)
             .chain(game_files.notes).chain(order_notes).chain(xhl_twins(dirs, &profile, &install.path))
             .chain(settled)
+            .chain(save_notes)
             .collect(),
         retained: placed.retained.into_iter().chain(game_files.retained).collect(),
         safety_notes: placed.safety_notes,
@@ -2475,10 +2522,18 @@ pub fn refresh_active(dirs: &DataDirs, install: &GameInstall) -> Result<Option<A
             // order (Kiln's shipped rules after an update, a mod added to the Library), the start says so
             let (wrote, order_notes) = write_chain_plan(dirs, &profile, install, &file)?;
             let order_notes = if wrote { order_notes } else { Vec::new() };
+            let mut synced_saves = false;
+            if install.kind == crate::game::GameKind::Client
+                && crate::saves::profile_saves::needs_sync(dirs, install, Some(&profile))?
+            {
+                let (notes, swapped) = crate::saves::profile_saves::sync_for_profile_activation(dirs, install, &profile)?;
+                synced_saves = swapped || !notes.is_empty();
+                placed.warnings.extend(notes);
+            }
             // A player's own folder that still runs although its mod is off is said at every reconcile too (the plain
             // own-folder notes are not repeated; the launcher raises each sentence once until it is closed).
             if !(placed.retained.is_empty() && placed.kept_files.is_empty() && placed.warnings.is_empty() && placed.safety_notes.is_empty()
-                && order_notes.is_empty())
+                && order_notes.is_empty() && !synced_saves)
                 && let Some(mut a) = active(dirs, install)?
             {
                 a.own_loaders = placed.own_loaders;
@@ -2520,6 +2575,20 @@ pub fn write_once(dirs: &DataDirs, profile_id: &str, install: &GameInstall) -> R
     sfi::settle(dirs, install)?;
     let profile = get(dirs, profile_id)?;
     check_profile(&profile)?;
+    if install.kind == crate::game::GameKind::Client {
+        let _ = crate::saves::profile_saves::recover_pending(dirs, install)?;
+        let live_owner = crate::saves::profile_saves::read_owner_state(dirs, &install.id)?.active;
+        let target_owner = crate::saves::profile_saves::owner_for_profile(Some(&profile));
+        if live_owner != target_owner {
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "Profile \"{}\" uses a different worlds and characters save set; activate it to switch saves before playing (play-once keeps the active save set).",
+                    profile.name
+                ),
+            ));
+        }
+    }
     // These engines consume fixed folders, not the profile's paths. Changing them for a single start would also
     // change the next Steam launch, which does not call refresh_active. Only a persistent activation may do that.
     // The active file as its profile listed it: render's own entries for EML packages that need ShroudForge's runtime
@@ -2646,17 +2715,39 @@ fn deactivate_inner(dirs: &DataDirs, install: &GameInstall) -> Result<crate::eng
     // (an unfinished kiln-mode activation is settled before a copy is removed)
     let sfi = sfi::Decision::of(install);
     sfi::settle(dirs, install)?;
-    let mut cleanup = crate::engine_mods::unplace(dirs, &install.path)?;
-    let files = crate::game_files::unplace(&install.path)?;
-    cleanup.removed.extend(files.removed);
-    cleanup.retained.extend(files.retained);
-    cleanup.kept_files.extend(files.kept_files);
-    let pj = install.path.join(crate::paths::game::PROFILE);
-    if pj.is_file() {
-        let to = install.path.join(crate::paths::game::BACKUPS).join(format!("profile-{}.json", ts_compact(crate::util::now_unix())));
-        std::fs::create_dir_all(to.parent().expect("parent")).map_err(io_at(&to, "creating"))?;
-        std::fs::rename(&pj, &to).map_err(io_at(&to, "moving profile.json to"))?;
+    let prev_owner = if install.kind == crate::game::GameKind::Client {
+        Some(crate::saves::profile_saves::read_owner_state(dirs, &install.id)?.active)
+    } else {
+        None
+    };
+    if install.kind == crate::game::GameKind::Client {
+        crate::saves::profile_saves::sync_for_owner(dirs, install, &crate::saves::profile_saves::SaveOwner::Shared)?;
     }
+    let finish = (|| -> Result<crate::engine_mods::PlacementCleanup> {
+        let mut cleanup = crate::engine_mods::unplace(dirs, &install.path)?;
+        let files = crate::game_files::unplace(&install.path)?;
+        cleanup.removed.extend(files.removed);
+        cleanup.retained.extend(files.retained);
+        cleanup.kept_files.extend(files.kept_files);
+        let pj = install.path.join(crate::paths::game::PROFILE);
+        if pj.is_file() {
+            let to = install.path.join(crate::paths::game::BACKUPS).join(format!("profile-{}.json", ts_compact(crate::util::now_unix())));
+            std::fs::create_dir_all(to.parent().expect("parent")).map_err(io_at(&to, "creating"))?;
+            std::fs::rename(&pj, &to).map_err(io_at(&to, "moving profile.json to"))?;
+        }
+        Ok(cleanup)
+    })();
+    let cleanup = match finish {
+        Ok(c) => c,
+        Err(mut error) => {
+            if let Some(prev) = &prev_owner
+                && let Err(e) = crate::saves::profile_saves::sync_for_owner(dirs, install, prev)
+            {
+                error.message.push_str(&format!("; could not restore the earlier saves: {}", e.message));
+            }
+            return Err(error);
+        }
+    };
     if install.path.join(crate::paths::game::CHAIN).is_file() {
         crate::chain::write_profile_section(&install.path, &[])?;
     }

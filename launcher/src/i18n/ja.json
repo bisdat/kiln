@@ -508,8 +508,17 @@
       "labelSize": "ラベルの文字サイズ",
       "iconSize": "アイコンのサイズ",
       "labelFont": "ラベルのフォント",
-      "size": {"s": "小", "m": "中", "l": "大", "xl": "特大"},
-      "font": {"original": "元の書体", "sans": "サンセリフ", "system": "システム"},
+      "size": {
+        "s": "小",
+        "m": "中",
+        "l": "大",
+        "xl": "特大"
+      },
+      "font": {
+        "original": "元の書体",
+        "sans": "サンセリフ",
+        "system": "システム"
+      },
       "chestGold": "金の宝箱",
       "chestSilver": "銀の宝箱",
       "chestWood": "木の宝箱",
@@ -1842,7 +1851,15 @@
       "loadsServer": {
         "other": "サーバーで {count} 個のモッドが読み込まれます。"
       },
-      "notLoadingCount": "{count} 個がオンですが読み込まれません。"
+      "notLoadingCount": "{count} 個がオンですが読み込まれません。",
+      "copyModList": "モッド一覧をコピー",
+      "copied": "コピーしました",
+      "copiedTitle": "モッド一覧をコピーしました",
+      "copiedDetail": {
+        "other": "{count} 個のモッドをクリップボードにコピーしました。"
+      },
+      "copyFailed": "モッド一覧をコピーできませんでした",
+      "noClipboard": "ここではクリップボードを利用できません。"
     },
     "list": {
       "inGameFolder": "ゲームフォルダー内",
@@ -3880,7 +3897,9 @@
     "copyOf": "{name} のコピーです（モッド、スイッチ、設定）。",
     "copyName": "{name} のコピー",
     "renamed": "{name} に名前を変更しました",
-    "renameTitle": "{name} の名前を変更"
+    "renameTitle": "{name} の名前を変更",
+    "ownSaves": "専用セーブ",
+    "savesIsolation": "ワールドとキャラクター…"
   },
   "restoreDataOffer": {
     "title": "ゲームのデータを復元",
@@ -3903,7 +3922,8 @@
       "restore": "復元前",
       "withoutMods": "モッドなし起動前",
       "unverified": "未検証の起動前",
-      "newBuild": "新しいゲームバージョンの前"
+      "newBuild": "新しいゲームバージョンの前",
+      "profileSwap": "プロファイル切替前"
     },
     "title": "バックアップ",
     "when": "日時",
@@ -3939,6 +3959,25 @@
     "title": "Shroudlink クライアントアドオン",
     "switchOn": "アドオンをオン"
   },
+  "foreignClashNotice": {
+    "title": {
+      "other": "{count} 組のモッドが同じゲームコードを変更しています"
+    },
+    "lastStart": "前回のゲーム起動時に検出 ({when})。",
+    "fix": "Kiln はどちらも停止しません。確実に動作させるには、どちらか一方をオフにしてください。",
+    "switchOff": "{name} をオフにする",
+    "markOk": "問題なく動作するので今後表示しない",
+    "showAgain": "再表示",
+    "hiddenCount": {
+      "other": "{count} 組を問題なしとしてマーク済み。"
+    },
+    "manageMenu": "非表示の競合警告 ({count})",
+    "manageTitle": "非表示の競合警告",
+    "manageHint": "これらの組み合わせの警告は、どちらかのモッドのバージョンが変わるまで非表示になります。",
+    "manageEmpty": "現在問題なしとしてマークされている組み合わせはありません。",
+    "clearAll": "すべて再表示",
+    "pairItem": "{a} + {b}"
+  },
   "reportContents": {
     "title": "このレポートの中身",
     "intro": "レポートに入るすべてのファイルと、PC から何かが出る前に Kiln が置き換えた内容です。Kiln 自身のログは常に含まれます。何が起きたかをサポートが確かめるのに必要だからです。ほかのモッドのログは外せます。",
@@ -3949,6 +3988,8 @@
       "other": "{count} 個を除外"
     },
     "failed": "レポートを読み込めませんでした",
+    "loading": "レポート用のログとファイルを確認しています...",
+    "timedOut": "レポートの読み取りに時間がかかりすぎました。再試行するか、保存をクリックしてレポートを直接書き出してください。",
     "view": "summary.txt を見る",
     "hideSummary": "summary.txt を閉じる",
     "viewTitle": "summary.txt",
@@ -5106,7 +5147,9 @@
       "file": "ファイル",
       "kind": "種類",
       "changed": "変更日時",
-      "size": "サイズ"
+      "size": "サイズ",
+      "save": "セーブ",
+      "slot": "スロット"
     },
     "sub": {
       "other": "セーブファイル {count} 個。異なるモッド構成で起動する前に Kiln がバックアップし、直近のものを保持します。"
@@ -5115,7 +5158,17 @@
     "steamUser": "Steam ユーザー {id}",
     "openFolder": "セーブフォルダーを開く",
     "unavailable": "セーブデータを利用できません",
-    "none": "セーブデータが見つかりません"
+    "none": "セーブデータが見つかりません",
+    "worldsAndChars": "ワールドとキャラクター",
+    "slotUsageKsd": "ワールド {worlds} / 10 · キャラクター {characters} / 10",
+    "slotUsageSimple": "ワールド {worlds} · キャラクター {characters}",
+    "runningSaves": "スロット解放、アーカイブ復元、セーブ分離の変更の前にゲームを終了してください。",
+    "noneSlots": "有効なセーブフォルダにワールドやキャラクターが見つかりません",
+    "fileCount": {
+      "other": "{count} ファイル"
+    },
+    "kilnDataBadge": "Kiln データ",
+    "steamCloudBadge": "Steam クラウド"
   },
   "ticks": {
     "now": "現在",
@@ -7262,5 +7315,92 @@
     "kept": "kiln/data/characters と kiln/data/worlds は残ります。Kiln を再インストールするまでプレイヤー保管庫を安全に保持します。",
     "unreadable": "表示できない保管データがあります。変更せずに残します。",
     "modItems": "モッドのアイテム {count} スタックは保管庫に残ります。対応するモッドが必要です。"
+  },
+  "saveArchives": {
+    "title": "アーカイブ済みのワールドとキャラクター",
+    "sub": "Kiln が検証して保管したスナップショットです。いつでも空きスロットに復元できます。",
+    "label": "セーブアーカイブ",
+    "unavailable": "アーカイブを利用できません",
+    "none": "アーカイブ済みのワールドやキャラクターはありません",
+    "noneHint": "上のワールドやキャラクターをアーカイブすると、検証済みスナップショットを保存し、必要に応じてスロットを空けられます。",
+    "closeGame": "先にゲームを終了してください",
+    "archiveSlot": "コピーをアーカイブ…",
+    "freeSlot": "アーカイブしてスロットを空ける",
+    "archiveAction": "コピーをアーカイブ",
+    "freeSlotAction": "アーカイブしてスロットを空ける",
+    "archiveTitle": "{slot} をアーカイブ",
+    "archiveName": "アーカイブ名",
+    "archiveNamePlaceholder": "メインのサバイバルワールド",
+    "archiveNote": "メモ",
+    "archiveNotePlaceholder": "新しく建築を始める前",
+    "freeSlotToggle": "アーカイブ検証後にこのゲームスロットを空ける",
+    "freeSlotHint": "Kiln はアーカイブ内の全ファイルとチェックサムを書き込み・検証してから有効なスロットファイルを削除します。",
+    "steamCloudFreeTitle": "Steam クラウドが削除したセーブを再ダウンロードする場合があります",
+    "steamCloudFreeWarning": "このセーブは Steam クラウド内にあります。Enshrouded の Steam クラウドを一時停止するか、次回起動時の競合画面でローカルファイルを選ばないと、削除したファイルが復元される場合があります。",
+    "archivedToast": "{name} をアーカイブしました",
+    "archivedFreedToast": "{name} をアーカイブしてスロットを空けました",
+    "archivedCloudDetail": "次回起動時に Steam クラウドの競合が表示された場合は、ローカルファイルを選んでください。",
+    "slotWorld": "ワールドスロット {n}",
+    "slotCharacter": "キャラクタースロット {n}",
+    "slotLegacyWorld": "ワールドスロット {n} ({id})",
+    "slotLegacyCharacters": "旧形式キャラクター",
+    "restore": "復元",
+    "restoreTitle": "{name} を復元",
+    "restoreSlot": "復元先スロット",
+    "restoreSlotFree": "{slot} (空き)",
+    "restoreSlotOriginalFree": "{slot} (元のスロット · 空き)",
+    "restoreSlotOccupied": "{slot} (使用中: {file})",
+    "restoreAllFull": "ゲームスロットがすべて埋まっています。先にスロットを空けるか、下でバックアップ後に上書きするスロットを選んでください。",
+    "restoreOccupiedBanner": "このスロットは現在 {file} が使用中です。置き換える前に現在のセーブをバックアップします。",
+    "restoreOverwriteConfirm": "現在のセーブをバックアップしてこの使用中スロットを置き換える",
+    "restoreSteamCloud": "次回起動時に Steam クラウドがどちらを残すか尋ねたら、{local} を選んでください。",
+    "restoredToast": "{name} を {slot} に復元しました",
+    "more": "{name} のその他",
+    "deleteAsk": "アーカイブ {name} を削除しますか？",
+    "deleteMessage": "Kiln の保存領域からこのアーカイブを完全に削除します。ゲームフォルダ内の現在のセーブには影響しません。",
+    "deletedToast": "アーカイブを削除しました",
+    "col": {
+      "name": "アーカイブ",
+      "kind": "種類",
+      "originalSlot": "元のスロット",
+      "archived": "作成日時",
+      "size": "サイズ"
+    }
+  },
+  "profileSaves": {
+    "title": "プロファイルセーブ",
+    "pillShared": "共有セーブ",
+    "pillIsolated": "{name}: 専用セーブ",
+    "sharedTitle": "共有ワールドとキャラクター",
+    "isolatedTitle": "専用ワールドとキャラクター ({name})",
+    "sharedDesc": "{name} は他の非分離プロファイルと同じく Enshrouded の共有ワールドとキャラクターを使用します。",
+    "sharedDescNoProfile": "プロファイルが読み込まれていません。Enshrouded は共有のワールドとキャラクターを使用します。",
+    "isolatedDesc": "プロファイル切替時に、このプロファイルのワールド・キャラクター・Kiln データを自動でバックアップ、退避、切替します。アカウント設定は共有のままです。",
+    "pendingRecovery": "中断されたプロファイルセーブ切替を検出しました。次のセーブまたはプロファイル操作時に安全に復旧します。",
+    "steamCloudHint": "Steam クラウドは有効なセーブフォルダを同期します。プロファイル切替後に競合が表示された場合はローカルファイルを選んでください。",
+    "stashedSummary": "退避済みのセーブセット: {list}",
+    "enableAction": "専用セーブを使う…",
+    "disableAction": "分離を管理…",
+    "configureAction": "設定…",
+    "fieldLabel": "ワールドとキャラクター",
+    "fieldHint": "任意: Enshrouded のセーブスロットを共有せず、このプロファイル専用のワールドとキャラクターを持たせます。",
+    "modalTitle": "{name} のワールドとキャラクター",
+    "modeLabel": "このプロファイルのセーブスロット",
+    "modeHint": "初期設定はオフです。有効にすると、プロファイル切替のたびに安全バックアップを作成してワールドとキャラクターを入れ替えます。",
+    "modeShared": "共有セーブ",
+    "modeIsolated": "専用セーブ",
+    "seedLabel": "初期のワールドとキャラクター",
+    "seedCopy": "現在のワールドとキャラクターをコピー",
+    "seedCopyHint": "共有セットを残したまま、現在のセーブのコピーをこのプロファイルに作成します。",
+    "seedEmpty": "空のスロットで開始",
+    "seedEmptyHint": "このプロファイルに空のワールド・キャラクタースロットを用意します。共有セーブは安全に退避されます。",
+    "seedKeep": {
+      "other": "このプロファイルの既存の退避セーブをそのまま使う ({count} ファイル)"
+    },
+    "seedKeepHint": "このプロファイル用に以前退避されたワールドとキャラクターを再利用します。",
+    "disableNotice": "オフにすると共有のワールドとキャラクターに戻ります。このプロファイルの専用セーブは退避されたまま残るため失われません。",
+    "saveAction": "セーブ設定を適用",
+    "enabledToast": "{name} で専用ワールドとキャラクターを使うようにしました",
+    "disabledToast": "{name} で共有ワールドとキャラクターを使うようにしました"
   }
 }

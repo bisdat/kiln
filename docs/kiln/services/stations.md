@@ -797,6 +797,64 @@ respec left to the game: <why>` while the server half's check has not run or it 
 `respec: the skill tree's unlearn check counts the linked sources: item 0x..., the game's count g + linked l, needs n
 (offered)` (or `(short: not offered)`), the same for `the Flame Altar's reskill check`, and the snapshot's on/off lines.
 
+### Shroud Forge essence from linked sources
+
+With `new CraftSourceOptions { Gems = true }` (default `false`, GitHub #210), a player's linked crafting source also
+counts and pays Archaic Essence for **Shroud Forge Insert and Upgrade** (`Crafting.GemSourcesCapability` =
+`crafting.gem_sources`). [docs/re/gems-forge.md](../../re/gems-forge.md) has the game's code.
+- **The payment** (server or host): on builds whose forge handler pays through `gems/PayLines -> rules/InventoryPay`
+  (server 27054986 / 27094742+), the game takes from the player's bag and, when inside a base, the base's Magic chests.
+  When they cover the cost, links are untouched. When they fall short — including at a **wilds forge outside any base**
+  where base storage is unavailable — Kiln completes the payment in the forge's one all-or-nothing transaction: bag,
+  base Magic chests (if inside a base), then `Gems`-opted links in registration order, through each link's `Filter` and
+  `Items` and behind the player's `CanAccessInventories` right. A link to a Magic chest of the current base counts once.
+  Links without `Gems = true` and opted-in station outputs never pay forge actions. Short even with the links: nothing
+  moves and the forge refuses.
+- **Coexistence with `Gems.OfferChestGems` and `GemPayer`**: applies to both the player's own gems and offered chest
+  gems that use the default payer (`GemPayer.Player`). Explicit `GemPayer` groups (`GemPayer.From`,
+  `GemPayer.BaseStorage`, `GemPayer.PlayerThenBaseStorage`) stay strictly on their configured payers, and Recycle is
+  untouched.
+- **The forge screen** (a Kiln client): the server sends the player's `Gems`-opted linked counts (excluding the current
+  base's Magic chests) over `kiln:craftstock` (message 13, `required: false`; in-process on a host), and the client
+  requests a resend with `GemStockHello` (message 16) if it enters Play or opens the forge without a cached snapshot for
+  the current world session. While
+  `HudScreen.ShroudForge` is open, `kiln-items` forwards those counts to `kiln.ui.values` (`gemforge_linked_stock`,
+  sharing the `ui/GemForgeAffordSlot` and `ui/GemForgeAffordUpgrade` price-test hooks with `ui.gemforge.sources`) and
+  adds them to the forge's essence display row (`AvailableListRet`); leaving the forge clears them immediately. A
+  vanilla client keeps its own forge checks.
+- **Stand-down and logs**: if another module patched `gems/PayLines`, the gem-sources path stands down with one
+  `kiln.log` warning and lowers `crafting.gem_sources` (`Faulted`); crafting and other link purposes keep working.
+  `kiln.log` records `gems: a link opted in with Gems: ...` once, then `gems: Shroud Forge action paid n from Gems-opted
+  linked sources via gems/PayLines -> InventoryPay ...`, shortfall/rollback lines, and client snapshot on/off lines.
+  Tested with host unit tests (`gem_sources_test.cpp`, `ui_values_sources_test.inc`, `GemStockTests.cs`) and static
+  sigdb qualification (`gem_sources_sigdb_test.py` on server 27094742 / 27054986 / 26430253 and client 27093864); not
+  yet run in a live game client.
+
+### Flame Altar and Flame upgrades from linked sources
+
+With `new CraftSourceOptions { Altar = true }` (default `false`, GitHub #211), a player's linked crafting source also
+counts and pays items (Shroud Cores, sparks, boss trophies, stone, etc.) for **Flame Altar upgrades**
+(`HudScreen.AltarUpgrade`) and **Flame upgrades** (`HudScreen.FlameUpgrade`) (`Crafting.AltarSourcesCapability` =
+`crafting.altar_sources`). [docs/re/stations.md](../../re/stations.md) has the game's code.
+- **The payment** (server or host): both upgrade screens submit crafting recipes through `CraftRecipe -> RecipeApply ->
+  InventoryPay` (`rules/RecipePaid`) with the altar-upgrade or flame-upgrade workshop (`altar/workshop.altar`,
+  `altar/workshop.flame`). Kiln observes `items/RecipeApply` to classify each transaction by recipe workshop and routes
+  those two workshops exclusively to `Altar`-opted links (never regular crafting links with `Altar = false` and never
+  opted-in station outputs). Payment order is bag -> base Magic chests -> `Altar`-opted links in registration order,
+  all-or-nothing in the game's transaction, behind `CanAccessInventories`.
+- **The upgrade screens** (a Kiln client): while `HudScreen.FlameAltar`, `HudScreen.AltarUpgrade`, or
+  `HudScreen.FlameUpgrade` is open, a Kiln client opens a session on `kiln:craftstock` (messages 14 and 15, `required:
+  false`, 5 s keep-alive, 15 s expiry; in-process on a host). Whenever the player's `Altar`-opted links hold at least one
+  altar/flame upgrade ingredient, the server sends the combined totals (`bag + base Magic chests + Altar links`) for
+  every altar/flame upgrade input; `kiln-items` uses that snapshot only for altar/flame recipe dry-run previews
+  (`CraftPreviewReturn` / `RecipePayAlt`) and upgrade screen ingredient counts (`AvailableListRet`,
+  `AvailableOptionRet`), leaving regular crafting previews isolated.
+- **Logs and verification**: `kiln.log` names the `CraftRecipe -> RecipeApply -> InventoryPay` path on enable and
+  payment (`altar: altar/flame upgrade paid n from Altar-opted linked sources via CraftRecipe -> RecipeApply ->
+  InventoryPay ...`) as well as snapshot on/off lines. Tested with host unit tests (`altar_sources_test.cpp`,
+  `AltarStockTests.cs`) and static sigdb qualification (`altar_sources_sigdb_test.py` on server 27094742 / 27054986 /
+  26430253 and client 27093864); not yet run in a live game client.
+
 ### Beside other native mods
 
 Each path checks only the code it runs through, and a foreign patch stands down only that path, once, with one kiln.log
@@ -815,6 +873,11 @@ line naming the function, its state (`FOREIGN` / `UNKNOWN`), the first differing
   host (the payment itself goes through the hook on InventoryPay's entry above), and on a Kiln client the skill tree's
   unlearn check and the Flame Altar's reskill check; the respec tree's Rune row is checked apart and keeps the game's
   count alone.
+- Shroud Forge linked essence (GitHub #210): `gems/PayLines` on a server or host (accepting Kiln's own `gems.payers`
+  hook on `gems/PaySlot`), and `ui/GemForgeAffordSlot` / `ui/GemForgeAffordUpgrade` via `kiln.ui.values` on a client
+  (shared cleanly with `ui.gemforge.sources`).
+- Flame Altar and Flame upgrades (GitHub #211): `items/RecipeApply` on a server or host (chainable `RawHook` alongside
+  the client preview hook on a host) and the existing preview / stock-UI routes on a client.
 - Fills run inside Kiln's own program through the game's `AutoTransferRecipe`; nothing of the game's is patched.
 - The crafting stock overlay (since 0.2.0-dev.32.3): RebuildBaseStock, AddToBaseStock, BaseStockForPlayer and the area
   deposit's call, checked before its hooks go in and every 256 steps after; a foreign patch in the first two stands it down,

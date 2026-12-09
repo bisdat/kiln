@@ -262,8 +262,10 @@ internal static class AbilitiesStartup
         GemsCaps.Ensure();  // gem wave G1: gems.read, gems.triggers
         GemCrafting.EnsureCaps();  // gem wave G3: gems.craft
         GemSources.Start();        // 0.2.0-dev.29.15 (issue 61): the channel kiln:gemsources; a client's forge screen watch
+        GemDamageRelay.Start();    // opt-in joined-client gem damage attribution channel (kiln:gemdmg v1)
         GemPlaceholders.Start();   // gem wave: a removed mod's trigger gems run Kiln's trigger program, not none
         Abilities.StartRejoinWatch();  // 0.2.0-dev.32.3: grants that end at the next join, noted in an earlier run
         GemCraftingGate.Start();       // null-item: no forge action with a gem or carrier the client lacks
+        HitCauseTracker.HookCombatOwnerResolver();  // wire Combat.OwnerPlayerResolver when Kiln.Combat is loaded or subscribed
     }
 }

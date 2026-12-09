@@ -220,18 +220,55 @@ All are posted on the tick thread in **Pre** (before the sim step) and only buil
 | Event | Forge | When | Writable / cancel |
 |---|---|---|---|
 | `EntityHurtEvent` | LivingAttackEvent + LivingHurtEvent + LivingDamageEvent | before a damage hit applies. Game hits: the Pre after the engine produced them (they are held one step); `Combat.Damage/Kill`: inside the call | `Amount` (>= 0), `Cancel()` = the hit never happens. `Lethal` = the original amount would kill |
-| `EntityHealEvent` | LivingHealEvent | before a heal applies; `Cause`: `Hit` (healing hits, held one step), `Regeneration` (the game's health_recharge, held one step), `Attribute` (changeAttributeValue: potions/food/skills adding Health directly; reported the Pre after it applied), `Kiln` (inside `Combat.Heal`) | `Amount`, `Cancel()` (Attribute: Kiln takes the heal back / corrects it, never below 1 for a living entity) |
+| `EntityHealEvent` | LivingHealEvent | before a heal applies; `Cause`: `Hit` (healing hits, held one step), `Regeneration` (the game's health_recharge, held one step), `Attribute` (changeAttributeValue: potions/food/skills adding Health directly; reported the Pre after it applied), `Kiln` (inside `Combat.Heal`) | `Amount`, `Cancel()` (Attribute: Kiln takes the heal back / corrects it, never below 1 for a living entity); `HealthAfter`, `EffectiveAmount`, `Overheal` update dynamically |
 | `EntityKnockbackEvent` | LivingKnockBackEvent | a held hit with a push-back or hit reaction is about to apply (after its `EntityHurtEvent`; none when that was canceled), and inside `Combat.Damage` for Kiln hits with `PushBack`/`Reaction` | `Strength` (0..255), `Direction`, `Reaction`; `Cancel()` = no push-back, no stagger (the damage still applies) |
 | `EntityFallEvent` | LivingFallEvent | fall damage is about to apply (the game's fall_damage_infliction; held one step) | `Damage` (0 cancels), `Cancel()` = no damage, no hard-landing stagger; `Distance`, `DamageFraction`, `Lethal`. God-mode entities arrive canceled |
-| `EntityDamagedEvent` | (after LivingDamageEvent) | the Pre after a hit changed an entity's health | observe only: before/after/max, `KillingBlow` |
+| `EntityDamagedEvent` | (after LivingDamageEvent) | the Pre after a hit changed an entity's health (no 1-step hold when subscribed alone) | observe only: before/after/max, `KillingBlow`, `ImpactId`, `ProgramId`, `DamageByType`, `OwnerPlayer` |
 | `EntityDeathEvent` | LivingDeathEvent | the Pre after the game's death program marked the actor dead | observe only (see below). `Killer`/`Source` = the killing blow's, `Origin` Game/Kiln/Other |
 | `EntityDropsEvent` | LivingDropsEvent | a loot container appeared within 4 m of a corpse within 30 s of the death (about 1 s after it appeared, filled) | `Cancel()` = the container is destroyed; change items with Kiln.Items on `Container` |
 | `PlayerRespawnEvent` | PlayerRespawnEvent | a dead player is alive again (respawn or revive) | observe only |
 
-Fields of the hit events: `Target` (the creature, not its weakspot), `Part` (what the hit landed on), `Attacker` (root
-source: the player for player hits), `Source` (weapon/projectile), `Flags` (`HitFlags`: Blocked, Crit, Weakspot,
-Backstab, KillingBlow, Healing, ...), `DamageTypes`, `Reaction`, `Origin`, `IsPlayer`, `ImpactId`, `Position`, `Step`,
-`HealthBefore`, `HealthMax`.
+Fields of the hit events (`PendingHitEvent`): `Target` (the creature, not its weakspot), `Part` (what the hit landed on),
+`Attacker` (root source: the player for player hits), `Source` (weapon/projectile), `OwnerPlayer` (direct player
+`Attacker` or resolved summon owner via internal hook; `EntityId.None` otherwise), `Flags` (`HitFlags`: Blocked, Crit,
+Weakspot, Backstab, KillingBlow, Healing, ...), `DamageTypes`, `Reaction`, `Origin`, `IsPlayer`, `ImpactId`,
+`ProgramId` (hit program hash when `kiln.combat.damage` is active; 0 for Kiln true damage or when unavailable),
+`Position`, `Step`, `HealthBefore`, `HealthMax`.
+
+`EntityHealEvent` also exposes `HealthAfter`, `EffectiveAmount` (actual health gained after the `HealthMax` cap), and
+`Overheal` (healing lost above `HealthMax`). All three properties recompute dynamically if a handler modifies `Amount`
+or calls `Cancel()` (`HealthBefore < 0` gives `HealthAfter == -1` and `EffectiveAmount == Amount` while uncanceled; if
+already above max, `HealthAfter` stays `HealthBefore`). For `HealCause.Attribute`, the engine clamps to `HealthMax`
+before Kiln reads the delta, so `Overheal` starts at 0 unless a handler raises `Amount` above `HealthMax - HealthBefore`.
+
+`EntityDamagedEvent` exposes `ImpactId`, `ProgramId`, `OwnerPlayer`, and `DamageByType` (`DamageAmounts` scaled from the
+engine's post-armour proportions to actual health lost `Amount`, including overkill clamping; 0 when `Amount <= 0` or
+`HitFlags.Healing` is set; `DamageAmounts.Unattributed` and `ProgramId == 0` for `Combat.Damage` true damage or when
+`kiln.combat.damage` is unavailable). Subscribing only to `EntityDamagedEvent` still captures `ProgramId` and
+`DamageByType` without enabling Kiln's 1-step hit hold.
+
+#### Server vs. Joined Client
+
+All combat events (`EntityHurtEvent`, `EntityDamagedEvent`, `EntityHealEvent`, `EntityKnockbackEvent`,
+`EntityFallEvent`, `EntityDeathEvent`, `PlayerRespawnEvent`, `EntityDropsEvent`) and `Combat.OnDamageCalculated` run
+on the **server (and local co-op / single-player host) only**. Joined clients run none of the combat hit, conclusion,
+or damage hooks and receive **none** of these events.
+
+| Event / Hook | Server & Local Co-op Host | Joined Client | Client-side option |
+|---|---|---|---|
+| `EntityHurtEvent` | Fires (held 1 step on game hits) | Does not fire | None (server-authoritative) |
+| `EntityDamagedEvent` | Fires (unheld when subscribed alone) | Does not fire | `Kiln.Network` for server totals (`Ui.DamageNumbers` for floating damage numbers, `Ui.Values` for local HUD bar changes) |
+| `EntityHealEvent` | Fires (Hit, Kiln, Regeneration, Attribute) | Does not fire | `Kiln.Network` for server totals (or `Ui.Values` for local HUD bar changes) |
+| `EntityKnockbackEvent` | Fires (held 1 step on game hits) | Does not fire | None (server-authoritative) |
+| `EntityFallEvent` | Fires (held 1 step) | Does not fire | None (server-authoritative) |
+| `EntityDeathEvent` | Fires (server death mark) | Does not fire | `Kiln.Network` |
+| `PlayerRespawnEvent` | Fires | Does not fire | `Kiln.Network` |
+| `EntityDropsEvent` | Fires | Does not fire | None (server-authoritative) |
+| `Combat.OnDamageCalculated` | Fires on server conclusion worker | Registered, never called | None (server-authoritative; send results via `Kiln.Network`) |
+
+Joined clients have no client-side combat event or hit-calculation hooks. If a joined client UI (such as a damage meter)
+needs server-authoritative combat or healing totals, subscribe on the server and send the summary messages to joined
+clients over `Kiln.Network` (or use `Ui.DamageNumbers` for client floating damage numbers and `Ui.Values` for local HUD vital-bar updates).
 
 **Timing cost of hurt/heal handlers.** Game hits are produced and applied inside the same sim step on worker threads,
 where mod code cannot run. While anything subscribes to `EntityHurtEvent` or `EntityHealEvent`, kiln.combat therefore
@@ -977,8 +1014,8 @@ Combat.OnDamageCalculated((ref DamageCalculation hit) =>
   here; per-type amounts are also available directly as `EntityHurtEvent.DamageByType`.
 - **Capability** `combat.damage_calc` (kiln-combat.dll at its load): off with the reason when the build's applyDamage does
   not match (sigdb), or with a kiln-combat.dll older than 0.2.0-dev.32.9. kiln.log: `damage: applyDamage sites resolved
-  (frame: ...)` at boot, `damage: links in: ...` with the first handler or hurt-event subscriber (six kiln.hooks mid links inside applyDamage,
-  installed then and never before; with neither subscriber the links stay idle), a dispatcher fault or a call over 0.2 ms (the first few).
+  (frame: ...)` at boot, `damage: links in: ...` with the first calculation handler or `EntityHurtEvent`/`EntityHealEvent`/`EntityDamagedEvent` subscriber (six kiln.hooks mid links inside applyDamage,
+  installed then and never before; without subscribers the links stay idle), a dispatcher fault or a call over 0.2 ms (the first few). Subscribing only to `EntityDamagedEvent` installs the lightweight read links for `ProgramId` and `DamageByType` without enabling Kiln's 1-step hit hold.
 - **C table** `kiln.combat.damage` v1 (`native/core/abi/services/kiln_combat_damage.h`): `set_dispatcher(fn, user)` (tick;
   one dispatcher, Kiln.Combat's), `event_parts(eventId, out, count)` (tick; available during the combat listener call only), and `status` (`available`, `installed`, `dispatcher`, counters `computed`, `dispatched`,
   `repeats`, `unmatched`,

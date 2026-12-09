@@ -1235,3 +1235,38 @@ kiln#181; before, a switch asked there put its screen back over the player's bac
 
 **Not seen in a game:** the entries' look, the game's input moving Kiln's selection, the screen's content the frame the
 session takes over a tab other than the crafting menu, and the NPC screen's hints.
+
+## Native Backpack grid scrolling and >128-slot inventory vectors (kiln#206; client 27093864)
+
+Reverse-engineered and prototype-verified on Steam Windows client `27093864` (`12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33`)
+by sdfox945, with static verification of every vector resize, free, layout and scroll-parameter path on `27093864` **[dis]**.
+Definitions live in `sigdb/symbols/client.d/backpack-scroll.json` (feature `ui.backpack_scroll`).
+
+- **Inventory model and filtered vector (inline cap 128).** Each UI frame `player_ui` tears down its previous local
+  inventory models (`0x2bd7d0`: resizes `+0x6b40`, `+0x2d8` and `+0x08` to 0 through `0x2b5ff0` / `0x2b6910`), constructs
+  a fresh model (`ui/BackpackModelCtor` `0x2b14a0`), and fills it at `ui/BackpackLocalModelFill` (`0x2bd91e` →
+  `ui/BackpackModelFill` `0x2b2a00`). Both generic slot indices (`+0x08`, `uint32_t`) and item views (`+0x2d8`, `0x48` B)
+  use the game's `0x28`-byte inline small-vector header `{data +0, count +8, cap +0x10, grow +0x18, allocator +0x20}`
+  followed by inline storage at `+0x28`, initialized with `cap = 128`, `allocator = 0`. In the Backpack tab builder,
+  `ui/BackpackCollectSlots` (`0xb585dc` → `ui/BackpackSlotCollector` `0xd34300`) filters the model's generic indices into
+  a third 128-item stack vector (`[rbp+0x750]`) which both the early-out (`0xb58787` → `ui/BackpackFreeCall` `0x8a2a80`)
+  and normal epilogue (`0xb59086` → `ui/BackpackViewsResize` `0x2b5ff0(0, 0)`) free when `cap > 128`.
+- **Tagged allocator ABI.** `ui/BackpackViewsResize` (`0x2b5ff0`) checks `allocator & 1` (`ui/bp.alloc_tag`), masks off
+  the tag bit, aligns to `0x10`, and invokes `ui/BackpackAllocCall` (`0x88cf80`, vtable `+0x08`) for fallible grows
+  (`views` and `BackpackSlotCollector` pass `r8b = 1`) and `ui/BackpackFreeCall` (`0x8a2a80`, vtable `+0x10`) when freeing
+  heap buffers with `old_cap > 128`. Because `views` grows first with `r8b = 1` inside `BackpackModelFill` (`0x2b2ef0`)
+  before `indices` pushes (`0x2b2f69`), capping allocations at 512 × `0x48` B stops overflow cleanly on the fallible path.
+- **Backpack grid draw vs action bars.** Inside the Backpack builder's group loop, `ui/BackpackGridDrawCall` (`0xb58c33`)
+  prepares registers and calls `ui/BackpackGridDraw` (`0xc043d0`, 14 bytes to `ui/BackpackGridAfterDraw` `0xb58c41`), while
+  the action-bar draw runs later at `0xb58ddd`. `BackpackGridDraw` reads `group+0x08` (action-bar kinds `5` and `6`),
+  `group+0x18` (slot count) and `group+0x42` (columns, `8`). `rbp+0x48` and `rbp+0x238` hold the root and grid container
+  layout nodes; `ui/BackpackNodeFixedHeight` (`0x11fda30`) fixes a node's height while clearing its relative height.
+- **Scroll parameter flags.** `ui/ScrollLayoutBegin` (`0xa44b30`) copies the parameter block to `layout+0x58`;
+  `ui/ScrollLayoutEnd` (`0xa46c70`) reads `useGlobalFocus` at `+0x8a` (`+0x32`, matching `InfoScroller`), `consumeInput`
+  at `+0x8c` (`+0x34`) and `enableContentDrag` at `+0x88` (`+0x30`). Clearing `enableContentDrag` and `consumeInput`
+  keeps native slot drag-and-drop with the game while preserving wheel, scrollbar thumb and controller focus-follow.
+- **What is verified.** Static disassembly, sigdb resolution and probe-isolation tests on client `27093864`; host tests
+  under ASan/UBSan (`backpack_scroll_test.cpp`, `backpack_scroll_host_test.cpp`). Live Windows + dedicated-server tests
+  were run by sdfox945 on the prototype patch (+128 Large Backpack = 152 grid cells / 19 rows, 168 generic indices, 192
+  views; mouse/controller scrolling and hotbar round-trip); the refactored upstream Kiln module (`backpack_scroll.cpp`)
+  has not yet been run inside a live game client.

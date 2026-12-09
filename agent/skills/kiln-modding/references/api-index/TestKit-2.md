@@ -1,5 +1,24 @@
 # TestKit (Kiln.TestKit): part 2 of 3
 
+## TestKit.FakeWorld `0.2.2` — The fake world of a harness (`KilnHarness.Entities`): entities with components laid out by Kiln.Game's types, under the real Kiln.World.
+- `All { get; } -> IReadOnlyList<EntityId>` — Every entity made here (and every fake player's entity that was given a component), by id.
+- `BusyReads { get; set; } -> int` `0.2.16` — The next `value` frame-quiet reads from tasks (`ReadMode.FrameQuiet`) answer `ReadStatus.Busy`, as when a server...
+- `BusyWrites { get; set; } -> int` `0.2.16` — The next `value` compare-exchanges from tasks (`WorldConcurrent.TryCompareExchange`) meet the engine's gate taken...
+- `Create() -> EntityId` — Makes an entity with no component and no position.
+- `Create(WorldPosition position) -> EntityId` — Makes an entity that stands at `position`: its `CurrentTransform` (identity rotation, scale 1), which...
+- `Destroy(EntityId entity) -> bool` — Takes an entity and its components out of the world.
+- `Exists(EntityId entity) -> bool` — Whether the entity is in the world: made here, or a fake player's.
+- `GameWrites<T>(string program, TestKit.FakeGameWriter<T>? each = null) -> IDisposable` — A program of the game that writes `T`: from now on `World.WriteInfo` and every tracked write of the type name it...
+- `Get<T>(EntityId entity) -> T` — The entity's component.
+- `GetBytes(EntityId entity, string component) -> byte[]?` — A copy of the component's bytes; null when the entity has none.
+- `Remove<T>(EntityId entity) -> bool` — Takes component `T` off an entity.
+- `Set<T>(EntityId entity, T value) -> TestKit.FakeWorld` — Puts component `T` on an entity, or replaces its value, as if the game had: no write tracking, no event, at once.
+- `SetBytes(EntityId entity, string component, ReadOnlySpan<byte> bytes) -> TestKit.FakeWorld` — Puts a component on an entity by its game name, as bytes: for a component no generated type names.
+- `SetPosition(EntityId entity, WorldPosition position) -> void` — Moves an entity (or gives it its first position): the position in its `CurrentTransform`.
+- `Track(string component, bool save, bool replication) -> void` — Says what the game's write tracking does with a component type, which the kit cannot know: a tracked write of it...
+- `TryGet<T>(EntityId entity, out T value) -> bool` — The entity's component; false when it has none (or one of another size).
+- `Writes { get; } -> IReadOnlyList<TestKit.FakeWorldWrite>` — Every tracked write a mod asked for that reached the world, in the order they ran, with what became of each (a write...
+
 ## TestKit.FakeWorldPosition `0.2.17` — The local player's position, in metres (the publication carries it in 32.32 fixed point).
 - `FakeWorldPosition()`
 - `FakeWorldPosition(double X, double Y, double Z)`
@@ -111,6 +130,7 @@
 - `Health(EntityId entity) -> TestKit.FakeHealth?` — The entity's health; null when it has none.
 - `Hit(EntityId target, int amount, EntityId attacker = default(EntityId), EntityId source = default(EntityId)) -> ulong` — The game deals a hit: `amount` damage (negative: a healing hit) on `target`.
 - `Hits { get; } -> IReadOnlyList<TestKit.FakeHit>` — Every hit, mods' and the game's, in the order they were dealt.
+- `HitWithImpact(EntityId target, int amount, EntityId attacker, EntityId source, uint impactId) -> ulong` `upcoming` — The game deals a hit with an explicit impact id (for matching gem and ability impacts in tests).
 - `Respawn(EntityId entity, int health) -> void` — A dead player (or creature) is alive again with `health`: `PlayerRespawnEvent` at the next step.
 - `SetHealth(EntityId entity, int current, int max) -> void` — Gives an entity health, as the game's Health component holds it (no event).
 
@@ -122,9 +142,11 @@
 - `Watches { get; } -> int` — How many watches exist.
 
 ## TestKit.HarnessCrafting `0.2.15` — Player-source registrations and their filtered counts in the kit.
+- `AltarStock(EntityId player) -> IReadOnlyDictionary<ItemId, long>` `upcoming` — The counts Flame Altar and Flame upgrades may use: the links registered with `CraftSourceOptions.Altar` only, every...
 - `BuildStock(EntityId player) -> IReadOnlyDictionary<ItemId, long>` `0.2.21` — The counts a block placement may use: the links registered with `CraftSourceOptions.Building` only, likewise.
 - `Dyes(EntityId player) -> IReadOnlyDictionary<ItemId, long>` — The same registered counts restricted to ColorPalette items (dyes), with current filters, player-session generation...
 - `FillStock(EntityId player) -> IReadOnlyDictionary<ItemId, long>` `0.2.21` — The counts a production-station fill may take: the links registered with `CraftSourceOptions.Fills` only, with the...
+- `GemStock(EntityId player) -> IReadOnlyDictionary<ItemId, long>` `upcoming` — The counts Shroud Forge Insert and Upgrade may use: the links registered with `CraftSourceOptions.Gems` only, every...
 - `LockStock(EntityId player) -> IReadOnlyDictionary<ItemId, long>` `0.2.21` — The counts a lock may use: the links registered with `CraftSourceOptions.Locks` only, with the same filters...
 - `RespecStock(EntityId player) -> IReadOnlyDictionary<ItemId, long>` `0.2.25` — The counts the skill respec (a node's unlearn, the Flame Altar's reset) may use: the links registered with...
 - `Sources { get; } -> IReadOnlyList<TestKit.FakeCraftSourceRegistration>` — Live registrations, in registration order.
@@ -338,13 +360,3 @@ enum: Created, Starting, Running, Stopped, Disposed, Abandoned
 - `static operator !=(TestKit.HarnessStorageRecord left, TestKit.HarnessStorageRecord right) -> bool`
 - `static operator ==(TestKit.HarnessStorageRecord left, TestKit.HarnessStorageRecord right) -> bool`
 - `Slot { get; init; } -> int` — The slot in the storage (0 to slots - 1).
-
-## TestKit.HarnessTaming `0.2.33` — Kiln.Taming offline: the players in game, the creatures they tame and what their inventories hold.
-- `Count(PlayerRef player, ItemId item) -> int` — How many of `item` the player holds now.
-- `Give(PlayerRef player, ItemId item, int count) -> ItemSelection` — Puts `count` of `item` (a plain stack) in a slot of the player's own and returns its selection, as `Taming.Choices`...
-- `Hurt(EntityRef creature, double healthFraction) -> void` — The creature's health is now `healthFraction` of its maximum (a weaken step reads it).
-- `Join(CharacterKey character, WorldPosition at = default(WorldPosition)) -> PlayerRef` — The player is in game at `at` (a character joined to `HarnessPets` too is the same player there).
-- `Leave(PlayerRef player) -> void` — The player left: their attempts fail OwnerLeft at the next step.
-- `NativeStep(EntityRef creature) -> void` — The game counted one native step on the creature (a petting while it ate its bait).
-- `Place(string creature, WorldPosition at, double healthFraction = 1, bool nativeTameable = false) -> EntityRef` — A creature of `creature` (a creatures registry id or a creature block's) at `at`; `nativeTameable`: a tameable wild...
-- `Remove(EntityRef creature) -> void` — The creature is gone (its attempt fails BodyGone).

@@ -85,6 +85,10 @@ __declspec(dllexport) int KILN_CALL kiln_native_init(const KilnNativeContext* ct
 (and its strings) lives for the process:
 - `api`: the same `KilnApi` as plugins get. `owner`: owner `native:<id>` of everything you register; it is revoked
   when init fails, faults or returns UNSUPPORTED.
+- When returning `KILN_NATIVE_INIT_UNSUPPORTED` (2), log the reason first via
+  `ctx->api->log(ctx->owner, KILN_LOG_WARN, ...)` (for instance, which build, signature or symbol check failed) whenever
+  `ctx && ctx->api && ctx->api->log` is valid; Kiln records the init name, return code `2`, side and build SHA-256
+  prefix in `kiln.log` and `native.json`, and reminds authors to log why.
 - `module`: `dlls[0]`'s HMODULE. `id`, `version`, `directory` (the mod folder).
 - `config_dir`: `<configDir>/native/<id>` and `data_dir`: `<dataDir>/<id>`, both created before init.
 - `phase`, `side`, `hooks_enabled`, `play_once`.
@@ -137,7 +141,8 @@ Rewritten after the discovery and after each phase:
               "init": { "export": "kiln_native_init", "result": 0, "fault": null, "ms": 0.4 } } ] }
 ```
 States: `pending` (its phase has not run yet), `loaded`, `failed` (reason), `disabled`, `skipped` (other side, phase
-world in safe idle, a dllmain mod not in chain.ini, a drop-in the profile overrides), `policy`, `unsupported`.
+world in safe idle, a dllmain mod not in chain.ini, a drop-in the profile overrides), `policy`, `unsupported` (logs init name,
+`KILN_NATIVE_INIT_UNSUPPORTED (2)`, side, exe build SHA-256 prefix, and reminds mod authors to log why via `ctx->api->log`).
 `kiln.log` has one line per mod (`native mod <id> <version> loaded (boot, 1 DLL(s), kiln_native_init ok, 1.2 ms)`), and
 boot.json a summary (`native: {loaded, failed, pending}`).
 

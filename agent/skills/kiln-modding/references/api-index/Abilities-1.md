@@ -1,0 +1,495 @@
+# Abilities (Kiln.Abilities): part 1 of 2
+
+## Abilities — The game's Impact VM for mods: observe its programs (instances, native calls), change them per cast (config values before an instance's first run, wrappers around...
+- `static ApplyBuff(EntityId target, Guid buff, TimeSpan? duration = null, EntityId source = default(EntityId)) -> Task<EntityId>` — Applies a buff or debuff to an entity through the game's own applyBuff native (the path the game's programs use: the...
+- `static ApplyBuffById(EntityId target, uint buffId, TimeSpan? duration = null, EntityId source = default(EntityId)) -> Task<EntityId>` `0.2.30` — Applies a buff or debuff by the game's buff id (`GameBuffs.Ids.X`, `EntityBuff.Id`; Rested is 0xcdbe9c80): the...
+- `static ApplyBuffWithItem(EntityId target, Guid buff, uint itemId, TimeSpan? duration = null, EntityId source = default(EntityId)) -> Task<EntityId>` `0.2.47` — Requests a buff with a catalog item's stats and default duration, without using or consuming an inventory item.
+- `static Available { get; } -> bool` — The service runs on this build.
+- `static BuffsOf(EntityId entity) -> IReadOnlyList<EntityBuff>` `0.2.2` — Every buff on an entity (a player, a creature, an NPC), from the game's buff slots.
+- `static Cast(EntityId caster, string abilityId, CastOrigin origin = CastOrigin.Server) -> CastResult` — Casts an ability for `caster` (a player or any actor with the attributes it costs): the same checks as a key press...
+- `static CauseOf(EntityDamagedEvent hit) -> HitCause` `upcoming` — Resolves the cause attribution (item id, skill id, kind, owner player, template, and non-null display name) for a...
+- `static CauseOf(EntityHurtEvent hit) -> HitCause` `upcoming` — Resolves the cause attribution for a pending hit event (`EntityHurtEvent`).
+- `static CauseOf(EntityId attacker, EntityId source, uint impactId, uint programId = 0) -> HitCause` `upcoming` — Resolves the cause attribution from raw hit identifiers (attacker entity, source/impact entity, impact instance id...
+- `static CauseOf(in DamageCalculation hit) -> HitCause` `upcoming` — Resolves the cause attribution inside a synchronous damage calculation callback.
+- `static CooldownLeft(EntityId caster, string abilityId) -> TimeSpan` — The time left on `caster`'s cooldown for this ability; zero when there is none.
+- `static Crit(EntityId entity) -> CritStats?` `0.2.35` — The caster's seven resolved critical-hit attributes, or null if any read fails.
+- `static EnableOwnerResolution() -> void` `upcoming` — Enables deterministic owner resolution for game-spawned allies, totems, skulls, buffs, and impacts, activating...
+- `static readonly GenericImpactTemplate -> Guid` — The default template the game spawns for a SpawnImpact sequence event without its own template (an entity with only...
+- `static GrantBuff(EntityId target, uint buffId, TimeSpan duration, EntityId source = default(EntityId)) -> Task<BuffGrant>` `0.2.32` — Gives `target` the buff `buffId` for `duration` as a share of the calling mod's own (Living Legends #31): the task...
+- `static GrantBuffWith(EntityId target, uint buffId, TimeSpan duration, GrantOptions options) -> Task<BuffGrant>` `0.2.36` — `Abilities.GrantBuff` with options (`GrantOptions`): its source, and `GrantOptions.EndAtRejoin`, so a buff type the...
+- `static GrantsOf(EntityId target) -> IReadOnlyList<BuffGrant>` `0.2.32` — The grants on an entity that still hold (every mod's; `Abilities.GrantBuff`).
+- `static HashOf(string name) -> uint` — FNV-1a of a name (native hashes: "ApplyDamage" 0xb04d0e7a, "mymod.Chill").
+- `static HoldPrograms(params uint[] programIds) -> IDisposable` — Holds only instances of these programs for `ImpactStartingEvent` (the union over all callers; no filter = every new...
+- `static IdOf(Guid guid) -> uint` — FNV-1a of a GUID's bytes (program, sequence, skill ids).
+- `static Instance(uint impactId) -> ImpactInstance?` — A live instance by impact id (null when it does not exist).
+- `static IsBuffSaved(uint buffId) -> bool` `0.2.36` — Whether the game saves buffs of this type with the character (Living Legends, PR #47 review): the type's `isSaved`...
+- `static OnDamage(DamageHandler handler, int priority = 0) -> IDisposable` — Synchronous applyDamage hook (job thread): scale or cancel a program's hit before the game computes it (armour, crit...
+- `static OwnerPlayerOf(EntityId entity) -> EntityId` `upcoming` — Resolves the transitive owning player of `entity` through captured spawn chains (`Spawn.OwnerPlayerOf`), snapshotted...
+- `static PlaySequence(EntityId actor, Guid sequence, SequenceOptions options) -> bool` — Starts an existing action sequence with explicit options (see the other overload).
+- `static PlaySequence(EntityId actor, Guid sequence, bool abortCurrent = true) -> bool` — Starts an existing action sequence (its animation state, VFX/SFX notifies, timed SpawnImpacts, costs and ability...
+- `static ProgramOf(EntityId entity) -> uint` — The program id of an entity's Impact component (FNV of its program GUID), 0 if none.
+- `static Register(AbilityDefinition definition) -> AbilityHandle` — Registers a scripted ability (see `AbilityDefinition`).
+- `static Registered { get; } -> IReadOnlyList<AbilityDefinition>` — Every registered ability.
+- `static RemoveBuff(EntityId target, Guid buff) -> Task<BuffRemoveResult>` `0.2.2` — Takes a buff off an entity (a player, a creature, an NPC) through the game's own removeBuff native, the call the...
+- `static RemoveBuff(EntityId target, uint buffId) -> Task<BuffRemoveResult>` `0.2.2` — Takes a buff off an entity by its id (`GameBuffs.Ids.X`, `EntityBuff.Id`): the game's removeBuff only hashes the...
+- `static RenewBuff(EntityId target, uint buffId, TimeSpan duration, EntityId source = default(EntityId)) -> Task<EntityId>` `0.2.31` — Sets a buff's time left to `duration` from now, with no gap: the buff stays on, its effects with it, and its end...
+- `static ResetCooldown(EntityId caster, string abilityId) -> void` — Ends `caster`'s cooldown for this ability at once.
+- `static RunImpact(Guid template, WorldPosition position, ImpactOptions? options = null) -> Task<EntityId>` — Spawns an impact template (a projectile, explosion or zone that has an Impact component) at `position` and binds it...
+- `static RunImpact(string template, WorldPosition position, ImpactOptions? options = null) -> Task<EntityId>` — Spawns an impact template (a projectile, explosion or zone that has an Impact component) at `position` and binds it...
+- `static RunProgram(Guid program, WorldPosition position, ImpactOptions? options = null) -> Task<EntityId>` — Runs a program (a game's or one Kiln registered) on the game's generic impact entity at `position`: the entity gets...
+- `static SequenceOf(EntityId actor) -> (uint Sequence, long TriggerTime, int CallIndex)?` — The actor's current action sequence: (sequence id = FNV-1a of the ActorSequenceResource GUID, trigger time in ECS...
+- `static Status { get; } -> AbilitiesStatus?` — kiln.abilities' state and counters, or null when it is not loaded.
+- `static UseItem(EntityId player, SlotId slot) -> ItemUseResult` `0.2.13` — The player uses the consumable in `slot` the way the game does when they use it from the hotbar: the item's own...
+
+## Abilities.Attributes — Health, mana, stamina and the special-ability charge of an entity, through the game's attribute system (writes re-run its formulas; replicated to clients like the...
+- `static Add(EntityId entity, AbilityResource resource, int delta) -> bool` — Adds `delta` (negative to spend) through the game's attribute code.
+- `static Get(EntityId entity, AbilityResource resource) -> int?` — The current value, or null when the entity has no such attribute.
+- `static Get(EntityId entity, string component, uint attribute) -> int?` — Any attribute by component and attribute id (e.g. "Mana", 0x6aa2574e).
+- `static GetFloat(EntityId entity, string component, uint attribute) -> float?` `0.2.35` — Reads attributes the game stores as floats (crit chance, crit damage); `Attributes.Get` returns their bit pattern.
+- `static Max(EntityId entity, AbilityResource resource) -> int?` — The maximum, or null when unknown.
+
+## Abilities.Natives — The game's natives and Kiln's: list them, add managed natives, observe or wrap vanilla ones.
+- `static All { get; } -> IReadOnlyList<ImpactNativeInfo>` — Every native in the server world's registry (the game's 107 plus Kiln's).
+- `static Attach(uint program, string native, NativeStage stage, NativeWrapHandler handler, uint site = 0, int priority = 0) -> AttachResult` `0.2.4` — Attaches `handler` to the calls of the game's native `native` made by program `program` (at call site `site`), at...
+- `static Declare(string fullName, int argc) -> void` — Declares a native from a mod's impact/natives.json before it is registered, so programs that call it pass the...
+- `static DeclareTyped(string fullName, params NativeArg[] args) -> void` `0.2.4` — Declares Kiln native `fullName` with the type of each argument (since 0.2.0-dev.29; what a `"sync": true` entry of a...
+- `static NameOf(uint hash) -> string` — The name of the native with this hash (the game's or Kiln's); `0x<hash>` when it is unknown or kiln.abilities is not...
+- `static Observe(string nameOrHash) -> void` — Observes a vanilla native: its calls arrive as `ImpactNativeEvent` (applyDamage, applyBuff and spawnEntity are...
+- `static Register(string name, int argc, NativeHandler handler) -> uint` — Registers a managed native "\<modid>.`name`" (hash = FNV-1a-32 of the full name; ECALL it from a program).
+- `static RegisterSync(string name, int argc, NativeSyncHandler handler) -> NativeResult` `0.2.4` — Registers a synchronous native "\<modid>.`name`" (hash = FNV-1a-32 of the full name): `handler` runs inside the...
+- `static StateOf(uint hash) -> NativeState` `0.2.4` — Where the Kiln native `hash` stands (any thread): one registered before the server world existed waits for its...
+- `static Wrap(string nameOrHash, NativeWrapHandler handler, int priority = 0) -> IDisposable` — Wraps a vanilla native: `handler` runs synchronously on the game's job thread for every call, before the game's...
+
+## Abilities.Programs — The game's ImpactRegistry: list, inspect and add programs (keen::ImpactProgram blobs, e.g. from tools/impact).
+- `static Count { get; } -> int` — The number of programs in the game's ImpactRegistry; 0 when kiln.abilities is not loaded.
+- `static IdOf(Guid program) -> uint` — The id of a program: FNV-1a of its GUID's bytes.
+- `static Info(uint id) -> ImpactProgramInfo?` — A program's description; null when kiln.abilities is not loaded or no program has this id.
+- `static Refresh() -> int` — Lists kiln.assets' ImpactProgram resources again and registers the new ones.
+- `static Register(byte[] blob) -> uint` — Like `Programs.Register`, without the waiting flag.
+- `static Register(byte[] blob, out bool waiting) -> uint` — Verifies and inserts a program blob (copied).
+- `static Variables(uint id) -> IReadOnlyList<ImpactVariable>` — The variables of a program; empty when there are none or no program has this id.
+
+## AbilitiesStatus — Counters of kiln.abilities (diagnostics).
+- `AbilitiesStatus(bool Natives, bool Programs, bool Instances, bool Attributes, int VanillaNatives, int NativeCapacity, int KilnNatives, int ProgramsTotal, int ProgramsKiln, int HeldNow, uint Interest, ulong InstancesCreated, ulong InstancesHeld, ulong OverridesApplied, ulong OverridesMismatched, ulong Runs, ulong NativeCalls, ulong NativeCallsObserved, ulong Signals, ulong ManagedCalls, ulong ManagedSuspends, ulong EventsDelivered, ulong EventsDropped, ulong WrapCalls, ulong ProgramsRefused, ulong Step)`
+- `AttachmentsActive { get; init; } -> int` `0.2.4` — Attachments checked and taking calls (since 0.2.0-dev.29).
+- `AttachmentsOff { get; init; } -> int` `0.2.4` — Attachments that take no call: their program is not loaded or does not call the native there (checked again whenever...
+- `AttachmentsPending { get; init; } -> int` `0.2.4` — Attachments whose program and site are not checked yet (no server world's programs yet); since 0.2.0-dev.29, 0 with...
+- `Attributes { get; init; } -> bool` — Attribute reads and writes work (`Attributes`).
+- `EventsDelivered { get; init; } -> ulong` — Events delivered to the listener.
+- `EventsDropped { get; init; } -> ulong` — Events lost because the event queue was full or its lock could not be taken in time.
+- `HeldNow { get; init; } -> int` — Instances held for event handlers right now (`ImpactStartingEvent`).
+- `Instances { get; init; } -> bool` — The hooks on instance creation and first run are on: observing, config overrides and holds work.
+- `InstancesCreated { get; init; } -> ulong` — Impact instances created.
+- `InstancesHeld { get; init; } -> ulong` — Instances held for the listener, counted since start.
+- `Interest { get; init; } -> uint` — The event kinds the listener asks for now, as a bit mask: one bit per kind, and bit 31 asks to hold new instances.
+- `KilnNatives { get; init; } -> int` — Live Kiln natives: the built-in and the managed ones.
+- `ManagedCalls { get; init; } -> ulong` — Calls of managed Kiln natives handed to the listener.
+- `ManagedSuspends { get; init; } -> ulong` — Times a program's call of a managed native suspended again while its answer was still pending.
+- `NativeCalls { get; init; } -> ulong` — Calls of the vanilla natives Kiln wraps.
+- `NativeCallsObserved { get; init; } -> ulong` — Native calls reported to the listener as events (`ImpactNativeEvent`).
+- `NativeCapacity { get; init; } -> int` — The native registry's capacity (256).
+- `Natives { get; init; } -> bool` — The native registry was captured and Kiln's natives and wrappers are registered.
+- `OverridesApplied { get; init; } -> ulong` — Config overrides written into a variable.
+- `OverridesMismatched { get; init; } -> ulong` — Config overrides that wrote nothing: no variable matched, or the size did not fit.
+- `Programs { get; init; } -> bool` — The game's ImpactRegistry is reachable: program lookup and registration work.
+- `ProgramsKiln { get; init; } -> int` — Programs Kiln inserted.
+- `ProgramsRefused { get; init; } -> ulong` — Program registrations refused: the verifier said no, or the GUID belongs to a game program or to another Kiln program.
+- `ProgramsTotal { get; init; } -> int` — Programs in the ImpactRegistry.
+- `Runs { get; init; } -> ulong` — Calls of the game's run-impact function that Kiln saw.
+- `Signals { get; init; } -> ulong` — `kiln.Signal` calls.
+- `Step { get; init; } -> ulong` — The server world's step when the status was read.
+- `VanillaNatives { get; init; } -> int` — Natives the game registered (107 on svn 1285601).
+- `WrapCalls { get; init; } -> ulong` — Calls handed to `Natives.Wrap` handlers.
+
+## AbilityCast — One cast of an ability (server, tick thread).
+- `Ability { get; } -> AbilityDefinition` — The ability being cast.
+- `At(TimeSpan sinceStart) -> Task` — Completes on the tick thread once `sinceStart` has passed since the cast started.
+- `Caster { get; } -> EntityId` — The caster.
+- `CasterPosition { get; } -> WorldPosition` — Where the caster stood when the cast started.
+- `CasterYaw { get; } -> float` — The caster's yaw in degrees when the cast started.
+- `Damage(EntityId target, int amount, DamageOptions? options = null) -> Task<HitResult>` — Damages an entity as the caster (kiln.combat: a real engine hit with kill credit).
+- `Impact(string template, WorldPosition? at = null, ImpactConfigs? configs = null) -> Task<EntityId>` — Spawns an impact template bound to the caster (`Abilities.RunImpact`), at `at` or the cast's `AbilityCast.Position`.
+- `Origin { get; } -> CastOrigin` — How the cast was started.
+- `PlaySequence(Guid sequence, bool abortCurrent = true) -> bool` — Plays an existing action sequence on the caster (`Abilities.PlaySequence`).
+- `Position { get; } -> WorldPosition` — The point the ability aims at.
+- `StartedMs { get; } -> long` — When the cast started, as `Environment.TickCount64` milliseconds: the time base of `AbilityCast.At`.
+- `Step { get; } -> ulong` — The sim step the cast started in.
+- `Target { get; } -> EntityId` — The target entity (NearestEnemy: the enemy; Self: the caster; Forward: none).
+
+## AbilityCastedEvent — A scripted ability was cast (cost paid, cooldown started; its OnCast is running).
+- `Cast { get; } -> AbilityCast` — The cast.
+- `Paid { get; } -> AbilityCost` — What the cast cost: the cost as `AbilityCastEvent` left it.
+
+## AbilityCastEvent — A scripted ability is about to be cast (all checks passed, nothing paid yet).
+- `Cast { get; } -> AbilityCast` — The cast that is about to start.
+- `Cost { get; set; } -> AbilityCost` — What the cast will cost: the ability's cost at first.
+- `Reason { get; set; } -> string` — The refusal text the caster gets when a handler cancels the event.
+
+## AbilityCost — What an ability costs: mana, stamina and special-ability charge (attribute points; the game's own costs come from the same attributes).
+- `AbilityCost()`
+- `AbilityCost(int Mana = 0, int Stamina = 0, int Special = 0)`
+- `Deconstruct(out int Mana, out int Stamina, out int Special) -> void`
+- `Equals(AbilityCost other) -> bool`
+- `IsFree { get; } -> bool` — True when no part is above 0.
+- `Mana { get; init; } -> int` — Mana points.
+- `static readonly None -> AbilityCost` — No cost.
+- `static OfMana(int n) -> AbilityCost` — A cost of `n` mana.
+- `static OfSpecial(int n) -> AbilityCost` — A cost of `n` special-ability charge.
+- `static OfStamina(int n) -> AbilityCost` — A cost of `n` stamina.
+- `static operator !=(AbilityCost left, AbilityCost right) -> bool`
+- `static operator +(AbilityCost a, AbilityCost b) -> AbilityCost` — Adds the costs part by part.
+- `static operator ==(AbilityCost left, AbilityCost right) -> bool`
+- `Special { get; init; } -> int` — Special-ability charge.
+- `Stamina { get; init; } -> int` — Stamina points.
+
+## AbilityDefinition — A scripted ability.
+- `CanCast { get; init; } -> Func<AbilityCast, string?>?` — An extra check before the cost is paid: return a refusal reason, or null to allow.
+- `CastSequence { get; init; } -> Guid?` — An existing action sequence (ActorSequenceResource GUID) the caster plays when the cast starts: its animation...
+- `CastTime { get; init; } -> TimeSpan` — Cast lock: the caster cannot start another Kiln ability for this long (it does not lock the game's own attacks).
+- `ChatCommand { get; init; } -> string?` — A chat command that casts it (without the prefix, e.g. "nova"); null = only `/cast <id>`.
+- `Cooldown { get; init; } -> TimeSpan` — Kiln's cooldown per caster (the game has no cooldown system for players).
+- `Cost { get; init; } -> AbilityCost` — What the cast costs; default free.
+- `DefaultKey { get; init; } -> string?` — The client's default key ("G", "Shift+F"); null = no key binding.
+- `Description { get; init; } -> string?` — A line about the ability; the key's description on the Keys page.
+- `DisplayName { get; init; } -> string?` — A name for players.
+- `Id { get; init; } -> string` — "\<modid>:\<name>", e.g. "firenova:fire-nova".
+- `Name { get; } -> string` — `AbilityDefinition.DisplayName`, or `AbilityDefinition.Id` when it has none.
+- `OnCast { get; init; } -> Func<AbilityCast, Task>` — The effect (server, tick thread).
+- `PlayersOnly { get; init; } -> bool` — Only players may cast it through keys and commands (server code may cast for any actor).
+- `Range { get; init; } -> double` — Metres: how far ahead `AbilityTargeting.Forward` aims, and how far `AbilityTargeting.NearestEnemy` looks.
+- `Targeting { get; init; } -> AbilityTargeting` — Where the ability aims.
+
+## AbilityHandle — A registered ability; dispose to take it off (also when the mod unloads).
+- `Definition { get; } -> AbilityDefinition` — The ability's definition.
+- `Dispose() -> void` — Takes the ability off: its key binding, HUD line and chat command go with it.
+
+## AbilityResource — A resource attribute an ability can cost or change.
+enum: Health, Mana, Stamina, SpecialAbility
+
+## AbilityTargeting — Where an ability aims.
+enum: Self, Forward, NearestEnemy
+
+## AttachResult `0.2.4` — What `Natives.Attach` did: `AttachResult.Ok` with the `AttachResult.Handle` that detaches it, or why not (`AttachResult.Reason`: program not loaded, site not found, a...
+- `AttachResult(bool Ok, string? Reason, NativeAttachment? Handle)`
+- `Handle { get; init; } -> NativeAttachment?` — Dispose to detach (also when the mod unloads); null when not `Ok`.
+- `Ok { get; init; } -> bool` — The handler is attached.
+- `Reason { get; init; } -> string?` — Why not; null when `Ok`.
+
+## BuffGrant `0.2.32` — One mod's share of a buff on an entity (`Abilities.GrantBuff`): ending it ends only this share.
+- `Active { get; } -> bool` — The grant still holds: not removed, its time not out, its mod, its target and its world still there.
+- `BuffId { get; } -> uint` — The game's buff id (`GameBuffs.Ids.X`, `EntityBuff.Id`).
+- `Ended { get; } -> Task<BuffGrantEnd>` `0.2.36` — Completes once, when the grant ends, with why (Living Legends, PR #47 review): a mod awaits it instead of reading...
+- `Owner { get; } -> ModInfo?` — The mod whose grant it is (null: Kiln's own or a test's).
+- `Remaining { get; } -> TimeSpan` — This grant's own time left (`TimeSpan.Zero` once it has ended).
+- `Remove() -> Task<BuffRemoveResult>` — Ends this grant.
+- `Renew(TimeSpan duration) -> Task<EntityId>` — This grant gets `duration` from now, with no gap (as `Abilities.RenewBuff`): the buff's end becomes the latest end...
+- `Target { get; } -> EntityId` — The entity that has the buff.
+
+## BuffGrantEnd `0.2.36` — Why a `BuffGrant` ended (`BuffGrant.Ended`).
+enum: Expired, Removed, TakenOff, OwnerUnloaded, TargetGone, WorldEnded
+
+## BuffRemovedEvent `0.2.2` — A buff was taken off an entity through `Abilities.RemoveBuff`: the game's removeBuff said it removed it.
+- `Buff { get; } -> uint` — The buff's id (FNV-1a of its GUID).
+- `Mod { get; } -> string?` — The id of the mod that removed it; null when Kiln did, outside any mod.
+- `Target { get; } -> EntityId` — The entity the buff was on.
+
+## BuffRemoveResult `0.2.2` — The answer to `Abilities.RemoveBuff`: whether the game's removeBuff took the buff off.
+- `Buff { get; } -> uint` — The buff's id (FNV-1a of its GUID).
+- `Ok { get; } -> bool` — True when the game removed the buff.
+- `Reason { get; } -> string?` — Why nothing was removed; null when `BuffRemoveResult.Ok`.
+- `Target { get; } -> EntityId` — The entity the buff was taken from.
+
+## CastOrigin — How a cast was started.
+enum: Key, Command, Server
+
+## CastResult — The outcome of a cast request.
+- `CastResult(bool Ok, string? Reason, TimeSpan CooldownLeft, AbilityCast? Cast = null)`
+- `Cast { get; init; } -> AbilityCast?` — The cast; null when it was refused.
+- `CooldownLeft { get; init; } -> TimeSpan` — A cast: the cooldown now running.
+- `Ok { get; init; } -> bool` — True when the cast started.
+- `Reason { get; init; } -> string?` — Why it was refused; null when `Ok`.
+- `static Refused(string reason, TimeSpan cooldown = default(TimeSpan)) -> CastResult` — A refusal with a reason, and the cooldown left when that is why.
+
+## CombatPreview `0.2.34` — Read-only previews of combat: `CombatPreview.PreviewSpell` (GitHub issue 166).
+- `static Context(EntityId actor) -> CombatPreviewContext?` — The context of `actor` now: the revision of the worn gear (each item, its level, unlocked enhancements and gem), the...
+- `static PreviewSpell(EntityId actor, ItemInstanceRef staff, ItemId spell, int spellRank, SpellTargetProfile target, ulong expectedContextRevision) -> SpellCombatPreview` — What a cast of `spell` with the owned `staff` would deal, the staff substituted into the caster's context of...
+
+## CombatPreviewContext `0.2.34` — The caster's context a preview is evaluated against: one revision of the worn gear, the held item, the talents and the effects.
+- `CombatPreviewContext(EntityId Actor, ulong Revision, int WornItems, int Talents, int Effects)`
+- `Actor { get; init; } -> EntityId` — The caster.
+- `Effects { get; init; } -> int` — How many effects are on the caster.
+- `Revision { get; init; } -> ulong` — The revision: any change of those parts is another (a 64-bit hash of their canonical bytes).
+- `Talents { get; init; } -> int` — How many talents are unlocked.
+- `WornItems { get; init; } -> int` — How many equipment slots hold an item.
+
+## CritStats `0.2.35` — A caster's resolved critical-hit attributes, read by `Abilities.Crit`.
+- `CritStats()`
+- `CritStats(float Chance, float MeleeAdder, float RangedAdder, float MagicAdder, float VsSoakedAdder, float DamageMod, float DamageModVsSoaked)`
+- `Chance { get; init; } -> float` — Generic critical chance, already clamped by the game to its maximum before the adders.
+- `ChanceFor(bool melee, bool ranged, bool magic, bool soaked) -> float` — Adds the independently selected category and soaked bonuses to `CritStats.Chance`, without clamping.
+- `DamageMod { get; init; } -> float` — The game's generic raw critical factor, not a multiplier of the final hit.
+- `DamageModVsSoaked { get; init; } -> float` — Additional raw critical factor against a soaked target.
+- `FactorFor(bool soaked) -> float` — The game's raw critical factor: `CritStats.DamageMod` plus `CritStats.DamageModVsSoaked` when soaked.
+- `MagicAdder { get; init; } -> float` — Additional chance for a magic hit.
+- `MeleeAdder { get; init; } -> float` — Additional chance for a melee hit.
+- `RangedAdder { get; init; } -> float` — Additional chance for a ranged hit.
+- `VsSoakedAdder { get; init; } -> float` — Additional chance against a soaked target.
+
+## DamageCall — A synchronous applyDamage call (job thread): change it before the game applies it, or cancel it.
+- `Attacker { get; } -> EntityId` — The attacker (argument 1).
+- `AttackMod { get; set; } -> float` — The attack multiplier (variable AttackMod, 1.0 by default).
+- `Cancel() -> void` — The hit does not happen: the program gets 0 and the game's applyDamage does not run.
+- `Damage { get; set; } -> DamageSetup` — The damage setup argument (per-type factors), when connected.
+- `HasAttackMod { get; } -> bool` — True when this call site passes an AttackMod.
+- `ImpactId { get; } -> uint` — The id of the instance whose program made the call.
+- `ProgramId { get; } -> uint` — The id of that instance's program.
+- `Self { get; } -> EntityId` — The entity the program runs on.
+- `Target { get; } -> EntityId` — The target (argument 2).
+
+## DamageHandler — A handler of `Abilities.OnDamage`: runs synchronously on the game's job thread for every applyDamage call.
+- `Invoke(ref DamageCall call) -> void`
+
+## DamageSetup — Damage per type, the engine's DamageSetup variable (52 bytes).
+- `DamageSetup()`
+- `DamageSetup(float Cut, float Pierce, float Blunt, float Fire, float Ice, float Fog, float Lightning, float Healing, float Poison, float Wood, float Stone, float Metal, float Explosion)`
+- `Blunt { get; set; } -> float` — The factor for blunt damage.
+- `Cut { get; set; } -> float` — The factor for cut damage.
+- `Explosion { get; set; } -> float` — The factor for explosion damage.
+- `Fire { get; set; } -> float` — The factor for fire damage.
+- `static FireOnly(float f) -> DamageSetup` — A setup with fire set to `f` and every other factor 0.
+- `Fog { get; set; } -> float` — The factor for fog damage.
+- `Healing { get; set; } -> float` — The factor for healing.
+- `Ice { get; set; } -> float` — The factor for ice damage.
+- `static IceOnly(float f) -> DamageSetup` — A setup with ice set to `f` and every other factor 0.
+- `Lightning { get; set; } -> float` — The factor for lightning damage.
+- `Metal { get; set; } -> float` — The factor for metal damage.
+- `Pierce { get; set; } -> float` — The factor for pierce damage.
+- `Poison { get; set; } -> float` — The factor for poison damage.
+- `Scaled(float k) -> DamageSetup` — Every factor multiplied by `k`.
+- `Stone { get; set; } -> float` — The factor for stone damage.
+- `Total { get; } -> float` — The sum of all factors.
+- `Wood { get; set; } -> float` — The factor for wood damage.
+
+## EntityBuff `0.2.2` — A buff on an entity: a player, a creature or an NPC (the game keeps them in the entity's BuffContainer, on the server).
+- `EntityBuff(uint Id, string Slot, TimeSpan? Remaining = null, int Level = 0)`
+- `DisplayName { get; } -> string` `0.2.32` — The name players see for the buff, never null or empty (since 0.2.0-dev.31.35): the game's text of its name (in the...
+- `DisplayNameIn(string? language) -> string` `0.2.32` — The buff's name in `language` ("de-de"; null or "" for the game's text language), as `EntityBuff.DisplayName`.
+- `DisplayNameSource { get; } -> DisplayNameSource` `0.2.32` — Where `EntityBuff.DisplayName` comes from.
+- `Id { get; init; } -> uint` — The game's BuffTypeId: FNV-1a of the buff's GUID (`GameBuffs.Ids.X`, `Abilities.IdOf`).
+- `Is(Guid buff) -> bool` — True for this buff's GUID (its id is FNV-1a of the GUID).
+- `Is(uint id) -> bool` — True for this buff id.
+- `Level { get; init; } -> int` — Its level, when known.
+- `Remaining { get; init; } -> TimeSpan?` — Time left, when known.
+- `Slot { get; init; } -> string` — The game's BuffSlotType name: "Food", "Buff", "Debuff", "Rested", "TerrainDebuff".
+
+## EquippedGem `0.2.5` — A gem whose effect runs for a player now: the game spawned its impact entity.
+- `EquippedGem(EntityId Player, GemImpactSlot Slot, SocketedGem Socket, EntityId Impact)`
+- `Impact { get; init; } -> EntityId` — The gem's impact entity the game spawned.
+- `Player { get; init; } -> EntityId` — The player.
+- `Slot { get; init; } -> GemImpactSlot` — The equipment impact slot the gem's item is in.
+- `Socket { get; init; } -> SocketedGem` — The gem in its socket, with the item that carries it.
+
+## GemAttribution `upcoming` — Provenance tying a damage hit, buff, or entity back to the player and socketed gem that caused it.
+- `DisplayName { get; } -> string` — Readable display name of the gem (never null).
+- `Gem { get; } -> EquippedGem` — The socketed gem and slot metadata.
+- `Info { get; } -> GemInfo?` — Static catalog details of the gem, or null when the gem item is unknown locally.
+- `Kind { get; } -> GemDamageKind` — How the gem caused the damage (direct impact, lingering buff, spawned hazard, summoned creature, or mod trigger).
+- `OriginEntity { get; } -> EntityId` — The gem impact, buff entity, spawned hazard, or summoned creature directly behind the hit (`EntityId.None` when...
+- `Player { get; } -> EntityId` — The player wearing the gem that caused the effect.
+
+## GemConfigValue `0.2.5` — One config of a gem's impact program.
+- `GemConfigValue(uint Id, string? Alias, string Kind, double Value, double? ScaleFactor)`
+- `Alias { get; init; } -> string?` — The config's alias in the shared vocabulary (`ImpactConfigIds`); null when it has none.
+- `Id { get; init; } -> uint` — The config's id.
+- `Kind { get; init; } -> string` — The config type, for example `ScaledSint32` or `BuffType`.
+- `ScaleFactor { get; init; } -> double?` — The level scaling of a scaled config; null for an unscaled one.
+- `Text { get; init; } -> string?` — The value as kiln.gamedata writes it when it is not a number: a GUID (a buff, a template), an enum name (`Big`)...
+- `Value { get; init; } -> double` — The base value; 0 when the value is not a number (see `GemConfigValue.Text`).
+
+## GemCost `0.2.5` — An amount of one item: what a forge action costs, or what Recycle gives.
+- `GemCost()`
+- `GemCost(ItemId Item, int Count)`
+- `Count { get; init; } -> int` — How many; 0 is nothing.
+- `static Free { get; } -> GemCost` — Nothing.
+- `IsFree { get; } -> bool` — True when this is nothing.
+- `Item { get; init; } -> ItemId` — The item.
+
+## GemCraftAction `0.2.5` — A Shroud Forge's gem actions (the game's `WeaponGemActionType`).
+enum: Socket, Unsocket, Upgrade, Recycle
+
+## GemCraftedEvent `0.2.5` — A forge action happened: a player's own (after the game committed it) or one of `Gems`' calls, `Gems.ReturnSocketedGems` included (Unsocket, no forge).
+- `Action { get; } -> GemCraftAction` — The action.
+- `ByCode { get; } -> bool` — True for a call of `Gems`, false for a player's own forge action.
+- `Carrier { get; } -> ItemInstanceRef` — The item with the socket; none for a loose gem.
+- `Forge { get; } -> EntityId` — The forge; none for `Gems.ReturnSocketedGems`' forgeless return.
+- `Gem { get; } -> ItemInstanceRef` — The gem.
+- `Involves(EntityId entity) -> bool` — Whether the event is about `entity`: the player, the forge, the carrier or the gem.
+- `LevelAfter { get; } -> int` — The gem's level after (Recycle: 0).
+- `LevelBefore { get; } -> int` — The gem's level before.
+- `Paid { get; } -> GemCost` — What the player paid.
+- `Player { get; } -> EntityId` — The player.
+- `Received { get; } -> GemCost` — What the player got (Recycle).
+- `Result { get; } -> GemCraftResult` — What happened.
+
+## GemCraftingEvent `0.2.5` — A player is about to run a forge action: socket, unsocket, upgrade or recycle a gem at a Shroud Forge.
+- `GemCraftingEvent(EntityId player, EntityId forge, GemCraftAction action, ItemInstanceRef carrier, ItemInstanceRef gem, int gemLevel, GemCost cost, GemCost yield, uint version)` — Makes the event (Kiln posts it; a mod has no reason to).
+- `Action { get; } -> GemCraftAction` — What the player asked for.
+- `Carrier { get; } -> ItemInstanceRef` — The item with the socket; none for a loose gem (Upgrade, Recycle).
+- `Cost { get; } -> GemCost` — What the game will charge the player (the game's own cost function, with this forge); nothing for Recycle.
+- `Forge { get; } -> EntityId` — The forge the player uses.
+- `Gem { get; } -> ItemInstanceRef` — The gem.
+- `GemLevel { get; } -> int` — The gem's level now.
+- `Involves(EntityId entity) -> bool` — Whether the event is about `entity`: the player, the forge, the carrier or the gem.
+- `Player { get; } -> EntityId` — The player.
+- `Version { get; } -> uint` — The version of the player's input (one action of one player).
+- `Yield { get; } -> GemCost` — Recycle: the essence the game will give; nothing for the other actions.
+
+## GemCraftOptions `0.2.5` — Options of the forge actions (`Gems.Socket` and the others).
+- `CarrierHolder { get; init; } -> EntityId` `0.2.7` — Where the carrier (the item with the socket) is: none (the default) for `GemCraftOptions.Holder`, else a container...
+- `Cost { get; init; } -> GemCost?` — Null (the default): the game's cost, paid by the player in the forge's material.
+- `GemHolder { get; init; } -> EntityId` `0.2.7` — Where the gem is (Socket; a loose gem for Upgrade and Recycle): none (the default) for `GemCraftOptions.Holder`...
+- `Holder { get; init; } -> EntityId` — Where the carrier and the gem are: none (the default) for the player's own inventories, or an entity with an...
+- `PayFrom { get; init; } -> GemPayer` `0.2.7` — Who pays the game's cost (Socket, Upgrade; Unsocket is free on this game build): the player (the default), a...
+- `ReturnTo { get; init; } -> EntityId` `0.2.7` — Where an unsocketed gem (Unsocket) and Recycle's essence go: none (the default) for the player, else a container...
+
+## GemCraftResult `0.2.5` — What a forge action did.
+- `GemCraftResult(GemCraftStatus Status, GemCraftAction Action, EntityId Player, EntityId Forge, ItemInstanceRef Carrier, ItemInstanceRef Gem, int LevelBefore, int LevelAfter, GemCost Paid, GemCost Received, string Message)`
+- `Action { get; init; } -> GemCraftAction` — The action.
+- `Carrier { get; init; } -> ItemInstanceRef` — The item with the socket; none for a loose gem.
+- `Forge { get; init; } -> EntityId` — The forge; none for `Gems.ReturnSocketedGems`' forgeless return.
+- `Gem { get; init; } -> ItemInstanceRef` — The gem.
+- `LevelAfter { get; init; } -> int` — After (Upgrade: one more; Recycle: 0).
+- `LevelBefore { get; init; } -> int` — The gem's level before.
+- `Message { get; init; } -> string` — Why, for anything but `GemCraftStatus.Done`; a note otherwise (may be empty).
+- `Ok { get; } -> bool` — True when the action happened.
+- `Paid { get; init; } -> GemCost` — What the player paid.
+- `Player { get; init; } -> EntityId` — The player it ran for.
+- `Reason { get; } -> string?` — Why it did not happen; null when `GemCraftResult.Ok`.
+- `Received { get; init; } -> GemCost` — What the player got (Recycle).
+- `Status { get; init; } -> GemCraftStatus` — The outcome.
+
+## GemCraftStatus `0.2.5` — How a forge action ended.
+enum: Done, Refused, NotEnough, NoForge, NotFound, NoRoom, MaxLevel, Canceled, Unavailable, Dropped, Occupied
+
+## GemDamageEvent `upcoming` — Post-mitigation health loss caused by a gem effect (`GemDamageEvent.Amount` > 0).
+- `Amount { get; } -> int` — Actual health lost by the target (always > 0).
+- `Attribution { get; } -> GemAttribution` — The full attribution record (wearer, socketed gem, kind, origin entity, display name).
+- `DamageByType { get; } -> DamageAmounts` — Post-mitigation breakdown by damage type when available (scaled to `GemDamageEvent.Amount`), or unattributed.
+- `DisplayName { get; } -> string` — Readable display name of the gem (never null).
+- `Flags { get; } -> HitFlags` — Engine hit flags of the underlying damage event.
+- `Gem { get; } -> EquippedGem` — The socketed gem and slot metadata.
+- `ImpactId { get; } -> uint` — Native or Kiln impact identifier (0 when unavailable).
+- `Info { get; } -> GemInfo?` — Static catalog details of the gem, or null when unknown locally.
+- `Involves(EntityId entity) -> bool` — For event filters (`EventFilter`): the wearer, target, or origin entity.
+- `KillingBlow { get; } -> bool` — True when this hit took the target from above 0 health to 0 or below.
+- `Kind { get; } -> GemDamageKind` — How the gem caused this hit.
+- `Lethal { get; } -> bool` — True when this hit killed the target (including builds reporting lethal without `HitFlags.KillingBlow`).
+- `Origin { get; } -> CombatOrigin` — Whether the underlying hit came from the game engine or `Combat`.
+- `OriginEntity { get; } -> EntityId` — The direct gem impact, buff entity, spawned hazard, or summoned creature behind the hit.
+- `Player { get; } -> EntityId` — The player wearing the gem.
+- `Step { get; } -> ulong` — Simulation step in which the hit landed.
+- `Target { get; } -> EntityId` — The entity that lost health.
+
+## GemDamageKind `upcoming` — How a gem effect produced a hit (`GemAttribution` and `GemDamageEvent`).
+enum: Direct, Buff, Spawned, Summon, ModHandler
+
+## GemDefinition `0.2.5` — A new gem for `Gems.Register`: a clone of a gem item (`GemDefinition.BaseOn`) with its own GUID, texts, icon, rarity and level range, and an effect: the base's...
+- `BaseOn { get; init; } -> string` — The gem to clone: a game gem's debug name (`T1_Gem_GemOfBleeding`), `"0x..."` id or GUID.
+- `Configs { get; init; } -> Dictionary<string, object>` — The gem's config values (its ItemInfo `impactValues`), as kiln.gamedata's item paths take them: key = a config alias...
+- `Description { get; init; } -> string?` — The tooltip description (every language).
+- `DisplayName { get; init; } -> string?` — The name players see (every language).
+- `Guid { get; init; } -> Guid?` — The gem item's fixed GUID (saves keep its id, FNV-1a of the GUID: never change it once released).
+- `Icon { get; init; } -> string?` — The icon: a PNG file of the mod (`"icons/frostbite.png"`), `"item:<name>"` or an item GUID.
+- `Id { get; init; } -> string` — `"<modid>:<name>"` with the registering mod's id, unique among the registered gems.
+- `LevelMax { get; init; } -> int?` — The highest level (1..105), what an upgrade at a forge can reach (the forge's own cap still applies).
+- `LevelMin { get; init; } -> int?` — The level a new gem has (1..105).
+- `Name { get; init; } -> string?` — The item's debug name (`A-Z a-z 0-9 _ - .`).
+- `OnTrigger { get; init; } -> Action<GemTriggerContext>?` — The C# effect, on the server's tick thread, the Pre after the game's step that had the hit, as the gem's mod (its...
+- `Program { get; init; } -> Guid?` — A loaded Impact program for the gem's effect: another gem's, a perk's, or one the mod cooked with tools/impact and...
+- `Rarity { get; init; } -> ItemRarity?` — The rarity.
+- `Texts { get; init; } -> Dictionary<string, ItemTexts>` — Texts per language (`"en"`, `"de"`, ...), as kiln.content's item texts.
+- `Trigger { get; init; } -> GemTrigger?` — A Kiln trigger program for the effect: the gem calls `GemDefinition.OnTrigger`.
+
+## GemForgeOpenedEvent `0.2.7` — A player's game has the Shroud Forge screen open (a Kiln client told the server): posted when it opens, every 5 s while it stays open, and right after the player used...
+- `Forge { get; } -> EntityId` — The nearest Shroud Forge within 12 m of the player; none when Kiln found none.
+- `Involves(EntityId entity) -> bool` — Whether the event is about `entity`: the player or the forge.
+- `Player { get; } -> EntityId` — The player.
+- `Refresh { get; } -> bool` — False when the screen just opened; true for the 5-second refresh and after an action on an offered gem.
+
+## GemHandle `0.2.5` — A gem registration (`Gems.Register`): `GemHandle.Ok`, or why it was refused.
+- `Definition { get; } -> GemDefinition` — The definition.
+- `Dispose() -> void` — Stops the handler and drops the registration (the item stays until the server restarts).
+- `Guid { get; } -> Guid` — The gem item's GUID.
+- `Item { get; } -> ItemId` — The gem item (FNV-1a of `GemHandle.Guid`).
+- `Name { get; } -> string` — The gem item's debug name.
+- `Ok { get; } -> bool` — True when the gem was registered.
+- `Reason { get; } -> string?` — Why not; null when `GemHandle.Ok`.
+
+## GemImpactSlot `0.2.5` — The game's equipment impact slots: a socketed gem runs from the item in any of them.
+enum: Held, Shield, Head, Chest, Hands, Legs, Feet, Ring1, Ring2, Ammo, Spell
+
+## GemInfo `0.2.5` — A gem item definition (category WeaponGem) from the catalog: the game's own gems and any mod's.
+- `GemInfo(ItemId Item, string Name, string? DisplayName, ItemRarity Rarity, int LevelMin, int LevelMax, Guid Program, IReadOnlyDictionary<uint, GemConfigValue> Configs, bool FromMod)`
+- `Configs { get; init; } -> IReadOnlyDictionary<uint, GemConfigValue>` — The program's config values by config id (the gem's `impactValues`).
+- `DisplayName { get; init; } -> string?` — The name players see, never null or empty (since 0.2.0-dev.31.35; before, the English or the mod's name, else null)...
+- `DisplayNameSource { get; } -> DisplayNameSource` `0.2.32` — Where `GemInfo.DisplayName` comes from.
+- `FromMod { get; init; } -> bool` — True for a gem a mod defined: a mod's own item, or a clone of a game item.
+- `Item { get; init; } -> ItemId` — The gem's item id.
+- `LevelMax { get; init; } -> int` — The highest level the gem can reach (the high end of the item's level range).
+- `LevelMin { get; init; } -> int` — The level a new gem has (the low end of the item's level range).
+- `Name { get; init; } -> string` — The item's name.
+- `Program { get; init; } -> Guid` — The Impact program the gem runs; empty when it is not known.
+- `Rarity { get; init; } -> ItemRarity` — The item's rarity.
+
+## GemPayer `0.2.7` — Who pays a forge action's cost (`GemCraftOptions.PayFrom`, `GemSourceOptions.PayFrom`): the player (the default), a container your mod vouches for, or the base's...
+- `static BaseStorage { get; } -> GemPayer` — The base's crafting-stock containers pay.
+- `Container { get; } -> EntityId` — The paying container (`GemPayerKind.Container`); none otherwise.
+- `Equals(GemPayer other) -> bool`
+- `static From(EntityId container) -> GemPayer` — One container pays (a chest your mod vouches for).
+- `IsPlayer { get; } -> bool` — True for the player (the game's own payment).
+- `Kind { get; } -> GemPayerKind` — Which payer.
+- `static operator !=(GemPayer left, GemPayer right) -> bool`
+- `static operator ==(GemPayer left, GemPayer right) -> bool`
+- `static Player { get; } -> GemPayer` — The player pays, as the game does (the default).
+- `static PlayerThenBaseStorage { get; } -> GemPayer` — The player pays what it can, the base's crafting-stock containers the rest.
+
+## GemPayerKind `0.2.7` — Who pays a forge action's cost (`GemPayer`).
+enum: Player, Container, BaseStorage, PlayerThenBaseStorage
+
+## GemReturned `0.2.5` — One gem `Gems.ReturnSocketedGems` took out of a non-weapon socket (or could not).
+- `GemReturned(ItemInstanceRef Carrier, ItemId Gem, int Level, bool Returned, string? Reason)`
+- `Carrier { get; init; } -> ItemInstanceRef` — The ring, armour piece, shield or other gear that held it.
+- `Gem { get; init; } -> ItemId` — The gem item.
+- `Level { get; init; } -> int` — The gem's level.
+- `Reason { get; init; } -> string?` — Why not, when `Returned` is false.
+- `Returned { get; init; } -> bool` — True when the gem is in the owner's inventory now.
+
+## Gems `0.2.5` — Enshrouded's gems for mods: the catalog, the gems a player's equipment runs, sockets, new gems with their own effects (`Register`), the forge's actions and gem...
+- `static AddSocket(ItemInstanceRef item) -> Task<GemSocketResult>` — Gives an existing piece of gear without a socket an empty one: the game cannot add a component to an item entity, so...
+- `static AllowSockets(GemSocketKinds kinds, double rollChance = 0) -> GemSocketsSetup` — Lets gear of `kinds` hold a gem, for as long as the calling mod is loaded (a later call replaces this mod's...
+- `static Attribute(EntityDamagedEvent hit) -> GemAttribution?` `upcoming` — Resolves which player and gem caused a post-mitigation hit (`EntityDamagedEvent`), or null when not gem-attributed.
+- `static Attribute(EntityHurtEvent hit) -> GemAttribution?` `upcoming` — Resolves which player and gem caused a pre-mitigation hit (`EntityHurtEvent`), or null when not gem-attributed.
+- `static Attribute(in DamageCalculation hit) -> GemAttribution?` `upcoming` — Resolves which player and gem caused a `DamageCalculation` hit (safe inside `Combat.OnDamageCalculated` worker...
+- `static AttributeClientImpact(uint impactId) -> GemAttribution?` `upcoming` — Looks up gem attribution for a native or Kiln `impactId` on a joined client (populated by the `kiln:gemdmg` relay...
+- `static AttributeEntity(EntityId entity) -> GemAttribution?` `upcoming` — Resolves gem attribution for an impact entity, tracked buff entity, spawned hazard, or summoned creature, preserving...
+- `static AttributeHit(EntityId attacker, EntityId source, uint impactId) -> GemAttribution?` `upcoming` — Resolves gem attribution from hit identifiers (`attacker`, `source`, `impactId`), or null when unknown.
+- `static BeginAttribution(GemTriggerContext context) -> IDisposable` `upcoming` — Opens an attribution scope for `context` until the returned handle is disposed, preserving...
+- `static Catalog { get; } -> IReadOnlyList<GemInfo>` — Every gem item: the game's and those mods added (items of category `ItemCategory.WeaponGem`), with the program and...
+- `const CraftCapability = "gems.craft" -> string` — The capability row of the forge actions and their events.
+- `static EnableClientDamageAttribution() -> void` `upcoming` — Opts a joined Kiln client into `kiln:gemdmg` attribution packets so `Gems.AttributeClientImpact` stays populated...
+- `static Equipped(EntityId player) -> IReadOnlyList<EquippedGem>` — The gems whose effects run for a player now, one per equipment impact slot with a socketed gem (the held item...
+- `static Get(ItemId gem) -> GemInfo?` — One gem item's definition, or null when the item is not a gem.
+- `static OfferChestGems(EntityId player, EntityId holder, GemSourceOptions? options = null) -> GemSourceOffer` `0.2.7` — Offers the loose gems in `holder` (a container your mod lets the player use) to `player` at the Shroud Forge: on the...
+- `const PayersCapability = "gems.payers" -> string` `0.2.7` — The capability row of payers and returns other than the player (`GemCraftOptions.PayFrom`...
+- `static Recycle(EntityId player, ItemInstanceRef gemOrCarrier, EntityId forge, GemCraftOptions? options = null) -> Task<GemCraftResult>` — Destroys a gem for the forge's essence, as the player's own Recycle at `forge` does (the amount by the gem's level...
+- `static Register(GemDefinition definition) -> GemHandle` — Registers a new gem: a gem item cloned from `GemDefinition.BaseOn` through kiln.content (its own GUID, texts, icon...
+- `static ReturnSocketedGems(EntityId owner) -> Task<IReadOnlyList<GemReturned>>` — The uninstall path: takes every gem out of the non-weapon gear of `owner`'s inventories (worn included) and puts it...
+- `static Socket(EntityId player, ItemInstanceRef carrier, ItemInstanceRef gem, EntityId forge, GemCraftOptions? options = null) -> Task<GemCraftResult>` — Puts `gem` into the empty socket of `carrier`, as the player's own Insert at `forge` does: the game's action with...
+- `static Socket(ItemInstanceRef carrier) -> SocketedGem?` — The gem in an item's socket, or null when it has no socket, the socket is empty, or the item is gone.
+- `static SocketKinds { get; } -> GemSocketKinds` — The kinds any mod allows sockets on now (this side).
+- `const SocketsCapability = "gems.sockets" -> string` — The capability row of sockets on other gear: on a server the createPide hook's...
+- `const SourcesCapability = "gems.sources" -> string` `0.2.7` — The capability row of the offered chest gems (`Gems.OfferChestGems`, `GemForgeOpenedEvent`).
+- `static Unsocket(EntityId player, ItemInstanceRef carrier, EntityId forge, GemCraftOptions? options = null) -> Task<GemCraftResult>` — Takes the gem out of `carrier`'s socket into `player`'s backpack, as the player's own Remove at `forge` does (the...
+- `static Upgrade(EntityId player, ItemInstanceRef gemOrCarrier, EntityId forge, GemCraftOptions? options = null) -> Task<GemCraftResult>` — Raises a gem's level by one, as the player's own Upgrade at `forge` does: the game's cost in the forge's material...
+- `static WithAttribution(GemTriggerContext context, Action action) -> void` `upcoming` — Runs `action` with gem attribution for `context` active so delayed or follow-up `Combat.Damage` /...
+- `static WithdrawChestGems(EntityId player, EntityId holder = default(EntityId)) -> int` `0.2.7` — Withdraws your mod's offers to `player` in `holder` (none: every container).

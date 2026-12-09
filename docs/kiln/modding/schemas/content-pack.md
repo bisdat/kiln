@@ -57,9 +57,11 @@ A clone with a fixed GUID (never change a released one), a name and a base of th
 |---|---|---|---|
 | `addComponents` | array of string |  | Templates: components of the game's types the clone has and its base hasn't, zeroed; its fields fill them in. |
 | `base` | string | yes | min length 1 |
+| `copyComponents` | object |  | Templates: component type name to donor template (name, GUID, 0x id, or item:<name>) whose whole component (lists, strings, optionals, variants, refs) is deep-copied onto the clone after addComponents and before growArrays and fields. Added when absent, replaced when present; CurrentTransform and actor essentials are refused. |
 | `description` | string |  |  |
 | `displayName` | string |  |  |
 | `fields` | object |  |  |
+| `growArrays` | object |  | Templates: BlobArray paths to extend (or seed when empty) before fields, in key order. An integer (1..64) duplicates the last element of a non-empty list, or seeds zero-initialized elements in an empty non-variant list. {"count": 1..64, "type": "<TypeName>"} seeds (or appends) zero-initialized instances of that derived type in a BlobVariant list (such as BoxColliderData in ColliderResourceComponent.colliders[0].dataArray). |
 | `guid` | [fixedGuid](#fixedguid) | yes |  |
 | `name` | [cloneName](#clonename) | yes |  |
 | `placeholder` |  |  | "placeholder" is written by Kiln for missing gamedata Kiln warns (not refused). |

@@ -40,12 +40,14 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <unordered_map>
 #include <initializer_list>
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -59,6 +61,14 @@
 #include "lua_budget.h"
 #include "../../../services/settings/bounds.h"
 #include "../../compat/gate_owner.h"  // kiln.settings' storage check and SET mods' layers (admin.inl; SET-NOLIMITS)
+// Admin.* and Res.text headers (admin.inl / texts.inl live inside the anonymous namespace below)
+#include "../../../services/players/kiln_progression.h"
+#include "services/kiln_items.h"
+#include "services/kiln_registry.h"
+#include "services/kiln_settings.h"
+#include "services/kiln_spawn.h"
+#include "services/kiln_time.h"
+#include "../../../services/quests/kiln_knowledge.h"
 
 namespace {
 

@@ -29,6 +29,19 @@
 - `TemplateName { get; init; } -> string?` — The template's engine name; null when `Template` is null or not in the template list.
 - `YawDegrees { get; init; } -> float` — Its rotation about +Y (up), in degrees.
 
+## EntitySpawnedByOwnerEvent `upcoming` — An entity spawned by a game actor sequence, projectile, or Impact (such as a thrown Fire/Ice Totem, gem skull, or buff entity) whose spawner/owner chain was captured...
+- `ImpactId { get; } -> uint` — Triggering ImpactInstance id when spawned from an Impact (`0` for actor sequence spawns).
+- `Involves(EntityId entity) -> bool` — True when `entity` is the spawned entity, its spawner, or its owner player.
+- `Item { get; } -> ItemId` — Triggering item id (thrown consumable, staff spell, arrow, weapon, or socketed gem) when known; `ItemId.None` otherwise.
+- `OwnerPlayer { get; } -> EntityId` — Transitive owning player resolved up the spawn and impact chain (`EntityId.None` when spawned by a non-player actor...
+- `ProgramId { get; } -> uint` — FNV-1a of the triggering Impact program GUID when known (`0` otherwise).
+- `SkillId { get; } -> uint` — Skill node id from `SkillIdComponent` when known (`0` otherwise).
+- `Spawned { get; } -> EntityId` — Newly created entity.
+- `Spawner { get; } -> EntityId` — Immediate entity that triggered the spawn (e.g., player, thrown projectile, totem, or gem impact).
+- `Step { get; } -> ulong` — Server step counter when the spawn ran.
+- `Template { get; } -> Guid` — Spawned entity's template GUID (`Guid.Empty` if unavailable).
+- `TemplateName { get; } -> string?` — Template debug name if known; null otherwise.
+
 ## EntitySpawnedEvent — Kiln.Spawn created an entity (for any mod).
 - `Amount { get; } -> int` — Item pickups: how many items the pickup holds.
 - `Entity { get; } -> EntityId` — The new entity.
@@ -56,7 +69,9 @@
 - `static Item(uint itemId, int amount, WorldPosition position, int level = 0, SpawnOptions? options = null) -> Task<EntityId>` — Drops `amount` (1..65535) of an item (the game's ItemId, e.g. from kiln.items) as a loose pickup at `position`: the...
 - `static ItemWithRarity(uint itemId, int amount, WorldPosition position, byte rarity, int level = 0, SpawnOptions? options = null) -> Task<EntityId>` `0.2.47` — Drops an item with an explicit rarity byte and level through the game's reflected pickup component.
 - `static Lookup(string name) -> TemplateInfo?` — A template by name, display name or GUID text; null if unknown.
+- `static OwnerPlayerOf(EntityId entity) -> EntityId` `upcoming` — Resolves the transitive owning player of a game-spawned entity (totem, summon, skull, projectile, buff, or impact)...
 - `static Refresh() -> int` — Re-checks the tracked list against the world now; returns how many are live.
+- `static SpawnerOf(EntityId entity) -> EntityId` `upcoming` — Returns the immediate entity that spawned `entity` (for example, a player, thrown projectile, totem, or gem impact)...
 - `static SupportsComponents { get; } -> bool` — True when this kiln.spawn honours `SpawnOptions.Components` (capability `spawn.components`).
 - `static Template(Guid id) -> TemplateInfo?` — A template by GUID; null if unknown.
 - `static Templates { get; } -> IReadOnlyList<TemplateInfo>` — Every known template (the game's loaded templates plus Kiln's catalog), sorted by name.

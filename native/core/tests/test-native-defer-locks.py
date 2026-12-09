@@ -44,6 +44,7 @@ void state_reader(const char* label){
  check(available,label);
 }
 void fail(Mod& m,St s,std::string reason){m.state=s;m.reason=std::move(reason);}
+std::string unsupported_reason(std::string_view init_fn){return std::string(init_fn)+" returned KILN_NATIVE_INIT_UNSUPPORTED (2)";}
 const Mod* any_by_id(const std::string&){return nullptr;}
 struct Paths {fs::path config;} test_paths;
 const Paths& paths(){return test_paths;}

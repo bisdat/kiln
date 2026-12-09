@@ -312,11 +312,14 @@ public sealed unsafe class StationsTests : IDisposable
         Assert.Equal(96, (int)Marshal.OffsetOf<StationsNative.Request>("Chests"));
         Assert.Equal(72, (int)Marshal.OffsetOf<StationsNative.Request>("Item"));      // 0.2.0-dev.31.16: reserved[0] before
         Assert.Equal(76, (int)Marshal.OffsetOf<StationsNative.Request>("Reserved"));
-        Assert.Equal(8 + 43 * sizeof(nint), sizeof(StationsNative.Table));          // fill_flags after set_build_stock; #150 set_respec_stock;
+        Assert.Equal(8 + 45 * sizeof(nint), sizeof(StationsNative.Table));          // fill_flags after set_build_stock; #150 set_respec_stock;
                                                                                     // 0.2.0-dev.32.3 the crafting stock overlay's lists;
-                                                                                    // 0.2.0-dev.32.11 respec_sources (respec-apis)
+                                                                                    // 0.2.0-dev.32.11 respec_sources (respec-apis);
+                                                                                    // GitHub #210 set_gem_stock; GitHub #211 set_altar_stock
         Assert.Equal(StationsNative.TableBaseStock + sizeof(nint), StationsNative.TableRespecSources);
-        Assert.Equal(StationsNative.TableRespecSources, sizeof(StationsNative.Table));
+        Assert.Equal(StationsNative.TableRespecSources + sizeof(nint), StationsNative.TableGems);
+        Assert.Equal(StationsNative.TableGems + sizeof(nint), StationsNative.TableAltar);
+        Assert.Equal(StationsNative.TableAltar, sizeof(StationsNative.Table));
         Assert.Equal(32, sizeof(StationsNative.RespecPayInfo));
         Assert.Equal(16, sizeof(StationsNative.RespecSource));
         Assert.Equal(12, (int)Marshal.OffsetOf<StationsNative.RespecPayInfo>("Base"));
@@ -347,9 +350,12 @@ public sealed unsafe class StationsTests : IDisposable
         Assert.Equal(72, (int)Marshal.OffsetOf<StationsNative.Event>("Position"));
         Assert.Equal(96, (int)Marshal.OffsetOf<StationsNative.Event>("Base"));
         Assert.Equal(188, sizeof(StationsNative.Status));
-        Assert.Equal(352, sizeof(StationsNative.Table));  // GitHub #147: SetLockStock, LockAsks; #132: SetBuildStock, FillFlags; #150: SetRespecStock;
+        Assert.Equal(368, sizeof(StationsNative.Table));  // GitHub #147: SetLockStock, LockAsks; #132: SetBuildStock, FillFlags; #150: SetRespecStock;
                                                           // 0.2.0-dev.32.3: BaseStockLists, SetBaseStockLists (kiln_stations.h, stations_test.cpp);
-                                                          // 0.2.0-dev.32.11: RespecSources (respec-apis)
+                                                          // 0.2.0-dev.32.11: RespecSources (respec-apis);
+                                                          // GitHub #210: SetGemStock; GitHub #211: SetAltarStock
+        Assert.Equal(352, (int)Marshal.OffsetOf<StationsNative.Table>("SetGemStock"));
+        Assert.Equal(360, (int)Marshal.OffsetOf<StationsNative.Table>("SetAltarStock"));
         Assert.Equal(344, (int)Marshal.OffsetOf<StationsNative.Table>("RespecSources"));
         Assert.Equal(328, (int)Marshal.OffsetOf<StationsNative.Table>("BaseStockLists"));
         Assert.Equal(336, (int)Marshal.OffsetOf<StationsNative.Table>("SetBaseStockLists"));

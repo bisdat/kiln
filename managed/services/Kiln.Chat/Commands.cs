@@ -418,14 +418,17 @@ public sealed class CommandContext
 
     /// <summary>Sends a line back to the source (a player gets it in chat).</summary>
     [TickThreadOnly]
-    public void Reply(string text)
+    public void Reply(string text) => Reply(text, serverPrefix: true);
+
+    [TickThreadOnly]
+    internal void Reply(string text, bool serverPrefix)
     {
         foreach (var line in Chat.Lines("", text))
         {
             _output.Add(line);
             if (Source.IsPlayer && !Source.Player.IsNone && Chat.Available)
             {
-                try { Chat.Tell(Source.Player, line); }
+                try { Chat.Tell(Source.Player, line, serverPrefix); }
                 catch (InvalidOperationException) { /* the player left; the output is still recorded */ }
             }
         }
@@ -436,7 +439,10 @@ public sealed class CommandContext
     /// text. Since 0.2.0-dev.32.11.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="text"/> is null.</exception>
     [TickThreadOnly]
-    public void ReplyRich(ChatText text)
+    public void ReplyRich(ChatText text) => ReplyRich(text, serverPrefix: true);
+
+    [TickThreadOnly]
+    internal void ReplyRich(ChatText text, bool serverPrefix)
     {
         ArgumentNullException.ThrowIfNull(text);
         var lines = Chat.Lines("", text.Plain).ToList();
@@ -444,7 +450,7 @@ public sealed class CommandContext
         _output.AddRange(lines);
         if (Source.IsPlayer && !Source.Player.IsNone && Chat.Available)
         {
-            try { Chat.TellReply(Source.Player, text); }
+            try { Chat.TellReply(Source.Player, text, serverPrefix); }
             catch (InvalidOperationException) { /* the player left; the output is still recorded */ }
         }
     }
@@ -635,6 +641,14 @@ public static class Commands
     private static readonly List<Entry> All = new();
     private static (Func<CommandSource, bool> Check, ModContext? Owner)? _adminCheck;
     private const string DoublePrefixCapability = "chat.double_prefix";
+    private const long PassThroughLogCooldownMs = 5_000;
+    private static readonly object SummaryLock = new();
+    private static EventSubscription? _summarySubscription;
+    private static long _summaryLoggedSession = -1;
+    private static readonly object PassThroughLock = new();
+    private static long _lastPassThroughLogMs;
+    private static bool _hasPassThroughLog;
+    internal static Func<long> PassThroughNow = static () => Environment.TickCount64;
     private static readonly ServiceCapRows PrefixRows = new("Kiln.Commands", static () =>
         ServiceCaps.Static(DoublePrefixCapability, true, CapabilityReason.None, ""));
 
@@ -662,6 +676,7 @@ public static class Commands
             .Then(Argument("command", Arg.Word()).Executes(HelpOne)
                 .Then(Argument("sub", Arg.Greedy()).Executes(HelpOne)));
         AddTyped(help, CommandPermission.Everyone, null, null);
+        EnsureSummarySubscription();
     }
 
     /// <summary>What starts a command in chat. Default "/".</summary>
@@ -787,6 +802,7 @@ public static class Commands
             if (held is not null) return Asked(held, caller);  // added meanwhile
             RegisterNode(entry.Info.PermissionNode, entry.Info.Permission, $"{Prefix}{entry.Info.Name}");
             Backend.Current.Log(0, LogLevel.Info, $"kiln.chat: {Prefix}{entry.Info.Name} added (Kiln's, node {entry.Info.PermissionNode}) for {ModCalls.OwnerName(caller)}");
+            EnsureSummarySubscription();
             if (caller is not null) Chat.EnsureSubscribed();
             return registration;
         }
@@ -895,6 +911,7 @@ public static class Commands
         }
         RegisterNode(entry.Info.PermissionNode, entry.Info.Permission, $"{Prefix}{entry.Info.Name}");
         ModCalls.Watch(owner);
+        EnsureSummarySubscription();
         if (owner is not null) Chat.EnsureSubscribed();
         return new CommandRegistration(entry.Info);
     }
@@ -954,7 +971,10 @@ public static class Commands
     {
         CommandInfo[] all;
         lock (Lock) all = All.Select(e => e.Info).ToArray();
-        return all.Where(i => visibleTo is null || Allowed(visibleTo, i)).OrderBy(i => i.Name, StringComparer.Ordinal).ToArray();
+        return all.Where(i => visibleTo is null || Allowed(visibleTo, i))
+            .OrderBy(i => i.Name.StartsWith('/') ? 1 : 0)
+            .ThenBy(i => i.Name, StringComparer.Ordinal)
+            .ToArray();
     }
 
     // The command browser needs the owning mod's display name, never its id as a UI fallback.
@@ -1277,6 +1297,89 @@ public static class Commands
         }
         _unknownCommands = UnknownCommandPolicy.PassThrough;
         ChatConfig.ResetForTests();
+        Interlocked.Exchange(ref _summaryLoggedSession, -1);
+        lock (SummaryLock)
+        {
+            _summarySubscription?.Dispose();
+            _summarySubscription = null;
+        }
+        lock (PassThroughLock)
+        {
+            _hasPassThroughLog = false;
+            _lastPassThroughLogMs = 0;
+        }
+        PassThroughNow = static () => Environment.TickCount64;
+    }
+
+    internal static void EnsureSummarySubscription()
+    {
+        if (Volatile.Read(ref _summarySubscription) is { Active: true }) return;
+        lock (SummaryLock)
+        {
+            if (_summarySubscription is { Active: true }) return;
+            var caller = ModContext.CurrentMod;
+            ModContext.CurrentMod = null;
+            try
+            {
+                _summarySubscription = Events.On<ServerStartedEvent>(_ => LogWorldStartSummary(), EventPriority.Monitor);
+            }
+            finally
+            {
+                ModContext.CurrentMod = caller;
+            }
+        }
+    }
+
+    internal static void LogWorldStartSummary()
+    {
+        var session = Lifecycle.ServerSession;
+        if (Interlocked.Exchange(ref _summaryLoggedSession, session) == session) return;
+        int total, doubleSlash, doubleSlashAliases;
+        lock (Lock)
+        {
+            total = All.Count;
+            doubleSlash = All.Count(e => e.Info.Name.StartsWith('/'));
+            doubleSlashAliases = All.Count(e => !e.Info.Name.StartsWith('/') && e.Info.Aliases.Any(a => a.StartsWith('/')));
+        }
+        var aliasPart = doubleSlashAliases > 0 ? $", {doubleSlashAliases} with // aliases" : "";
+        Backend.Current.Log(0, LogLevel.Info, $"kiln.chat: {total} command(s) registered ({doubleSlash} starting with //{aliasPart})");
+    }
+
+    internal static string? FirstToken(string? text)
+    {
+        if (Prefix.Length == 0 || string.IsNullOrEmpty(text) || !text.StartsWith(Prefix, StringComparison.Ordinal)) return null;
+        var end = 0;
+        while (end < text.Length && !char.IsWhiteSpace(text[end])) end++;
+        const int maxLen = 64;
+        var len = Math.Min(end, maxLen);
+        if (end > maxLen && len > 0 && char.IsHighSurrogate(text[len - 1])) len--;
+        var raw = text.AsSpan(0, len);
+        var needsClean = false;
+        foreach (var c in raw)
+            if (char.IsControl(c)) { needsClean = true; break; }
+        var token = !needsClean
+            ? raw.ToString()
+            : string.Create(len, text, static (dst, src) =>
+            {
+                for (var i = 0; i < dst.Length; i++)
+                    dst[i] = char.IsControl(src[i]) ? '?' : src[i];
+            });
+        return end > maxLen ? token + "..." : token;
+    }
+
+    internal static void NoteSlashPassThrough(string? text)
+    {
+        var token = FirstToken(text);
+        if (token is null) return;
+        lock (PassThroughLock)
+        {
+            var now = PassThroughNow();
+            if (_hasPassThroughLog && now - _lastPassThroughLogMs < PassThroughLogCooldownMs) return;
+            _hasPassThroughLog = true;
+            _lastPassThroughLogMs = now;
+        }
+        Backend.Current.Log(0, LogLevel.Info,
+            $"kiln.chat: slash line '{token}' passed through unconsumed (first token only; rate-limited)");
     }
 
     private static void HelpList(CommandContext ctx)
@@ -1288,6 +1391,7 @@ public static class Commands
             HelpPages.Reply(ctx, list, 1);
             return;
         }
+        var serverPrefix = HelpPages.IncludeServerPrefix(ctx.Source);
         var sb = new StringBuilder("Commands:");
         var lines = new List<string>();
         foreach (var c in list)
@@ -1302,22 +1406,29 @@ public static class Commands
         }
         lines.Add(sb.ToString());
         lines.Add($"{Prefix}help <command> explains one.");
-        foreach (var l in lines) ctx.Reply(l);
+        foreach (var l in lines) ctx.Reply(l, serverPrefix);
     }
 
     private static void HelpOne(CommandContext ctx)
     {
-        var name = ctx.Get<string>("command").TrimStart(Prefix.ToCharArray());
+        var raw = ctx.Get<string>("command");
+        var name = Prefix.Length > 0 && raw.StartsWith(Prefix, StringComparison.Ordinal) ? raw[Prefix.Length..] : raw;
         var info = Find(name);
+        if (info is null && name != raw && Find(raw) is { } doublePrefixed)
+        {
+            info = doublePrefixed;
+            name = doublePrefixed.Name;
+        }
         if (info is null && HelpPages.PageNumber(name) is { } page && !ctx.TryGet<string>("sub", out _) && HelpPages.Paged(ctx.Source))
         {
             HelpPages.Reply(ctx, List(ctx.Source), page);
             return;
         }
         if (info is null || !Allowed(ctx.Source, info)) ctx.Fail($"no command '{Prefix}{name}'");
+        var serverPrefix = HelpPages.IncludeServerPrefix(ctx.Source);
         var head = $"{Prefix}{info!.Name}{(info.Description.Length > 0 ? " - " + info.Description : "")}" +
                    (info.Aliases.Count > 0 ? $" (also {string.Join(", ", info.Aliases.Select(a => Prefix + a))})" : "");
-        ctx.Reply(head);
+        ctx.Reply(head, serverPrefix);
         if (info.Tree is { } tree)
         {
             IReadOnlyList<string> usage = CommandTree.Usage(tree, ctx.Source);
@@ -1327,14 +1438,14 @@ public static class Commands
                 usage = usage.Where(u => u.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray();
                 if (usage.Count == 0) ctx.Fail($"{Prefix}{info.Name} has no '{sub}'");
             }
-            foreach (var u in usage.Take(12)) ctx.Reply("  " + Prefix + u);
-            if (usage.Count > 12) ctx.Reply($"  ... {usage.Count - 12} more");
+            foreach (var u in usage.Take(12)) ctx.Reply("  " + Prefix + u, serverPrefix);
+            if (usage.Count > 12) ctx.Reply($"  ... {usage.Count - 12} more", serverPrefix);
             var args = CommandTree.Arguments(tree, ctx.Source);
-            if (args.Count > 0) ctx.Reply("  " + string.Join("; ", args));
+            if (args.Count > 0) ctx.Reply("  " + string.Join("; ", args), serverPrefix);
         }
-        else ctx.Reply("  " + info.Syntax);
+        else ctx.Reply("  " + info.Syntax, serverPrefix);
         if (ctx.Source.Kind != CommandSourceKind.Player || ctx.Source.IsAdmin)
-            ctx.Reply($"  permission: {info.PermissionNode} (default: {info.Permission.ToString().ToLowerInvariant()})");
+            ctx.Reply($"  permission: {info.PermissionNode} (default: {info.Permission.ToString().ToLowerInvariant()})", serverPrefix);
     }
 }
 

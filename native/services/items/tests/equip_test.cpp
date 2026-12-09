@@ -98,9 +98,28 @@ int main() {
     check(slot_type_of(24) == 0 && slot_type_of(0xFF) == 0, "no type outside the table");
 
     // request validation
+    static_assert(KILN_ITEMS_EQUIP_IN_PLACE == 0x04u && KILN_ITEMS_HAS_EQUIP_IN_PLACE == 0x80u, "kiln_items.h: in-place equip ABI");
     const uint64_t s = KILN_SLOT_ID(2000, 3);
     check(equip_request_valid(equip(11, s)), "an equip of a slot into Ring1");
     check(equip_request_valid(equip(KILN_ITEMS_EQUIP_ANY, s)), "an equip into the item's own slot");
+    {
+        auto r = equip(14, s);
+        r.flags = KILN_ITEMS_EQUIP_IN_PLACE;
+        check(equip_request_valid(r), "an in-place equip of a slot is valid");
+        r.flags = KILN_ITEMS_EQUIP_IN_PLACE | KILN_ITEMS_EQUIP_DRY_RUN;
+        r.equipment_slot = KILN_ITEMS_EQUIP_ANY;
+        check(equip_request_valid(r), "an in-place dry-run equip into the item's own slot is valid");
+        r.slot = 0;
+        r.flags = KILN_ITEMS_EQUIP_UNEQUIP | KILN_ITEMS_EQUIP_IN_PLACE;
+        r.equipment_slot = 14;
+        check(!equip_request_valid(r), "UNEQUIP and IN_PLACE are mutually exclusive");
+    }
+    check(in_place_slot_of(KILN_ITEMS_EQUIP_ANY, 5) == 12 && in_place_slot_of(KILN_ITEMS_EQUIP_ANY, 6) == 14 &&
+              in_place_slot_of(KILN_ITEMS_EQUIP_ANY, 7) == 15 && in_place_slot_of(KILN_ITEMS_EQUIP_ANY, 8) == 16,
+          "in_place_slot_of maps RangedWeapon, Arrow, Spell and Bait for ANY");
+    check(in_place_slot_of(KILN_ITEMS_EQUIP_ANY, 1) == 0xFF && in_place_slot_of(KILN_ITEMS_EQUIP_ANY, 13) == 0xFF &&
+              in_place_slot_of(14, 7) == 0xFF && in_place_slot_of(14, 6) == 14,
+          "in_place_slot_of refuses mismatched slots and non-slotted types");
     check(!equip_request_valid(equip(11, 0)), "an equip needs a slot");
     check(!equip_request_valid(equip(18, s)), "a building material is refused");
     check(!equip_request_valid(equip(11, KILN_SLOT_ID(2000, 8))), "a slot index past 7 is refused");

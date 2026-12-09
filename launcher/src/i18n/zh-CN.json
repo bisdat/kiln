@@ -508,8 +508,17 @@
       "labelSize": "标签文字大小",
       "iconSize": "图标大小",
       "labelFont": "标签字体",
-      "size": {"s": "小", "m": "中", "l": "大", "xl": "特大"},
-      "font": {"original": "原始", "sans": "无衬线", "system": "系统"},
+      "size": {
+        "s": "小",
+        "m": "中",
+        "l": "大",
+        "xl": "特大"
+      },
+      "font": {
+        "original": "原始",
+        "sans": "无衬线",
+        "system": "系统"
+      },
       "chestGold": "金宝箱",
       "chestSilver": "银宝箱",
       "chestWood": "木宝箱",
@@ -1843,7 +1852,15 @@
       "loadsServer": {
         "other": "服务端将加载 {count} 个模组。"
       },
-      "notLoadingCount": "{count} 项已启用但不会加载。"
+      "notLoadingCount": "{count} 项已启用但不会加载。",
+      "copyModList": "复制模组列表",
+      "copied": "已复制",
+      "copiedTitle": "已复制模组列表",
+      "copiedDetail": {
+        "other": "已将 {count} 个模组复制到剪贴板。"
+      },
+      "copyFailed": "无法复制模组列表",
+      "noClipboard": "此处无法使用剪贴板。"
     },
     "list": {
       "inGameFolder": "位于游戏目录",
@@ -4331,7 +4348,9 @@
     "copyOf": "将复制 {name} 的模组清单、启用状态和配置文件。",
     "copyName": "{name} 副本",
     "renamed": "已重命名为 {name}",
-    "renameTitle": "重命名 {name}"
+    "renameTitle": "重命名 {name}",
+    "ownSaves": "独立存档",
+    "savesIsolation": "世界与角色…"
   },
   "restoreDataOffer": {
     "title": "还原游戏数据",
@@ -4354,7 +4373,8 @@
       "restore": "还原前",
       "withoutMods": "不加载模组启动前",
       "unverified": "未验证版本启动前",
-      "newBuild": "新游戏版本前"
+      "newBuild": "新游戏版本前",
+      "profileSwap": "切换配置前"
     },
     "title": "备份",
     "when": "时间",
@@ -4390,6 +4410,25 @@
     "title": "shroudlink 客户端插件",
     "switchOn": "启用插件"
   },
+  "foreignClashNotice": {
+    "title": {
+      "other": "有 {count} 组模组修改了相同的游戏代码"
+    },
+    "lastStart": "上次启动游戏时检测到（{when}）。",
+    "fix": "Kiln 不会阻止其中任何一个运行。为确保正常，请关闭其中一个。",
+    "switchOff": "关闭 {name}",
+    "markOk": "运行正常，不再显示",
+    "showAgain": "重新显示",
+    "hiddenCount": {
+      "other": "已将 {count} 组标记为正常。"
+    },
+    "manageMenu": "已隐藏的冲突警告（{count}）",
+    "manageTitle": "已隐藏的冲突警告",
+    "manageHint": "这些模组组合的警告将保持隐藏，直到其中任一模组的版本发生变化。",
+    "manageEmpty": "当前没有标记为正常的模组组合。",
+    "clearAll": "全部重新显示",
+    "pairItem": "{a} + {b}"
+  },
   "reportContents": {
     "title": "报告里有什么",
     "intro": "报告中的每个文件，以及在任何内容离开你的电脑之前 Kiln 替换掉的信息。Kiln 自己的日志总会包含在内：支持人员需要它们来判断哪里出了问题。其他模组的日志可以不放进去。",
@@ -4400,6 +4439,8 @@
       "other": "已排除 {count} 个文件"
     },
     "failed": "无法读取报告",
+    "loading": "正在检查报告所需的日志和文件...",
+    "timedOut": "读取报告耗时过长。请重试，或点击“保存”直接生成报告。",
     "view": "查看 summary.txt",
     "hideSummary": "收起 summary.txt",
     "viewTitle": "summary.txt",
@@ -5586,7 +5627,9 @@
       "file": "文件",
       "kind": "类型",
       "changed": "修改时间",
-      "size": "大小"
+      "size": "大小",
+      "save": "存档",
+      "slot": "槽位"
     },
     "sub": {
       "other": "共 {count} 个存档文件。更换模组组合后，Kiln 会在下次启动游戏前备份存档，并按设置保留最近的备份。"
@@ -5595,7 +5638,17 @@
     "steamUser": "Steam 用户 {id}",
     "openFolder": "打开存档文件夹",
     "unavailable": "存档不可用",
-    "none": "未找到存档"
+    "none": "未找到存档",
+    "worldsAndChars": "世界与角色",
+    "slotUsageKsd": "世界 {worlds} / 10 · 角色 {characters} / 10",
+    "slotUsageSimple": "{worlds} 个世界 · {characters} 个角色",
+    "runningSaves": "请先关闭游戏，再释放槽位、恢复归档或更改存档隔离设置。",
+    "noneSlots": "当前活动存档目录中未找到世界或角色",
+    "fileCount": {
+      "other": "{count} 个文件"
+    },
+    "kilnDataBadge": "Kiln 数据",
+    "steamCloudBadge": "Steam 云存档"
   },
   "ticks": {
     "now": "现在",
@@ -7789,5 +7842,92 @@
     "addedTo": "已在配置方案「{profile}」中添加 {name}。",
     "addedToLibrary": "已将 {name} 保存到模组库。",
     "restart": "下次启动 Enshrouded 时更改将生效。"
+  },
+  "saveArchives": {
+    "title": "已归档的世界与角色",
+    "sub": "由 Kiln 校验并保管的完整快照，可随时恢复到任意空闲槽位。",
+    "label": "存档归档",
+    "unavailable": "归档不可用",
+    "none": "尚无已归档的世界或角色",
+    "noneHint": "在上方归档世界或角色，即可保存经校验的快照，并可选择释放游戏槽位。",
+    "closeGame": "请先关闭游戏",
+    "archiveSlot": "归档副本…",
+    "freeSlot": "归档并释放槽位",
+    "archiveAction": "归档副本",
+    "freeSlotAction": "归档并释放槽位",
+    "archiveTitle": "归档 {slot}",
+    "archiveName": "归档名称",
+    "archiveNamePlaceholder": "主生存世界",
+    "archiveNote": "备注",
+    "archiveNotePlaceholder": "开始新建筑之前",
+    "freeSlotToggle": "校验归档无误后释放此游戏槽位",
+    "freeSlotHint": "Kiln 会先写入并校验归档中的每个文件与校验和，确认完整后才移除活动槽位文件。",
+    "steamCloudFreeTitle": "Steam 云存档可能会重新下载已删除的存档",
+    "steamCloudFreeWarning": "此存档位于 Steam 云目录中。若未暂停 Enshrouded 的 Steam 云同步，或下次启动出现云冲突时未选择本地文件，Steam 可能会重新还原被移除的文件。",
+    "archivedToast": "已归档 {name}",
+    "archivedFreedToast": "已归档 {name} 并释放槽位",
+    "archivedCloudDetail": "若下次启动游戏时 Steam 提示云存档冲突，请选择本地文件。",
+    "slotWorld": "世界槽位 {n}",
+    "slotCharacter": "角色槽位 {n}",
+    "slotLegacyWorld": "世界槽位 {n} ({id})",
+    "slotLegacyCharacters": "旧版角色",
+    "restore": "恢复",
+    "restoreTitle": "恢复 {name}",
+    "restoreSlot": "目标槽位",
+    "restoreSlotFree": "{slot}（空闲）",
+    "restoreSlotOriginalFree": "{slot}（原槽位 · 空闲）",
+    "restoreSlotOccupied": "{slot}（已占用：{file}）",
+    "restoreAllFull": "所有游戏槽位均已占满。请先释放一个槽位，或在下方选择一个槽位，备份后再覆盖。",
+    "restoreOccupiedBanner": "该槽位当前已被 {file} 占用。替换前 Kiln 会先备份当前存档。",
+    "restoreOverwriteConfirm": "备份当前存档并替换此已占用槽位",
+    "restoreSteamCloud": "若下次启动游戏时 Steam 云提示选择保留哪一份，请选择{local}。",
+    "restoredToast": "已将 {name} 恢复到 {slot}",
+    "more": "{name} 的更多操作",
+    "deleteAsk": "删除归档 {name}？",
+    "deleteMessage": "此操作会从 Kiln 存储中永久删除该归档快照，不会影响游戏目录中的当前存档。",
+    "deletedToast": "已删除归档",
+    "col": {
+      "name": "归档",
+      "kind": "类型",
+      "originalSlot": "原始槽位",
+      "archived": "归档时间",
+      "size": "大小"
+    }
+  },
+  "profileSaves": {
+    "title": "配置存档",
+    "pillShared": "共享存档",
+    "pillIsolated": "{name}：独立存档",
+    "sharedTitle": "共享世界与角色",
+    "isolatedTitle": "独立世界与角色（{name}）",
+    "sharedDesc": "{name} 与其他未隔离配置一样，使用 Enshrouded 的共享世界与角色。",
+    "sharedDescNoProfile": "当前未加载任何配置，Enshrouded 将使用共享世界与角色。",
+    "isolatedDesc": "切换配置时会自动备份、暂存并切换该配置的世界、角色及 Kiln 存档数据；账号设置保持共享。",
+    "pendingRecovery": "检测到上次配置存档切换被中断，Kiln 将在下一次存档或配置操作时安全恢复。",
+    "steamCloudHint": "Steam 云会同步当前活动存档目录。切换配置后若提示云冲突，请选择本地文件。",
+    "stashedSummary": "已暂存的存档集：{list}",
+    "enableAction": "启用独立存档…",
+    "disableAction": "管理隔离设置…",
+    "configureAction": "配置…",
+    "fieldLabel": "世界与角色",
+    "fieldHint": "可选：为此配置提供独立的世界与角色，而不与其他配置共享 Enshrouded 存档槽位。",
+    "modalTitle": "{name} 的世界与角色",
+    "modeLabel": "此配置的存档槽位",
+    "modeHint": "默认关闭。开启后，每次切换配置时 Kiln 都会先创建安全备份，再切换世界与角色。",
+    "modeShared": "共享存档",
+    "modeIsolated": "独立存档",
+    "seedLabel": "初始世界与角色",
+    "seedCopy": "复制当前世界与角色",
+    "seedCopyHint": "将当前存档复制一份到此配置中，同时保持共享存档集不变。",
+    "seedEmpty": "从空槽位开始",
+    "seedEmptyHint": "为此配置提供全新的空白世界与角色槽位，共享存档会被安全暂存。",
+    "seedKeep": {
+      "other": "保留此配置已暂存的存档（{count} 个文件）"
+    },
+    "seedKeepHint": "继续使用此前为此配置暂存的世界与角色。",
+    "disableNotice": "关闭后将切回共享世界与角色。此配置的独立存档仍会保留在暂存区，不会丢失。",
+    "saveAction": "应用存档设置",
+    "enabledToast": "{name} 现已使用独立世界与角色",
+    "disabledToast": "{name} 现已使用共享世界与角色"
   }
 }

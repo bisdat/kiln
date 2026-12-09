@@ -192,22 +192,22 @@ struct Call {
 // ---- guarded game access (plain data in, plain data out) ----
 // What the transaction is: the server world's (Ok, then the call is read), another world's, or a layout the hooks do
 // not know (the failed check).
-TxWhy prepare(Call* c) {
-    TxWhy why;
+__declspec(noinline) bool prepare_guarded(Call* c, TxWhy* why) {
     __try {
-        if (!access_from_tx(c->tx, &c->a, &why)) return why;
+        if (!access_from_tx(c->tx, &c->a, why)) return false;
         bool init = false;
         if (!read_pages(c->a, c->from, &c->from_pages, &init)) c->from_pages.n = 0;
         PlayerGuard gf, gt;
         player_guard(c->a, c->from, &gf);
         player_guard(c->a, c->to, &gt);
         c->player = gf.is_player ? c->from : gt.is_player ? c->to : 0;
-        return why;
+        return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        why.check = TxCheck::Fault;
-        return why;
+        why->check = TxCheck::Fault;
+        return false;
     }
 }
+TxWhy prepare(Call* c) { TxWhy why; prepare_guarded(c, &why); return why; }
 
 // A server-world transaction that does not check out: the hooks pass through from now on (until a restart), the status
 // says why, and Items.Transfers.Available follows (kiln.items' status: transfer_hooks 0).

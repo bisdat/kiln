@@ -27,7 +27,9 @@ public sealed unsafe class PadBindingTests : IDisposable
         FakeUiTable.Install();
         _uiTick = 0;
         _refuseTick = false;
+        _screen = default;
         FakeUiTable.Table->Base.Base.Base.SubscribeUiTick = &SubscribeTick;
+        FakeUiTable.Table->Base.Base.Base.GetScreen = &GetScreen;
         Backend.Current = new FakeUiTable.Backend();
         UiNative.ResetForTests();
         Directory.CreateDirectory(Path.Combine(_root, "config"));
@@ -68,6 +70,15 @@ public sealed unsafe class PadBindingTests : IDisposable
 
     private static nint _uiTick;
     private static bool _refuseTick;
+    private static UiNative.Screen _screen;
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int GetScreen(UiNative.Screen* s)
+    {
+        var size = s->Size;
+        *s = _screen;
+        s->Size = size;
+        return 0;
+    }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int SubscribeTick(ulong owner, delegate* unmanaged[Cdecl]<UiNative.Screen*, void*, void> fn, void* user, ulong* handle)
     {
@@ -246,5 +257,92 @@ public sealed unsafe class PadBindingTests : IDisposable
         Assert.Equal(2, seen.Count);
         Assert.False(binding.IsDown);
         Assert.Equal(1, binding.TakePresses());
+    }
+
+    [Fact]
+    public void Pad_bindings_are_for_play_and_do_not_fire_or_swallow_on_main_menu()
+    {
+        Assert.True(UiEngine.ForPlay(A, KeyMods.None));
+        Assert.True(UiEngine.ForPlay(A, KeyMods.PadLB));
+        Assert.True(UiEngine.ForPlay(Start, KeyMods.None));
+        Assert.True(UiEngine.ForPlay(LS, KeyMods.None));
+        Assert.True(UiEngine.ForPlay(LT, KeyMods.PadLB));
+
+        var pressed = 0;
+        var released = 0;
+        var a = Register("t.pad.play", "Pad:A", () => pressed++);
+        a.OnRelease = () => released++;
+
+        // MainMenu (PreGame = 2): binding with OnGameScreens = false must neither fire nor swallow A.
+        Assert.True(UiNative.HasGameUi);
+        _screen = new UiNative.Screen { UiState = (byte)GameUiState.PreGame };
+        Assert.Equal(ScreenKind.MainMenu, GameScreen.From(_screen).Kind);
+        Assert.False(Send(A));
+        Assert.False(a.IsDown);
+        Assert.Equal(0, pressed);
+        Assert.Equal(0, a.TakePresses());
+        Assert.False(Send(A, down: false));
+
+        // OnGameScreens = true overrides the play-only gate even on MainMenu.
+        a.OnGameScreens = true;
+        Assert.True(Send(A));
+        Assert.True(a.IsDown);
+        Assert.Equal(1, pressed);
+        Assert.Equal(1, a.TakePresses());
+        Assert.False(Send(A, down: false));
+        Assert.False(a.IsDown);
+        Assert.Equal(1, released);
+
+        // Play (default ScreenKind.None when no game screen covers play): binding with OnGameScreens = false fires and swallows; releasing later on MainMenu still releases.
+        a.OnGameScreens = false;
+        _screen = default;
+        Assert.Equal(ScreenKind.None, GameScreen.From(_screen).Kind);
+        Assert.True(Send(A));
+        Assert.True(a.IsDown);
+        Assert.Equal(2, pressed);
+        Assert.Equal(1, a.TakePresses());
+
+        _screen = new UiNative.Screen { UiState = (byte)GameUiState.PreGame };
+        Assert.False(Send(A, down: false));
+        Assert.False(a.IsDown);
+        Assert.Equal(2, released);
+    }
+
+    [Fact]
+    public void Pad_chord_with_modifier_does_not_fire_or_swallow_on_main_menu()
+    {
+        var calls = 0;
+        var chord = Register("t.pad.chord", "Pad:LB+A", () => calls++);
+        _screen = new UiNative.Screen { UiState = (byte)GameUiState.PreGame };
+
+        Assert.False(Send(A, KeyMods.PadLB));
+        Assert.Equal(0, calls);
+        Assert.Equal(0, chord.TakePresses());
+
+        _screen = default;
+        Assert.True(Send(A, KeyMods.PadLB));
+        Assert.Equal(1, calls);
+        Assert.Equal(1, chord.TakePresses());
+    }
+
+    [Fact]
+    public void Pad_press_held_into_captured_screen_releases_cleanly_without_sticking()
+    {
+        var pressed = 0;
+        var released = 0;
+        var a = Register("t.pad.capture_rel", "Pad:A", () => pressed++);
+        a.OnRelease = () => released++;
+        a.OnGameScreens = true; // even with OnGameScreens, captured screen takes presses, never drops release
+
+        _screen = default;
+        Assert.True(Send(A, captured: false));
+        Assert.True(a.IsDown);
+        Assert.Equal(1, pressed);
+
+        // Kiln screen takes capture before release: pressing another button doesn't fire, releasing A clears IsDown.
+        Assert.False(Send(A, down: true, captured: true));
+        Assert.False(Send(A, down: false, captured: true));
+        Assert.False(a.IsDown);
+        Assert.Equal(1, released);
     }
 }

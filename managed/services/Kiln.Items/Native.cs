@@ -279,6 +279,8 @@ internal static unsafe class ItemsNative
     public const uint HasCheckedTake = 0x20;  // KILN_ITEMS_HAS_CHECKED_TAKE in Status2.Reserved (0.2.0-dev.32.11)
     // kiln-game-value: not a game value: Kiln's own ABI bit KILN_ITEMS_HAS_MOVE_MARKS (kiln_items.h)
     public const uint HasMoveMarks = 0x40;  // KILN_ITEMS_HAS_MOVE_MARKS in Status2.Reserved (0.2.0-dev.32.12)
+    // kiln-game-value: not a game value: Kiln's own ABI bit KILN_ITEMS_HAS_EQUIP_IN_PLACE (kiln_items.h)
+    public const uint HasEquipInPlace = 0x80;  // KILN_ITEMS_HAS_EQUIP_IN_PLACE in Status2.Reserved (GitHub #186)
     public const uint TransferQuickStack = 1, TransferMoveAll = 2, TransferAny = 3, TransferSort = 4;
     public const uint TransferByMod = 1, TransferCanceled = 2, TransferDryRun = 4;  // DryRun: native handler events only, never in reports
     public const uint RuleKeepSlot = 1, RuleKeepItem = 2, RuleDeny = 3;
@@ -470,6 +472,8 @@ internal static unsafe class ItemsNative
 
     // ---- v5 (0.2.0-dev.27): equipment (KilnItemsEquipRequest, KilnItemsEquipResult, KilnItemsEquipStatus) ----
     public const uint EquipUnequip = 0x01, EquipDryRun = 0x02;
+    // kiln-game-value: not a game value: Kiln's own ABI flag KILN_ITEMS_EQUIP_IN_PLACE (kiln_items.h)
+    public const uint EquipInPlace = 0x04;
     public const byte EquipAny = 0xFF;
 
     [StructLayout(LayoutKind.Sequential)]

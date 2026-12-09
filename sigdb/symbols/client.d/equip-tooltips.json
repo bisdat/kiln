@@ -125,7 +125,7 @@
     "@ui/DetailMode.fields": {
       "find": [
         {
-          "pattern": "48 8B 5E {ui/detail.mode:d8} 4C 8B F8 48 8B 86 80 01 00",
+          "pattern": "48 8B 5E ?? 4C 8B F8 48 8B 86 {ui/detail.mode:d32} F3 44 0F 10 ?? ?? 00 00 00 48 89 5D ?? 48 85 C0",
           "offset": 0
         }
       ]
@@ -262,6 +262,7 @@
       "symbols": [
         "ui/ItemDetail",
         "ui/DetailContentEnd",
+        "ui/DetailLinesAppend",
         "@ui/NativeTextLine.extent",
         "@ui/NativeTextSetup.extent",
         "@ui/UiChildFrame.extent",
@@ -274,10 +275,14 @@
         "ui/TooltipColorRecipe",
         "@ui/TooltipSmall.fields",
         "@ui/TooltipPalette.fields",
+        "@ui/DetailCompact.fields",
+        "@ui/DetailMode.fields",
         "@ui/ViewFill.call",
         "@ui/ViewFill.fields"
       ],
       "constants": [
+        "ui/detail.compact",
+        "ui/detail.mode",
         "ui/text.lastDword",
         "ui/frame.lastByte",
         "ui/tt.descText",

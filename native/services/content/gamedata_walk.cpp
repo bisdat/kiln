@@ -1034,6 +1034,46 @@ bool item_tag_known(const uint8_t g[16]) {
     return false;
 }
 
+// A logic entity type (LogicGraphNodeComponent.type, ObjectReference<keen::LogicEntityTypeDefinition>) is an editor type:
+// the game data cooks no LogicEntityTypeDefinition resource. Every valid type is cooked into the single
+// keen::LogicSystemResource.entityTypes list (LogicEntityTypeResource {typeId, ...}; 18 on client 27093864, 17 on server
+// 27094742), where typeId == FNV-1a(type GUID bytes). Read through the reflection, no hardcoded offsets.
+bool logic_entity_type_known(const uint8_t g[16]) {
+    const TType* sys_decl = type_named("keen::LogicSystemResource");
+    const TType* sys = sys_decl ? sys_decl->resolved() : nullptr;
+    const TField* list_f = sys ? sys->field("entityTypes") : nullptr;
+    const TType* list = list_f && list_f->type() ? list_f->type()->resolved() : nullptr;
+    const TType* entry = list && list->kind == K_BLOBARRAY && list->inner() ? list->inner()->resolved() : nullptr;
+    const TField* id_f = entry ? entry->field("typeId") : nullptr;
+    if (!id_f || !entry->size) return false;
+    // typeId is keen::LogicEntityTypeId { id: keen::HashKey32 { value: uint32 } }: unwrap single-field structs via reflection.
+    const TType* cur = id_f->type() ? id_f->type()->resolved() : nullptr;
+    size_t id_off = id_f->offset;
+    for (int depth = 0; depth < 8 && cur && cur->kind == K_STRUCT && cur->fields.size() == 1; ++depth) {
+        id_off += cur->fields[0].offset;
+        cur = cur->fields[0].type() ? cur->fields[0].type()->resolved() : nullptr;
+    }
+    if (!cur || (cur->kind != K_U32 && cur->kind != K_S32) || cur->size != 4 || id_off + 4 > entry->size) return false;
+    const uint32_t want = fnv1a(g, 16);
+    std::vector<std::array<uint8_t, 16>> keys;
+    if (!res_list(sys->hash, &keys)) return false;
+    for (const auto& k : keys) {
+        uint64_t size = 0;
+        const uintptr_t base = res_data(k.data(), sys->hash, &size);
+        if (!base || size > SIZE_MAX || size < uint64_t(list_f->offset) + 8) continue;
+        ResourceReadScope scope(ResourceReadScope::Span{base, static_cast<size_t>(size)});
+        uintptr_t data = 0;
+        uint32_t count = 0;
+        if (!blob_array(base + list_f->offset, &data, &count)) continue;
+        if (!data || count > 65536 || data < base || data - base + uint64_t(count) * entry->size > size) continue;
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t have = 0;
+            if (read_resource_bytes(data + uintptr_t(i) * entry->size + id_off, &have, 4) && have == want) return true;
+        }
+    }
+    return false;
+}
+
 // A voxel model's kind: 1 a terrain model (isTerrain set), 0 a shape's model, -1 no loaded or served
 // keen::VoxelModelResource of that GUID, -2 a build whose model type has no isTerrain field (read through the reflection).
 int voxel_model_terrain(const uint8_t g[16]) {
@@ -1212,14 +1252,20 @@ bool parse_leaf(const Field& f, const gjson& j, const uint8_t* original, uint8_t
             // A loca tag is only hashed to its id, and the UI shows an empty string for a tag no table has (client LocaRecord): any GUID is safe, and a
             // clone's own texts answer theirs.
             static const uint32_t kItemTag = fnv1a(std::string("keen::ItemTag"));
+            static const uint32_t kLogicEntityType = fnv1a(std::string("keen::LogicEntityTypeDefinition"));
             const bool ok = f.type_name == "keen::ObjectReference<keen::animationgraph::StateId>" || f.type_name == "keen::ObjectReference<keen::animationgraph::OverlayId>" || f.type_name == "keen::ObjectReference<keen::LocaTag>" ||
                             (target == kItemTag && item_tag_known(g)) ||
+                            (target == kLogicEntityType && logic_entity_type_known(g)) ||
                             (server && (f.type_name == "keen::ObjectReference<keen::UiImage>" || target == kSound || target == kModel)) ||
                             res_data(g, target) != 0 ||
                             (target == kToolGraph && res_data(g, kGraph) != 0) ||
                             (target == fnv1a(std::string("keen::ecs::TemplateResource")) && greg(KILN_GD_TEMPLATES).get(fnv1a(g, 16)));
             if (!ok && target == kItemTag) {
                 *err = guid_text(g) + " is not an item tag the game knows (ItemRegistryResource.itemTags lists none of that GUID)";
+                return false;
+            }
+            if (!ok && target == kLogicEntityType) {
+                *err = guid_text(g) + " is not a logic entity type the game knows (LogicSystemResource.entityTypes has no typeId " + hex8(fnv1a(g, 16)) + ")";
                 return false;
             }
             if (!ok) {

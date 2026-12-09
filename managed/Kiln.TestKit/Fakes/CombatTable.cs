@@ -71,7 +71,7 @@ internal static unsafe class CombatAbi
         public Vec3 Direction;
         public float FallDistance, FallFraction;
         public byte PushBack, Cause, R2, R3;
-        public uint R4;
+        public uint ProgramId;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -328,7 +328,7 @@ internal sealed unsafe class CombatFake
     internal sealed class Hit
     {
         public required ulong Id, Owner, Requested;
-        public required uint Target, Attacker, Source, Flags;
+        public required uint Target, Attacker, Source, Flags, ImpactId;
         public required int Amount;
         public required byte Origin;
         public required ushort Reaction;
@@ -340,6 +340,7 @@ internal sealed unsafe class CombatFake
     }
 
     private static long _ids;  // per process: hit and event ids never repeat
+    private static long _impactIds;
 
     private readonly KilnHarness _harness;
     private readonly object _lock = new();
@@ -401,9 +402,9 @@ internal sealed unsafe class CombatFake
 
     public Hp? HealthOf(uint entity) => Of(entity) is { } hp ? new Hp { Current = hp.Current, Max = hp.Max } : null;
 
-    public ulong GameHit(uint target, int amount, uint attacker, uint source)
+    public ulong GameHit(uint target, int amount, uint attacker, uint source, uint impactId = 0)
     {
-        var hit = NewHit(0, target, attacker, source, amount, 0, CombatAbi.OriginGame, 0, null);
+        var hit = NewHit(0, target, attacker, source, amount, 0, CombatAbi.OriginGame, 0, null, impactId);
         lock (_lock)
         {
             _fresh.Add(hit);
@@ -493,12 +494,19 @@ internal sealed unsafe class CombatFake
         return FakeTables.Ok;
     }
 
-    private Hit NewHit(ulong owner, uint target, uint attacker, uint source, int amount, uint flags, byte origin, ushort reaction, string? mod)
+    private Hit NewHit(ulong owner, uint target, uint attacker, uint source, int amount, uint flags, byte origin, ushort reaction, string? mod, uint impactId = 0)
     {
+        var resolvedImpact = impactId;
+        if (resolvedImpact == 0)
+        {
+            var seq = (uint)Interlocked.Increment(ref _impactIds);
+            if ((seq & 0xFFFFFFu) == 0) seq = (uint)Interlocked.Increment(ref _impactIds);
+            resolvedImpact = origin == CombatAbi.OriginKiln ? 0xCB000000u | (seq & 0xFFFFFFu) : seq;
+        }
         var hit = new Hit
         {
             Id = (ulong)Interlocked.Increment(ref _ids), Owner = owner, Requested = _harness.CurrentStep, Target = target, Attacker = attacker,
-            Source = source == 0 ? attacker : source, Flags = flags, Amount = amount, Origin = origin, Reaction = reaction, Mod = mod,
+            Source = source == 0 ? attacker : source, Flags = flags, ImpactId = resolvedImpact, Amount = amount, Origin = origin, Reaction = reaction, Mod = mod,
         };
         lock (_lock)
         {
@@ -609,7 +617,7 @@ internal sealed unsafe class CombatFake
                 var heal = h.Amount < 0;
                 var amount = (h.Flags & CombatAbi.Kill) != 0 ? hp?.Current ?? 0 : (int)Math.Min(Math.Abs((long)h.Amount), int.MaxValue);
                 var e = NewEvent(heal ? CombatAbi.Heal : CombatAbi.Hurt, h.Target, h.Attacker, h.Source, amount, hp?.Current ?? -1, -1,
-                    hp?.Max ?? -1, h.Origin, h.Id);
+                    hp?.Max ?? -1, h.Origin, h.Id, h.ImpactId);
                 e.Lethal = !heal && hp is not null && amount >= hp.Current ? (byte)1 : (byte)0;
                 e.Reaction = h.Reaction;
                 batch.Add(e);
@@ -671,7 +679,7 @@ internal sealed unsafe class CombatFake
             h.Killing = h.Before > 0 && h.After <= 0;
             h.State = CombatAbi.Applied;
             if (h.Origin == CombatAbi.OriginKiln) _kiln++;
-            var e = NewEvent(CombatAbi.Damaged, h.Target, h.Attacker, h.Source, h.Before - h.After, h.Before, h.After, hp.Max, h.Origin, h.Id);
+            var e = NewEvent(CombatAbi.Damaged, h.Target, h.Attacker, h.Source, h.Before - h.After, h.Before, h.After, hp.Max, h.Origin, h.Id, h.ImpactId);
             e.HitFlags = (h.Killing ? CombatAbi.HitFlagKillingBlow : 0) | (amount < 0 ? CombatAbi.HitFlagHealing : 0);
             e.Reaction = h.Reaction;
             _events.Add(e);
@@ -697,13 +705,13 @@ internal sealed unsafe class CombatFake
         }
     }
 
-    private CombatAbi.Event NewEvent(uint kind, uint target, uint attacker, uint source, int amount, int before, int after, int max, byte origin, ulong id = 0)
+    private CombatAbi.Event NewEvent(uint kind, uint target, uint attacker, uint source, int amount, int before, int after, int max, byte origin, ulong id = 0, uint impactId = 0)
     {
         var at = World?.PositionOf(target) ?? _harness.PlayersFake?.Present.FirstOrDefault(p => p.Entity.Value == target)?.Position ?? default;
         return new CombatAbi.Event
         {
             Size = (uint)sizeof(CombatAbi.Event), Kind = kind, Id = id != 0 ? id : (ulong)Interlocked.Increment(ref _ids), Target = target, Part = target,
-            Attacker = attacker, Source = source, Amount = amount, HealthBefore = before, HealthAfter = after, HealthMax = max, Origin = origin,
+            Attacker = attacker, Source = source, Amount = amount, HealthBefore = before, HealthAfter = after, HealthMax = max, Origin = origin, ImpactId = impactId,
             IsPlayer = IsPlayer(target) ? (byte)1 : (byte)0, Position = new CombatAbi.Vec3 { X = at.X, Y = at.Y, Z = at.Z }, Step = _harness.CurrentStep,
         };
     }

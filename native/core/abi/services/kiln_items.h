@@ -513,6 +513,10 @@ typedef struct KilnItemsCheckedMoveRequest {
  * on the game's inventory commit), so read_marked gives move marks and take takes KILN_ITEMS_TAKE_UNMOVED. Clear: the
  * feature is off, the hook could not be placed, or the history turned itself off (faults; kiln.log says why). */
 #define KILN_ITEMS_HAS_MOVE_MARKS 0x40u
+/* Since 0.2.0-dev.32 (GitHub #186): Equip accepts KILN_ITEMS_EQUIP_IN_PLACE (select an EquipLocationKind 4 item where it
+ * lies in an owned player-storage or Generic player cell without moving stacks); Unequip clears storage-selected
+ * items too. Clear: an older runtime that ignores or refuses the flag, or in-place selection unavailable on this build. */
+#define KILN_ITEMS_HAS_EQUIP_IN_PLACE 0x80u
 
 /* Move marks (since 0.2.0-dev.32.12). An item entity's move mark is a 64-bit number (never 0 while the move history runs)
  * that kiln.items gives it anew every time it moves: every committed inventory transaction of the game's (a player's
@@ -817,8 +821,9 @@ typedef struct KilnItemsInstancesStatus {
 
 /* KilnItemsEquipRequest.flags */
 enum {
-    KILN_ITEMS_EQUIP_UNEQUIP = 0x01u, /* take off what `equipment_slot` holds (`slot` and `pide` must be 0) */
-    KILN_ITEMS_EQUIP_DRY_RUN = 0x02u, /* run the game's call and roll it back: the result says what would happen */
+    KILN_ITEMS_EQUIP_UNEQUIP = 0x01u,  /* take off what `equipment_slot` holds (`slot` and `pide` must be 0) */
+    KILN_ITEMS_EQUIP_DRY_RUN = 0x02u,  /* run the game's call and roll it back: the result says what would happen */
+    KILN_ITEMS_EQUIP_IN_PLACE = 0x04u, /* equip only: select a Generic-kind item (Arrow, Spell, FishingBait, RangedWeapon) where `slot` holds it without moving stacks; mutually exclusive with UNEQUIP */
 };
 
 typedef struct KilnItemsEquipRequest {

@@ -50,6 +50,7 @@
 
 #include "gamedata.h"
 #include "registry_entries.h"
+#include "resource_read.h"
 #include "services/kiln_capacity.h"
 #include "services/kiln_capacity_util.hpp"
 #include "services/kiln_caps.h"
@@ -67,6 +68,12 @@ extern "C" void kc_nc_set_texts_absent(uint32_t, const char*, size_t) { g_texts_
 namespace kc::gd {
 
 namespace {
+
+#if defined(_MSC_VER) || (defined(__clang__) && defined(_WIN32))
+#define KC_NOINLINE __declspec(noinline)
+#else
+#define KC_NOINLINE
+#endif
 
 // Buff clones per process: records in Kiln's copy of the collection (chapter 17.2). Kiln's own quota, not the game's: the
 // game finds a buff by its u32 id through the collection's map, and a buff on an entity or in a save carries that id, never
@@ -89,10 +96,12 @@ struct Def {
     gjson applied_fields;     // last successful field chain; null after an apply refusal or a placeholder rebuild
     uintptr_t applied_addr = 0;
     uint64_t applied_failures = 0;
+    uint64_t applied_reg_gen = 0;
     std::string applied_mod;
     gjson texts = gjson::object();  // perks, buffs: {"<language>": {"name", "description"}}
     std::string state = "pending", problem;
     std::vector<std::string> warnings;
+    std::vector<std::string> parse_notes;
     uintptr_t data = 0;       // the clone's live bytes (kiln.assets' copy; buffs: its record in Kiln's collection)
     std::set<uintptr_t> worlds;
     struct Registration { std::string reason; unsigned attempts = 0; bool permanent = false; };
@@ -162,6 +171,7 @@ void publish_budget();  // the buff budget and the receipts, after a change (g_m
 // Bumped whenever a template clone goes into a world's table: kiln.content then resolves the item references that named
 // it before it was there (an item's equipment.placedEntity), at once instead of at its next periodic retry.
 std::atomic<uint64_t> g_template_gen{0};
+uint64_t g_clone_reg_gen = 0;  // bumped when a new clone joins T/S/P/B so pending forward references in earlier clones retry
 
 // Registering many at once (a world's load, one section of a data pack, the content sync's definitions): the writes and the
 // event order are done once per turn of the store lock instead of once per clone, and the buff collection's header once per
@@ -371,7 +381,7 @@ void apply_fields(Def& d, const GEntry& e) {
     const uint64_t key = (uint64_t(d.section) << 32) | e.id;
     if (g_defs_layered.count(key) && d.applied_addr == e.addr && d.applied_failures == failures && d.applied_mod == d.mod &&
         same_definition_json(d.applied_fields, inputs)) {
-        d.warnings.clear();  // define_parsed appends this call's parse notes after registration
+        d.warnings = d.parse_notes;
         return;
     }
     // A redefinition: the old definition's layers come off first (an entry the definitions never wrote to in this world has none).
@@ -402,8 +412,10 @@ void apply_fields(Def& d, const GEntry& e) {
     d.applied_addr = e.addr;
     d.applied_mod = d.mod;
     d.applied_failures = failures;  // read before writing: a refused flush during or after this apply invalidates it
-    d.warnings = errs;
-    for (const std::string& w : errs) LOGW("gamedata: clone %s: %s", d.name.c_str(), w.c_str());
+    d.applied_reg_gen = g_clone_reg_gen;
+    d.warnings = std::move(errs);
+    for (const std::string& w : d.warnings) LOGW("gamedata: clone %s: %s", d.name.c_str(), w.c_str());
+    d.warnings.insert(d.warnings.end(), d.parse_notes.begin(), d.parse_notes.end());
 }
 
 // The clone's TemplateInfo in one world (its own thread). false + d.state "error" when it cannot be added.
@@ -478,36 +490,40 @@ uintptr_t map_header_extent() {
     return static_cast<uintptr_t>(end);
 }
 // Inserts (or replaces the value of) key; refuses beyond half the capacity (the game's own load factor).
-bool map_put(uintptr_t map, uint32_t key, uint64_t value, const char* what, std::string* err) {
-    MapView m;
-    if (!map_view(map, &m)) {
-        *err = std::string("the ") + what + "'s map is not readable";
-        return false;
-    }
+// Return values: 1 updated/inserted, 0 full, -1 write faulted.
+KC_NOINLINE int map_put_guarded(uintptr_t map, const MapView& m, uint32_t key, uint64_t value) {
     __try {
         uint64_t i = key & (m.cap - 1);
         for (uint64_t n = 0; n < m.cap; ++n) {
             if (!((m.bits[i >> 6] >> (i & 63)) & 1)) break;
             if (m.keys[i] == key) {
                 reinterpret_cast<volatile uint64_t*>(m.values)[i] = value;
-                return true;
+                return 1;
             }
             i = i + 1 < m.cap ? i + 1 : 0;
         }
-        if (static_cast<uint64_t>(m.count) + 1 > m.cap / 2) {
-            *err = std::string("the ") + what + " is full";
-            return false;
-        }
+        if (static_cast<uint64_t>(m.count) + 1 > m.cap / 2) return 0;
         // value, key, then the bit and the count (a reader sees the slot only when it is complete)
         reinterpret_cast<volatile uint64_t*>(m.values)[i] = value;
         m.keys[i] = key;
         _InterlockedOr64(reinterpret_cast<volatile long long*>(&m.bits[i >> 6]), static_cast<long long>(1ull << (i & 63)));
         *reinterpret_cast<volatile uint32_t*>(map + E.hm_count) = m.count + 1;
-        return true;
+        return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *err = std::string("writing the ") + what + " faulted";
+        return -1;
+    }
+}
+
+bool map_put(uintptr_t map, uint32_t key, uint64_t value, const char* what, std::string* err) {
+    MapView m;
+    if (!map_view(map, &m)) {
+        *err = std::string("the ") + what + "'s map is not readable";
         return false;
     }
+    const int r = map_put_guarded(map, m, key, value);
+    if (r > 0) return true;
+    *err = std::string(r == 0 ? "the " : "writing the ") + what + (r == 0 ? " is full" : " faulted");
+    return false;
 }
 
 uintptr_t id_map_of(std::vector<IdMap>& cache, uintptr_t world, const char* singleton, const char* what,
@@ -656,7 +672,9 @@ void register_sequence(Def& d, uintptr_t world) {
         d.state = "error", d.problem = "the clone has no sub-sequences";
         return;
     }
+    const bool fresh_seq = !S.get(sub_id_of(d.guid, 0));
     sequence_clone_entries(S, d.guid, d.name, sd, sn, S.type->size);
+    if (fresh_seq && S.get(sub_id_of(d.guid, 0))) ++g_clone_reg_gen;
     apply_fields(d, *S.get(sub_id_of(d.guid, 0)));
     changed();
     d.state = "registered";
@@ -676,6 +694,12 @@ const GEntry* template_of_item(const std::string& item, bool* ready, std::string
     uint8_t g[16] = {};
     if (!rd(e->addr + f->offset, g, 16)) {
         *err = "the item " + item + " is not readable";
+        return nullptr;
+    }
+    bool zero = true;
+    for (int i = 0; i < 16; ++i) zero = zero && !g[i];
+    if (zero) {
+        *err = "the item " + item + " places no template";
         return nullptr;
     }
     const GEntry* t = greg(KILN_GD_TEMPLATES).get(fnv1a(g, 16));
@@ -830,11 +854,90 @@ bool add_components(const Def& d, const TType* type, std::vector<uint8_t>* bytes
     return true;
 }
 
-// "growArrays": {"ColliderResourceComponent.colliders[0].dataArray": 3}: lists of the base's data that a clone needs longer, as a prop with three boxes needs a collider's list of
-// shapes three long. The list moves behind the clone's data with its elements, and each new element is a copy of the list's last: the clone's "fields" then set the values of every
-// element, by index. A copy of a plain struct shares what the original points to (strings, lists: read-only data); a copy of a variant gets an object of its own (its shape's values
-// are what the fields set). Every offset in the data is self-relative, so each moved or copied record has its offsets turned by how far it moved. A list that is long enough stays.
-// The path is the one the clone's fields use (a component's name first, then fields and [i]); it has to name one list the base has, with at least one element.
+// "copyComponents": {"Destructible": "Prop_Door_Large_Iron_02"}: deep-copies whole components (with all lists,
+// strings, optionals, variants and refs) from donor templates into the clone, after addComponents and before
+// growArrays and fields. Reuses gamedata_bootstruct.cpp's boot_copy_components; trims and restores kCloneRoom around
+// it so the near-allocation spare room stays last. Donor selectors match "base": name, GUID, 0x id, or "item:<name>".
+bool copy_components(const Def& d, const TType* type, std::vector<uint8_t>* bytes, bool* wait, std::string* err) {
+    *wait = false;
+    if (!d.body.contains("copyComponents")) return true;
+    const gjson& cc = d.body["copyComponents"];
+    if (!cc.is_object()) {
+        *err = "\"copyComponents\" must be {\"<ComponentType>\": \"<template>\"}";
+        return false;
+    }
+    if (cc.empty()) return true;
+    if (bytes->size() < kCloneRoom) {
+        *err = "the clone's bytes are not readable";
+        return false;
+    }
+    struct Spec {
+        std::string brief, from;
+        std::vector<uint8_t> buf;
+    };
+    const GRegistry& T = greg(KILN_GD_TEMPLATES);
+    std::vector<Spec> specs;
+    specs.reserve(cc.size());
+    for (auto it = cc.begin(); it != cc.end(); ++it) {
+        const std::string brief = it.key();
+        if (brief.empty() || !it.value().is_string() || it.value().get<std::string>().empty()) {
+            *err = "\"copyComponents\": each entry must be \"<ComponentType>\": \"<template>\"";
+            return false;
+        }
+        const std::string from = it.value().get<std::string>();
+        const bool by_item = from.rfind("item:", 0) == 0;
+        bool item_ready = false;
+        std::string donor_err = "unknown template " + from;
+        const GEntry* donor = by_item ? template_of_item(from.substr(5), &item_ready, &donor_err) : T.lookup(from);
+        if (!donor) {
+            if (by_item && !item_ready && reg(KILN_CONTENT_ITEMS).entries.empty()) *wait = true;
+            *err = "\"copyComponents\": " + brief + ": " + donor_err;
+            return false;
+        }
+        if (std::memcmp(donor->guid, d.guid, 16) == 0) {
+            *err = "\"copyComponents\": " + brief + ": cannot copy a component from the clone itself";
+            return false;
+        }
+        uint64_t size = 0;
+        const uintptr_t src = res_data(donor->guid, type->hash, &size);
+        if (!src || size < type->size || size > (64u << 20)) {
+            *err = "\"copyComponents\": " + brief + ": the template " + from + " is not readable";
+            return false;
+        }
+        std::vector<uint8_t> buf(static_cast<size_t>(size));
+        if (!rd(src, buf.data(), buf.size())) {
+            *err = "\"copyComponents\": " + brief + ": the template " + from + " is not readable";
+            return false;
+        }
+        store_originals(src, buf.size(), buf.data());  // what other mods changed on the donor does not leak into the clone
+        specs.push_back({brief, from, std::move(buf)});
+    }
+    std::vector<CopySource> copies;
+    copies.reserve(specs.size());
+    for (const Spec& s : specs) {
+        CopySource c;
+        c.brief = s.brief, c.from = s.from, c.data = s.buf.data(), c.len = s.buf.size();
+        copies.push_back(std::move(c));
+    }
+    const size_t head = bytes->size() - kCloneRoom;
+    bytes->resize(head);
+    size_t copied = 0;
+    const bool ok = boot_copy_components(type, copies, bytes, &copied, err, (64u << 20) - kCloneRoom);
+    if (ok && bytes->size() + kCloneRoom > (64u << 20)) {
+        bytes->resize(head + kCloneRoom, 0);
+        *err = "\"copyComponents\": the clone would exceed its size cap";
+        return false;
+    }
+    bytes->resize(bytes->size() + kCloneRoom, 0);
+    return ok;
+}
+
+// "growArrays": {"ColliderResourceComponent.colliders[0].dataArray": 3} or {"...": {"count": 2, "type": "BoxColliderData"}}:
+// lists of the clone's data that need to be longer, or seeded when empty (e.g. a collider added with addComponents).
+// For a non-empty list with an integer count, each new element is a copy of the last (variants get independent payload
+// copies) and every moved/copied self-relative offset is shifted. For an empty non-variant list, elements are zero-
+// initialized (checked safe via reflection). For a BlobVariant list with {"count": N, "type": "<TypeName>"}, new
+// elements are zero-initialized instances of that derived struct type, preserving any existing elements.
 void shift_blobs(const TType* decl, uint8_t* at, int64_t delta, int depth = 0) {
     const TType* t = decl ? decl->resolved() : nullptr;
     if (!t || depth > 10) return;
@@ -852,20 +955,131 @@ void shift_blobs(const TType* decl, uint8_t* at, int64_t delta, int depth = 0) {
             for (const TField& f : t->fields) shift_blobs(f.type(), at + f.offset, delta, depth + 1);
             break;
         case K_ARRAY:
-            if (const TType* el = t->inner())
-                for (uint32_t i = 0; i < t->count && i < 1024; ++i) shift_blobs(el, at + size_t{i} * el->size, delta, depth + 1);
+            if (const TType* el = t->inner() ? t->inner()->resolved() : nullptr) {
+                const size_t step = el->size ? el->size : (t->count ? t->size / t->count : 0);
+                if (step)
+                    for (uint32_t i = 0; i < t->count && i < 1024; ++i) shift_blobs(el, at + size_t{i} * step, delta, depth + 1);
+            }
             break;
         default: break;
     }
 }
 
-bool grow_one(const std::string& path, uint32_t want, const TType* type, std::vector<uint8_t>* bytes, std::string* err) {
+bool zero_init_safe(const TType* decl, int depth = 0) {
+    const TType* t = decl ? decl->resolved() : nullptr;
+    if (!t || depth > 16) return false;
+    if ((t->kind >= K_BOOL && t->kind <= K_F64) || t->kind == K_ENUM ||
+        (t->kind >= K_BM8 && t->kind <= K_BM64) || t->kind == K_REF || t->kind == K_GUID ||
+        t->kind == K_BLOBARRAY || t->kind == K_BLOBSTRING || t->kind == K_BLOBOPT || t->kind == K_BLOBVAR)
+        return true;
+    if (t->kind == K_ARRAY) return zero_init_safe(t->inner(), depth + 1);
+    if (t->kind == K_STRUCT) {
+        for (const TField& f : t->fields)
+            if (!zero_init_safe(f.type(), depth + 1)) return false;
+        return true;
+    }
+    return false;
+}
+
+const TType* resolve_variant_type(const std::string& name, const TType* base, const std::string& label, std::string* err) {
+    const TType* vt = type_named(name);
+    if (!vt && name.find("::") == std::string::npos) {
+        if (base) {
+            const size_t sep = base->name.rfind("::");
+            if (sep != std::string::npos) vt = type_named(base->name.substr(0, sep + 2) + name);
+        }
+        if (!vt) vt = type_named("keen::" + name);
+    }
+    vt = vt ? vt->resolved() : nullptr;
+    if (!vt || vt->kind != K_STRUCT || !vt->size || vt->size > 4096 || !vt->hash) {
+        *err = label + ": unknown or unsupported variant element type \"" + name + "\"";
+        return nullptr;
+    }
+    if (!base || base->kind != K_STRUCT) {
+        *err = label + ": the variant list has no base struct type";
+        return nullptr;
+    }
+    {
+        bool derives = false;
+        int depth = 0;
+        for (const TType* cur = vt; cur && depth < 32; cur = cur->inner(), ++depth) {
+            if (cur == base || (cur->hash && cur->hash == base->hash) || cur->name == base->name) {
+                derives = true;
+                break;
+            }
+        }
+        if (!derives) {
+            *err = label + ": \"" + vt->name + "\" does not derive from " + base->name;
+            return nullptr;
+        }
+    }
+    if (!zero_init_safe(vt)) {
+        *err = label + ": \"" + vt->name + "\" contains a non-blob member that Kiln cannot zero-initialize";
+        return nullptr;
+    }
+    return vt;
+}
+
+bool parse_grow_spec(const std::string& path, const gjson& v, uint32_t* want, std::string* vtype, std::string* err) {
+    vtype->clear();
+    if (path.empty()) {
+        *err = "\"growArrays\": path cannot be empty";
+        return false;
+    }
+    if (v.is_number_integer()) {
+        const int64_t n = v.get<int64_t>();
+        if (n < 1 || n > 64) {
+            *err = "\"growArrays\": " + path + ": a count of 1 to 64";
+            return false;
+        }
+        *want = static_cast<uint32_t>(n);
+        return true;
+    }
+    if (v.is_object()) {
+        for (auto it = v.begin(); it != v.end(); ++it) {
+            if (it.key() != "count" && it.key() != "type") {
+                *err = "\"growArrays\": " + path + ": unknown key \"" + it.key() + "\" (expected \"count\" and optional \"type\")";
+                return false;
+            }
+        }
+        if (!v.contains("count") || !v["count"].is_number_integer()) {
+            *err = "\"growArrays\": " + path + ": \"count\" must be an integer from 1 to 64";
+            return false;
+        }
+        const int64_t n = v["count"].get<int64_t>();
+        if (n < 1 || n > 64) {
+            *err = "\"growArrays\": " + path + ": a count of 1 to 64";
+            return false;
+        }
+        if (v.contains("type")) {
+            if (!v["type"].is_string() || v["type"].get<std::string>().empty()) {
+                *err = "\"growArrays\": " + path + ": \"type\" must be a non-empty type name";
+                return false;
+            }
+            *vtype = v["type"].get<std::string>();
+        }
+        *want = static_cast<uint32_t>(n);
+        return true;
+    }
+    *err = "\"growArrays\": " + path + ": a count of 1 to 64, or {\"count\": 1..64, \"type\": \"<TypeName>\"}";
+    return false;
+}
+
+bool grow_one(const std::string& path, uint32_t want, const std::string& vtype_name, const TType* type, std::vector<uint8_t>* bytes, std::string* err) {
     const std::string label = "\"growArrays\": " + path;
+    if (bytes->size() <= kCloneRoom) {
+        *err = label + ": the clone bytes are incomplete";
+        return false;
+    }
+    const size_t head = bytes->size() - kCloneRoom;
     std::vector<Resolved> rs;
     std::string why;
-    if (!resolve(Root::Template, Node{type, reinterpret_cast<uintptr_t>(bytes->data())}, path, &rs, &why) || rs.size() != 1 || !rs[0].node.t) {
-        *err = label + ": " + (why.empty() ? "it is not one list of the base" : why);
-        return false;
+    {
+        ResourceReadScope scope(bytes->data(), head);
+        if (!resolve(Root::Template, Node{type, reinterpret_cast<uintptr_t>(bytes->data())}, path, &rs, &why) || rs.size() != 1 || !rs[0].node.t) {
+            *err = label + ": " + (why.empty() ? "it is not one list of the base" : why);
+            return false;
+        }
     }
     const TType* list = rs[0].node.t;
     const TType* el = list->kind == K_BLOBARRAY && list->inner() ? list->inner()->resolved() : nullptr;
@@ -873,7 +1087,16 @@ bool grow_one(const std::string& path, uint32_t want, const TType* type, std::ve
         *err = label + ": it is not a list of the base's data";
         return false;
     }
-    const size_t head = bytes->size() - kCloneRoom;
+    const TType* explicit_vt = nullptr;
+    if (!vtype_name.empty()) {
+        if (el->kind != K_BLOBVAR) {
+            *err = label + ": \"type\" is only for variant lists (this list holds " + el->brief + ")";
+            return false;
+        }
+        const TType* base = el->inner() ? el->inner()->resolved() : nullptr;
+        explicit_vt = resolve_variant_type(vtype_name, base, label, err);
+        if (!explicit_vt) return false;
+    }
     const uintptr_t where = rs[0].node.addr - reinterpret_cast<uintptr_t>(bytes->data());
     if (rs[0].node.addr < reinterpret_cast<uintptr_t>(bytes->data()) || where + 8 > head) {
         *err = label + ": the list is not in the base's data";
@@ -883,17 +1106,105 @@ bool grow_one(const std::string& path, uint32_t want, const TType* type, std::ve
     uint32_t count = 0;
     std::memcpy(&rel, bytes->data() + where, 4);
     std::memcpy(&count, bytes->data() + where + 4, 4);
+    if (!rel) count = 0;
     if (count >= want) return true;
-    const int64_t old_at = static_cast<int64_t>(where) + rel;
-    if (!count || !rel || old_at < 0 || static_cast<uint64_t>(old_at) + size_t{count} * el->size > head) {
-        *err = label + ": the base's list is " + (count ? "not readable" : "empty: there is no element to copy");
-        return false;
-    }
-    // the objects the new variants own, after the list
-    struct Own { size_t at, size; const TType* type; int64_t from; };
-    std::vector<Own> owned;
     const size_t list_at = (head + 15) & ~size_t(15);
     size_t next = list_at + size_t{want} * el->size;
+
+    // Empty list: seed zero-initialized elements (plain structs/scalars/blobs directly; variants with explicit_vt).
+    if (!count) {
+        if (el->kind == K_BLOBVAR) {
+            if (!explicit_vt) {
+                *err = label + ": the list is empty; for a variant list, give {\"count\": N, \"type\": \"<TypeName>\"}";
+                return false;
+            }
+            std::vector<size_t> payload_at;
+            payload_at.reserve(want);
+            for (uint32_t i = 0; i < want; ++i) {
+                next = (next + 15) & ~size_t(15);
+                payload_at.push_back(next);
+                next += explicit_vt->size;
+            }
+            if (next + kCloneRoom > (64u << 20)) {
+                *err = label + ": the clone would exceed its size cap";
+                return false;
+            }
+            std::vector<uint8_t> out(next + kCloneRoom, 0);
+            std::memcpy(out.data(), bytes->data(), head);
+            for (uint32_t i = 0; i < want; ++i) {
+                uint8_t* e = out.data() + list_at + size_t{i} * el->size;
+                const int32_t vrel = static_cast<int32_t>(static_cast<int64_t>(payload_at[i]) - static_cast<int64_t>(list_at + size_t{i} * el->size + 4));
+                std::memcpy(e, &explicit_vt->hash, 4);
+                std::memcpy(e + 4, &vrel, 4);
+                std::memcpy(e + 8, &explicit_vt->size, 4);
+            }
+            const int32_t new_rel = static_cast<int32_t>(static_cast<int64_t>(list_at) - static_cast<int64_t>(where));
+            std::memcpy(out.data() + where, &new_rel, 4);
+            std::memcpy(out.data() + where + 4, &want, 4);
+            *bytes = std::move(out);
+            return true;
+        }
+        if (!zero_init_safe(el)) {
+            *err = label + ": \"" + el->name + "\" contains a non-blob member that Kiln cannot zero-initialize";
+            return false;
+        }
+        if (next + kCloneRoom > (64u << 20)) {
+            *err = label + ": the clone would exceed its size cap";
+            return false;
+        }
+        std::vector<uint8_t> out(next + kCloneRoom, 0);
+        std::memcpy(out.data(), bytes->data(), head);
+        const int32_t new_rel = static_cast<int32_t>(static_cast<int64_t>(list_at) - static_cast<int64_t>(where));
+        std::memcpy(out.data() + where, &new_rel, 4);
+        std::memcpy(out.data() + where + 4, &want, 4);
+        *bytes = std::move(out);
+        return true;
+    }
+
+    const int64_t old_at = static_cast<int64_t>(where) + rel;
+    if (!rel || old_at < 0 || static_cast<uint64_t>(old_at) + size_t{count} * el->size > head) {
+        *err = label + ": the base's list is not readable";
+        return false;
+    }
+    // Non-empty variant list with an explicit type: preserve [0..count-1], append zeroed instances of explicit_vt.
+    if (el->kind == K_BLOBVAR && explicit_vt) {
+        std::vector<size_t> payload_at;
+        payload_at.reserve(want - count);
+        for (uint32_t i = count; i < want; ++i) {
+            next = (next + 15) & ~size_t(15);
+            payload_at.push_back(next);
+            next += explicit_vt->size;
+        }
+        if (next + kCloneRoom > (64u << 20)) {
+            *err = label + ": the clone would exceed its size cap";
+            return false;
+        }
+        std::vector<uint8_t> out(next + kCloneRoom, 0);
+        std::memcpy(out.data(), bytes->data(), head);
+        for (uint32_t i = 0; i < count; ++i) {
+            uint8_t* e = out.data() + list_at + size_t{i} * el->size;
+            const uint8_t* src = bytes->data() + old_at + size_t{i} * el->size;
+            std::memcpy(e, src, el->size);
+            const int64_t delta = static_cast<int64_t>(list_at + size_t{i} * el->size) - (old_at + int64_t{i} * int64_t(el->size));
+            shift_blobs(el, e, delta);
+        }
+        for (uint32_t i = count; i < want; ++i) {
+            uint8_t* e = out.data() + list_at + size_t{i} * el->size;
+            const int32_t vrel = static_cast<int32_t>(static_cast<int64_t>(payload_at[i - count]) - static_cast<int64_t>(list_at + size_t{i} * el->size + 4));
+            std::memcpy(e, &explicit_vt->hash, 4);
+            std::memcpy(e + 4, &vrel, 4);
+            std::memcpy(e + 8, &explicit_vt->size, 4);
+        }
+        const int32_t new_rel = static_cast<int32_t>(static_cast<int64_t>(list_at) - static_cast<int64_t>(where));
+        std::memcpy(out.data() + where, &new_rel, 4);
+        std::memcpy(out.data() + where + 4, &want, 4);
+        *bytes = std::move(out);
+        return true;
+    }
+
+    // the objects the new variants own, after the list (duplicating the last element)
+    struct Own { size_t at, size; const TType* type; int64_t from; };
+    std::vector<Own> owned;
     const uint8_t* last = bytes->data() + old_at + size_t{count - 1} * el->size;
     if (el->kind == K_BLOBVAR) {
         uint32_t hash = 0, size = 0;
@@ -912,6 +1223,10 @@ bool grow_one(const std::string& path, uint32_t want, const TType* type, std::ve
             owned.push_back({next, size, vt, from});
             next += size;
         }
+    }
+    if (next + kCloneRoom > (64u << 20)) {
+        *err = label + ": the clone would exceed its size cap";
+        return false;
     }
     std::vector<uint8_t> out(next + kCloneRoom, 0);
     std::memcpy(out.data(), bytes->data(), head);
@@ -941,15 +1256,14 @@ bool grow_arrays(const Def& d, const TType* type, std::vector<uint8_t>* bytes, s
     if (!d.body.contains("growArrays")) return true;
     const gjson& want = d.body["growArrays"];
     if (!want.is_object()) {
-        *err = "\"growArrays\" must be {\"<path>\": count}";
+        *err = "\"growArrays\" must be {\"<path>\": count | {\"count\": count, \"type\": \"<TypeName>\"}}";
         return false;
     }
     for (auto it = want.begin(); it != want.end(); ++it) {
-        if (!it.value().is_number_integer() || it.value().get<int64_t>() < 1 || it.value().get<int64_t>() > 64) {
-            *err = "\"growArrays\": " + it.key() + ": a count of 1 to 64";
-            return false;
-        }
-        if (!grow_one(it.key(), static_cast<uint32_t>(it.value().get<int64_t>()), type, bytes, err)) return false;
+        uint32_t n = 0;
+        std::string vtype;
+        if (!parse_grow_spec(it.key(), it.value(), &n, &vtype, err)) return false;
+        if (!grow_one(it.key(), n, vtype, type, bytes, err)) return false;
     }
     return true;
 }
@@ -1002,14 +1316,17 @@ void register_template(Def& d, uintptr_t world) {
         } else {
             std::vector<uint8_t> bytes;
             std::string err;
-            bool built = false;
+            bool built = false, copy_wait = false;
             {
                 PhaseTimer bt(PH_BUILD_BYTES);
-                built = build_bytes(d, *base, T.type, "name", &bytes, &err) && remove_components(d, T.type, &bytes, &err) && add_components(d, T.type, &bytes, &err) &&
+                built = build_bytes(d, *base, T.type, "name", &bytes, &err) &&
+                        remove_components(d, T.type, &bytes, &err) &&
+                        add_components(d, T.type, &bytes, &err) &&
+                        copy_components(d, T.type, &bytes, &copy_wait, &err) &&
                         grow_arrays(d, T.type, &bytes, &err);
             }
             if (!built) {
-                d.state = "error", d.problem = err;
+                d.state = copy_wait ? "waiting" : "error", d.problem = err;
                 return;
             }
             if (put_new(A, &key, bytes) != KILN_OK ||
@@ -1027,6 +1344,7 @@ void register_template(Def& d, uintptr_t world) {
         e.id = id, e.name = d.name, e.addr = d.data, e.clone = true;
         std::memcpy(e.guid, d.guid, 16);
         T.add(std::move(e));
+        ++g_clone_reg_gen;
     }
     apply_fields(d, *T.get(id));
     changed();
@@ -1123,6 +1441,7 @@ void register_perk(Def& d, uintptr_t world) {
         e.id = id, e.name = d.name, e.addr = d.data, e.clone = true;
         std::memcpy(e.guid, d.guid, 16);
         P.add(std::move(e));
+        ++g_clone_reg_gen;
     }
     apply_fields(d, *P.get(id));
     changed();
@@ -1466,6 +1785,15 @@ bool build_header(std::string* err) {
     return true;
 }
 
+KC_NOINLINE bool swap_buff_collection(uintptr_t slot, uintptr_t header) {
+    __try {
+        _InterlockedExchange64(reinterpret_cast<volatile long long*>(slot), static_cast<long long>(header));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // Points a world's BuffRegistry at Kiln's collection (its own thread). The slot is found, not assumed: the qword in the
 // registry that holds the game's collection (or a header of Kiln's); the sigdb's +0x20 (getBuffType) must agree.
 bool buff_world(uintptr_t world, std::string* err) {
@@ -1498,9 +1826,7 @@ bool buff_world(uintptr_t world, std::string* err) {
     uintptr_t cur = 0;
     rdv(w->slot, cur);
     if (cur != BM.header) {
-        __try {
-            _InterlockedExchange64(reinterpret_cast<volatile long long*>(w->slot), static_cast<long long>(BM.header));
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (!swap_buff_collection(w->slot, BM.header)) {
             *err = "writing the BuffRegistry faulted";
             return false;
         }
@@ -1648,6 +1974,7 @@ void register_buff(Def& d, uintptr_t world) {
         e.id = id, e.name = d.name, e.addr = dst, e.clone = true;
         std::memcpy(e.guid, d.guid, 16);
         B.add(std::move(e));
+        ++g_clone_reg_gen;
     }
     apply_fields(d, *B.get(id));
     changed();
@@ -1685,7 +2012,31 @@ void batch_finish(uintptr_t world, bool buffs = true) {
     batch_finish_turn(world, buffs);
     publish_budget();
 }
+bool retry_fields(uintptr_t world) {
+    if (!world || !res_ready()) return false;
+    bool any = false;
+    for (int pass = 0; pass < 4; ++pass) {
+        const uint64_t gen = g_clone_reg_gen;
+        bool pass_retried = false;
+        for (Def& d : g_defs) {
+            if (d.orphan || d.placeholder || d.state == "error" || !d.applied_addr || !d.applied_fields.is_null() ||
+                d.applied_reg_gen == gen)
+                continue;
+            const GEntry* e = d.section == KILN_GD_SEQUENCES
+                                  ? greg(d.section).get(sub_id_of(d.guid, 0))
+                                  : greg(d.section).get(fnv1a(d.guid, 16));
+            if (!e) continue;
+            apply_fields(d, *e);
+            pass_retried = true;
+            any = true;
+            if (g_batch) g_batch_changes = true;
+        }
+        if (!pass_retried) break;
+    }
+    return any;
+}
 void batch_finish_turn(uintptr_t world, bool buffs) {
+    retry_fields(world);
     if (g_batch_changes) {
         g_batch_changes = false;
         after_changes();
@@ -2198,6 +2549,27 @@ bool parse_definition(KilnOwner owner, uint32_t section, const gjson& j, const s
         notes.push_back("texts are for perks, buffs and templates (ignored)");
         d.texts = gjson::object();
     }
+    if (j.contains("copyComponents")) {
+        if (!j["copyComponents"].is_object()) return fail("\"copyComponents\" must be {\"<ComponentType>\": \"<template>\"}");
+        for (auto it = j["copyComponents"].begin(); it != j["copyComponents"].end(); ++it) {
+            if (it.key().empty() || !it.value().is_string() || it.value().get<std::string>().empty())
+                return fail("\"copyComponents\": each entry must be \"<ComponentType>\": \"<template>\"");
+        }
+        if (section != KILN_GD_TEMPLATES) notes.push_back("copyComponents is for templates (ignored)");
+    }
+    if (j.contains("growArrays")) {
+        if (section != KILN_GD_TEMPLATES) {
+            notes.push_back("growArrays is for templates (ignored)");
+        } else {
+            if (!j["growArrays"].is_object())
+                return fail("\"growArrays\" must be {\"<path>\": count | {\"count\": count, \"type\": \"<TypeName>\"}}");
+            for (auto it = j["growArrays"].begin(); it != j["growArrays"].end(); ++it) {
+                uint32_t n = 0;
+                std::string vt, gerr;
+                if (!parse_grow_spec(it.key(), it.value(), &n, &vt, &gerr)) return fail(gerr);
+            }
+        }
+    }
     if (j.contains("placeholder")) {
         if (!j["placeholder"].is_object()) return fail("\"placeholder\" is Kiln's (missing content)");
         d.placeholder = true;
@@ -2261,10 +2633,27 @@ KilnResult define_parsed(KilnOwner owner, uint32_t section, const gjson& j, Def 
             LOGI("gamedata: %s %s is back (%s): it takes its GUID %s back from the placeholder", section_name(section), d.name.c_str(),
                  owner_label(owner).c_str(), guid_text(d.guid).c_str());
         } else if (!d.placeholder || it->placeholder) {
-            state = same_definition_json(it->fields, d.fields) && it->texts == d.texts ? (it->owner == owner ? "unchanged" : "adopted") : "redefined";
+            const auto part = [](const gjson& body, const char* k) -> const gjson& {
+                static const gjson kNull;
+                auto f = body.find(k);
+                return f == body.end() ? kNull : *f;
+            };
+            const bool same_struct =
+                it->base == d.base && it->name == d.name &&
+                same_definition_json(part(it->body, "removeComponents"), part(j, "removeComponents")) &&
+                same_definition_json(part(it->body, "addComponents"), part(j, "addComponents")) &&
+                same_definition_json(part(it->body, "copyComponents"), part(j, "copyComponents")) &&
+                same_definition_json(part(it->body, "growArrays"), part(j, "growArrays"));
+            state = same_definition_json(it->fields, d.fields) && it->texts == d.texts && same_struct
+                        ? (it->owner == owner ? "unchanged" : "adopted")
+                        : "redefined";
         }
         const bool same_body = same_definition_json(it->body, j);
         if (!same_body || it->owner != owner || it->orphan || it->placeholder != d.placeholder) ++g_export_changes;
+        if (!it->data) {
+            it->base = d.base;
+            it->name = d.name;
+        }
         it->owner = owner, it->source = source, it->fields = d.fields, it->body = j, it->orphan = false;
         it->texts = d.texts, it->placeholder = d.placeholder, it->mod = d.mod;
         if (state == "redefined" || state == "restored") it->reg_id = {};  // a receipt for the old content no longer names it
@@ -2277,14 +2666,18 @@ KilnResult define_parsed(KilnOwner owner, uint32_t section, const gjson& j, Def 
         g_def_at.insert_or_assign(guid_key(g_defs.back().guid), g_defs.size() - 1);
         it = g_defs.end() - 1;
     }
+    it->parse_notes = notes;
+    it->warnings = notes;
     const uintptr_t w = active_world();
-    if (w && g_api->on_world_thread(active_kind()) && res_ready()) register_def(*it, w);
+    if (w && g_api->on_world_thread(active_kind()) && res_ready()) {
+        register_def(*it, w);
+        if (!g_batch && retry_fields(w)) after_changes();
+    }
     const bool err = it->state == "error";
     r["ok"] = !err;
     r["state"] = err ? "error" : it->state == "waiting" ? "waiting" : state;
     r["id"] = fnv1a(it->guid, 16);
     if (err || it->state == "waiting") r["error"] = it->problem;
-    for (const std::string& n : notes) it->warnings.push_back(n);
     if (!it->warnings.empty()) r["warnings"] = it->warnings;
     r["entry"] = listing(*it);  // what definitions() lists for it: the caller needs not list them all
     *report = r.dump(-1, ' ', false, gjson::error_handler_t::replace);
@@ -2904,7 +3297,7 @@ uint32_t clones_pack_rollback(KilnOwner owner) {
         }
         it->owner = was.owner, it->source = was.source, it->fields = was.fields, it->body = was.body, it->orphan = was.orphan;
         it->texts = was.texts, it->placeholder = was.placeholder, it->mod = was.mod, it->reg_id = was.reg_id;
-        it->warnings = was.warnings;
+        it->warnings = was.warnings, it->parse_notes = was.parse_notes;
         ++it->version;
         LOGI("gamedata: %s clone %s (%s) is back as it was before the pack that threw (%s)", section_name(it->section), it->name.c_str(),
              gt.c_str(), owner_label(it->owner).c_str());
@@ -2950,6 +3343,7 @@ void gd_pack_add(KilnOwner owner, uint32_t section, const gjson& list, const std
             g_batch = false;
         }
     } batch;
+    std::vector<std::array<uint8_t, 16>> added_guids;
     for (const gjson& d : list) {
         std::string rep;
         if (clones_define(owner, section, d.dump(), true, source, &rep) != KILN_OK) {
@@ -2959,10 +3353,24 @@ void gd_pack_add(KilnOwner owner, uint32_t section, const gjson& list, const std
         } else {
             ++out->applied;
             const gjson r = gjson::parse(rep, nullptr, false);
-            if (r.is_object() && r.contains("warnings"))
+            const std::string gtxt = d.contains("guid") && d["guid"].is_string() ? d["guid"].get<std::string>()
+                                   : r.is_object() && r.contains("entry") && r["entry"].is_object()
+                                       ? r["entry"].value("guid", "")
+                                       : std::string();
+            uint8_t g[16]{};
+            if (!gtxt.empty() && guid_parse(gtxt, g)) {
+                std::array<uint8_t, 16> k{};
+                std::memcpy(k.data(), g, 16);
+                added_guids.push_back(k);
+            } else if (r.is_object() && r.contains("warnings")) {
                 for (const gjson& w : r["warnings"]) out->warnings.push_back(w.is_string() ? w.get<std::string>() : w.dump());
+            }
         }
     }
+    if (const uintptr_t w = active_world(); w && g_api->on_world_thread(active_kind()) && res_ready()) retry_fields(w);
+    for (const auto& k : added_guids)
+        if (const auto it = find_def(k.data()); it != g_defs.end())
+            for (const std::string& w : it->warnings) out->warnings.push_back(w);
 }
 
 }  // namespace kc::gd

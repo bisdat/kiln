@@ -230,6 +230,19 @@ bool call_gemforge(KilnUiGemForgeFn fn, const KilnUiGemForgeFrame* f, const Kiln
     }
 }
 
+bool call_damage_handler(KilnUiDamageNumberFn fn, const KilnUiDamageNumberEvent* ev, KilnUiDamageNumberEdit* edit,
+                         void* user) {
+    crash::Capture cap{};
+    unsigned long code = 0;
+    __try {
+        fn(ev, edit, user);
+        return true;
+    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
+        crash::report(cap, "kiln.ui.damagenumbers handler", reinterpret_cast<const void*>(fn));
+        return false;
+    }
+}
+
 // One native tooltip line, built as the game builds the detail's description (TextDraw, ui_values_internal.h), inside
 // the item detail view on the UI thread. No C++ objects with destructors here (__try).
 struct Float2 {
@@ -923,6 +936,7 @@ void wire() {
     };
     e.qualified = [](const char* f, std::string* why) { return sigdb::qualified(f, why); };
     e.log = [](int level, const char* text) { kiln::log::write(level, "kiln", text); };
+    e.call_damage_handler = &call_damage_handler;
     e.gate_noted = &gate_noted;  // the Gate (G15, ui_gate.cpp): each provider and Gem Forge change recorded under its mod
 }
 
@@ -944,7 +958,7 @@ bool init() {
                                             "ui.inventory.panels", "ui.slots.tint", "ui.chest.buttons", "map.view",
                                             "map.view.clip", "ui.hud.lines", "ui.hud.banner", "ui.confirm",
                                             "ui.entity_screens", "ui.entity_screens.nav", "ui.game_hints",
-                                            "ui.game_compass"};
+                                            "ui.game_compass", "ui.damage_numbers"};
     if (!env().layout_supported())
         for (uint32_t k = 0; k < kLists; ++k)
             if (row_of(k)) disable_kind(k, "private UI layout is not measured for this client image");
@@ -980,6 +994,11 @@ bool hudline_init() {
     if (!inventory_init()) return false;
     KilnHandle h = 0;
     return kiln::tick::subscribe_world(0, &kiln::uivalues::hudline_world_event, nullptr, &h) == KILN_OK;
+}
+bool damagenumbers_init() {
+    if (!inventory_init()) return false;
+    KilnHandle h = 0;
+    return kiln::tick::subscribe_world(0, &kiln::uivalues::damagenumbers_world_event, nullptr, &h) == KILN_OK;
 }
 }  // namespace
 KILN_SERVICE_ON(ui_inventory, KILN_UI_INVENTORY_SERVICE, KILN_UI_INVENTORY_VERSION, kiln::uivalues::inventory_table(),
@@ -1025,3 +1044,7 @@ KILN_SERVICE_ON(ui_gamehud, KILN_UI_GAMEHUD_SERVICE, KILN_UI_GAMEHUD_VERSION, ki
 // on the UI tick); each screen is sigdb data (ui.screen_rows.<keen::HudScreenType name>).
 KILN_SERVICE_ON(ui_screenrows, KILN_UI_SCREENROWS_SERVICE, KILN_UI_SCREENROWS_VERSION,
                 kiln::uivalues::screenrows_table(), &inventory_init, ::kiln::svc::kClientSide);
+
+// Client floating damage numbers (kiln#217): per-number edit/hide, global hide, live snapshot reads.
+KILN_SERVICE_ON(ui_damagenumbers, KILN_UI_DAMAGENUMBERS_SERVICE, KILN_UI_DAMAGENUMBERS_VERSION,
+                kiln::uivalues::damagenumbers_table(), &damagenumbers_init, ::kiln::svc::kClientSide);

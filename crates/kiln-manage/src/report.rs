@@ -318,7 +318,7 @@ pub fn redact(text: &str, r: &Redactor) -> String {
         chars = redact_paths(&chars, &r.paths);
     }
     for w in &r.words {
-        chars = redact_word(&chars, w);
+        redact_word_in_place(&mut chars, w);
     }
     chars = redact_steam_ids(&chars);
     chars = redact_ips(&chars);
@@ -712,18 +712,30 @@ fn match_path(low: &[char], i: usize, n: &PathNeedle) -> Option<usize> {
     (p == low.len() || !is_word(low[p])).then_some(p)
 }
 
-fn redact_word(text: &[char], w: &Word) -> Vec<char> {
+fn word_matches_at(text: &[char], i: usize, w: &Word, token_word: bool) -> bool {
     let n = w.text.len();
+    i + n <= text.len()
+        && text[i..i + n].iter().zip(&w.text).all(|(&a, &b)| lower(a) == b)
+        && (!w.whole || ((i == 0 || !text[i - 1].is_alphanumeric()) && (i + n == text.len() || !text[i + n].is_alphanumeric())))
+        && !(token_word && i > 0 && text[i - 1] == '<' && text.get(i + n) == Some(&'>'))
+}
+
+fn redact_word_in_place(text: &mut Vec<char>, w: &Word) {
+    let n = w.text.len();
+    if n == 0 || text.len() < n {
+        return;
+    }
     let token_word = ["home", "user", "host", "steam-name", "steamid", "player", "ip", "mac", "email", "redacted"]
         .iter().any(|t| w.text.iter().copied().eq(t.chars()));
+    let Some(first) = (0..=text.len() - n).find(|&i| word_matches_at(text, i, w, token_word)) else {
+        return;
+    };
     let mut out = Vec::with_capacity(text.len());
-    let mut i = 0;
+    out.extend_from_slice(&text[..first]);
+    let mut i = first;
     while i < text.len() {
-        let fits = i + n <= text.len()
-            && text[i..i + n].iter().zip(&w.text).all(|(&a, &b)| lower(a) == b)
-            && (!w.whole || ((i == 0 || !text[i - 1].is_alphanumeric()) && (i + n == text.len() || !text[i + n].is_alphanumeric())));
         // Explicit player names may be common words, but must not rewrite an existing redaction token.
-        if fits && !(token_word && i > 0 && text[i - 1] == '<' && text.get(i + n) == Some(&'>')) {
+        if word_matches_at(text, i, w, token_word) {
             out.extend(w.token.chars());
             i += n;
         } else {
@@ -731,7 +743,7 @@ fn redact_word(text: &[char], w: &Word) -> Vec<char> {
             i += 1;
         }
     }
-    out
+    *text = out;
 }
 
 fn ends_with_ci(out: &[char], s: &str) -> bool {
@@ -974,7 +986,7 @@ pub struct Finding {
     /// `mod-failed`, `hosted-mods`, `hosted-off`, `crash`, `profile-invalid`, `newer-mods`, `mod-built-for-older-game`, `no-game`,
     /// `sf-startup-failed`, `sf-startup-skipped`,
     /// `sf-mod-bundled-newer`, `ioring-kiln-content`, `server-usergroups-capital-keys`, `auto-loot-double`,
-    /// `optiscaler`, `optiscaler-twice`, `install-blocked`; from the launcher ([`ReportInput::findings`]): `webkit-sandbox`, `launcher-files-missing`,
+    /// `clr-failed`, `optiscaler`, `optiscaler-twice`, `optiscaler-dbghelp-wine`, `optiscaler-menu-key`, `install-blocked`; from the launcher ([`ReportInput::findings`]): `webkit-sandbox`, `launcher-files-missing`,
     /// `server-kiln-silent` (since 0.2.0-dev.32.17: a local server runs without the Kiln in its folder, server::run::kiln_silent_finding).
     pub id: String,
     pub level: Level,
@@ -1421,7 +1433,7 @@ fn open_game_log(game: &Path, name: &str) -> std::io::Result<std::fs::File> {
     {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-            FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE};
+            FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE};
         fn pin(path: &Path) -> std::io::Result<std::fs::File> {
             // No FILE_SHARE_DELETE: keep this directory in place until the child handle is open.
             let f = std::fs::OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
@@ -1435,7 +1447,7 @@ fn open_game_log(game: &Path, name: &str) -> std::io::Result<std::fs::File> {
         let root = game.canonicalize()?;
         let _root = pin(&root)?;
         let _logs = if name == GAME_LOGS[1] { Some(pin(&root.join("logs"))?) } else { None };
-        std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(root.join(name))
     }
     #[cfg(not(any(unix, windows)))]
@@ -1843,6 +1855,96 @@ pub(crate) fn failed_word(w: &str) -> bool {
     w.contains("fail") || w.contains("error") || w.contains("refus")
 }
 
+/// Reason `kiln/state/mods.json` is stale from an earlier run, or `None` when it belongs to the last boot.
+/// Prefers `bootId` comparison with `boot.json`; falls back to CLR failure, safe idle, pid, and start timestamp for older files.
+fn mods_stale_reason(
+    m: &crate::state::ModsJson,
+    boot: Option<&crate::state::BootJson>,
+    log_boot: Option<&crate::logs::BootState>,
+    clr_failed: bool,
+) -> Option<String> {
+    let log_pid = log_boot.and_then(|s| s.pid).map(u64::from);
+    let boot_pid = boot.map(|b| u64::from(b.pid));
+    let last_pid = log_pid.or(boot_pid);
+    let boot_matches_log = log_pid.is_none() || boot_pid == log_pid;
+    if clr_failed {
+        return Some(match m.boot_id.as_deref() {
+            Some(m_id) => format!("the .NET host failed at the last start (mods.json is from bootId {m_id})"),
+            None => "the .NET host failed at the last start (mods.json has no bootId)".into(),
+        });
+    }
+    if boot_matches_log && let Some(b) = boot {
+        if b.safe_idle.is_some() {
+            return Some("Kiln stayed idle at the last start and did not start .NET".into());
+        }
+        if let (Some(b_id), Some(m_id)) = (b.boot_id.as_deref(), m.boot_id.as_deref()) {
+            return (b_id != m_id).then(|| format!("bootId {m_id} != last start's {b_id}"));
+        }
+    }
+    if let Some(p) = last_pid
+        && u64::from(m.pid) != p
+    {
+        return Some(format!("written by pid {}, last start was pid {p}", m.pid));
+    }
+    if boot_matches_log && let Some(b) = boot
+        && let (Some(w), Some(start_ms)) = (crate::util::parse_rfc3339(&m.written), boot_start_ms(b))
+        && w.saturating_mul(1000) < start_ms.saturating_sub(2000)
+    {
+        return Some(format!("written at {}, before the last start began", m.written));
+    }
+    None
+}
+
+fn menu_key_name_is_insert(key: &str) -> bool {
+    let low = key.trim().to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "" | "none" | "insert" | "wheelup" | "wheeldown" | "wheelleft" | "wheelright"
+    ) || low.starts_with("pad:")
+    {
+        return true;
+    }
+    low.strip_prefix("key")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<u32>() == Ok(45))
+}
+
+/// True unless `<config>/keybinds.json` explicitly binds `"kiln.menu"` away from `Insert`.
+fn kiln_menu_key_is_insert(
+    game: &Path,
+    dirs: Option<&DataDirs>,
+    profile: Option<&ProfileFile>,
+    boot: Option<&crate::state::BootJson>,
+    install: Option<&crate::game::GameInstall>,
+) -> bool {
+    let mut paths = Vec::new();
+    if let (Some(d), Some(p)) = (dirs, profile) {
+        paths.push(d.profile(&p.id).join("config/keybinds.json"));
+        paths.push(game.join("kiln/profiles").join(&p.id).join("config/keybinds.json"));
+    }
+    if let (Some(b), Some(i)) = (boot, install)
+        && let Some(cfg) = b.paths.config.as_deref()
+        && let Ok(host) = crate::winpath::to_host(cfg, i)
+    {
+        paths.push(host.join("keybinds.json"));
+    }
+    paths.push(game.join(crate::paths::game::CONFIG).join("keybinds.json"));
+    for p in paths {
+        if let Ok(meta) = std::fs::metadata(&p)
+            && meta.is_file()
+        {
+            if meta.len() <= 1024 * 1024
+                && let Ok(text) = std::fs::read_to_string(&p)
+                && let Ok(v) = crate::jsonc::parse(&text)
+                && let Some(key) = v.pointer("/bindings/kiln.menu").and_then(|k| k.as_str())
+            {
+                return menu_key_name_is_insert(key);
+            }
+            return true;
+        }
+    }
+    true
+}
+
 // ---------------------------------------------------------------- mods in the game folder
 
 /// The game's `kiln/profile.json` as a launcher profile, for [`crate::found::scan`]: the same lists and the same
@@ -1886,6 +1988,7 @@ pub fn profile_view(file: &ProfileFile) -> crate::profile::Profile {
         server: file.server.clone(),
         late: Vec::new(),
         mod_sets: Vec::new(),
+        isolated_saves: false,
     }
 }
 
@@ -1911,12 +2014,22 @@ impl Ctx<'_> {
         self.findings.push(Finding { id: id.into(), level, text: redact(&text.into(), self.red) });
     }
 
-    /// Adds a text file (redacted); cut to what is left of [`TOTAL_MAX`].
+    /// Adds a text file (redacted); cut to what is left of [`TOTAL_MAX`], keeping the head.
     fn add_text(&mut self, name: &str, text: &str, note: Option<&str>) {
-        let mut t = redact(text, self.red);
-        if let Some(n) = note {
-            t = format!("{n}\n{t}");
-        }
+        self.add_text_with(name, text, note, false);
+    }
+
+    /// Adds a log/jsonl text file (redacted); if [`TOTAL_MAX`] is reached, keeps the newest tail aligned to a line boundary.
+    fn add_log_text(&mut self, name: &str, text: &str, note: Option<&str>) {
+        self.add_text_with(name, text, note, true);
+    }
+
+    fn add_text_with(&mut self, name: &str, text: &str, note: Option<&str>, keep_tail: bool) {
+        let body = redact(text, self.red);
+        let mut t = match note {
+            Some(n) => format!("{n}\n{body}"),
+            None => body.clone(),
+        };
         // left out by the player: described, never in the zip, and takes nothing of TOTAL_MAX
         if excludable(name) && self.exclude.iter().any(|e| e == name || e == EXCLUDE_OTHER_MODS) {
             self.left_out.push((name.to_string(), t.into_bytes()));
@@ -1924,14 +2037,18 @@ impl Ctx<'_> {
         }
         let left = TOTAL_MAX.saturating_sub(self.total);
         if t.len() > left {
-            const NOTE: &str = "\n... (the report's size limit cut this file)\n";
-            let mut cut = left.saturating_sub(NOTE.len());
-            while cut > 0 && !t.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            t.truncate(cut);
-            if left >= NOTE.len() {
-                t.push_str(NOTE);
+            if keep_tail {
+                t = tail_truncate(&body, left);
+            } else {
+                const NOTE: &str = "\n... (the report's size limit cut this file)\n";
+                let mut cut = left.saturating_sub(NOTE.len());
+                while cut > 0 && !t.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                t.truncate(cut);
+                if left >= NOTE.len() {
+                    t.push_str(NOTE);
+                }
             }
             self.errors.push(format!("{name}: cut, the report reached its size limit"));
         }
@@ -1939,33 +2056,33 @@ impl Ctx<'_> {
         self.files.push((name.to_string(), t.into_bytes()));
     }
 
-    /// A game file's tail (logs).
-    fn add_tail(&mut self, r: &str, max: u64) -> Option<String> {
-        let game = self.game?;
-        match tail(&rel(game, r), max) {
+    /// Adds an already-read tail result as `name`, returning its text when present.
+    fn add_tail_result(&mut self, name: &str, read: &std::result::Result<Option<(String, bool)>, String>, max: u64) -> Option<String> {
+        match read {
             Ok(Some((text, cut))) => {
                 let note = cut.then(|| format!("... (older lines left out: the last {} only)", crate::util::human_size(max)));
-                self.add_text(&format!("game/{r}"), &text, note.as_deref());
-                Some(text)
+                self.add_log_text(name, text, note.as_deref());
+                Some(text.clone())
             }
             Ok(None) => None,
             Err(e) => {
-                self.err(&format!("game/{r}"), format!("could not read: {e}"));
+                self.err(name, format!("could not read: {e}"));
                 None
             }
         }
     }
 
+    /// A game file's tail (logs).
+    fn add_tail(&mut self, r: &str, max: u64) -> Option<String> {
+        let game = self.game?;
+        let read = tail(&rel(game, r), max);
+        self.add_tail_result(&format!("game/{r}"), &read, max)
+    }
+
     /// A file's tail by its own path (a Greeneye mod's log in its folder, which may be in the launcher's Library).
     fn add_tail_at(&mut self, name: &str, p: &Path, max: u64) {
-        match tail(p, max) {
-            Ok(Some((text, cut))) => {
-                let note = cut.then(|| format!("... (older lines left out: the last {} only)", crate::util::human_size(max)));
-                self.add_text(name, &text, note.as_deref());
-            }
-            Ok(None) => {}
-            Err(e) => self.err(name, format!("could not read: {e}")),
-        }
+        let read = tail(p, max);
+        let _ = self.add_tail_result(name, &read, max);
     }
 
     /// (0.2.0-dev.32.24) The game's own log ([`GAME_LOGS`]): its last [`GAME_LOG_LINES`] lines within [`GAME_LOG_MAX`],
@@ -1976,7 +2093,7 @@ impl Ctx<'_> {
                 let (text, fewer) = last_lines(&t.report_tail, GAME_LOG_LINES);
                 let note = (t.truncated || fewer).then(|| format!("... (older lines left out: the last {GAME_LOG_LINES} lines within {} only)",
                     crate::util::human_size(GAME_LOG_MAX)));
-                self.add_text(&format!("game/{}", log.name), text, note.as_deref());
+                self.add_log_text(&format!("game/{}", log.name), text, note.as_deref());
             }
             Ok(None) => {}
             Err(e) => self.err(&format!("game/{}", log.name), format!("could not read: {e}")),
@@ -2046,12 +2163,12 @@ pub fn build(input: &ReportInput) -> Report {
     let game_dir: Option<PathBuf> = install.as_ref().map(|i| i.path.clone()).or_else(|| input.game_dir.clone());
     // Read once: names, attachments and findings must describe the same bytes even while the game appends or rotates.
     let game_logs = game_dir.as_deref().map(|g| GAME_LOGS.map(|name| GameLog { name, content: read_game_log(g, name) }));
+    let kiln_log_read = game_dir.as_deref().map(|g| tail(&rel(g, "kiln/logs/kiln.log"), KILN_LOG_MAX));
+    let shroudlink_log_read = game_dir.as_deref().map(|g| tail(&rel(g, "shroudlink.log"), SMALL_LOG_MAX));
     // other people's names: the players the logs in the report name (a co-op host's friends, a server's players)
-    if let Some(g) = game_dir.as_deref() {
-        for (r, max) in [("kiln/logs/kiln.log", KILN_LOG_MAX), ("shroudlink.log", SMALL_LOG_MAX)] {
-            if let Ok(Some((t, _))) = tail(&rel(g, r), max) {
-                red.add_players_from(&t);
-            }
+    for read in [&kiln_log_read, &shroudlink_log_read].into_iter().flatten() {
+        if let Ok(Some((t, _))) = read {
+            red.add_players_from(t);
         }
     }
     for log in game_logs.iter().flatten() {
@@ -2196,8 +2313,8 @@ pub fn build(input: &ReportInput) -> Report {
     if let Some(exe) = &exe {
         let side = if exe == crate::game::SERVER_EXE { "server" } else { "client" };
         facts.side.get_or_insert(side);
-        match crate::hash::sha256_file(&game.join(exe)) {
-            Ok((sha, _)) => {
+        match crate::filecache::sha256(&game.join(exe)) {
+            Ok(sha) => {
                 let record = game.join("kiln/sigdb/builds").join(side).join(format!("{sha}.json"));
                 let verified = std::fs::read(&record).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
                     .map(|v| v.get("verified").and_then(|x| x.as_bool()).unwrap_or(false));
@@ -2271,6 +2388,13 @@ pub fn build(input: &ReportInput) -> Report {
         cx.find("optiscaler-twice", Level::Warning, format!(
             "OptiScaler is installed more than once in the game folder: {}. More than one copy can run at the same time, and they work against \
              each other (each hooks the same graphics calls). Keep one copy and remove the others.", copies.join(", ")));
+    }
+    let is_wine = matches!(facts.platform, Some(crate::game::Platform::Proton | crate::game::Platform::Wine));
+    if is_wine && copies.iter().any(|c| c.eq_ignore_ascii_case("dbghelp.dll")) {
+        cx.find("optiscaler-dbghelp-wine", Level::Problem,
+            "OptiScaler is installed as dbghelp.dll under Wine/Proton, which blocks Kiln's .NET host from starting (often error 0x8007013d) \
+             so C# mods and Kiln menus do not load. Rename dbghelp.dll to dxgi.dll in the game folder and change WINEDLLOVERRIDES from \
+             dbghelp=n,b to dxgi=n,b.");
     }
     // (support-report-gfx) the files that decide what an upscaler sees, by name, size and time only (a dedicated server draws
     // nothing: not listed there)
@@ -2421,10 +2545,45 @@ pub fn build(input: &ReportInput) -> Report {
         let line = if cut { OVERLAY_GUARD_UNREADABLE.into() } else { overlay_guard_line(&String::from_utf8_lossy(&bytes)) };
         let _ = writeln!(ls, "Overlay guard: {line}");
     }
+    if !copies.is_empty()
+        && crate::game::overlay_anyway(&game)
+        && crate::engines::OptiScalerIni::read(&game).overlay_menu != Some(false)
+        && crate::engines::OptiScalerIni::read_shortcut_is_insert(&game)
+        && kiln_menu_key_is_insert(&game, dirs.as_ref(), profile.as_ref(), boot.as_ref(), install.as_ref())
+    {
+        cx.find("optiscaler-menu-key", Level::Warning,
+            "Kiln's in-game overlay (kiln.json ui.overlay \"on\") and OptiScaler's menu are both enabled and both default to Insert. \
+             Opening one menu may trigger both or leave input captured by OptiScaler. Rebind one key (e.g. ShortcutKey=0x24 in \
+             OptiScaler.ini for Home, or Kiln > Keys in-game) or turn off one overlay (OverlayMenu=false in OptiScaler.ini or ui.overlay to auto).");
+    }
+    let kiln_log_boot = kiln_log_read
+        .as_ref()
+        .and_then(|r| r.as_ref().ok())
+        .and_then(|o| o.as_ref())
+        .map(|(text, _)| crate::logs::boot_state(text));
+    let boot_pid = boot.as_ref().map(|b| u64::from(b.pid));
+    let log_pid = kiln_log_boot.as_ref().and_then(|s| s.pid).map(u64::from);
+    let last_pid = log_pid.or(boot_pid);
+    let boot_matches_log = log_pid.is_none() || boot_pid == log_pid;
+    let log_clr_ok = kiln_log_boot.as_ref().is_some_and(|s| s.started && s.clr_started);
+    let log_clr_failed = kiln_log_boot.as_ref().is_some_and(|s| s.started && !s.clr_started && !s.clr_errors.is_empty());
+    let boot_clr_failed = !log_clr_ok && boot_matches_log && boot.as_ref().and_then(|b| b.clr.as_ref()).is_some_and(|c| !c.started && c.error.is_some());
+    let clr_failed = log_clr_failed || boot_clr_failed;
+    if clr_failed {
+        let detail = kiln_log_boot.as_ref()
+            .filter(|s| !s.clr_errors.is_empty())
+            .map(|s| s.clr_errors.iter().take(3).cloned().collect::<Vec<_>>().join("; "))
+            .or_else(|| boot.as_ref().and_then(|b| b.clr.as_ref()).and_then(|c| c.error.clone()))
+            .unwrap_or_else(|| "see [kiln] clr lines in kiln.log".into());
+        let _ = writeln!(ls, "CLR host:      failed ({detail})");
+        cx.find("clr-failed", Level::Problem, format!(
+            "Kiln's .NET host (Kiln.Host) failed to start at the last start, so no C# mods or Kiln menus loaded ({detail})."));
+    }
     let mods = crate::state::read_mods(&game).unwrap_or_else(|e| {
         cx.err("kiln/state/mods.json", e.message);
         None
     });
+    let mods_stale = mods.as_ref().and_then(|m| mods_stale_reason(m, boot.as_ref(), kiln_log_boot.as_ref(), clr_failed));
     let native = crate::state::read_native(&game).unwrap_or_else(|e| {
         cx.err("kiln/state/native.json", e.message);
         None
@@ -2433,15 +2592,19 @@ pub fn build(input: &ReportInput) -> Report {
     // a client's server mods: skipped in the menu, they start with the player's own world (docs/kiln/client.md)
     let (mut hosted, mut hosted_off): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
     if let Some(m) = &mods {
-        let _ = writeln!(ls, "Kiln mods (mods.json, {}):", m.written);
-        for x in &m.mods {
-            let st = format!("{:?}", x.state).to_lowercase();
-            let _ = writeln!(ls, "  {:<32} {:<16} {:<9}{}", x.id, x.version.as_deref().unwrap_or("-"), st, x.reason.as_deref().map(|r| format!(" {r}")).unwrap_or_default());
-            if x.state == crate::state::ManagedState::Skipped {
-                match x.reason.as_deref() {
-                    Some(crate::profile::GAME_HOSTED_WAITING) => hosted.push(&x.id),
-                    Some(crate::profile::GAME_HOSTED_OFF) => hosted_off.push(&x.id),
-                    _ => {}
+        if let Some(why) = &mods_stale {
+            let _ = writeln!(ls, "Kiln mods (mods.json, {}): stale from an earlier run ({why}); skipped.", m.written);
+        } else {
+            let _ = writeln!(ls, "Kiln mods (mods.json, {}):", m.written);
+            for x in &m.mods {
+                let st = format!("{:?}", x.state).to_lowercase();
+                let _ = writeln!(ls, "  {:<32} {:<16} {:<9}{}", x.id, x.version.as_deref().unwrap_or("-"), st, x.reason.as_deref().map(|r| format!(" {r}")).unwrap_or_default());
+                if x.state == crate::state::ManagedState::Skipped {
+                    match x.reason.as_deref() {
+                        Some(crate::profile::GAME_HOSTED_WAITING) => hosted.push(&x.id),
+                        Some(crate::profile::GAME_HOSTED_OFF) => hosted_off.push(&x.id),
+                        _ => {}
+                    }
                 }
             }
         }
@@ -2477,7 +2640,6 @@ pub fn build(input: &ReportInput) -> Report {
     }
     // The state files of the last start. An engine plugin's file written before that start began is of an earlier one: the
     // Engines list shows it marked, and nothing below reads it as the last start's (a missing file says as much).
-    let boot_pid = boot.as_ref().map(|b| u64::from(b.pid));
     let start_ms = boot.as_ref().and_then(boot_start_ms);
     let earlier = |st: &serde_json::Value| written_before_start(st, start_ms, boot_pid);
     fn current<'a>(e: &'a engine_mods::EngineStatus, earlier: &dyn Fn(&serde_json::Value) -> Option<i64>) -> Option<&'a serde_json::Value> {
@@ -2500,10 +2662,7 @@ pub fn build(input: &ReportInput) -> Report {
         }
     }
     // the last start's process: kiln.log's last boot (written first: a start that did not get to boot.json, KR-YNQZ),
-    // else boot.json's
-    let log_pid = tail(&rel(&game, "kiln/logs/kiln.log"), KILN_LOG_MAX).ok().flatten()
-        .and_then(|(text, _)| crate::logs::boot_state(&text).pid).map(u64::from);
-    let last_pid = log_pid.or(boot_pid);
+    // else boot.json's (already parsed before mods.json above)
     // Kiln hosted ShroudForge in the start its state file is of: that file's pid, when it is the last start's (the
     // process above, when one is known; boot.json's alone would take a pair of the start before for a later start
     // that ended before its boot.json). Without a pid the file is of no known start.
@@ -2684,7 +2843,7 @@ pub fn build(input: &ReportInput) -> Report {
     check_loaders_in_folder(&mut cx, &proxies, facts.platform, &aside, &ran);
     // the files of the last start, as the launcher's Play page reads them (start_failures.rs), of whatever start here, bar the engine
     // files an earlier start wrote
-    let failed: Vec<String> = crate::start_failures::collect(boot.as_ref(), mods.as_ref(), native.as_ref(),
+    let failed: Vec<String> = crate::start_failures::collect(boot.as_ref(), if mods_stale.is_some() { None } else { mods.as_ref() }, native.as_ref(),
         &crate::start_failures::engine_states(&engines).into_iter().filter(|(_, st)| earlier(st).is_none()).collect::<Vec<_>>(), None)
         .iter().map(|f| f.report_line()).collect();
     if !failed.is_empty() {
@@ -2701,7 +2860,10 @@ pub fn build(input: &ReportInput) -> Report {
         }
     }
     // kiln.log: the last boot as the log tells it (logs::boot_state)
-    if let Some(text) = cx.add_tail("kiln/logs/kiln.log", KILN_LOG_MAX) {
+    let kiln_text = kiln_log_read
+        .as_ref()
+        .and_then(|r| cx.add_tail_result("game/kiln/logs/kiln.log", r, KILN_LOG_MAX));
+    if let Some(text) = &kiln_text {
         let st = crate::logs::boot_state(&text);
         if st.started {
             let mut line = format!("kiln.log:      last boot Kiln {}", st.kiln.as_deref().unwrap_or("?"));
@@ -2737,7 +2899,7 @@ pub fn build(input: &ReportInput) -> Report {
     } else {
         let _ = writeln!(ls, "kiln.log:      none");
     }
-    check_ioring_content(&mut cx, game, game_logs.as_ref().and_then(|logs| logs[0].content.as_ref().ok()?.as_ref()),
+    check_ioring_content(&mut cx, kiln_log_read.as_ref(), game_logs.as_ref().and_then(|logs| logs[0].content.as_ref().ok()?.as_ref()),
         receipt.as_ref().map(|r| r.runtime.version.as_str()));
     check_server_rights(&mut cx, game);
     let proxy_log = cx.add_tail(crate::paths::game::PROXY_LOG, SMALL_LOG_MAX);
@@ -2769,20 +2931,26 @@ pub fn build(input: &ReportInput) -> Report {
     if let Some(logs) = &game_logs {
         check_game_logs(&mut cx, &mut ls, game, logs);
     }
+    // launcher.log belongs with Kiln's own logs, before other mods' logs and large state JSONs can fill TOTAL_MAX
+    add_launcher_log(&mut cx, input, dirs.as_ref(), &facts);
     // after Kiln's own logs and the crash report, so they never take TOTAL_MAX's room from those
     for name in OTHER_MOD_LOGS {
-        cx.add_tail(name, SMALL_LOG_MAX);
+        if name == "shroudlink.log" {
+            if let Some(read) = &shroudlink_log_read {
+                cx.add_tail_result("game/shroudlink.log", read, SMALL_LOG_MAX);
+            }
+        } else {
+            cx.add_tail(name, SMALL_LOG_MAX);
+        }
     }
     folder_mod_logs(&mut cx, game);
     check_auto_loot_double(&mut cx, game, profile.as_ref());
-    // the profile's Kiln mods that need a newer Kiln (game::newer_mods, as on Play)
-    if let (Some(d), Some(i)) = (dirs.as_ref(), install.as_ref()) {
-        if let Ok(st) = crate::install::status(d, i) {
-            let newer = crate::game::newer_mods(d, &st, profile.as_ref().map(|p| p.id.as_str()));
-            if !newer.is_empty() {
-                cx.find("newer-mods", Level::Warning, format!("{} {} a newer Kiln than the one in the game: update Kiln on the launcher's Runtime page.",
-                    newer.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", "), if newer.len() == 1 { "needs" } else { "need" }));
-            }
+    // the profile's Kiln mods that need a newer Kiln (game::newer_mods_for_receipt, as on Play)
+    if let Some(d) = dirs.as_ref() {
+        let newer = crate::game::newer_mods_for_receipt(d, receipt.as_ref(), profile.as_ref().map(|p| p.id.as_str()));
+        if !newer.is_empty() {
+            cx.find("newer-mods", Level::Warning, format!("{} {} a newer Kiln than the one in the game: update Kiln on the launcher's Runtime page.",
+                newer.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", "), if newer.len() == 1 { "needs" } else { "need" }));
         }
     }
 
@@ -2839,7 +3007,7 @@ pub fn build(input: &ReportInput) -> Report {
     }
     for (name, text, cut, max) in &mod_logs.files {
         let note = cut.then(|| format!("... (older lines left out: the last {} only)", crate::util::human_size(*max)));
-        cx.add_text(name, text, note.as_deref());
+        cx.add_log_text(name, text, note.as_deref());
     }
     // listings: names, sizes and times only
     let skip_none = |_: &str| false;
@@ -3609,12 +3777,12 @@ fn server_rights_finding(config: &str) -> Option<String> {
         does not read: in {} of {} groups; {}.", l.rights.join(", "), l.affected, l.groups, parts.join("; ")))
 }
 
-fn check_ioring_content(cx: &mut Ctx, game: &Path, log: Option<&GameLogContent>, installed_version: Option<&str>) {
+fn check_ioring_content(cx: &mut Ctx, kiln_log_read: Option<&std::result::Result<Option<(String, bool)>, String>>, log: Option<&GameLogContent>, installed_version: Option<&str>) {
     let Some(log) = log else { return };
     let game_log = &log.text;
-    let (kiln_log, kiln_log_incomplete) = match tail(&rel(game, "kiln/logs/kiln.log"), KILN_LOG_MAX) {
-        Ok(log) => log.unwrap_or_default(),
-        Err(_) => (String::new(), true),
+    let (kiln_log, kiln_log_incomplete) = match kiln_log_read {
+        Some(Ok(log)) => log.clone().unwrap_or_default(),
+        Some(Err(_)) | None => (String::new(), true),
     };
     if let Some(text) = ioring_content_finding(game_log, &kiln_log, installed_version, kiln_log_incomplete) {
         cx.find("ioring-kiln-content", Level::Problem, text);
@@ -3906,19 +4074,59 @@ fn check_not_loaded(cx: &mut Ctx, install: Option<&GameInstall>, dirs: Option<&D
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn finish(mut cx: Ctx, mut s: String, sys: String, body: String, input: &ReportInput, dirs: Option<&DataDirs>, tool: &str, now: SystemTime, facts: &Facts) -> Report {
-    // the launcher's own log
+fn tail_truncate(body: &str, left: usize) -> String {
+    if body.len() <= left {
+        return body.to_string();
+    }
+    let header_for = |dropped: usize| format!("[... truncated {dropped} earlier bytes; the report reached its size limit ...]\n");
+    let hdr_cap = header_for(body.len()).len();
+    if left <= hdr_cap {
+        return String::new();
+    }
+    let avail = left - hdr_cap;
+    let mut start = body.len() - avail;
+    while start < body.len() && !body.is_char_boundary(start) {
+        start += 1;
+    }
+    if start > 0
+        && !body.as_bytes()[start - 1..].starts_with(b"\n")
+        && let Some(nl) = body[start..].find('\n')
+        && start + nl + 1 < body.len()
+    {
+        start += nl + 1;
+    }
+    if start >= body.len() {
+        return String::new();
+    }
+    let hdr = header_for(start);
+    let mut out = String::with_capacity(hdr.len() + (body.len() - start));
+    out.push_str(&hdr);
+    out.push_str(&body[start..]);
+    out
+}
+
+fn add_launcher_log(cx: &mut Ctx, input: &ReportInput, dirs: Option<&DataDirs>, facts: &Facts) {
+    if cx.files.iter().any(|(n, _)| n == "launcher/launcher.log") {
+        return;
+    }
     let llog = input.launcher_log.clone().or_else(|| dirs.map(|d| d.logs().join("launcher.log")));
     if let Some(p) = llog {
         match tail(&p, SMALL_LOG_MAX) {
             Ok(Some((t, cut))) => {
-                check_blocked_install(&mut cx, &t, facts);
-                cx.add_text("launcher/launcher.log", &t, cut.then_some("... (older lines left out)"))
+                check_blocked_install(cx, &t, facts);
+                cx.add_log_text("launcher/launcher.log", &t, cut.then_some("... (older lines left out)"));
             }
             Ok(None) => {}
             Err(e) => cx.err("launcher.log", format!("could not read: {e}")),
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish(mut cx: Ctx, mut s: String, sys: String, body: String, input: &ReportInput, dirs: Option<&DataDirs>, tool: &str, now: SystemTime, facts: &Facts) -> Report {
+    if cx.game.is_none() {
+        // when no game was given, launcher.log still goes into the report here
+        add_launcher_log(&mut cx, input, dirs, facts);
     }
     cx.findings.sort_by_key(|f| f.level);
     let _ = writeln!(s, "\n== Findings ==");

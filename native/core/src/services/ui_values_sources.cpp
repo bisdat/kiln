@@ -56,16 +56,26 @@ struct SrcBook {
     std::vector<std::pair<KilnOwner, KilnUiGemForgePayer>> payers;
     uint64_t session = 0;     // the client world the rows were set in
     uint32_t player = 0;
-    int state = 0;            // 0 not tried, 1 installed, -1 off
+    int state = 0;            // grid + resolve: 0 not tried, 1 installed, -1 off
+    int price_state = 0;      // two price tests (shared with gemforge_linked_stock): 0 not tried, 1 installed, -1 off
+    bool price_counted = false;
     char why[128] = "";
+    char price_why[128] = "";
     std::vector<uint32_t> wanted;  // materials the price test asked about that no payer row covers (at most 8)
+    // Linked crafting sources (kiln#210): extra counts for the local player's Gems-opted links while the forge is open.
+    bool linked_on = false;
+    uint64_t linked_session = 0;
+    uint32_t linked_player = 0;
+    std::map<uint32_t, uint32_t> linked_have;
 };
 SrcBook& src_book() {
     static auto* s = new SrcBook;  // never destroyed: a game thread may run a hook while the process ends
     return *s;
 }
-std::atomic<bool> g_src_active{false};   // installed and not off
-std::atomic<uint32_t> g_src_live{0};     // rows set (the hooks' first, lock-free test)
+std::atomic<bool> g_src_active{false};    // grid + resolve installed and not off
+std::atomic<bool> g_price_active{false};  // price-test hooks installed and not off
+std::atomic<uint32_t> g_src_live{0};      // rows set (the hooks' first, lock-free test)
+std::atomic<bool> g_linked_live{false};   // linked gem stock active (lock-free test)
 std::atomic<uint64_t> g_injected{0}, g_resolved{0}, g_priced{0};
 std::atomic<uint32_t> g_src_unknown{0};  // rows dropped: an item the client's catalog does not know as a gem
 SrcGridFn g_src_grid_next = nullptr;
@@ -143,10 +153,8 @@ uint32_t src_prune_locked(SrcBook& s) {
     return static_cast<uint32_t>(s.rows.size());
 }
 
-// The live row for a key; false when none. Takes the lock.
-bool src_find_row(uint32_t page, uint8_t slot, KilnUiGemForgeSource* out) {
-    SrcBook& s = src_book();
-    std::lock_guard lk(s.mu);
+// The live row for a key; false when none. Caller holds s.mu.
+bool src_find_row_locked(SrcBook& s, uint32_t page, uint8_t slot, KilnUiGemForgeSource* out) {
     if (!src_prune_locked(s)) return false;
     for (const SrcRow& r : s.rows)
         if (r.s.page == page && r.s.slot == slot) {
@@ -154,6 +162,13 @@ bool src_find_row(uint32_t page, uint8_t slot, KilnUiGemForgeSource* out) {
             return true;
         }
     return false;
+}
+
+// The live row for a key; false when none. Takes the lock.
+bool src_find_row(uint32_t page, uint8_t slot, KilnUiGemForgeSource* out) {
+    SrcBook& s = src_book();
+    std::lock_guard lk(s.mu);
+    return src_find_row_locked(s, page, slot, out);
 }
 
 // ---- the hooks ----
@@ -228,28 +243,52 @@ void KILN_CALL on_resolve(KilnRegisters* r, void*) {
 // is UiAvailableCount's, the bag plus, in a base, the base's Magic chests, the very containers a "player first" group
 // (PlayerThenBaseStorage) pays from after the player: that group shows the greater of the two, never both added.
 bool src_price(uintptr_t state, uint32_t material, uint32_t game, bool counted, uint32_t* have) {
-    uint32_t page = 0;
-    uint8_t slot = 0;
-    if (!src_selected_key(state, &page, &slot)) return false;
-    KilnUiGemForgeSource row{};
-    if (!src_find_row(page, slot, &row) || !row.group) return false;
+    if (g_src_active.load(std::memory_order_acquire) && g_src_live.load(std::memory_order_acquire)) {
+        uint32_t page = 0;
+        uint8_t slot = 0;
+        KilnUiGemForgeSource row{};
+        if (src_selected_key(state, &page, &slot)) {
+            SrcBook& s = src_book();
+            std::lock_guard lk(s.mu);
+            if (src_find_row_locked(s, page, slot, &row) && row.group) {
+                for (const auto& [owner, p] : s.payers)
+                    if (p.group == row.group && p.item == material) {
+                        uint64_t n = p.count;
+                        if (p.player_first) n = counted ? std::max<uint64_t>(game, p.count) : uint64_t{game} + p.count;
+                        *have = static_cast<uint32_t>(std::min<uint64_t>(n, 0x7fffffffu));
+                        g_priced.fetch_add(1, std::memory_order_relaxed);
+                        return true;
+                    }
+                if (s.wanted.size() < 8 && std::find(s.wanted.begin(), s.wanted.end(), material) == s.wanted.end())
+                    s.wanted.push_back(material);
+                return false;
+            }
+        }
+    }
+    // Player's own gem or an offered chest gem using the default payer (group == 0): add Gems-opted linked sources.
+    if (!material || !g_linked_live.load(std::memory_order_acquire)) return false;
     SrcBook& s = src_book();
     std::lock_guard lk(s.mu);
-    for (const auto& [owner, p] : s.payers)
-        if (p.group == row.group && p.item == material) {
-            uint64_t n = p.count;
-            if (p.player_first) n = counted ? std::max<uint64_t>(game, p.count) : uint64_t{game} + p.count;
-            *have = static_cast<uint32_t>(std::min<uint64_t>(n, 0x7fffffffu));
-            g_priced.fetch_add(1, std::memory_order_relaxed);
-            return true;
-        }
-    if (s.wanted.size() < 8 && std::find(s.wanted.begin(), s.wanted.end(), material) == s.wanted.end()) s.wanted.push_back(material);
-    return false;
+    ClientNow now{};
+    if (!env().client || !env().client(&now) || !now.local_player || now.session != s.linked_session ||
+        now.local_player != s.linked_player) {
+        s.linked_on = false;
+        s.linked_have.clear();
+        g_linked_live.store(false, std::memory_order_release);
+        return false;
+    }
+    if (!s.linked_on) return false;
+    const auto it = s.linked_have.find(material);
+    if (it == s.linked_have.end() || it->second == 0) return false;
+    *have = static_cast<uint32_t>(std::min<uint64_t>(uint64_t{game} + it->second, 0x7fffffffu));
+    return true;
 }
 
 // A price test of client 26430625: esi = what the player's pages hold of r10d, r15d the cost; r13 = state.
 void KILN_CALL on_price(KilnRegisters* r, void*) {
-    if (!r || !g_src_active.load(std::memory_order_acquire) || !g_src_live.load(std::memory_order_acquire)) return;
+    if (!r || !g_price_active.load(std::memory_order_acquire) ||
+        (!g_src_live.load(std::memory_order_acquire) && !g_linked_live.load(std::memory_order_acquire)))
+        return;
     uint32_t have = 0;
     if (src_price(r->r13, static_cast<uint32_t>(r->r10), static_cast<uint32_t>(r->rsi), false, &have)) r->rsi = have;
 }
@@ -257,7 +296,9 @@ void KILN_CALL on_price(KilnRegisters* r, void*) {
 // The call shape, at the UiAvailableCount call before a price test: ecx = the material it counts (its first argument).
 void KILN_CALL on_price_call(KilnRegisters* r, void*) {
     t_src_counted.set = false;
-    if (!r || !g_src_active.load(std::memory_order_acquire) || !g_src_live.load(std::memory_order_acquire)) return;
+    if (!r || !g_price_active.load(std::memory_order_acquire) ||
+        (!g_src_live.load(std::memory_order_acquire) && !g_linked_live.load(std::memory_order_acquire)))
+        return;
     t_src_counted.material = static_cast<uint32_t>(r->rcx);
     t_src_counted.set = true;
 }
@@ -266,7 +307,9 @@ void KILN_CALL on_price_call(KilnRegisters* r, void*) {
 void KILN_CALL on_price_counted(KilnRegisters* r, void*) {
     const SrcCounted c = t_src_counted;
     t_src_counted.set = false;  // one call's material answers its own return only
-    if (!r || !c.set || !g_src_active.load(std::memory_order_acquire) || !g_src_live.load(std::memory_order_acquire)) return;
+    if (!r || !c.set || !g_price_active.load(std::memory_order_acquire) ||
+        (!g_src_live.load(std::memory_order_acquire) && !g_linked_live.load(std::memory_order_acquire)))
+        return;
     uint32_t have = 0;
     if (src_price(r->r13, c.material, static_cast<uint32_t>(r->rax), true, &have)) r->rax = have;
 }
@@ -325,9 +368,95 @@ void src_off_locked(SrcBook& s, const char* why) {
     if (env().row_off) env().row_off(kSrcRow, why);
 }
 
+bool src_check_price_locked(uintptr_t* out_slot, uintptr_t* out_upgrade, bool* out_counted, const char** out_why) {
+    uintptr_t slot = 0, upgrade = 0, actions = 0, avail = 0;
+    if (!env().layout_supported || !env().layout_supported()) {
+        *out_why = "the Gem Forge's layout is not measured for this client image";
+        return false;
+    }
+    if (!sig_symbol("ui/GemForgeAffordSlot", &slot) || !sig_symbol("ui/GemForgeAffordUpgrade", &upgrade) ||
+        !sig_symbol("ui/GemForgeActions", &actions)) {
+        *out_why = "a Gem Forge site did not resolve";
+        return false;
+    }
+    if (slot <= actions || slot - actions >= 2400 || upgrade <= actions || upgrade - actions >= 2400) {
+        *out_why = "a Gem Forge site is outside its function";
+        return false;
+    }
+    bool slot_after = false, upgrade_after = false;
+    if (!src_after_call(slot, &slot_after) || !src_after_call(upgrade, &upgrade_after)) {
+        *out_why = "a Gem Forge site's bytes are not the exe file's (another hook, or no exe file to compare with)";
+        return false;
+    }
+    if (slot_after != upgrade_after) {
+        *out_why = "the Gem Forge's two price tests are not of one shape (one follows a count call)";
+        return false;
+    }
+    const bool have_avail = sig_symbol("stations/client.UiAvailableCount", &avail);
+    const bool counted = slot_after;
+    if (counted && (!have_avail || !src_calls_avail(slot, avail) || !src_calls_avail(upgrade, avail))) {
+        *out_why = "the Gem Forge's price tests follow a call that is not UiAvailableCount (or it did not resolve)";
+        return false;
+    }
+    if (!counted && (!src_live_is_file(slot, kSlotAt) || !src_live_is_file(upgrade, kUpgradeAt))) {
+        *out_why = "a Gem Forge site's bytes are not the exe file's (another hook, or no exe file to compare with)";
+        return false;
+    }
+    if (counted && (!src_counted_live(slot) || !src_counted_live(upgrade))) {
+        *out_why = "a Gem Forge price test's count call or test is not the exe file's (another hook or a redirect)";
+        return false;
+    }
+    if (!env().hook_mid) {
+        *out_why = "kiln.hooks is not here";
+        return false;
+    }
+    *out_slot = slot;
+    *out_upgrade = upgrade;
+    *out_counted = counted;
+    return true;
+}
+
+bool src_install_price_hooks_locked(SrcBook& s, uintptr_t slot, uintptr_t upgrade, bool counted, const char** out_why) {
+    KilnResult rc = KILN_OK;
+    if (!counted) {
+        rc = env().hook_mid(slot, "ui.values/GemForgeAffordSlot", &on_price);
+        if (rc == KILN_OK) rc = env().hook_mid(upgrade, "ui.values/GemForgeAffordUpgrade", &on_price);
+    } else {
+        rc = env().hook_mid(slot - kCallLen, "ui.values/GemForgeAffordSlotCount", &on_price_call);
+        if (rc == KILN_OK) rc = env().hook_mid(slot, "ui.values/GemForgeAffordSlot", &on_price_counted);
+        if (rc == KILN_OK) rc = env().hook_mid(upgrade - kCallLen, "ui.values/GemForgeAffordUpgradeCount", &on_price_call);
+        if (rc == KILN_OK) rc = env().hook_mid(upgrade, "ui.values/GemForgeAffordUpgrade", &on_price_counted);
+    }
+    if (rc != KILN_OK) {
+        *out_why = "kiln.hooks refused a Gem Forge hook";
+        return false;
+    }
+    s.price_state = 1;
+    s.price_counted = counted;
+    g_price_active.store(true, std::memory_order_release);
+    return true;
+}
+
+bool src_install_price_locked(SrcBook& s) {
+    if (s.price_state) return s.price_state > 0;
+    uintptr_t slot = 0, upgrade = 0;
+    bool counted = false;
+    const char* why = "";
+    if (!src_check_price_locked(&slot, &upgrade, &counted, &why) ||
+        !src_install_price_hooks_locked(s, slot, upgrade, counted, &why)) {
+        s.price_state = -1;
+        std::snprintf(s.price_why, sizeof s.price_why, "%s", why);
+        logf(KILN_LOG_WARN, "ui.values: Gem Forge price-test hooks for linked sources could not be installed: %s", why);
+        return false;
+    }
+    logf(KILN_LOG_INFO, "ui.values: Gem Forge price-test hooks installed (%s): linked crafting sources active",
+         counted ? "at their UiAvailableCount calls" : "inline");
+    return true;
+}
+
 bool src_install_locked(SrcBook& s) {
     if (s.state) return s.state > 0;
-    uintptr_t grid = 0, resolve = 0, slot = 0, upgrade = 0, menu = 0, actions = 0, avail = 0;
+    uintptr_t grid = 0, resolve = 0, slot = 0, upgrade = 0, menu = 0, actions = 0;
     if (!env().layout_supported || !env().layout_supported()) return src_off_locked(s, "the Gem Forge's layout is not measured for this client image"), false;
     if (!sig_symbol("ui/GemForgeGrid", &grid) || !sig_symbol("ui/GemForgeSelectResolve", &resolve) ||
         !sig_symbol("ui/GemForgeAffordSlot", &slot) || !sig_symbol("ui/GemForgeAffordUpgrade", &upgrade) ||
@@ -357,23 +486,15 @@ bool src_install_locked(SrcBook& s) {
         !sig_constant("ui/gemforge.selectedViewLast", &last) || last < 0 || last > UINT8_MAX)
         return src_off_locked(s, "the Gem Forge's selected view slot was not captured on this build"), false;
     view = static_cast<int8_t>(static_cast<uint8_t>(view));
-    // the price tests' shape: both right after a call of UiAvailableCount in the exe file (client 27054636 on), or
-    // neither (client 26430625's measured instructions)
-    bool slot_after = false, upgrade_after = false;
-    if (!src_after_call(slot, &slot_after) || !src_after_call(upgrade, &upgrade_after))
+    if (!src_live_is_file(resolve - kResolveBefore, kResolveBefore + kResolveAt))
         return src_off_locked(s, "a Gem Forge site's bytes are not the exe file's (another hook, or no exe file to compare with)"), false;
-    if (slot_after != upgrade_after)
-        return src_off_locked(s, "the Gem Forge's two price tests are not of one shape (one follows a count call)"), false;
-    const bool have_avail = sig_symbol("stations/client.UiAvailableCount", &avail);
-    const bool counted = slot_after;
-    if (counted && (!have_avail || !src_calls_avail(slot, avail) || !src_calls_avail(upgrade, avail)))
-        return src_off_locked(s, "the Gem Forge's price tests follow a call that is not UiAvailableCount (or it did not "
-                                 "resolve)"), false;
-    if (!src_live_is_file(resolve - kResolveBefore, kResolveBefore + kResolveAt) ||
-        (!counted && (!src_live_is_file(slot, kSlotAt) || !src_live_is_file(upgrade, kUpgradeAt))))
-        return src_off_locked(s, "a Gem Forge site's bytes are not the exe file's (another hook, or no exe file to compare with)"), false;
-    if (counted && (!src_counted_live(slot) || !src_counted_live(upgrade)))
-        return src_off_locked(s, "a Gem Forge price test's count call or test is not the exe file's (another hook or a redirect)"), false;
+    // Price tests: reuse if gemforge_linked_stock already installed them; otherwise validate before hooking anything.
+    bool counted = s.price_counted;
+    const char* price_why = "";
+    if (s.price_state < 0)
+        return src_off_locked(s, s.price_why[0] ? s.price_why : "the Gem Forge's price tests are off"), false;
+    if (s.price_state == 0 && !src_check_price_locked(&slot, &upgrade, &counted, &price_why))
+        return src_off_locked(s, price_why), false;
     // the copy's last movsd stores the view's last qword (sigdb's pattern pins its source, the view's last qword) at the
     // captured slot plus that qword's offset: the whole view is in the frame when the hook runs
     if (static_cast<int8_t>(static_cast<uint8_t>(last)) != view + stride - static_cast<int64_t>(sizeof(uint64_t)))
@@ -389,15 +510,8 @@ bool src_install_locked(SrcBook& s) {
                                    reinterpret_cast<void**>(&g_src_grid_next));
     if (rc == KILN_OK && !g_src_grid_next) rc = KILN_ERR_INTERNAL;
     if (rc == KILN_OK) rc = env().hook_mid(resolve, "ui.values/GemForgeSelectResolve", &on_resolve);
-    if (!counted) {
-        if (rc == KILN_OK) rc = env().hook_mid(slot, "ui.values/GemForgeAffordSlot", &on_price);
-        if (rc == KILN_OK) rc = env().hook_mid(upgrade, "ui.values/GemForgeAffordUpgrade", &on_price);
-    } else {
-        if (rc == KILN_OK) rc = env().hook_mid(slot - kCallLen, "ui.values/GemForgeAffordSlotCount", &on_price_call);
-        if (rc == KILN_OK) rc = env().hook_mid(slot, "ui.values/GemForgeAffordSlot", &on_price_counted);
-        if (rc == KILN_OK) rc = env().hook_mid(upgrade - kCallLen, "ui.values/GemForgeAffordUpgradeCount", &on_price_call);
-        if (rc == KILN_OK) rc = env().hook_mid(upgrade, "ui.values/GemForgeAffordUpgrade", &on_price_counted);
-    }
+    if (rc == KILN_OK && s.price_state == 0 && !src_install_price_hooks_locked(s, slot, upgrade, counted, &price_why))
+        rc = KILN_ERR_INTERNAL;
     if (rc != KILN_OK) return src_off_locked(s, "kiln.hooks refused a Gem Forge hook"), false;  // what went in stays inert
     s.state = 1;
     g_src_active.store(true, std::memory_order_release);
@@ -484,6 +598,34 @@ KilnResult sources_state(KilnUiGemForgeSourcesState* out) {
     return KILN_OK;
 }
 
+KilnResult sources_linked_stock(uint32_t on, const KilnUiGemForgeStock* rows, uint32_t count) {
+    if (!env().client_side || !env().client_side()) return KILN_ERR_UNAVAILABLE;
+    if (on > 1 || count > KUI_GEMFORGE_LINKED_MAX || (count && !rows)) return KILN_ERR_INVALID_ARGUMENT;
+    if (on)
+        for (uint32_t i = 0; i < count; ++i)
+            if (rows[i].item == 0) return KILN_ERR_INVALID_ARGUMENT;
+    SrcBook& s = src_book();
+    std::lock_guard lk(s.mu);
+    if (!on) {
+        s.linked_on = false;
+        s.linked_have.clear();
+        g_linked_live.store(false, std::memory_order_release);
+        return KILN_OK;
+    }
+    ClientNow now{};
+    if (!env().client || !env().client(&now) || !now.local_player) return KILN_ERR_UNAVAILABLE;
+    if (!src_install_price_locked(s)) return KILN_ERR_UNAVAILABLE;
+    s.linked_session = now.session;
+    s.linked_player = now.local_player;
+    s.linked_have.clear();
+    for (uint32_t i = 0; i < count; ++i)
+        if (rows[i].count) s.linked_have[rows[i].item] = rows[i].count;
+        else s.linked_have.erase(rows[i].item);
+    s.linked_on = !s.linked_have.empty();
+    g_linked_live.store(s.linked_on, std::memory_order_release);
+    return KILN_OK;
+}
+
 void sources_owner_retired(KilnOwner owner) {
     SrcBook& s = src_book();
     std::lock_guard lk(s.mu);
@@ -501,9 +643,18 @@ void sources_reset_for_tests() {
     s.session = 0;
     s.player = 0;
     s.state = 0;
+    s.price_state = 0;
+    s.price_counted = false;
     s.why[0] = 0;
+    s.price_why[0] = 0;
+    s.linked_on = false;
+    s.linked_session = 0;
+    s.linked_player = 0;
+    s.linked_have.clear();
     g_src_active = false;
+    g_price_active = false;
     g_src_live = 0;
+    g_linked_live = false;
     g_injected = g_resolved = g_priced = 0;
     g_src_unknown = 0;
     g_src_grid_next = nullptr;

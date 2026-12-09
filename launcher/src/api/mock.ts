@@ -9,6 +9,7 @@ import type {
   FoundMod, FoundReport, GameInstall, GameStatus, ImportReport, InstallReceipt, InstallResult, InstallState, Json, KilnError, LastServer, LaunchRequest, NewerKilnMod, GraphicsToolNote, GraphicsStepAside, GraphicsStateFile,
   LaunchResult, LauncherSettings, RenderInfo, SandboxInfo, DesktopInfo, LibraryEntry, LibraryRef, LibraryVersion, RollbackReport, VersionRef, TakenOver, LogFile, LogTarget, ModKind, ModpackInstallRequest, ModpackInstallResult, ModsJson,
   NativeJson, NativePlanEntry, NativeUserState, PreStart, Profile, ProfileChange, ProfileMod, ProfileSummary, ProxyClass, Rejection, RemoveReport, ResolvePreview, SettingsRemoval, RuntimeBundle, SaveBackup, SaveSlot,
+  LogicalSaveSlot, SaveArchive, ArchiveSlotResult, SlotOccupancy, RestoreArchiveResult, SaveOwner, SeedMode, ProfileSavesStatus, SetIsolationResult, StashedProfileInfo,
   SchemaSnapshot, ServerInstance, ServerSpec, ServerStatus, Task, TaskState, StartMode, StartSettings, StartSetup, RunnerInfo, BuildCheck,
 } from "./commands";
 import type { SfBackend, SfBackendCard, SfBackendPreview, SfResolution, SfSetting } from "./commands";
@@ -420,6 +421,12 @@ const onceBootSnapshots = new Map<string, BootSnapshot>();
  *  it runs (profile_activate, the re-apply after profile_save, a reinstall's resume). */
 let activationPlan: Pick<Activation, "retained" | "keptFiles" | "warnings"> | null = null;
 
+const liveSaveFiles: Record<string, SaveSlot[]> = {};
+const liveSaveOwner: Record<string, SaveOwner> = {};
+const stashedSaveSets: Record<string, Record<string, { files: SaveSlot[]; updated: string }>> = {};
+const mockArchivesByGame: Record<string, { archive: SaveArchive; files: SaveSlot[] }[]> = {};
+let mockArchiveSeq = 1;
+
 function activate(pid: string, gameId: string): Activation {
   const p = profiles.get(pid) ?? reject("not_found", `No profile '${pid}'.`);
   const g = gameOf(gameId);
@@ -440,6 +447,7 @@ function activate(pid: string, gameId: string): Activation {
   }
   activations[gameId] = a;
   remembered[gameId] = pid;
+  syncMockProfileSaves(gameId, p.isolatedSaves ? { kind: "profile", profileId: p.id } : { kind: "shared" });
   return a;
 }
 if (!FRESH) activate("ember-run", "client-steam");
@@ -462,6 +470,7 @@ function summary(p: Profile): ProfileSummary {
     // profile::counts: every entry of each kind, on or off
     counts: Object.fromEntries(MOD_KINDS.map((k) => [k, (p.mods[k] ?? []).length])) as Record<ModKind, number>,
     active: Object.entries(activations).filter(([, a]) => a?.profileId === p.id).map(([g]) => g),
+    ...(p.isolatedSaves ? { isolatedSaves: true } : {}),
   };
 }
 
@@ -954,11 +963,153 @@ export function mockSetLastServer(l: LastServer | null, gameId = "client-steam")
 
 // ---------------------------------------------------------------- saves
 
-const saveSlots: SaveSlot[] = [
+const LEGACY_WORLD_SLOTS = [
+  "3ad85aea", "3bd85c7d", "38d857c4", "39d85957", "36d8549e",
+  "37d85631", "34d85178", "35d8530b", "32d84e52", "33d84fe5",
+] as const;
+
+const defaultSaveSlots = (): SaveSlot[] => [
   { kind: "world", file: "3ad85aea", path: "userdata/12345678/1203620/remote/3ad85aea", modified: "2026-11-04T09:40:00Z", size: 2_884_112, steamId: "12345678" },
   { kind: "world", file: "3ad85aea-1", path: "userdata/12345678/1203620/remote/3ad85aea-1", modified: "2026-11-04T09:30:00Z", size: 2_880_000, steamId: "12345678" },
   { kind: "character", file: "characters", path: "userdata/12345678/1203620/remote/characters", modified: "2026-11-04T09:40:00Z", size: 96_220, steamId: "12345678" },
 ];
+
+function gameSaveFiles(gameId: string): SaveSlot[] {
+  return (liveSaveFiles[gameId] ??= defaultSaveSlots());
+}
+function ownerKey(o: SaveOwner): string {
+  return o.kind === "shared" ? "shared" : `profile:${o.profileId}`;
+}
+function currentOwner(gameId: string): SaveOwner {
+  return liveSaveOwner[gameId] ?? { kind: "shared" };
+}
+function syncMockProfileSaves(gameId: string, target: SaveOwner): boolean {
+  const from = currentOwner(gameId);
+  if (ownerKey(from) === ownerKey(target)) return false;
+  const stashes = (stashedSaveSets[gameId] ??= {});
+  const cur = gameSaveFiles(gameId);
+  const managed = cur.filter((s) => s.kind !== "other");
+  const keep = cur.filter((s) => s.kind === "other");
+  makeBackup(gameId, "profile-swap", `before switching saves from ${ownerKey(from)} to ${ownerKey(target)}`);
+  stashes[ownerKey(from)] = { files: clone(managed), updated: now() };
+  const incoming = stashes[ownerKey(target)] ? clone(stashes[ownerKey(target)].files) : [];
+  liveSaveFiles[gameId] = [...incoming, ...keep];
+  liveSaveOwner[gameId] = target;
+  return true;
+}
+
+function classifyMockFile(file: string): { kind: "world" | "character"; format: LogicalSaveSlot["format"]; slotKey: string; slotIndex: number | null; primary: boolean } | null {
+  const low = file.toLowerCase();
+  const ksdW = /^world(\d+)\.ksd$/.exec(low);
+  if (ksdW) return { kind: "world", format: "ksd", slotKey: `world${ksdW[1]}`, slotIndex: Number(ksdW[1]), primary: true };
+  const ksdC = /^character(\d+)\.ksd$/.exec(low);
+  if (ksdC) return { kind: "character", format: "ksd", slotKey: `character${ksdC[1]}`, slotIndex: Number(ksdC[1]), primary: true };
+  if (/^characters(?:-(?:index|\d+))?$/.test(low)) return { kind: "character", format: "legacy-characters", slotKey: "characters", slotIndex: null, primary: low === "characters" };
+  const hex = /^([0-9a-f]{8})(?:_info)?(?:-(?:index|\d+))?$/.exec(low);
+  if (hex) {
+    const idx = LEGACY_WORLD_SLOTS.indexOf(hex[1] as (typeof LEGACY_WORLD_SLOTS)[number]);
+    return { kind: "world", format: "legacy-hex", slotKey: hex[1], slotIndex: idx >= 0 ? idx : null, primary: low === hex[1] };
+  }
+  return null;
+}
+
+function mockLogicalSlots(gameId: string): LogicalSaveSlot[] {
+  const groups = new Map<string, { meta: NonNullable<ReturnType<typeof classifyMockFile>>; rows: SaveSlot[] }>();
+  for (const s of gameSaveFiles(gameId)) {
+    const meta = classifyMockFile(s.file);
+    if (!meta) continue;
+    const key = `${s.steamId ?? "local"}::${meta.slotKey}`;
+    const g = groups.get(key) ?? { meta, rows: [] };
+    g.rows.push(s);
+    groups.set(key, g);
+  }
+  return [...groups.values()].map(({ meta, rows }) => {
+    const sorted = [...rows].sort((a, b) => Number(classifyMockFile(b.file)?.primary ?? false) - Number(classifyMockFile(a.file)?.primary ?? false) || a.file.localeCompare(b.file));
+    const first = sorted[0];
+    const dirLabel = first.steamId ? `steam-${first.steamId}` : "local";
+    return {
+      id: `${dirLabel}::${meta.slotKey}`,
+      kind: meta.kind,
+      format: meta.format,
+      slotKey: meta.slotKey,
+      slotIndex: meta.slotIndex,
+      primaryFile: first.file,
+      primaryPath: first.path,
+      files: sorted.map((r) => r.file),
+      fileCount: sorted.length,
+      size: sorted.reduce((acc, r) => acc + r.size, 0),
+      modified: sorted.map((r) => r.modified).sort().at(-1) ?? first.modified,
+      dirLabel,
+      subdir: "",
+      steamId: first.steamId,
+      steamCloud: !!first.steamId,
+      entityGuid: null,
+      displayName: null,
+      hasKilnData: meta.kind === "world",
+      kilnDataFiles: meta.kind === "world" ? 2 : 0,
+    };
+  });
+}
+
+function mockSlotOptions(gameId: string, archiveId: string): SlotOccupancy[] {
+  const rec = (mockArchivesByGame[gameId] ?? []).find((r) => r.archive.id === archiveId) ?? reject("not_found", `No archive '${archiveId}'.`);
+  const a = rec.archive;
+  const active = mockLogicalSlots(gameId);
+  const cands: { slotKey: string; slotIndex: number | null; file: string }[] =
+    a.slotFormat === "ksd"
+      ? Array.from({ length: 10 }, (_, i) => ({ slotKey: `${a.kind}${i}`, slotIndex: i, file: `${a.kind}${i}.ksd` }))
+      : a.slotFormat === "legacy-hex"
+        ? LEGACY_WORLD_SLOTS.map((hex, i) => ({ slotKey: hex, slotIndex: i, file: hex }))
+        : [{ slotKey: "characters", slotIndex: null, file: "characters" }];
+  const opts: SlotOccupancy[] = cands.map((c) => {
+    const occ = active.find((s) => s.slotKey.toLowerCase() === c.slotKey.toLowerCase());
+    return {
+      slotKey: c.slotKey,
+      slotIndex: c.slotIndex,
+      file: c.file,
+      occupied: !!occ,
+      existingFile: occ?.primaryFile ?? null,
+      isOriginal: c.slotKey.toLowerCase() === a.originalSlot.toLowerCase(),
+      recommended: false,
+      targetDirLabel: a.sourceDirLabel,
+      steamCloud: !!a.steamId,
+    };
+  });
+  const pick = opts.find((o) => o.isOriginal && !o.occupied) ?? opts.find((o) => !o.occupied);
+  if (pick) pick.recommended = true;
+  return opts;
+}
+
+function mockProfileSavesStatus(gameId: string): ProfileSavesStatus {
+  gameOf(gameId);
+  const actId = activations[gameId]?.profileId ?? null;
+  const actProf = actId ? profiles.get(actId) ?? null : null;
+  const stashes = stashedSaveSets[gameId] ?? {};
+  const stashedProfiles: StashedProfileInfo[] = [...profiles.values()]
+    .filter((p) => !!stashes[`profile:${p.id}`])
+    .map((p) => {
+      const s = stashes[`profile:${p.id}`];
+      return {
+        profileId: p.id,
+        profileName: p.name,
+        files: s.files.length,
+        bytes: s.files.reduce((acc, f) => acc + f.size, 0),
+        updated: s.updated,
+      };
+    });
+  return {
+    gameId,
+    activeProfileId: actId,
+    activeProfileName: actProf?.name ?? null,
+    isolated: !!actProf?.isolatedSaves,
+    liveOwner: currentOwner(gameId),
+    steamCloud: gameSaveFiles(gameId).some((s) => !!s.steamId) || true,
+    recoveryNote: null,
+    pendingRecovery: false,
+    stashedProfiles,
+  };
+}
+
 const backups: Record<string, SaveBackup[]> = FRESH ? {} : {
   "client-steam": [
     { id: "20261104T094000Z", created: "2026-11-04T09:40:00Z", reason: "launch", profileId: "ember-run", fingerprint: "kms1:" + hex("a"), note: null, files: 3, bytes: 5_860_332 },
@@ -971,8 +1122,9 @@ function makeBackup(gameId: string, reason: SaveBackup["reason"], note: string |
   withoutMods: SaveBackup["withoutMods"] = null): SaveBackup {
   const d = new Date();
   const id = d.toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
-  const b: SaveBackup = { id, created: d.toISOString(), reason, profileId, fingerprint: profileId ? fingerprint(profiles.get(profileId)!) : null, note,
-    files: saveSlots.length, bytes: saveSlots.reduce((s, x) => s + x.size, 0), ...(withoutMods ? { withoutMods } : {}) };
+  const live = gameSaveFiles(gameId);
+  const b: SaveBackup = { id, created: d.toISOString(), reason, profileId, fingerprint: profileId && profiles.get(profileId) ? fingerprint(profiles.get(profileId)!) : null, note,
+    files: live.length, bytes: live.reduce((s, x) => s + x.size, 0), ...(withoutMods ? { withoutMods } : {}) };
   backups[gameId] = [b, ...(backups[gameId] ?? [])].slice(0, settings.savesKeep);
   return b;
 }
@@ -1677,7 +1829,7 @@ const handlers: Record<string, Handler> = {
     const cur = profiles.get(p.id) ?? reject("not_found", `No profile '${p.id}'.`);
     if (cur.created !== p.created) reject("conflict", `profile ${p.id} was deleted and made again meanwhile; this change was for the deleted one, reload it`);
     if (cur.generation !== p.generation) reject("conflict", "The profile changed elsewhere. Reload it.");
-    const next = { ...clone(p), generation: p.generation + 1, updated: now() };
+    const next = { ...clone(p), isolatedSaves: cur.isolatedSaves, generation: p.generation + 1, updated: now() };
     // kiln_manage::profile::save keeps the newest MOD_SETS_KEPT (5) mod sets
     if (next.modSets && next.modSets.length > 5) next.modSets = next.modSets.slice(-5);
     if (next.modSets && !next.modSets.length) delete next.modSets;
@@ -1689,7 +1841,13 @@ const handlers: Record<string, Handler> = {
     const id = S(a.profileId);
     if (!profiles.has(id)) reject("not_found", `No profile '${id}'.`);
     if (Object.values(activations).some((x) => x?.profileId === id)) reject("conflict", "Active profiles can't be deleted. Activate another first.");
+    if (Object.values(liveSaveOwner).some((o) => o.kind === "profile" && o.profileId === id)) {
+      reject("conflict", "This profile currently owns live worlds or characters; switch back to another profile first.");
+    }
     profiles.delete(id);
+    for (const gStashes of Object.values(stashedSaveSets)) {
+      delete gStashes[`profile:${id}`];
+    }
     return null;
   },
   profile_resolve: (a) => resolve(profiles.get(S(a.profileId)) ?? reject("not_found", "No such profile."), (a.side as "client" | "server") ?? "client", a.gameId ? S(a.gameId) : null),
@@ -1701,7 +1859,15 @@ const handlers: Record<string, Handler> = {
     emitGame(S(a.gameId), "status");
     return r;
   },
-  profile_deactivate: (a) => { if (running[S(a.gameId)]) reject("game_running", "Close the game first."); activations[S(a.gameId)] = null; remembered[S(a.gameId)] = null; emitGame(S(a.gameId), "status"); return { removed: [], retained: [] }; },
+  profile_deactivate: (a) => {
+    const gid = S(a.gameId);
+    if (running[gid]) reject("game_running", "Close the game first.");
+    syncMockProfileSaves(gid, { kind: "shared" });
+    activations[gid] = null;
+    remembered[gid] = null;
+    emitGame(gid, "status");
+    return { removed: [], retained: [] };
+  },
   profile_active: (a) => (otherFolder[S(a.gameId)] ? null : activations[S(a.gameId)] ?? null),
   activation_notices: () => notices.splice(0),
   // notices.rs unseen / mark_seen: what the window has not shown yet for the game (only the safety lines with the
@@ -2173,7 +2339,7 @@ const handlers: Record<string, Handler> = {
   ].join("\n"),
 
   // saves
-  saves_list: (a) => { gameOf(a.gameId); return saveSlots; },
+  saves_list: (a) => { const gid = S(a.gameId); gameOf(gid); return clone(gameSaveFiles(gid)); },
   saves_backups: (a) => backups[S(a.gameId)] ?? [],
   saves_backup: (a) => makeBackup(S(a.gameId), "manual", (a.note as string | null) ?? null),
   saves_restore: (a) => {
@@ -2183,6 +2349,175 @@ const handlers: Record<string, Handler> = {
     return null;
   },
   saves_delete: (a) => { backups[S(a.gameId)] = (backups[S(a.gameId)] ?? []).filter((b) => b.id !== a.backupId); return null; },
+  saves_slots: (a) => { const gid = S(a.gameId); gameOf(gid); return mockLogicalSlots(gid); },
+  saves_archives: (a) => { const gid = S(a.gameId); gameOf(gid); return (mockArchivesByGame[gid] ?? []).map((r) => clone(r.archive)); },
+  saves_archive: (a) => {
+    const gid = S(a.gameId);
+    gameOf(gid);
+    const freeSlot = Boolean(a.freeSlot);
+    if (freeSlot && running[gid]) reject("game_running", "Quit Enshrouded before archiving and freeing a save slot.");
+    const name = S(a.name).trim();
+    if (!name) reject("invalid_argument", "Give the archive a name.");
+    const targetPath = S(a.path);
+    const slots = mockLogicalSlots(gid);
+    const slot = slots.find((s) => s.primaryPath === targetPath || s.files.some((f) => targetPath.endsWith(`/${f}`)))
+      ?? reject("not_found", `No save slot at ${targetPath}.`);
+    const allLive = gameSaveFiles(gid);
+    const groupFiles = allLive.filter((f) => classifyMockFile(f.file)?.slotKey === slot.slotKey);
+    const id = `${now().replace(/[-:]/g, "").replace(/\.\d+/, "")}-${mockArchiveSeq++}`;
+    const archive: SaveArchive = {
+      id,
+      gameId: gid,
+      name,
+      kind: slot.kind,
+      slotFormat: slot.format,
+      originalSlot: slot.slotKey,
+      originalSlotIndex: slot.slotIndex,
+      sourceDirLabel: slot.dirLabel,
+      sourceSubdir: slot.subdir,
+      steamId: slot.steamId,
+      entityGuid: slot.entityGuid,
+      created: now(),
+      note: (a.note as string | null)?.trim() || null,
+      freedSlot: freeSlot,
+      hasKilnData: slot.hasKilnData,
+      files: groupFiles.length + slot.kilnDataFiles,
+      bytes: slot.size,
+      manifestSha256: hex(id),
+    };
+    mockArchivesByGame[gid] = [{ archive, files: clone(groupFiles) }, ...(mockArchivesByGame[gid] ?? [])];
+    const freedFiles: string[] = [];
+    if (freeSlot) {
+      for (const f of groupFiles) freedFiles.push(f.file);
+      liveSaveFiles[gid] = allLive.filter((f) => !groupFiles.includes(f));
+    }
+    return { archive: clone(archive), freedFiles, steamCloudWarning: slot.steamCloud } satisfies ArchiveSlotResult;
+  },
+  saves_archive_slots: (a) => mockSlotOptions(S(a.gameId), S(a.archiveId)),
+  saves_archive_restore: (a) => {
+    const gid = S(a.gameId);
+    gameOf(gid);
+    if (running[gid]) reject("game_running", "Quit Enshrouded before restoring an archived save.");
+    const archiveId = S(a.archiveId);
+    const rec = (mockArchivesByGame[gid] ?? []).find((r) => r.archive.id === archiveId)
+      ?? reject("not_found", `No archive '${archiveId}'.`);
+    const opts = mockSlotOptions(gid, archiveId);
+    const requested = (a.targetSlot as string | null) ?? null;
+    const allowOverwrite = Boolean(a.allowOverwrite);
+    const chosen = requested
+      ? (opts.find((o) => o.slotKey.toLowerCase() === requested.toLowerCase()) ?? reject("invalid_argument", `Invalid target slot ${requested}`))
+      : (opts.find((o) => o.recommended) ?? reject("conflict", "All save slots are occupied."));
+    if (chosen.occupied && !allowOverwrite) {
+      reject("conflict", `Slot ${chosen.slotKey} is occupied. Choose a free slot or confirm overwriting with a backup.`);
+    }
+    let backupId: string | null = null;
+    if (chosen.occupied) {
+      backupId = makeBackup(gid, "restore", `before restoring archive "${rec.archive.name}" into ${chosen.slotKey}`).id;
+    }
+    const cur = gameSaveFiles(gid).filter((f) => classifyMockFile(f.file)?.slotKey !== chosen.slotKey);
+    const restored: SaveSlot[] = rec.files.map((f) => {
+      const remappedFile =
+        rec.archive.slotFormat === "ksd"
+          ? `${chosen.slotKey}.ksd`
+          : rec.archive.slotFormat === "legacy-hex"
+            ? `${chosen.slotKey}${f.file.slice(8)}`
+            : f.file;
+      const dir = f.path.replace(/[\\/][^\\/]+$/, "");
+      return { ...f, file: remappedFile, path: `${dir}/${remappedFile}`, modified: now() };
+    });
+    liveSaveFiles[gid] = [...cur, ...restored];
+    return {
+      archiveId,
+      restoredSlot: chosen.slotKey,
+      restoredFiles: restored.map((r) => r.file),
+      backupId,
+      steamCloudWarning: chosen.steamCloud,
+    } satisfies RestoreArchiveResult;
+  },
+  saves_archive_delete: (a) => {
+    const gid = S(a.gameId);
+    const archiveId = S(a.archiveId);
+    mockArchivesByGame[gid] = (mockArchivesByGame[gid] ?? []).filter((r) => r.archive.id !== archiveId);
+    return null;
+  },
+  saves_profile_status: (a) => mockProfileSavesStatus(S(a.gameId)),
+  saves_profile_set_isolation: (a) => {
+    const pid = S(a.profileId);
+    const gid = (a.gameId as string | null) ?? null;
+    const isolated = Boolean(a.isolated);
+    const seedMode = (a.seedMode as SeedMode | null) ?? null;
+    const cur = profiles.get(pid) ?? reject("not_found", `No profile '${pid}'.`);
+    if (isolated && seedMode === "copy-current" && !gid) {
+      reject("invalid_argument", "Copying current worlds and characters requires selecting a game installation.");
+    }
+    const profOwner: SaveOwner = { kind: "profile", profileId: pid };
+    let backupId: string | null = null;
+    let liveModified = false;
+    let hasSteamCloud = false;
+    if (gid) {
+      gameOf(gid);
+      hasSteamCloud = true;
+      const stashes = (stashedSaveSets[gid] ??= {});
+      const activeHere = activations[gid]?.profileId === pid;
+      const liveKey = ownerKey(currentOwner(gid));
+      if (isolated && (!cur.isolatedSaves || (activeHere && liveKey !== ownerKey(profOwner)))) {
+        const seed: SeedMode = seedMode ?? (stashes[ownerKey(profOwner)] ? "keep-existing" : "copy-current");
+        if (activeHere) {
+          if (liveKey !== ownerKey(profOwner)) {
+            if (running[gid]) reject("game_running", "Quit Enshrouded before enabling isolated saves on the active profile.");
+            if (seed === "copy-current") {
+              backupId = makeBackup(gid, "profile-swap", `before isolating saves for profile "${cur.name}"`).id;
+              const managed = gameSaveFiles(gid).filter((s) => s.kind !== "other");
+              stashes["shared"] = { files: clone(managed), updated: now() };
+              stashes[ownerKey(profOwner)] = { files: clone(managed), updated: now() };
+              liveSaveOwner[gid] = profOwner;
+            } else if (seed === "empty") {
+              stashes[ownerKey(profOwner)] = { files: [], updated: now() };
+              liveModified = syncMockProfileSaves(gid, profOwner) || liveModified;
+              backupId = backups[gid]?.[0]?.id ?? null;
+            } else {
+              stashes[ownerKey(profOwner)] ??= { files: [], updated: now() };
+              liveModified = syncMockProfileSaves(gid, profOwner) || liveModified;
+              backupId = backups[gid]?.[0]?.id ?? null;
+            }
+          }
+        } else if (!cur.isolatedSaves) {
+          if (seed === "copy-current") {
+            if (running[gid]) reject("game_running", "Quit Enshrouded before copying active saves into another profile.");
+            stashes[ownerKey(profOwner)] = { files: clone(gameSaveFiles(gid).filter((s) => s.kind !== "other")), updated: now() };
+          } else if (seed === "empty") {
+            stashes[ownerKey(profOwner)] = { files: [], updated: now() };
+          } else {
+            stashes[ownerKey(profOwner)] ??= { files: [], updated: now() };
+          }
+        }
+      } else if (!isolated && ownerKey(currentOwner(gid)) === ownerKey(profOwner)) {
+        if (running[gid]) reject("game_running", "Quit Enshrouded before switching back to shared saves.");
+        liveModified = syncMockProfileSaves(gid, { kind: "shared" }) || liveModified;
+        backupId = backups[gid]?.[0]?.id ?? null;
+      }
+    }
+    if (!isolated) {
+      for (const otherId of Object.keys(liveSaveOwner)) {
+        if (otherId === gid) continue;
+        if (ownerKey(currentOwner(otherId)) === ownerKey(profOwner)) {
+          if (running[otherId]) reject("game_running", "Quit Enshrouded before switching back to shared saves.");
+          liveModified = syncMockProfileSaves(otherId, { kind: "shared" }) || liveModified;
+          hasSteamCloud = true;
+          if (!backupId) backupId = backups[otherId]?.[0]?.id ?? null;
+        }
+      }
+    }
+    const next: Profile = { ...clone(cur), isolatedSaves: isolated, generation: cur.generation + 1, updated: now() };
+    profiles.set(pid, next);
+    if (gid) emitGame(gid, "status");
+    return {
+      profile: clone(next),
+      status: gid ? mockProfileSavesStatus(gid) : null,
+      backupId,
+      steamCloudWarning: liveModified && hasSteamCloud,
+    } satisfies SetIsolationResult;
+  },
 
   // modpack (the refusal banner on Play); servers: the server mock handlers below override these
   modpack_pending: () => pendingLastServer(),

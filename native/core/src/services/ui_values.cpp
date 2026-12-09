@@ -281,6 +281,10 @@ KilnResult KILN_CALL t_tooltip_native_state(KilnUiTooltipNativeState* out) {
     return guarded("tooltip_native_state", [&] { return tooltip_native_state(out); });
 }
 
+KilnResult KILN_CALL t_gemforge_linked_stock(uint32_t on, const KilnUiGemForgeStock* rows, uint32_t count) {
+    return guarded("gemforge_linked_stock", [&] { return sources_linked_stock(on, rows, count); });
+}
+
 const KilnUiValuesApi kTable = {
     {sizeof(KilnUiValuesApi), KILN_UI_VALUES_VERSION},
     &t_subscribe,
@@ -301,6 +305,7 @@ const KilnUiValuesApi kTable = {
     &t_tooltip_lines_native,
     &t_tooltip_values,
     &t_tooltip_native_state,
+    &t_gemforge_linked_stock,
 };
 
 // ---- text ops for providers ----
@@ -478,6 +483,7 @@ void owner_retired(KilnOwner owner) {
     entity_nav_owner_retired(owner);      // kiln.ui.entityscreens v3: its navigation session ends without a call
     map_owner_retired(owner);             // kiln.map v2: its requests go without a call
     screenrows_owner_retired(owner);      // kiln.ui.screenrows: its rows and presses go
+    damagenumbers_owner_retired(owner);   // kiln.ui.damagenumbers: its handlers and hide clear
 }
 
 size_t active(std::string_view mod) {
