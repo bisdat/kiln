@@ -4,7 +4,7 @@ import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Catalog, catalogCompletions, describeEntry, locateCatalog, stringAt } from "../../src/core/catalog";
+import { Catalog, catalogCompletions, describeEntry, locateCatalog, resolveForRefs, stringAt } from "../../src/core/catalog";
 import { sendControl } from "../../src/core/control";
 import { blankNonCode, findTests } from "../../src/core/csharpTests";
 import { globToRegExp, matchFiles } from "../../src/core/glob";
@@ -309,6 +309,25 @@ suite("glob and idrefs", () => {
       assert.ok(!inserts.includes("Test_Sword_T2"), `${jp.join("/")} must not offer bare item names`);
       assert.equal(items.find((i) => i.insertText === "Explosion_Test_1")?.section, "templates");
       assert.equal(items.find((i) => i.insertText === "item:Test_Sword_T2")?.section, "items");
+      assert.ok(items.find((i) => i.insertText === "Explosion_Test_1")!.sortText.startsWith("0_"));
+      assert.ok(items.find((i) => i.insertText === "item:Test_Sword_T2")!.sortText.startsWith("1_"));
+
+      // Typing "item:" or "item:Sw" inside quotes keeps replacement range covering the whole string value,
+      // so accepting "item:Test_Sword_T2" never produces "item:item:Test_Sword_T2".
+      const swordSpec = items.find((i) => i.insertText === "item:Test_Sword_T2")!;
+      for (const line of ['"base": "item:"', '"base": "item:Sw"', '"base": "item:']) {
+        const str = stringAt(line, line.indexOf("item:") + 5)!;
+        const replaced = line.slice(0, str.start) + swordSpec.insertText + line.slice(str.end);
+        assert.equal(replaced.includes("item:item:"), false, `${line} -> ${replaced}`);
+        assert.ok(replaced.startsWith('"base": "item:Test_Sword_T2'), `${line} -> ${replaced}`);
+      }
+
+      // Hover resolution enforces bare templates vs item: items strictly.
+      assert.equal(resolveForRefs(cat, "Explosion_Test_1", refs)?.section, "templates");
+      assert.equal(resolveForRefs(cat, "item:Test_Sword_T2", refs)?.section, "items");
+      assert.equal(resolveForRefs(cat, "Test_Sword_T2", refs), undefined);
+      assert.equal(resolveForRefs(cat, "item:Explosion_Test_1", refs), undefined);
+      assert.equal(resolveForRefs(cat, "template:Explosion_Test_1", refs), undefined);
 
       const unquoted = catalogCompletions(cat, refs, false).map((i) => i.insertText);
       assert.ok(unquoted.includes('"Explosion_Test_1"'));

@@ -199,7 +199,26 @@ const CROSS_PREFIXES: readonly [prefix: string, section: string][] = [
   ["template:", "templates"],
   ["like:", "items"],
 ];
+const CROSS_PREFIX_FORMS = new Set(["item:", "template:", "like:"]);
 const PREFIX_ONLY_FORMS = new Set(["item:", "template:", "like:", "buff_", "skill_"]);
+
+/** Resolves `value` against `refs`, keeping bare refs separate from cross-section prefixes like `item:`. */
+export function resolveForRefs(c: Catalog, value: string, refs: readonly IdRef[]): { section: string; entry: CatalogEntry } | undefined {
+  const v = value.trim();
+  if (!refs.length) return c.resolve(v);
+  const pref = /^(item|template|like):(.+)$/.exec(v);
+  if (pref) {
+    const form = `${pref[1]}:`;
+    if (!refs.some((r) => !r.forms || r.forms.includes(form))) return undefined;
+    return c.resolve(v);
+  }
+  const bareRefs = refs.filter((r) => !r.forms || r.forms.some((f) => !CROSS_PREFIX_FORMS.has(f)));
+  if (!bareRefs.length) return undefined;
+  const secs = bareRefs.some((r) => refSections(r) === undefined)
+    ? undefined
+    : [...new Set(bareRefs.flatMap((r) => refSections(r)!))];
+  return c.resolve(v, secs);
+}
 
 /** Builds completion items from matching idref rules, keeping bare refs separate from cross-section prefixes like `item:`. */
 export function catalogCompletions(c: Catalog, refs: readonly IdRef[], quoted: boolean): CatalogCompletionSpec[] {

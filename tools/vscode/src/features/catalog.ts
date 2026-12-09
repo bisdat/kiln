@@ -5,8 +5,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { getLocation, Location } from "jsonc-parser";
-import { Catalog, CatalogEntry, catalogCompletions, describeEntry, locateCatalog, stringAt } from "../core/catalog";
-import { FALLBACK_IDREFS, IdRef, IdRefIndex, IdRefs, refSections } from "../core/idrefs";
+import { Catalog, CatalogEntry, catalogCompletions, describeEntry, locateCatalog, resolveForRefs, stringAt } from "../core/catalog";
+import { FALLBACK_IDREFS, IdRef, IdRefIndex, IdRefs } from "../core/idrefs";
 import { Ctx } from "../ctx";
 
 export const SCHEME = "kiln-catalog";
@@ -328,14 +328,10 @@ export class CatalogFeature implements vscode.TreeDataProvider<Node>, vscode.Tex
     if (!c) return undefined;
     const at = this.refAt(doc, pos);
     if (!at?.value || !at.range) return undefined;
-    const secs =
-      at.refs.length === 0 || at.refs.some((r) => refSections(r) === undefined)
-        ? undefined
-        : [...new Set(at.refs.flatMap((r) => refSections(r)!))];
     if (!at.refs.length && !this.idrefs.appliesTo(this.filePaths(doc)) && !/kiln\.mod\.json$|[\\/](content|assets|impact)[\\/]/.test(doc.uri.fsPath)) {
       return undefined;
     }
-    const hit = c.resolve(at.value, secs);
+    const hit = resolveForRefs(c, at.value, at.refs);
     if (!hit) {
       if (at.refs.length && !at.refs.some((r) => r.forms?.includes("glob")) && !/[*?]/.test(at.value)) {
         const expected = [...new Set(at.refs.map((r) => r.section))].join(" or ");
