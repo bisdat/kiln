@@ -45,8 +45,11 @@ internal static class ModInvoke
 /// <summary>Where Kiln's folders are on this server: <c>&lt;server&gt;/kiln/{config,control,data,state,...}</c>.</summary>
 internal static class KilnPaths
 {
+    private sealed record CachedConfig(string Root, string Path);
+
     private static string? _root;
     private static string? _config;
+    private static CachedConfig? _defaultConfig;
 
     /// <summary>The kiln folder. Kiln.Api lives in <c>kiln/host/</c>; <c>KILN_ROOT</c> overrides; tests set it.</summary>
     public static string Root
@@ -71,7 +74,16 @@ internal static class KilnPaths
     /// another folder (the active profile's configDir, KILN_PATH_CONFIG). Set it before the first mod loads.</summary>
     public static string Config
     {
-        get => _config ?? Path.Combine(Root, "config");
+        get
+        {
+            if (_config is { } cfg) return cfg;
+            var root = Root;
+            var cached = Volatile.Read(ref _defaultConfig);
+            if (cached is not null && ReferenceEquals(cached.Root, root)) return cached.Path;
+            var path = Path.Combine(root, "config");
+            Volatile.Write(ref _defaultConfig, new CachedConfig(root, path));
+            return path;
+        }
         internal set => _config = string.IsNullOrEmpty(value) ? null : Path.GetFullPath(value);
     }
 

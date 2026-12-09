@@ -633,7 +633,11 @@
   },
   "keyspage": {
     "search": "按模组名称搜索",
-    "no_match": "没有符合搜索条件的模组。"
+    "no_match": "没有符合搜索条件的模组。",
+    "shared_with": "与 {owner} 共用：{action}",
+    "shared_more": {
+      "other": "与 {owner} 共用：{action}（+{count} 个）"
+    }
   },
   "network": {
     "on": "Kiln 网络已开启，模组可在本机与 Kiln 服务器之间收发消息。",

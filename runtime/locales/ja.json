@@ -633,7 +633,11 @@
   },
   "keyspage": {
     "search": "モッド名で検索",
-    "no_match": "検索に一致するモッドはありません。"
+    "no_match": "検索に一致するモッドはありません。",
+    "shared_with": "{owner} と共有: {action}",
+    "shared_more": {
+      "other": "{owner} と共有: {action}（+{count} 件）"
+    }
   },
   "network": {
     "on": "Kiln のネットワークはオンです: このゲームと Kiln サーバーの間でモッドが通信できます。",
