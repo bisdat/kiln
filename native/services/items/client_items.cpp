@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: MIT
-// gate: binder inventoryState (kiln.items.client: the client world's inventories read; the local player's own transfer requests handed to the game client's UI dispatcher, which the server checks and performs)
-// kiln.items.client (since 0.2.0-dev.32.13): a game client's own view of inventories, and the local player's item moves
-// sent the way the game's inventory and chest windows send them, so a joined player's mods work on any server. ABI:
-// native/core/abi/services/kiln_items_client.h; pure part: client_items_logic.h (host test tests/client_items_test.cpp);
-// symbols: sigdb client.d/client-item-moves.json (tools/sigport/tests/test_client_item_moves.py).
+// gate: binder inventoryState (kiln.items.client: the client world's inventories read; the local player's own transfer and equip requests handed to the game client's UI dispatcher, which the server checks and performs)
+// kiln.items.client (since 0.2.0-dev.32.13, equips since 0.2.0-dev.32.31): a game client's own view of inventories, and
+// the local player's item moves and equips sent the way the game's inventory windows send them, so a joined player's
+// mods work on any server. ABI: native/core/abi/services/kiln_items_client.h; pure part: client_items_logic.h (host test
+// tests/client_items_test.cpp); symbols: sigdb client.d/client-item-moves.json, client.d/client-item-equip.json
+// (tools/sigport/tests/test_client_item_moves.py, test_client_item_equip.py).
 //
 // Credit: GreeneyeDS's MIT mods Quick Deposit (enshrouded-quick-deposit src/client.cpp) and Find (find-enshrouded
 // src/find.cpp) found the path: the per-frame UI command loop, the client behind the application, the UI dispatcher and
 // its transfer command. Kiln reads every value of it per build (sigdb, kiln.types by name) instead of compiling them in.
 //
 // Reads run on the client world's thread through kiln.items' own readers (engine.h read_inventory / scan_inventories,
-// names.cpp) on the client world: nothing is written. Moves: the first submit checks the path against the build's
-// reflection and hooks the UI loop's entry; from then on, at the start of each run of the loop (the game's main thread),
-// at most one queued move is built into the game's UI command and handed to UiDispatch, exactly where the game's own
-// windows' commands go. The game makes the TransferItemToInventoryEvent and sends it in the local player's input; the
-// server checks and runs it. Kiln writes no inventory and no input here.
+// names.cpp) on the client world: nothing is written. Moves and equips: the first submit checks the path against the
+// build's reflection and hooks the UI loop's entry; from then on, at the start of each run of the loop (the game's main
+// thread), at most one queued command is built into the game's UI command and handed to UiDispatch, exactly where the
+// game's own windows' commands go. The game makes TransferItemToInventoryEvent or ChangeEquipmentEvent and sends it in
+// the local player's input; the server checks and runs it. Kiln writes no inventory and no input here.
 #include <windows.h>
 
 #include <algorithm>
@@ -46,16 +47,27 @@ namespace cm = client_moves;
 #define CILOGI(...) items_log(KILN_LOG_INFO, __VA_ARGS__)
 #define CILOGW(...) items_log(KILN_LOG_WARN, __VA_ARGS__)
 
-constexpr const char* kMoves = "items.client_moves";  // the sigdb feature (client-item-moves.json)
-constexpr const char* kReads = "items.client_reads";  // this service's row for the reads
+constexpr const char* kMoves = "items.client_moves";   // the sigdb feature (client-item-moves.json)
+constexpr const char* kEquips = "items.client_equip";  // the sigdb feature (client-item-equip.json)
+constexpr const char* kReads = "items.client_reads";   // this service's row for the reads
 constexpr const char* kEvent = "keen::ecs::TransferItemToInventoryEvent";
 constexpr const char* kActions = "keen::InventoryActionType";
 constexpr const char* kFlags = "keen::ecs::TransferItemToInventoryFlag";
+constexpr const char* kEquipEvent = "keen::ecs::ChangeEquipmentEvent";
+constexpr const char* kEquipAction = "keen::ecs::ChangeEquipment";
+constexpr const char* kEquipSlots = "keen::EquipmentSlot";
 // KILN_ITEMS_CLIENT_AMOUNT_* and _FLAG_* name the game's values; kiln.types gives their numbers on each build
 constexpr const char* kActionNames[5] = {"One", "Half", "All", "CustomAmount", "Destroy"};
 constexpr const char* kFlagNames[6] = {nullptr, "RefillStacks", "MoveAllStacks", "ToActionbar", "ToBackpack", "Gifting"};
+// KILN_ITEMS_CLIENT_EQUIP_* (0..19) name keen::EquipmentSlot values by reflection name
+constexpr const char* kEquipSlotNames[KILN_ITEMS_CLIENT_EQUIP_COUNT] = {
+    "Vanity_Head",   "Vanity_UpperBody", "Vanity_Arms", "Vanity_LowerBody", "Vanity_Feet",
+    "Armour_Head",   "Armour_UpperBody", "Armour_Arms", "Armour_LowerBody", "Armour_Feet",
+    "Ring0",         "Ring1",            "RangedWeapon", "Shield",          "Arrow",
+    "Spell",         "FishingBait",      "HookShot",     "Glider",          "Backpack",
+};
 
-// What the transfer case writes where (sigdb captures), and the event field each must be (kiln.types, by name).
+// What the transfer and equip cases write where (sigdb captures), and the event field each must be (kiln.types).
 struct EventField {
     const char* capture;
     const char* field;
@@ -69,29 +81,48 @@ constexpr EventField kEventFields[] = {
 };
 constexpr int kEventFieldCount = sizeof kEventFields / sizeof kEventFields[0];
 
+constexpr EventField kEquipEventFields[] = {
+    {"clientitems/equip_event.player", "playerEntityId", 4},
+    {"clientitems/equip_event.slot", "inventorySlotId", 8},
+    {"clientitems/equip_event.eq_slot", "equipmentSlot", 1},
+    {"clientitems/equip_event.type", "type", 1},
+};
+constexpr int kEquipEventFieldCount = sizeof kEquipEventFields / sizeof kEquipEventFields[0];
+
 using DispatchFn = void (*)(void* client, uint8_t* cmd);
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
 std::atomic<const KilnClientApi*> g_client{nullptr};
 std::atomic<bool> g_reads{false};
-std::atomic<int> g_moves{0};  // 0 off (not resolved), 1 resolved (checked at the first submit), 2 checked and hooked
-std::atomic<bool> g_off{false};  // latched off until the game restarts: a failed check or a fault
+std::atomic<int> g_moves{0};        // 0 off (not resolved), 1 resolved (checked at first submit), 2 checked and hooked
+std::atomic<bool> g_moves_off{false};  // latched off until restart: a failed check or a fault
+std::atomic<int> g_equips{0};       // 0 off (not resolved), 1 resolved (checked at first equip), 2 checked and hooked
+std::atomic<bool> g_equips_off{false};
+std::atomic<bool> g_hooked{false};
 std::atomic<uint32_t> g_pending{0};  // queued + in flight: the UI loop reads it without the lock
 std::atomic<uint64_t> g_sent{0};
+std::atomic<uint64_t> g_equips_sent{0};
 
-std::mutex g_mu;  // the queue, the detail, the retired owners, the first-submit checks
+std::mutex g_mu;  // the queue, details, retired owners, first-submit checks
 cm::Queue g_queue;
 std::unordered_set<KilnOwner> g_retired;
 char g_detail[160] = "not resolved yet";
+char g_equip_detail[160] = "not resolved yet";
 
-// Set by resolve (before any submit) and ensure_checked (under g_mu, before g_moves = 2): read after that.
+// Set by resolve (before any submit) and ensure_*_checked (under g_mu, before state = 2): read after that.
 cm::CommandLayout g_cmd;
 cm::GameValues g_values;
-int64_t g_client_host = 0, g_host_client = 0, g_client_world = 0, g_event_size = 0;
+cm::EquipCommandLayout g_equip_cmd;
+cm::EquipGameValues g_equip_values;
+bool g_shared_ok = false;
+int64_t g_client_host = 0, g_host_client = 0, g_client_world = 0, g_last = -1, g_index_at = 0, g_cases_at = 0;
+int64_t g_event_size = 0, g_equip_event_size = 0;
 int64_t g_event_at[kEventFieldCount] = {};
+int64_t g_equip_event_at[kEquipEventFieldCount] = {};
 uint8_t g_command = 0;
-uintptr_t g_loop = 0;
+uint8_t g_equip_command = 0;
+uintptr_t g_loop = 0, g_equip_hash_addr = 0;
 DispatchFn g_dispatch = nullptr;
 kiln::RawHook g_hook;
 
@@ -101,27 +132,42 @@ bool cst(const char* n, int64_t* out) { return g_api->constant(str(n), out) == K
 bool sym(const char* n, uintptr_t* out) { return g_api->symbol(str(n), out) == KILN_OK && *out; }
 
 void set_detail_locked(const char* why) { std::snprintf(g_detail, sizeof g_detail, "%s", why); }
+void set_equip_detail_locked(const char* why) { std::snprintf(g_equip_detail, sizeof g_equip_detail, "%s", why); }
 
 void report(const char* row, uint32_t state, uint32_t reason, const char* why) {
     const auto* caps = static_cast<const KilnCapsApi*>(g_api ? g_api->service(str(KILN_CAPS_SERVICE), KILN_CAPS_VERSION) : nullptr);
     if (caps && caps->report) caps->report(g_owner, str(row), state, reason, str(why));
 }
 
-// Moves off until the game restarts, with the row saying why. Takes g_mu unless the caller holds it.
-void latch_off(uint32_t reason, const char* why, bool locked) {
-    g_off = true;
+void drop_kind_locked(cm::EntryKind kind, const char* why, char* dst, size_t cap) {
+    std::snprintf(dst, cap, "%s", why);
+    g_queue.drop_kind(kind, KILN_ITEMS_CLIENT_MOVE_DROPPED);
+    g_pending = g_queue.queued();
+}
+
+// Moves or equips off until the game restarts, with that row saying why. Takes g_mu unless the caller holds it.
+void latch_moves_off(uint32_t reason, const char* why, bool locked) {
+    g_moves_off = true;
     CILOGW("client moves are off: %s", why);
     report(kMoves, KILN_CAP_UNAVAILABLE, reason, why);
     if (locked) {
-        set_detail_locked(why);
-        g_queue.drop(KILN_ITEMS_CLIENT_MOVE_DROPPED);
-        g_pending = g_queue.queued();
+        drop_kind_locked(cm::EntryKind::Move, why, g_detail, sizeof g_detail);
         return;
     }
     std::lock_guard lock(g_mu);
-    set_detail_locked(why);
-    g_queue.drop(KILN_ITEMS_CLIENT_MOVE_DROPPED);
-    g_pending = g_queue.queued();
+    drop_kind_locked(cm::EntryKind::Move, why, g_detail, sizeof g_detail);
+}
+
+void latch_equips_off(uint32_t reason, const char* why, bool locked) {
+    g_equips_off = true;
+    CILOGW("client equips are off: %s", why);
+    report(kEquips, KILN_CAP_UNAVAILABLE, reason, why);
+    if (locked) {
+        drop_kind_locked(cm::EntryKind::Equip, why, g_equip_detail, sizeof g_equip_detail);
+        return;
+    }
+    std::lock_guard lock(g_mu);
+    drop_kind_locked(cm::EntryKind::Equip, why, g_equip_detail, sizeof g_equip_detail);
 }
 
 const KilnClientApi* client_api() {
@@ -159,14 +205,15 @@ uint64_t image_size(uintptr_t base) {
     return nt.OptionalHeader.SizeOfImage;
 }
 
-// The command id of UiDispatch's transfer case: its address looked up in the dispatcher's two tables (image-relative).
-uint32_t find_command(uintptr_t transfer_case, int64_t last, int64_t index_at, int64_t cases_at, char* why, size_t cap) {
+// The command id of a UiDispatch case: its address looked up in the dispatcher's two tables (image-relative).
+uint32_t find_command(uintptr_t dispatch_case, const char* case_name, int64_t last, int64_t index_at, int64_t cases_at,
+                      char* why, size_t cap) {
     const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     const uint64_t size = image_size(base);
     // command ids are a byte (the dispatcher's movzx): at most 256 of them
     if (!size || last < 0 || last > 0xFF || index_at <= 0 || cases_at <= 0 ||  // kiln-game-value: not a game value: a byte's range
-        static_cast<uint64_t>(index_at) + static_cast<uint64_t>(last) + 1 > size || transfer_case <= base ||
-        transfer_case - base >= size) {
+        static_cast<uint64_t>(index_at) + static_cast<uint64_t>(last) + 1 > size || dispatch_case <= base ||
+        dispatch_case - base >= size) {
         std::snprintf(why, cap, "UiDispatch's tables are not inside the game's image");
         return 0;
     }
@@ -183,8 +230,8 @@ uint32_t find_command(uintptr_t transfer_case, int64_t last, int64_t index_at, i
         std::snprintf(why, cap, "UiDispatch's case table could not be read");
         return 0;
     }
-    const uint32_t id = cm::command_of(index.data(), count, cases.data(), case_count, static_cast<uint32_t>(transfer_case - base));
-    if (!id) std::snprintf(why, cap, "no command id of UiDispatch leads to its transfer case");
+    const uint32_t id = cm::command_of(index.data(), count, cases.data(), case_count, static_cast<uint32_t>(dispatch_case - base));
+    if (!id) std::snprintf(why, cap, "no command id of UiDispatch leads to %s", case_name);
     return id;
 }
 
@@ -230,13 +277,44 @@ bool read_transform(TransformRead* r) {
     }
 }
 
-// ---- the moves ----
+// ---- the moves and equips ----
 
-// The first submit: the event's layout and the values against the build's reflection, then the UI loop's hook. Under
-// g_mu. KILN_OK once checked and hooked; KILN_ERR_UNAVAILABLE otherwise (kiln.types not loaded yet is not latched).
+// Installs the shared UiCommandLoop entry hook once for whichever path (moves or equips) is requested first. Under g_mu.
 void hk_loop(void* app);
-KilnResult ensure_checked() {
-    if (g_off.load()) return KILN_ERR_UNAVAILABLE;
+bool ensure_hook_locked(uint32_t* fail_reason, char* why, size_t cap) {
+    if (g_hooked.load(std::memory_order_acquire)) return true;
+    if (!g_hook.install(g_api, g_owner, g_loop, reinterpret_cast<void*>(&hk_loop), "clientitems/UiCommandLoop")) {
+        std::snprintf(why, cap, "hooking the UI command loop failed: %s", g_hook.error() ? g_hook.error() : "unknown");
+        *fail_reason = KILN_CAP_REASON_FAULTED;
+        return false;
+    }
+    g_hooked.store(true, std::memory_order_release);
+    return true;
+}
+
+bool check_event_fields(const KilnTypesApi* t, const char* ev_name, int64_t expected_size, const EventField* fields,
+                        const int64_t* offsets, int count, const char* kind_label, char* why, size_t cap) {
+    if (kiln::game_enum::type_size(t, ev_name) != static_cast<uint64_t>(expected_size)) {
+        std::snprintf(why, cap, "the event the %s case allocates is not %s's size", kind_label, ev_name);
+        return false;
+    }
+    for (int i = 0; i < count; ++i) {
+        uint64_t at = 0;
+        uint32_t size = 0;
+        if (!kiln::game_enum::field(t, ev_name, fields[i].field, &at, &size) ||
+            at != static_cast<uint64_t>(offsets[i]) || size != fields[i].width) {
+            std::snprintf(why, cap, "the %s case writes %s where the build's reflection does not have it", kind_label,
+                          fields[i].field);
+            return false;
+        }
+    }
+    return true;
+}
+
+// The first move submit: the event's layout and the values against the build's reflection, then the UI loop's hook.
+// Under g_mu. KILN_OK once checked and hooked; KILN_ERR_UNAVAILABLE otherwise (kiln.types not loaded yet is not latched).
+KilnResult ensure_moves_checked() {
+    if (g_moves_off.load()) return KILN_ERR_UNAVAILABLE;
     const int moves = g_moves.load(std::memory_order_acquire);
     if (moves == 2) return KILN_OK;
     if (moves != 1) return KILN_ERR_UNAVAILABLE;
@@ -246,16 +324,7 @@ KilnResult ensure_checked() {
         return KILN_ERR_UNAVAILABLE;
     }
     char why[160] = "";
-    if (kiln::game_enum::type_size(t, kEvent) != static_cast<uint64_t>(g_event_size))
-        std::snprintf(why, sizeof why, "the event the transfer case allocates is not %s's size", kEvent);
-    for (int i = 0; i < kEventFieldCount && !why[0]; ++i) {
-        uint64_t at = 0;
-        uint32_t size = 0;
-        if (!kiln::game_enum::field(t, kEvent, kEventFields[i].field, &at, &size) ||
-            at != static_cast<uint64_t>(g_event_at[i]) || size != kEventFields[i].width)
-            std::snprintf(why, sizeof why, "the transfer case writes %s where the build's reflection does not have it",
-                          kEventFields[i].field);
-    }
+    check_event_fields(t, kEvent, g_event_size, kEventFields, g_event_at, kEventFieldCount, "transfer", why, sizeof why);
     for (int i = 0; i < 4 && !why[0]; ++i) {  // One, Half, All, CustomAmount: the moves need every one
         const int64_t v = kiln::game_enum::value(t, kActions, kActionNames[i]);
         if (v < 0 || v > 0xFF)  // kiln-game-value: not a game value: the event's type is one byte (checked above)
@@ -264,7 +333,7 @@ KilnResult ensure_checked() {
             g_values.amount[i] = static_cast<int>(v);
     }
     if (why[0]) {
-        latch_off(KILN_CAP_REASON_SYMBOL_MISSING, why, true);
+        latch_moves_off(KILN_CAP_REASON_SYMBOL_MISSING, why, true);
         return KILN_ERR_UNAVAILABLE;
     }
     {  // Destroy, and each flag: one this build does not name refuses only the moves that ask for it
@@ -275,9 +344,9 @@ KilnResult ensure_checked() {
         const int64_t v = kiln::game_enum::value(t, kFlags, kFlagNames[i]);
         g_values.flag[i] = v >= 0 && v < 8 ? static_cast<int>(v) : -1;  // kiln-game-value: not a game value: a bit of the event's one-byte flags
     }
-    if (!g_hook.install(g_api, g_owner, g_loop, reinterpret_cast<void*>(&hk_loop), "clientitems/UiCommandLoop")) {
-        std::snprintf(why, sizeof why, "hooking the UI command loop failed: %s", g_hook.error() ? g_hook.error() : "unknown");
-        latch_off(KILN_CAP_REASON_FAULTED, why, true);
+    uint32_t fail_reason = KILN_CAP_REASON_FAULTED;
+    if (!ensure_hook_locked(&fail_reason, why, sizeof why)) {
+        latch_moves_off(fail_reason, why, true);
         return KILN_ERR_UNAVAILABLE;
     }
     set_detail_locked("");
@@ -286,9 +355,67 @@ KilnResult ensure_checked() {
     return KILN_OK;
 }
 
-// At the start of a run of the UI command loop (the main thread): at most one queued move goes to the game.
+// The first equip submit: ChangeEquipmentEvent's size, hash, fields, ChangeEquipment::Equip and EquipmentSlot names
+// against the build's reflection, then the shared UI loop's hook. Under g_mu.
+KilnResult ensure_equips_checked() {
+    if (g_equips_off.load()) return KILN_ERR_UNAVAILABLE;
+    const int equips = g_equips.load(std::memory_order_acquire);
+    if (equips == 2) return KILN_OK;
+    if (equips != 1) return KILN_ERR_UNAVAILABLE;
+    const KilnTypesApi* t = kiln::game_enum::types(g_api);
+    if (!t) {
+        set_equip_detail_locked("kiln.types is not loaded: ChangeEquipmentEvent's layout cannot be checked yet");
+        return KILN_ERR_UNAVAILABLE;
+    }
+    char why[160] = "";
+    const KilnType* ev_ty = t->type_by_name(str(kEquipEvent));
+    KilnTypeInfo ti{};
+    ti.size = sizeof ti;
+    uint32_t actual_hash = 0;
+    if (!ev_ty || t->type_info(ev_ty, &ti) != KILN_OK) {
+        std::snprintf(why, sizeof why, "%s is missing from kiln.types", kEquipEvent);
+    } else if (!copy_guarded(&actual_hash, g_equip_hash_addr, sizeof actual_hash) || actual_hash != ti.hash) {
+        std::snprintf(why, sizeof why, "clientitems/ChangeEquipEventHash does not match %s", kEquipEvent);
+    } else {
+        check_event_fields(t, kEquipEvent, g_equip_event_size, kEquipEventFields, g_equip_event_at,
+                           kEquipEventFieldCount, "equip", why, sizeof why);
+    }
+    if (!why[0]) {
+        const int64_t equip_op = kiln::game_enum::value(t, kEquipAction, "Equip");
+        // kiln-game-value: sigdb clientitems/UiEquipCase pins literal 0x00 for keen::ecs::ChangeEquipment::Equip
+        if (equip_op != 0)
+            std::snprintf(why, sizeof why, "%s::Equip is not 0 on this build", kEquipAction);
+    }
+    if (!why[0]) {
+        int any_slot = 0;
+        for (uint32_t i = 0; i < KILN_ITEMS_CLIENT_EQUIP_COUNT; ++i) {
+            const int64_t v = kiln::game_enum::value(t, kEquipSlots, kEquipSlotNames[i]);
+            const int mapped = v >= 0 && v <= 0xFF ? static_cast<int>(v) : -1;  // kiln-game-value: not a game value: one byte
+            g_equip_values.slots[i] = mapped;
+            if (mapped >= 0) ++any_slot;
+        }
+        if (!any_slot) std::snprintf(why, sizeof why, "%s has no known slots on this build", kEquipSlots);
+    }
+    if (why[0]) {
+        latch_equips_off(KILN_CAP_REASON_SYMBOL_MISSING, why, true);
+        return KILN_ERR_UNAVAILABLE;
+    }
+    uint32_t fail_reason = KILN_CAP_REASON_FAULTED;
+    if (!ensure_hook_locked(&fail_reason, why, sizeof why)) {
+        latch_equips_off(fail_reason, why, true);
+        return KILN_ERR_UNAVAILABLE;
+    }
+    set_equip_detail_locked("");
+    g_equips.store(2, std::memory_order_release);
+    CILOGI("client equips: the UI command loop is hooked (equip command 0x%02x)", g_equip_command);
+    return KILN_OK;
+}
+
+// At the start of a run of the UI command loop (the main thread): at most one queued command goes to the game.
 void pump(uintptr_t app) {
-    if (g_off.load() || g_moves.load(std::memory_order_acquire) != 2) return;
+    const bool moves_ready = !g_moves_off.load() && g_moves.load(std::memory_order_acquire) == 2;
+    const bool equips_ready = !g_equips_off.load() && g_equips.load(std::memory_order_acquire) == 2;
+    if (!moves_ready && !equips_ready) return;
     if (!g_api->on_world_thread(KILN_WORLD_CLIENT)) return;
     KilnClientState cs;
     if (!client_state(&cs)) return;
@@ -301,37 +428,58 @@ void pump(uintptr_t app) {
         g_pending = g_queue.queued();
         if (!took) return;
     }
+    const bool is_equip = e.kind == cm::EntryKind::Equip;
+    const bool path_ready = is_equip ? (!g_equips_off.load() && g_equips.load(std::memory_order_acquire) == 2)
+                                     : (!g_moves_off.load() && g_moves.load(std::memory_order_acquire) == 2);
     uint32_t state = KILN_ITEMS_CLIENT_MOVE_DROPPED;
     const char* why = nullptr;
-    if (e.session != cs.client_session) {
-        why = "a move was dropped: the client session changed before it was due";
+    if (!path_ready) {
+        why = is_equip ? "an equip was dropped: client equips are off" : "a move was dropped: client moves are off";
+    } else if (e.session != cs.client_session) {
+        why = is_equip ? "an equip was dropped: the client session changed before it was due"
+                       : "a move was dropped: the client session changed before it was due";
     } else if (!world || !cs.local_player) {
-        why = "a move was dropped: no client world or local player when it was due";
+        why = is_equip ? "an equip was dropped: no client world or local player when it was due"
+                       : "a move was dropped: no client world or local player when it was due";
     } else {
         uintptr_t client = 0, client_world = 0;
         if (client_of(app, &client, &client_world) < 0) {
-            latch_off(KILN_CAP_REASON_FAULTED, "reading the game client from the UI command loop faulted", false);
+            const char* msg = "reading the game client from the UI command loop faulted";
+            if (moves_ready) latch_moves_off(KILN_CAP_REASON_FAULTED, msg, false);
+            if (equips_ready) latch_equips_off(KILN_CAP_REASON_FAULTED, msg, false);
         } else if (!client || !client_world) {
-            why = "a move was dropped: the game client had no world when it was due";
+            why = is_equip ? "an equip was dropped: the game client had no world when it was due"
+                           : "a move was dropped: the game client had no world when it was due";
         } else if (client_world != world) {
-            latch_off(KILN_CAP_REASON_SYMBOL_MISSING,
-                      "the game client's world (clientitems/app.client_host, host.client, client.world) is not Kiln's client world",
-                      false);
+            const char* msg = "the game client's world (clientitems/app.client_host, host.client, client.world) is not Kiln's client world";
+            if (moves_ready) latch_moves_off(KILN_CAP_REASON_SYMBOL_MISSING, msg, false);
+            if (equips_ready) latch_equips_off(KILN_CAP_REASON_SYMBOL_MISSING, msg, false);
         } else {
             alignas(16) uint8_t cmd[cm::kBuffer];
-            if (!cm::encode(g_cmd, g_command, g_values, e.move, cmd))
-                why = "a move was dropped: a value it needs is not on this build";
-            else if (!dispatch(client, cmd))
-                latch_off(KILN_CAP_REASON_FAULTED, "the game's UI dispatcher faulted on a move", false);
-            else
+            const bool encoded = is_equip ? cm::encode(g_equip_cmd, g_equip_command, g_equip_values, e.equip, cmd)
+                                          : cm::encode(g_cmd, g_command, g_values, e.move, cmd);
+            if (!encoded) {
+                why = is_equip ? "an equip was dropped: a value it needs is not on this build"
+                               : "a move was dropped: a value it needs is not on this build";
+            } else if (!dispatch(client, cmd)) {
+                if (is_equip) latch_equips_off(KILN_CAP_REASON_FAULTED, "the game's UI dispatcher faulted on an equip", false);
+                else latch_moves_off(KILN_CAP_REASON_FAULTED, "the game's UI dispatcher faulted on a move", false);
+            } else {
                 state = KILN_ITEMS_CLIENT_MOVE_SENT;
+            }
         }
     }
     std::lock_guard lock(g_mu);
     g_queue.finish(e, state, cs.client_steps, now);
     g_pending = g_queue.queued();
-    if (why) set_detail_locked(why);
-    if (state == KILN_ITEMS_CLIENT_MOVE_SENT) g_sent.fetch_add(1, std::memory_order_relaxed);
+    if (why) {
+        if (is_equip) set_equip_detail_locked(why);
+        else set_detail_locked(why);
+    }
+    if (state == KILN_ITEMS_CLIENT_MOVE_SENT) {
+        if (is_equip) g_equips_sent.fetch_add(1, std::memory_order_relaxed);
+        else g_sent.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 
 void hk_loop(void* app) {
@@ -344,7 +492,12 @@ void KILN_CALL on_world(const KilnWorldEvent* ev, void*) {
     if (ev->event != KILN_WORLD_STARTED && ev->event != KILN_WORLD_STOPPING) return;
     names_client_world_closed();  // the next world has its own string table
     std::lock_guard lock(g_mu);
-    if (g_queue.drop(KILN_ITEMS_CLIENT_MOVE_DROPPED)) set_detail_locked("queued moves were dropped: their client world stopped");
+    const bool had_moves = g_queue.queued_moves() != 0;
+    const bool had_equips = g_queue.queued_equips() != 0;
+    if (g_queue.drop(KILN_ITEMS_CLIENT_MOVE_DROPPED)) {
+        if (had_moves) set_detail_locked("queued moves were dropped: their client world stopped");
+        if (had_equips) set_equip_detail_locked("queued equips were dropped: their client world stopped");
+    }
     g_pending = g_queue.queued();
 }
 
@@ -368,15 +521,32 @@ KilnResult KILN_CALL t_status(KilnItemsClientStatus* out) {
     out->size = sizeof *out;
     const bool client = g_api && g_api->side() == KILN_SIDE_CLIENT;
     const int moves = g_moves.load(std::memory_order_acquire);
+    const int equips = g_equips.load(std::memory_order_acquire);
     out->reads = client && g_reads.load();
-    out->moves = client && moves != 0 && !g_off.load();
+    out->moves = client && moves != 0 && !g_moves_off.load();
     out->world = client && g_api->world(KILN_WORLD_CLIENT) != 0;
-    out->hooked = moves == 2 && !g_off.load();
+    out->hooked = g_hooked.load(std::memory_order_acquire) &&
+                  ((moves != 0 && !g_moves_off.load()) || (equips != 0 && !g_equips_off.load()));
     out->command = out->moves ? g_command : 0;
     out->sent = g_sent.load();
     std::lock_guard lock(g_mu);
     out->queued = g_queue.queued();
     std::snprintf(out->detail, sizeof out->detail, "%s", g_detail);
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL t_status2(KilnItemsClientStatus2* out) {
+    if (!out || out->size != sizeof *out) return KILN_ERR_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    out->size = sizeof *out;
+    const bool client = g_api && g_api->side() == KILN_SIDE_CLIENT;
+    const int equips = g_equips.load(std::memory_order_acquire);
+    out->equips = client && equips != 0 && !g_equips_off.load();
+    out->equip_command = out->equips ? g_equip_command : 0;
+    out->equips_sent = g_equips_sent.load();
+    std::lock_guard lock(g_mu);
+    out->equip_queued = g_queue.queued_equips();
+    std::snprintf(out->detail, sizeof out->detail, "%s", g_equip_detail);
     return KILN_OK;
 }
 
@@ -461,8 +631,8 @@ KilnResult KILN_CALL t_submit(KilnOwner owner, uint64_t expected_session, const 
     // submit that passed an earlier check put another move back into it.
     std::lock_guard lock(g_mu);
     if (g_retired.count(owner)) return KILN_ERR_REVOKED;
-    if (!g_api || g_api->side() != KILN_SIDE_CLIENT || g_off.load() || g_moves.load() == 0) return KILN_ERR_UNAVAILABLE;
-    if (ensure_checked() != KILN_OK) return KILN_ERR_UNAVAILABLE;
+    if (!g_api || g_api->side() != KILN_SIDE_CLIENT || g_moves_off.load() || g_moves.load() == 0) return KILN_ERR_UNAVAILABLE;
+    if (ensure_moves_checked() != KILN_OK) return KILN_ERR_UNAVAILABLE;
     if (cm::check(*move) != KILN_OK || g_values.amount[move->amount] < 0 || (move->flag && g_values.flag[move->flag] < 0))
         return KILN_ERR_INVALID_ARGUMENT;
     KilnClientState cs;
@@ -470,6 +640,25 @@ KilnResult KILN_CALL t_submit(KilnOwner owner, uint64_t expected_session, const 
         (expected_session && expected_session != cs.client_session))
         return KILN_ITEMS_CLIENT_ERR_STALE;
     const KilnResult rc = g_queue.add(owner, cs.client_session, *move, now_ms(), move_id);
+    g_pending = g_queue.queued();
+    return rc;
+}
+
+KilnResult KILN_CALL t_submit_equip(KilnOwner owner, uint64_t expected_session, const KilnItemsClientEquip* equip,
+                                    uint32_t* equip_id) {
+    if (equip_id) *equip_id = 0;
+    if (!equip || !equip_id || !owner || equip->size < sizeof(KilnItemsClientEquip)) return KILN_ERR_INVALID_ARGUMENT;
+    std::lock_guard lock(g_mu);
+    if (g_retired.count(owner)) return KILN_ERR_REVOKED;
+    if (!g_api || g_api->side() != KILN_SIDE_CLIENT || g_equips_off.load() || g_equips.load() == 0)
+        return KILN_ERR_UNAVAILABLE;
+    if (ensure_equips_checked() != KILN_OK) return KILN_ERR_UNAVAILABLE;
+    if (cm::check(*equip) != KILN_OK || g_equip_values.slots[equip->slot] < 0) return KILN_ERR_INVALID_ARGUMENT;
+    KilnClientState cs;
+    if (!client_state(&cs) || !g_api->world(KILN_WORLD_CLIENT) || !cs.local_player ||
+        (expected_session && expected_session != cs.client_session))
+        return KILN_ITEMS_CLIENT_ERR_STALE;
+    const KilnResult rc = g_queue.add_equip(owner, cs.client_session, *equip, now_ms(), equip_id);
     g_pending = g_queue.queued();
     return rc;
 }
@@ -485,11 +674,30 @@ KilnResult KILN_CALL t_move_status(KilnOwner owner, uint32_t move_id, KilnItemsC
     g_queue.expire(now);
     g_pending = g_queue.queued();
     cm::Entry e;
-    if (!g_queue.find(owner, move_id, &e)) return KILN_OK;  // UNKNOWN
+    if (!g_queue.find(owner, move_id, &e) || e.kind != cm::EntryKind::Move) return KILN_OK;  // UNKNOWN
     out->state = e.state;
     out->age_ms = now - e.at_ms;
     out->step = e.step;
     out->move = e.move;
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL t_equip_status(KilnOwner owner, uint32_t equip_id, KilnItemsClientEquipStatus* out) {
+    if (!out || out->size != sizeof *out || !owner) return KILN_ERR_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    out->size = sizeof *out;
+    if (retired(owner)) return KILN_ERR_REVOKED;
+    if (!g_api || g_api->side() != KILN_SIDE_CLIENT) return KILN_ERR_UNAVAILABLE;
+    const uint64_t now = now_ms();
+    std::lock_guard lock(g_mu);
+    g_queue.expire(now);
+    g_pending = g_queue.queued();
+    cm::Entry e;
+    if (!g_queue.find(owner, equip_id, &e) || e.kind != cm::EntryKind::Equip) return KILN_OK;  // UNKNOWN
+    out->state = e.state;
+    out->age_ms = now - e.at_ms;
+    out->step = e.step;
+    out->equip = e.equip;
     return KILN_OK;
 }
 
@@ -505,7 +713,29 @@ KilnResult KILN_CALL t_cancel(KilnOwner owner, uint32_t move_id, uint32_t* cance
 }
 
 const KilnItemsClientApi kTable = {{sizeof(KilnItemsClientApi), KILN_ITEMS_CLIENT_VERSION}, &t_status, &t_read, &t_find,
-                                   &t_name, &t_position, &t_submit, &t_move_status, &t_cancel};
+                                   &t_name, &t_position, &t_submit, &t_move_status, &t_cancel, &t_status2,
+                                   &t_submit_equip, &t_equip_status};
+
+bool resolve_shared_dispatch(char* why, size_t cap) {
+    if (g_shared_ok) return true;
+    const bool consts = cst("clientitems/app.client_host", &g_client_host) && cst("clientitems/host.client", &g_host_client) &&
+                        cst("clientitems/client.world", &g_client_world) && cst("clientitems/command.last", &g_last) &&
+                        cst("clientitems/command.index_table", &g_index_at) && cst("clientitems/command.case_table", &g_cases_at);
+    uintptr_t loop = 0, dispatch_at = 0;
+    const bool fns = sym("clientitems/UiCommandLoop", &loop) && sym("clientitems/UiDispatch", &dispatch_at);
+    if (!consts) {
+        std::snprintf(why, cap, "a shared dispatcher constant of kiln.items.client is missing");
+        return false;
+    }
+    if (!fns) {
+        std::snprintf(why, cap, "UiCommandLoop or UiDispatch did not resolve");
+        return false;
+    }
+    g_loop = loop;
+    g_dispatch = reinterpret_cast<DispatchFn>(dispatch_at);
+    g_shared_ok = true;
+    return true;
+}
 
 void resolve_moves() {
     if (!g_api->feature(str(kMoves))) {
@@ -514,37 +744,65 @@ void resolve_moves() {
         return;
     }
     cm::CommandLayout l;
-    int64_t last = -1, index_at = 0, cases_at = 0;
-    bool consts = cst("clientitems/app.client_host", &g_client_host) && cst("clientitems/host.client", &g_host_client) &&
-                  cst("clientitems/client.world", &g_client_world) && cst("clientitems/command.last", &last) &&
-                  cst("clientitems/command.index_table", &index_at) && cst("clientitems/command.case_table", &cases_at) &&
-                  cst("clientitems/event.size", &g_event_size) && cst("clientitems/cmd.target", &l.target) &&
+    bool consts = cst("clientitems/event.size", &g_event_size) && cst("clientitems/cmd.target", &l.target) &&
                   cst("clientitems/cmd.target_slot", &l.target_slot) && cst("clientitems/cmd.source", &l.source) &&
                   cst("clientitems/cmd.source_slot", &l.source_slot) && cst("clientitems/cmd.type", &l.type) &&
                   cst("clientitems/cmd.amount", &l.amount) && cst("clientitems/cmd.flag_index", &l.flag_index) &&
                   cst("clientitems/cmd.flag_on", &l.flag_on);
     for (int i = 0; i < kEventFieldCount; ++i) consts = consts && cst(kEventFields[i].capture, &g_event_at[i]);
-    uintptr_t loop = 0, dispatch_at = 0, transfer = 0;
-    const bool fns = sym("clientitems/UiCommandLoop", &loop) && sym("clientitems/UiDispatch", &dispatch_at) &&
-                     sym("clientitems/UiTransferCase", &transfer);
+    uintptr_t transfer = 0;
+    const bool fns = sym("clientitems/UiTransferCase", &transfer);
     char why[160] = "";
-    if (!consts) std::snprintf(why, sizeof why, "a constant of items.client_moves is missing");
+    if (!resolve_shared_dispatch(why, sizeof why)) {}
+    else if (!consts) std::snprintf(why, sizeof why, "a constant of items.client_moves is missing");
     else if (!fns) std::snprintf(why, sizeof why, "a function of items.client_moves did not resolve");
     else if (!cm::layout_ok(l)) std::snprintf(why, sizeof why, "the UI command's layout does not check out");
     if (!why[0]) {
-        const uint32_t id = find_command(transfer, last, index_at, cases_at, why, sizeof why);
+        const uint32_t id = find_command(transfer, "its transfer case", g_last, g_index_at, g_cases_at, why, sizeof why);
         g_command = static_cast<uint8_t>(id);
     }
     if (why[0]) {
-        latch_off(KILN_CAP_REASON_SYMBOL_MISSING, why, false);
+        latch_moves_off(KILN_CAP_REASON_SYMBOL_MISSING, why, false);
         return;
     }
     g_cmd = l;
-    g_loop = loop;
-    g_dispatch = reinterpret_cast<DispatchFn>(dispatch_at);
     std::lock_guard lock(g_mu);
     set_detail_locked("");
     g_moves.store(1, std::memory_order_release);
+}
+
+void resolve_equips() {
+    if (!g_api->feature(str(kEquips))) {
+        std::lock_guard lock(g_mu);
+        set_equip_detail_locked("items.client_equip did not resolve on this game build");
+        return;
+    }
+    cm::EquipCommandLayout l;
+    bool consts = cst("clientitems/equip_event.size", &g_equip_event_size) &&
+                  cst("clientitems/equip_cmd.slot", &l.slot) &&
+                  cst("clientitems/equip_cmd.eq_slot", &l.eq_slot);
+    for (int i = 0; i < kEquipEventFieldCount; ++i)
+        consts = consts && cst(kEquipEventFields[i].capture, &g_equip_event_at[i]);
+    uintptr_t equip_case = 0, hash_addr = 0;
+    const bool fns = sym("clientitems/UiEquipCase", &equip_case) && sym("clientitems/ChangeEquipEventHash", &hash_addr);
+    char why[160] = "";
+    if (!resolve_shared_dispatch(why, sizeof why)) {}
+    else if (!consts) std::snprintf(why, sizeof why, "a constant of items.client_equip is missing");
+    else if (!fns) std::snprintf(why, sizeof why, "a function of items.client_equip did not resolve");
+    else if (!cm::equip_layout_ok(l)) std::snprintf(why, sizeof why, "the UI equip command's layout does not check out");
+    if (!why[0]) {
+        const uint32_t id = find_command(equip_case, "its equip case", g_last, g_index_at, g_cases_at, why, sizeof why);
+        g_equip_command = static_cast<uint8_t>(id);
+    }
+    if (why[0]) {
+        latch_equips_off(KILN_CAP_REASON_SYMBOL_MISSING, why, false);
+        return;
+    }
+    g_equip_cmd = l;
+    g_equip_hash_addr = hash_addr;
+    std::lock_guard lock(g_mu);
+    set_equip_detail_locked("");
+    g_equips.store(1, std::memory_order_release);
 }
 
 }  // namespace
@@ -556,6 +814,7 @@ void client_items_resolve() {
     if (g_api->side() != KILN_SIDE_CLIENT) {
         std::lock_guard lock(g_mu);
         set_detail_locked("a dedicated server has no client world: kiln.items reads and moves the server's inventories");
+        set_equip_detail_locked("a dedicated server has no client world: kiln.items equips in the server world");
         report(kReads, KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_WRONG_SIDE, "a dedicated server has no client world (kiln.items has the server's)");
         return;
     }
@@ -565,8 +824,11 @@ void client_items_resolve() {
     else
         report(kReads, KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_SYMBOL_MISSING, "kiln.items' inventory reads (items.read) are off on this game build");
     resolve_moves();
-    CILOGI("client items: reads %s, moves %s (transfer command 0x%02x)", g_reads.load() ? "on" : "OFF",
-           g_moves.load() ? "possible (checked and hooked at the first move)" : "OFF", g_command);
+    resolve_equips();
+    CILOGI("client items: reads %s, moves %s (transfer command 0x%02x), equips %s (equip command 0x%02x)",
+           g_reads.load() ? "on" : "OFF",
+           g_moves.load() ? "possible (checked and hooked at the first move)" : "OFF", g_command,
+           g_equips.load() ? "possible (checked and hooked at the first equip)" : "OFF", g_equip_command);
 }
 
 void client_items_register() {

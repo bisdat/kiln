@@ -62,6 +62,32 @@ struct GameValues {
     int flag[6] = {-1, -1, -1, -1, -1, -1};  // [0] (FLAG_NONE) stays -1
 };
 
+// Where the UI equip command's fields are (sigdb clientitems/equip_cmd.*: UiDispatch's equip case reads them). Byte 0
+// is the command id, which the dispatcher switches on.
+struct EquipCommandLayout {
+    int64_t slot = -1, eq_slot = -1;
+};
+
+// Every equip field inside the buffer and past the id, none over another (qword slot, byte equipmentSlot).
+inline bool equip_layout_ok(const EquipCommandLayout& l) {
+    const int64_t at[2] = {l.slot, l.eq_slot};
+    const int64_t w[2] = {8, 1};
+    for (int i = 0; i < 2; ++i) {
+        if (at[i] < 1 || at[i] + w[i] > kBuffer) return false;
+        for (int k = 0; k < i; ++k)
+            if (at[i] < at[k] + w[k] && at[k] < at[i] + w[i]) return false;
+    }
+    return true;
+}
+
+// The game's keen::EquipmentSlot byte values for KILN_ITEMS_CLIENT_EQUIP_* (0..19), from kiln.types by name.
+struct EquipGameValues {
+    int slots[KILN_ITEMS_CLIENT_EQUIP_COUNT] = {
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    };
+};
+
 constexpr uint64_t kSlotBits = 0xFFFFFFFFFFull;  // KILN_SLOT_ID: entity in bits 0-31, the index in 32-39
 
 // A move's own rules (the header's "Refusals of submit": the record's size and the fields). KILN_OK or
@@ -75,6 +101,17 @@ inline KilnResult check(const KilnItemsClientMove& m) {
     if ((m.source == 0 && m.source_slot == 0) || (m.target == 0 && m.target_slot == 0)) return KILN_ERR_INVALID_ARGUMENT;
     for (const KilnSlotId s : {m.source_slot, m.target_slot})
         if (s != 0 && ((s & ~kSlotBits) != 0 || (s & 0xFFFFFFFFull) == 0)) return KILN_ERR_INVALID_ARGUMENT;
+    return KILN_OK;
+}
+
+// An equip's own rules (the header's rules: size, zeroed reserved fields, valid EquipmentSlot, valid KilnSlotId).
+inline KilnResult check(const KilnItemsClientEquip& e) {
+    if (e.size != sizeof(KilnItemsClientEquip)) return KILN_ERR_INVALID_ARGUMENT;
+    if (e.reserved != 0 || e.reserved2 != 0) return KILN_ERR_INVALID_ARGUMENT;
+    if (e.slot >= KILN_ITEMS_CLIENT_EQUIP_COUNT) return KILN_ERR_INVALID_ARGUMENT;
+    if (e.from == 0 || (e.from & ~kSlotBits) != 0 || (e.from & 0xFFFFFFFFull) == 0 ||
+        ((e.from >> 32) & 0xFFu) > 7u)
+        return KILN_ERR_INVALID_ARGUMENT;
     return KILN_OK;
 }
 
@@ -101,7 +138,22 @@ inline bool encode(const CommandLayout& l, uint8_t command, const GameValues& g,
     return true;
 }
 
-// One move in the queue or among the finished ones.
+// The command a checked equip becomes: zeroed, equip command id at byte 0, 8-byte KilnSlotId, 1-byte EquipmentSlot.
+inline bool encode(const EquipCommandLayout& l, uint8_t command, const EquipGameValues& g,
+                   const KilnItemsClientEquip& e, uint8_t* buf) {
+    std::memset(buf, 0, kBuffer);
+    if (!command || !equip_layout_ok(l) || e.slot >= KILN_ITEMS_CLIENT_EQUIP_COUNT) return false;
+    const int eq = g.slots[e.slot];
+    if (eq < 0 || eq > 0xFF) return false;
+    buf[0] = command;
+    std::memcpy(buf + l.slot, &e.from, 8);
+    buf[l.eq_slot] = static_cast<uint8_t>(eq);
+    return true;
+}
+
+enum class EntryKind : uint8_t { Move = 0, Equip = 1 };
+
+// One move or equip in the queue or among the finished ones.
 struct Entry {
     uint32_t id = 0;
     KilnOwner owner = 0;
@@ -109,27 +161,28 @@ struct Entry {
     uint64_t at_ms = 0;    // submitted
     uint64_t step = 0;     // SENT: the client step
     uint32_t state = KILN_ITEMS_CLIENT_MOVE_QUEUED;
+    EntryKind kind = EntryKind::Move;
     KilnItemsClientMove move{};
+    KilnItemsClientEquip equip{};
 };
 
-// The queue: FIFO, all owners; at most one move in flight (taken, not yet finished); the finished ones kept for status.
+// The queue: FIFO, all owners; at most one command in flight (taken, not yet finished); the finished ones kept for status.
 // Not thread-safe: client_items.cpp holds its lock around every call.
 class Queue {
 public:
     // KILN_OK with *id, or KILN_ITEMS_CLIENT_ERR_BUSY.
     KilnResult add(KilnOwner owner, uint64_t session, const KilnItemsClientMove& m, uint64_t now, uint32_t* id) {
-        expire(now);
-        if (queued() >= KILN_ITEMS_CLIENT_MAX_QUEUED) return KILN_ITEMS_CLIENT_ERR_BUSY;
         Entry e;
-        e.id = next_id_++;
-        if (!next_id_) next_id_ = 1;  // ids never 0
-        e.owner = owner;
-        e.session = session;
-        e.at_ms = now;
+        e.kind = EntryKind::Move;
         e.move = m;
-        queued_.push_back(e);
-        *id = e.id;
-        return KILN_OK;
+        return add_entry(owner, session, e, now, id);
+    }
+
+    KilnResult add_equip(KilnOwner owner, uint64_t session, const KilnItemsClientEquip& eq, uint64_t now, uint32_t* id) {
+        Entry e;
+        e.kind = EntryKind::Equip;
+        e.equip = eq;
+        return add_entry(owner, session, e, now, id);
     }
 
     // Moves queued past KILN_ITEMS_CLIENT_QUEUE_MS end TIMEOUT.
@@ -188,7 +241,22 @@ public:
         return n;
     }
 
-    // 1 when the caller's move was queued (now CANCELLED).
+    uint32_t drop_kind(EntryKind kind, uint32_t state) {
+        uint32_t n = 0;
+        for (auto it = queued_.begin(); it != queued_.end();) {
+            if (it->kind != kind) {
+                ++it;
+                continue;
+            }
+            Entry e = *it;
+            it = queued_.erase(it);
+            finish(e, state, 0);
+            ++n;
+        }
+        return n;
+    }
+
+    // 1 when the caller's move or equip was queued (now CANCELLED).
     uint32_t cancel(KilnOwner owner, uint32_t id) {
         for (auto it = queued_.begin(); it != queued_.end(); ++it)
             if (it->id == id && it->owner == owner) {
@@ -213,8 +281,30 @@ public:
     }
 
     uint32_t queued() const { return static_cast<uint32_t>(queued_.size()) + (in_flight_ ? 1u : 0u); }
+    uint32_t queued_moves() const { return queued_of(EntryKind::Move); }
+    uint32_t queued_equips() const { return queued_of(EntryKind::Equip); }
 
 private:
+    KilnResult add_entry(KilnOwner owner, uint64_t session, Entry e, uint64_t now, uint32_t* id) {
+        expire(now);
+        if (queued() >= KILN_ITEMS_CLIENT_MAX_QUEUED) return KILN_ITEMS_CLIENT_ERR_BUSY;
+        e.id = next_id_++;
+        if (!next_id_) next_id_ = 1;  // ids never 0
+        e.owner = owner;
+        e.session = session;
+        e.at_ms = now;
+        queued_.push_back(e);
+        *id = e.id;
+        return KILN_OK;
+    }
+
+    uint32_t queued_of(EntryKind kind) const {
+        uint32_t n = (in_flight_ && flight_.kind == kind) ? 1u : 0u;
+        for (const Entry& e : queued_)
+            if (e.kind == kind) ++n;
+        return n;
+    }
+
     std::deque<Entry> queued_, done_;
     Entry flight_{};
     bool in_flight_ = false, any_sent_ = false;
