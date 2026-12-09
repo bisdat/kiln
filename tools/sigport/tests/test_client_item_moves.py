@@ -10,7 +10,7 @@ finds it at run time in UiDispatch's two jump tables (native/services/items/clie
 check, on each build: the fragment resolves once with the offsets Quick Deposit compiled in for 26430625, the event offsets
 are the reflection's, and the jump tables lead exactly one command id to the transfer case (0x2c, then 0x30).
 
-    KILN_CLIENT_ITEM_MOVES_EXES=<26430625 copy>:<27054636 copy>:<27063612 copy>:<27093864 copy> \\
+    KILN_CLIENT_ITEM_MOVES_EXES=<26430625 copy>:...:<27093864 copy>:<27234833 copy> \\
         python3 -I -m unittest tools/sigport/tests/test_client_item_moves.py
 (any subset of the three, in any order; each is matched to its build by its sha256)
 """
@@ -39,6 +39,7 @@ BUILDS = {
     27054636: ("9dc2f50dbc4e1734e75bdfc1f76cba141e5013529fa2b6b3f1af04398470253c", 0x30, 0x358E0, 0x480AF0),
     27063612: ("20f1d447dffba3f027295ce8923296305b3ca7cd3db7e582c6030b958c306e9d", 0x30, 0x358E0, 0x480AF0),
     27093864: ("12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33", 0x30, 0x358E0, 0x480AF0),
+    27234833: ("598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6", 0x30, 0x358E0, 0x480AF0),
 }
 # capture -> the event field the service checks it against by name (client_items.cpp kEventFields)
 EVENT_FIELDS = {"clientitems/event.player": "playerEntityId", "clientitems/event.target": "targetInventoryId",
@@ -107,7 +108,7 @@ class ClientItemMovesSignatures(unittest.TestCase):
     def setUpClass(cls):
         paths = [p for p in os.environ.get(ENV, "").split(":") if p]
         if not paths:
-            raise unittest.SkipTest(f"set {ENV} to read-only copies of enshrouded.exe 26430625 / 27054636 / 27063612 / 27093864")
+            raise unittest.SkipTest(f"set {ENV} to read-only copies of enshrouded.exe 26430625 / 27054636 / 27063612 / 27093864 / 27234833")
         cls.exes = {}
         for p in paths:
             sha = hashlib.sha256(Path(p).read_bytes()).hexdigest()

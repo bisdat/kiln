@@ -788,6 +788,21 @@ int main(int argc, char** argv) {
             CHECK(nn.build.rows == nb.build.rows);
             std::printf("regmap server 27094742: %zu rows, the same as 27054986's: %s\n", nn.build.rows.size(),
                         nn.build.rows == nb.build.rows ? "yes" : "no");
+            // server 27235125 (41bef056, game build 1321983): its own lab proof plus drops.entries carry on identical
+            // DefaultInventoryResource layout 0xb68d740d and 422 archive blobs; every row as on 27094742
+            map::RegMap ns4;
+            std::vector<std::string> e7;
+            CHECK(map::load_dir(argv[1], "server", "41bef0566eefafc2c40e44d40d3c95249c718958f11a4677980a063e9fa35ea3", &ns4, &e7));
+            for (const std::string& e : e7) std::printf("  regmap 27235125: %s\n", e.c_str());
+            CHECK(e7.empty());
+            CHECK(ns4.has_build && ns4.build.verified && ns4.build.side == "server" && ns4.build.game_build == "1321983");
+            CHECK(ns4.build.regmap_digest == ns4.common_digest);
+            CHECK(ns4.mapping("difficultyPresets", "fishingDifficulty", &why) == Mapping::Unmapped && why.find("Unmapped: ") == 0);
+            CHECK(ns4.mapping("items", "toolWear", &why) == Mapping::Mapped);
+            CHECK(ns4.mapping("drops", "entries", &why) == Mapping::Mapped);
+            CHECK(ns4.build.rows == nn.build.rows);
+            std::printf("regmap server 27235125: %zu rows, the same as 27094742's: %s\n", ns4.build.rows.size(),
+                        ns4.build.rows == nn.build.rows ? "yes" : "no");
         }
         // client 27054636 (9dc2f50d, the same game build): mirrored from that server record (kilnctl regproof --mirror, owner
         // ruling: no client is run for a proof) with the client offline proof of the client-local rows. Every row as on
@@ -854,6 +869,21 @@ int main(int argc, char** argv) {
             CHECK(nj.mapping("knowledge", "skillPoints", &why) == Mapping::Mapped);
             std::printf("regmap client 27093864: %zu rows, the same as 27063612's: %s\n", nj.build.rows.size(),
                         differ_j == 0 ? "yes" : "no");
+            // client 27234833 (598f0973, game build 1321983 = server 27235125's): mirrored from server 27235125's
+            // record with client offline proof; every row as on 27093864
+            map::RegMap nc5;
+            std::vector<std::string> e8;
+            CHECK(map::load_dir(argv[1], "client", "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6", &nc5, &e8));
+            for (const std::string& e : e8) std::printf("  regmap client 27234833: %s\n", e.c_str());
+            CHECK(e8.empty());
+            CHECK(nc5.has_build && nc5.build.verified && nc5.build.side == "client" && nc5.build.game_build == "1321983");
+            CHECK(nc5.build.regmap_digest == nc5.common_digest);
+            CHECK(nc5.mapping("difficultyPresets", "fishingDifficulty", &why) == Mapping::Unproven && why.find("1321983") != std::string::npos);
+            CHECK(nc5.mapping("items", "toolWear", &why) == Mapping::Mapped);
+            CHECK(nc5.mapping("drops", "entries", &why) == Mapping::Mapped);
+            CHECK(nc5.build.rows == nj.build.rows);
+            std::printf("regmap client 27234833: %zu rows, the same as 27093864's: %s\n", nc5.build.rows.size(),
+                        nc5.build.rows == nj.build.rows ? "yes" : "no");
         }
         std::printf("regmap: %zu registries loaded from %s\n", rm.registries.size(), argv[1]);
     }

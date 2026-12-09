@@ -45,9 +45,11 @@ SHA = "5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77"    # cl
 SHA2 = "9dc2f50dbc4e1734e75bdfc1f76cba141e5013529fa2b6b3f1af04398470253c"   # client 27054636
 SHA3 = "20f1d447dffba3f027295ce8923296305b3ca7cd3db7e582c6030b958c306e9d"   # client 27063612
 SHA4 = "12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33"   # client 27093864
+SHA5 = "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6"   # client 27234833
 SERVERS = {"f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2",  # 26430253
            "d6037fd60049a7f4a596f8d5015441e27ffa8d607893ed57231d8cb1c08a3605",  # 27054986
-           "3eda8e4e573afc5cea38620d1cc00edfc9944ccab1dc2a9fe8360dfe7c3ed956"}  # 27094742
+           "3eda8e4e573afc5cea38620d1cc00edfc9944ccab1dc2a9fe8360dfe7c3ed956",  # 27094742
+           "41bef0566eefafc2c40e44d40d3c95249c718958f11a4677980a063e9fa35ea3"}  # 27235125
 NAMES = ("ui/EntityNavTabs", "ui/EntityNavNpcTabs", "ui/EntityNavStationTabs", "ui/EntityNavNpcLoop",
          "ui/EntityNavStationLoop", "ui/EntityNavPush", "ui/EntityNavHeader", "ui/EntityNavHeaderLoop",
          "ui/EntityNavButton", "ui/EntityNavButtonSelected", "ui/EntityNavButtonText", "ui/EntityNavButtonBadge",
@@ -75,6 +77,7 @@ BUILDS = {
     SHA2: build(0xD3D270, 0xD3DBDA, 0xD3D9CE, 0xD3DD7B, 0xD3DB97, 0xD85160, 0xBF500B, 0xBF5460, 0xCFBFE0, 5),
     SHA3: build(0xD3D120, 0xD3DA8A, 0xD3D87E, 0xD3DC2B, 0xD3DA47, 0xD85050, 0xBF4FAB, 0xBF5400, 0xCFBE70, 5),
     SHA4: build(0xD3D770, 0xD3E0DA, 0xD3DECE, 0xD3E27B, 0xD3E097, 0xD856E0, 0xBF551B, 0xBF5970, 0xCFC4C0, 5),
+    SHA5: build(0xD3D9F0, 0xD3E35A, 0xD3E14E, 0xD3E4FB, 0xD3E317, 0xD85960, 0xBF579B, 0xBF5BF0, 0xCFC740, 5),
 }
 
 
@@ -150,7 +153,7 @@ def cases(client, server):
         # ---- resolution ----
 
         def test_pinned_images(self):
-            self.assertIn(self.sha, BUILDS, "the client exe is client 26430625, 27054636, 27063612 or 27093864")
+            self.assertIn(self.sha, BUILDS, "the client exe is client 26430625, 27054636, 27063612, 27093864 or 27234833")
             with server.open("rb") as stream:
                 self.assertIn(hashlib.file_digest(stream, "sha256").hexdigest(), SERVERS)
             self.assertFalse(self.tree.problems, self.tree.problems)
@@ -195,7 +198,7 @@ def cases(client, server):
         def test_measured_build_qualification(self):
             gate = self.doc["features"][FEATURE]["qualification"]
             self.assertEqual((gate.get("side"), gate.get("level")), ("client", "static"))
-            self.assertEqual([b["exe_sha256"] for b in gate["builds"]], [SHA, SHA2, SHA3, SHA4])
+            self.assertEqual([b["exe_sha256"] for b in gate["builds"]], [SHA, SHA2, SHA3, SHA4, SHA5])
             for b in gate["builds"]:
                 with self.subTest(build=b["steam_build"]):
                     self.assertEqual(b["constants"], VALUES)

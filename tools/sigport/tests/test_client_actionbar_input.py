@@ -11,7 +11,7 @@ when the slot changes, writes data.actionbarSelectionAction (index, then the ver
 observation point sits after the sample and before the message, so a zero written there is the game's own "no selection
 input" for every binding.
 
-    KILN_ACTIONBAR_CLIENT_EXES=<26430625 copy>:<27054636 copy>:<27063612 copy>:<27093864 copy> \\
+    KILN_ACTIONBAR_CLIENT_EXES=<26430625 copy>:...:<27093864 copy>:<27234833 copy> \\
         python3 -I -m unittest tools/sigport/tests/test_client_actionbar_input.py
 (any subset, in any order; each is matched to its build by its sha256)
 """
@@ -44,6 +44,8 @@ BUILDS = {
                (0x3B41F1, 0x3B41FE), 0x249440, (0x880B41, 0x880BDA, 0x880D1B)),
     27093864: ("12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33", 0x5AC, 0x3B40A0, 0x3B4288,
                (0x3B4321, 0x3B432E), 0x249570, (0x880C41, 0x880CDA, 0x880E1B)),
+    27234833: ("598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6", 0x5AC, 0x3B4200, 0x3B43E8,
+               (0x3B4481, 0x3B448E), 0x249570, (0x881031, 0x8810CA, 0x88120B)),
 }
 
 

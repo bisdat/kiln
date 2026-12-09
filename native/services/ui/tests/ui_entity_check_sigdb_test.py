@@ -50,13 +50,15 @@ CSHA = "5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77"     # 
 C2SHA = "9dc2f50dbc4e1734e75bdfc1f76cba141e5013529fa2b6b3f1af04398470253c"    # client 27054636
 C3SHA = "20f1d447dffba3f027295ce8923296305b3ca7cd3db7e582c6030b958c306e9d"    # client 27063612 (hotfix: 27054636's code moved)
 C4SHA = "12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33"    # client 27093864 (hotfix: 27063612's code moved)
+C5SHA = "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6"    # client 27234833 (27093864's code moved)
 SSHA = "f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2"     # server 26430253
 S2SHA = "d6037fd60049a7f4a596f8d5015441e27ffa8d607893ed57231d8cb1c08a3605"    # server 27054986
 S3SHA = "3eda8e4e573afc5cea38620d1cc00edfc9944ccab1dc2a9fe8360dfe7c3ed956"    # server 27094742 (hotfix: 27054986's code)
-SERVER_BUILDS = {SSHA: 26430253, S2SHA: 27054986, S3SHA: 27094742}
-CLIENT_BUILDS = {CSHA: 26430625, C2SHA: 27054636, C3SHA: 27063612, C4SHA: 27093864}
+S4SHA = "41bef0566eefafc2c40e44d40d3c95249c718958f11a4677980a063e9fa35ea3"    # server 27235125 (27094742's code moved)
+SERVER_BUILDS = {SSHA: 26430253, S2SHA: 27054986, S3SHA: 27094742, S4SHA: 27235125}
+CLIENT_BUILDS = {CSHA: 26430625, C2SHA: 27054636, C3SHA: 27063612, C4SHA: 27093864, C5SHA: 27234833}
 # the code generation of each exe: client 26430625 carries server 26430253's code, client 27054636 server 27054986's
-GENERATION = {CSHA: 1, SSHA: 1, C2SHA: 2, S2SHA: 2, C3SHA: 2, S3SHA: 2, C4SHA: 2}
+GENERATION = {CSHA: 1, SSHA: 1, C2SHA: 2, S2SHA: 2, C3SHA: 2, S3SHA: 2, C4SHA: 2, C5SHA: 2, S4SHA: 2}
 
 # The resolved names of each exe. NAMES have a pattern of their own; CAPTURED come from another anchor's rel32 hole.
 NAMES = {
@@ -90,12 +92,24 @@ NAMES = {
             "ui/EntityCheckLockRules": 0x2C849C, "ui/EntityCheckLockWater": 0x2C857B, "ui/EntityCheckLockSuccess": 0x2C85E3,
             "ui/EntityCheckBuffLock": 0x2A9230, "ui/EntityCheckToggleLock": 0x2A92D0, "ui/EntityCheckDaytimeLock": 0x2A9300,
             "ui/EntityCheckPermissions": 0x3BD610, "ui/EntityCheckGuidToSeq": 0x2259A0, "ui/EntityCheckOpenHud": 0x267CE0},
+    C5SHA: {"ui/EntityCheckQuery": 0x2AD240, "ui/EntityCheckQueryHook": 0x2AD3FD, "ui/EntityCheckCandidateCall": 0x2AD933,
+            "ui/EntityCheckCandidate": 0x2A8410, "ui/EntityCheckGeometry": 0x2A88B4, "ui/EntityCheckRefusal": 0x2A8D7A,
+            "ui/EntityCheckTracks": 0x2A8703, "ui/EntityCheckLock": 0x2C8340, "ui/EntityCheckLockOffer": 0x2C849D,
+            "ui/EntityCheckLockRules": 0x2C858C, "ui/EntityCheckLockWater": 0x2C866B, "ui/EntityCheckLockSuccess": 0x2C86D3,
+            "ui/EntityCheckBuffLock": 0x2A9320, "ui/EntityCheckToggleLock": 0x2A93C0, "ui/EntityCheckDaytimeLock": 0x2A93F0,
+            "ui/EntityCheckPermissions": 0x3BD770, "ui/EntityCheckGuidToSeq": 0x2259F0, "ui/EntityCheckOpenHud": 0x267CE0},
     S2SHA: {"ui/EntityCheckQuery": 0xA9130, "ui/EntityCheckQueryHook": 0xA92ED, "ui/EntityCheckCandidateCall": 0xA9823,
             "ui/EntityCheckCandidate": 0xA46E0, "ui/EntityCheckGeometry": 0xA4B84, "ui/EntityCheckRefusal": 0xA504A,
             "ui/EntityCheckTracks": 0xA49D3, "ui/EntityCheckLock": 0xB2250, "ui/EntityCheckLockOffer": 0xB23AD,
             "ui/EntityCheckLockRules": 0xB249C, "ui/EntityCheckLockWater": 0xB257B, "ui/EntityCheckLockSuccess": 0xB25E3,
             "ui/EntityCheckBuffLock": 0xA55F0, "ui/EntityCheckToggleLock": 0xA5690, "ui/EntityCheckDaytimeLock": 0xA56C0,
             "ui/EntityCheckPermissions": 0x166280, "ui/EntityCheckGuidToSeq": 0x41550},
+    S4SHA: {"ui/EntityCheckQuery": 0xA9120, "ui/EntityCheckQueryHook": 0xA92DD, "ui/EntityCheckCandidateCall": 0xA9813,
+            "ui/EntityCheckCandidate": 0xA46D0, "ui/EntityCheckGeometry": 0xA4B74, "ui/EntityCheckRefusal": 0xA503A,
+            "ui/EntityCheckTracks": 0xA49C3, "ui/EntityCheckLock": 0xB2240, "ui/EntityCheckLockOffer": 0xB239D,
+            "ui/EntityCheckLockRules": 0xB248C, "ui/EntityCheckLockWater": 0xB256B, "ui/EntityCheckLockSuccess": 0xB25D3,
+            "ui/EntityCheckBuffLock": 0xA55E0, "ui/EntityCheckToggleLock": 0xA5680, "ui/EntityCheckDaytimeLock": 0xA56B0,
+            "ui/EntityCheckPermissions": 0x166270, "ui/EntityCheckGuidToSeq": 0x41550},
 }
 NAMES[S3SHA] = dict(NAMES[S2SHA])  # server 27094742: the same code at the same addresses as 27054986
 # kiln#181: the offer-byte JE is at +0xa2 in every measured candidate (the null-offer check precedes it).
@@ -117,12 +131,18 @@ CAPTURED = {
     C4SHA: {"ui/EntityCheckIterEntity": 0x9C63D0, "ui/EntityCheckDaytimeRange": 0xEC38E0,
             "ui/EntityCheckDaytimeDay": 0xEC3920, "ui/EntityCheckDaytimeNight": 0xEC5910,
             "ui/EntityCheckSequence": 0xEAC1C0},
+    C5SHA: {"ui/EntityCheckIterEntity": 0x9C6640, "ui/EntityCheckDaytimeRange": 0xEC3C10,
+            "ui/EntityCheckDaytimeDay": 0xEC3C50, "ui/EntityCheckDaytimeNight": 0xEC5C40,
+            "ui/EntityCheckSequence": 0xEAC4F0},
     S2SHA: {"ui/EntityCheckIterEntity": 0x65F480, "ui/EntityCheckDaytimeRange": 0x95B2E0,
             "ui/EntityCheckDaytimeDay": 0x95B320, "ui/EntityCheckDaytimeNight": 0x95D310,
             "ui/EntityCheckSequence": 0x943AB0},
     S3SHA: {"ui/EntityCheckIterEntity": 0x65F620, "ui/EntityCheckDaytimeRange": 0x95B870,
             "ui/EntityCheckDaytimeDay": 0x95B8B0, "ui/EntityCheckDaytimeNight": 0x95D8A0,
             "ui/EntityCheckSequence": 0x944040},
+    S4SHA: {"ui/EntityCheckIterEntity": 0x65F4B0, "ui/EntityCheckDaytimeRange": 0x95B700,
+            "ui/EntityCheckDaytimeDay": 0x95B740, "ui/EntityCheckDaytimeNight": 0x95D730,
+            "ui/EntityCheckSequence": 0x943ED0},
 }
 # the sequence lookup is captured from ui/EntityCheckTracks: its body is not unique (an identical lookup of another
 # registry type). The game's calls of what Kiln calls or resumes at: each must equal its body-pinned twin.
@@ -138,7 +158,7 @@ for _sha, _names in CAPTURED.items():
     _names.update({twin: NAMES[_sha][body] for twin, body in TWINS.items()})
 CLIENT_ONLY = {"ui/EntityCheckOpenHud"}
 # The strategy each exe's code matches, where a symbol has one per code shape (find[1]: server 27054986's).
-STRATEGY = {name: {CSHA: 0, SSHA: 0, S2SHA: 1, C2SHA: 1, C3SHA: 1, S3SHA: 1, C4SHA: 1}
+STRATEGY = {name: {CSHA: 0, SSHA: 0, S2SHA: 1, C2SHA: 1, C3SHA: 1, S3SHA: 1, C4SHA: 1, C5SHA: 1, S4SHA: 1}
             for name in ("ui/EntityCheckQueryHook", "ui/EntityCheckCandidateCall", "ui/EntityCheckGeometry")}
 _COMMON = {"ui/entity_check.perm": 0xF88, "ui/entity_check.offer_offered": 0x2D,
            "ui/entity_check.offer_override": 0xC, "ui/entity_check.offer_default": 0x8,
@@ -161,7 +181,9 @@ CONSTANTS = {CSHA: {**_COMMON, "ui/entity_check.player": 0xF90, "ui/entity_check
              C2SHA: {**_COMMON, "ui/entity_check.player": 0xF98, "ui/entity_check.block": 0xE0},
              C3SHA: {**_COMMON, "ui/entity_check.player": 0xF98, "ui/entity_check.block": 0xE0},
              C4SHA: {**_COMMON, "ui/entity_check.player": 0xF98, "ui/entity_check.block": 0xE0},
-             S3SHA: {**_COMMON, "ui/entity_check.player": 0xF98, "ui/entity_check.block": 0xE0}}
+             C5SHA: {**_COMMON, "ui/entity_check.player": 0xF98, "ui/entity_check.block": 0xE0},
+             S3SHA: {**_COMMON, "ui/entity_check.player": 0xF98, "ui/entity_check.block": 0xE0},
+             S4SHA: {**_COMMON, "ui/entity_check.player": 0xF98, "ui/entity_check.block": 0xE0}}
 CLIENT_CONSTANTS = {"ui/entity_check.open_hud": 0x30F29E01, "ui/entity_check.open_hud_screen": 0x60}
 UNSCOPED = {"ui/EntityCheckQuery", "ui/EntityCheckCandidate", "ui/EntityCheckLock", "ui/EntityCheckBuffLock",
             "ui/EntityCheckToggleLock", "ui/EntityCheckDaytimeLock", "ui/EntityCheckPermissions",
@@ -189,7 +211,9 @@ LAYOUT = {CSHA: dict(_OLD, event_walk=0x217680, track=0xE8B790), SSHA: dict(_OLD
           C2SHA: dict(_NEW, event_walk=0x219AF0, track=0xEAB160, daytime_slot=0x418),
           C3SHA: dict(_NEW, event_walk=0x219AF0, track=0xEABC40, daytime_slot=0x418),
           C4SHA: dict(_NEW, event_walk=0x219C20, track=0xEAC2D0, daytime_slot=0x418),
-          S3SHA: dict(_NEW, event_walk=0x35450, daytime_slot=0x418)}
+          C5SHA: dict(_NEW, event_walk=0x219C70, track=0xEAC600, daytime_slot=0x418),
+          S3SHA: dict(_NEW, event_walk=0x35450, daytime_slot=0x418),
+          S4SHA: dict(_NEW, event_walk=0x35450, daytime_slot=0x418)}
 # since 0.2.0-dev.32.16: the candidate test's spark refusal (+0xb2: its last rule's test, then out = {0x1e, 0, 0, 0}) and
 # the event walk (the whole function, the same bytes on every exe but one call's rel32) anchor their captures
 for _sha, _names in NAMES.items():
@@ -311,8 +335,8 @@ def cases(client, server):
         # ---- resolution ----
 
         def test_pinned_images(self):
-            self.assertIn(self.sha["c"], CLIENT_BUILDS, "the client exe is client 26430625, 27054636, 27063612 or 27093864")
-            self.assertIn(self.sha["s"], SERVER_BUILDS, "the server exe is server 26430253, 27054986 or 27094742")
+            self.assertIn(self.sha["c"], CLIENT_BUILDS, "the client exe is client 26430625, 27054636, 27063612, 27093864 or 27234833")
+            self.assertIn(self.sha["s"], SERVER_BUILDS, "the server exe is server 26430253, 27054986, 27094742 or 27235125")
 
         def test_resolution_is_unique_and_function_scoped(self):
             self.known()
@@ -383,14 +407,14 @@ def cases(client, server):
             server = json.loads((ROOT / "sigdb/symbols/server.d/ui-entity-check.json").read_text())
             gate = server["features"][FEATURE]["qualification"]
             self.assertEqual((gate["side"], gate["level"]), ("server", "static"))
-            self.assertEqual(qualified(gate), [SSHA, S2SHA, S3SHA])
-            self.assertEqual([b["steam_build"] for b in gate["builds"]], [SERVER_BUILDS[SSHA], SERVER_BUILDS[S2SHA], SERVER_BUILDS[S3SHA]])
+            self.assertEqual(qualified(gate), [SSHA, S2SHA, S3SHA, S4SHA])
+            self.assertEqual([b["steam_build"] for b in gate["builds"]], [SERVER_BUILDS[SSHA], SERVER_BUILDS[S2SHA], SERVER_BUILDS[S3SHA], SERVER_BUILDS[S4SHA]])
             for b in gate["builds"]:
                 with self.subTest(server=b["steam_build"]):
                     self.assertEqual(b["constants"], CONSTANTS[b["exe_sha256"]])
             gate = self.frag["c"]["features"][FEATURE]["qualification"]
-            self.assertEqual((gate["side"], gate["level"], qualified(gate)), ("client", "static", [CSHA, C2SHA, C3SHA, C4SHA]))
-            self.assertEqual([b["steam_build"] for b in gate["builds"]], [CLIENT_BUILDS[CSHA], CLIENT_BUILDS[C2SHA], CLIENT_BUILDS[C3SHA], CLIENT_BUILDS[C4SHA]])
+            self.assertEqual((gate["side"], gate["level"], qualified(gate)), ("client", "static", [CSHA, C2SHA, C3SHA, C4SHA, C5SHA]))
+            self.assertEqual([b["steam_build"] for b in gate["builds"]], [CLIENT_BUILDS[CSHA], CLIENT_BUILDS[C2SHA], CLIENT_BUILDS[C3SHA], CLIENT_BUILDS[C4SHA], CLIENT_BUILDS[C5SHA]])
             for b in gate["builds"]:
                 with self.subTest(client=b["steam_build"]):
                     self.assertEqual(b["constants"], {**CONSTANTS[b["exe_sha256"]], **CLIENT_CONSTANTS})
@@ -942,7 +966,7 @@ def cases(client, server):
             self.assertIn("e.qualified = [](const char* f, std::string* why) { return sigdb::qualified(f, why); };", source)
             named = set(re.findall(r'"(ui/[A-Za-z0-9_.]+)"', source))
             consts = set(CONSTANTS[SSHA])
-            for sha in (S2SHA, CSHA, C2SHA, C3SHA, C4SHA):
+            for sha in (S2SHA, S3SHA, S4SHA, CSHA, C2SHA, C3SHA, C4SHA, C5SHA):
                 self.assertEqual(set(CONSTANTS[sha]), consts)
             self.assertEqual(named, {"ui/EntityCheckQueryHook", "ui/EntityCheckCandidate", "ui/EntityCheckGeometry",
                                      "ui/EntityCheckOffered",

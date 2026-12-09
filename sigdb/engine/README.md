@@ -21,6 +21,7 @@ byte-identical in the 1.7.9 fork pin d8a394bc. Kiln's own ports (below) are the 
 | `server/27054986.json` | c8f720079a25d9c4ffc21e56ac7263c79e4d9653191e066a7b28bfbc7f877547 | enshrouded_server.exe | d6037fd6…3605 | 1796113531 | 31444992 | Kiln's static port of `server/26430253.json` (2026-12-01) |
 | `server/27094742.json` | d1d9b389c105912c0217bc249a94c19194d53eb428ba9ce9c55c57f2a16e82d9 | enshrouded_server.exe | 3eda8e4e…d956 | 1796228137 | 31440896 | Kiln's static port of `server/27054986.json` (2026-12-03) |
 | `client/27093864.json` | 6fdac2c91673b9bde2ed7822bed85e8b137846b8169d5b4bd01cc3ad05377e34 | enshrouded.exe | 12360f80…bc33 | 1796228141 | 44544000 | Kiln's static port of `client/27063612.json` (2026-12-03) |
+| `server/27235125.json` | 24e49a88a24a77e87bb090f48ee0b87cfe1cc38b68b4e4895e49f31a46e93915 | enshrouded_server.exe | 41bef056…5ea3 | 1796740909 | 31444992 | Kiln's static port of `server/27094742.json` (2026-12-09) |
 
 One section is Kiln's own, not ShroudForge's: `engineCalls`, the reviewed engine calls of that exact build. It is added
 only by the change that brings the service calling it, and the rest of the file stays verbatim (format and review
@@ -118,3 +119,14 @@ compare the two leaf by leaf and take ShroudForge's.
   there. The three attribute-program interpreters moved by +0x130, the same code but for relocated references and their
   case tables' entries. Profile fork commit ef92637c on branch kiln-dev32.13-client-27093864 (from a00c96b9, local, not
   pushed), evidence `docs/evidence/runtime/2026-12-03-port-client-27093864.en.md` there. Static only, as for 27063612.
+- `server/27235125.json` (dedicated server build 27235125, game build 1321983, 2026-12-09): from `server/27094742.json`.
+  No layout value changed; 17 addresses moved (5 of the change tracker and thread registry, 2 owner vtables, 3 resource
+  and thread callbacks, 4 of the GameSettings contract, 3 system-dependency functions). ShroudForge's rebase proved 161
+  fields and `port.py` completed `valueCountOffset` (20, unchanged) by `format`. `validate.py` passes on the exact exe
+  (92 checks). Lab 2026-12-09 (`dev32-s27235125`, anonymous SteamCMD copy, 0.2.0-dev.32.30 pack): `kiln.engine` and
+  ShroudForge's bundled runtime (`1.8.2 kiln.6142cb4`) both select exact profile `enshrouded-server-27235125`
+  (`engine.*` 5/5 available, `settings-test` 77 PASS 0 FAIL, `registry-world-test` 16/0).
+- `client/27234833.json` (game client build 27234833, game build 1321983, 2026-12-09, the same game build as server
+  27235125): from `client/27093864.json`. No layout value changed; 19 addresses moved (5 of the change tracker and
+  thread registry, 4 owner vtables/root, 3 resource and thread callbacks, 4 of the GameSettings contract, 3
+  system-dependency functions). `validate.py` passes on the exact exe (96 checks). Static port only, as for 27093864.

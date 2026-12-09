@@ -43,7 +43,10 @@ BUILDS = {"5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77":
           {"emf/ChatClientSend": 0xED1B50, "emf/ClientOutboxFlush": 0x8782D0, "chat/ChatLogAdd": 0xE8E660},
           # client hotfix 27093864: 27063612's code moved
           "12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33":
-          {"emf/ChatClientSend": 0xED21E0, "emf/ClientOutboxFlush": 0x8783D0, "chat/ChatLogAdd": 0xE8ECF0}}
+          {"emf/ChatClientSend": 0xED21E0, "emf/ClientOutboxFlush": 0x8783D0, "chat/ChatLogAdd": 0xE8ECF0},
+          # client 27234833: 27093864's code moved
+          "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6":
+          {"emf/ChatClientSend": 0xED2510, "emf/ClientOutboxFlush": 0x8787C0, "chat/ChatLogAdd": 0xE8F020}}
 
 
 def cases(client):
@@ -58,7 +61,7 @@ def cases(client):
             cls.symbols, cls.constants, cls.features = cls.full.run()
 
         def test_pinned_image(self):
-            self.assertIn(self.sha, BUILDS, "client 26430625, 27054636, 27063612 or 27093864")
+            self.assertIn(self.sha, BUILDS, "client 26430625, 27054636, 27063612, 27093864 or 27234833")
 
         def test_resolution_and_the_chat_slot(self):
             self.assertIn(FEATURE, self.tree.doc["features"])

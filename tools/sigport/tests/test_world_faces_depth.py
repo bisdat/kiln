@@ -9,7 +9,7 @@ command of its own the way the DLSS branch writes its command 0x2c; its CmdExecu
 command runs. The S5 scope rule: every name the fragment adds is an input of ui.world_faces.depth only, and losing any
 of them holds exactly that feature (upscale.swap and every other feature keep their state).
 
-    KILN_WORLD_FACES_CLIENT_EXES=<26430625 copy>:<27054636 copy>:<27063612 copy>:<27093864 copy> \\
+    KILN_WORLD_FACES_CLIENT_EXES=<26430625 copy>:...:<27093864 copy>:<27234833 copy> \\
         python3 -I -m unittest discover -s tools/sigport/tests -p test_world_faces_depth.py
 (any subset, any order; matched to its build by sha256. Without the variable the copies under
 /mnt/Dongus/kiln-wave/sfi/out/binaries are read when they exist.)
@@ -38,6 +38,7 @@ BUILDS = {
     27054636: ("9dc2f50dbc4e1734e75bdfc1f76cba141e5013529fa2b6b3f1af04398470253c", 0x11C519, 0x4EDD0, 0x11C2D9, 0x11C39B, 0x11C020),
     27063612: ("20f1d447dffba3f027295ce8923296305b3ca7cd3db7e582c6030b958c306e9d", 0x11C519, 0x4EDD0, 0x11C2D9, 0x11C39B, 0x11C020),
     27093864: ("12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33", 0x11C409, 0x4EDD0, 0x11C1C9, 0x11C28B, 0x11BF10),
+    27234833: ("598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6", 0x11C459, 0x4EDD0, 0x11C219, 0x11C2DB, 0x11BF60),
 }
 # the same on every measured client
 CONSTANTS = {

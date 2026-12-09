@@ -48,13 +48,15 @@ BUILDS = {
                0xd51b70, 0xbbc788, 0xbbd5da, 0xbffab5, 0xbfdf4c, 0xd517d0),
     27093864: ("12360f808cd3116e4169269e7f8ffd012cdb37ed38956c8dbfebf3bc0bb4bc33", "inline",
                0xd52200, 0xbbcce8, 0xbbdb3a, 0xc00025, 0xbfe4bc, 0xd51e60),
+    27234833: ("598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6", "inline",
+               0xd52480, 0xbbcf68, 0xbbddba, 0xc002a5, 0xbfe73c, 0xd520e0),
 }
 NAMES = ("stations/client.UiAvailableCount", "stations/client.AvailableRowRet1", "stations/client.AvailableRowRet2",
          "stations/client.AvailableListRet", "stations/client.AvailableOptionRet", "stations/client.UiFixedSlotsCount")
 CONSTANTS = {"stations/client.menu.stock_flag": 0x25, "stations/client.option.menu_slot": 0x658}  # every measured client
 BLOCK = 296  # the inlined count's strategy: from the flag test to the join
 RELOCATED = 11  # the join's two instructions a mid hook moves (mov r12d,[r14+0x28]; mov rax,[r15+0xc8])
-SERVERS = (26430253, 27054986, 27094742)
+SERVERS = (26430253, 27054986, 27094742, 27235125)
 
 
 def exes(many, one, defaults):
