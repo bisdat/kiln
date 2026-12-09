@@ -874,34 +874,30 @@ TEST_CASE("lua 1.6: emf.tell and emf.broadcast reach the core; world:name gives 
     CHECK(replied("all false"));
 }
 
-TEST_CASE("lua 1.6: a script may send 30 chat lines in 10 s (said once in the log), then a new window") {
-    Rig r(L"tell_limit");
+TEST_CASE("lua 1.6: a burst of chat lines is sent whole (no per-script line budget)") {
+    Rig r(L"tell_burst");
     add_script(r.dir, "tm",
                "emf.command('go', '', function(w)\n"
                "  local n = 0\n"
-               "  for i = 1, 35 do if emf.tell(w, 1, 'line ' .. i) then n = n + 1 end end\n"
+               "  for i = 1, 100 do if emf.tell(w, 1, 'line ' .. i) then n = n + 1 end end\n"
                "  emf.reply('sent ' .. n .. ' ' .. tostring(emf.broadcast('x')))\n"
                "end)\n"
                "emf.command('ten', '', function(w) emf.reply('ten ' .. tostring(emf.tell(w, 1, 'a\\nb\\nc\\nd\\ne\\nf\\ng\\nh\\ni\\nj\\nk\\nl'))) end)\n");
     Host host(&r.api, r.dir);
-    uint64_t now = 100000;
-    host.set_clock([&now] { return now; });
     host.load_all();
     r.run_command("tm.go");
-    CHECK(replied("sent 30 false"));
-    int said = 0;
-    for (const auto& l : r.fake.log) said += l.find("more than 30 chat lines in 10 s") != std::string::npos;
-    CHECK(said == 1);
-    now += 10000;
+    CHECK(replied("sent 100 true"));
+    CHECK(r.fake.tells.size() == 100u);
+    for (const auto& l : r.fake.log) CHECK(l.find("chat lines in 10 s") == std::string::npos);
     r.fake.replies.clear();
-    r.run_command("tm.ten");  // 12 lines count as 11 (the core sends 10 and a "...")
+    r.run_command("tm.ten");  // the same 10 s: more lines still go out
     CHECK(replied("ten true"));
     r.fake.replies.clear();
     r.run_command("tm.go");
-    CHECK(replied("sent 19 false"));
+    CHECK(replied("sent 100 true"));
 }
 
-TEST_CASE("lua 1.6: chat lines the core refused use none of the script's 30 lines") {
+TEST_CASE("lua 1.6: chat lines the core refused are not counted as sent") {
     Rig r(L"tell_refused");
     add_script(r.dir, "tr",
                "emf.command('go', '', function(w)\n"
@@ -911,17 +907,15 @@ TEST_CASE("lua 1.6: chat lines the core refused use none of the script's 30 line
                "  emf.reply('sent ' .. n)\n"
                "end)\n");
     Host host(&r.api, r.dir);
-    uint64_t now = 100000;
-    host.set_clock([&now] { return now; });
     host.load_all();
     r.fake.chat_ok = false;  // the core refuses every line (players' chat off, a full outbox...)
     r.run_command("tr.go");
     CHECK(replied("sent 0"));
-    r.fake.chat_ok = true;  // the same 10 s: the script still has all 30
+    r.fake.chat_ok = true;
     r.fake.replies.clear();
     r.run_command("tr.go");
-    CHECK(replied("sent 30"));
-    CHECK(r.fake.tells.size() == 30u);
+    CHECK(replied("sent 36"));
+    CHECK(r.fake.tells.size() == 35u);
 }
 
 TEST_CASE("lua 1.6: emf.on_chat gets the world, the account as text, the entity and the line; one core listener") {
