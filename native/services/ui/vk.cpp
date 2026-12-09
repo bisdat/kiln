@@ -1086,6 +1086,7 @@ bool run_pre_overlay(VkQueue queue, const VkPresentInfoKHR* info, VkSemaphore* w
 // ---------------------------------------------------------------------------------------------------------------
 // Detours
 
+// Aliases prevent host test extractors (vk_vsync_test.sh / vk_upload_test.sh) from matching forward decls by literal return type.
 namespace rtss_decl {
 using Void = void;
 using Result = VkResult;
@@ -1786,42 +1787,57 @@ PFN_vkVoidFunction swap_in(const char* name, PFN_vkVoidFunction real) {
             R.field.compare_exchange_strong(empty, reinterpret_cast<decltype(empty)>(real));           \
         return R.field ? reinterpret_cast<PFN_vkVoidFunction>(KUI_VK_ENTRY(hk)) : nullptr;             \
     }
-    KUI_SWAP("vkDestroyInstance", destroy_instance, hk_destroy_instance)
-    KUI_SWAP("vkCreateDevice", create_device, hk_create_device)
+    // Device-level commands only (instance and global commands are resolved exclusively in hk_gipa).
     KUI_SWAP("vkDestroyDevice", destroy_device, hk_destroy_device)
     KUI_SWAP("vkGetDeviceQueue", get_queue, hk_get_queue)
     KUI_SWAP("vkGetDeviceQueue2", get_queue2, hk_get_queue2)
     KUI_SWAP("vkCreateSwapchainKHR", create_swapchain, hk_create_swapchain)
     KUI_SWAP("vkDestroySwapchainKHR", destroy_swapchain, hk_destroy_swapchain)
     KUI_SWAP("vkQueuePresentKHR", present, hk_present)
-    KUI_SWAP("vkCreateWin32SurfaceKHR", create_surface, hk_create_surface)
     if (fog_shader_on()) {  // the fog shader patch (kiln#203): only when it is on
         KUI_SWAP("vkCreateShaderModule", create_shader_module, hk_create_shader_module)
         KUI_SWAP("vkCreateComputePipelines", create_compute_pipelines, hk_create_compute_pipelines)
     }
-#undef KUI_SWAP
-    if (std::strcmp(name, "vkGetDeviceProcAddr") == 0) return real;  // the wrapped one is returned below
     return real;
 }
 
+bool is_non_device_vk(const char* name) {
+    return std::strcmp(name, "vkGetInstanceProcAddr") == 0 || std::strcmp(name, "vkCreateInstance") == 0 ||
+           std::strcmp(name, "vkDestroyInstance") == 0 || std::strcmp(name, "vkCreateDevice") == 0 ||
+           std::strcmp(name, "vkCreateWin32SurfaceKHR") == 0;
+}
+
 PFN_vkVoidFunction VKAPI_CALL hk_gdpa(VkDevice dev, const char* name) {
-    return swap_in(name, R.gdpa.load()(dev, name));
+    const auto gdpa = R.gdpa.load();
+    if (!gdpa || !dev || !name) return nullptr;
+    // Per Vulkan spec, vkGetDeviceProcAddr must return NULL for global and instance-level commands.
+    if (is_non_device_vk(name)) return nullptr;
+    const PFN_vkVoidFunction real = gdpa(dev, name);
+    if (std::strcmp(name, "vkGetDeviceProcAddr") == 0 && real)
+        return R.gdpa ? reinterpret_cast<PFN_vkVoidFunction>(KUI_VK_ENTRY(hk_gdpa)) : real;
+    return swap_in(name, real);
 }
 
 PFN_vkVoidFunction VKAPI_CALL hk_gipa(VkInstance inst, const char* name) {
-    PFN_vkVoidFunction real = R.gipa.load()(inst, name);
-    if (name && std::strcmp(name, "vkGetInstanceProcAddr") == 0 && real)
+    const auto gipa = R.gipa.load();
+    if (!gipa || !name) return nullptr;
+    const PFN_vkVoidFunction real = gipa(inst, name);
+    if (!real) return nullptr;
+    if (std::strcmp(name, "vkGetInstanceProcAddr") == 0)
         return R.gipa ? reinterpret_cast<PFN_vkVoidFunction>(KUI_VK_ENTRY(hk_gipa)) : real;
-    if (name && std::strcmp(name, "vkGetDeviceProcAddr") == 0 && real)
-        return R.gdpa ? reinterpret_cast<PFN_vkVoidFunction>(KUI_VK_ENTRY(hk_gdpa)) : real;
-    if (name && std::strcmp(name, "vkCreateInstance") == 0 && real) {
-        PFN_vkCreateInstance empty = nullptr;
-        if (real != reinterpret_cast<PFN_vkVoidFunction>(KUI_VK_ENTRY(hk_create_instance)))
-            R.create_instance.compare_exchange_strong(empty, reinterpret_cast<PFN_vkCreateInstance>(real));
-        return R.create_instance ? reinterpret_cast<PFN_vkVoidFunction>(KUI_VK_ENTRY(hk_create_instance)) : nullptr;
+    KUI_SWAP("vkCreateInstance", create_instance, hk_create_instance)
+    if (!inst) {
+        // Per Vulkan spec, vkGetInstanceProcAddr(NULL, ...) only resolves global commands.
+        return std::strncmp(name, "vkEnumerateInstance", 19) == 0 ? real : nullptr;
     }
+    if (std::strcmp(name, "vkGetDeviceProcAddr") == 0)
+        return R.gdpa ? reinterpret_cast<PFN_vkVoidFunction>(KUI_VK_ENTRY(hk_gdpa)) : real;
+    KUI_SWAP("vkDestroyInstance", destroy_instance, hk_destroy_instance)
+    KUI_SWAP("vkCreateDevice", create_device, hk_create_device)
+    KUI_SWAP("vkCreateWin32SurfaceKHR", create_surface, hk_create_surface)
     return swap_in(name, real);
 }
+#undef KUI_SWAP
 
 // LoadLibraryExW can return inside another loader operation or a Vulkan call. Never wait for another installer
 // while holding those locks, or re-enter installation on the same thread. This mutex does not protect detour calls:
