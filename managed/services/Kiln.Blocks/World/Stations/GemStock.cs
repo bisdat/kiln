@@ -5,9 +5,19 @@
 // client, the server sends the player's Gems-opted linked counts on kiln:craftstock (message 13, required: false), and the
 // client caches them and hands them to kiln.stations.set_gem_stock (which updates kiln.ui.values' gemforge_linked_stock
 // price-test hooks and AvailableListRet) ONLY while HudScreen.ShroudForge is open.
+using System.Collections.Concurrent;
 using System.Text;
 
 namespace Kiln;
+
+/// <summary>Client to server: asks for the player's latest gem snapshot when entering Play or opening ShroudForge
+/// without a cached snapshot for the current world session.</summary>
+internal sealed record GemStockHello(bool Open)
+{
+    internal const ushort Id = 16;  // after AltarStockHello (14) and AltarStockRows (15) on kiln:craftstock
+    internal static void Encode(GemStockHello m, NetWriter w) => w.Bool(m.Open);
+    internal static GemStockHello Decode(ref NetReader r) => new(r.Bool());
+}
 
 /// <summary>Server to client: whether the server counts and pays Shroud Forge Insert/Upgrade essence from the player's
 /// Gems-opted links, and what those links hold per item (excluding the player's current base's Magic chests).</summary>
@@ -55,6 +65,7 @@ internal static class GemStock
 
     private static readonly object Gate = new();
     private static readonly Dictionary<uint, Session> Sessions = [];
+    private static readonly ConcurrentQueue<EntityId> HelloInbox = new();
     private static NetChannel? _channel;
     private static IDisposable? _tick;
     private static bool _attached, _playersWatched, _clientStarted;
@@ -63,7 +74,8 @@ internal static class GemStock
     // Client state: latest server message + whether HudScreen.ShroudForge is open now.
     private static readonly object ClientGate = new();
     private static GemStockRows _latest = Off;
-    private static bool _forgeOpen, _nativeOn;
+    private static bool _hasSnapshot, _forgeOpen, _nativeOn;
+    private static uint _latestSession;
 
     /// <summary>Test hooks.</summary>
     internal static Func<EntityId, (int Rc, StationsNative.Stack[] Rows)>? RowsHook;
@@ -71,6 +83,8 @@ internal static class GemStock
     internal static Func<bool>? SupportedHook;
     internal static Func<bool, StationsNative.Stack[], int>? ApplyHook;
     internal static Func<bool>? ServerSideHook;
+    internal static Action<bool>? HelloHook;
+    internal static Func<uint>? WorldSessionHook;
 
     internal static void Attach(NetChannel channel)
     {
@@ -79,8 +93,11 @@ internal static class GemStock
         _channel = channel;
         // An older peer has no such message id and drops it.
         channel.Register<GemStockRows>(GemStockRows.Id, GemStockRows.Encode,
-            static (ref NetReader r) => GemStockRows.Decode(ref r), static (m, _) => { if (!Client.IsHosting) ClientReceive(m); },
-            NetDirection.ToClient);
+                static (ref NetReader r) => GemStockRows.Decode(ref r), static (m, _) => { if (!Client.IsHosting) ClientReceive(m); },
+                NetDirection.ToClient)
+            .Register<GemStockHello>(GemStockHello.Id, GemStockHello.Encode,
+                static (ref NetReader r) => GemStockHello.Decode(ref r), static (_, ctx) => EnqueueHello(ctx.Player),
+                NetDirection.ToServer);
     }
 
     // ================================================================ server ====
@@ -149,8 +166,17 @@ internal static class GemStock
         }
     }
 
+    internal static void EnqueueHello(EntityId player)
+    {
+        if (player.IsNone || HelloInbox.Count > 1024) return;
+        HelloInbox.Enqueue(player);
+    }
+
     internal static void Pump(ulong step)
     {
+        var n = 0;
+        while (n++ < 256 && HelloInbox.TryDequeue(out var helloPlayer))
+            Joined(helloPlayer);
         List<(EntityId Player, Session S)>? due = null;
         lock (Gate)
         {
@@ -233,6 +259,7 @@ internal static class GemStock
     // ================================================================ client ====
 
     private static bool ServerSide() => ServerSideHook?.Invoke() ?? (Client.IsHosting || Network.ServerHasKiln);
+    private static uint CurrentWorldSession() => WorldSessionHook?.Invoke() ?? (Client.Available ? Client.ClientWorldSession : 0u);
 
     internal static void StartClient()
     {
@@ -247,6 +274,12 @@ internal static class GemStock
         try
         {
             Ui.Screens.Changed += ClientChanged;
+            if (Network.Available)
+            {
+                Network.Disconnected += OnNetworkReset;
+                Network.ServerReady += OnNetworkReset;
+                Network.ServerVanilla += OnNetworkReset;
+            }
         }
         catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or TypeInitializationException)
         {
@@ -258,6 +291,36 @@ internal static class GemStock
         }
     }
 
+    private static void OnNetworkReset(NetPeer _) => ClearClientCache();
+
+    internal static void ClearClientCache()
+    {
+        lock (ClientGate)
+        {
+            _latest = Off;
+            _hasSnapshot = false;
+            _latestSession = 0;
+            if (!_nativeOn) return;
+            _nativeOn = false;
+            _ = ApplyHook?.Invoke(false, []) ?? CraftingCore.SetGemStock(false, []);
+        }
+    }
+
+    private static void SendHello(bool open)
+    {
+        if (HelloHook is { } hook)
+        {
+            hook(open);
+            return;
+        }
+        if (Client.IsHosting && Client.HasLocalPlayer)
+        {
+            EnqueueHello(Client.LocalPlayer);
+            return;
+        }
+        _channel?.SendToServer(new GemStockHello(open));
+    }
+
     /// <summary>Caches the server's latest message; applies immediately to native only while ShroudForge is open.</summary>
     internal static bool ClientReceive(GemStockRows m)
     {
@@ -266,11 +329,15 @@ internal static class GemStock
             if (!ServerSide())
             {
                 _latest = Off;
+                _hasSnapshot = false;
+                _latestSession = 0;
                 if (!_nativeOn) return true;
                 _nativeOn = false;
                 return (ApplyHook?.Invoke(false, []) ?? CraftingCore.SetGemStock(false, [])) == StationsNative.Ok;
             }
             _latest = m;
+            _hasSnapshot = true;
+            _latestSession = CurrentWorldSession();
             var on = _forgeOpen && m.Supported && m.Rows.Length > 0;
             if (!on && !_nativeOn) return true;
             var rows = on ? m.Rows.Take(MaxRows).Select(r => new StationsNative.Stack { Item = r.Item, Count = r.Count }).ToArray() : [];
@@ -282,19 +349,41 @@ internal static class GemStock
     /// <summary>Activates cached linked gem stock when ShroudForge opens, and clears it immediately on close.</summary>
     internal static void ClientChanged(GameScreen before, GameScreen now)
     {
+        var sendHello = false;
+        var forgeOpen = false;
         lock (ClientGate)
         {
-            var inKilnWorld = now.State == GameUiState.Play && ServerSide();
-            if (!inKilnWorld) _latest = Off;
+            var serverSide = ServerSide();
+            var worldSession = CurrentWorldSession();
+            var leavingPlay = before.State == GameUiState.Play && now.State != GameUiState.Play;
+            var menuOrEnd = now.State is GameUiState.None or GameUiState.Preload or GameUiState.PreGame or GameUiState.Credits or GameUiState.LoreOutro;
+            var sessionChanged = _hasSnapshot && _latestSession != worldSession;
+            if (!serverSide || leavingPlay || menuOrEnd || sessionChanged)
+            {
+                _latest = Off;
+                _hasSnapshot = false;
+                _latestSession = 0;
+            }
+            var inKilnWorld = now.State == GameUiState.Play && serverSide;
             var open = inKilnWorld && now.Hud == HudScreen.ShroudForge;
-            if (open == _forgeOpen && (open || !_nativeOn)) return;
-            _forgeOpen = open;
-            var on = open && _latest.Supported && _latest.Rows.Length > 0;
-            if (!on && !_nativeOn) return;
-            var rows = on ? _latest.Rows.Take(MaxRows).Select(r => new StationsNative.Stack { Item = r.Item, Count = r.Count }).ToArray() : [];
-            _nativeOn = on;
-            _ = ApplyHook?.Invoke(on, rows) ?? CraftingCore.SetGemStock(on, rows);
+            if (inKilnWorld && !_hasSnapshot && (before.State != GameUiState.Play || open))
+            {
+                sendHello = true;
+                forgeOpen = open;
+            }
+            if (open != _forgeOpen || (!open && _nativeOn))
+            {
+                _forgeOpen = open;
+                var on = open && _latest.Supported && _latest.Rows.Length > 0;
+                if (on || _nativeOn)
+                {
+                    var rows = on ? _latest.Rows.Take(MaxRows).Select(r => new StationsNative.Stack { Item = r.Item, Count = r.Count }).ToArray() : [];
+                    _nativeOn = on;
+                    _ = ApplyHook?.Invoke(on, rows) ?? CraftingCore.SetGemStock(on, rows);
+                }
+            }
         }
+        if (sendHello) SendHello(forgeOpen);
     }
 
     internal static void ResetForTests()
@@ -306,9 +395,12 @@ internal static class GemStock
             _tick = null;
             _lastStep = 0;
         }
+        while (HelloInbox.TryDequeue(out _)) { }
         lock (ClientGate)
         {
             _latest = Off;
+            _hasSnapshot = false;
+            _latestSession = 0;
             _forgeOpen = false;
             _nativeOn = false;
         }
@@ -317,5 +409,7 @@ internal static class GemStock
         SupportedHook = null;
         ApplyHook = null;
         ServerSideHook = null;
+        HelloHook = null;
+        WorldSessionHook = null;
     }
 }

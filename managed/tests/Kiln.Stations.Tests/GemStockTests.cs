@@ -241,4 +241,128 @@ public sealed class GemStockTests : IDisposable
         Assert.Equal(StationsNative.TableRespecSources + sizeof(long), StationsNative.TableGems);
         Assert.Equal("crafting.gem_sources", Crafting.GemSourcesCapability);
     }
+
+    [Fact]
+    public void Snapshot_arriving_during_loading_survives_non_play_transitions_until_ShroudForge_opens()
+    {
+        var applied = new List<(bool On, int Rows)>();
+        GemStock.ApplyHook = (on, r) => { applied.Add((on, r.Length)); return StationsNative.Ok; };
+        GemStock.ServerSideHook = () => true;
+
+        var load = GameScreen.None with { State = GameUiState.Load };
+        var intro = GameScreen.None with { State = GameUiState.LoreIntro };
+
+        // Snapshot arrives while client is still on the loading screen
+        GemStock.ClientChanged(GameScreen.None with { State = GameUiState.PreGame }, load);
+        Assert.True(GemStock.ClientReceive(new GemStockRows(true, [new(Essence, 25)])));
+        Assert.Empty(applied);
+
+        // Additional non-Play transitions during join (e.g. Load -> LoreIntro -> Load) must NOT discard _latest
+        GemStock.ClientChanged(load, intro);
+        GemStock.ClientChanged(intro, load);
+        GemStock.ClientChanged(load, Hud(HudScreen.InGame));
+        Assert.Empty(applied);
+
+        // Opening ShroudForge in Play immediately applies the cached snapshot
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        Assert.Equal([(true, 1)], applied);
+    }
+
+    [Fact]
+    public void Aborting_load_to_menu_or_leaving_play_for_load_clears_cached_gem_stock()
+    {
+        var applied = new List<(bool On, int Rows)>();
+        GemStock.ApplyHook = (on, r) => { applied.Add((on, r.Length)); return StationsNative.Ok; };
+        GemStock.ServerSideHook = () => true;
+
+        var load = GameScreen.None with { State = GameUiState.Load };
+        var preGame = GameScreen.None with { State = GameUiState.PreGame };
+
+        // Case 1: snapshot arrives during Load, then player cancels back to PreGame before entering Play
+        Assert.True(GemStock.ClientReceive(new GemStockRows(true, [new(Essence, 25)])));
+        GemStock.ClientChanged(load, preGame);
+        GemStock.ClientChanged(preGame, load);
+        GemStock.ClientChanged(load, Hud(HudScreen.InGame));
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        Assert.Empty(applied);
+
+        // Case 2: snapshot in Play, then direct Play -> Load world switch without visiting PreGame
+        Assert.True(GemStock.ClientReceive(new GemStockRows(true, [new(Essence, 25)])));
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        Assert.Equal([(true, 1)], applied);
+        GemStock.ClientChanged(Hud(HudScreen.ShroudForge), load);
+        Assert.Equal([(true, 1), (false, 0)], applied);
+        GemStock.ClientChanged(load, Hud(HudScreen.InGame));
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        Assert.Equal(2, applied.Count);
+
+        // Case 3: disconnect/server change clears cached snapshot during loading
+        GemStock.ClientChanged(Hud(HudScreen.ShroudForge), Hud(HudScreen.InGame));
+        GemStock.ClientChanged(Hud(HudScreen.InGame), preGame);
+        GemStock.ClientChanged(preGame, load);
+        Assert.True(GemStock.ClientReceive(new GemStockRows(true, [new(Essence, 25)])));
+        GemStock.ClearClientCache();
+        GemStock.ClientChanged(load, Hud(HudScreen.InGame));
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        Assert.Equal(2, applied.Count);
+
+        // Case 4: ClientWorldSession change during Load clears stale snapshot
+        var session = 1u;
+        GemStock.WorldSessionHook = () => session;
+        GemStock.ClientChanged(Hud(HudScreen.ShroudForge), preGame);
+        GemStock.ClientChanged(preGame, load);
+        Assert.True(GemStock.ClientReceive(new GemStockRows(true, [new(Essence, 25)])));
+        session = 2u;
+        GemStock.ClientChanged(load, GameScreen.None with { State = GameUiState.LoreIntro });
+        GemStock.ClientChanged(GameScreen.None with { State = GameUiState.LoreIntro }, Hud(HudScreen.InGame));
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        Assert.Equal(2, applied.Count);
+    }
+
+    [Fact]
+    public void Missing_snapshot_requests_resend_on_entering_play_or_opening_ShroudForge_even_when_unchanged()
+    {
+        Assert.Equal(16, GemStockHello.Id);
+        var wh = new NetWriter();
+        GemStockHello.Encode(new GemStockHello(true), wh);
+        var rh = new NetReader(wh.WrittenSpan);
+        Assert.True(GemStockHello.Decode(ref rh).Open);
+        Assert.ThrowsAny<Exception>(() => { var rr = new NetReader(ReadOnlySpan<byte>.Empty); GemStockHello.Decode(ref rr); });
+
+        var sent = new List<GemStockRows>();
+        var player = new EntityId(5);
+        GemStock.SupportedHook = () => true;
+        GemStock.RowsHook = _ => (StationsNative.Ok, [new StationsNative.Stack { Item = Essence, Count = 10 }]);
+        GemStock.SendHook = (_, m) => { sent.Add(m); return true; };
+
+        var applied = new List<(bool On, int Rows)>();
+        var hellos = new List<bool>();
+        GemStock.ServerSideHook = () => true;
+        GemStock.ApplyHook = (on, r) => { applied.Add((on, r.Length)); return StationsNative.Ok; };
+        GemStock.HelloHook = open =>
+        {
+            hellos.Add(open);
+            GemStock.EnqueueHello(player);
+        };
+
+        // Server sent initial snapshot while client was not caching it (e.g. lost during transition)
+        _ = GemStock.Track(player);
+        GemStock.Pump(100);
+        Assert.Single(sent);
+        // Without a hello, unchanged stock is deduplicated
+        GemStock.Pump(131);
+        Assert.Single(sent);
+
+        // Client enters Play without a cached snapshot -> requests resend, server delivers even with unchanged stock
+        GemStock.ClientChanged(GameScreen.None with { State = GameUiState.Load }, Hud(HudScreen.InGame));
+        Assert.Equal([false], hellos);
+        GemStock.Pump(132);
+        Assert.Equal(2, sent.Count);
+        Assert.True(GemStock.ClientReceive(sent[^1]));
+
+        // Once cached, opening ShroudForge applies immediately without requesting another hello
+        GemStock.ClientChanged(Hud(HudScreen.InGame), Hud(HudScreen.ShroudForge));
+        Assert.Equal([false], hellos);
+        Assert.Equal([(true, 1)], applied);
+    }
 }
