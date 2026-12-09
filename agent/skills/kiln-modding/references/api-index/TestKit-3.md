@@ -46,7 +46,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `Buttons { get; } -> IReadOnlyList<string>` — Captions shown for the open storage chest, in registration order.
 - `Press(int index) -> bool` — Activates one visible button by its zero-based registration order.
 
-## TestKit.HarnessUiDamageNumbers `upcoming` — Offline driver for `DamageNumbers` on `KilnHarness`; no game client required.
+## TestKit.HarnessUiDamageNumbers `0.2.51` — Offline driver for `DamageNumbers` on `KilnHarness`; no game client required.
 - `HarnessUiDamageNumbers(TestKit.KilnHarness harness)`
 - `Clear() -> void` — Clears cached per-instance handler decisions, live snapshots, and global hide state.
 - `Frame(params TestKit.FakeDamageNumber[] numbers) -> IReadOnlyList<TestKit.FakeDrawnDamageNumber>` — Simulates one `doAllDamagePoints` frame over `numbers`, running `DamageNumbers.Subscribe` handlers on each new...
@@ -120,7 +120,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `SetUnavailable(string? reason) -> void` — VillagerCombat answers `Unavailable` with `reason`; null: on again.
 - `WorkerSkipped(Villager villager) -> bool` — His villager worker is skipped now (he fights or lies downed).
 
-## TestKit.HarnessVisuals `upcoming` — Offline inspection and scripting facade for `Visuals` inside `KilnHarness`.
+## TestKit.HarnessVisuals `0.2.51` — Offline inspection and scripting facade for `Visuals` inside `KilnHarness`.
 - `ActiveEntityCount { get; } -> int` — Number of distinct entities that currently have at least one active override in the fake table.
 - `ActiveEntryCount { get; } -> int` — Number of raw override entries across all owners and layers in the fake table.
 - `Calls { get; } -> IReadOnlyList<TestKit.FakeVisualsCall>` — Every call that reached the fake `kiln.visuals` table, in order.
@@ -237,7 +237,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `Terrain { get; } -> TestKit.HarnessTerrain` `0.2.3` — The fake world behind Kiln.Terrain in this harness: its cells, bases and what overlays wrote.
 - `Time { get; } -> TestKit.HarnessTime` `0.2.2` — The server's day/night clock as the kit's fake of kiln.time runs it on the harness's virtual time.
 - `UiChest { get; } -> TestKit.HarnessUiChest` `0.2.17` — Offline native chest-button registrations and activations.
-- `UiDamageNumbers { get; } -> TestKit.HarnessUiDamageNumbers` `upcoming` — Drives fake game floating damage-number frames against `DamageNumbers` offline.
+- `UiDamageNumbers { get; } -> TestKit.HarnessUiDamageNumbers` `0.2.51` — Drives fake game floating damage-number frames against `DamageNumbers` offline.
 - `UiInventory { get; } -> TestKit.HarnessUiInventory` `0.2.12` — The fake kiln.ui.inventory of this harness: draw a screen's slots, hover and click one, and ask what mark a drawn...
 - `UiItemDetail { get; } -> TestKit.HarnessUiItemDetail` `0.2.14` — Recordings of the game's item-detail text and values (no game renderer is simulated).
 - `UiNativeTints { get; } -> TestKit.HarnessUiNativeTints` `0.2.17` — Offline native-background tint rules; no game drawing.
@@ -246,7 +246,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `UiValues { get; } -> TestKit.HarnessUiValues` `0.2.3` — The fake kiln.ui.values of this harness: draw a value or an item detail view through the registered Ui.Values providers.
 - `Unload(TestKit.ModHandle mod, bool checkCollected = true) -> void` — Unloads `mod`, and first every mod that depends on it (reverse order), as the control command `unload` does.
 - `VillagerCombat { get; } -> TestKit.HarnessVillagerCombat` `0.2.30` — The kit's fake game side of villager combat in this harness: the villagers, players and hostiles a test adds for a...
-- `Visuals { get; } -> TestKit.HarnessVisuals` `upcoming` — The fake `kiln.visuals` service of this harness: recorded visual-override calls, effective state inspection, and...
+- `Visuals { get; } -> TestKit.HarnessVisuals` `0.2.51` — The fake `kiln.visuals` service of this harness: recorded visual-override calls, effective state inspection, and...
 - `VoxelMaterials { get; } -> TestKit.HarnessVoxelMaterials` `0.2.22` — The game's voxel materials of this harness's game (the kit's content lookups, since 0.2.0-dev.31.13): what...
 - `World { get; } -> TestKit.HarnessWorld` — The world this server runs: its id, its saves, its sidecar folder.
 - `WorldTables { get; } -> TestKit.HarnessWorldTables` `0.2.4` — Scripts boot pool snapshots and registration refusals.

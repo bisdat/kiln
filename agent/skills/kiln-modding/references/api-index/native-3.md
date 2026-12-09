@@ -1,6 +1,15 @@
-# Native ABI rows (mod API 0.2.50): part 3 of 4
+# Native ABI rows (mod API 0.2.51): part 3 of 4
 
 One line per row: header, `Table.row`, @offset, mod API, comment (native.md says more).
+
+## services/kiln_pins.h — service `kiln.pins`
+### KilnPinsApi — 56 bytes
+- kiln_pins.h `KilnPinsApi.status` @8 `0.2.35` — UNAVAILABLE on a dedicated server or with no supported personal-pin capability; fills diagnostics for a...
+- kiln_pins.h `KilnPinsApi.snapshot` @16 `0.2.35` — Copies one consistent published snapshot. *count is the total required, not the number copied.
+- kiln_pins.h `KilnPinsApi.subscribe` @24 `0.2.35` — No initial replay: obtain the initial state from snapshot.
+- kiln_pins.h `KilnPinsApi.unsubscribe` @32 `0.2.35` — Waits for a callback running elsewhere; inside its own callback, removes it without waiting on itself.
+- kiln_pins.h `KilnPinsApi.create` @40 `0.2.35` — Both queue calls copy their inputs and return immediately.
+- kiln_pins.h `KilnPinsApi.remove` @48 `0.2.35`
 
 ## services/kiln_playeranim.h — service `kiln.playeranim`
 ### KilnPlayerAnimApi — 128 bytes
@@ -69,7 +78,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_preview.h `KilnPreviewApi.release` @32 `0.2.35`
 - kiln_preview.h `KilnPreviewApi.image` @40 `0.2.35`
 - kiln_preview.h `KilnPreviewApi.status` @48 `0.2.35`
-- kiln_preview.h `KilnPreviewApi.set_rotation` @56 `upcoming` — Queues a yaw rotation in radians (0 = default front view); last value wins on the next frame. v2...
+- kiln_preview.h `KilnPreviewApi.set_rotation` @56 `0.2.51` — Queues a yaw rotation in radians (0 = default front view); last value wins on the next frame. v2...
 
 ## services/kiln_profile.h — service `kiln.profile`
 ### KilnProfileApi — 88 bytes
@@ -113,8 +122,8 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_queries.h `KilnQueriesApi.door_set` @136 `0.2.47`
 - kiln_queries.h `KilnQueriesApi.door_lock` @144 `0.2.47`
 - kiln_queries.h `KilnQueriesApi.door_release_owner` @152 `0.2.47`
-- kiln_queries.h `KilnQueriesApi.playable_bounds` @160 `upcoming` — playable_bounds: any thread (a copy of what the game's setter last gave).
-- kiln_queries.h `KilnQueriesApi.shroud_sample` @168 `upcoming`
+- kiln_queries.h `KilnQueriesApi.playable_bounds` @160 `0.2.51` — playable_bounds: any thread (a copy of what the game's setter last gave).
+- kiln_queries.h `KilnQueriesApi.shroud_sample` @168 `0.2.51`
 
 ## services/kiln_registry.h — service `kiln.registry`
 ### KilnRegistryApi — 96 bytes
@@ -339,10 +348,10 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_spawn.h `KilnSpawnApi.destroy_by` @144 `0.2.33`
 - kiln_spawn.h `KilnSpawnApi.origin` @152 `0.2.40` — since 0.2.0-dev.32.12 (check header.size).
 - kiln_spawn.h `KilnSpawnApi.spawn_item_ex` @160 `0.2.47` — Appended for mod API 0.2.47.
-- kiln_spawn.h `KilnSpawnApi.owner_player_of` @168 `upcoming` — Appended: deterministic ownership for game-spawned entities (totems, projectiles, summons, skills, impacts).
-- kiln_spawn.h `KilnSpawnApi.spawner_of` @176 `upcoming`
-- kiln_spawn.h `KilnSpawnApi.owner_info` @184 `upcoming`
-- kiln_spawn.h `KilnSpawnApi.set_owner_listener` @192 `upcoming`
+- kiln_spawn.h `KilnSpawnApi.owner_player_of` @168 `0.2.51` — Appended: deterministic ownership for game-spawned entities (totems, projectiles, summons, skills, impacts).
+- kiln_spawn.h `KilnSpawnApi.spawner_of` @176 `0.2.51`
+- kiln_spawn.h `KilnSpawnApi.owner_info` @184 `0.2.51`
+- kiln_spawn.h `KilnSpawnApi.set_owner_listener` @192 `0.2.51`
 
 ## services/kiln_station_menus.h — service `kiln.stationmenus`
 ### KilnStationMenusApi — 72 bytes
@@ -400,8 +409,8 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_stations.h `KilnStationsApi.base_stock_lists` @328 `0.2.36` — the bases' crafting stock after the start, since 0.2.0-dev.32.3 (storage.craftingStock live; capability...
 - kiln_stations.h `KilnStationsApi.set_base_stock_lists` @336 `0.2.36` — A joined Kiln client: the server's lists (replacing the last ones; 0 and 0 clears them).
 - kiln_stations.h `KilnStationsApi.respec_sources` @344 `0.2.39` — the skill reset's price data, since 0.2.0-dev.32.11 (respec-apis; header.size tells whether it is here)...
-- kiln_stations.h `KilnStationsApi.set_gem_stock` @352 `upcoming` — A Kiln client: the server's linked gem-forge stock for the local player while the Shroud Forge is open. on...
-- kiln_stations.h `KilnStationsApi.set_altar_stock` @360 `upcoming` — A Kiln client: the server's altar-upgrade snapshot for the local player while AltarUpgrade or FlameUpgrade...
+- kiln_stations.h `KilnStationsApi.set_gem_stock` @352 `0.2.51` — A Kiln client: the server's linked gem-forge stock for the local player while the Shroud Forge is open. on...
+- kiln_stations.h `KilnStationsApi.set_altar_stock` @360 `0.2.51` — A Kiln client: the server's altar-upgrade snapshot for the local player while AltarUpgrade or FlameUpgrade...
 
 ## services/kiln_stations_client.h — service `kiln.stations.client`
 ### KilnStationsClientApi — 32 bytes

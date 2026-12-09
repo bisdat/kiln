@@ -113,12 +113,12 @@ enum: Apply, Update, End
 
 ## TestKit.FakeCraftSourceRegistration `0.2.15` — A mod's live source registration in the kit.
 - `FakeCraftSourceRegistration(ulong Owner, EntityId Player, EntityId Container, CraftSourceOrder Order, CraftSourceFilter Filter, IReadOnlyList<ItemId> Items)`
-- `Altar { get; init; } -> bool` `upcoming` — Registered with `CraftSourceOptions.Altar`: Flame Altar and Flame upgrades may count and pay items from it.
+- `Altar { get; init; } -> bool` `0.2.51` — Registered with `CraftSourceOptions.Altar`: Flame Altar and Flame upgrades may count and pay items from it.
 - `Building { get; init; } -> bool` `0.2.21` — Registered with `CraftSourceOptions.Building`: block placements may count and pay from it.
 - `Container { get; init; } -> EntityId` — The storage container.
 - `Fills { get; init; } -> bool` `0.2.21` — Registered with `CraftSourceOptions.Fills`: production-station fills may take from it.
 - `Filter { get; init; } -> CraftSourceFilter` — The item-set interpretation.
-- `Gems { get; init; } -> bool` `upcoming` — Registered with `CraftSourceOptions.Gems`: Shroud Forge Insert and Upgrade may count and pay essence from it.
+- `Gems { get; init; } -> bool` `0.2.51` — Registered with `CraftSourceOptions.Gems`: Shroud Forge Insert and Upgrade may count and pay essence from it.
 - `Items { get; init; } -> IReadOnlyList<ItemId>` — A copy of the filter items.
 - `Locks { get; init; } -> bool` `0.2.21` — Registered with `CraftSourceOptions.Locks`: locks may count and pay from it.
 - `Order { get; init; } -> CraftSourceOrder` — Its position relative to station outputs.
@@ -129,7 +129,7 @@ enum: Apply, Update, End
 ## TestKit.FakeCrosshair `0.2.22` — Values the kit's crosshair fake gives every sample.
 - `const Session = 1 -> uint` — The client session of every sample (`CrosshairHit.ClientSession`).
 
-## TestKit.FakeDamageNumber `upcoming` — One simulated floating damage number fed into `HarnessUiDamageNumbers.Frame`.
+## TestKit.FakeDamageNumber `0.2.51` — One simulated floating damage number fed into `HarnessUiDamageNumbers.Frame`.
 - `AgeSeconds { get; init; } -> float` — Elapsed animation age in seconds.
 - `Alpha { get; init; } -> float` — Animation alpha in `[0, 1]`.
 - `AttackCategory { get; init; } -> byte` — Engine `AttackCategoryMask`.
@@ -153,7 +153,7 @@ enum: Apply, Update, End
 - `WeaponCategory { get; init; } -> uint` — Engine `WeaponCategoryId`.
 - `WorldPosition { get; init; } -> WorldPosition` — World hit position in metres.
 
-## TestKit.FakeDrawnDamageNumber `upcoming` — Outcome recorded for one floating number drawn by `HarnessUiDamageNumbers.Frame`.
+## TestKit.FakeDrawnDamageNumber `0.2.51` — Outcome recorded for one floating number drawn by `HarnessUiDamageNumbers.Frame`.
 - `FakeDrawnDamageNumber(ulong Id, string Text, Color? Color, bool Hidden, Vector2 ScreenPosition, Vector2 CanvasPosition, float AgeSeconds, float Alpha, float Scale, bool IsImmune)`
 - `AgeSeconds { get; init; } -> float` — Elapsed animation age in seconds.
 - `Alpha { get; init; } -> float` — Animation alpha in `[0, 1]`.
@@ -513,7 +513,7 @@ enum: Entity, Item, Destroy, Cleanup
 - `SlotIndex { get; init; } -> byte` — The slot's index on its page; valid with flag 4.
 - `UnitsPerCharge { get; init; } -> uint` — The detail view's divisor for fuel (at least 1; default 1).
 
-## TestKit.FakeVisualsCall `upcoming` — One call recorded by the fake `kiln.visuals` service.
+## TestKit.FakeVisualsCall `0.2.51` — One call recorded by the fake `kiln.visuals` service.
 - `FakeVisualsCall()`
 - `FakeVisualsCall(ulong Step, TestKit.FakeVisualsCallKind Kind, ulong Owner, EntityId Entity, VisualSlot? Slot, VisualOverride? Override, bool LocalPreview)`
 - `Entity { get; init; } -> EntityId` — Target entity id, or `EntityId.None` for owner-wide clears.
@@ -524,7 +524,7 @@ enum: Entity, Item, Destroy, Cleanup
 - `Slot { get; init; } -> VisualSlot?` — Target visual slot, or null for entity-wide or owner-wide clears.
 - `Step { get; init; } -> ulong` — Harness step when the call was made.
 
-## TestKit.FakeVisualsCallKind `upcoming` — Which native `kiln.visuals` call was recorded by `HarnessVisuals`.
+## TestKit.FakeVisualsCallKind `0.2.51` — Which native `kiln.visuals` call was recorded by `HarnessVisuals`.
 enum: Set, SetBatch, ClearSlot, ClearEntity, ClearOwner
 
 ## TestKit.FakeVitals `0.2.17` — The local player's health, stamina and mana and their maxima, as the game has them.

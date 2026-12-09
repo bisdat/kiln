@@ -113,7 +113,7 @@ enum: Right, Left, Bottom
 - `Station { get; init; } -> EntityId` `0.2.7` — On a factory screen, the station's entity: the entity the game's screen is about (play data +0x2c50).
 - `Workshop { get; init; } -> uint` — keen::WorkshopId of the menu (the station's kind, e.g. the Workbench 0x4da88f73; 0 = the player's own crafting).
 
-## DamageNumberEvent `upcoming` — One floating damage number (or health resource-change number) about to be laid out and drawn on this client (`DamageNumbers.Subscribe`).
+## DamageNumberEvent `0.2.51` — One floating damage number (or health resource-change number) about to be laid out and drawn on this client (`DamageNumbers.Subscribe`).
 - `Amount { get; } -> uint` — Absolute displayed magnitude (`|HealthChange|`).
 - `AttackCategory { get; } -> byte` — The engine's `keen::impact::AttackCategoryMask`.
 - `Attacker { get; } -> EntityId` — Root attacker entity (`EntityId.None` if unknown or resource change).
@@ -146,7 +146,7 @@ enum: Right, Left, Bottom
 - `WeaponCategory { get; } -> uint` — The engine's `keen::WeaponCategoryId` (0 when unknown or resource change).
 - `WorldPosition { get; } -> WorldPosition` — World position of the hit in metres (`default` when `DamageNumberEvent.IsResourceChange` is true).
 
-## DamageNumberSnapshot `upcoming` — One live floating damage number from the last completed UI frame (`DamageNumbers.Live`).
+## DamageNumberSnapshot `0.2.51` — One live floating damage number from the last completed UI frame (`DamageNumbers.Live`).
 - `AgeSeconds { get; } -> float` — Elapsed animation age in seconds, clamped to `[0, DurationSeconds]`.
 - `Alpha { get; } -> float` — Game animation opacity in `[0, 1]` (before any custom `DamageNumberSnapshot.Color` alpha scaling).
 - `Amount { get; } -> uint` — Absolute displayed magnitude (`|HealthChange|`).

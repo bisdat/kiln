@@ -1,6 +1,6 @@
 # Visuals (Kiln.Visuals)
 
-## VisualOverride `upcoming` — A single visual override entry for one `VisualSlot` on an entity: show another item's look, hide the slot's visual, or clear the calling mod's override.
+## VisualOverride `0.2.51` — A single visual override entry for one `VisualSlot` on an entity: show another item's look, hide the slot's visual, or clear the calling mod's override.
 - `VisualOverride()`
 - `VisualOverride(VisualSlot Slot, ItemId? Item = null, bool Hidden = false, ItemId? Dye = null, VisualOverrideFlags Flags = VisualOverrideFlags.None, int Priority = 0)`
 - `static Clear(VisualSlot slot) -> VisualOverride` — Creates a clear entry that removes the calling mod's override on `slot`.
@@ -17,10 +17,10 @@
 - `static Show(VisualSlot slot, ItemId item, ItemId? dye = null, VisualOverrideFlags flags = VisualOverrideFlags.None, int priority = 0) -> VisualOverride` — Creates a visual override that displays `item`'s appearance in `slot`.
 - `Slot { get; init; } -> VisualSlot` — The visual slot to override or clear.
 
-## VisualOverrideFlags `upcoming` — Behaviour modifiers for a `VisualOverride`.
+## VisualOverrideFlags `0.2.51` — Behaviour modifiers for a `VisualOverride`.
 enum: None, ApplyWhenEmpty, ClearDye, PreserveAnimationSets
 
-## Visuals `upcoming` — Entity equipment and glider visual overrides (armour, shields, main-hand weapons, and gliders) with priority layering across mods, client-only local try-on preview...
+## Visuals `0.2.51` — Entity equipment and glider visual overrides (armour, shields, main-hand weapons, and gliders) with priority layering across mods, client-only local try-on preview...
 - `static Available { get; } -> bool` — True when equipment visual overrides (`Visuals.EquipmentCapability`) are active in this process.
 - `static Clear(EntityId entity, VisualSlot slot) -> void` — Clears the calling mod's server-authoritative visual override for `slot` on `entity`, falling back to any...
 - `static ClearAll(EntityId entity) -> void` — Clears all of the calling mod's server-authoritative visual overrides on `entity`, leaving other mods' overrides...
@@ -37,5 +37,5 @@ enum: None, ApplyWhenEmpty, ClearDye, PreserveAnimationSets
 - `static SetLocalPreview(ReadOnlySpan<VisualOverride> entries) -> void` — Atomically sets or clears a batch of client-only local preview overrides on the local player.
 - `const SyncCapability = "visuals.sync" -> string` — Capability row for server-to-client visual synchronization (`kiln:visuals` v1).
 
-## VisualSlot `upcoming` — Equipment or glider slot targeted by a visual override (`Visuals`).
+## VisualSlot `0.2.51` — Equipment or glider slot targeted by a visual override (`Visuals`).
 enum: Head, UpperBody, Arms, LowerBody, Feet, Shield, MainHand, Glider

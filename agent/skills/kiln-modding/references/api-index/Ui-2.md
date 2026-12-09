@@ -283,7 +283,7 @@ enum: End, AfterStats
 - `static Describe(uint workshop = 0) -> string` — The menu configuration and Kiln's additions as JSON (0 = every workshop).
 - `static MenuAvailable { get; } -> bool` — The menu extension works on this build (kiln.craftmenu: the client's kiln.content).
 
-## Ui.DamageNumbers `upcoming` — Intercept, recolour, reword or hide the game client's floating damage numbers, or read live floating numbers each frame (screen position, age, metadata).
+## Ui.DamageNumbers `0.2.51` — Intercept, recolour, reword or hide the game client's floating damage numbers, or read live floating numbers each frame (screen position, age, metadata).
 - `static Available { get; } -> bool` — True when this client build supports intercepting and reading floating damage numbers.
 - `const Capability = "ui.damage_numbers" -> string` — The sigdb / capability row name (`ui.damage_numbers`).
 - `static CopyLive(List<DamageNumberSnapshot> destination) -> ulong` — Copies the live floating damage numbers from the last completed game UI frame into `destination` (clearing it first)...
@@ -429,7 +429,7 @@ enum: End, AfterStats
 - `Height { get; } -> int` — The latest requested height in pixels, 1..4096.
 - `Reason { get; } -> uint` — Native reason code (0 none, 1 no backend, 2 released, 3 binding changed, 4 owner revoked, 5 backend failed).
 - `Resize(int width, int height) -> void` — Queues a size (each dimension 1..4096).
-- `Rotation { get; set; } -> float` `upcoming` — The character's yaw rotation in radians (0 = default front-facing view).
+- `Rotation { get; set; } -> float` `0.2.51` — The character's yaw rotation in radians (0 = default front-facing view).
 - `Session { get; } -> ulong` — The client session this preview was created in; never rebinds.
 - `State { get; } -> UiCharacterPreviewState` — The current state, also after disposal.
 - `Width { get; } -> int` — The latest requested width in pixels, 1..4096.

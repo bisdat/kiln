@@ -123,7 +123,7 @@ enum: Other, Wood, Stone
 ## HarvestStatus `0.2.45` — How a `Harvesting.Hit` or a `Harvesting.TargetOf` went.
 enum: Ok, NotHarvestable, NotLoaded, WrongSide, Unavailable, NotAPlayer
 
-## HitCause `upcoming` — Resolved source attribution for a hit (`Abilities.CauseOf`).
+## HitCause `0.2.51` — Resolved source attribution for a hit (`Abilities.CauseOf`).
 - `HitCause(EntityId OwnerPlayer, HitCauseKind Kind, ItemId Item, uint SkillId, uint ProgramId, string? TemplateName, string DisplayName, EntityId OriginEntity)`
 - `DisplayName { get; init; } -> string` — Non-null player-readable label (item display name -> skill display name -> readable template name -> kind fallback).
 - `Item { get; init; } -> ItemId` — Triggering weapon, spell, arrow, thrown totem/consumable, or gem item (`ItemId.None` when none).
@@ -134,7 +134,7 @@ enum: Ok, NotHarvestable, NotLoaded, WrongSide, Unavailable, NotAPlayer
 - `SkillId { get; init; } -> uint` — Skill node id from `SkillIdComponent` when `HitCause.Kind` is `HitCauseKind.Skill` (`0` otherwise).
 - `TemplateName { get; init; } -> string?` — Specific template name captured along the entity/spawn chain, skipping generic wrappers such as `Generic_Empty` or...
 
-## HitCauseKind `upcoming` — Classification of how a hit or damage instance originated (`HitCause.Kind`).
+## HitCauseKind `0.2.51` — Classification of how a hit or damage instance originated (`HitCause.Kind`).
 enum: Unknown, Direct, Summon, DoT, Proc, Skill, Gem, Mod
 
 ## ImpactBuffEvent — applyBuff ran (args: 0 buff type, 1 target, 2 damage setup, 4 duration).

@@ -241,7 +241,7 @@ enum: VanityHead, VanityUpperBody, VanityArms, VanityLowerBody, VanityFeet, Armo
 - `Source { get; init; } -> SlotId` — The inventory slot that holds it (an equipment page's slot); none when empty.
 
 ## EquipOptions `0.2.2` — Options of `Items.Equip` (and `EquipOptions.DryRun` of `Items.Unequip`).
-enum: None, DryRun, InPlace `upcoming`
+enum: None, DryRun, InPlace `0.2.51`
 
 ## EquipResult `0.2.2` — What `Items.Equip` or `Items.Unequip` did.
 - `EquipResult(ItemsStatus Status, EntityId Player, EquipmentSlot? Slot, bool Unequipped, ItemId Item, EntityId ItemEntity, SlotId From, SlotId To, ItemId Replaced, EntityId ReplacedEntity, SlotId ReplacedTo, string Message, int GameError, int Steps, bool DryRun)`
