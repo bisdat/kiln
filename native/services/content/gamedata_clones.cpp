@@ -68,6 +68,12 @@ namespace kc::gd {
 
 namespace {
 
+#if defined(_MSC_VER) || (defined(__clang__) && defined(_WIN32))
+#define KC_NOINLINE __declspec(noinline)
+#else
+#define KC_NOINLINE
+#endif
+
 // Buff clones per process: records in Kiln's copy of the collection (chapter 17.2). Kiln's own quota, not the game's: the
 // game finds a buff by its u32 id through the collection's map, and a buff on an entity or in a save carries that id, never
 // a record index. The larger room is reserved up front at the first world; when the address space near the game's
@@ -478,36 +484,40 @@ uintptr_t map_header_extent() {
     return static_cast<uintptr_t>(end);
 }
 // Inserts (or replaces the value of) key; refuses beyond half the capacity (the game's own load factor).
-bool map_put(uintptr_t map, uint32_t key, uint64_t value, const char* what, std::string* err) {
-    MapView m;
-    if (!map_view(map, &m)) {
-        *err = std::string("the ") + what + "'s map is not readable";
-        return false;
-    }
+// Return values: 1 updated/inserted, 0 full, -1 write faulted.
+KC_NOINLINE int map_put_guarded(uintptr_t map, const MapView& m, uint32_t key, uint64_t value) {
     __try {
         uint64_t i = key & (m.cap - 1);
         for (uint64_t n = 0; n < m.cap; ++n) {
             if (!((m.bits[i >> 6] >> (i & 63)) & 1)) break;
             if (m.keys[i] == key) {
                 reinterpret_cast<volatile uint64_t*>(m.values)[i] = value;
-                return true;
+                return 1;
             }
             i = i + 1 < m.cap ? i + 1 : 0;
         }
-        if (static_cast<uint64_t>(m.count) + 1 > m.cap / 2) {
-            *err = std::string("the ") + what + " is full";
-            return false;
-        }
+        if (static_cast<uint64_t>(m.count) + 1 > m.cap / 2) return 0;
         // value, key, then the bit and the count (a reader sees the slot only when it is complete)
         reinterpret_cast<volatile uint64_t*>(m.values)[i] = value;
         m.keys[i] = key;
         _InterlockedOr64(reinterpret_cast<volatile long long*>(&m.bits[i >> 6]), static_cast<long long>(1ull << (i & 63)));
         *reinterpret_cast<volatile uint32_t*>(map + E.hm_count) = m.count + 1;
-        return true;
+        return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *err = std::string("writing the ") + what + " faulted";
+        return -1;
+    }
+}
+
+bool map_put(uintptr_t map, uint32_t key, uint64_t value, const char* what, std::string* err) {
+    MapView m;
+    if (!map_view(map, &m)) {
+        *err = std::string("the ") + what + "'s map is not readable";
         return false;
     }
+    const int r = map_put_guarded(map, m, key, value);
+    if (r > 0) return true;
+    *err = std::string(r == 0 ? "the " : "writing the ") + what + (r == 0 ? " is full" : " faulted");
+    return false;
 }
 
 uintptr_t id_map_of(std::vector<IdMap>& cache, uintptr_t world, const char* singleton, const char* what,
@@ -1466,6 +1476,15 @@ bool build_header(std::string* err) {
     return true;
 }
 
+KC_NOINLINE bool swap_buff_collection(uintptr_t slot, uintptr_t header) {
+    __try {
+        _InterlockedExchange64(reinterpret_cast<volatile long long*>(slot), static_cast<long long>(header));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // Points a world's BuffRegistry at Kiln's collection (its own thread). The slot is found, not assumed: the qword in the
 // registry that holds the game's collection (or a header of Kiln's); the sigdb's +0x20 (getBuffType) must agree.
 bool buff_world(uintptr_t world, std::string* err) {
@@ -1498,9 +1517,7 @@ bool buff_world(uintptr_t world, std::string* err) {
     uintptr_t cur = 0;
     rdv(w->slot, cur);
     if (cur != BM.header) {
-        __try {
-            _InterlockedExchange64(reinterpret_cast<volatile long long*>(w->slot), static_cast<long long>(BM.header));
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (!swap_buff_collection(w->slot, BM.header)) {
             *err = "writing the BuffRegistry faulted";
             return false;
         }
