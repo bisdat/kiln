@@ -230,16 +230,19 @@ enum: Cut, Pierce, Blunt, Fire, Ice, Fog, Lightning, Healing, Poison, Wood, Ston
 ## EntityDamagedEvent — A hit changed an entity's health (after the fact; observe only).
 - `Amount { get; } -> int` — Health lost (positive) or gained (negative).
 - `Attacker { get; } -> EntityId` — The root attacker (the player for player hits, the creature for creature hits); None if unknown.
+- `DamageByType { get; } -> DamageAmounts` `upcoming` — Read-only whole damage points per type, scaled from post-armour proportions to actual health lost...
 - `Flags { get; } -> HitFlags` — The engine's hit flags of the hit.
 - `HealthAfter { get; } -> int` — The target's health after the hit.
 - `HealthBefore { get; } -> int` — The target's health before the hit.
 - `HealthMax { get; } -> int` — The target's maximum health.
-- `ImpactId { get; } -> uint` `upcoming` — Native or Kiln impact identifier for matching against gem and ability events (0 when unavailable).
+- `ImpactId { get; } -> uint` `upcoming` — The engine's impact instance id (one swing or projectile); 0 when none.
 - `Involves(EntityId entity) -> bool` `0.2.2` — For event filters (`EventFilter`): the target, the attacker or the source.
 - `IsPlayer { get; } -> bool` — True when the target is a player.
 - `KillingBlow { get; } -> bool` — This hit took the target from above 0 to 0 or below.
 - `Origin { get; } -> CombatOrigin` — Where the hit came from: the engine or a `Combat` call.
+- `OwnerPlayer { get; } -> EntityId` `upcoming` — Player entity responsible for the hit (`EntityDamagedEvent.Attacker` when it is a player, or a resolved summon...
 - `Position { get; } -> WorldPosition` — The hit point (metres).
+- `ProgramId { get; } -> uint` `upcoming` — Program hash for the engine damage calculation call when `kiln.combat.damage` is active; 0 for Kiln true damage or...
 - `PushBack { get; } -> int` — The push-back force the hit applied with (after `EntityKnockbackEvent` handlers).
 - `Reaction { get; } -> HitReaction` — The hit reaction the hit applied with (after `EntityKnockbackEvent` handlers).
 - `Source { get; } -> EntityId` — The direct source: weapon, projectile, spell or the attacker itself.
@@ -292,6 +295,9 @@ enum: Cut, Pierce, Blunt, Fire, Ice, Fog, Lightning, Healing, Poison, Wood, Ston
 
 ## EntityHealEvent — An entity is about to be healed (Forge: LivingHealEvent): healing hits (spells), natural regeneration, effects that add health directly (potions, food), and...
 - `Cause { get; } -> HealCause` — What heals the entity: a healing hit, `Combat.Heal`, natural regeneration or an effect that adds health directly.
+- `EffectiveAmount { get; } -> int` `upcoming` — Actual health points gained after the maximum-health cap (0 when `KilnEvent.Canceled`; equals...
+- `HealthAfter { get; } -> int` `upcoming` — Projected health after the heal applies, capped at `PendingHitEvent.HealthMax` when positive (and never below...
+- `Overheal { get; } -> int` `upcoming` — Healing points lost above `PendingHitEvent.HealthMax` (0 when `KilnEvent.Canceled`).
 
 ## EntityHurtEvent — An entity is about to take damage from a hit (Forge: LivingAttackEvent + LivingHurtEvent + LivingDamageEvent in one).
 - `DamageByType { get; } -> DamageAmounts` `0.2.37` — Read-only whole damage points per type, using the engine's post-armour proportions and largest-remainder rounding...
@@ -394,8 +400,10 @@ enum: None, NoHealth, Player, InvalidValue, Unavailable, TooMany, NoWorld, NoIde
 - `IsPlayer { get; } -> bool` — True when the target is a player.
 - `Origin { get; } -> CombatOrigin` — Where the hit came from: the engine or a `Combat` call.
 - `OriginalAmount { get; } -> int` — The amount the engine (or the Combat call) produced, before any handler.
+- `OwnerPlayer { get; } -> EntityId` `upcoming` — Player entity responsible for the hit (`PendingHitEvent.Attacker` when it is a player, or a resolved summon owner)...
 - `Part { get; } -> EntityId` — The entity the hit landed on (a weakspot or body part); equals `PendingHitEvent.Target` otherwise.
 - `Position { get; } -> WorldPosition` — Hit point (metres).
+- `ProgramId { get; } -> uint` `upcoming` — Program hash for the engine damage calculation call when `kiln.combat.damage` is active; 0 for Kiln true damage or...
 - `Reaction { get; } -> HitReaction` — How hard the hit makes the target stagger, as the engine decided it.
 - `Source { get; } -> EntityId` — The direct source: weapon, projectile, spell or the attacker itself.
 - `Step { get; } -> ulong` — Sim step in which the engine produced the hit.

@@ -1331,7 +1331,7 @@ typedef struct EmfApi {
      * off, or the server's chat functions were not found on this game build. */
     bool (*chat_tell)(EmfWorld* world, uint32_t player, const char* text);
     /* chat_tell for every player connected to the server (on a dedicated server all of them; in a game you host the guests,
-     * and a notify for the host). Same line rules and limit (a broadcast counts its lines once). Any thread. True when
+     * and a notify for the host). Same line rules (no line budget in Kiln; see chat_tell). Any thread. True when
      * queued (or, in a game you host without [chat] players=1, shown to the host only); false (logged) when refused. */
     bool (*chat_broadcast)(const char* text);
     /* The player's name, UTF-8 (at most 64 bytes), cut to size-1 bytes between characters and NUL-terminated: the name

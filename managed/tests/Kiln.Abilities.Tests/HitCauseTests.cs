@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 using System.Linq;
 using System.Reflection;
+using Kiln.TestKit;
 using Xunit;
 
 namespace Kiln.AbilitiesTests;
@@ -376,5 +377,344 @@ public sealed class HitCauseTests : IDisposable
         var cause = Abilities.CauseOf(player, ent, 441, 0);
         Assert.False(string.IsNullOrWhiteSpace(cause.DisplayName));
         Assert.True(Volatile.Read(ref tickReads) > before, "off-tick check must gate Items.Get path");
+    }
+
+    [Fact]
+    public void EndToEnd_thrown_totem_EntityDamagedEvent_populates_OwnerPlayer_ImpactId_ProgramId_DamageByType_and_CauseOf_distinguishes_fire_vs_ice()
+    {
+        var fireItem = new ItemId(10001);
+        var iceItem = new ItemId(10002);
+        var player1 = new EntityId(1);
+        var player2 = new EntityId(2);
+        var fireProj = new EntityId(2001);
+        var fireTotem = new EntityId(2002);
+        var fireShot = new EntityId(2003);
+        var iceProj = new EntityId(2011);
+        var iceTotem = new EntityId(2012);
+        var iceShot = new EntityId(2013);
+        var enemy = new EntityId(9001);
+
+        var prevResolver = Combat.OwnerPlayerResolver;
+        Combat.OwnerPlayerResolver = null;
+        try
+        {
+            HitCauseTracker.TestItemDisplayNameResolver = id => id == fireItem ? "Fire Totem Spell" : id == iceItem ? "Ice Totem Spell" : null;
+            Abilities.EnableOwnerResolution();
+            Assert.NotNull(Combat.OwnerPlayerResolver);
+
+            Spawn.EmitOwnerEventForTest(new EntitySpawnedByOwnerEvent(
+                player1, player1, fireProj, Guid.NewGuid(), "Projectile_Thrown_Totem_Fire", fireItem, 0, 0, 0, 1, Spawn.OwnerFlagBrokenHierarchy, 10));
+            Spawn.EmitOwnerEventForTest(new EntitySpawnedByOwnerEvent(
+                player1, fireProj, fireTotem, Guid.NewGuid(), "Player_Ally_Totem_Projectile_Fire", fireItem, 51, 0x1eddccf9, 0, 2, Spawn.OwnerFlagBrokenHierarchy, 11));
+            Spawn.EmitOwnerEventForTest(new EntitySpawnedByOwnerEvent(
+                player1, fireTotem, fireShot, Guid.NewGuid(), "Generic_Empty", fireItem, 77, SharedTotemProgramId, 0, 2, 0, 12));
+
+            Spawn.EmitOwnerEventForTest(new EntitySpawnedByOwnerEvent(
+                player2, player2, iceProj, Guid.NewGuid(), "Projectile_Thrown_Totem_Ice", iceItem, 0, 0, 0, 1, Spawn.OwnerFlagBrokenHierarchy, 10));
+            Spawn.EmitOwnerEventForTest(new EntitySpawnedByOwnerEvent(
+                player2, iceProj, iceTotem, Guid.NewGuid(), "Player_Ally_Totem_Projectile_Ice", iceItem, 52, 0x22222222, 0, 2, Spawn.OwnerFlagBrokenHierarchy, 11));
+            Spawn.EmitOwnerEventForTest(new EntitySpawnedByOwnerEvent(
+                player2, iceTotem, iceShot, Guid.NewGuid(), "Generic_Empty", iceItem, 88, SharedTotemProgramId, 0, 2, 0, 12));
+
+            var fireWeights = new float[DamageTypes.Count];
+            fireWeights[(int)DamageType.Fire] = 40f;
+            var iceWeights = new float[DamageTypes.Count];
+            iceWeights[(int)DamageType.Ice] = 30f;
+
+            CombatNative.Event rawFire;
+            CombatNative.Event rawIce;
+            unsafe
+            {
+                rawFire = new CombatNative.Event
+                {
+                    Size = (uint)sizeof(CombatNative.Event),
+                    Kind = CombatNative.Damaged,
+                    Id = 7001,
+                    Target = enemy.Value,
+                    Part = enemy.Value,
+                    Attacker = fireTotem.Value,
+                    Source = fireShot.Value,
+                    Amount = 40,
+                    HealthBefore = 100,
+                    HealthAfter = 60,
+                    HealthMax = 100,
+                    ImpactId = 77,
+                    ProgramId = SharedTotemProgramId,
+                    Step = 12,
+                };
+                rawIce = new CombatNative.Event
+                {
+                    Size = (uint)sizeof(CombatNative.Event),
+                    Kind = CombatNative.Damaged,
+                    Id = 7002,
+                    Target = enemy.Value,
+                    Part = enemy.Value,
+                    Attacker = iceTotem.Value,
+                    Source = iceShot.Value,
+                    Amount = 30,
+                    HealthBefore = 60,
+                    HealthAfter = 30,
+                    HealthMax = 100,
+                    ImpactId = 88,
+                    ProgramId = SharedTotemProgramId,
+                    Step = 12,
+                };
+            }
+
+            var fireDamaged = new EntityDamagedEvent(rawFire, new DamageVector(fireWeights));
+            var iceDamaged = new EntityDamagedEvent(rawIce, new DamageVector(iceWeights));
+
+            Assert.Equal(player1, fireDamaged.OwnerPlayer);
+            Assert.Equal(77u, fireDamaged.ImpactId);
+            Assert.Equal(SharedTotemProgramId, fireDamaged.ProgramId);
+            Assert.Equal(40, fireDamaged.DamageByType[DamageType.Fire]);
+            Assert.Equal(0, fireDamaged.DamageByType[DamageType.Ice]);
+
+            Assert.Equal(player2, iceDamaged.OwnerPlayer);
+            Assert.Equal(88u, iceDamaged.ImpactId);
+            Assert.Equal(SharedTotemProgramId, iceDamaged.ProgramId);
+            Assert.Equal(30, iceDamaged.DamageByType[DamageType.Ice]);
+            Assert.Equal(0, iceDamaged.DamageByType[DamageType.Fire]);
+
+            var fireCause = Abilities.CauseOf(fireDamaged);
+            var iceCause = Abilities.CauseOf(iceDamaged);
+
+            Assert.Equal(player1, fireCause.OwnerPlayer);
+            Assert.Equal(HitCauseKind.Summon, fireCause.Kind);
+            Assert.Equal(fireItem, fireCause.Item);
+            Assert.Equal("Fire Totem Spell", fireCause.DisplayName);
+            Assert.Equal("Player_Ally_Totem_Projectile_Fire", fireCause.TemplateName);
+
+            Assert.Equal(player2, iceCause.OwnerPlayer);
+            Assert.Equal(HitCauseKind.Summon, iceCause.Kind);
+            Assert.Equal(iceItem, iceCause.Item);
+            Assert.Equal("Ice Totem Spell", iceCause.DisplayName);
+            Assert.Equal("Player_Ally_Totem_Projectile_Ice", iceCause.TemplateName);
+        }
+        finally
+        {
+            Combat.OwnerPlayerResolver = prevResolver;
+        }
+    }
+
+    [Fact]
+    public void AutoWired_Combat_OwnerPlayerResolver_resolves_Spawn_owner_even_while_HitCauseTracker_is_inactive()
+    {
+        var player1 = new EntityId(1);
+        var totem = new EntityId(2555);
+        var enemy = new EntityId(9002);
+        var prevResolver = Combat.OwnerPlayerResolver;
+        Combat.OwnerPlayerResolver = null;
+        try
+        {
+            Assert.False(HitCauseTracker.IsActive);
+            Spawn.SetOwnerTestSeams(e => e == totem ? player1 : EntityId.None, null, null);
+            HitCauseTracker.HookCombatOwnerResolver();
+            Assert.NotNull(Combat.OwnerPlayerResolver);
+            Assert.False(HitCauseTracker.IsActive);
+
+            CombatNative.Event raw;
+            unsafe
+            {
+                raw = new CombatNative.Event
+                {
+                    Size = (uint)sizeof(CombatNative.Event),
+                    Kind = CombatNative.Damaged,
+                    Target = enemy.Value,
+                    Attacker = totem.Value,
+                    Source = totem.Value,
+                    Amount = 15,
+                    HealthBefore = 100,
+                    HealthAfter = 85,
+                    HealthMax = 100,
+                    ImpactId = 515,
+                    ProgramId = SharedTotemProgramId,
+                };
+            }
+            var damaged = new EntityDamagedEvent(raw);
+            Assert.Equal(player1, damaged.OwnerPlayer);
+            Assert.False(HitCauseTracker.IsActive);
+        }
+        finally
+        {
+            Combat.OwnerPlayerResolver = prevResolver;
+        }
+    }
+
+    private sealed class InteropGemWorld(EntityId player) : IGemWorld
+    {
+        public readonly List<GemImpactRow> Rows = [];
+        public readonly Dictionary<uint, GemItemRead> Entities = [];
+        public readonly List<ItemInfo> Catalog = [];
+        public IReadOnlyList<ItemInfo> Items() => Catalog;
+        public long CatalogKey() => 1;
+        public GemData? Data(ItemInfo item) => null;
+        public IReadOnlySet<uint> ModItems() => new HashSet<uint>();
+        public IReadOnlyList<GemImpactRow>? Impacts(EntityId holder) => holder == player ? Rows : null;
+        public IReadOnlyList<GemItemRead?> ReadEntities(IReadOnlyList<uint> pides) =>
+            pides.Select<uint, GemItemRead?>(p => Entities.TryGetValue(p, out var r) ? r : null).ToList();
+        public GemItemRead? Read(ItemInstanceRef item) =>
+            Entities.TryGetValue(item.Entity.Id.Value, out var r) && r.Item == item ? r : null;
+        public IReadOnlyList<GemItemRead>? ReadHolder(EntityId holder) => null;
+        public IReadOnlyList<EntityId> Players() => [player];
+        public EntityId ParentImpact(EntityId impact) => EntityId.None;
+    }
+
+    [Fact]
+    public void GemDamageTracker_interoperability_attributes_swapped_weapon_dot_and_mod_handler_as_gem_cause()
+    {
+        var savedWorld = GemReads.World;
+        var prevResolver = Combat.OwnerPlayerResolver;
+        GemDamageTracker.ResetForTests();
+        GemReads.Forget();
+        try
+        {
+            using var kiln = new KilnHarness();
+            var ada = kiln.Players.Join("Ada", 76561198000010200);
+            var wolf = kiln.Entities.Create(new WorldPosition(4, 0, 0));
+            kiln.Combat.SetHealth(wolf, 200, 200);
+            kiln.Step();
+
+            var fireGem = new ItemId(0x75000011u);
+            var sparkGem = new ItemId(0x75000012u);
+            var sword = new ItemId(0x75000099u);
+            var gemImpact = kiln.Entities.Create();
+            var carrier = kiln.Entities.Create();
+            var gemEntity = kiln.Entities.Create();
+            var buffEntity = kiln.Entities.Create();
+            const uint gemApplyImpactId = 0x10008801u;
+            const uint buffTickImpactId = 0x10008802u;
+
+            var world = new InteropGemWorld(ada.Entity);
+            world.Catalog.Add(new ItemInfo(fireGem, "T1_Gem_GemOfFire", "Gem of Fire", 1, ItemCategory.WeaponGem, ItemRarity.Common, false, 1, 105, 0, 0, Guid.NewGuid()));
+            var carrierRef = new ItemInstanceRef(new EntityRef(carrier, 1), sword);
+            world.Rows.Add(new GemImpactRow((int)GemImpactSlot.Held, carrier.Value, sword, gemImpact, gemEntity));
+            world.Entities[carrier.Value] = new GemItemRead(carrierRef, fireGem, 5, 0);
+            GemReads.World = world;
+
+            Abilities.EnableOwnerResolution();
+            GemDamageTracker.EnsureActivated();
+            GemDamageTracker.ResolveBuffEntityHook = (target, _) => target == wolf ? buffEntity : EntityId.None;
+            GemDamageTracker.ResolveImpactOfHook = e => e == buffEntity ? buffTickImpactId : e == gemImpact ? gemApplyImpactId : 0;
+
+            // 1) Swapped-weapon gem DoT: gem applies burning debuff, weapon is swapped out, DoT ticks later.
+            var gemRef = new ImpactRef(gemApplyImpactId, 0xAAAA, gemImpact, ada.Entity);
+            var buffGuid = Guid.NewGuid();
+            var argHandles = new uint[5];
+            var values = new uint[5];
+            var offsets = new byte[5];
+            var sizes = new byte[5];
+            Array.Fill(offsets, (byte)0xFF);
+            argHandles[0] = 0xFFFF0000u;
+            offsets[0] = 0;
+            sizes[0] = 16;
+            argHandles[1] = 0xFFFF0001u;
+            values[1] = wolf.Value;
+            offsets[1] = 16;
+            sizes[1] = 4;
+            byte[] payload = [.. buffGuid.ToByteArray(), .. BitConverter.GetBytes(wolf.Value)];
+            var buffSnap = new NativeSnapshot
+            {
+                Hash = 0x91f30b26u,
+                Impact = gemRef,
+                Step = kiln.CurrentStep,
+                Args = argHandles,
+                Values = values,
+                Offsets = offsets,
+                Sizes = sizes,
+                Payload = payload,
+            };
+            kiln.Run(() =>
+            {
+                GemDamageTracker.OnImpactStarted(gemRef, kiln.CurrentStep);
+                GemDamageTracker.OnImpactNative(new ImpactBuffEvent(buffSnap), kiln.CurrentStep);
+                GemDamageTracker.OnImpactEnded(gemRef, kiln.CurrentStep);
+            });
+
+            // Weapon is unequipped/swapped away before the DoT ticks.
+            world.Rows.Clear();
+            world.Entities.Clear();
+            kiln.Step();
+
+            CombatNative.Event dotRaw;
+            unsafe
+            {
+                dotRaw = new CombatNative.Event
+                {
+                    Size = (uint)sizeof(CombatNative.Event),
+                    Kind = CombatNative.Damaged,
+                    Id = 8001,
+                    Target = wolf.Value,
+                    Part = wolf.Value,
+                    Attacker = ada.Entity.Value,
+                    Source = buffEntity.Value,
+                    Amount = 18,
+                    HealthBefore = 200,
+                    HealthAfter = 182,
+                    HealthMax = 200,
+                    ImpactId = buffTickImpactId,
+                    ProgramId = 0xBBBB,
+                    Step = kiln.CurrentStep,
+                };
+            }
+            var dotDamaged = new EntityDamagedEvent(dotRaw);
+            var dotCause = Abilities.CauseOf(dotDamaged);
+            Assert.Equal(ada.Entity, dotCause.OwnerPlayer);
+            Assert.Equal(HitCauseKind.Gem, dotCause.Kind);
+            Assert.Equal(fireGem, dotCause.Item);
+            Assert.Equal("Gem of Fire", dotCause.DisplayName);
+
+            // 2) ModHandler trigger gem via Gems.WithAttribution -> synchronous EntityHurtEvent + Combat.Damage EntityDamagedEvent.
+            var sparkDef = new GemDefinition
+            {
+                Id = "test:spark",
+                BaseOn = "T1_Gem_GemOfFire",
+                DisplayName = "Spark Gem",
+            };
+            var ctx = new GemTriggerContext
+            {
+                Definition = sparkDef,
+                Trigger = GemTriggerKind.Hit,
+                Player = ada.Entity,
+                Slot = GemImpactSlot.Held,
+                Carrier = carrierRef,
+                Gem = sparkGem,
+                Level = 7,
+                Impact = gemImpact,
+            };
+
+            var damagedEvents = new List<EntityDamagedEvent>();
+            using var subDmg = Events.On<EntityDamagedEvent>(damagedEvents.Add);
+
+            kiln.Run(() =>
+            {
+                Gems.WithAttribution(ctx, () =>
+                {
+                    var hurt = new EntityHurtEvent(wolf, ada.Entity, EntityId.None, 25, 182, 200, isPlayer: false);
+                    var hurtCause = Abilities.CauseOf(hurt);
+                    Assert.Equal(ada.Entity, hurtCause.OwnerPlayer);
+                    Assert.Equal(HitCauseKind.Gem, hurtCause.Kind);
+                    Assert.Equal(sparkGem, hurtCause.Item);
+                    Assert.Equal("Spark Gem", hurtCause.DisplayName);
+
+                    _ = Combat.Damage(wolf, 25, ada.Entity);
+                });
+            });
+
+            kiln.Step();
+            var modDamaged = Assert.Single(damagedEvents, d => d.Amount == 25);
+            var modCause = Abilities.CauseOf(modDamaged);
+            Assert.Equal(ada.Entity, modCause.OwnerPlayer);
+            Assert.Equal(HitCauseKind.Gem, modCause.Kind);
+            Assert.Equal(sparkGem, modCause.Item);
+            Assert.Equal("Spark Gem", modCause.DisplayName);
+        }
+        finally
+        {
+            GemDamageTracker.ResetForTests();
+            GemReads.Forget();
+            GemReads.World = savedWorld;
+            Combat.OwnerPlayerResolver = prevResolver;
+        }
     }
 }

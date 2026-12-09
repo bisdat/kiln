@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 using System.Buffers.Binary;
-using System.Reflection;
+using System.Runtime.Loader;
 
 namespace Kiln;
 
@@ -15,7 +15,7 @@ internal static class HitCauseTracker
 
     private static int _active;
     private static int _nativeBuffObserved;
-    private static int _combatResolverWired;
+    private static int _combatHookSubscribed;
     private static long _lastSession = long.MinValue;
     private static ulong _lastEquipStep = ulong.MaxValue;
     private static readonly object InitGate = new();
@@ -120,46 +120,66 @@ internal static class HitCauseTracker
         }
     }
 
-    // Safely attaches Abilities.OwnerPlayerOf to Kiln.Combat's OwnerPlayerResolver when present (Lane DM-1 seam).
+    // Directly attaches Kiln.Combat's internal OwnerPlayerResolver (InternalsVisibleTo("Kiln.Abilities")).
     internal static void TryWireCombatResolver()
     {
-        if (Interlocked.Exchange(ref _combatResolverWired, 1) != 0) return;
-        try
-        {
-            var combatAsm = typeof(EntityDamagedEvent).Assembly;
-            foreach (var type in combatAsm.GetTypes())
-            {
-                var prop = type.GetProperty("OwnerPlayerResolver", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                if (prop != null && prop.CanWrite && prop.PropertyType == typeof(Func<EntityId, EntityId, uint, EntityId>))
-                {
-                    Func<EntityId, EntityId, uint, EntityId> fn = ResolveCombatOwner;
-                    prop.SetValue(null, fn);
-                    return;
-                }
-                var field = type.GetField("OwnerPlayerResolver", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                if (field != null && field.FieldType == typeof(Func<EntityId, EntityId, uint, EntityId>))
-                {
-                    Func<EntityId, EntityId, uint, EntityId> fn = ResolveCombatOwner;
-                    field.SetValue(null, fn);
-                    return;
-                }
-            }
-        }
-        catch (Exception)
-        {
-            // Lane DM-1's OwnerPlayerResolver field is wired cleanly after integration; absent until then.
-        }
+        Combat.OwnerPlayerResolver ??= ResolveCombatOwner;
     }
 
-    private static EntityId ResolveCombatOwner(EntityId attacker, EntityId source, uint impactId)
+    internal static void HookCombatOwnerResolver()
     {
-        if (!source.IsNone && Abilities.OwnerPlayerOf(source) is { IsNone: false } fromSource) return fromSource;
-        if (!attacker.IsNone && Abilities.OwnerPlayerOf(attacker) is { IsNone: false } fromAttacker) return fromAttacker;
-        if (impactId != 0)
+        if (Interlocked.Exchange(ref _combatHookSubscribed, 1) == 0)
         {
-            var cause = Resolve(attacker, source, impactId, 0);
-            if (!cause.OwnerPlayer.IsNone) return cause.OwnerPlayer;
+            Events.SubscriptionTypeAdded += static type =>
+            {
+                if (ShouldWireForType(type)) TryWireCombatResolver();
+            };
         }
+        foreach (var s in Events.Subscriptions)
+        {
+            if (s.Active && ShouldWireForType(s.Type))
+            {
+                TryWireCombatResolver();
+                return;
+            }
+        }
+        if (IsCombatAssemblyLoaded()) TryWireCombatResolver();
+    }
+
+    private static bool IsCombatAssemblyLoaded()
+    {
+        var alc = AssemblyLoadContext.GetLoadContext(typeof(HitCauseTracker).Assembly);
+        if (alc is null) return false;
+        foreach (var asm in alc.Assemblies)
+        {
+            if (string.Equals(asm.GetName().Name, "Kiln.Combat", StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    private static bool ShouldWireForType(Type type) =>
+        string.Equals(type.Assembly.GetName().Name, "Kiln.Combat", StringComparison.Ordinal) ||
+        ((type == typeof(KilnEvent) || type == typeof(CancelableEvent)) && IsCombatAssemblyLoaded());
+
+    internal static EntityId ResolveCombatOwner(EntityId attacker, EntityId source, uint impactId)
+    {
+        if (IsActive)
+        {
+            if (!source.IsNone && Abilities.OwnerPlayerOf(source) is { IsNone: false } fromSource) return fromSource;
+            if (!attacker.IsNone && Abilities.OwnerPlayerOf(attacker) is { IsNone: false } fromAttacker) return fromAttacker;
+            if (impactId != 0)
+            {
+                var cause = Resolve(attacker, source, impactId, 0);
+                if (!cause.OwnerPlayer.IsNone) return cause.OwnerPlayer;
+            }
+        }
+        else
+        {
+            if (!source.IsNone && Spawn.OwnerPlayerOf(source) is { IsNone: false } fromSpawnSource) return fromSpawnSource;
+            if (!attacker.IsNone && !attacker.IsPlayer && Spawn.OwnerPlayerOf(attacker) is { IsNone: false } fromSpawnAttacker) return fromSpawnAttacker;
+        }
+        if (GemDamageTracker.TryAttributeReadOnly(attacker, source, impactId, EntityId.None, 0) is { Player.IsNone: false } gemAttrib)
+            return gemAttrib.Player;
         return EntityId.None;
     }
 
@@ -302,6 +322,8 @@ internal static class HitCauseTracker
             ProgramId = programId,
             TemplateName = parentSnap?.TemplateName,
             IsDoT = true,
+            IsProc = parentSnap?.IsProc ?? false,
+            IsGem = parentSnap?.IsGem ?? false,
             IsMod = parentSnap?.IsMod ?? false,
         };
 
@@ -314,6 +336,8 @@ internal static class HitCauseTracker
                     ByImpact.Set(impactId, existing with
                     {
                         IsDoT = true,
+                        IsProc = existing.IsProc || (parentSnap?.IsProc ?? false),
+                        IsGem = existing.IsGem || (parentSnap?.IsGem ?? false),
                         OwnerPlayer = existing.OwnerPlayer.IsNone ? buffOwner : existing.OwnerPlayer,
                         Item = existing.Item.IsNone ? item : existing.Item,
                     });
@@ -370,7 +394,8 @@ internal static class HitCauseTracker
         return EntityId.None;
     }
 
-    internal static HitCause Resolve(EntityId attacker, EntityId source, uint impactId, uint programId)
+    internal static HitCause Resolve(EntityId attacker, EntityId source, uint impactId, uint programId,
+        EntityId target = default, ulong step = 0, EntityHurtEvent? hurtEvent = null)
     {
         EnsureSessionCurrent();
 
@@ -416,6 +441,23 @@ internal static class HitCauseTracker
 
         var originEntity = !source.IsNone ? source : (!attacker.IsNone && !attacker.IsPlayer ? attacker : EntityId.None);
         var effProg = FirstNonZero(programId, imp?.ProgramId ?? 0, src?.ProgramId ?? 0, atk?.ProgramId ?? 0);
+
+        var gemAttrib = (hurtEvent is not null ? GemDamageTracker.TryScopeForHurtReadOnly(hurtEvent) : null)
+            ?? GemDamageTracker.TryAttributeReadOnly(attacker, source, impactId, target, step);
+        if (gemAttrib is not null)
+        {
+            var specificGemTmpl = PickSpecificTemplate(imp, src, atk);
+            var gemItem = gemAttrib.Gem.Socket.Gem;
+            var gemOwner = !gemAttrib.Player.IsNone
+                ? gemAttrib.Player
+                : ResolveOwnerPlayer(attacker, source, imp, src, atk, eq, pk, gm, originEntity);
+            var gemOrigin = !gemAttrib.OriginEntity.IsNone ? gemAttrib.OriginEntity : originEntity;
+            var outGemTmpl = IsGenericTemplate(specificGemTmpl) && !gemItem.IsNone ? null : specificGemTmpl;
+            var gemName = !string.IsNullOrWhiteSpace(gemAttrib.DisplayName) && !gemAttrib.DisplayName.StartsWith("Gem (0x", StringComparison.Ordinal)
+                ? gemAttrib.DisplayName
+                : ResolveDisplayName(HitCauseKind.Gem, gemItem, 0, outGemTmpl);
+            return new HitCause(gemOwner, HitCauseKind.Gem, gemItem, 0, effProg, outGemTmpl, gemName, gemOrigin);
+        }
 
         // Walk ancestor chain for equipment/perk/gem and any same-step spawned ancestors not yet in ByEntity.
         var ancOwner = EntityId.None;
@@ -504,12 +546,12 @@ internal static class HitCauseTracker
     private static HitCauseKind ClassifyKind(bool isMod, bool isDoT, uint skillId, bool isProc, bool isSummon,
         bool isGem, ItemId item, EntityId owner)
     {
+        if (isGem) return HitCauseKind.Gem;
         if (isMod) return HitCauseKind.Mod;
         if (isDoT) return HitCauseKind.DoT;
         if (skillId != 0) return HitCauseKind.Skill;
         if (isProc) return HitCauseKind.Proc;
         if (isSummon) return HitCauseKind.Summon;
-        if (isGem) return HitCauseKind.Gem;
         if (!item.IsNone || !owner.IsNone) return HitCauseKind.Direct;
         return HitCauseKind.Unknown;
     }

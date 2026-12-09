@@ -326,7 +326,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_skills_client.h `KilnSkillsClientApi.links` @24 `0.2.22`
 
 ## services/kiln_spawn.h — service `kiln.spawn`
-### KilnSpawnApi — 168 bytes
+### KilnSpawnApi — 200 bytes
 - kiln_spawn.h `KilnSpawnApi.spawn` @8 — tick.
 - kiln_spawn.h `KilnSpawnApi.spawn_item` @16 — tick.
 - kiln_spawn.h `KilnSpawnApi.destroy` @24 — tick.
@@ -347,6 +347,10 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_spawn.h `KilnSpawnApi.destroy_by` @144 `0.2.33`
 - kiln_spawn.h `KilnSpawnApi.origin` @152 `0.2.40` — since 0.2.0-dev.32.12 (check header.size).
 - kiln_spawn.h `KilnSpawnApi.spawn_item_ex` @160 `0.2.47` — Appended for mod API 0.2.47.
+- kiln_spawn.h `KilnSpawnApi.owner_player_of` @168 `upcoming` — Appended: deterministic ownership for game-spawned entities (totems, projectiles, summons, skills, impacts).
+- kiln_spawn.h `KilnSpawnApi.spawner_of` @176 `upcoming`
+- kiln_spawn.h `KilnSpawnApi.owner_info` @184 `upcoming`
+- kiln_spawn.h `KilnSpawnApi.set_owner_listener` @192 `upcoming`
 
 ## services/kiln_station_menus.h — service `kiln.stationmenus`
 ### KilnStationMenusApi — 72 bytes

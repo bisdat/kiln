@@ -33,7 +33,7 @@ public static unsafe partial class Abilities
     {
         ArgumentNullException.ThrowIfNull(hit);
         HitCauseTracker.EnsureActive();
-        return HitCauseTracker.Resolve(hit.Attacker, hit.Source, 0, 0);
+        return HitCauseTracker.Resolve(hit.Attacker, hit.Source, hit.ImpactId, hit.ProgramId, hit.Target, hit.Step);
     }
 
     /// <summary>Resolves the cause attribution for a pending hit event (<see cref="EntityHurtEvent"/>).
@@ -44,7 +44,7 @@ public static unsafe partial class Abilities
     {
         ArgumentNullException.ThrowIfNull(hit);
         HitCauseTracker.EnsureActive();
-        return HitCauseTracker.Resolve(hit.Attacker, hit.Source, hit.ImpactId, 0);
+        return HitCauseTracker.Resolve(hit.Attacker, hit.Source, hit.ImpactId, hit.ProgramId, hit.Target, hit.Step, hit);
     }
 
     /// <summary>Resolves the cause attribution inside a synchronous damage calculation callback.
@@ -54,7 +54,7 @@ public static unsafe partial class Abilities
     public static HitCause CauseOf(in DamageCalculation hit)
     {
         HitCauseTracker.EnsureActive();
-        return HitCauseTracker.Resolve(hit.Attacker, EntityId.None, hit.ImpactId, hit.ProgramId);
+        return HitCauseTracker.Resolve(hit.Attacker, EntityId.None, hit.ImpactId, hit.ProgramId, hit.Target, 0);
     }
 
     /// <summary>Resolves the cause attribution from raw hit identifiers (attacker entity, source/impact entity,

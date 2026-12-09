@@ -239,6 +239,7 @@ internal static class GemDamageTracker
         Combat.GemDiedObserver = OnEntityDied;
         Combat.GemKilnHitObserver = OnKilnHitSubmitted;
         DamageDispatch.GemDamageCalcObserver = OnDamageCalculated;
+        HitCauseTracker.TryWireCombatResolver();
     }
 
     private static void HookWorld()
@@ -1041,10 +1042,15 @@ internal static class GemDamageTracker
         var attrib = AttributeHitCore(ev.Attacker, ev.Source, ev.ImpactId, ev.Target, ev.Step, consumeKilnKey: true);
         if (attrib is null) return;
 
-        var parts = hurtEntry is { Parts.Damage: > 0f } he ? he.Parts
-            : calcEntry is { Parts.Damage: > 0f } ce ? ce.Parts
-            : default;
-        var byType = DamageAmounts.Scale(parts, ev.Amount);
+        DamageAmounts byType;
+        if (hurtEntry is { Parts.Damage: > 0f } he)
+            byType = DamageAmounts.Scale(he.Parts, ev.Amount, (ev.Flags & HitFlags.Healing) != 0);
+        else if ((ev.Flags & HitFlags.Healing) == 0 && ev.DamageByType.Total > 0 && ev.DamageByType.Unattributed < ev.Amount)
+            byType = ev.DamageByType;
+        else if (calcEntry is { Parts.Damage: > 0f } ce)
+            byType = DamageAmounts.Scale(ce.Parts, ev.Amount, (ev.Flags & HitFlags.Healing) != 0);
+        else
+            byType = ev.DamageByType;
 
         var lethal = ev.KillingBlow || ev.RawLethal || (ev.HealthBefore > 0 && ev.HealthAfter <= 0);
         var gemEv = new GemDamageEvent(attrib, ev.Target, ev.Amount, byType, ev.Flags, lethal, ev.Origin, ev.ImpactId, ev.Step);
@@ -1262,6 +1268,12 @@ internal static class GemDamageTracker
     }
 
     // ---- Public Lookup Implementations ----
+
+    internal static GemAttribution? TryScopeForHurtReadOnly(EntityHurtEvent ev) =>
+        Active ? TryScopeForHurt(ev) : null;
+
+    internal static GemAttribution? TryAttributeReadOnly(EntityId attacker, EntityId source, uint impactId, EntityId target, ulong step) =>
+        Active ? AttributeHitCore(attacker, source, impactId, target, step, consumeKilnKey: false) : null;
 
     internal static GemAttribution? AttributeHit(EntityId attacker, EntityId source, uint impactId, EntityId target, ulong step)
     {

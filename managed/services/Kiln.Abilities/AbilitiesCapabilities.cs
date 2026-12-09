@@ -266,5 +266,6 @@ internal static class AbilitiesStartup
         GemPlaceholders.Start();   // gem wave: a removed mod's trigger gems run Kiln's trigger program, not none
         Abilities.StartRejoinWatch();  // 0.2.0-dev.32.3: grants that end at the next join, noted in an earlier run
         GemCraftingGate.Start();       // null-item: no forge action with a gem or carrier the client lacks
+        HitCauseTracker.HookCombatOwnerResolver();  // wire Combat.OwnerPlayerResolver when Kiln.Combat is loaded or subscribed
     }
 }
