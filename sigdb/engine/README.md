@@ -123,4 +123,6 @@ compare the two leaf by leaf and take ShroudForge's.
   No layout value changed; 17 addresses moved (5 of the change tracker and thread registry, 2 owner vtables, 3 resource
   and thread callbacks, 4 of the GameSettings contract, 3 system-dependency functions). ShroudForge's rebase proved 161
   fields and `port.py` completed `valueCountOffset` (20, unchanged) by `format`. `validate.py` passes on the exact exe
-  (92 checks). Static port only (no server lab run yet).
+  (92 checks). Lab 2026-12-09 (`dev32-s27235125`, anonymous SteamCMD copy, 0.2.0-dev.32.30 pack): `kiln.engine` and
+  ShroudForge's bundled runtime (`1.8.2 kiln.6142cb4`) both select exact profile `enshrouded-server-27235125`
+  (`engine.*` 5/5 available, `settings-test` 77 PASS 0 FAIL, `registry-world-test` 16/0).
