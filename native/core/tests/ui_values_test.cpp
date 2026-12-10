@@ -1947,8 +1947,13 @@ FakeSlotDesc* desc(FakeSlot* slot, uint32_t page, uint8_t index, uint32_t item, 
 }
 
 FakePlay g_slots_play;
+void prime_slot_layout();
 void prime_slots() {
     prime_bars();  // view constants, the UiApp chain (app -> data -> state -> play)
+    prime_slot_layout();
+}
+// The slot capture's own symbols, constants and models, on top of whatever environment is primed (no reset).
+void prime_slot_layout() {
     set_installer(kListSlots, &kiln::uivalues::install_slots);
     fake::rows.insert("ui.screens");
     fake::symbols["ui/ItemSlot"] = 0x140c046c0ull;
@@ -3114,6 +3119,7 @@ void moved_layout() {
 #include "ui_values_sockets_test.inc"
 #include "ui_values_sources_test.inc"
 #include "ui_values_tooltip_test.inc"
+#include "ui_values_detail_server_test.inc"
 #include "ui_item_detail_test.inc"
 #include "ui_native_tints_test.inc"
 #include "ui_native_chest_test.inc"
@@ -3181,6 +3187,7 @@ int main() {
     slot_layout_is_independent();
     lines_writer_tampering();
     tooltip_tests();
+    detail_server_tests();
     item_detail_tests();
     native_tints_tests();
     native_tints_build_tests();

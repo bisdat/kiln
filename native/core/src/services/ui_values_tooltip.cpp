@@ -340,6 +340,7 @@ float run_values(const DetailCopy& c, float s) {
     }
     v.session = st.session;
     v.frame = st.frame;
+    prove_detail_server_entity(&v);  // kiln#249
     const auto list = providers(kListValues);
     for (const auto& sp : *list) {
         Provider& p = *sp;

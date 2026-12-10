@@ -136,6 +136,7 @@ void collect(DetailCopy& c) {
     }
     v.session = st.session;
     v.frame = st.frame;
+    prove_detail_server_entity(&v);  // kiln#249: the item's server entity when its holder is one #121 proves
     auto snap = std::make_shared<Snapshot>();
     snap->view = v;
     snap->session = st.session;

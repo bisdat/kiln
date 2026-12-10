@@ -461,6 +461,14 @@ struct SlotsSnapshot {
     std::vector<KilnUiVisibleSlotV2> slots;
 };
 std::shared_ptr<const SlotsSnapshot> slots_latest();
+// kiln#249: a detail view carries its item's client entity but not its holder, so the proof #121 gives a slot (publish() in
+// ui_values_slots.cpp: the local player's and the open container's items are the server's entities) is looked up in the
+// last completed frame's slot table. For a KUI_DETAIL_COPY view with KUI_CLIENT_ENTITY (never a synthetic one), already
+// stamped with its session and screen (v->session, v->screen), sets server_entity = client_entity and KUI_SERVER_ENTITY
+// when every slot of that entity (and item, and page when the view has one) in a table of this session and of the last
+// completed frame is proven; leaves the view alone in every other case (no table, an older one, no screen, an entity
+// that frame did not draw, any slot of it unproven). UI thread.
+void prove_detail_server_entity(KilnUiItemView* v);
 
 // ---- kiln.ui.inventory (ui_values_inventory.cpp) ----
 // Registration of any list after the caller checked its arguments (ui_values.cpp's register_in).

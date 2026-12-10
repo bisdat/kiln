@@ -146,6 +146,10 @@ KilnResult register_in(KilnOwner owner, uint32_t list, uint32_t item, void* fn, 
     if (list == kListLines && (!env().row_available || !env().row_available("kiln.ui")))
         return KILN_ERR_UNAVAILABLE;  // a missing window backend can appear later; do not latch an install failure
     if (!ensure_installed(list)) return KILN_ERR_UNAVAILABLE;
+    // kiln#249: a detail view's server entity is looked up in the slot capture's last frame, so a provider of the detail
+    // view (tooltip lines, tooltip values, the detail bar) brings the capture in. Best effort: without it (the slot row
+    // off or its hooks not installable) the provider works and ServerEntity stays None.
+    if (list == KUI_DETAIL || list == kListLines || list == kListValues) ensure_installed(kListSlots);
     return add(owner, list, item, fn, user, out, flags);
 }
 
