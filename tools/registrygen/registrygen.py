@@ -3270,8 +3270,13 @@ def check_function(reg, root):
         if side not in GF_SIDES:
             errs.append(f"{where}: side must be one of {', '.join(GF_SIDES)}")
             side = "both"
-        if entry.get("thread") not in GF_THREADS:
+        thread = entry.get("thread")
+        if thread not in GF_THREADS:
             errs.append(f"{where}: thread must be one of {', '.join(GF_THREADS)}")
+        elif side == "client" and thread == "serverTick":
+            errs.append(f"{where}: side 'client' cannot use thread 'serverTick'")
+        elif side == "server" and thread == "clientMain":
+            errs.append(f"{where}: side 'server' cannot use thread 'clientMain'")
         if entry.get("callingConvention") != "win64":
             errs.append(f"{where}: callingConvention must be 'win64'")
         if entry.get("stability") not in GF_STABILITIES:
@@ -3966,6 +3971,15 @@ def render_gate_functions_abi_common():
         "    }",
         "}",
         "",
+        "template <typename T>",
+        "inline bool value_changed(const T& a, const T& b) noexcept {",
+        "    if constexpr (std::is_floating_point_v<T> || std::is_same_v<T, KilnXmm>) {",
+        "        return std::memcmp(&a, &b, sizeof(T)) != 0;",
+        "    } else {",
+        "        return a != b;",
+        "    }",
+        "}",
+        "",
         "template <typename Fn>",
         "struct CallbackBox {",
         "    const KilnGateFunctionsApi* api;",
@@ -4076,6 +4090,38 @@ def render_gate_functions_abi_common():
         "}",
         "",
         "template <typename Ret, size_t NStack, size_t... Pos, typename... Args>",
+        "inline CallResult<Ret> call_ex_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,",
+        "                                    int32_t below_priority, uint32_t flags, std::index_sequence<Pos...>,",
+        "                                    Args... args) noexcept {",
+        "    CallResult<Ret> res{};",
+        "    if (!api) {",
+        "        res.status = KILN_ERR_UNAVAILABLE;",
+        "        return res;",
+        "    }",
+        "    const bool has_call_ex =",
+        "        api->header.size >= offsetof(KilnGateFunctionsApi, call_ex) + sizeof(api->call_ex) && api->call_ex != nullptr;",
+        "    const bool has_call =",
+        "        api->header.size >= offsetof(KilnGateFunctionsApi, call) + sizeof(api->call) && api->call != nullptr;",
+        "    if (!has_call_ex && !has_call) {",
+        "        res.status = KILN_ERR_UNAVAILABLE;",
+        "        return res;",
+        "    }",
+        "    KilnCallFrame frame{};",
+        "    [[maybe_unused]] uint64_t stack_buf[NStack > 0 ? NStack : 1]{};",
+        "    if constexpr (NStack > 0) frame.stack = stack_buf;",
+        "    (write_arg<Pos>(&frame, args), ...);",
+        "    if (has_call_ex) {",
+        "        res.status = api->call_ex(owner, stable_id, &frame, below_priority, flags);",
+        "    } else {",
+        "        res.status = api->call(owner, stable_id, &frame);",
+        "    }",
+        "    if constexpr (!std::is_void_v<Ret>) {",
+        "        if (res.status == KILN_OK) res.value = read_ret<Ret>(&frame);",
+        "    }",
+        "    return res;",
+        "}",
+        "",
+        "template <typename Ret, size_t NStack, size_t... Pos, typename... Args>",
         "inline CallResult<Ret> invoke_test_impl(const KilnGateFunctionsApi* api, uint32_t stable_id,",
         "                                        uintptr_t caller, std::index_sequence<Pos...>, Args... args) noexcept {",
         "    CallResult<Ret> res{};",
@@ -4155,7 +4201,8 @@ def render_gate_functions_abi_common():
         "    const auto* t = static_cast<const KilnGateFunctionsApi*>(",
         "        api->service(KilnStr{KILN_GATE_FUNCTIONS_SERVICE, sizeof(KILN_GATE_FUNCTIONS_SERVICE) - 1},",
         "                     KILN_GATE_FUNCTIONS_VERSION));",
-        "    if (!t || t->header.version < KILN_GATE_FUNCTIONS_VERSION || t->header.size < sizeof(KilnGateFunctionsApi)) {",
+        "    if (!t || t->header.version < KILN_GATE_FUNCTIONS_VERSION ||",
+        "        t->header.size < offsetof(KilnGateFunctionsApi, report_json) + sizeof(t->report_json)) {",
         "        bind(nullptr);",
         "        return nullptr;",
         "    }",
@@ -4392,7 +4439,7 @@ def _render_gate_functions_area_abi(area, items, reflected):
                     out.append(f"        detail::write_arg<{pos}>(call_->frame, {n});")
             out += ["    }", "", "private:", "    const KilnGateFunctionsApi* api_;", "    KilnGameFuncCall* call_;", "};", ""]
 
-        # call() when "call" in modes
+        # call(), call_unhooked(), and call_downstream() when "call" in modes
         if "call" in modes:
             comma_sig = f", {call_sig}" if call_sig else ""
             comma_args = f", {call_names}" if call_names else ""
@@ -4402,6 +4449,18 @@ def _render_gate_functions_area_abi(area, items, reflected):
                 "}",
                 f"inline CallResult<{ret_cpp}> call(KilnOwner kiln_owner_{comma_sig}) noexcept {{",
                 f"    return call(bound(), kiln_owner_{comma_args});",
+                "}",
+                f"inline CallResult<{ret_cpp}> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_{comma_sig}) noexcept {{",
+                f"    return detail::call_ex_impl<{ret_cpp}, {nstack}>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<{call_pos_seq}>{{}}{comma_args});",
+                "}",
+                f"inline CallResult<{ret_cpp}> call_unhooked(KilnOwner kiln_owner_{comma_sig}) noexcept {{",
+                f"    return call_unhooked(bound(), kiln_owner_{comma_args});",
+                "}",
+                f"inline CallResult<{ret_cpp}> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_{comma_sig}) noexcept {{",
+                f"    return detail::call_ex_impl<{ret_cpp}, {nstack}>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<{call_pos_seq}>{{}}{comma_args});",
+                "}",
+                f"inline CallResult<{ret_cpp}> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_{comma_sig}) noexcept {{",
+                f"    return call_downstream(bound(), kiln_owner_, kiln_below_priority_{comma_args});",
                 "}",
                 "",
             ]
@@ -4494,12 +4553,12 @@ def _render_gate_functions_area_abi(area, items, reflected):
             for rb in reads:
                 rcpp, _, _, _ = _gf_type_info(rb["type"], reflected, side, reg=rb["reg"])
                 out.append(f"        {rcpp} const {rb['name']};")
-                ev_inits.append(_gf_read_tap_reg_expr(rb["reg"], rcpp, "regs"))
-            ev_inits.append("caller")
+                ev_inits.append(_gf_read_tap_reg_expr(rb["reg"], rcpp, "kiln_regs_"))
+            ev_inits.append("kiln_caller_")
             out += [
                 "        const uintptr_t caller;",
-                "        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {",
-                "            (void)regs;",
+                "        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {",
+                "            (void)kiln_regs_;",
                 f"            return Event{{{', '.join(ev_inits)}}};",
                 "        }",
                 "    };",
@@ -4519,28 +4578,43 @@ def _render_gate_functions_area_abi(area, items, reflected):
                 ro_reads = [rb for rb in reads if rb["name"] not in write_names]
                 out += ["", "    struct ModifyEvent {"]
                 mev_inits = []
+                w_fields = []
                 for rb in ro_reads:
                     rcpp, _, _, _ = _gf_type_info(rb["type"], reflected, side, reg=rb["reg"])
                     out.append(f"        {rcpp} const {rb['name']};")
-                    mev_inits.append(_gf_read_tap_reg_expr(rb["reg"], rcpp, "regs"))
+                    mev_inits.append(f"{rb['name']}({_gf_read_tap_reg_expr(rb['reg'], rcpp, 'kiln_regs_')})")
                 for wb in writes:
                     wcpp, _, _, _ = _gf_type_info(wb["type"], reflected, side, reg=wb["reg"])
                     out.append(f"        {wcpp} {wb['name']};")
-                    mev_inits.append(_gf_read_tap_reg_expr(wb["reg"], wcpp, "regs"))
-                mev_inits.append("caller")
+                    mev_inits.append(f"{wb['name']}({_gf_read_tap_reg_expr(wb['reg'], wcpp, 'kiln_regs_')})")
+                    w_fields.append((wb, wcpp))
+                mev_inits.append("caller(kiln_caller_)")
+                for wb, _ in w_fields:
+                    mev_inits.append(f"orig_{wb['name']}_({wb['name']})")
                 out += [
                     "        const uintptr_t caller;",
-                    "        static ModifyEvent from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {",
-                    "            (void)regs;",
-                    f"            return ModifyEvent{{{', '.join(mev_inits)}}};",
+                    "        ModifyEvent(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept",
+                    f"            : {', '.join(mev_inits)} {{",
+                    "            (void)kiln_regs_;",
                     "        }",
-                    "        void flush_(KilnRegisters* regs) const noexcept {",
+                    "        static ModifyEvent from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {",
+                    "            return ModifyEvent(kiln_regs_, kiln_caller_);",
+                    "        }",
+                    "        void flush_(KilnRegisters* kiln_regs_) const noexcept {",
+                    "            (void)kiln_regs_;",
                 ]
-                for wb in writes:
-                    wcpp, _, _, _ = _gf_type_info(wb["type"], reflected, side, reg=wb["reg"])
-                    out.append("            " + _gf_write_tap_reg_stmt(wb["reg"], wcpp, wb["name"], "regs"))
+                for wb, wcpp in w_fields:
+                    out.append(f"            if (kiln::gate::functions::detail::value_changed({wb['name']}, orig_{wb['name']}_)) {{")
+                    out.append("                " + _gf_write_tap_reg_stmt(wb["reg"], wcpp, wb["name"], "kiln_regs_"))
+                    out.append("            }")
                 out += [
                     "        }",
+                    "",
+                    "    private:",
+                ]
+                for wb, wcpp in w_fields:
+                    out.append(f"        {wcpp} orig_{wb['name']}_;")
+                out += [
                     "    };",
                     "",
                     "    template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>",

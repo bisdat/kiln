@@ -1147,6 +1147,24 @@ __declspec(noinline) int64_t gf_live_entry_target(int64_t a, int64_t b, float sc
     return static_cast<int64_t>(static_cast<float>(acc) * scale);
 }
 
+std::vector<std::string>* g_callex_log = nullptr;
+int64_t (*g_callex_front_orig)(int64_t, int64_t) = nullptr;
+int g_callex_front_hits = 0;
+
+__declspec(noinline) int64_t gf_live_callex_target(int64_t x, int64_t y) {
+    volatile int64_t vx = x;
+    volatile int64_t vy = y;
+    if (g_callex_log) g_callex_log->push_back("ORIG");
+    volatile int64_t acc = vx * 10 + vy;
+    return acc;
+}
+
+int64_t gf_callex_front_detour(int64_t x, int64_t y) {
+    ++g_callex_front_hits;
+    if (g_callex_log) g_callex_log->push_back("FRONT");
+    return g_callex_front_orig(x, y);
+}
+
 void test_game_functions_live() {
     using namespace kiln::gate;
     using namespace kiln::gate::functions_schema;
@@ -1164,6 +1182,11 @@ void test_game_functions_live() {
         {"live.tapTarget", "Live Tap Target", "gf/TapTarget", "", 0x00880002u,
          KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE,
          0u, 1u, 0u, KILN_SIG_S64, 8u, false, kLiveTaps, 1u},
+        {"live.callExTarget", "Live CallEx Target", "gf/CallExTarget", "", 0x00880003u,
+         KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE,
+         KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER |
+             KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE,
+         2u, 0u, KILN_SIG_S64, 8u, false, nullptr, 0u},
     };
 
     const KilnOwner gf_owner = kiln::reg::owner_create("kiln.gate.functions");
@@ -1172,11 +1195,13 @@ void test_game_functions_live() {
         uintptr_t entry_addr;
         uintptr_t tap_fn_addr;
         uintptr_t tap_site_addr;
+        uintptr_t callex_addr;
     } lctx{
         gf_owner,
         reinterpret_cast<uintptr_t>(&gf_live_entry_target),
         reinterpret_cast<uintptr_t>(&gf_asm_tap_target),
         reinterpret_cast<uintptr_t>(&gf_asm_tap_site[0]),
+        reinterpret_cast<uintptr_t>(&gf_live_callex_target),
     };
 
     GameFunctionsEnv env{};
@@ -1189,15 +1214,16 @@ void test_game_functions_live() {
         if (name == "gf/EntryTarget") { *out = l->entry_addr; return true; }
         if (name == "gf/TapTarget") { *out = l->tap_fn_addr; return true; }
         if (name == "gf/TapSite") { *out = l->tap_site_addr; return true; }
+        if (name == "gf/CallExTarget") { *out = l->callex_addr; return true; }
         return false;
     };
     env.owner_name = [](void*, KilnOwner o) { return kiln::reg::owner_name(o); };
     env.owner_alive = [](void*, KilnOwner o) { return o == 0 || kiln::reg::owner_alive(o); };
-    env.install_entry_hook = [](void* c, uint32_t, uintptr_t target, uint32_t nstack, uint32_t sret_size, bool,
+    env.install_entry_hook = [](void* c, uint32_t func_idx, uintptr_t target, uint32_t nstack, uint32_t sret_size, bool,
                                 KilnTypedFn tramp, void* user, KilnHandle* out) -> KilnResult {
         auto* l = static_cast<LiveEnvCtx*>(c);
         kiln::hooks::chain::Order order;
-        order.label = "live.entryTarget";
+        order.label = func_idx == 2 ? "live.callExTarget" : "live.entryTarget";
         return kiln::hooks::chain::install_typed(l->hook_owner, target, order, nstack, tramp, user, out, sret_size, nullptr);
     };
     env.install_tap_hook = [](void* c, uint32_t, uint32_t, uintptr_t target, bool, KilnMidFn tramp, void* user,
@@ -1211,6 +1237,9 @@ void test_game_functions_live() {
         return kiln::hooks::chain::call_original_frame(f);
     };
     env.caller_of = [](void*, KilnHandle link) -> uintptr_t { return kiln::hooks::chain::caller_of(link); };
+    env.entry_continuation = [](void*, KilnHandle link) -> uintptr_t {
+        return kiln::hooks::chain::continuation_of(link);
+    };
     env.call_with_frame = [](void*, uintptr_t target, KilnCallFrame* f, uint32_t nstack) -> bool {
         return kiln::hooks::seh::call_gf_frame(reinterpret_cast<void*>(target), f, nstack);
     };
@@ -1222,7 +1251,7 @@ void test_game_functions_live() {
         return kiln::hooks::seh::call_gf_tap(fn, regs, caller, user);
     };
 
-    GameFunctionsCore core(env, kLiveFuncs, 2);
+    GameFunctionsCore core(env, kLiveFuncs, 3);
     const KilnGateFunctionsApi* api = core.table();
     const KilnOwner mod_a = kiln::reg::owner_create("mod:liveA");
     const KilnOwner mod_b = kiln::reg::owner_create("mod:liveB");
@@ -1331,6 +1360,192 @@ void test_game_functions_live() {
     }, nullptr, &h_tap) == KILN_OK, "gf-live: subscribe_tap on live x64 mid-site");
     check(gf_asm_tap_target(5) == 1266,
           "gf-live: live MidHook tap committed rax=1000 and discarded r10 (1000 + 10 + 0x100 = 1266)");
+
+    // 5. Live call_ex(BYPASS_ALL) and call_ex(DOWNSTREAM) with a real front raw detour installed ahead of game_functions
+    {
+        const KilnOwner front_owner = kiln::reg::owner_create("mod:frontRaw");
+        KilnHookOrder front_order{};
+        front_order.size = sizeof(front_order);
+        front_order.priority = 100;  // runs strictly ahead of game_functions (priority 0)
+        front_order.label = KilnStr{"front/raw", 9};
+        KilnHandle h_front = 0;
+        check(H->raw_detour(front_owner, lctx.callex_addr, &front_order, reinterpret_cast<void*>(&gf_callex_front_detour),
+                            reinterpret_cast<void**>(&g_callex_front_orig), &h_front) == KILN_OK && h_front != 0,
+              "gf-live: installed front raw detour ahead of game_functions");
+
+        std::vector<std::string> cex_log;
+        g_callex_log = &cex_log;
+        g_callex_front_hits = 0;
+
+        bool cancel_b0 = true;
+        struct SubInfo {
+            std::vector<std::string>* log;
+            const char* tag;
+            int64_t delta_x;
+            int64_t delta_rax;
+            bool* cancel_flag;
+        };
+        SubInfo sb0{&cex_log, "B0", 0, 0, &cancel_b0};
+        SubInfo sbm10{&cex_log, "B-10", 1, 0, nullptr};
+        SubInfo sbm100{&cex_log, "B-100", 2, 0, nullptr};
+        SubInfo sam10{&cex_log, "A-10", 0, 10, nullptr};
+        SubInfo sa0{&cex_log, "A0", 0, 1000, nullptr};
+
+        auto cex_before = [](KilnGameFuncCall* c, void* u) {
+            auto* s = static_cast<SubInfo*>(u);
+            s->log->push_back(s->tag);
+            c->frame->gpr[0] += static_cast<uint64_t>(s->delta_x);
+            if (s->cancel_flag && *s->cancel_flag) {
+                c->flags |= KILN_GF_CALL_CANCELLED;
+                c->frame->rax = 999;
+            }
+        };
+        auto cex_after = [](KilnGameFuncCall* c, void* u) {
+            auto* s = static_cast<SubInfo*>(u);
+            s->log->push_back(s->tag);
+            c->frame->rax += static_cast<uint64_t>(s->delta_rax);
+        };
+
+        auto sub_cex = [&](uint32_t phase, int32_t prio, KilnGameFuncFn fn, SubInfo* info) {
+            KilnGameFuncSubDesc sd{};
+            sd.size = sizeof(sd);
+            sd.func_id = 0x00880003u;
+            sd.phase = phase;
+            sd.priority = prio;
+            KilnHandle h = 0;
+            check(api->subscribe(mod_a, &sd, fn, info, &h) == KILN_OK && h != 0,
+                  std::string("gf-live: call_ex sub ").append(info->tag).c_str());
+        };
+        sub_cex(KILN_GF_PHASE_BEFORE, 0, cex_before, &sb0);
+        sub_cex(KILN_GF_PHASE_BEFORE, -10, cex_before, &sbm10);
+        sub_cex(KILN_GF_PHASE_BEFORE, -100, cex_before, &sbm100);
+        sub_cex(KILN_GF_PHASE_AFTER, -10, cex_after, &sam10);
+        sub_cex(KILN_GF_PHASE_AFTER, 0, cex_after, &sa0);
+
+        // Initial game call: front raw detour sees it ONCE, B0 cancels before B-10/B-100/ORIG run.
+        const int64_t r_init = gf_live_callex_target(10, 5);
+        const std::vector<std::string> want_init = {"FRONT", "B0", "A-10", "A0"};
+        check(g_callex_front_hits == 1 && r_init == 999 + 10 + 1000 && cex_log == want_init,
+              "gf-live: initial call hit front raw detour ONCE and B0 cancelled");
+
+        // Downstream redelivery (below_priority=0): front raw detour is NOT re-entered (still 1 hit!),
+        // B0/A0 skipped, B-10 (+1) -> B-100 (+2) -> ORIG(13, 5) = 135 -> A-10 (+10) = 145!
+        cex_log.clear();
+        KilnCallFrame df{};
+        df.gpr[0] = 10;
+        df.gpr[1] = 5;
+        check(api->call_ex(mod_a, 0x00880003u, &df, 0, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_OK,
+              "gf-live: call_ex(DOWNSTREAM) returned OK");
+        const std::vector<std::string> want_down = {"B-10", "B-100", "ORIG", "A-10"};
+        check(g_callex_front_hits == 1 && static_cast<int64_t>(df.rax) == 145 && cex_log == want_down,
+              "gf-live: call_ex(DOWNSTREAM) bypassed front raw detour (still 1 hit), ran only priority<0 + continuation (145)");
+
+        // Unhooked BYPASS_ALL: front raw detour NOT entered (still 1 hit!), ALL gameFunctions subscribers skipped!
+        cex_log.clear();
+        KilnCallFrame bf{};
+        bf.gpr[0] = 10;
+        bf.gpr[1] = 5;
+        check(api->call_ex(mod_a, 0x00880003u, &bf, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_OK,
+              "gf-live: call_ex(BYPASS_ALL) returned OK");
+        const std::vector<std::string> want_bypass = {"ORIG"};
+        check(g_callex_front_hits == 1 && static_cast<int64_t>(bf.rax) == 105 && cex_log == want_bypass,
+              "gf-live: call_ex(BYPASS_ALL) bypassed front raw detour and all subscribers, called continuation directly (105)");
+
+        // Contrast: plain call() DOES enter the hooked entry point (front raw detour hits becomes 2).
+        cex_log.clear();
+        cancel_b0 = false;
+        KilnCallFrame cf{};
+        cf.gpr[0] = 10;
+        cf.gpr[1] = 5;
+        check(api->call(mod_a, 0x00880003u, &cf) == KILN_OK && g_callex_front_hits == 2 &&
+                  static_cast<int64_t>(cf.rax) == 135 + 10 + 1000,
+              "gf-live: plain call() enters front raw detour (hits==2) + full chain");
+
+        // Recursive live call_ex(DOWNSTREAM, 0) from inside an active OVERRIDE(0) with downstream OVERRIDE(-20)
+        // calling call_original(): proves DirectTarget vs LiveHook OrigContext nesting on real x64 stack!
+        {
+            struct LiveInnerOv {
+                const KilnGateFunctionsApi* api;
+                std::vector<std::string>* log;
+            } inner_ov{api, &cex_log};
+            KilnGameFuncSubDesc iod{};
+            iod.size = sizeof(iod);
+            iod.func_id = 0x00880003u;
+            iod.phase = KILN_GF_PHASE_OVERRIDE;
+            iod.priority = -20;
+            KilnHandle h_inner_ov = 0;
+            check(api->subscribe(mod_a, &iod, [](KilnGameFuncCall* c, void* u) {
+                auto* io = static_cast<LiveInnerOv*>(u);
+                io->log->push_back("OV-20");
+                (void)io->api->call_original(c);
+                c->frame->rax += 500;
+            }, &inner_ov, &h_inner_ov) == KILN_OK, "gf-live: sub inner override -20");
+
+            struct LiveOuterOv {
+                const KilnGateFunctionsApi* api;
+                KilnOwner owner;
+                std::vector<std::string>* log;
+                KilnResult inner_rc = KILN_ERR_INTERNAL;
+                int64_t inner_rax = 0;
+            } outer_ov{api, mod_a, &cex_log};
+            KilnGameFuncSubDesc ood{};
+            ood.size = sizeof(ood);
+            ood.func_id = 0x00880003u;
+            ood.phase = KILN_GF_PHASE_OVERRIDE;
+            ood.priority = 0;
+            KilnHandle h_outer_ov = 0;
+            check(api->subscribe(mod_a, &ood, [](KilnGameFuncCall* c, void* u) {
+                auto* oo = static_cast<LiveOuterOv*>(u);
+                oo->log->push_back("OV0");
+                KilnCallFrame inner_f{};
+                inner_f.gpr[0] = 2;
+                inner_f.gpr[1] = 1;
+                oo->inner_rc = oo->api->call_ex(oo->owner, 0x00880003u, &inner_f, 0, KILN_GF_CALL_EX_DOWNSTREAM);
+                oo->inner_rax = static_cast<int64_t>(inner_f.rax);
+                (void)oo->api->call_original(c);
+                c->frame->rax += static_cast<uint64_t>(oo->inner_rax);
+            }, &outer_ov, &h_outer_ov) == KILN_OK, "gf-live: sub outer override 0");
+
+            cex_log.clear();
+            // Live call: FRONT (hits->3), B0, B-10 (+1), B-100 (+2) -> x=13, y=5
+            // -> OV0 runs inner DOWNSTREAM(0): B-10 (+1), B-100 (+2) -> x=5, y=1 -> OV-20 -> ORIG(5,1)=51 -> +500=551 -> A-10 (+10) = 561
+            // -> OV0 calls LiveHook call_original: ORIG(13,5)=135 -> +561 = 696
+            // -> outer AFTER: A-10 (+10), A0 (+1000) -> 1706
+            const int64_t r_nested = gf_live_callex_target(10, 5);
+            const std::vector<std::string> want_nested = {
+                "FRONT", "B0", "B-10", "B-100", "OV0", "B-10", "B-100", "OV-20", "ORIG", "A-10", "ORIG", "A-10", "A0"};
+            check(outer_ov.inner_rc == KILN_OK && outer_ov.inner_rax == 561 && g_callex_front_hits == 3 &&
+                      r_nested == 1706 && cex_log == want_nested,
+                  "gf-live: recursive call_ex(DOWNSTREAM) inside live OVERRIDE nests DirectTarget and LiveHook cleanly (1706)");
+
+            api->unsubscribe(h_outer_ov);
+            api->unsubscribe(h_inner_ov);
+        }
+
+        // continuation_of contract: invalid, out-of-bounds, live raw, mid (0), revoked (0), and revived (old 0, new non-0)
+        check(kiln::hooks::chain::continuation_of(0) == 0, "gf-live: continuation_of(0) == 0");
+        check(kiln::hooks::chain::continuation_of((uint64_t{kiln::hooks::chain::kMaxLinks + 5} << 32) | 1u) == 0,
+              "gf-live: continuation_of(out-of-range) == 0");
+        check(kiln::hooks::chain::continuation_of(h_front) != 0, "gf-live: continuation_of(live raw) != 0");
+        const auto mid_links = kiln::hooks::chain::chain_of(lctx.tap_site_addr);
+        check(!mid_links.empty() && kiln::hooks::chain::continuation_of(mid_links[0]) == 0,
+              "gf-live: continuation_of(mid link) == 0");
+
+        g_callex_log = nullptr;
+        H->revoke(h_front);
+        check(kiln::hooks::chain::continuation_of(h_front) == 0, "gf-live: continuation_of(revoked raw) == 0");
+
+        // Re-install (revive) front raw detour -> old handle stays 0, new handle returns non-zero continuation
+        KilnHandle h_front2 = 0;
+        check(H->raw_detour(front_owner, lctx.callex_addr, &front_order, reinterpret_cast<void*>(&gf_callex_front_detour),
+                            reinterpret_cast<void**>(&g_callex_front_orig), &h_front2) == KILN_OK && h_front2 != 0 &&
+                  h_front2 != h_front,
+              "gf-live: revived front raw detour with new handle");
+        check(kiln::hooks::chain::continuation_of(h_front) == 0 &&
+                  kiln::hooks::chain::continuation_of(h_front2) != 0,
+              "gf-live: continuation_of(stale handle)==0, continuation_of(revived handle)!=0");
+        H->revoke(h_front2);
+    }
 
     api->revoke_owner(mod_a);
     api->revoke_owner(mod_b);

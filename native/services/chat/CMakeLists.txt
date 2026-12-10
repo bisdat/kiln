@@ -12,7 +12,8 @@ add_executable(chat-layers-test
     ../ui/chat_log.cpp
     ../../core/src/services/hooks_chain.cpp
     ../../core/src/services/hooks_chain_asm.cpp
-    ../../core/src/services/hooks_seh.cpp)
+    ../../core/src/services/hooks_seh.cpp
+    ../../core/src/services/game_functions_core.cpp)
 target_include_directories(chat-layers-test PRIVATE
     "${CMAKE_SOURCE_DIR}/core/abi" "${CMAKE_SOURCE_DIR}/core/src" "${CMAKE_SOURCE_DIR}/third_party" "${KILN_GENERATED_DIR}"
     "${CMAKE_SOURCE_DIR}/plugins/emf/include" "${CMAKE_SOURCE_DIR}/plugins/emf/src" "${CMAKE_SOURCE_DIR}/services/players"

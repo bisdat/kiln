@@ -176,9 +176,9 @@ struct tap_resolveMid {
         void* const iter;
         void* const itemInfo;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rsi), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rax), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rsi), kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rax), kiln_caller_};
         }
     };
 
@@ -195,13 +195,22 @@ struct tap_resolveMid {
         void* const iter;
         void* itemInfo;
         const uintptr_t caller;
-        static ModifyEvent from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return ModifyEvent{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rsi), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rax), caller};
+        ModifyEvent(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept
+            : iter(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rsi)), itemInfo(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rax)), caller(kiln_caller_), orig_itemInfo_(itemInfo) {
+            (void)kiln_regs_;
         }
-        void flush_(KilnRegisters* regs) const noexcept {
-            kiln::gate::functions::detail::write_gpr<8>(regs->rax, itemInfo);
+        static ModifyEvent from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            return ModifyEvent(kiln_regs_, kiln_caller_);
         }
+        void flush_(KilnRegisters* kiln_regs_) const noexcept {
+            (void)kiln_regs_;
+            if (kiln::gate::functions::detail::value_changed(itemInfo, orig_itemInfo_)) {
+                kiln::gate::functions::detail::write_gpr<8>(kiln_regs_->rax, itemInfo);
+            }
+        }
+
+    private:
+        void* orig_itemInfo_;
     };
 
     template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>

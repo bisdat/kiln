@@ -62,9 +62,9 @@ struct tap_hiddenTest {
 
     struct Event {
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln_caller_};
         }
     };
 
@@ -80,13 +80,22 @@ struct tap_hiddenTest {
     struct ModifyEvent {
         void* nextIp;
         const uintptr_t caller;
-        static ModifyEvent from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return ModifyEvent{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rip), caller};
+        ModifyEvent(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept
+            : nextIp(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rip)), caller(kiln_caller_), orig_nextIp_(nextIp) {
+            (void)kiln_regs_;
         }
-        void flush_(KilnRegisters* regs) const noexcept {
-            kiln::gate::functions::detail::write_gpr<8>(regs->rip, nextIp);
+        static ModifyEvent from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            return ModifyEvent(kiln_regs_, kiln_caller_);
         }
+        void flush_(KilnRegisters* kiln_regs_) const noexcept {
+            (void)kiln_regs_;
+            if (kiln::gate::functions::detail::value_changed(nextIp, orig_nextIp_)) {
+                kiln::gate::functions::detail::write_gpr<8>(kiln_regs_->rip, nextIp);
+            }
+        }
+
+    private:
+        void* orig_nextIp_;
     };
 
     template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>
@@ -163,9 +172,9 @@ struct tap_deleteRead {
     struct Event {
         const void* const mapEntry;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->r14), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->r14), kiln_caller_};
         }
     };
 
@@ -183,14 +192,26 @@ struct tap_deleteRead {
         uint64_t customHandle;
         void* nextIp;
         const uintptr_t caller;
-        static ModifyEvent from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return ModifyEvent{kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->r14), kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->rbx), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rip), caller};
+        ModifyEvent(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept
+            : mapEntry(kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->r14)), customHandle(kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->rbx)), nextIp(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rip)), caller(kiln_caller_), orig_customHandle_(customHandle), orig_nextIp_(nextIp) {
+            (void)kiln_regs_;
         }
-        void flush_(KilnRegisters* regs) const noexcept {
-            kiln::gate::functions::detail::write_gpr<8>(regs->rbx, customHandle);
-            kiln::gate::functions::detail::write_gpr<8>(regs->rip, nextIp);
+        static ModifyEvent from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            return ModifyEvent(kiln_regs_, kiln_caller_);
         }
+        void flush_(KilnRegisters* kiln_regs_) const noexcept {
+            (void)kiln_regs_;
+            if (kiln::gate::functions::detail::value_changed(customHandle, orig_customHandle_)) {
+                kiln::gate::functions::detail::write_gpr<8>(kiln_regs_->rbx, customHandle);
+            }
+            if (kiln::gate::functions::detail::value_changed(nextIp, orig_nextIp_)) {
+                kiln::gate::functions::detail::write_gpr<8>(kiln_regs_->rip, nextIp);
+            }
+        }
+
+    private:
+        uint64_t orig_customHandle_;
+        void* orig_nextIp_;
     };
 
     template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>

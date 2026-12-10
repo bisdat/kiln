@@ -3,9 +3,11 @@
 // generated C++20 typed bindings (abi/game_functions.g.h), and compat_overlaps.cpp gameFunction propagation.
 // Built and run under both ASan+UBSan and TSan by tests/test-gate-functions.sh.
 #include <atomic>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -77,6 +79,7 @@ struct MockHost {
     std::map<uint32_t, std::pair<KilnTypedFn, void*>> installed_entry_trampolines;
     std::map<std::pair<uint32_t, uint32_t>, std::pair<KilnMidFn, void*>> installed_tap_trampolines;
     std::map<KilnHandle, uintptr_t> link_callers;
+    std::map<KilnHandle, uintptr_t> link_continuations;
     std::vector<bool> tap_checked_flags;
 
     int orig_frame_calls = 0;
@@ -86,6 +89,7 @@ struct MockHost {
     uint64_t call_with_frame_ret = 0x7777ull;
     uintptr_t last_call_target = 0;
     uint32_t last_call_nstack = 0;
+    std::function<bool(uintptr_t, KilnCallFrame*, uint32_t)> call_with_frame_hook;
 
     std::atomic<int> notify_count{0};
     bool fault_next_sub = false;
@@ -139,7 +143,7 @@ struct MockHost {
             return h->advanced_mod_owners.count(o) != 0;
         };
         if (wire_hooks) {
-            e.install_entry_hook = [](void* c, uint32_t func_idx, uintptr_t, uint32_t, uint32_t, bool,
+            e.install_entry_hook = [](void* c, uint32_t func_idx, uintptr_t target, uint32_t, uint32_t, bool,
                                       KilnTypedFn trampoline, void* trampoline_user, KilnHandle* out) -> KilnResult {
                 auto* h = static_cast<MockHost*>(c);
                 std::lock_guard l(h->mu);
@@ -147,6 +151,7 @@ struct MockHost {
                 ++h->entry_hook_installs;
                 KilnHandle hh = h->next_hook_handle++;
                 h->installed_entry_trampolines[func_idx] = {trampoline, trampoline_user};
+                h->link_continuations[hh] = target + 0x10000000ull;
                 if (out) *out = hh;
                 return KILN_OK;
             };
@@ -176,15 +181,28 @@ struct MockHost {
             auto it = h->link_callers.find(link);
             return it == h->link_callers.end() ? 0 : it->second;
         };
-        e.call_with_frame = [](void* c, uintptr_t target, KilnCallFrame* frame, uint32_t nstack) -> bool {
+        e.entry_continuation = [](void* c, KilnHandle link) -> uintptr_t {
             auto* h = static_cast<MockHost*>(c);
             std::lock_guard l(h->mu);
-            ++h->call_with_frame_calls;
-            h->last_call_target = target;
-            h->last_call_nstack = nstack;
-            if (h->call_with_frame_fault) return false;
-            frame->rax = h->call_with_frame_ret;
-            return true;
+            auto it = h->link_continuations.find(link);
+            return it == h->link_continuations.end() ? 0 : it->second;
+        };
+        e.call_with_frame = [](void* c, uintptr_t target, KilnCallFrame* frame, uint32_t nstack) -> bool {
+            auto* h = static_cast<MockHost*>(c);
+            std::function<bool(uintptr_t, KilnCallFrame*, uint32_t)> hook;
+            {
+                std::lock_guard l(h->mu);
+                ++h->call_with_frame_calls;
+                h->last_call_target = target;
+                h->last_call_nstack = nstack;
+                hook = h->call_with_frame_hook;
+                if (!hook) {
+                    if (h->call_with_frame_fault) return false;
+                    frame->rax = h->call_with_frame_ret;
+                    return true;
+                }
+            }
+            return hook(target, frame, nstack);
         };
         e.guarded_invoke_sub = [](void* c, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
                                   volatile const bool* in_orig) -> bool {
@@ -1591,6 +1609,495 @@ void test_after_unwind_safety() {
           "unwind: cancelled call runs AFTER exactly once with KILN_GF_CALL_CANCELLED set");
 }
 
+// ---- Test 12: call_ex (BYPASS_ALL and DOWNSTREAM), validation, cancel, unwind, override, and generated helpers ------
+void test_call_ex_bypass_and_downstream() {
+    static const FuncDesc kCallExFuncs[] = {
+        {"test.callExSvc", "CallEx Service Fn", "test/CallExSvc", "test.callex", 0x00990030u,
+         KILN_GF_SIDE_SERVER, KILN_GF_THREAD_SERVER_TICK, KILN_GF_STABILITY_SERVICE,
+         KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER |
+             KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE,
+         5u, 1u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+        {"test.callExAdv", "CallEx Advanced Fn", "test/CallExAdv", "", 0x00990031u,
+         KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_ADVANCED,
+         KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+        {"test.callExNoCall", "CallEx NoCall Fn", "test/CallExNoCall", "", 0x00990032u,
+         KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE,
+         KILN_GF_MODE_OBSERVE, 1u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
+        {"test.callExClient", "CallEx Client Fn", "test/CallExClient", "", 0x00990033u,
+         KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE,
+         KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
+    };
+    struct UnwindEx {
+        int code = 0;
+    };
+
+    MockHost host;
+    host.side = KILN_SIDE_SERVER;
+    const uintptr_t kTarget = host.image_base + 0x90000;
+    const uintptr_t kCont = kTarget + 0x10000000ull;  // what MockHost::install_entry_hook assigns
+    host.symbols["test/CallExSvc"] = kTarget;
+    host.symbols["test/CallExAdv"] = host.image_base + 0x91000;
+    host.symbols["test/CallExNoCall"] = host.image_base + 0x92000;
+    host.owner_names[1] = "service:kiln-chat.dll";
+    host.owner_names[2] = "plugin:kiln-emf.dll";  // trusted shipped plugin (not in advanced_mod_owners)
+    host.owner_names[50] = "plugin:third-party.dll";
+    host.advanced_mod_owners.insert(50);
+    host.revoked_owners.insert(99);
+
+    GameFunctionsCore core(host.make_env(true), kCallExFuncs, 4);
+    const KilnGateFunctionsApi* api = core.table();
+    if (!api) return;
+
+    check(api->header.size == sizeof(KilnGateFunctionsApi) && api->call_ex != nullptr,
+          "call_ex: table has full v1+call_ex size and non-null call_ex");
+
+    // 12a) Validation
+    uint64_t stack_buf[1] = {42};
+    KilnCallFrame frame{};
+    frame.gpr[0] = 10;
+    frame.stack = stack_buf;
+
+    check(api->call_ex(1, 0x00990030u, nullptr, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_ERR_INVALID_ARGUMENT,
+          "call_ex: null frame -> INVALID_ARGUMENT");
+    check(api->call_ex(1, 0x00990030u, &frame, 0, (1u << 2)) == KILN_ERR_INVALID_ARGUMENT,
+          "call_ex: unknown flag bit -> INVALID_ARGUMENT");
+    check(api->call_ex(1, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL | KILN_GF_CALL_EX_DOWNSTREAM) ==
+              KILN_ERR_INVALID_ARGUMENT,
+          "call_ex: mutually exclusive BYPASS_ALL | DOWNSTREAM -> INVALID_ARGUMENT");
+    check(api->call_ex(99, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_ERR_REVOKED,
+          "call_ex: revoked owner -> REVOKED");
+    check(api->call_ex(1, 0xDEADBEEFu, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_ERR_NOT_FOUND,
+          "call_ex: unknown stable_id -> NOT_FOUND");
+    check(api->call_ex(1, 0x00990032u, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_GF_ERR_MODE_DENIED,
+          "call_ex: no CALL mode -> MODE_DENIED");
+    check(api->call_ex(1, 0x00990033u, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_GF_ERR_WRONG_SIDE,
+          "call_ex: wrong side -> WRONG_SIDE");
+    check(api->call_ex(50, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_GF_ERR_STABILITY_DENIED,
+          "call_ex: untrusted plugin denied on SERVICE function");
+    check(api->call_ex(2, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_OK &&
+              host.last_call_target == kTarget,
+          "call_ex: trusted plugin allowed on SERVICE function; unhooked BYPASS_ALL calls target");
+    check(api->call_ex(50, 0x00990031u, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_OK,
+          "call_ex: untrusted plugin allowed on ADVANCED function");
+
+    host.threads[KILN_GF_THREAD_SERVER_TICK] = false;
+    check(api->call_ex(1, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_ERR_WRONG_THREAD,
+          "call_ex: wrong thread -> WRONG_THREAD");
+    host.threads[KILN_GF_THREAD_SERVER_TICK] = true;
+
+    host.features["test.callex"] = false;
+    check(api->call_ex(1, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_ERR_UNAVAILABLE,
+          "call_ex: capability off -> UNAVAILABLE");
+    check(api->call_ex(1, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_ERR_UNAVAILABLE,
+          "call_ex: DOWNSTREAM capability off -> UNAVAILABLE");
+    host.features["test.callex"] = true;
+
+    KilnCallFrame no_stack{};
+    check(api->call_ex(1, 0x00990030u, &no_stack, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_ERR_INVALID_ARGUMENT,
+          "call_ex: missing stack when stack_args > 0 -> INVALID_ARGUMENT");
+    check(api->call_ex(1, 0x00990030u, &no_stack, 0, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_ERR_INVALID_ARGUMENT,
+          "call_ex: DOWNSTREAM missing stack when stack_args > 0 -> INVALID_ARGUMENT");
+
+    // 12b) flags == 0 behaves identically to call()
+    host.call_with_frame_ret = 0x4242ull;
+    check(api->call_ex(1, 0x00990030u, &frame, 0, 0) == KILN_OK && frame.rax == 0x4242ull &&
+              host.last_call_target == kTarget,
+          "call_ex: flags == 0 calls target identically to call()");
+
+    // 12c) Subscribe full priority stack on test.callExSvc (installs physical entry hook with continuation kCont)
+    std::vector<std::string> log;
+    bool cancel_b_neg10 = false;
+    bool saw_nonzero_caller = false;
+    struct Tag {
+        std::vector<std::string>* log;
+        const char* name;
+        const KilnGateFunctionsApi* api;
+        bool* cancel_flag;
+        bool* saw_nonzero_caller;
+    };
+    auto before_fn = [](KilnGameFuncCall* c, void* u) {
+        auto* t = static_cast<Tag*>(u);
+        if (c->caller != 0) *t->saw_nonzero_caller = true;
+        t->log->push_back(t->name);
+        c->frame->gpr[0] += 1;
+        if (t->cancel_flag && *t->cancel_flag) {
+            c->flags |= KILN_GF_CALL_CANCELLED;
+            c->frame->rax = 0xCA9CE1ull;
+        }
+    };
+    auto after_fn = [](KilnGameFuncCall* c, void* u) {
+        auto* t = static_cast<Tag*>(u);
+        if (c->caller != 0) *t->saw_nonzero_caller = true;
+        t->log->push_back(t->name);
+        c->frame->rax += 10;
+    };
+    auto obs_fn = [](KilnGameFuncCall* c, void* u) {
+        auto* t = static_cast<Tag*>(u);
+        if (c->caller != 0) *t->saw_nonzero_caller = true;
+        t->log->push_back(t->name);
+        c->frame->rax = 0xBADBADull;  // isolated copy; must not leak
+    };
+    auto ov_fn = [](KilnGameFuncCall* c, void* u) {
+        auto* t = static_cast<Tag*>(u);
+        if (c->caller != 0) *t->saw_nonzero_caller = true;
+        t->log->push_back(t->name);
+        (void)t->api->call_original(c);
+        c->frame->rax += 1000;
+    };
+
+    Tag b_p10{&log, "B+10", api, nullptr, &saw_nonzero_caller};
+    Tag b_0{&log, "B0", api, nullptr, &saw_nonzero_caller};
+    Tag b_m10{&log, "B-10", api, &cancel_b_neg10, &saw_nonzero_caller};
+    Tag b_m100{&log, "B-100", api, nullptr, &saw_nonzero_caller};
+    Tag a_p10{&log, "A+10", api, nullptr, &saw_nonzero_caller};
+    Tag a_0{&log, "A0", api, nullptr, &saw_nonzero_caller};
+    Tag a_m10{&log, "A-10", api, nullptr, &saw_nonzero_caller};
+    Tag a_m100{&log, "A-100", api, nullptr, &saw_nonzero_caller};
+    Tag o_0{&log, "O0", api, nullptr, &saw_nonzero_caller};
+    Tag o_m50{&log, "O-50", api, nullptr, &saw_nonzero_caller};
+    Tag ov_m20{&log, "OV-20", api, nullptr, &saw_nonzero_caller};
+    Tag ov_0{&log, "OV0", api, nullptr, &saw_nonzero_caller};
+
+    auto sub = [&](uint32_t phase, int32_t prio, KilnGameFuncFn fn, Tag* ctx) {
+        KilnGameFuncSubDesc d{};
+        d.size = sizeof(d);
+        d.func_id = 0x00990030u;
+        d.phase = phase;
+        d.priority = prio;
+        KilnHandle h = 0;
+        check(api->subscribe(1, &d, fn, ctx, &h) == KILN_OK && h != 0,
+              std::string("call_ex: sub ") + ctx->name);
+        return h;
+    };
+
+    sub(KILN_GF_PHASE_BEFORE, 10, before_fn, &b_p10);
+    sub(KILN_GF_PHASE_BEFORE, 0, before_fn, &b_0);
+    sub(KILN_GF_PHASE_BEFORE, -10, before_fn, &b_m10);
+    sub(KILN_GF_PHASE_BEFORE, -100, before_fn, &b_m100);
+    sub(KILN_GF_PHASE_AFTER, 10, after_fn, &a_p10);
+    sub(KILN_GF_PHASE_AFTER, 0, after_fn, &a_0);
+    sub(KILN_GF_PHASE_AFTER, -10, after_fn, &a_m10);
+    sub(KILN_GF_PHASE_AFTER, -100, after_fn, &a_m100);
+    sub(KILN_GF_PHASE_OBSERVE, 0, obs_fn, &o_0);
+    sub(KILN_GF_PHASE_OBSERVE, -50, obs_fn, &o_m50);
+    // Register OV-20 BEFORE OV0 so OV0 has higher seq, proving DOWNSTREAM(0) skips OV0 and picks OV-20!
+    KilnHandle h_ov_m20 = sub(KILN_GF_PHASE_OVERRIDE, -20, ov_fn, &ov_m20);
+    sub(KILN_GF_PHASE_OVERRIDE, 0, ov_fn, &ov_0);
+
+    // 12d) BYPASS_ALL while hooked: invokes continuation kCont (NOT kTarget), skips ALL subscribers!
+    log.clear();
+    host.last_call_target = 0;
+    host.call_with_frame_ret = 500;
+    frame.gpr[0] = 10;
+    frame.rax = 0;
+    check(api->call_ex(1, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_OK &&
+              host.last_call_target == kCont && frame.rax == 500 && log.empty(),
+          "call_ex(BYPASS_ALL): invoked continuation kCont, skipped all subscribers, returned 500");
+
+    // BYPASS_ALL fault -> KILN_GF_ERR_FAULTED
+    host.call_with_frame_fault = true;
+    check(api->call_ex(1, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_GF_ERR_FAULTED,
+          "call_ex(BYPASS_ALL): fault -> KILN_GF_ERR_FAULTED");
+    host.call_with_frame_fault = false;
+
+    // 12e) DOWNSTREAM(below_priority=0): runs ONLY priority < 0 in BEFORE/OVERRIDE/AFTER/OBSERVE order, calls kCont!
+    log.clear();
+    saw_nonzero_caller = false;
+    host.last_call_target = 0;
+    host.call_with_frame_hook = [&](uintptr_t target, KilnCallFrame* f, uint32_t nstack) -> bool {
+        log.push_back(target == kCont ? "CONT" : "TARGET");
+        check(nstack == 1, "call_ex(DOWNSTREAM): nstack == 1");
+        f->rax = f->gpr[0] * 10;  // 10 + 2 (B-10, B-100) = 12 -> 120
+        return true;
+    };
+    frame.gpr[0] = 10;
+    frame.rax = 0;
+    check(api->call_ex(1, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_OK,
+          "call_ex(DOWNSTREAM, 0): returns OK");
+    // 120 + 1000 (OV-20) + 10 (A-100) + 10 (A-10) = 1140
+    const std::vector<std::string> want_ds0 = {"B-10", "B-100", "OV-20", "CONT", "A-100", "A-10", "O-50"};
+    check(log == want_ds0 && frame.rax == 1140 && !saw_nonzero_caller && host.last_call_target == kCont,
+          "call_ex(DOWNSTREAM, 0): exact filtered order, continuation called, caller==0, rax==1140");
+
+    // 12f) DOWNSTREAM(below_priority=-10): skips B-10 and A-10 as well (strict <)
+    log.clear();
+    frame.gpr[0] = 10;
+    frame.rax = 0;
+    check(api->call_ex(1, 0x00990030u, &frame, -10, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_OK,
+          "call_ex(DOWNSTREAM, -10): returns OK");
+    const std::vector<std::string> want_ds_m10 = {"B-100", "OV-20", "CONT", "A-100", "O-50"};
+    check(log == want_ds_m10 && frame.rax == 1120,
+          "call_ex(DOWNSTREAM, -10): strict priority < -10 (11*10 + 1000 + 10 = 1120)");
+
+    // 12g) DOWNSTREAM(below_priority=INT32_MIN): runs zero subscribers, invokes kCont directly
+    log.clear();
+    frame.gpr[0] = 7;
+    frame.rax = 0;
+    check(api->call_ex(1, 0x00990030u, &frame, INT32_MIN, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_OK &&
+              log == std::vector<std::string>{"CONT"} && frame.rax == 70,
+          "call_ex(DOWNSTREAM, INT32_MIN): skips all subscribers and runs kCont directly");
+
+    // 12h) Downstream BEFORE cancel skips remaining BEFORE, OVERRIDE, and kCont, runs filtered AFTER & OBSERVE
+    log.clear();
+    cancel_b_neg10 = true;
+    frame.gpr[0] = 10;
+    frame.rax = 0;
+    check(api->call_ex(1, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_OK,
+          "call_ex(DOWNSTREAM): cancelled returns OK");
+    const std::vector<std::string> want_ds_cancel = {"B-10", "A-100", "A-10", "O-50"};
+    check(log == want_ds_cancel && frame.rax == 0xCA9CE1ull + 20,
+          "call_ex(DOWNSTREAM): cancel skipped B-100, OV-20, CONT and ran A-100, A-10, O-50");
+    cancel_b_neg10 = false;
+
+    // 12i) Downstream call_with_frame fault without override -> returns KILN_GF_ERR_FAULTED and runs filtered AFTER
+    check(api->unsubscribe(h_ov_m20) == KILN_OK, "call_ex: unsub OV-20");
+    log.clear();
+    host.call_with_frame_hook = [&](uintptr_t, KilnCallFrame*, uint32_t) -> bool {
+        log.push_back("CONT_FAULT");
+        return false;
+    };
+    check(api->call_ex(1, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_GF_ERR_FAULTED,
+          "call_ex(DOWNSTREAM): continuation fault -> KILN_GF_ERR_FAULTED");
+    const std::vector<std::string> want_ds_fault = {"B-10", "B-100", "CONT_FAULT", "A-100", "A-10", "O-50"};
+    check(log == want_ds_fault, "call_ex(DOWNSTREAM): continuation fault still ran filtered AFTER");
+    host.call_with_frame_hook = nullptr;
+
+    // 12j) Fake takes precedence for BOTH BYPASS_ALL and DOWNSTREAM, and unwind-safe AfterGuard runs filtered AFTER on throw!
+    int fake_calls = 0;
+    bool fake_throw = false;
+    struct FakeCtx {
+        int* calls;
+        bool* should_throw;
+        std::vector<std::string>* log;
+    } fctx{&fake_calls, &fake_throw, &log};
+    KilnHandle fh = 0;
+    check(api->set_fake(0x00990030u, [](KilnCallFrame* f, void* u) -> KilnResult {
+        auto* c = static_cast<FakeCtx*>(u);
+        ++(*c->calls);
+        if (*c->should_throw) {
+            c->log->push_back("FAKE_THROW");
+            throw UnwindEx{77};
+        }
+        c->log->push_back("FAKE");
+        f->rax = 888;
+        return KILN_OK;
+    }, &fctx, &fh) == KILN_OK, "call_ex: set_fake");
+
+    log.clear();
+    check(api->call_ex(1, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_OK &&
+              log == std::vector<std::string>{"FAKE"} && frame.rax == 888 && fake_calls == 1,
+          "call_ex(BYPASS_ALL): respects fake directly and skips all subscribers");
+
+    log.clear();
+    fake_throw = true;
+    int caught = 0;
+    try {
+        (void)api->call_ex(1, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_DOWNSTREAM);
+    } catch (const UnwindEx& ex) {
+        caught = ex.code;
+    }
+    const std::vector<std::string> want_ds_unwind = {"B-10", "B-100", "FAKE_THROW", "A-100", "A-10"};
+    check(caught == 77 && log == want_ds_unwind,
+          "call_ex(DOWNSTREAM): exception unwind runs ONLY filtered AFTER in LIFO and skips OBSERVE");
+    fake_throw = false;
+    check(api->clear_fake(fh) == KILN_OK, "call_ex: clear_fake");
+
+    // 12k) Downstream OVERRIDE whose call_original faults -> propagates KILN_GF_ERR_FAULTED (normal & faulted override)
+    {
+        struct OvFaultCtx {
+            const KilnGateFunctionsApi* api;
+            KilnResult rc1 = KILN_OK;
+            KilnResult rc2 = KILN_OK;
+        } ovf{api};
+        KilnGameFuncSubDesc od{};
+        od.size = sizeof(od);
+        od.func_id = 0x00990030u;
+        od.phase = KILN_GF_PHASE_OVERRIDE;
+        od.priority = -25;
+        KilnHandle hov = 0;
+        check(api->subscribe(1, &od, [](KilnGameFuncCall* c, void* u) {
+            auto* ctx = static_cast<OvFaultCtx*>(u);
+            ctx->rc1 = ctx->api->call_original(c);
+            ctx->rc2 = ctx->api->call_original(c);  // repeat call must preserve fault rc
+        }, &ovf, &hov) == KILN_OK, "call_ex: sub faulting-orig override");
+
+        host.call_with_frame_fault = true;
+        check(api->call_ex(1, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_GF_ERR_FAULTED,
+              "call_ex(DOWNSTREAM): downstream OVERRIDE calling faulting original propagates KILN_GF_ERR_FAULTED");
+        check(ovf.rc1 == KILN_GF_ERR_FAULTED && ovf.rc2 == KILN_GF_ERR_FAULTED,
+              "call_ex(DOWNSTREAM): repeat call_original preserves KILN_GF_ERR_FAULTED");
+        host.call_with_frame_fault = false;
+        check(api->unsubscribe(hov) == KILN_OK, "call_ex: unsub faulting-orig override");
+    }
+
+    // 12l) Fake cleared during BEFORE subscriber: pinned_fake prevents TOCTOU UNAVAILABLE
+    {
+        KilnHandle fh2 = 0;
+        int f2_calls = 0;
+        check(api->set_fake(0x00990030u, [](KilnCallFrame* f, void* u) -> KilnResult {
+            ++(*static_cast<int*>(u));
+            f->rax = 1234;
+            return KILN_OK;
+        }, &f2_calls, &fh2) == KILN_OK, "call_ex: set_fake for pinned_fake test");
+
+        struct ClearCtx {
+            const KilnGateFunctionsApi* api;
+            KilnHandle fh;
+        } cctx{api, fh2};
+        KilnGameFuncSubDesc bd{};
+        bd.size = sizeof(bd);
+        bd.func_id = 0x00990030u;
+        bd.phase = KILN_GF_PHASE_BEFORE;
+        bd.priority = -5;
+        KilnHandle hb = 0;
+        check(api->subscribe(1, &bd, [](KilnGameFuncCall*, void* u) {
+            auto* cc = static_cast<ClearCtx*>(u);
+            (void)cc->api->clear_fake(cc->fh);
+        }, &cctx, &hb) == KILN_OK, "call_ex: sub BEFORE that clears fake");
+
+        frame.rax = 0;
+        // fake sets 1234, then filtered AFTER A-100 (+10) and A-10 (+10) -> 1254
+        check(api->call_ex(1, 0x00990030u, &frame, 0, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_OK &&
+                  f2_calls == 1 && frame.rax == 1254,
+              "call_ex(DOWNSTREAM): pinned fake survives concurrent/BEFORE clear_fake");
+        check(api->unsubscribe(hb) == KILN_OK, "call_ex: unsub BEFORE fake clearer");
+    }
+
+    // 12m) Unhooked function (entry_hook == 0) with call_ex(DOWNSTREAM) calls target directly
+    {
+        const uintptr_t kAdvTarget = host.image_base + 0x91000;
+        host.last_call_target = 0;
+        host.call_with_frame_ret = 0x5555ull;
+        KilnCallFrame af{};
+        check(api->call_ex(1, 0x00990031u, &af, 0, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_OK &&
+                  host.last_call_target == kAdvTarget && af.rax == 0x5555ull,
+              "call_ex(DOWNSTREAM): unhooked function (entry_hook==0) invokes target directly");
+    }
+
+    // 12n) Recursive call_ex(DOWNSTREAM) from inside a live OVERRIDE(0) with downstream OVERRIDE(-20) calling call_original
+    {
+        int outer_orig_before = host.orig_frame_calls;
+        int inner_direct_hits = 0;
+        host.call_with_frame_hook = [&](uintptr_t target, KilnCallFrame* f, uint32_t) -> bool {
+            if (target == kCont) ++inner_direct_hits;
+            f->rax = f->gpr[0] + 50;
+            return true;
+        };
+
+        struct InnerOv {
+            const KilnGateFunctionsApi* api;
+            int hits = 0;
+        } inner_ov{api};
+        KilnGameFuncSubDesc iod{};
+        iod.size = sizeof(iod);
+        iod.func_id = 0x00990030u;
+        iod.phase = KILN_GF_PHASE_OVERRIDE;
+        iod.priority = -20;
+        KilnHandle h_inner_ov = 0;
+        check(api->subscribe(1, &iod, [](KilnGameFuncCall* c, void* u) {
+            auto* io = static_cast<InnerOv*>(u);
+            ++io->hits;
+            (void)io->api->call_original(c);
+            c->frame->rax += 100;
+        }, &inner_ov, &h_inner_ov) == KILN_OK, "call_ex: sub inner override -20");
+
+        struct OuterOv {
+            const KilnGateFunctionsApi* api;
+            uint64_t* stack_buf;
+            KilnResult inner_rc = KILN_ERR_INTERNAL;
+            uint64_t inner_rax = 0;
+            KilnResult outer_orig_rc = KILN_ERR_INTERNAL;
+        } outer_ov{api, stack_buf};
+        KilnGameFuncSubDesc ood{};
+        ood.size = sizeof(ood);
+        ood.func_id = 0x00990030u;
+        ood.phase = KILN_GF_PHASE_OVERRIDE;
+        ood.priority = 0;
+        KilnHandle h_outer_ov = 0;
+        check(api->subscribe(1, &ood, [](KilnGameFuncCall* c, void* u) {
+            auto* oo = static_cast<OuterOv*>(u);
+            KilnCallFrame inner_f{};
+            inner_f.gpr[0] = 7;
+            inner_f.stack = oo->stack_buf;
+            oo->inner_rc = oo->api->call_ex(1, 0x00990030u, &inner_f, 0, KILN_GF_CALL_EX_DOWNSTREAM);
+            oo->inner_rax = inner_f.rax;
+            oo->outer_orig_rc = oo->api->call_original(c);
+            c->frame->rax = 9000 + oo->inner_rax;
+        }, &outer_ov, &h_outer_ov) == KILN_OK, "call_ex: sub outer override 0");
+
+        // Trigger via live entry trampoline (OrigMode::LiveHook)
+        auto [tramp, tuser] = host.installed_entry_trampolines[0];
+        KilnCallFrame lf{};
+        lf.gpr[0] = 1;
+        lf.stack = stack_buf;
+        (void)tramp(&lf, tuser);
+
+        // inner_f: 7 + 2 (B-10, B-100) + 50 (kCont) + 100 (inner_ov) + 20 (A-100, A-10) = 179
+        // outer_f: 9000 + 179 = 9179, then outer AFTER (+10 * 4 = +40) = 9219
+        check(outer_ov.inner_rc == KILN_OK && outer_ov.outer_orig_rc == KILN_OK &&
+                  inner_ov.hits == 1 && inner_direct_hits == 1 &&
+                  host.orig_frame_calls == outer_orig_before + 1 &&
+                  outer_ov.inner_rax == 179 && lf.rax == 9219,
+              "call_ex(DOWNSTREAM): recursive call inside live OVERRIDE nests OrigContext cleanly (DirectTarget vs LiveHook)");
+
+        host.call_with_frame_hook = nullptr;
+        check(api->unsubscribe(h_outer_ov) == KILN_OK, "call_ex: unsub outer override");
+        check(api->unsubscribe(h_inner_ov) == KILN_OK, "call_ex: unsub inner override");
+    }
+}
+
+// ---- Test 13: Generated ModifyEvent::flush_() dirty-bit writeback preserves upper 32 bits of untouched 32-bit regs --
+void test_modify_event_dirty_bit_writeback() {
+    namespace gf = kiln::gate::functions;
+    MockHost host;
+    host.side = KILN_SIDE_CLIENT;
+    host.symbols["ui/GemForgeActions"] = host.image_base + 0xA0000;
+    host.symbols["ui/GemForgeAffordSlot"] = host.image_base + 0xA0100;
+
+    GameFunctionsCore core(host.make_env(false));
+    gf::bind(core.table());
+
+    // Dual-shape 32-bit tap: haveCount (eax) and haveCountLegacy (esi) are BOTH uint32_t writes!
+    // Modifying ONLY haveCount must preserve all 64 bits of rsi (including upper 32 bits).
+    {
+        auto sub = gf::ui::gemForgeActions::tap_affordSlot::modify(
+            1, [](gf::ui::gemForgeActions::tap_affordSlot::ModifyEvent& ev) {
+                check(ev.haveCount == 5u && ev.haveCountLegacy == 10u,
+                      "dirty-bit: decoded both 32-bit fields from 64-bit regs");
+                ev.haveCount = 42u;
+                // Deliberately leave ev.haveCountLegacy untouched!
+            });
+        check(sub.ok(), "dirty-bit: subscribe tap_affordSlot modify");
+
+        KilnRegisters regs{};
+        regs.rax = 0x1122334400000005ull;
+        regs.rsi = 0x556677880000000Aull;
+        check(gf::ui::gemForgeActions::tap_affordSlot::trigger_for_test(regs, 0) == KILN_OK,
+              "dirty-bit: trigger_for_test OK");
+        check(regs.rax == 42ull, "dirty-bit: modified 32-bit haveCount written to rax");
+        check(regs.rsi == 0x556677880000000Aull,
+              "dirty-bit: unmodified 32-bit haveCountLegacy preserved all 64 bits of rsi (upper 32 bits intact!)");
+    }
+
+    // Leaving BOTH fields untouched preserves all 64 bits of both rax and rsi!
+    {
+        auto sub = gf::ui::gemForgeActions::tap_affordSlot::modify(
+            1, [](gf::ui::gemForgeActions::tap_affordSlot::ModifyEvent& ev) {
+                (void)ev.haveCount;
+                (void)ev.haveCountLegacy;
+            });
+        KilnRegisters regs{};
+        regs.rax = 0xDEADBEEF00000007ull;
+        regs.rsi = 0xCAFEBABE00000009ull;
+        check(gf::ui::gemForgeActions::tap_affordSlot::trigger_for_test(regs, 0) == KILN_OK,
+              "dirty-bit: noop trigger_for_test OK");
+        check(regs.rax == 0xDEADBEEF00000007ull && regs.rsi == 0xCAFEBABE00000009ull,
+              "dirty-bit: untouched modify callback preserved all 64 bits of rax and rsi");
+    }
+
+    gf::bind(nullptr);
+}
+
 }  // namespace
 
 int main() {
@@ -1605,6 +2112,8 @@ int main() {
     test_generated_bindings_e2e();
     test_reentrancy_fault_recovery_and_edge_cases();
     test_after_unwind_safety();
+    test_call_ex_bypass_and_downstream();
+    test_modify_event_dirty_bit_writeback();
 
     const int passed = g_pass.load();
     const int failed = g_fail.load();

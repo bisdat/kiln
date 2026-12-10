@@ -283,6 +283,15 @@ inline void write_gpr(uintptr_t& reg, T v) noexcept {
     }
 }
 
+template <typename T>
+inline bool value_changed(const T& a, const T& b) noexcept {
+    if constexpr (std::is_floating_point_v<T> || std::is_same_v<T, KilnXmm>) {
+        return std::memcmp(&a, &b, sizeof(T)) != 0;
+    } else {
+        return a != b;
+    }
+}
+
 template <typename Fn>
 struct CallbackBox {
     const KilnGateFunctionsApi* api;
@@ -393,6 +402,38 @@ inline CallResult<Ret> call_impl(const KilnGateFunctionsApi* api, KilnOwner owne
 }
 
 template <typename Ret, size_t NStack, size_t... Pos, typename... Args>
+inline CallResult<Ret> call_ex_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,
+                                    int32_t below_priority, uint32_t flags, std::index_sequence<Pos...>,
+                                    Args... args) noexcept {
+    CallResult<Ret> res{};
+    if (!api) {
+        res.status = KILN_ERR_UNAVAILABLE;
+        return res;
+    }
+    const bool has_call_ex =
+        api->header.size >= offsetof(KilnGateFunctionsApi, call_ex) + sizeof(api->call_ex) && api->call_ex != nullptr;
+    const bool has_call =
+        api->header.size >= offsetof(KilnGateFunctionsApi, call) + sizeof(api->call) && api->call != nullptr;
+    if (!has_call_ex && !has_call) {
+        res.status = KILN_ERR_UNAVAILABLE;
+        return res;
+    }
+    KilnCallFrame frame{};
+    [[maybe_unused]] uint64_t stack_buf[NStack > 0 ? NStack : 1]{};
+    if constexpr (NStack > 0) frame.stack = stack_buf;
+    (write_arg<Pos>(&frame, args), ...);
+    if (has_call_ex) {
+        res.status = api->call_ex(owner, stable_id, &frame, below_priority, flags);
+    } else {
+        res.status = api->call(owner, stable_id, &frame);
+    }
+    if constexpr (!std::is_void_v<Ret>) {
+        if (res.status == KILN_OK) res.value = read_ret<Ret>(&frame);
+    }
+    return res;
+}
+
+template <typename Ret, size_t NStack, size_t... Pos, typename... Args>
 inline CallResult<Ret> invoke_test_impl(const KilnGateFunctionsApi* api, uint32_t stable_id,
                                         uintptr_t caller, std::index_sequence<Pos...>, Args... args) noexcept {
     CallResult<Ret> res{};
@@ -472,7 +513,8 @@ inline const KilnGateFunctionsApi* bind_from(const KilnApi* api) noexcept {
     const auto* t = static_cast<const KilnGateFunctionsApi*>(
         api->service(KilnStr{KILN_GATE_FUNCTIONS_SERVICE, sizeof(KILN_GATE_FUNCTIONS_SERVICE) - 1},
                      KILN_GATE_FUNCTIONS_VERSION));
-    if (!t || t->header.version < KILN_GATE_FUNCTIONS_VERSION || t->header.size < sizeof(KilnGateFunctionsApi)) {
+    if (!t || t->header.version < KILN_GATE_FUNCTIONS_VERSION ||
+        t->header.size < offsetof(KilnGateFunctionsApi, report_json) + sizeof(t->report_json)) {
         bind(nullptr);
         return nullptr;
     }

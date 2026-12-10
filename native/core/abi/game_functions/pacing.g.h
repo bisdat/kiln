@@ -64,9 +64,9 @@ struct tap_loopWait {
         uint64_t const timeoutMs;
         uint64_t const frameBudget;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->r9), kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->rbx), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->r9), kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->rbx), kiln_caller_};
         }
     };
 
@@ -145,9 +145,9 @@ struct tap_messageWait {
         uint64_t const timeoutMs;
         uint64_t const frameBudget;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->r8), kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->rbx), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->r8), kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->rbx), kiln_caller_};
         }
     };
 
@@ -225,9 +225,9 @@ struct tap_serverWait {
     struct Event {
         uint64_t const waitNs;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->r9), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->r9), kiln_caller_};
         }
     };
 
@@ -243,13 +243,22 @@ struct tap_serverWait {
     struct ModifyEvent {
         uint64_t waitNs;
         const uintptr_t caller;
-        static ModifyEvent from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return ModifyEvent{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->r9), caller};
+        ModifyEvent(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept
+            : waitNs(kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->r9)), caller(kiln_caller_), orig_waitNs_(waitNs) {
+            (void)kiln_regs_;
         }
-        void flush_(KilnRegisters* regs) const noexcept {
-            kiln::gate::functions::detail::write_gpr<8>(regs->r9, waitNs);
+        static ModifyEvent from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            return ModifyEvent(kiln_regs_, kiln_caller_);
         }
+        void flush_(KilnRegisters* kiln_regs_) const noexcept {
+            (void)kiln_regs_;
+            if (kiln::gate::functions::detail::value_changed(waitNs, orig_waitNs_)) {
+                kiln::gate::functions::detail::write_gpr<8>(kiln_regs_->r9, waitNs);
+            }
+        }
+
+    private:
+        uint64_t orig_waitNs_;
     };
 
     template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>
@@ -326,9 +335,9 @@ struct tap_defaultWorkers {
     struct Event {
         uint64_t const workerLimit;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->rax), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->rax), kiln_caller_};
         }
     };
 
@@ -344,13 +353,22 @@ struct tap_defaultWorkers {
     struct ModifyEvent {
         uint64_t workerLimit;
         const uintptr_t caller;
-        static ModifyEvent from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return ModifyEvent{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->rax), caller};
+        ModifyEvent(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept
+            : workerLimit(kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->rax)), caller(kiln_caller_), orig_workerLimit_(workerLimit) {
+            (void)kiln_regs_;
         }
-        void flush_(KilnRegisters* regs) const noexcept {
-            kiln::gate::functions::detail::write_gpr<8>(regs->rax, workerLimit);
+        static ModifyEvent from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            return ModifyEvent(kiln_regs_, kiln_caller_);
         }
+        void flush_(KilnRegisters* kiln_regs_) const noexcept {
+            (void)kiln_regs_;
+            if (kiln::gate::functions::detail::value_changed(workerLimit, orig_workerLimit_)) {
+                kiln::gate::functions::detail::write_gpr<8>(kiln_regs_->rax, workerLimit);
+            }
+        }
+
+    private:
+        uint64_t orig_workerLimit_;
     };
 
     template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>
@@ -427,9 +445,9 @@ struct tap_backgroundWorkers {
     struct Event {
         uint64_t const workerLimit;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->rax), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->rax), kiln_caller_};
         }
     };
 
@@ -445,13 +463,22 @@ struct tap_backgroundWorkers {
     struct ModifyEvent {
         uint64_t workerLimit;
         const uintptr_t caller;
-        static ModifyEvent from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return ModifyEvent{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->rax), caller};
+        ModifyEvent(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept
+            : workerLimit(kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->rax)), caller(kiln_caller_), orig_workerLimit_(workerLimit) {
+            (void)kiln_regs_;
         }
-        void flush_(KilnRegisters* regs) const noexcept {
-            kiln::gate::functions::detail::write_gpr<8>(regs->rax, workerLimit);
+        static ModifyEvent from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            return ModifyEvent(kiln_regs_, kiln_caller_);
         }
+        void flush_(KilnRegisters* kiln_regs_) const noexcept {
+            (void)kiln_regs_;
+            if (kiln::gate::functions::detail::value_changed(workerLimit, orig_workerLimit_)) {
+                kiln::gate::functions::detail::write_gpr<8>(kiln_regs_->rax, workerLimit);
+            }
+        }
+
+    private:
+        uint64_t orig_workerLimit_;
     };
 
     template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>

@@ -174,14 +174,18 @@ int main() {
     auto fk_fetch = gf::items::inventoryPageFetch::set_fake([](void* o, void* t, uint32_t p) -> void* { return fetch(o, t, p); });
     auto fk_take = gf::gems::payMaterial::set_fake([](void* o, void* t, uint32_t e, uint32_t it, uint32_t c) -> void* { return take(static_cast<PayOut*>(o), t, e, it, c); });
     auto fk_alt = gf::rules::recipePayAlt::set_fake([](void* t, void* c, uint32_t o, uint32_t m, void* x) -> uint32_t { return alt_pay(t, c, o, m, x); });
-    auto fk_apply = gf::items::recipeApply::set_fake([](void* t, const void* r, const void* in, uint64_t f, const void* s, const void* p, uint32_t o, int32_t a) -> uint32_t {
-        return apply(t, r, in, f, s, static_cast<const uint32_t*>(p), o, a);
-    });
+    auto make_apply_fake = [] {
+        return gf::items::recipeApply::set_fake([](void* t, const void* r, const void* in, uint64_t f, const void* s, const void* p, uint32_t o, int32_t a) -> uint32_t {
+            return apply(t, r, in, f, s, static_cast<const uint32_t*>(p), o, a);
+        });
+    };
+    auto fk_apply = make_apply_fake();
     auto reset_preview_hooks = [&] {
         const auto* f = gf::bound();
         if (g_preview_apply_before_sub) { f->unsubscribe(g_preview_apply_before_sub); g_preview_apply_before_sub = 0; }
         if (g_preview_apply_after_sub) { f->unsubscribe(g_preview_apply_after_sub); g_preview_apply_after_sub = 0; }
-        if (g_preview_take_sub) { f->unsubscribe(g_preview_take_sub); g_preview_take_sub = 0; }
+        if (g_preview_take_before_sub) { f->unsubscribe(g_preview_take_before_sub); g_preview_take_before_sub = 0; }
+        if (g_preview_take_after_sub) { f->unsubscribe(g_preview_take_after_sub); g_preview_take_after_sub = 0; }
         if (g_preview_alt_sub) { f->unsubscribe(g_preview_alt_sub); g_preview_alt_sub = 0; }
         g_preview_hooked.store(false);
     };
@@ -265,8 +269,8 @@ int main() {
     fixture::fetch_ret=0x9999;CHECK(run()==4);fixture::fetch_ret=g_preview_preferred_ret;CHECK(run()==0);fixture::fetch_ret=g_preview_fetch_ret;
     fixture::unrelated_fetch=true;CHECK(run()==0);fixture::unrelated_fetch=false;
     uint8_t outside[56]={};CHECK(gf::items::inventoryPageFetch::invoke_for_test(outside,tx,2400,fixture::fetch_ret).value==outside && outside[0]==0x1f);CHECK(run()==0);
-    CHECK(!t_preview.fetch_calls && !t_preview.fetch_error);
-    // Regression: post-payment output page fetch inside RecipeApply must not poison preview fetch_error.
+    CHECK(!t_preview_fetch && t_preview_take_stack.depth == 0);
+    // Regression: post-payment output page fetch inside RecipeApply must not poison preview take observation.
     {
         auto fk_apply_post = gf::items::recipeApply::set_fake(
             [](void* t, const void* r, const void* in, uint64_t f, const void* s, const void* p, uint32_t o, int32_t a) -> uint32_t {
@@ -275,8 +279,19 @@ int main() {
                 gf::items::inventoryPageFetch::invoke_for_test(post_page, t, 99, 0x7777);
                 return rc;
             });
-        CHECK(run()==0 && !t_preview.fetch_calls && !t_preview.fetch_error);
+        CHECK(run()==0 && !t_preview_fetch && t_preview_take_stack.depth == 0);
     }
+    // Regression: pre-payment InventoryPageFetch inside RecipeApply (before PayMaterial) must NOT be observed or poison take_error.
+    {
+        auto fk_apply_pre = gf::items::recipeApply::set_fake(
+            [](void* t, const void* r, const void* in, uint64_t f, const void* s, const void* p, uint32_t o, int32_t a) -> uint32_t {
+                uint8_t pre_page[56]{};
+                gf::items::inventoryPageFetch::invoke_for_test(pre_page, t, 2400, 0x7777);
+                return apply(t, r, in, f, s, static_cast<const uint32_t*>(p), o, a);
+            });
+        CHECK(run()==0 && !t_preview_fetch && t_preview_take_stack.depth == 0);
+    }
+    fk_apply = make_apply_fake();
     fixture::native_error=0x0b;CHECK(run()==4);fixture::native_error=0;
     g_log_preview_payment.budget.store(2);
     fixture::observe_take=false;CHECK(run()==4);fixture::observe_take=true;
@@ -445,5 +460,17 @@ int main() {
     fixture::free_on=0;CHECK(run()==4);stock[1].count=2;t_set_craft_stock(stock,2); // and revoking it is immediate
     g_rules_free.store(nullptr);t_set_craft_stock(nullptr,0);fixture::free_on=1;CHECK(run()==4); // no kiln-rules.dll: the game's
     fixture::free_on=0;t_set_craft_stock(stock,2);tx[0xb0]=0;
+    // Verify gf_test_shim::api()->call_ex supports BYPASS_ALL and DOWNSTREAM filtering.
+    {
+        int hi_hits = 0, lo_hits = 0;
+        auto sub_hi = gf::gems::payMaterial::before(g_owner, [&](gf::gems::payMaterial::BeforeEvent&) { ++hi_hits; }, 5);
+        auto sub_lo = gf::gems::payMaterial::before(g_owner, [&](gf::gems::payMaterial::BeforeEvent&) { ++lo_hits; }, -5);
+        PayOut out{};
+        CHECK(gf::gems::payMaterial::call_unhooked(g_owner, &out, tx, 1, 7, 1).ok() && hi_hits == 0 && lo_hits == 0);
+        CHECK(gf::gems::payMaterial::call_downstream(g_owner, 0, &out, tx, 1, 7, 1).ok() && hi_hits == 0 && lo_hits == 1);
+        KilnCallFrame bad_frame{};
+        CHECK(gf::bound()->call_ex(g_owner, gf::gems::payMaterial::kStableId, &bad_frame, 0,
+                                   KILN_GF_CALL_EX_BYPASS_ALL | KILN_GF_CALL_EX_DOWNSTREAM) == KILN_ERR_INVALID_ARGUMENT);
+    }
     std::printf("craft preview: %d checks, %d failed\n",checks,failed);return failed?1:0;
 }

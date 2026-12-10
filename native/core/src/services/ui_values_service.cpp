@@ -562,7 +562,7 @@ bool call_map_focus(uintptr_t, uintptr_t view, const float* point, bool cursor) 
 // kiln.map v3: the game's discover for a queued reveal.
 bool call_fog(uintptr_t, uintptr_t fow, const float* xz, float range) {
     const KilnGateFunctionsApi* api = gate::game_functions::table();
-    return api && static_cast<bool>(gf::rules::fogDiscover::call(api, 0, reinterpret_cast<void*>(fow), xz, range));
+    return api && static_cast<bool>(gf::rules::fogDiscover::call_unhooked(api, 0, reinterpret_cast<void*>(fow), xz, range));
 }
 // kiln.map v4 (ui_map_layers.cpp, kiln#184): from kiln.map's MapCanvasDraw link, after the game drew the map, inside
 // MapCanvas: the game's sub-layer push SubLayerScope(scratch, sub) and its pop, and DrawImageSubUv.

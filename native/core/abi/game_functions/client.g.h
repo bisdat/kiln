@@ -65,9 +65,9 @@ struct tap_inputObserved {
         const void* const playerInput;
         const void* const worldCtx;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rbp), kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->r14), kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->rbx), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rbp), kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->r14), kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->rbx), kiln_caller_};
         }
     };
 
@@ -109,9 +109,9 @@ struct tap_cameraWritten {
         const void* const clientGame;
         const void* const playerInput;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->rbp), kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->r14), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->rbp), kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->r14), kiln_caller_};
         }
     };
 
@@ -197,9 +197,9 @@ struct tap_copy {
         uint32_t const stepR14;
         uint32_t const stepR15;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->r13), kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->rdi), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(regs->r8), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(regs->r9), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(regs->r10), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(regs->r11), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(regs->r12), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(regs->r14), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(regs->r15), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->r13), kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->rdi), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(kiln_regs_->r8), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(kiln_regs_->r9), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(kiln_regs_->r10), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(kiln_regs_->r11), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(kiln_regs_->r12), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(kiln_regs_->r14), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(kiln_regs_->r15), kiln_caller_};
         }
     };
 
@@ -277,9 +277,9 @@ struct tap_crosshairObserved {
     struct Event {
         void* const frameBase;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rbp), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rbp), kiln_caller_};
         }
     };
 
@@ -320,9 +320,9 @@ struct tap_cursorQueryObserved {
     struct Event {
         void* const frameBase;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rbp), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rbp), kiln_caller_};
         }
     };
 

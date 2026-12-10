@@ -445,11 +445,16 @@ class FunctionKindTests(unittest.TestCase):
         bad(lambda s: s["entries"][0].update(returns="xmm128"), "xmm128")
         # mutatesMemory must be boolean
         bad(lambda s: s["entries"][3]["taps"][3].update(mutatesMemory="yes"), "mutatesMemory")
+        # Side/thread consistency: client cannot use serverTick, server cannot use clientMain
+        bad(lambda s: s["entries"][0].update(side="client", thread="serverTick"), "serverTick")
+        bad(lambda s: s["entries"][0].update(side="server", thread="clientMain"), "clientMain")
 
-        # Valid 5th arg in stack0 and float in xmm1
+        # Valid 5th arg in stack0, float in xmm1, and side='both' with serverTick/clientMain
         s = copy.deepcopy(SAMPLE)
         s["entries"][2]["params"].append({"name": "fifth", "type": "u32", "reg": "stack0"})
         s["entries"][0]["params"][1] = {"name": "dt", "type": "f32", "reg": "xmm1"}
+        s["entries"][2]["thread"] = "serverTick"
+        s["entries"][3]["thread"] = "clientMain"
         self.assertEqual(self.errors_of(s), [])
 
     def test_ids_lock_and_stable_id_and_evolution(self):
@@ -564,6 +569,12 @@ class FunctionKindTests(unittest.TestCase):
             self.assertIn("read_xmm128", out[f"{rg.GATE_FUNCTIONS_ABI_DIR}/combat.g.h"])
             self.assertIn("write_xmm128", out[f"{rg.GATE_FUNCTIONS_ABI_DIR}/combat.g.h"])
             self.assertIn("kMutatesMemory = true", out[f"{rg.GATE_FUNCTIONS_ABI_DIR}/combat.g.h"])
+            self.assertIn("orig_damage_", out[f"{rg.GATE_FUNCTIONS_ABI_DIR}/combat.g.h"])
+            self.assertIn("value_changed", out[f"{rg.GATE_FUNCTIONS_ABI_DIR}/combat.g.h"])
+            self.assertIn("call_unhooked(", out[f"{rg.GATE_FUNCTIONS_ABI_DIR}/items.g.h"])
+            self.assertIn("call_downstream(", out[f"{rg.GATE_FUNCTIONS_ABI_DIR}/items.g.h"])
+            self.assertNotIn("call_unhooked(", out[f"{rg.GATE_FUNCTIONS_ABI_DIR}/ui.g.h"])
+            self.assertNotIn("call_downstream(", out[f"{rg.GATE_FUNCTIONS_ABI_DIR}/ui.g.h"])
 
             # Verify write_outputs + stale() catches orphan area headers under native/core/abi/game_functions/
             rg.write_outputs(t.root, out)
@@ -640,6 +651,10 @@ class FunctionKindTests(unittest.TestCase):
                         '    uintptr_t tap_addr = 0x140056780ull;\n'
                         '    int destroyed = 0;\n'
                         '    bool orig_called = false;\n'
+                        '    int call_calls = 0;\n'
+                        '    int call_ex_calls = 0;\n'
+                        '    int32_t last_call_ex_below = 0;\n'
+                        '    uint32_t last_call_ex_flags = 0;\n'
                         '};\n'
                         'static Mock g_mock;\n'
                         'static KilnResult KILN_CALL m_info(uint32_t sid, KilnGameFuncInfo* out) {\n'
@@ -666,6 +681,13 @@ class FunctionKindTests(unittest.TestCase):
                         '    return KILN_OK;\n'
                         '}\n'
                         'static KilnResult KILN_CALL m_call(KilnOwner, uint32_t, KilnCallFrame* f) {\n'
+                        '    ++g_mock.call_calls;\n'
+                        '    return g_mock.fake_fn ? g_mock.fake_fn(f, g_mock.fake_user) : KILN_ERR_UNAVAILABLE;\n'
+                        '}\n'
+                        'static KilnResult KILN_CALL m_call_ex(KilnOwner, uint32_t, KilnCallFrame* f, int32_t below, uint32_t flags) {\n'
+                        '    ++g_mock.call_ex_calls;\n'
+                        '    g_mock.last_call_ex_below = below;\n'
+                        '    g_mock.last_call_ex_flags = flags;\n'
                         '    return g_mock.fake_fn ? g_mock.fake_fn(f, g_mock.fake_user) : KILN_ERR_UNAVAILABLE;\n'
                         '}\n'
                         'static KilnResult KILN_CALL m_call_orig(KilnGameFuncCall* c) {\n'
@@ -692,7 +714,7 @@ class FunctionKindTests(unittest.TestCase):
                         '    api.header = {sizeof(api), KILN_GATE_FUNCTIONS_VERSION};\n'
                         '    api.info = &m_info; api.tap_info = &m_tap_info;\n'
                         '    api.subscribe = &m_sub; api.subscribe_tap = &m_sub_tap; api.unsubscribe = &m_unsub;\n'
-                        '    api.call = &m_call; api.call_original = &m_call_orig;\n'
+                        '    api.call = &m_call; api.call_original = &m_call_orig; api.call_ex = &m_call_ex;\n'
                         '    api.set_fake = &m_set_fake; api.clear_fake = &m_clear_fake;\n'
                         '    api.invoke_hook_for_test = &m_invoke; api.trigger_tap_for_test = &m_trigger;\n'
                         '    // Unbound helpers return false / 0\n'
@@ -729,6 +751,33 @@ class FunctionKindTests(unittest.TestCase):
                         '        });\n'
                         '        auto res = gf::items::equipItem::call(1, &dummy, nullptr, 99, 5);\n'
                         '        assert(res.ok() && res.value == &dummy);\n'
+                        '        // Test call_unhooked and call_downstream (bound + explicit api)\n'
+                        '        auto ru = gf::items::equipItem::call_unhooked(1, &dummy, nullptr, 99, 5);\n'
+                        '        assert(ru.ok() && ru.value == &dummy && g_mock.call_ex_calls == 1 &&\n'
+                        '               g_mock.last_call_ex_flags == KILN_GF_CALL_EX_BYPASS_ALL && g_mock.last_call_ex_below == 0);\n'
+                        '        auto ru2 = gf::items::equipItem::call_unhooked(&api, 1, &dummy, nullptr, 99, 5);\n'
+                        '        assert(ru2.ok() && ru2.value == &dummy && g_mock.call_ex_calls == 2 &&\n'
+                        '               g_mock.last_call_ex_flags == KILN_GF_CALL_EX_BYPASS_ALL);\n'
+                        '        auto rd = gf::items::equipItem::call_downstream(1, -10, &dummy, nullptr, 99, 5);\n'
+                        '        assert(rd.ok() && rd.value == &dummy && g_mock.call_ex_calls == 3 &&\n'
+                        '               g_mock.last_call_ex_flags == KILN_GF_CALL_EX_DOWNSTREAM && g_mock.last_call_ex_below == -10);\n'
+                        '        auto rd2 = gf::items::equipItem::call_downstream(&api, 1, 0, &dummy, nullptr, 99, 5);\n'
+                        '        assert(rd2.ok() && rd2.value == &dummy && g_mock.call_ex_calls == 4 &&\n'
+                        '               g_mock.last_call_ex_flags == KILN_GF_CALL_EX_DOWNSTREAM && g_mock.last_call_ex_below == 0);\n'
+                        '        // Older test shim (header.size == 152 < 160) falls back cleanly to api->call\n'
+                        '        KilnGateFunctionsApi old_api = api;\n'
+                        '        old_api.header.size = offsetof(KilnGateFunctionsApi, report_json) + sizeof(old_api.report_json);\n'
+                        '        old_api.call_ex = nullptr;\n'
+                        '        const int prev_calls = g_mock.call_calls;\n'
+                        '        auto rf = gf::items::equipItem::call_unhooked(&old_api, 1, &dummy, nullptr, 99, 5);\n'
+                        '        assert(rf.ok() && rf.value == &dummy && g_mock.call_calls == prev_calls + 1 && g_mock.call_ex_calls == 4);\n'
+                        '        auto rf2 = gf::items::equipItem::call_downstream(&old_api, 1, 0, &dummy, nullptr, 99, 5);\n'
+                        '        assert(rf2.ok() && rf2.value == &dummy && g_mock.call_calls == prev_calls + 2 && g_mock.call_ex_calls == 4);\n'
+                        '        // Truncated table smaller than offsetof(call) + sizeof(call) fails closed with UNAVAILABLE\n'
+                        '        KilnGateFunctionsApi tiny_api = api;\n'
+                        '        tiny_api.header.size = sizeof(KilnServiceHeader);\n'
+                        '        auto rt = gf::items::equipItem::call_unhooked(&tiny_api, 1, &dummy, nullptr, 99, 5);\n'
+                        '        assert(rt.status == KILN_ERR_UNAVAILABLE && g_mock.call_calls == prev_calls + 2 && g_mock.call_ex_calls == 4);\n'
                         '    }\n'
                         '    // Test sret: true + stack0 + float xmm3\n'
                         '    {\n'
@@ -739,6 +788,10 @@ class FunctionKindTests(unittest.TestCase):
                         '        });\n'
                         '        auto res = gf::items::sretCall::call(1, sret_buf, reinterpret_cast<void*>(0x42), 7u, 1.5f, 0x9999ull);\n'
                         '        assert(res.ok() && res.value == sret_buf);\n'
+                        '        auto rsu = gf::items::sretCall::call_unhooked(1, sret_buf, reinterpret_cast<void*>(0x42), 7u, 1.5f, 0x9999ull);\n'
+                        '        assert(rsu.ok() && rsu.value == sret_buf && g_mock.last_call_ex_flags == KILN_GF_CALL_EX_BYPASS_ALL);\n'
+                        '        auto rsd = gf::items::sretCall::call_downstream(1, 5, sret_buf, reinterpret_cast<void*>(0x42), 7u, 1.5f, 0x9999ull);\n'
+                        '        assert(rsd.ok() && rsd.value == sret_buf && g_mock.last_call_ex_flags == KILN_GF_CALL_EX_DOWNSTREAM && g_mock.last_call_ex_below == 5);\n'
                         '        void* seen_sret = nullptr;\n'
                         '        auto obs = gf::items::sretCall::observe(1, [&](const gf::items::sretCall::Event& ev) {\n'
                         '            seen_sret = ev.sret_out();\n'
@@ -769,15 +822,41 @@ class FunctionKindTests(unittest.TestCase):
                         '        auto r = gf::items::equipItem::invoke_for_test(&out_buf, nullptr, 1, 2, 0x5678);\n'
                         '        assert(r.ok() && g_mock.orig_called && r.value == &out_buf);\n'
                         '    }\n'
-                        '    // Test modify tap (scalar + f32)\n'
+                        '    // Test modify tap (scalar + f32) including dirty-bit changed-only writeback\n'
                         '    {\n'
+                        '        // 1) Unmodified 32-bit damage preserves upper 32 bits of rax; untouched NaN preserves exact payload; -0.0f vs +0.0f writes!\n'
+                        '        auto sub_noop = gf::combat::applyDamage::tap_damageMod::modify(1,\n'
+                        '            [](gf::combat::applyDamage::tap_damageMod::ModifyEvent& ev) {\n'
+                        '                assert(ev.damage == 100);\n'
+                        '                // Leave ev.damage and ev.scale completely untouched\n'
+                        '            });\n'
+                        '        KilnRegisters regs{};\n'
+                        '        regs.rax = 0xCAFEBABE00000064ull; // upper 32 bits non-zero, eax = 100\n'
+                        '        uint32_t nan_bits = 0x7FC12345u;\n'
+                        '        std::memcpy(regs.xmm1.bytes, &nan_bits, sizeof nan_bits);\n'
+                        '        assert(gf::combat::applyDamage::tap_damageMod::trigger_for_test(regs, 0x99) == KILN_OK);\n'
+                        '        assert(regs.rax == 0xCAFEBABE00000064ull);\n'
+                        '        uint32_t nan_after = 0; std::memcpy(&nan_after, regs.xmm1.bytes, sizeof nan_after);\n'
+                        '        assert(nan_after == 0x7FC12345u);\n'
+                        '        sub_noop.reset();\n'
+                        '        // 2) Modify ONLY float (+0.0f -> -0.0f): rax upper 32 bits stay intact while xmm1 sign bit updates\n'
+                        '        auto sub_neg0 = gf::combat::applyDamage::tap_damageMod::modify(1,\n'
+                        '            [](gf::combat::applyDamage::tap_damageMod::ModifyEvent& ev) {\n'
+                        '                ev.scale = -0.0f;\n'
+                        '            });\n'
+                        '        float pos0 = 0.0f; std::memcpy(regs.xmm1.bytes, &pos0, sizeof pos0);\n'
+                        '        assert(gf::combat::applyDamage::tap_damageMod::trigger_for_test(regs, 0x99) == KILN_OK);\n'
+                        '        assert(regs.rax == 0xCAFEBABE00000064ull);\n'
+                        '        uint32_t neg0_bits = 0; std::memcpy(&neg0_bits, regs.xmm1.bytes, sizeof neg0_bits);\n'
+                        '        assert(neg0_bits == 0x80000000u);\n'
+                        '        sub_neg0.reset();\n'
+                        '        // 3) Modifying both damage and scale commits both\n'
                         '        auto sub = gf::combat::applyDamage::tap_damageMod::modify(1,\n'
                         '            [](gf::combat::applyDamage::tap_damageMod::ModifyEvent& ev) {\n'
                         '                assert(ev.damage == 100);\n'
                         '                ev.damage = 250;\n'
                         '                ev.scale = 2.5f;\n'
                         '            });\n'
-                        '        KilnRegisters regs{};\n'
                         '        regs.rax = 100;\n'
                         '        float s0 = 1.0f; std::memcpy(regs.xmm1.bytes, &s0, sizeof s0);\n'
                         '        assert(gf::combat::applyDamage::tap_damageMod::trigger_for_test(regs, 0x99) == KILN_OK);\n'
@@ -825,27 +904,57 @@ class FunctionKindTests(unittest.TestCase):
                         '        auto t3 = gf::combat::applyDamage::tap_damageMod::modify(1, [](gf::combat::applyDamage::tap_damageMod::ModifyEvent&) {}, 20, 0, "custom/DamageMod");\n'
                         '        assert(g_mock.last_tap_label == "custom/DamageMod");\n'
                         '    }\n'
+                        '    // Test detail::value_changed across all supported primitive, pointer, and XMM types\n'
+                        '    {\n'
+                        '        using gf::detail::value_changed;\n'
+                        '        assert(!value_changed(uint8_t{5}, uint8_t{5}) && value_changed(uint8_t{5}, uint8_t{6}));\n'
+                        '        assert(!value_changed(uint16_t{5}, uint16_t{5}) && value_changed(uint16_t{5}, uint16_t{6}));\n'
+                        '        assert(!value_changed(uint32_t{5}, uint32_t{5}) && value_changed(uint32_t{5}, uint32_t{6}));\n'
+                        '        assert(!value_changed(uint64_t{5}, uint64_t{5}) && value_changed(uint64_t{5}, uint64_t{6}));\n'
+                        '        assert(!value_changed(int8_t{-1}, int8_t{-1}) && value_changed(int8_t{-1}, int8_t{1}));\n'
+                        '        assert(!value_changed(int16_t{-1}, int16_t{-1}) && value_changed(int16_t{-1}, int16_t{1}));\n'
+                        '        assert(!value_changed(int32_t{-1}, int32_t{-1}) && value_changed(int32_t{-1}, int32_t{1}));\n'
+                        '        assert(!value_changed(int64_t{-1}, int64_t{-1}) && value_changed(int64_t{-1}, int64_t{1}));\n'
+                        '        assert(!value_changed(true, true) && value_changed(true, false));\n'
+                        '        assert(!value_changed(0.0f, 0.0f) && value_changed(0.0f, -0.0f));\n'
+                        '        assert(!value_changed(0.0, 0.0) && value_changed(0.0, -0.0));\n'
+                        '        double dnan1 = 0.0, dnan2 = 0.0;\n'
+                        '        uint64_t dnan_bits = 0x7FF8000012345678ull;\n'
+                        '        std::memcpy(&dnan1, &dnan_bits, sizeof dnan1);\n'
+                        '        std::memcpy(&dnan2, &dnan_bits, sizeof dnan2);\n'
+                        '        assert(!value_changed(dnan1, dnan2));\n'
+                        '        assert(!value_changed(static_cast<void*>(nullptr), static_cast<void*>(nullptr)));\n'
+                        '        assert(value_changed(static_cast<void*>(nullptr), reinterpret_cast<void*>(0x10)));\n'
+                        '        assert(!value_changed(static_cast<const void*>(nullptr), static_cast<const void*>(nullptr)));\n'
+                        '        assert(value_changed(static_cast<const void*>(nullptr), reinterpret_cast<const void*>(0x10)));\n'
+                        '        KilnXmm xa{}, xb{};\n'
+                        '        assert(!value_changed(xa, xb));\n'
+                        '        xb.bytes[15] = 1;\n'
+                        '        assert(value_changed(xa, xb));\n'
+                        '    }\n'
                         '    gf::bind(nullptr);\n'
                         '    return 0;\n'
                         '}\n',
                         encoding="utf-8",
                     )
                     exe = td / "harness"
-                    for std in ("-std=c++20", "-std=c++23"):
-                        res = subprocess.run(
-                            [cxx, std, "-Wall", "-Wextra", "-Werror",
-                             f"-I{REPO / 'native' / 'core' / 'abi'}", f"-I{td}",
-                             str(harness), "-o", str(exe)],
-                            capture_output=True, text=True,
-                        )
-                        self.assertEqual(res.returncode, 0, f"{std} compile failed:\n{res.stderr}")
-                    run_res = subprocess.run([str(exe)], capture_output=True, text=True)
-                    self.assertEqual(run_res.returncode, 0, f"harness failed:\n{run_res.stderr}")
+                    compilers = [c for c in (shutil.which("clang++"), shutil.which("g++")) if c]
+                    for comp in compilers:
+                        for std in ("-std=c++20", "-std=c++23"):
+                            res = subprocess.run(
+                                [comp, std, "-Wall", "-Wextra", "-Werror", "-Wfloat-equal",
+                                 f"-I{REPO / 'native' / 'core' / 'abi'}", f"-I{td}",
+                                 str(harness), "-o", str(exe)],
+                                capture_output=True, text=True,
+                            )
+                            self.assertEqual(res.returncode, 0, f"{comp} {std} compile failed:\n{res.stderr}")
+                        run_res = subprocess.run([str(exe)], capture_output=True, text=True)
+                        self.assertEqual(run_res.returncode, 0, f"{comp} harness failed:\n{run_res.stderr}")
                     # Also compile a standalone per-area include without umbrella game_functions.g.h
                     area_tu = td / "area_only.cpp"
                     area_tu.write_text('#include "game_functions/combat.g.h"\nint main() { return kiln::gate::functions::combat::applyDamage::tap_xmmGuid::kTapIndex == 2u ? 0 : 1; }\n', encoding="utf-8")
                     res_area = subprocess.run(
-                        [cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                        [cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wfloat-equal",
                          f"-I{REPO / 'native' / 'core' / 'abi'}", f"-I{td}",
                          str(area_tu), "-o", str(td / "area_only")],
                         capture_output=True, text=True,

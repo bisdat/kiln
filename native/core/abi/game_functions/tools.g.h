@@ -103,6 +103,18 @@ inline CallResult<const void*> call(const KilnGateFunctionsApi* kiln_api_, KilnO
 inline CallResult<const void*> call(KilnOwner kiln_owner_, void* registry, uint8_t materialId) noexcept {
     return call(bound(), kiln_owner_, registry, materialId);
 }
+inline CallResult<const void*> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* registry, uint8_t materialId) noexcept {
+    return detail::call_ex_impl<const void*, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1>{}, registry, materialId);
+}
+inline CallResult<const void*> call_unhooked(KilnOwner kiln_owner_, void* registry, uint8_t materialId) noexcept {
+    return call_unhooked(bound(), kiln_owner_, registry, materialId);
+}
+inline CallResult<const void*> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* registry, uint8_t materialId) noexcept {
+    return detail::call_ex_impl<const void*, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1>{}, registry, materialId);
+}
+inline CallResult<const void*> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* registry, uint8_t materialId) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, registry, materialId);
+}
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>
 inline Subscription observe(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {
@@ -336,6 +348,18 @@ inline CallResult<void> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner ki
 inline CallResult<void> call(KilnOwner kiln_owner_, uint64_t storage) noexcept {
     return call(bound(), kiln_owner_, storage);
 }
+inline CallResult<void> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, uint64_t storage) noexcept {
+    return detail::call_ex_impl<void, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0>{}, storage);
+}
+inline CallResult<void> call_unhooked(KilnOwner kiln_owner_, uint64_t storage) noexcept {
+    return call_unhooked(bound(), kiln_owner_, storage);
+}
+inline CallResult<void> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, uint64_t storage) noexcept {
+    return detail::call_ex_impl<void, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0>{}, storage);
+}
+inline CallResult<void> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, uint64_t storage) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, storage);
+}
 
 template <typename Fn> requires std::invocable<Fn&, uint64_t>
 inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
@@ -416,9 +440,9 @@ struct tap_body {
         uint8_t const currentOnly;
         void* const frameRsp;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rcx), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rdx), kiln::gate::functions::detail::read_gpr<uint8_t, 1>(regs->r8), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rsp), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rcx), kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rdx), kiln::gate::functions::detail::read_gpr<uint8_t, 1>(kiln_regs_->r8), kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rsp), kiln_caller_};
         }
     };
 
@@ -460,9 +484,9 @@ struct tap_done {
         void* const frameRsp;
         void* const selectorState;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rsp), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rsi), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rsp), kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rsi), kiln_caller_};
         }
     };
 
@@ -507,9 +531,9 @@ struct tap_stockRowsRet {
         uint64_t const materialIndex;
         uint8_t const groupIndex;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rsi), kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->rsp), kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->r15), kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->r14), kiln::gate::functions::detail::read_gpr<uint8_t, 1>(regs->r12), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rsi), kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->rsp), kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->r15), kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->r14), kiln::gate::functions::detail::read_gpr<uint8_t, 1>(kiln_regs_->r12), kiln_caller_};
         }
     };
 
@@ -1490,6 +1514,18 @@ inline CallResult<void*> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner k
 inline CallResult<void*> call(KilnOwner kiln_owner_, void* list, void* record) noexcept {
     return call(bound(), kiln_owner_, list, record);
 }
+inline CallResult<void*> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* list, void* record) noexcept {
+    return detail::call_ex_impl<void*, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1>{}, list, record);
+}
+inline CallResult<void*> call_unhooked(KilnOwner kiln_owner_, void* list, void* record) noexcept {
+    return call_unhooked(bound(), kiln_owner_, list, record);
+}
+inline CallResult<void*> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* list, void* record) noexcept {
+    return detail::call_ex_impl<void*, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1>{}, list, record);
+}
+inline CallResult<void*> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* list, void* record) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, list, record);
+}
 
 template <typename Fn> requires std::invocable<Fn&, void*, void*>
 inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
@@ -1569,9 +1605,9 @@ struct tap_queryFrame {
         void* const arg3;
         void* const arg4;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rsp), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rbp), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rcx), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rdx), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->r8), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->r9), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rsp), kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rbp), kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rcx), kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rdx), kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->r8), kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->r9), kiln_caller_};
         }
     };
 
@@ -1593,13 +1629,22 @@ struct tap_queryFrame {
         void* const arg4;
         void* nextIp;
         const uintptr_t caller;
-        static ModifyEvent from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return ModifyEvent{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rsp), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rbp), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rcx), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rdx), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->r8), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->r9), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rip), caller};
+        ModifyEvent(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept
+            : stackPtr(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rsp)), frameBase(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rbp)), arg1(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rcx)), arg2(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rdx)), arg3(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->r8)), arg4(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->r9)), nextIp(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rip)), caller(kiln_caller_), orig_nextIp_(nextIp) {
+            (void)kiln_regs_;
         }
-        void flush_(KilnRegisters* regs) const noexcept {
-            kiln::gate::functions::detail::write_gpr<8>(regs->rip, nextIp);
+        static ModifyEvent from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            return ModifyEvent(kiln_regs_, kiln_caller_);
         }
+        void flush_(KilnRegisters* kiln_regs_) const noexcept {
+            (void)kiln_regs_;
+            if (kiln::gate::functions::detail::value_changed(nextIp, orig_nextIp_)) {
+                kiln::gate::functions::detail::write_gpr<8>(kiln_regs_->rip, nextIp);
+            }
+        }
+
+    private:
+        void* orig_nextIp_;
     };
 
     template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>

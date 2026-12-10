@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: MIT
+// Tests the production on_io_create_override from hooks.cpp (io_create.inc, cut out by run.sh) over the real
+// GameFunctionsCore: appending Kiln's container, restoring cfg->paths/cfg->count, I/O ring warning, and
+// unhooked fallback retry when the game's AsyncIoCreate refuses Kiln's container.
+#include <atomic>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "game_functions/assets.g.h"
+#include "services/game_functions_core.h"
+
+using HANDLE = void*;
+
+namespace {
+std::vector<std::string> g_logs;
+void log_line(char kind, const char* fmt, ...) {
+    char b[512];
+    va_list a;
+    va_start(a, fmt);
+    std::vsnprintf(b, sizeof b, fmt, a);
+    va_end(a);
+    g_logs.push_back(std::string(1, kind) + " " + b);
+}
+}  // namespace
+
+#define LOGI(...) log_line('I', __VA_ARGS__)
+#define LOGW(...) log_line('W', __VA_ARGS__)
+#define LOGE(...) log_line('E', __VA_ARGS__)
+
+namespace ka {
+namespace gf = kiln::gate::functions;
+KilnOwner g_self = 1;
+uint16_t g_container_index = 0xFFFF;
+std::atomic<HANDLE> g_port{nullptr};
+#include "io_create.inc"
+}  // namespace ka
+
+namespace {
+int failures = 0;
+void check(bool ok, const std::string& what) {
+    std::cout << (ok ? "PASS " : "FAIL ") << what << "\n";
+    if (!ok) ++failures;
+}
+
+bool log_has(char kind, const char* needle) {
+    for (const auto& l : g_logs) {
+        if (!l.empty() && l[0] == kind && l.find(needle) != std::string::npos) return true;
+    }
+    return false;
+}
+}  // namespace
+
+int main() {
+    namespace gf = kiln::gate::functions;
+
+    constexpr uintptr_t kEntryAddr = 0x4000;
+    constexpr uintptr_t kContAddr = 0x4001;
+
+    struct FakeGame {
+        kiln::gate::GameFunctionsCore* core = nullptr;
+        uint32_t func_idx = 0;
+        int orig_calls = 0;
+        int cont_calls = 0;
+        int reentries = 0;
+        bool fail_with_kiln_container = false;
+        bool fail_all = false;
+        void* ok_queue = reinterpret_cast<void*>(0x123400);
+        void* fallback_queue = reinterpret_cast<void*>(0x567800);
+        std::vector<std::vector<std::string>> seen_paths;
+
+        void* run(void*, ka::IoCfg* cfg) {
+            ++orig_calls;
+            std::vector<std::string> snap;
+            if (cfg && cfg->paths) {
+                for (uint64_t i = 0; i < cfg->count; ++i)
+                    snap.emplace_back(cfg->paths[i].ptr, cfg->paths[i].len);
+            }
+            seen_paths.push_back(snap);
+            if (fail_all) return nullptr;
+            if (fail_with_kiln_container && cfg && cfg->count > 1) return nullptr;
+            return (fail_with_kiln_container && cfg && cfg->count == 1) ? fallback_queue : ok_queue;
+        }
+    } game;
+
+    kiln::gate::GameFunctionsEnv env{};
+    env.side = KILN_SIDE_CLIENT;
+    env.ctx = &game;
+    env.resolve_symbol = [](void*, std::string_view name, uintptr_t* out) -> bool {
+        if (name == "assets/AsyncIoCreate") {
+            *out = kEntryAddr;
+            return true;
+        }
+        return false;
+    };
+    env.feature_on = [](void*, std::string_view) -> bool { return true; };
+    env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
+    env.owner_name = [](void*, KilnOwner) -> std::string { return "kiln.assets"; };
+    env.install_entry_hook = [](void* c, uint32_t func_idx, uintptr_t, uint32_t, uint32_t, bool, KilnTypedFn, void*,
+                                KilnHandle* out) -> KilnResult {
+        static_cast<FakeGame*>(c)->func_idx = func_idx;
+        *out = 77;
+        return KILN_OK;
+    };
+    env.entry_continuation = [](void*, KilnHandle h) -> uintptr_t { return h == 77 ? kContAddr : 0; };
+    env.call_original_frame = [](void* c, KilnCallFrame* f) -> KilnResult {
+        auto* g = static_cast<FakeGame*>(c);
+        void* r = g->run(reinterpret_cast<void*>(f->gpr[0]), reinterpret_cast<ka::IoCfg*>(f->gpr[1]));
+        f->rax = reinterpret_cast<uintptr_t>(r);
+        return KILN_OK;
+    };
+    env.call_with_frame = [](void* c, uintptr_t target, KilnCallFrame* f, uint32_t) -> bool {
+        auto* g = static_cast<FakeGame*>(c);
+        if (target == kEntryAddr) {
+            ++g->reentries;
+            return g->core->dispatch_entry(g->func_idx, f, 0) == KILN_OK;
+        }
+        if (target == kContAddr) {
+            ++g->cont_calls;
+            void* r = g->run(reinterpret_cast<void*>(f->gpr[0]), reinterpret_cast<ka::IoCfg*>(f->gpr[1]));
+            f->rax = reinterpret_cast<uintptr_t>(r);
+            return true;
+        }
+        return false;
+    };
+
+    kiln::gate::GameFunctionsCore core(env);
+    game.core = &core;
+    gf::bind(core.table());
+
+    auto sub = gf::assets::asyncIoCreate::override_fn(ka::g_self, &ka::on_io_create_override, 0, 0,
+                                                      "assets/AsyncIoCreate");
+    check(static_cast<bool>(sub), "io_create.subscribe: override_fn installed");
+
+    auto invoke_live = [&](void* platform, ka::IoCfg* cfg) -> void* {
+        KilnCallFrame f{};
+        f.gpr[0] = reinterpret_cast<uintptr_t>(platform);
+        f.gpr[1] = reinterpret_cast<uintptr_t>(cfg);
+        const KilnResult rc = core.dispatch_entry(game.func_idx, &f, 0);
+        return rc == KILN_OK ? reinterpret_cast<void*>(f.rax) : nullptr;
+    };
+
+    ka::g_container_utf8 = "C:\\kiln\\data\\assets\\kiln-content.dat";
+
+    // 1. Non-KFC config passes through unchanged.
+    {
+        g_logs.clear();
+        game.orig_calls = game.cont_calls = game.reentries = 0;
+        game.seen_paths.clear();
+        ka::g_container_index = 0xFFFF;
+        ka::IoPath p[1] = {{"audio_bank.dat", 14}};
+        ka::IoCfg cfg{p, 1};
+        void* q = invoke_live(reinterpret_cast<void*>(1), &cfg);
+        check(q == game.ok_queue && game.orig_calls == 1 && cfg.paths == p && cfg.count == 1 &&
+                  ka::g_container_index == 0xFFFF && game.seen_paths[0].size() == 1,
+              "io_create.non_kfc: passes through unchanged");
+    }
+
+    // 2. KFC config happy path with IOCP joined: appends Kiln's container, restores cfg, no ring warning.
+    {
+        g_logs.clear();
+        game.orig_calls = game.cont_calls = game.reentries = 0;
+        game.seen_paths.clear();
+        ka::g_container_index = 0xFFFF;
+        ka::g_port.store(reinterpret_cast<HANDLE>(0x999));
+        ka::IoPath p[1] = {{"enshrouded_000.dat", 18}};
+        ka::IoCfg cfg{p, 1};
+        void* q = invoke_live(reinterpret_cast<void*>(1), &cfg);
+        check(q == game.ok_queue && game.orig_calls == 1 && game.cont_calls == 0 && cfg.paths == p && cfg.count == 1 &&
+                  ka::g_container_index == 1 && game.seen_paths[0].size() == 2 &&
+                  game.seen_paths[0][1] == ka::g_container_utf8 && !log_has('W', "I/O ring"),
+              "io_create.kfc_ok: appends container, restores cfg, sets container index 1");
+    }
+
+    // 3. KFC config happy path without IOCP port: logs I/O ring warning.
+    {
+        g_logs.clear();
+        ka::g_port.store(nullptr);
+        ka::IoPath p[1] = {{"enshrouded_000.dat", 18}};
+        ka::IoCfg cfg{p, 1};
+        void* q = invoke_live(reinterpret_cast<void*>(1), &cfg);
+        check(q == game.ok_queue && log_has('W', "--disable-ioring"),
+              "io_create.kfc_no_port: logs I/O ring warning when container did not join IOCP");
+    }
+
+    // 4. Fallback retry when AsyncIoCreate refuses Kiln's container: restores cfg, resets index, retries via call_unhooked.
+    {
+        g_logs.clear();
+        game.orig_calls = game.cont_calls = game.reentries = 0;
+        game.seen_paths.clear();
+        game.fail_with_kiln_container = true;
+        ka::g_container_index = 0xFFFF;
+        ka::IoPath p[1] = {{"enshrouded_000.dat", 18}};
+        ka::IoCfg cfg{p, 1};
+        void* q = invoke_live(reinterpret_cast<void*>(1), &cfg);
+        check(q == game.fallback_queue && game.orig_calls == 2 && game.cont_calls == 1 && game.reentries == 0 &&
+                  cfg.paths == p && cfg.count == 1 && ka::g_container_index == 0xFFFF &&
+                  game.seen_paths.size() == 2 && game.seen_paths[0].size() == 2 && game.seen_paths[1].size() == 1 &&
+                  log_has('E', "refused Kiln's container"),
+              "io_create.fallback_retry: restores cfg, resets index, retries unhooked without re-entry, returns queue");
+        game.fail_with_kiln_container = false;
+    }
+
+    // 5. Double failure (both initial and retry return nullptr): returns nullptr cleanly with cfg restored.
+    {
+        g_logs.clear();
+        game.orig_calls = game.cont_calls = game.reentries = 0;
+        game.seen_paths.clear();
+        game.fail_all = true;
+        ka::IoPath p[1] = {{"enshrouded_000.dat", 18}};
+        ka::IoCfg cfg{p, 1};
+        void* q = invoke_live(reinterpret_cast<void*>(1), &cfg);
+        check(q == nullptr && game.orig_calls == 2 && game.cont_calls == 1 && game.reentries == 0 &&
+                  cfg.paths == p && cfg.count == 1 && ka::g_container_index == 0xFFFF,
+              "io_create.double_fail: returns nullptr cleanly with cfg restored");
+        game.fail_all = false;
+    }
+
+    sub.reset();
+    return failures ? 1 : 0;
+}

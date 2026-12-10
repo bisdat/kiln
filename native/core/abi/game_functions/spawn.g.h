@@ -115,6 +115,18 @@ inline CallResult<uint8_t> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner
 inline CallResult<uint8_t> call(KilnOwner kiln_owner_, void* storage, uint32_t entity, uint8_t flag1, uint8_t flag2) noexcept {
     return call(bound(), kiln_owner_, storage, entity, flag1, flag2);
 }
+inline CallResult<uint8_t> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* storage, uint32_t entity, uint8_t flag1, uint8_t flag2) noexcept {
+    return detail::call_ex_impl<uint8_t, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1, 2, 3>{}, storage, entity, flag1, flag2);
+}
+inline CallResult<uint8_t> call_unhooked(KilnOwner kiln_owner_, void* storage, uint32_t entity, uint8_t flag1, uint8_t flag2) noexcept {
+    return call_unhooked(bound(), kiln_owner_, storage, entity, flag1, flag2);
+}
+inline CallResult<uint8_t> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* storage, uint32_t entity, uint8_t flag1, uint8_t flag2) noexcept {
+    return detail::call_ex_impl<uint8_t, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1, 2, 3>{}, storage, entity, flag1, flag2);
+}
+inline CallResult<uint8_t> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* storage, uint32_t entity, uint8_t flag1, uint8_t flag2) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, storage, entity, flag1, flag2);
+}
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>
 inline Subscription observe(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {
@@ -270,6 +282,18 @@ inline CallResult<uint32_t> call(const KilnGateFunctionsApi* kiln_api_, KilnOwne
 }
 inline CallResult<uint32_t> call(KilnOwner kiln_owner_, void* world, const void* templateGuid, const void* components) noexcept {
     return call(bound(), kiln_owner_, world, templateGuid, components);
+}
+inline CallResult<uint32_t> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* world, const void* templateGuid, const void* components) noexcept {
+    return detail::call_ex_impl<uint32_t, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1, 2>{}, world, templateGuid, components);
+}
+inline CallResult<uint32_t> call_unhooked(KilnOwner kiln_owner_, void* world, const void* templateGuid, const void* components) noexcept {
+    return call_unhooked(bound(), kiln_owner_, world, templateGuid, components);
+}
+inline CallResult<uint32_t> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* world, const void* templateGuid, const void* components) noexcept {
+    return detail::call_ex_impl<uint32_t, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1, 2>{}, world, templateGuid, components);
+}
+inline CallResult<uint32_t> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* world, const void* templateGuid, const void* components) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, world, templateGuid, components);
 }
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>
@@ -539,6 +563,18 @@ inline CallResult<uint32_t> call(const KilnGateFunctionsApi* kiln_api_, KilnOwne
 }
 inline CallResult<uint32_t> call(KilnOwner kiln_owner_, uint64_t storage, uint32_t entityId, void* request, void* mask) noexcept {
     return call(bound(), kiln_owner_, storage, entityId, request, mask);
+}
+inline CallResult<uint32_t> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, uint64_t storage, uint32_t entityId, void* request, void* mask) noexcept {
+    return detail::call_ex_impl<uint32_t, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1, 2, 3>{}, storage, entityId, request, mask);
+}
+inline CallResult<uint32_t> call_unhooked(KilnOwner kiln_owner_, uint64_t storage, uint32_t entityId, void* request, void* mask) noexcept {
+    return call_unhooked(bound(), kiln_owner_, storage, entityId, request, mask);
+}
+inline CallResult<uint32_t> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, uint64_t storage, uint32_t entityId, void* request, void* mask) noexcept {
+    return detail::call_ex_impl<uint32_t, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1, 2, 3>{}, storage, entityId, request, mask);
+}
+inline CallResult<uint32_t> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, uint64_t storage, uint32_t entityId, void* request, void* mask) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, storage, entityId, request, mask);
 }
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>

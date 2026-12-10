@@ -4,7 +4,7 @@ Package 17c's consumer audit (chapter 17.3 §2, §3, §8), the gate of the roste
 executables as files (Capstone over the PE image, the program descriptors as `tools/typegen/catalog.py` reads them);
 nothing was run for it. Builds: dedicated server Steam 26430253 (`enshrouded_server.exe` sha256 `f0d824be…`), client
 Steam 26430625 (`enshrouded.exe` `5d9ef2f1…`). Addresses are RVAs of those two files. Signatures:
-`sigdb/symbols/server.d/dev29-17c-roster-cap.json` (the client file extends it unchanged).
+`sigdb/symbols/server.d/quests.json` (feature `quests.npc_pages`; `sigdb/symbols/client.d/quests.json` extends it unchanged).
 
 ## The object
 

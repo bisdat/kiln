@@ -26,7 +26,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <deque>
 
 #include "assets.h"
 #include "game_functions/assets.g.h"
@@ -61,8 +60,7 @@ struct AssetsSubs {
     gf::Subscription key_of_before;
     gf::Subscription by_type_after;
     gf::Subscription cmap_after;
-    gf::Subscription io_create_before;
-    gf::Subscription io_create_after;
+    gf::Subscription io_create_override;
     gf::Subscription populate_before;
     gf::Subscription populate_after;
 };
@@ -433,15 +431,7 @@ struct IoCfg {
 std::string g_container_utf8;
 std::vector<std::string> g_game_containers;
 
-struct IoCreateCtx {
-    void* cfg = nullptr;
-    IoPath* old_paths = nullptr;
-    uint64_t old_count = 0;
-    std::vector<IoPath> paths;
-};
-thread_local std::deque<IoCreateCtx> tl_io_create;
-
-void on_io_create_before(gf::assets::asyncIoCreate::BeforeEvent& ev) {
+void on_io_create_override(gf::assets::asyncIoCreate::OverrideEvent& ev) {
     auto* cfg = static_cast<IoCfg*>(ev.cfg);
     // Only the resource service's queue lists the kfc containers (paths ending in _000.dat ...).
     bool kfc = false;
@@ -449,35 +439,42 @@ void on_io_create_before(gf::assets::asyncIoCreate::BeforeEvent& ev) {
         std::string first(cfg->paths[0].ptr, cfg->paths[0].len);
         kfc = first.size() > 8 && first.compare(first.size() - 8, 8, "_000.dat") == 0;
     }
-    if (!kfc) return;
+    if (!kfc) {
+        (void)ev.call_original();
+        return;
+    }
     g_game_containers.clear();
     for (uint64_t i = 0; i < cfg->count; ++i) g_game_containers.emplace_back(cfg->paths[i].ptr, cfg->paths[i].len);
-    auto& ctx = tl_io_create.emplace_back();
-    ctx.cfg = ev.cfg;
-    ctx.paths.assign(cfg->paths, cfg->paths + cfg->count);
-    ctx.paths.push_back({g_container_utf8.c_str(), g_container_utf8.size()});
-    ctx.old_paths = cfg->paths;
-    ctx.old_count = cfg->count;
-    cfg->paths = ctx.paths.data();
-    cfg->count = ctx.paths.size();
-    g_container_index = static_cast<uint16_t>(ctx.old_count);
-}
-
-void on_io_create_after(gf::assets::asyncIoCreate::AfterEvent& ev) {
-    if (tl_io_create.empty() || tl_io_create.back().cfg != ev.cfg) return;
-    IoCreateCtx ctx = std::move(tl_io_create.back());
-    tl_io_create.pop_back();
-    auto* cfg = static_cast<IoCfg*>(ev.cfg);
-    const uint64_t old_count = ctx.old_count;
-    if (cfg) {
-        cfg->paths = ctx.old_paths;
-        cfg->count = old_count;
-    }
-    if (ev.cancelled()) return;
-    void* q = ev.result();
+    std::vector<IoPath> paths(cfg->paths, cfg->paths + cfg->count);
+    paths.push_back({g_container_utf8.c_str(), g_container_utf8.size()});
+    IoPath* const old_paths = cfg->paths;
+    const uint64_t old_count = cfg->count;
+    struct RestoreCfg {
+        IoCfg* c;
+        IoPath* paths;
+        uint64_t count;
+        void restore() noexcept {
+            if (c) {
+                c->paths = paths;
+                c->count = count;
+                c = nullptr;
+            }
+        }
+        ~RestoreCfg() noexcept { restore(); }
+    } restore_cfg{cfg, old_paths, old_count};
+    cfg->paths = paths.data();
+    cfg->count = paths.size();
+    g_container_index = static_cast<uint16_t>(old_count);
+    const KilnResult orig_rc = ev.call_original();
+    restore_cfg.restore();
+    void* q = orig_rc == KILN_OK ? ev.result() : nullptr;
     if (!q) {
+        // Kiln's container broke the queue (should not happen: an empty file opens like the game's empty ones). Try
+        // again without it so the game still starts.
         g_container_index = 0xFFFF;
         LOGE("assets: the async IO queue refused Kiln's container; content blobs are off");
+        const auto retry = gf::assets::asyncIoCreate::call_unhooked(g_self, ev.platform, ev.cfg);
+        ev.set_result(retry.ok() ? retry.value : nullptr);
         return;
     }
     LOGI("assets: async IO queue %p: %llu game container(s) + Kiln's as #%u (%s)", q,
@@ -974,11 +971,9 @@ bool install_content_hooks(std::string* why) {
     if (ok) {
         auto& s = subs();
         ok = sub_install(s.cmap_after, gf::assets::kfcContentMap::after(g_self, &on_cmap_after, 0, 0, "assets/KfcContentMap"), "KfcContentMap", &w) &&
-             sub_install(s.io_create_after, gf::assets::asyncIoCreate::after(g_self, &on_io_create_after, 0, 0, "assets/AsyncIoCreate.after"), "AsyncIoCreate", &w) &&
-             sub_install(s.io_create_before, gf::assets::asyncIoCreate::before(g_self, &on_io_create_before, 0, 0, "assets/AsyncIoCreate.before"), "AsyncIoCreate", &w);
+             sub_install(s.io_create_override, gf::assets::asyncIoCreate::override_fn(g_self, &on_io_create_override, 0, 0, "assets/AsyncIoCreate"), "AsyncIoCreate", &w);
         if (!ok) {
-            s.io_create_before.reset();
-            s.io_create_after.reset();
+            s.io_create_override.reset();
             s.cmap_after.reset();
         }
     }

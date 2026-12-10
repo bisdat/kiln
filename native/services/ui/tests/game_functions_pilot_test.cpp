@@ -1086,8 +1086,10 @@ void run() {
               "ui_map recovers and publishes OPEN view after depth-1 unwind");
     }
 
-    // 6) Recursive depth-2 throws/unwinds and is caught inside depth-1 original: depth-1 after must pop the
-    //    abandoned depth-2 entry, publish depth-1 cleanly, and reset all TLS pointers to null.
+    // 6) Recursive depth-2 throws/unwinds and is caught inside depth-1 original: AfterGuard runs depth-2's
+    //    after hooks during unwind (so depth-2 pops its own nesting cleanly and screens@0's after_frame()
+    //    advances screen.frame to frame + 2, matching OrigMode::RecurseNormal). Depth-1 then closes cleanly
+    //    with zero leaked TLS depth, and a subsequent normal frame still publishes gemforge + slots cleanly.
     {
         const int gem_before = gem_sub_calls;
         const int slots_before = slots_sub_calls;
@@ -1101,10 +1103,21 @@ void run() {
         CHECK(g_depth2_saw_outer_tls && g_depth2_skipped_publish,
               "caught depth-2 unwind leaves outer TLS intact until depth-1 closes");
         CHECK(t_gem == nullptr && t_frame == nullptr && t_map == nullptr,
-              "depth-1 after pops abandoned depth-2 and clears all TLS pointers");
-        CHECK(gem_sub_calls == gem_before + 1 && gem_sub_saw_ok && slots_sub_calls == slots_before + 1 &&
+              "depth-1 after closes cleanly and clears all TLS pointers with zero leaked depth");
+        CHECK(gem_sub_calls == gem_before + 1 && !gem_sub_saw_ok && slots_sub_calls == slots_before + 1 &&
                   slots_sub_count == 1,
-              "depth-1 publishes gemforge + slots cleanly even when inner depth-2 unwound");
+              "depth-1 publishes once after caught depth-2 unwind (slots ok; gemforge sees frame+2 via AfterGuard and refuses stale frame)");
+
+        const int gem_next = gem_sub_calls;
+        const int slots_next = slots_sub_calls;
+        gem_sub_saw_ok = false;
+        slots_sub_count = 0;
+        if (entry && entry->trampoline) entry->trampoline(&call_frame, entry->user);
+        CHECK(t_gem == nullptr && t_frame == nullptr && t_map == nullptr,
+              "subsequent normal frame after caught depth-2 unwind clears all TLS pointers");
+        CHECK(gem_sub_calls == gem_next + 1 && gem_sub_saw_ok && slots_sub_calls == slots_next + 1 &&
+                  slots_sub_count == 1,
+              "subsequent normal frame after caught depth-2 unwind publishes gemforge + slots cleanly");
     }
 
     // 7) Earlier before subscriber faults (priority 120): GameFunctionsCore removes only the faulting subscriber,

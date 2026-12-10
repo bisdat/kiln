@@ -95,6 +95,7 @@ bool env_owner_alive(void*, KilnOwner owner) {
 bool env_owner_is_advanced_mod(void*, KilnOwner owner) {
     if (owner == 0) return false;
     if (kiln::service_owner(owner)) return false;
+    if (kiln::trusted_plugin_owner(owner)) return false;
     const std::string name = reg::owner_name(owner);
     if (name.starts_with("kiln.")) return false;
     return true;
@@ -141,6 +142,10 @@ KilnResult env_call_original_frame(void*, KilnCallFrame* frame) {
 
 uintptr_t env_caller_of(void*, KilnHandle link) {
     return hooks::chain::caller_of(link);
+}
+
+uintptr_t env_entry_continuation(void*, KilnHandle entry_hook) {
+    return hooks::chain::continuation_of(entry_hook);
 }
 
 bool env_call_with_frame(void*, uintptr_t target, KilnCallFrame* frame, uint32_t nstack) {
@@ -299,6 +304,11 @@ KilnResult KILN_CALL t_report_json(char* buf, size_t cap, size_t* out_len) {
     GF_GUARD("report_json", static_cast<KilnResult>(KILN_ERR_INTERNAL),
              return g_core->report_json(buf, cap, out_len););
 }
+KilnResult KILN_CALL t_call_ex(KilnOwner o, uint32_t sid, KilnCallFrame* f, int32_t below_priority, uint32_t flags) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    GF_GUARD("call_ex", static_cast<KilnResult>(KILN_ERR_INTERNAL),
+             return g_core->call_ex(o, sid, f, below_priority, flags););
+}
 
 const KilnGateFunctionsApi kTable = {
     {sizeof(KilnGateFunctionsApi), KILN_GATE_FUNCTIONS_VERSION},
@@ -320,6 +330,7 @@ const KilnGateFunctionsApi kTable = {
     &t_trigger_tap_for_test,
     &t_resolve_address,
     &t_report_json,
+    &t_call_ex,
 };
 
 bool init() {
@@ -339,6 +350,7 @@ bool init() {
     env.install_tap_hook = &env_install_tap_hook;
     env.call_original_frame = &env_call_original_frame;
     env.caller_of = &env_caller_of;
+    env.entry_continuation = &env_entry_continuation;
     env.call_with_frame = &env_call_with_frame;
     env.guarded_invoke_sub = &env_guarded_invoke_sub;
     env.guarded_invoke_tap = &env_guarded_invoke_tap;

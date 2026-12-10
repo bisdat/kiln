@@ -4,7 +4,7 @@
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.5, experimental (KILNX035)
+- Version: 0.1.6, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -176,7 +176,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `gems.gemRecycleYield` | Gem Recycle Yield | both | any | service | call | `gems.craft` | `gems/GemRecycleYield` | - |
 | `gems.materialMultiplier` | Gem Material Multiplier | both | any | service | call | `gems.craft` | `gems/MaterialMultiplier` | - |
 | `gems.unslotMove` | Gem Unslot Move | both | jobWorker | internal | call | `-` | `gems/UnslotMove` | - |
-| `gems.payMaterial` | Pay Single Material | both | any | service | call, observe, after | `-` | `gems/PayMaterial` | - |
+| `gems.payMaterial` | Pay Single Material | both | any | service | call, observe, before, after | `-` | `gems/PayMaterial` | - |
 | `gems.payLines` | Shroud Forge Payment Helper | both | jobWorker | internal | observe, before, after | `-` | `gems/PayLines` | - |
 | `dyes.tintAction` | Dye Tint Action | both | jobWorker | service | before, cancel, override | `crafting.dye_sources` | `dyes/TintAction` | - |
 | `world.currentEntityId` | Dye Program Entity | both | jobWorker | service | call | `-` | `world/CurrentEntityId` | - |
@@ -294,7 +294,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `assets.resourceKeyOf` | Resource Key Of | both | any | service | call, observe, before, after, cancel, override | `assets.resources` | `assets/ResourceKeyOf` | - |
 | `assets.resourcesByType` | Resources By Type | both | any | service | call, observe, before, after, cancel, override | `assets.resources` | `assets/ResourcesByType` | - |
 | `assets.kfcContentMap` | KFC Content Map | both | any | internal | call, observe, before, after, cancel, override | `assets.content` | `assets/KfcContentMap` | - |
-| `assets.asyncIoCreate` | Async IO Create | both | any | service | observe, before, after | `assets.content` | `assets/AsyncIoCreate` | - |
+| `assets.asyncIoCreate` | Async IO Create | both | any | service | call, observe, before, after, override | `assets.content` | `assets/AsyncIoCreate` | - |
 | `assets.uiTexturePopulate` | UI Texture Populate | client | clientMain | service | observe, before, after | `assets.ui_icons` | `assets/UiTexturePopulate` | - |
 | `net.sessionRead` | Session Read | both | any | service | call | `-` | `net/SessionRead` | - |
 | `net.sessionFree` | Session Free | both | any | service | call | `-` | `net/SessionFree` | - |
@@ -428,8 +428,8 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `steamguard.reportAchievements` | Steamguard: Report Achievements | client | any | service | observe, before, after, cancel, override | `steam.achievement_guard` | `steamguard/ReportAchievements` | - |
 | `time.setTimeOfDay` | Time: Set Time Of Day | both | serverTick | service | call, observe, before, after | `-` | `time/SetTimeOfDay` | - |
 | `time.todToGameTime` | Time: Tod To Game Time | both | serverTick | service | call | `-` | `time/TodToGameTime` | - |
-| `time.gameTimeToTod` | Time: Game Time To Tod | both | serverTick | service | call | `time.read` | `time/GameTimeToTod` | - |
-| `time.getGameTime` | Time: Get Game Time | both | serverTick | service | call | `-` | `time/GetGameTime` | - |
+| `time.gameTimeToTod` | Time: Game Time To Tod | both | any | service | call | `time.read` | `time/GameTimeToTod` | - |
+| `time.getGameTime` | Time: Get Game Time | both | any | service | call | `-` | `time/GetGameTime` | - |
 | `time.setTimeScale` | Time: Set Time Scale | both | serverTick | service | call, observe, before, after, cancel | `time.scale` | `time/SetTimeScale` | - |
 | `time.weatherUpdate` | Time: Weather Update | both | serverTick | service | observe, before, after | `-` | `time/WeatherUpdate` | - |
 | `time.weatherUpdateLayers` | Time: Weather Update Layers | both | serverTick | service | observe, before, after | `-` | `time/WeatherUpdateLayers` | - |
@@ -4862,7 +4862,7 @@ Game function time/TodToGameTime.
 Game function time/GameTimeToTod.
 
 - Stable id: `0x003601a1`
-- Symbol: `time/GameTimeToTod` (both, serverTick, win64)
+- Symbol: `time/GameTimeToTod` (both, any, win64)
 - Stability: service; capability: `time.read`
 - Parameters: daytime: opaquePtr (rcx), gameTime: s64 (rdx)
 - Returns: `s64`
@@ -4872,7 +4872,7 @@ Game function time/GameTimeToTod.
 Has legacy sigdb sig in server.d/dev28-06b-typed-hooks.json (invoke='tick').
 
 - Stable id: `0x003601a2`
-- Symbol: `time/GetGameTime` (both, serverTick, win64)
+- Symbol: `time/GetGameTime` (both, any, win64)
 - Stability: service; capability: `-`
 - Parameters: daytime: opaquePtr (rcx), ecsNow: s64 (rdx)
 - Returns: `s64`
@@ -5674,7 +5674,7 @@ Backpack tab UI builder (no parent function entry symbol in sigdb; anchored on u
 
 | Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
 |---|---|---|---|---|---|---|
-| `collectSlots` | `ui/BackpackCollectSlots` | observe (mutates memory) | yes | `ui.backpack_scroll` | stackVec:opaquePtr (rcx), model:constOpaquePtr (rdx) | - |
+| `collectSlots` | `ui/BackpackCollectSlots` | observe (mutates memory) | yes | `ui.backpack_scroll` | model:constOpaquePtr (rcx), stackVec:opaquePtr (rdx) | - |
 | `gridDrawCall` | `ui/BackpackGridDrawCall` | observe | yes | `ui.backpack_scroll` | frameBase:opaquePtr (rbp), groupDesc:constOpaquePtr (r14), builder:opaquePtr (r15) | - |
 | `gridAfterDraw` | `ui/BackpackGridAfterDraw` | observe | yes | `ui.backpack_scroll` | - | - |
 

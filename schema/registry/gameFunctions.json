@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -6031,6 +6031,7 @@
       "modes": [
         "call",
         "observe",
+        "before",
         "after"
       ],
       "doc": "Removes a single material item without a preferred slot inside a transaction (returns PayOut* via sret rcx).",
@@ -10205,9 +10206,11 @@
       "callingConvention": "win64",
       "stability": "service",
       "modes": [
+        "call",
         "observe",
         "before",
-        "after"
+        "after",
+        "override"
       ],
       "capability": "assets.content",
       "doc": "Creates the engine's AsyncIo subsystem at boot; wrapped alongside KERNEL32 IAT hooks to serve Kiln virtual files (native/services/assets/hooks.cpp).",
@@ -14911,7 +14914,7 @@
       "id": "time.gameTimeToTod",
       "displayName": "Time: Game Time To Tod",
       "side": "both",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "time/GameTimeToTod",
       "callingConvention": "win64",
       "stability": "service",
@@ -14938,7 +14941,7 @@
       "id": "time.getGameTime",
       "displayName": "Time: Get Game Time",
       "side": "both",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "time/GetGameTime",
       "callingConvention": "win64",
       "stability": "service",
@@ -17917,17 +17920,17 @@
           "checked": true,
           "reads": [
             {
-              "name": "stackVec",
+              "name": "model",
               "reg": "rcx",
-              "type": "opaquePtr"
+              "type": "constOpaquePtr"
             },
             {
-              "name": "model",
+              "name": "stackVec",
               "reg": "rdx",
-              "type": "constOpaquePtr"
+              "type": "opaquePtr"
             }
           ],
-          "notes": "Checked mid-hook before BackpackSlotCollector: equips the 128-item stack vector (RCX) with Kiln's bounded tagged allocator when the model (RDX) has >128 slots.",
+          "notes": "Checked mid-hook before BackpackSlotCollector: equips the 128-item stack vector (RDX) with Kiln's bounded tagged allocator when the model (RCX) has >128 slots.",
           "mutatesMemory": true
         },
         {

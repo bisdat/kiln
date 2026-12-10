@@ -4,7 +4,7 @@
 |---|---|
 | C table | `native/services/quests/kiln_knowledge.h` (`kiln.knowledge` v1, published by kiln-quests.dll) |
 | Native | `native/services/quests/knowledge.cpp` (reads, changes, events, holds, settings), `catalog.cpp` (names, NPC roster, journal, query db) |
-| Symbols | `sigdb/symbols/server.d/quests.json` (features `quests.knowledge`, `quests.changes`, `quests.journal`, `quests.npc`, `quests.dialogue`, `quests.client_input`), `sigdb/symbols/client.d/quests.json` (overlay), `sigdb/symbols/server.d/dev32-knowledge-share.json` (features `quests.grant_no_xp`, `quests.objects`; [shared progression](#shared-progression-since-020-dev3213)), `sigdb/symbols/server.d/dev32-kf-quest-xp.json` (feature `quests.quest_rewards`) |
+| Symbols | `sigdb/symbols/server.d/quests.json` (features `quests.knowledge`, `quests.changes`, `quests.journal`, `quests.npc`, `quests.dialogue`, `quests.client_input`, plus `quests.grant_no_xp`, `quests.objects`, `quests.quest_rewards` for [shared progression](#shared-progression-since-020-dev3213)), `sigdb/symbols/client.d/quests.json` (overlay) |
 | Managed | `managed/services/Kiln.Quests/Knowledge*.cs` (`Kiln.Knowledge`, `Kiln.Journal`, events, `KnowledgeSettings`) |
 | Admin | `mods/Kiln.Admin/Ops.Knowledge.cs` (ops + `/knowledge`, `/quests`) |
 | Settings | `kiln/config/knowledge.json` (Kiln's config "knowledge"; security checks, both off) |
@@ -659,12 +659,13 @@ event ring in the next Post as `KILN_KNOW_EVENT_XP_WITHHELD` (flags `KILN_KNOW_W
 `KILN_KNOW_WITHHELD_QUEST_REWARD`; `extra` = the id's experience value id, `old_value` / `new_value` = a reward's amount
 and source), and `KilnKnowledgeShareStatus.withheld_events` is 1 (from the reserved bytes: still 232 B). The object lists are the static maps' key arrays
 (`quests/static_map.keys`, from `StaticWorldFind` / `StaticPlayerFind`). Symbols:
-`sigdb/symbols/server.d/dev32-knowledge-share.json`; also named there for mods that read the game directly:
-`players/UpdatePlayerLevelStats`, `world/GetComponentByHash`, `world/GetComponentByHashWrite`.
+`sigdb/symbols/server.d/quests.json` (with `players/UpdatePlayerLevelStats` in
+`sigdb/symbols/server.d/progression.json`, and `world/GetComponentByHash`, `world/GetComponentByHashWrite` in
+`sigdb/symbols/server.d/world.json`).
 
 **Capabilities.** `quests.grant_no_xp` and `quests.objects` (sigdb features), `quests.catch_up` and
 `quests.experience_guard` (kiln.knowledge's rows: off without the in-step apply, the guard also when its detour failed);
-`quests.quest_rewards` (sigdb feature, `sigdb/symbols/server.d/dev32-kf-quest-xp.json`) and `quests.quest_reward_guard`
+`quests.quest_rewards` (sigdb feature, `sigdb/symbols/server.d/quests.json`) and `quests.quest_reward_guard`
 (kiln.knowledge's row: the guard covers quest rewards); `players.xp_gained` for the event. Tests: `native/services/quests/tests/share_test.sh` (the catch-up book, the step
 budget, waits and turns), `KnowledgeShareTests` (Kiln.Quests.Tests: the layouts, the handle), `KnowledgeGuardTests`
 (the guard's refusals, `GuardReady`, `WhenGuardReady`), `share_runtime_test.cpp` `guard_refusals` and `withheld_events`

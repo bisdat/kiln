@@ -47,6 +47,18 @@ inline CallResult<void*> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner k
 inline CallResult<void*> call(KilnOwner kiln_owner_, void* resultOut, void* bases, const void* position) noexcept {
     return call(bound(), kiln_owner_, resultOut, bases, position);
 }
+inline CallResult<void*> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* resultOut, void* bases, const void* position) noexcept {
+    return detail::call_ex_impl<void*, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1, 2>{}, resultOut, bases, position);
+}
+inline CallResult<void*> call_unhooked(KilnOwner kiln_owner_, void* resultOut, void* bases, const void* position) noexcept {
+    return call_unhooked(bound(), kiln_owner_, resultOut, bases, position);
+}
+inline CallResult<void*> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* resultOut, void* bases, const void* position) noexcept {
+    return detail::call_ex_impl<void*, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1, 2>{}, resultOut, bases, position);
+}
+inline CallResult<void*> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* resultOut, void* bases, const void* position) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, resultOut, bases, position);
+}
 
 template <typename Fn> requires std::invocable<Fn&, void*, void*, const void*>
 inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
@@ -109,6 +121,18 @@ inline CallResult<int32_t> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner
 inline CallResult<int32_t> call(KilnOwner kiln_owner_, void* tx, const void* stock, const void* inputs, uint32_t station, uint16_t crafts, uint32_t waterCharges, uint32_t player) noexcept {
     return call(bound(), kiln_owner_, tx, stock, inputs, station, crafts, waterCharges, player);
 }
+inline CallResult<int32_t> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* tx, const void* stock, const void* inputs, uint32_t station, uint16_t crafts, uint32_t waterCharges, uint32_t player) noexcept {
+    return detail::call_ex_impl<int32_t, 3>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1, 2, 3, 4, 5, 6>{}, tx, stock, inputs, station, crafts, waterCharges, player);
+}
+inline CallResult<int32_t> call_unhooked(KilnOwner kiln_owner_, void* tx, const void* stock, const void* inputs, uint32_t station, uint16_t crafts, uint32_t waterCharges, uint32_t player) noexcept {
+    return call_unhooked(bound(), kiln_owner_, tx, stock, inputs, station, crafts, waterCharges, player);
+}
+inline CallResult<int32_t> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* tx, const void* stock, const void* inputs, uint32_t station, uint16_t crafts, uint32_t waterCharges, uint32_t player) noexcept {
+    return detail::call_ex_impl<int32_t, 3>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1, 2, 3, 4, 5, 6>{}, tx, stock, inputs, station, crafts, waterCharges, player);
+}
+inline CallResult<int32_t> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* tx, const void* stock, const void* inputs, uint32_t station, uint16_t crafts, uint32_t waterCharges, uint32_t player) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, tx, stock, inputs, station, crafts, waterCharges, player);
+}
 
 template <typename Fn> requires std::invocable<Fn&, void*, const void*, const void*, uint32_t, uint16_t, uint32_t, uint32_t>
 inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
@@ -170,6 +194,18 @@ inline CallResult<int32_t> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner
 inline CallResult<int32_t> call(KilnOwner kiln_owner_, void* tx, const void* stock, uint32_t item, uint32_t station, uint16_t amount, uint32_t player) noexcept {
     return call(bound(), kiln_owner_, tx, stock, item, station, amount, player);
 }
+inline CallResult<int32_t> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* tx, const void* stock, uint32_t item, uint32_t station, uint16_t amount, uint32_t player) noexcept {
+    return detail::call_ex_impl<int32_t, 2>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1, 2, 3, 4, 5>{}, tx, stock, item, station, amount, player);
+}
+inline CallResult<int32_t> call_unhooked(KilnOwner kiln_owner_, void* tx, const void* stock, uint32_t item, uint32_t station, uint16_t amount, uint32_t player) noexcept {
+    return call_unhooked(bound(), kiln_owner_, tx, stock, item, station, amount, player);
+}
+inline CallResult<int32_t> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* tx, const void* stock, uint32_t item, uint32_t station, uint16_t amount, uint32_t player) noexcept {
+    return detail::call_ex_impl<int32_t, 2>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1, 2, 3, 4, 5>{}, tx, stock, item, station, amount, player);
+}
+inline CallResult<int32_t> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* tx, const void* stock, uint32_t item, uint32_t station, uint16_t amount, uint32_t player) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, tx, stock, item, station, amount, player);
+}
 
 template <typename Fn> requires std::invocable<Fn&, void*, const void*, uint32_t, uint32_t, uint16_t, uint32_t>
 inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
@@ -227,6 +263,18 @@ inline CallResult<void> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner ki
 inline CallResult<void> call(KilnOwner kiln_owner_, const void* recipe, void* inputsOut, const void* selections, void* recipes) noexcept {
     return call(bound(), kiln_owner_, recipe, inputsOut, selections, recipes);
 }
+inline CallResult<void> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, const void* recipe, void* inputsOut, const void* selections, void* recipes) noexcept {
+    return detail::call_ex_impl<void, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1, 2, 3>{}, recipe, inputsOut, selections, recipes);
+}
+inline CallResult<void> call_unhooked(KilnOwner kiln_owner_, const void* recipe, void* inputsOut, const void* selections, void* recipes) noexcept {
+    return call_unhooked(bound(), kiln_owner_, recipe, inputsOut, selections, recipes);
+}
+inline CallResult<void> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, const void* recipe, void* inputsOut, const void* selections, void* recipes) noexcept {
+    return detail::call_ex_impl<void, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1, 2, 3>{}, recipe, inputsOut, selections, recipes);
+}
+inline CallResult<void> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, const void* recipe, void* inputsOut, const void* selections, void* recipes) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, recipe, inputsOut, selections, recipes);
+}
 
 template <typename Fn> requires std::invocable<Fn&, const void*, void*, const void*, void*>
 inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
@@ -281,6 +329,18 @@ inline CallResult<void> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner ki
 }
 inline CallResult<void> call(KilnOwner kiln_owner_, void* factoryInfo, uint32_t station) noexcept {
     return call(bound(), kiln_owner_, factoryInfo, station);
+}
+inline CallResult<void> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* factoryInfo, uint32_t station) noexcept {
+    return detail::call_ex_impl<void, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1>{}, factoryInfo, station);
+}
+inline CallResult<void> call_unhooked(KilnOwner kiln_owner_, void* factoryInfo, uint32_t station) noexcept {
+    return call_unhooked(bound(), kiln_owner_, factoryInfo, station);
+}
+inline CallResult<void> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* factoryInfo, uint32_t station) noexcept {
+    return detail::call_ex_impl<void, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1>{}, factoryInfo, station);
+}
+inline CallResult<void> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* factoryInfo, uint32_t station) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, factoryInfo, station);
 }
 
 template <typename Fn> requires std::invocable<Fn&, void*, uint32_t>
@@ -337,6 +397,18 @@ inline CallResult<float> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner k
 }
 inline CallResult<float> call(KilnOwner kiln_owner_, void* balancing) noexcept {
     return call(bound(), kiln_owner_, balancing);
+}
+inline CallResult<float> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* balancing) noexcept {
+    return detail::call_ex_impl<float, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0>{}, balancing);
+}
+inline CallResult<float> call_unhooked(KilnOwner kiln_owner_, void* balancing) noexcept {
+    return call_unhooked(bound(), kiln_owner_, balancing);
+}
+inline CallResult<float> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* balancing) noexcept {
+    return detail::call_ex_impl<float, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0>{}, balancing);
+}
+inline CallResult<float> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* balancing) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, balancing);
 }
 
 template <typename Fn> requires std::invocable<Fn&, void*>
@@ -396,6 +468,18 @@ inline CallResult<void> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner ki
 }
 inline CallResult<void> call(KilnOwner kiln_owner_, void* errOut, void* stockOut, uint64_t bases, uint64_t arg4, void* position, uint32_t player) noexcept {
     return call(bound(), kiln_owner_, errOut, stockOut, bases, arg4, position, player);
+}
+inline CallResult<void> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* errOut, void* stockOut, uint64_t bases, uint64_t arg4, void* position, uint32_t player) noexcept {
+    return detail::call_ex_impl<void, 2>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1, 2, 3, 4, 5>{}, errOut, stockOut, bases, arg4, position, player);
+}
+inline CallResult<void> call_unhooked(KilnOwner kiln_owner_, void* errOut, void* stockOut, uint64_t bases, uint64_t arg4, void* position, uint32_t player) noexcept {
+    return call_unhooked(bound(), kiln_owner_, errOut, stockOut, bases, arg4, position, player);
+}
+inline CallResult<void> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* errOut, void* stockOut, uint64_t bases, uint64_t arg4, void* position, uint32_t player) noexcept {
+    return detail::call_ex_impl<void, 2>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1, 2, 3, 4, 5>{}, errOut, stockOut, bases, arg4, position, player);
+}
+inline CallResult<void> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* errOut, void* stockOut, uint64_t bases, uint64_t arg4, void* position, uint32_t player) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, errOut, stockOut, bases, arg4, position, player);
 }
 
 template <typename Fn> requires std::invocable<Fn&, void*, void*, uint64_t, uint64_t, void*, uint32_t>
@@ -524,6 +608,18 @@ inline CallResult<void*> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner k
 }
 inline CallResult<void*> call(KilnOwner kiln_owner_, void* resultOut, void* sys, const void* record, uint8_t water) noexcept {
     return call(bound(), kiln_owner_, resultOut, sys, record, water);
+}
+inline CallResult<void*> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* resultOut, void* sys, const void* record, uint8_t water) noexcept {
+    return detail::call_ex_impl<void*, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1, 2, 3>{}, resultOut, sys, record, water);
+}
+inline CallResult<void*> call_unhooked(KilnOwner kiln_owner_, void* resultOut, void* sys, const void* record, uint8_t water) noexcept {
+    return call_unhooked(bound(), kiln_owner_, resultOut, sys, record, water);
+}
+inline CallResult<void*> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* resultOut, void* sys, const void* record, uint8_t water) noexcept {
+    return detail::call_ex_impl<void*, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1, 2, 3>{}, resultOut, sys, record, water);
+}
+inline CallResult<void*> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* resultOut, void* sys, const void* record, uint8_t water) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, resultOut, sys, record, water);
 }
 
 template <typename Fn> requires std::invocable<Fn&, void*, void*, const void*, uint8_t>
@@ -818,6 +914,18 @@ inline CallResult<uint32_t> call(const KilnGateFunctionsApi* kiln_api_, KilnOwne
 inline CallResult<uint32_t> call(KilnOwner kiln_owner_, uint32_t item, const void* view) noexcept {
     return call(bound(), kiln_owner_, item, view);
 }
+inline CallResult<uint32_t> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, uint32_t item, const void* view) noexcept {
+    return detail::call_ex_impl<uint32_t, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1>{}, item, view);
+}
+inline CallResult<uint32_t> call_unhooked(KilnOwner kiln_owner_, uint32_t item, const void* view) noexcept {
+    return call_unhooked(bound(), kiln_owner_, item, view);
+}
+inline CallResult<uint32_t> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, uint32_t item, const void* view) noexcept {
+    return detail::call_ex_impl<uint32_t, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1>{}, item, view);
+}
+inline CallResult<uint32_t> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, uint32_t item, const void* view) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, item, view);
+}
 
 template <typename Fn> requires std::invocable<Fn&, uint32_t, const void*>
 inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
@@ -894,9 +1002,9 @@ struct tap_availableOptionRet {
         const void* const optionRecord;
         uint32_t const count;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rbp), kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->rsi), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(regs->rdi), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rbp), kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->rsi), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(kiln_regs_->rdi), kiln_caller_};
         }
     };
 
@@ -914,13 +1022,22 @@ struct tap_availableOptionRet {
         const void* const optionRecord;
         uint32_t count;
         const uintptr_t caller;
-        static ModifyEvent from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return ModifyEvent{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rbp), kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->rsi), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(regs->rdi), caller};
+        ModifyEvent(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept
+            : frameBase(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rbp)), optionRecord(kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->rsi)), count(kiln::gate::functions::detail::read_gpr<uint32_t, 4>(kiln_regs_->rdi)), caller(kiln_caller_), orig_count_(count) {
+            (void)kiln_regs_;
         }
-        void flush_(KilnRegisters* regs) const noexcept {
-            kiln::gate::functions::detail::write_gpr<4>(regs->rdi, count);
+        static ModifyEvent from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            return ModifyEvent(kiln_regs_, kiln_caller_);
         }
+        void flush_(KilnRegisters* kiln_regs_) const noexcept {
+            (void)kiln_regs_;
+            if (kiln::gate::functions::detail::value_changed(count, orig_count_)) {
+                kiln::gate::functions::detail::write_gpr<4>(kiln_regs_->rdi, count);
+            }
+        }
+
+    private:
+        uint32_t orig_count_;
     };
 
     template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>

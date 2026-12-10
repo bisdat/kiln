@@ -73,9 +73,9 @@ struct tap_entry {
         const void* const templateSlot;
         void* const stackPtr;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rcx), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rdx), kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->r8), kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->r9), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rsp), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rcx), kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rdx), kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->r8), kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->r9), kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rsp), kiln_caller_};
         }
     };
 
@@ -97,14 +97,26 @@ struct tap_entry {
         void* returnVal;
         void* trampolineRsp;
         const uintptr_t caller;
-        static ModifyEvent from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return ModifyEvent{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rcx), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rdx), kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->r8), kiln::gate::functions::detail::read_gpr<const void*, 8>(regs->r9), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rsp), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rax), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->trampoline_rsp), caller};
+        ModifyEvent(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept
+            : resultOut(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rcx)), ctx(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rdx)), source(kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->r8)), templateSlot(kiln::gate::functions::detail::read_gpr<const void*, 8>(kiln_regs_->r9)), stackPtr(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rsp)), returnVal(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rax)), trampolineRsp(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->trampoline_rsp)), caller(kiln_caller_), orig_returnVal_(returnVal), orig_trampolineRsp_(trampolineRsp) {
+            (void)kiln_regs_;
         }
-        void flush_(KilnRegisters* regs) const noexcept {
-            kiln::gate::functions::detail::write_gpr<8>(regs->rax, returnVal);
-            kiln::gate::functions::detail::write_gpr<8>(regs->trampoline_rsp, trampolineRsp);
+        static ModifyEvent from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            return ModifyEvent(kiln_regs_, kiln_caller_);
         }
+        void flush_(KilnRegisters* kiln_regs_) const noexcept {
+            (void)kiln_regs_;
+            if (kiln::gate::functions::detail::value_changed(returnVal, orig_returnVal_)) {
+                kiln::gate::functions::detail::write_gpr<8>(kiln_regs_->rax, returnVal);
+            }
+            if (kiln::gate::functions::detail::value_changed(trampolineRsp, orig_trampolineRsp_)) {
+                kiln::gate::functions::detail::write_gpr<8>(kiln_regs_->trampoline_rsp, trampolineRsp);
+            }
+        }
+
+    private:
+        void* orig_returnVal_;
+        void* orig_trampolineRsp_;
     };
 
     template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>

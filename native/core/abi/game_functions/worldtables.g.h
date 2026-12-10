@@ -65,9 +65,9 @@ struct tap_sizeCheck {
         uint32_t const zCells;
         void* const previewObj;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<uint32_t, 4>(regs->rax), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(regs->r15), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rcx), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<uint32_t, 4>(kiln_regs_->rax), kiln::gate::functions::detail::read_gpr<uint32_t, 4>(kiln_regs_->r15), kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rcx), kiln_caller_};
         }
     };
 
@@ -146,9 +146,9 @@ struct tap_rotateAllocator {
         uint64_t const cellCount;
         void* const stackPtr;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(regs->rdi), kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rsp), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<uint64_t, 8>(kiln_regs_->rdi), kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rsp), kiln_caller_};
         }
     };
 

@@ -34,16 +34,23 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
 #include "emf_internal.h"
+#include "game_functions/chat.g.h"
 #include "net/net_line.h"
 #include "net_bridge.h"
+#include "nlohmann/json.hpp"
 #include "kiln_hook.hpp"
+#include "services/game_functions_core.h"
 #include "services/hooks_chain.h"
+#include "services/hooks_internal.h"
+#include "services/hooks_patch_policy.h"
 #include "greeneye_mod.h"
 #include "services/kiln_chat.h"
 #include "services/kiln_ui.h"
@@ -326,10 +333,13 @@ KilnResult KILN_CALL a_build_info(KilnBuildInfo* out) {
     out->side = KILN_SIDE_CLIENT;
     return KILN_OK;
 }
+std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf_core;
+
 bool KILN_CALL a_feature(KilnStr name) {
     const std::string n(name.ptr, name.len);
     // qualified/emf.net_client: this image is one of emf.net_client's reviewed ones (sigdb client.d/emf-net.json)
-    return n == "chat.receive" || n == "chat.send" || n == "qualified/emf.net_client" || n == "chat.ui.log";
+    return n == "chat.receive" || n == "chat.send" || n == "emf.net_client" || n == "qualified/emf.net_client" ||
+           n == "chat.ui.log";
 }
 // The first `call rel32` to ChatLogAdd inside fn (E8 + rel32; the return address is the call + 5), 0 when none.
 uintptr_t add_call_in(const void* fn) {
@@ -347,7 +357,7 @@ KilnResult KILN_CALL a_symbol(KilnStr name, uintptr_t* out) {
     const std::string n(name.ptr, name.len);
     uintptr_t v = 0;
     if (n == "chat/ChatLogAdd") v = reinterpret_cast<uintptr_t>(&game_chat_log_add);
-    else if (n == "chat/ServerReceive") v = reinterpret_cast<uintptr_t>(&game_chat_receive);
+    else if (n == "net/ServerReceive" || n == "chat/ServerReceive") v = reinterpret_cast<uintptr_t>(&game_chat_receive);
     else if (n == "chat/MarkSent") v = reinterpret_cast<uintptr_t>(&game_chat_notice);
     else if (n == "emf/ClientOutboxFlush") v = reinterpret_cast<uintptr_t>(&game_client_flush);
     else if (n == "emf/ChatClientSend") v = reinterpret_cast<uintptr_t>(&game_client_send);
@@ -375,7 +385,10 @@ KilnResult KILN_CALL a_constant(KilnStr name, int64_t* out) {
     return KILN_OK;
 }
 const void* KILN_CALL a_service(KilnStr name, uint32_t min_version) {
-    if (std::string(name.ptr, name.len) == KILN_HOOKS_SERVICE && min_version <= KILN_HOOKS_VERSION) return &g_hooks_table;
+    const std::string_view sv(name.ptr ? name.ptr : "", name.len);
+    if (sv == KILN_HOOKS_SERVICE && min_version <= KILN_HOOKS_VERSION) return &g_hooks_table;
+    if (sv == KILN_GATE_FUNCTIONS_SERVICE && min_version <= KILN_GATE_FUNCTIONS_VERSION && g_gf_core)
+        return g_gf_core->table();
     return nullptr;
 }
 KilnResult KILN_CALL a_register_service(KilnOwner, KilnStr name, const void* table) {
@@ -601,6 +614,70 @@ int main(int argc, char** argv) {
         std::puts("FAIL the registry engine did not initialise");
         return 1;
     }
+    {
+        kiln::gate::GameFunctionsEnv gf_env{};
+        gf_env.side = KILN_SIDE_CLIENT;
+        gf_env.image_base = g_image_lo;
+        gf_env.image_size = g_image_hi - g_image_lo;
+        gf_env.resolve_symbol = [](void*, std::string_view name, uintptr_t* out) -> bool {
+            return a_symbol(KilnStr{name.data(), name.size()}, out) == KILN_OK && *out != 0;
+        };
+        gf_env.feature_on = [](void*, std::string_view cap) -> bool {
+            return a_feature(KilnStr{cap.data(), cap.size()});
+        };
+        gf_env.owner_name = [](void*, KilnOwner o) -> std::string { return owner_name(o); };
+        gf_env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
+        gf_env.owner_is_advanced_mod = [](void*, KilnOwner) -> bool { return false; };
+        gf_env.install_entry_hook = [](void*, uint32_t func_idx, uintptr_t target, uint32_t nstack, uint32_t sret_size,
+                                       bool checked, KilnTypedFn tramp, void* user, KilnHandle* out) -> KilnResult {
+            chain::Order order;
+            if (func_idx < kiln::gate::functions_schema::kFunctionCount &&
+                kiln::gate::functions_schema::kFunctions[func_idx].id) {
+                order.label = kiln::gate::functions_schema::kFunctions[func_idx].id;
+            }
+            if (checked) {
+                uint32_t unchecked = 0;
+                const KilnResult rc =
+                    chain::install_typed(0, target, order, nstack, tramp, user, out, sret_size, &unchecked);
+                return chain::checked_install_result(rc, unchecked);
+            }
+            return chain::install_typed(0, target, order, nstack, tramp, user, out, sret_size, nullptr);
+        };
+        gf_env.install_tap_hook = [](void*, uint32_t func_idx, uint32_t tap_idx, uintptr_t target, bool checked,
+                                     KilnMidFn tramp, void* user, KilnHandle* out) -> KilnResult {
+            chain::Order order;
+            if (func_idx < kiln::gate::functions_schema::kFunctionCount) {
+                const auto& fd = kiln::gate::functions_schema::kFunctions[func_idx];
+                if (fd.id && fd.taps && tap_idx < fd.tap_count && fd.taps[tap_idx].name) {
+                    order.label = std::string(fd.id) + "#" + fd.taps[tap_idx].name;
+                }
+            }
+            if (checked) {
+                uint32_t unchecked = 0;
+                const KilnResult rc = chain::install_mid(0, target, order, tramp, user, out, &unchecked);
+                return chain::checked_install_result(rc, unchecked);
+            }
+            return chain::install_mid(0, target, order, tramp, user, out, nullptr);
+        };
+        gf_env.call_original_frame = [](void*, KilnCallFrame* f) -> KilnResult {
+            return chain::call_original_frame(f);
+        };
+        gf_env.caller_of = [](void*, KilnHandle link) -> uintptr_t { return chain::caller_of(link); };
+        gf_env.entry_continuation = [](void*, KilnHandle link) -> uintptr_t { return chain::continuation_of(link); };
+        gf_env.call_with_frame = [](void*, uintptr_t target, KilnCallFrame* f, uint32_t nstack) -> bool {
+            return kiln::hooks::seh::call_gf_frame(reinterpret_cast<void*>(target), f, nstack);
+        };
+        gf_env.guarded_invoke_sub = [](void*, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
+                                       volatile const bool* in_orig) -> bool {
+            return kiln::hooks::seh::call_gf_sub(fn, call, user, in_orig);
+        };
+        gf_env.guarded_invoke_tap = [](void*, KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller,
+                                       void* user) -> bool {
+            return kiln::hooks::seh::call_gf_tap(fn, regs, caller, user);
+        };
+        g_gf_core = std::make_unique<kiln::gate::GameFunctionsCore>(gf_env);
+        kiln::gate::functions::bind(g_gf_core->table());
+    }
     kemf::g_api = &g_api;
     kemf::g_owner = 2;
     kui::g_api = &g_api;
@@ -658,13 +735,62 @@ int main(int argc, char** argv) {
     if (mode == "front-last") install_front();
     if (mode == "greeneye") install_greeneye();
     const bool front = mode == "front" || mode == "front-last" || greeneye;
-    const std::string want_order = std::string(greeneye ? "greeneye:gtest,kiln/probe," : front ? "emfmod/ChatLogAdd," : "") +
-                                   "chat/ChatLogAdd,emf/ChatLogAdd,kiln.ui/chat log (ChatLogAdd)";
+    const std::string want_order =
+        std::string(greeneye ? "greeneye:gtest,kiln/probe," : front ? "emfmod/ChatLogAdd," : "") + "chat.chatLogAdd";
     check(order_labels() == want_order,
-          greeneye ? "chain on ChatLogAdd: the Greeneye mod's own link first, then the Kiln links in their order (kiln.ui's chat "
-                     "log last)"
-                   : "chain on ChatLogAdd: kiln.chat's link, then kiln-emf's (after kiln.chat), then kiln.ui's chat log",
+          greeneye ? "physical chain on ChatLogAdd: the Greeneye mod's link, probe, then single chat.chatLogAdd hook"
+                   : "physical chain on ChatLogAdd: single multiplexed chat.chatLogAdd hook",
           order_labels());
+    {
+        const KilnGateFunctionsApi* gf = g_gf_core->table();
+        KilnGameFuncInfo fi{};
+        fi.size = sizeof fi;
+        const KilnResult info_rc = gf->info(kiln::gate::functions::chat::chatLogAdd::kStableId, &fi);
+        check(info_rc == KILN_OK && fi.state == KILN_GF_STATE_HOOKED && fi.subscriber_count == 3,
+              "gameFunctions info reports chat.chatLogAdd hooked with 3 subscribers",
+              "state " + std::to_string(fi.state) + ", subs " + std::to_string(fi.subscriber_count));
+        size_t len = 0;
+        gf->report_json(nullptr, 0, &len);
+        std::string rjson(len + 1, '\0');
+        const KilnResult rrc = gf->report_json(rjson.data(), rjson.size(), &len);
+        rjson.resize(len);
+        std::string sub_order;
+        bool subs_ok = false;
+        if (rrc == KILN_OK) {
+            auto doc = nlohmann::json::parse(rjson, nullptr, false);
+            if (doc.is_object() && doc.contains("functions") && doc["functions"].is_array()) {
+                for (const auto& fn : doc["functions"]) {
+                    if (fn.value("id", "") == "chat.chatLogAdd" && fn.contains("subscribers") &&
+                        fn["subscribers"].is_array()) {
+                        struct SubRow {
+                            int priority;
+                            std::string label;
+                            std::string phase;
+                        };
+                        std::vector<SubRow> rows;
+                        for (const auto& s : fn["subscribers"]) {
+                            rows.push_back({s.value("priority", 0), s.value("label", ""), s.value("phase", "")});
+                        }
+                        std::stable_sort(rows.begin(), rows.end(),
+                                         [](const SubRow& a, const SubRow& b) { return a.priority > b.priority; });
+                        for (const auto& r : rows) {
+                            if (!sub_order.empty()) sub_order += ",";
+                            sub_order += r.label + "@" + std::to_string(r.priority) + "(" + r.phase + ")";
+                        }
+                        subs_ok = rows.size() == 3 && rows[0].label == "chat/ChatLogAdd" && rows[0].priority == 0 &&
+                                  rows[0].phase == "before" && rows[1].label == "emf/ChatLogAdd" &&
+                                  rows[1].priority == -10 && rows[1].phase == "before" &&
+                                  rows[2].label == "kiln.ui/chat log (ChatLogAdd)" && rows[2].priority == -100 &&
+                                  rows[2].phase == "observe";
+                        break;
+                    }
+                }
+            }
+        }
+        check(subs_ok,
+              "gameFunctions report_json lists chat/ChatLogAdd@0, emf/ChatLogAdd@-10, kiln.ui/chat log (ChatLogAdd)@-100",
+              sub_order);
+    }
     if (greeneye) {
         // nobody's jump is over Kiln's detour, and Kiln did not find another module's hook when it hooked the function
         chain::check_foreign();

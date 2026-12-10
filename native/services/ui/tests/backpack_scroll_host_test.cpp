@@ -577,12 +577,20 @@ int main() {
         std::memcpy(&filt_alloc, fg.filtered + 0x20, 8);
         CHECK(filt_alloc == 0);
 
-        // Expanded indices count (168 > 128): before_backpack_collection arms filtered vector!
+        // Expanded indices count (168 > 128): before_backpack_collection arms filtered vector (rdx -> ev.stackVec)
+        // without corrupting the inventory model (rcx -> ev.model).
         cnt = 168;
         std::memcpy(fg.model + 0x08 + 0x08, &cnt, 8);
+        const auto collect_ev =
+            kiln::gate::functions::ui::backpackScreen::tap_collectSlots::Event::from_regs_(&r, 0);
+        CHECK(collect_ev.model == static_cast<const void*>(fg.model) &&
+              collect_ev.stackVec == static_cast<void*>(fg.filtered));
+        uintptr_t model_grow_before = 0, model_grow_after = 0;
+        std::memcpy(&model_grow_before, fg.model + 0x20, 8);
         trigger_collect(r);
         std::memcpy(&filt_alloc, fg.filtered + 0x20, 8);
-        CHECK(filt_alloc == idx_alloc);
+        std::memcpy(&model_grow_after, fg.model + 0x20, 8);
+        CHECK(filt_alloc == idx_alloc && model_grow_after == model_grow_before);
 
         // Exercise the real vtable allocate & free slots directly under ASan/UBSan.
         void** vtbl = *reinterpret_cast<void***>(filt_alloc & ~uintptr_t{1});

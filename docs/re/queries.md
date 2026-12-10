@@ -1,7 +1,7 @@
 # Voxel ray and the ray grid (kiln.queries)
 
 What kiln.queries relies on, from the dev.28 research (server Steam build 26430253, client 26430625; the functions are
-the same on both sides). Signatures: `sigdb/symbols/server.d/dev28-01-world-queries.json`.
+the same on both sides). Signatures: `sigdb/symbols/server.d/queries-voxel.json`.
 
 ## The ray
 `queries/VoxelRay` (server RVA 0x6ac7e0, client 0xa0f770), Windows x64:
@@ -44,7 +44,7 @@ entry is `queries/realm.stride` bytes and starts with the pointer to its ray gri
 values, not the `VoxelWorld` tile geometry `Build.Grid` reports.
 
 ### The path query's fields
-The path half (`sigdb/symbols/server.d/dev28-02-pathfinding.json`) writes nine fields of the game's path query, all
+The path half (`sigdb/symbols/server.d/queries-path.json`) writes nine fields of the game's path query, all
 captured: start, target, the iteration limit and the moves from the base defaults (`@queries/base_query.layout`), and
 five from two readers of the query:
 - `queries/QueryNormalizeBlocks`: the function that copies a query for one path grid and halves each search

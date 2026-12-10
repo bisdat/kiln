@@ -8646,7 +8646,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.5",
+      "version": "0.1.6",
       "since": "0.1.0",
       "history": [
         {
@@ -8666,6 +8666,9 @@
         },
         {
           "version": "0.1.5"
+        },
+        {
+          "version": "0.1.6"
         }
       ],
       "fields": {
@@ -10809,6 +10812,7 @@
           "modes": [
             "call",
             "observe",
+            "before",
             "after"
           ],
           "taps": []
@@ -12434,9 +12438,11 @@
           "stability": "service",
           "symbol": "assets/AsyncIoCreate",
           "modes": [
+            "call",
             "observe",
             "before",
-            "after"
+            "after",
+            "override"
           ],
           "taps": []
         },

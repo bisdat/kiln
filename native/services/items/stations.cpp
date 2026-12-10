@@ -1684,7 +1684,7 @@ int craft_adjust_impl(uint32_t, uint32_t, uint32_t, const void*, uint32_t*) { re
 // That preview's descriptor byte tx+0xb0 is 0x40 (| 0x08 at a workshop) on client 26430625, so RecipeApply pays it with
 // RecipePayAlt, not InventoryPay (GitHub #132, docs/re/stations.md §10.5; since 0.2.0-dev.31.12 observed here too).
 KilnHandle g_preview_apply_before_sub = 0, g_preview_apply_after_sub = 0;
-KilnHandle g_preview_take_sub = 0, g_preview_fetch_sub = 0, g_preview_alt_sub = 0;
+KilnHandle g_preview_take_before_sub = 0, g_preview_take_after_sub = 0, g_preview_fetch_sub = 0, g_preview_alt_sub = 0;
 uintptr_t g_preview_apply = 0, g_preview_ret = 0, g_preview_pay = 0, g_preview_paid = 0, g_preview_take = 0;
 uintptr_t g_preview_remove = 0, g_preview_fetch = 0, g_preview_fetch_ret = 0, g_preview_preferred_ret = 0;
 uintptr_t g_preview_stock = 0, g_preview_rollback = 0;
@@ -1701,15 +1701,11 @@ struct PreviewCall {
     RawCosts costs{};
     bool saw_take = false;
     const char* take_error = nullptr;
-    // Per-PayMaterial page-fetch counters reset after each PayMaterial completes inside this preview transaction.
-    uint32_t fetch_calls = 0;
-    const char* fetch_error = nullptr;
     // From the descriptor: the payer RecipeApply calls (its return address) and, for RecipePayAlt, where every take of
     // that payer returns (0 = not checked: InventoryPay also pays from bases' stock through other sites).
     uintptr_t pay_ret = 0, take_ret = 0;
     uint8_t route = 0;  // kPreviewPayRoute or kPreviewAltRoute once the descriptor was read
     bool altar = false; // GitHub #211: true when recipe's workshop is AltarUpgrade or FlameUpgrade
-    bool payment_done = false; // stop observing InventoryPageFetch after payment (output InventoryAddItems)
 };
 thread_local PreviewCall t_preview;
 
@@ -1817,30 +1813,70 @@ void log_preview_refusal(const PreviewDiagnostic& diag, int32_t amount, uint32_t
 }
 
 // InventoryRemoveItems can skip failed page fetches and still answer {error=0,left=remaining}. Observe its actual
-// participating fetches inside each native PayMaterial call, including base-stock payers, without another simulation.
+// participating fetches strictly inside each native PayMaterial call, including base-stock payers, without another simulation.
+struct PreviewFetchRead {
+    void* tx = nullptr;
+    uint32_t calls = 0;
+    const char* error = nullptr;
+    bool active = false;
+};
+struct PreviewTakeFrame {
+    void* tx = nullptr;
+    PreviewFetchRead read{};
+    PreviewFetchRead* saved_fetch = nullptr;
+};
+struct PreviewTakeStack {
+    PreviewTakeFrame frames[8]{};
+    uint32_t depth = 0;
+    uint32_t overflow = 0;
+};
+thread_local PreviewFetchRead* t_preview_fetch = nullptr;
+thread_local PreviewTakeStack t_preview_take_stack;
+
 void hk_preview_fetch(gf::items::inventoryPageFetch::AfterEvent& ev) {
-    if (ev.cancelled() || !t_preview.tx || t_preview.tx != ev.tx || t_preview.payment_done) return;
-    if (t_preview.fetch_calls == UINT32_MAX) t_preview.fetch_error = "page-observation-overflow";
-    else ++t_preview.fetch_calls;
+    if (ev.cancelled()) return;
+    PreviewFetchRead* const read =
+        t_preview_fetch && t_preview_fetch->tx == ev.tx && t_preview.tx == ev.tx ? t_preview_fetch : nullptr;
+    if (!read) return;
+    if (read->calls == UINT32_MAX) read->error = "page-observation-overflow";
+    else ++read->calls;
     uint8_t error = 0xff;
     void* const result = ev.result();
     __try {
         // The native fetch always returns its out pointer; success carries a nonnull inventory view at +8.
         if (result && result == ev.resultOut && rd<void*>(result, 8)) error = rd<uint8_t>(result, 0);
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    if (!t_preview.fetch_error) {
-        if (error != 0) t_preview.fetch_error = "native-page-read-error";
-        else if (ev.caller() != g_preview_fetch_ret && ev.caller() != g_preview_preferred_ret) t_preview.fetch_error = "unrecognized-page-caller";
+    if (!read->error) {
+        if (error != 0) read->error = "native-page-read-error";
+        else if (ev.caller() != g_preview_fetch_ret && ev.caller() != g_preview_preferred_ret)
+            read->error = "unrecognized-page-caller";
     }
+}
+void hk_preview_take_before(gf::gems::payMaterial::BeforeEvent& ev) {
+    if (ev.cancelled()) return;
+    if (t_preview_take_stack.overflow > 0 || t_preview_take_stack.depth >= 8) {
+        ++t_preview_take_stack.overflow;
+        return;
+    }
+    PreviewTakeFrame* const f = &t_preview_take_stack.frames[t_preview_take_stack.depth++];
+    f->tx = ev.tx;
+    f->read = PreviewFetchRead{ev.tx, 0, nullptr, ev.tx != nullptr && t_preview.tx == ev.tx};
+    f->saved_fetch = t_preview_fetch;
+    t_preview_fetch = f->read.active ? &f->read : nullptr;
 }
 // Preserve every native result. An unobserved/incomplete fetch or any outer error prevents complementing code 4. Inside
 // RecipePayAlt every take must return to the one site its mode uses (the owner's take: the table is never taken from).
-void hk_preview_take(gf::gems::payMaterial::AfterEvent& ev) {
-    if (ev.cancelled() || !t_preview.tx || t_preview.tx != ev.tx) return;
-    const uint32_t calls = t_preview.fetch_calls;
-    const char* const fetch_err = t_preview.fetch_error;
-    t_preview.fetch_calls = 0;
-    t_preview.fetch_error = nullptr;
+void hk_preview_take_after(gf::gems::payMaterial::AfterEvent& ev) {
+    if (t_preview_take_stack.overflow > 0) {
+        --t_preview_take_stack.overflow;
+        return;
+    }
+    if (t_preview_take_stack.depth == 0) return;
+    if (t_preview_take_stack.frames[t_preview_take_stack.depth - 1].tx != ev.tx) return;
+    --t_preview_take_stack.depth;
+    const PreviewTakeFrame f = t_preview_take_stack.frames[t_preview_take_stack.depth];
+    t_preview_fetch = f.saved_fetch;
+    if (ev.cancelled() || !f.read.active || !ev.tx || t_preview.tx != ev.tx) return;
     t_preview.saw_take = true;
     if (!t_preview.take_error && t_preview.take_ret && ev.caller() != t_preview.take_ret)
         t_preview.take_error = "unrecognized-take-caller";
@@ -1851,8 +1887,8 @@ void hk_preview_take(gf::gems::payMaterial::AfterEvent& ev) {
     __except (EXCEPTION_EXECUTE_HANDLER) {}
     if (!t_preview.take_error) {
         if (error != 0) t_preview.take_error = "native-material-take-error";
-        else if (!calls) t_preview.take_error = "no-native-page-read";
-        else t_preview.take_error = fetch_err;
+        else if (!f.read.calls) t_preview.take_error = "no-native-page-read";
+        else t_preview.take_error = f.read.error;
     }
 }
 struct PreviewRead {
@@ -2007,7 +2043,6 @@ void hk_preview_apply_after(gf::items::recipeApply::AfterEvent& ev) {
 uint32_t craft_preview_impl(void* tx, void* costs, uint32_t owner, uint32_t amount, void* extra, uintptr_t ret, uint32_t game) {
     PreviewDiagnostic* const diag = t_preview_diag && tx && t_preview_diag->tx == tx ? t_preview_diag : nullptr;
     if (diag) { diag->saw_payment = true; diag->game_payment = game; }
-    if (tx && t_preview.tx == tx) t_preview.payment_done = true;
     const auto refuse = [diag, game](const char* reason) {
         if (diag) diag->payment = reason;
         return game;
@@ -2095,14 +2130,17 @@ void preview_hook_on_demand() {
         }
         g_preview_fetch_sub = sub.release();
     }
-    if (!g_preview_take_sub) {
-        auto sub = gf::gems::payMaterial::after(g_owner, &hk_preview_take, 0, 0, "stations/client.CraftPreviewTake");
-        if (!sub) {
+    if (!g_preview_take_before_sub) {
+        auto after_sub = gf::gems::payMaterial::after(g_owner, &hk_preview_take_after, 0, 0, "stations/client.CraftPreviewTake");
+        auto before_sub = after_sub ? gf::gems::payMaterial::before(g_owner, &hk_preview_take_before, 0, 0, "stations/client.CraftPreviewTake") : gf::Subscription{};
+        if (!after_sub || !before_sub) {
             g_preview_failed = true;
-            LOGW("stations: linked craft preview stands down: native material errors cannot be observed (status %d)", static_cast<int>(sub.status()));
+            LOGW("stations: linked craft preview stands down: native material errors cannot be observed (status %d)",
+                 static_cast<int>(!after_sub ? after_sub.status() : before_sub.status()));
             return;
         }
-        g_preview_take_sub = sub.release();
+        g_preview_take_after_sub = after_sub.release();
+        g_preview_take_before_sub = before_sub.release();
     }
     if (!g_preview_alt_sub) {
         auto sub = gf::rules::recipePayAlt::after(g_owner, &hk_preview_alt, 0, 0, "stations/client.CraftPreviewAltPay");

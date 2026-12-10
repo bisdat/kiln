@@ -292,7 +292,7 @@ the Post only.
 Read 2026-11-28 from the client exe (capstone over `.pdata` and call/rip xrefs, never run), for cykel-far's request that
 `MapLabel.NativeTooltip` show a marker's `Text` when the map's cursor is on it. Pinned by
 `tools/sigport/tests/test_markers_map_text.py`; sigdb feature `markers.map_tooltip_text`
-(`sigdb/symbols/client.d/dev31-markers-map-text.json`). All of it runs in the UI frame, on the main thread.
+(`sigdb/symbols/client.d/markers.json`). All of it runs in the UI frame, on the main thread.
 
 1. **The hover.** The map canvas `0xc36070` rebuilds its marker layer `0xda4770` when a list count changed (`0xc362db`),
    then clears the hovered entry (canvas `+0x28` and `+0x20`, `0xc36566`) and hit-tests the layer's items again
@@ -389,7 +389,7 @@ own triggers), which is not a small change for a 31.x patch.
 Read 2026-11-28 from the client exe (capstone and objdump over `.pdata` and call/rip xrefs, never run) and the client's
 UI bundle (`tools/kfc decode`, read only), for cykel-far's request that a Map marker's icon take one of the game's 8
 custom-marker colours. Pinned by `tools/sigport/tests/test_markers_map_color.py`; sigdb feature `markers.map_pin_color`
-(`sigdb/symbols/client.d/dev31-markers-map-color.json`). All of it runs in the UI frame, on the main thread.
+(`sigdb/symbols/client.d/markers.json`). All of it runs in the UI frame, on the main thread.
 
 1. **The byte.** MapEntry `+0x80` is a u8 `keen::CustomMapMarkerColorScheme` [refl]: White 0, Red 1, Green 2, Blue 3,
    Yellow 4, Purple 5, Turquoise 6, Black 7 (Count 8). The game's only writer is `custom_map_markers_ui` `0x3087f0`: for

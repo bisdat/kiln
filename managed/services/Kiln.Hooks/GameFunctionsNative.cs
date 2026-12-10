@@ -32,6 +32,10 @@ internal static unsafe class GameFunctionsNative
     public const uint CallOverridden = 1u << 1;
     public const uint CallOrigCalled = 1u << 2;
 
+    // KilnGateFunctionsApi.call_ex flags
+    public const uint CallExBypassAll = 1u << 0;
+    public const uint CallExDownstream = 1u << 1;
+
     // KilnGameFuncSubDesc.flags and KilnGameFuncTapDesc.flags
     public const uint SubChecked = 1u << 0;
     public const uint SubAdvancedMod = 1u << 1;
@@ -139,7 +143,7 @@ internal static unsafe class GameFunctionsNative
         public uint Version;
     }
 
-    /// <summary>The kiln.gate.functions v1 service table; mirrors KilnGateFunctionsApi (152 bytes).</summary>
+    /// <summary>The kiln.gate.functions v1 service table; mirrors KilnGateFunctionsApi (160 bytes).</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct Table
     {
@@ -162,6 +166,7 @@ internal static unsafe class GameFunctionsNative
         public delegate* unmanaged[Cdecl]<uint, uint, HooksNative.RegsRaw*, nuint, int> TriggerTapForTest;
         public delegate* unmanaged[Cdecl]<nuint, byte*, nuint, nuint*, int> ResolveAddress;
         public delegate* unmanaged[Cdecl]<byte*, nuint, nuint*, int> ReportJson;
+        public delegate* unmanaged[Cdecl]<ulong, uint, HooksNative.CallFrame*, int, uint, int> CallEx;
     }
 
     private static nint _table;

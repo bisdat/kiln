@@ -63,6 +63,7 @@ namespace {
 constexpr uintptr_t kTapOverlapBytes = 5u;
 constexpr uintptr_t kFuncBodyWindow = 0x4000u;
 constexpr uint32_t kKnownSubFlags = KILN_GF_SUB_CHECKED | KILN_GF_SUB_ADVANCED_MOD;
+constexpr uint32_t kKnownCallExFlags = KILN_GF_CALL_EX_BYPASS_ALL | KILN_GF_CALL_EX_DOWNSTREAM;
 
 inline std::string_view sv(KilnStr s) noexcept {
     return s.ptr && s.len ? std::string_view(s.ptr, s.len) : std::string_view();
@@ -215,6 +216,8 @@ struct TapPlan {
     std::vector<std::shared_ptr<TapSubRecord>> subs;  // priority DESC, seq ASC
 };
 
+enum class OrigMode : uint8_t { TestNoop, LiveHook, DirectTarget };
+
 struct OrigContext {
     static constexpr uint64_t kMagic = 0x4B47464F52494731ull;
     uint64_t magic = kMagic;
@@ -222,9 +225,13 @@ struct OrigContext {
     KilnGameFuncCall* expected_call = nullptr;
     KilnCallFrame* frame = nullptr;
     std::shared_ptr<FakeRecord> fake;
-    bool from_live_hook = true;
+    OrigMode orig_mode = OrigMode::LiveHook;
+    uint32_t func_idx = 0;
+    uintptr_t direct_target = 0;
+    uint32_t nstack = 0;
     bool called = false;
     volatile bool in_original = false;
+    KilnResult orig_rc = KILN_OK;
     uint64_t saved_rax = 0;
     uint8_t saved_xmm0r[16]{};
     OrigContext* prev = nullptr;
@@ -576,10 +583,27 @@ struct GameFunctionsCore::Impl {
         return true;
     }
 
-    KilnResult run_original(const std::shared_ptr<FakeRecord>& fake, KilnCallFrame* frame,
-                            bool from_live_hook) const {
+    KilnResult run_original(uint32_t func_idx, const std::shared_ptr<FakeRecord>& fake, KilnCallFrame* frame,
+                            OrigMode orig_mode, uintptr_t direct_target, uint32_t nstack) {
         if (fake && fake->fn) return fake->fn(frame, fake->user);
-        if (from_live_hook && env.call_original_frame) return env.call_original_frame(env.ctx, frame);
+        if (orig_mode == OrigMode::LiveHook) {
+            if (env.call_original_frame) return env.call_original_frame(env.ctx, frame);
+            return KILN_OK;
+        }
+        if (orig_mode == OrigMode::DirectTarget) {
+            uintptr_t call_addr = direct_target;
+            const KilnHandle entry_hook = funcs[func_idx].hook_handle.load(std::memory_order_acquire);
+            if (entry_hook != 0 && env.entry_continuation) {
+                const uintptr_t cont = env.entry_continuation(env.ctx, entry_hook);
+                if (cont != 0) call_addr = cont;
+            }
+            if (call_addr == 0 || !env.call_with_frame) return KILN_ERR_UNAVAILABLE;
+            if (!env.call_with_frame(env.ctx, call_addr, frame, nstack)) {
+                funcs[func_idx].fault_count.fetch_add(1, std::memory_order_relaxed);
+                return KILN_GF_ERR_FAULTED;
+            }
+            return KILN_OK;
+        }
         return KILN_OK;
     }
 
@@ -607,7 +631,10 @@ struct GameFunctionsCore::Impl {
         return false;
     }
 
-    KilnResult dispatch_entry_impl(uint32_t func_idx, KilnCallFrame* frame, uintptr_t caller, bool from_live_hook);
+    KilnResult dispatch_entry_impl(uint32_t func_idx, KilnCallFrame* frame, uintptr_t caller, OrigMode orig_mode,
+                                   uintptr_t direct_target = 0, bool filter_priority = false,
+                                   int32_t below_priority = 0,
+                                   const std::shared_ptr<FakeRecord>* pinned_fake = nullptr);
 };
 
 // ---- Construction / Destruction -------------------------------------------------------------------------------------
@@ -1126,6 +1153,77 @@ KilnResult GameFunctionsCore::call(KilnOwner owner, uint32_t stable_id, KilnCall
     return KILN_OK;
 }
 
+KilnResult GameFunctionsCore::call_ex(KilnOwner owner, uint32_t stable_id, KilnCallFrame* frame,
+                                      int32_t below_priority, uint32_t flags) {
+    if ((flags & ~kKnownCallExFlags) != 0) return KILN_ERR_INVALID_ARGUMENT;
+    if ((flags & KILN_GF_CALL_EX_BYPASS_ALL) != 0 && (flags & KILN_GF_CALL_EX_DOWNSTREAM) != 0)
+        return KILN_ERR_INVALID_ARGUMENT;
+    if (flags == 0) return call(owner, stable_id, frame);
+
+    if (!frame) return KILN_ERR_INVALID_ARGUMENT;
+    if (!impl_->owner_is_alive(owner)) return KILN_ERR_REVOKED;
+
+    const auto it = impl_->by_stable_id.find(stable_id);
+    if (it == impl_->by_stable_id.end()) return KILN_ERR_NOT_FOUND;
+    const uint32_t func_idx = it->second;
+    auto& fs = impl_->funcs[func_idx];
+
+    if ((fs.desc.modes & KILN_GF_MODE_CALL) == 0) return KILN_GF_ERR_MODE_DENIED;
+    if (!side_matches(impl_->env.side, fs.desc.side)) return KILN_GF_ERR_WRONG_SIDE;
+    if (impl_->owner_is_adv_mod(owner) && fs.desc.stability != KILN_GF_STABILITY_ADVANCED)
+        return KILN_GF_ERR_STABILITY_DENIED;
+    if (fs.desc.thread != KILN_GF_THREAD_ANY && impl_->env.on_thread &&
+        !impl_->env.on_thread(impl_->env.ctx, fs.desc.thread)) {
+        return KILN_ERR_WRONG_THREAD;
+    }
+    if (fs.desc.stack_args > 0 && !frame->stack) return KILN_ERR_INVALID_ARGUMENT;
+
+    std::shared_ptr<FakeRecord> fake;
+    {
+        std::lock_guard l(impl_->mu);
+        fake = fs.fake;
+    }
+
+    auto resolve_continuation_or_target = [&]() -> uintptr_t {
+        if (!impl_->capability_enabled(fs.capability)) return 0;
+        const uintptr_t target = impl_->ensure_func_resolved(func_idx);
+        if (target == 0 || !impl_->env.call_with_frame) return 0;
+        const KilnHandle entry_hook = fs.hook_handle.load(std::memory_order_acquire);
+        const uintptr_t cont =
+            (entry_hook != 0 && impl_->env.entry_continuation)
+                ? impl_->env.entry_continuation(impl_->env.ctx, entry_hook)
+                : 0;
+        return cont != 0 ? cont : target;
+    };
+
+    if ((flags & KILN_GF_CALL_EX_BYPASS_ALL) != 0) {
+        if (fake && fake->fn) {
+            fs.call_count.fetch_add(1, std::memory_order_relaxed);
+            return fake->fn(frame, fake->user);
+        }
+        const uintptr_t fn_addr = resolve_continuation_or_target();
+        if (fn_addr == 0) return KILN_ERR_UNAVAILABLE;
+
+        fs.call_count.fetch_add(1, std::memory_order_relaxed);
+        if (!impl_->env.call_with_frame(impl_->env.ctx, fn_addr, frame, fs.desc.stack_args)) {
+            fs.fault_count.fetch_add(1, std::memory_order_relaxed);
+            return KILN_GF_ERR_FAULTED;
+        }
+        return KILN_OK;
+    }
+
+    // KILN_GF_CALL_EX_DOWNSTREAM: run only subscribers with priority < below_priority and invoke fake or continuation.
+    uintptr_t fn_addr = 0;
+    if (!(fake && fake->fn)) {
+        fn_addr = resolve_continuation_or_target();
+        if (fn_addr == 0) return KILN_ERR_UNAVAILABLE;
+    }
+
+    fs.call_count.fetch_add(1, std::memory_order_relaxed);
+    return impl_->dispatch_entry_impl(func_idx, frame, 0, OrigMode::DirectTarget, fn_addr, true, below_priority,
+                                      &fake);
+}
+
 KilnResult GameFunctionsCore::call_original(KilnGameFuncCall* call) {
     if (!call || !call->reserved) return KILN_ERR_INVALID_ARGUMENT;
     OrigContext* found = nullptr;
@@ -1139,7 +1237,7 @@ KilnResult GameFunctionsCore::call_original(KilnGameFuncCall* call) {
         found->expected_call != call || found->frame != call->frame) {
         return KILN_ERR_INVALID_ARGUMENT;
     }
-    if (found->called) return KILN_OK;
+    if (found->called) return found->orig_rc;
     found->called = true;
     call->flags |= KILN_GF_CALL_ORIG_CALLED;
     struct InOriginalGuard {
@@ -1147,7 +1245,9 @@ KilnResult GameFunctionsCore::call_original(KilnGameFuncCall* call) {
         explicit InOriginalGuard(volatile bool& f) noexcept : flag(f) { flag = true; }
         ~InOriginalGuard() { flag = false; }
     } orig_guard(found->in_original);
-    const KilnResult rc = impl_->run_original(found->fake, found->frame, found->from_live_hook);
+    const KilnResult rc = impl_->run_original(found->func_idx, found->fake, found->frame, found->orig_mode,
+                                              found->direct_target, found->nstack);
+    found->orig_rc = rc;
     found->saved_rax = found->frame->rax;
     std::memcpy(found->saved_xmm0r, found->frame->xmm0r, sizeof(found->saved_xmm0r));
     return rc;
@@ -1156,11 +1256,13 @@ KilnResult GameFunctionsCore::call_original(KilnGameFuncCall* call) {
 // ---- Dispatch Engines -----------------------------------------------------------------------------------------------
 
 KilnResult GameFunctionsCore::dispatch_entry(uint32_t func_idx, KilnCallFrame* frame, uintptr_t caller) {
-    return impl_->dispatch_entry_impl(func_idx, frame, caller, true);
+    return impl_->dispatch_entry_impl(func_idx, frame, caller, OrigMode::LiveHook);
 }
 
 KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnCallFrame* frame, uintptr_t caller,
-                                                        bool from_live_hook) {
+                                                        OrigMode orig_mode, uintptr_t direct_target,
+                                                        bool filter_priority, int32_t below_priority,
+                                                        const std::shared_ptr<FakeRecord>* pinned_fake) {
     if (func_idx >= funcs.size() || !frame) return KILN_ERR_INVALID_ARGUMENT;
     auto& fs = funcs[func_idx];
 
@@ -1169,8 +1271,12 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
     {
         std::lock_guard l(mu);
         plan = fs.plan;
-        fake = fs.fake;
+        fake = (pinned_fake && *pinned_fake) ? *pinned_fake : fs.fake;
     }
+
+    auto matches_priority = [filter_priority, below_priority](const std::shared_ptr<SubRecord>& sub) noexcept {
+        return !filter_priority || sub->priority < below_priority;
+    };
 
     KilnGameFuncCall call{};
     call.size = sizeof(call);
@@ -1183,7 +1289,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
 
     // 1. BEFORE: priority DESC, seq ASC
     for (const auto& sub : plan->before) {
-        if (!sub->active.load(std::memory_order_acquire)) continue;
+        if (!matches_priority(sub) || !sub->active.load(std::memory_order_acquire)) continue;
         call.handle = sub->handle;
         call.reserved = nullptr;
         const uint32_t prev_flags = call.flags;
@@ -1216,7 +1322,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
         // so one failing AFTER subscriber cannot skip remaining outer AFTER subscribers or trigger std::terminate
         // when ~AfterGuard runs during stack unwinding.
         for (const auto& sub : plan->after) {
-            if (!sub->active.load(std::memory_order_acquire)) continue;
+            if (!matches_priority(sub) || !sub->active.load(std::memory_order_acquire)) continue;
             call.handle = sub->handle;
             call.reserved = nullptr;
             const uint64_t saved_rax = frame->rax;
@@ -1267,7 +1373,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
         if ((call.flags & KILN_GF_CALL_CANCELLED) == 0) {
             std::shared_ptr<SubRecord> winner;
             for (auto it = plan->overrides.rbegin(); it != plan->overrides.rend(); ++it) {
-                if ((*it)->active.load(std::memory_order_acquire)) {
+                if (matches_priority(*it) && (*it)->active.load(std::memory_order_acquire)) {
                     winner = *it;
                     break;
                 }
@@ -1280,7 +1386,10 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
                 orig_ctx.expected_call = &call;
                 orig_ctx.frame = frame;
                 orig_ctx.fake = fake;
-                orig_ctx.from_live_hook = from_live_hook;
+                orig_ctx.orig_mode = orig_mode;
+                orig_ctx.func_idx = func_idx;
+                orig_ctx.direct_target = direct_target;
+                orig_ctx.nstack = fs.desc.stack_args;
                 bool ok = false;
                 {
                     OrigScope scope(orig_ctx);
@@ -1296,13 +1405,16 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
                     if (orig_ctx.called) {
                         frame->rax = orig_ctx.saved_rax;
                         std::memcpy(frame->xmm0r, orig_ctx.saved_xmm0r, sizeof(frame->xmm0r));
+                        orig_rc = orig_ctx.orig_rc;
                     } else {
                         call.flags |= KILN_GF_CALL_ORIG_CALLED;
-                        orig_rc = run_original(fake, frame, from_live_hook);
+                        orig_rc = run_original(func_idx, fake, frame, orig_mode, direct_target, fs.desc.stack_args);
                     }
+                } else if (orig_ctx.called) {
+                    orig_rc = orig_ctx.orig_rc;
                 }
             } else {
-                orig_rc = run_original(fake, frame, from_live_hook);
+                orig_rc = run_original(func_idx, fake, frame, orig_mode, direct_target, fs.desc.stack_args);
             }
         }
         run_after();
@@ -1310,14 +1422,21 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
 
     // 4. OBSERVE: priority DESC, seq ASC on a read-only snapshot copy of *frame.
     // Intentionally runs only on normal return (skipped on exception unwind because no return value was produced).
-    if (!plan->observe.empty()) {
+    bool any_observe = false;
+    for (const auto& sub : plan->observe) {
+        if (matches_priority(sub) && sub->active.load(std::memory_order_acquire)) {
+            any_observe = true;
+            break;
+        }
+    }
+    if (any_observe) {
         uint64_t saved_stack[KILN_SIG_MAX_ARGS]{};
         const uint32_t nstack =
             (frame->stack && fs.desc.stack_args > 0) ? std::min<uint32_t>(fs.desc.stack_args, KILN_SIG_MAX_ARGS - 4) : 0u;
         if (nstack > 0) std::memcpy(saved_stack, frame->stack, nstack * sizeof(uint64_t));
 
         for (const auto& sub : plan->observe) {
-            if (!sub->active.load(std::memory_order_acquire)) continue;
+            if (!matches_priority(sub) || !sub->active.load(std::memory_order_acquire)) continue;
             KilnCallFrame snap = *frame;
             uint64_t obs_stack[KILN_SIG_MAX_ARGS]{};
             if (nstack > 0) {
@@ -1424,7 +1543,7 @@ KilnResult GameFunctionsCore::invoke_hook_for_test(uint32_t stable_id, KilnCallF
     const auto it = impl_->by_stable_id.find(stable_id);
     if (it == impl_->by_stable_id.end()) return KILN_ERR_NOT_FOUND;
     if (impl_->funcs[it->second].desc.stack_args > 0 && !frame->stack) return KILN_ERR_INVALID_ARGUMENT;
-    return impl_->dispatch_entry_impl(it->second, frame, caller, false);
+    return impl_->dispatch_entry_impl(it->second, frame, caller, OrigMode::TestNoop);
 }
 
 KilnResult GameFunctionsCore::trigger_tap_for_test(uint32_t stable_id, uint32_t tap_index, KilnRegisters* regs,
@@ -1731,6 +1850,10 @@ KilnResult KILN_CALL b_report_json(char* buf, size_t cap, size_t* out_len) {
     auto* c = active_core();
     return c ? c->report_json(buf, cap, out_len) : KILN_ERR_UNAVAILABLE;
 }
+KilnResult KILN_CALL b_call_ex(KilnOwner o, uint32_t sid, KilnCallFrame* f, int32_t below_priority, uint32_t flags) {
+    auto* c = active_core();
+    return c ? c->call_ex(o, sid, f, below_priority, flags) : KILN_ERR_UNAVAILABLE;
+}
 
 const KilnGateFunctionsApi kBoundTable = {
     {sizeof(KilnGateFunctionsApi), KILN_GATE_FUNCTIONS_VERSION},
@@ -1752,6 +1875,7 @@ const KilnGateFunctionsApi kBoundTable = {
     &b_trigger_tap_for_test,
     &b_resolve_address,
     &b_report_json,
+    &b_call_ex,
 };
 
 }  // namespace

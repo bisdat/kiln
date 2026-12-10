@@ -446,9 +446,8 @@ void before_local_inventory_model(const kiln::gate::functions::ui::playerUiUpdat
 }
 
 void before_backpack_collection(const kiln::gate::functions::ui::backpackScreen::tap_collectSlots::Event& ev) {
-    // Note: ui.backpackScreen#collectSlots maps rcx -> stackVec (inventory model) and rdx -> model (filtered stack vector).
-    const uintptr_t model_ptr = reinterpret_cast<uintptr_t>(ev.stackVec);
-    const uintptr_t out_vec_ptr = reinterpret_cast<uintptr_t>(ev.model);
+    const uintptr_t model_ptr = reinterpret_cast<uintptr_t>(ev.model);
+    const uintptr_t out_vec_ptr = reinterpret_cast<uintptr_t>(ev.stackVec);
     if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !model_ptr || !out_vec_ptr) return;
     seh_arm_collection_vector(model_ptr, out_vec_ptr);
 }

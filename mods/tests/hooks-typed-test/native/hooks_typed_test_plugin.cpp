@@ -76,7 +76,7 @@ uintptr_t KILN_CALL on_set_time_scale(KilnCallFrame* f, void*) {
     return KILN_TYPED_CONTINUE;
 }
 
-// the descriptors as sigdb/symbols/server.d/dev28-06b-typed-hooks.json has them
+// the descriptors as sigdb/symbols/server.d/hooks.json has them
 KilnSigArg kRegArgs[] = {{ks("registry"), KILN_SIG_PTR, 8}, {ks("hash"), KILN_SIG_U32, 4}, {ks("fn"), KILN_SIG_PTR, 8},
                          {ks("name"), KILN_SIG_PTR, 8}, {ks("argc"), KILN_SIG_U8, 1}};
 KilnSigArg kScaleArgs[] = {{ks("daytime"), KILN_SIG_PTR, 8}, {ks("scale"), KILN_SIG_F32, 4}, {ks("ecsNow"), KILN_SIG_S64, 8}};

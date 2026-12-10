@@ -812,7 +812,7 @@ Kiln's use: `native/services/ui/popups.cpp`, feature `ui.popups` (`sigdb/symbols
 Static analysis of client 26430625 (rizin and byte scans, no decompiler), with the six sites below confirmed live on the
 owner's client with gdb on 11-29 (the same thread for `player_ui` and the HUD in that session, `xpBarDisplayTime` 8.0 s,
 the label's text not NUL-terminated). The full notes are the lane's (`/mnt/Dongus/kiln-wave/dev31/out/xp-line/static.md`,
-`live.md`); sigdb: `sigdb/symbols/client.d/dev31-xp-line.json`, pinned by `tools/sigport/tests/test_xp_line.py`.
+`live.md`); sigdb: `sigdb/symbols/client.d/ui-game-hud.json`, pinned by `tools/sigport/tests/test_xp_line.py`.
 
 **The line.** There is no list of XP lines: one widget with one state block. `player_ui` (`0x2b8430`) counts the local
 player's `XPGainedEvent`s (`play+0x3010`) and keeps the last one's source byte (`play+0x740`, copied without a range

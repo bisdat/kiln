@@ -125,7 +125,7 @@ bool call_fog(void* fow, const float* pos, float range) {
         SweepGuard() : prev(t_in_sweep) { t_in_sweep = true; }
         ~SweepGuard() { t_in_sweep = prev; }
     } guard;
-    return gf::rules::fogDiscover::call(g_owner, fow, pos, range).ok();
+    return gf::rules::fogDiscover::call_unhooked(g_owner, fow, pos, range).ok();
 }
 
 void sweep_step(void* fow) {

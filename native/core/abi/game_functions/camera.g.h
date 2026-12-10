@@ -64,9 +64,9 @@ struct tap_fovSelected {
         void* const renderer;
         float const fov;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->r13), kiln::gate::functions::detail::read_xmm<float>(regs->xmm6), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->r13), kiln::gate::functions::detail::read_xmm<float>(kiln_regs_->xmm6), kiln_caller_};
         }
     };
 
@@ -83,13 +83,22 @@ struct tap_fovSelected {
         void* const renderer;
         float fov;
         const uintptr_t caller;
-        static ModifyEvent from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return ModifyEvent{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->r13), kiln::gate::functions::detail::read_xmm<float>(regs->xmm6), caller};
+        ModifyEvent(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept
+            : renderer(kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->r13)), fov(kiln::gate::functions::detail::read_xmm<float>(kiln_regs_->xmm6)), caller(kiln_caller_), orig_fov_(fov) {
+            (void)kiln_regs_;
         }
-        void flush_(KilnRegisters* regs) const noexcept {
-            kiln::gate::functions::detail::write_xmm(regs->xmm6, fov);
+        static ModifyEvent from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            return ModifyEvent(kiln_regs_, kiln_caller_);
         }
+        void flush_(KilnRegisters* kiln_regs_) const noexcept {
+            (void)kiln_regs_;
+            if (kiln::gate::functions::detail::value_changed(fov, orig_fov_)) {
+                kiln::gate::functions::detail::write_xmm(kiln_regs_->xmm6, fov);
+            }
+        }
+
+    private:
+        float orig_fov_;
     };
 
     template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>
@@ -166,9 +175,9 @@ struct tap_frameReady {
     struct Event {
         void* const renderer;
         const uintptr_t caller;
-        static Event from_regs_(const KilnRegisters* regs, uintptr_t caller) noexcept {
-            (void)regs;
-            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(regs->rsi), caller};
+        static Event from_regs_(const KilnRegisters* kiln_regs_, uintptr_t kiln_caller_) noexcept {
+            (void)kiln_regs_;
+            return Event{kiln::gate::functions::detail::read_gpr<void*, 8>(kiln_regs_->rsi), kiln_caller_};
         }
     };
 

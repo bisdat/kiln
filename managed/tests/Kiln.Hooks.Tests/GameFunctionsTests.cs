@@ -696,11 +696,12 @@ public sealed unsafe class GameFunctionsTests : IDisposable
         Assert.Equal(24, (int)Marshal.OffsetOf<GameFunctionsNative.TapDescRaw>(nameof(GameFunctionsNative.TapDescRaw.Label)));
         Assert.Equal(40, (int)Marshal.OffsetOf<GameFunctionsNative.TapDescRaw>(nameof(GameFunctionsNative.TapDescRaw.DestroyUser)));
 
-        Assert.Equal(152, sizeof(GameFunctionsNative.Table));
+        Assert.Equal(160, sizeof(GameFunctionsNative.Table));
         Assert.Equal(8, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Find)));
         Assert.Equal(56, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Subscribe)));
         Assert.Equal(88, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Call)));
         Assert.Equal(144, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.ReportJson)));
+        Assert.Equal(152, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.CallEx)));
     }
 
     [Fact]

@@ -33,6 +33,7 @@ KILN_GF_TEST_ASSERT(KILN_GF_ERR_FAULTED == 200 && KILN_GF_ERR_MODE_DENIED == 201
                     KILN_GF_ERR_WRONG_SIDE == 202 && KILN_GF_ERR_STABILITY_DENIED == 203, "errors");
 KILN_GF_TEST_ASSERT(KILN_GF_CALL_CANCELLED == 1u && KILN_GF_CALL_OVERRIDDEN == 2u &&
                     KILN_GF_CALL_ORIG_CALLED == 4u, "call flags");
+KILN_GF_TEST_ASSERT(KILN_GF_CALL_EX_BYPASS_ALL == 1u && KILN_GF_CALL_EX_DOWNSTREAM == 2u, "call_ex flags");
 KILN_GF_TEST_ASSERT(KILN_GF_SUB_CHECKED == 1u && KILN_GF_SUB_ADVANCED_MOD == 2u, "sub flags");
 
 /* Register bitmasks */
@@ -101,7 +102,7 @@ KILN_GF_TEST_ASSERT(offsetof(KilnGameFuncTapDesc, size) == 0 && offsetof(KilnGam
                     "KilnGameFuncTapDesc offsets");
 
 /* KilnGateFunctionsApi */
-KILN_GF_TEST_ASSERT(sizeof(KilnGateFunctionsApi) == 152 && KILN_GF_TEST_ALIGNOF(KilnGateFunctionsApi) == 8,
+KILN_GF_TEST_ASSERT(sizeof(KilnGateFunctionsApi) == 160 && KILN_GF_TEST_ALIGNOF(KilnGateFunctionsApi) == 8,
                     "KilnGateFunctionsApi");
 KILN_GF_TEST_ASSERT(offsetof(KilnGateFunctionsApi, header) == 0 &&
                     offsetof(KilnGateFunctionsApi, find) == 8 &&
@@ -121,5 +122,6 @@ KILN_GF_TEST_ASSERT(offsetof(KilnGateFunctionsApi, header) == 0 &&
                     offsetof(KilnGateFunctionsApi, invoke_hook_for_test) == 120 &&
                     offsetof(KilnGateFunctionsApi, trigger_tap_for_test) == 128 &&
                     offsetof(KilnGateFunctionsApi, resolve_address) == 136 &&
-                    offsetof(KilnGateFunctionsApi, report_json) == 144,
+                    offsetof(KilnGateFunctionsApi, report_json) == 144 &&
+                    offsetof(KilnGateFunctionsApi, call_ex) == 152,
                     "KilnGateFunctionsApi offsets");

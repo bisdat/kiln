@@ -172,7 +172,11 @@ inline KilnResult run_override_at(uint32_t stable_id, KilnCallFrame* frame, uint
     return ctx.called ? ctx.rc : KILN_OK;
 }
 
-inline KilnResult dispatch_entry(uint32_t stable_id, KilnCallFrame* frame, uintptr_t caller) {
+inline KilnResult dispatch_entry(uint32_t stable_id, KilnCallFrame* frame, uintptr_t caller,
+                                 bool filter_priority = false, int32_t below_priority = 0) {
+    auto matches = [filter_priority, below_priority](const SubRecord& sub) noexcept {
+        return !filter_priority || sub.priority < below_priority;
+    };
     // Fast path: check for single-override / no-sub cases without heap allocation.
     SubRecord single_ov{};
     size_t match_n = 0;
@@ -181,7 +185,7 @@ inline KilnResult dispatch_entry(uint32_t stable_id, KilnCallFrame* frame, uintp
         auto& s = state();
         std::lock_guard lk(s.mu);
         for (const auto& sub : s.subs) {
-            if (sub.func_id != stable_id) continue;
+            if (sub.func_id != stable_id || !matches(sub)) continue;
             ++match_n;
             if (sub.phase == KILN_GF_PHASE_OVERRIDE && match_n == 1) single_ov = sub;
             else all_simple_ov = false;
@@ -198,7 +202,7 @@ inline KilnResult dispatch_entry(uint32_t stable_id, KilnCallFrame* frame, uintp
         auto& s = state();
         std::lock_guard lk(s.mu);
         for (const auto& sub : s.subs) {
-            if (sub.func_id != stable_id) continue;
+            if (sub.func_id != stable_id || !matches(sub)) continue;
             switch (sub.phase) {
                 case KILN_GF_PHASE_BEFORE: before.push_back(sub); break;
                 case KILN_GF_PHASE_OVERRIDE: overrides.push_back(sub); break;
@@ -465,6 +469,24 @@ inline KilnResult KILN_CALL api_call(KilnOwner, uint32_t stable_id, KilnCallFram
     return call_fake_only(stable_id, frame);
 }
 
+inline KilnResult KILN_CALL api_call_ex(KilnOwner owner, uint32_t stable_id, KilnCallFrame* frame,
+                                        int32_t below_priority, uint32_t flags) {
+    constexpr uint32_t kKnown = KILN_GF_CALL_EX_BYPASS_ALL | KILN_GF_CALL_EX_DOWNSTREAM;
+    if ((flags & ~kKnown) != 0) return KILN_ERR_INVALID_ARGUMENT;
+    if ((flags & KILN_GF_CALL_EX_BYPASS_ALL) != 0 && (flags & KILN_GF_CALL_EX_DOWNSTREAM) != 0)
+        return KILN_ERR_INVALID_ARGUMENT;
+    if (flags == 0) return api_call(owner, stable_id, frame);
+    if (!frame) return KILN_ERR_INVALID_ARGUMENT;
+    if ((flags & KILN_GF_CALL_EX_BYPASS_ALL) != 0) return call_fake_only(stable_id, frame);
+    uintptr_t caller = 0;
+    {
+        auto& s = state();
+        std::lock_guard lk(s.mu);
+        caller = s.default_caller;
+    }
+    return dispatch_entry(stable_id, frame, caller, true, below_priority);
+}
+
 inline KilnResult KILN_CALL api_call_original(KilnGameFuncCall* call) {
     if (!call || !call->reserved) return KILN_ERR_INVALID_ARGUMENT;
     for (OrigCtx* cur = t_orig_top; cur != nullptr; cur = cur->prev) {
@@ -555,6 +577,7 @@ inline const KilnGateFunctionsApi* api() {
         t.clear_fake = &detail::api_clear_fake;
         t.invoke_hook_for_test = &detail::api_invoke_hook_for_test;
         t.trigger_tap_for_test = &detail::api_trigger_tap_for_test;
+        t.call_ex = &detail::api_call_ex;
         return t;
     }();
     return &table;

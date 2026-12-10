@@ -158,8 +158,11 @@ KilnResult KILN_CALL api_path(int32_t kind, char* buffer, size_t capacity, size_
     return KILN_OK;
 }
 
+void trusted_plugin_owner_remove(KilnOwner owner);
+
 KilnOwner KILN_CALL api_owner_create(KilnStr id) { return reg::owner_create(sv(id)); }
 void KILN_CALL api_owner_revoke(KilnOwner owner) {
+    trusted_plugin_owner_remove(owner);
     reg::owner_revoke(owner);
     caps::owner_gone(owner);
 }
@@ -410,6 +413,25 @@ KilnApi services_api_from(const KilnApi& plugins) {
 }
 // ---- service lookup (end)
 
+std::vector<KilnOwner> g_trusted_plugin_owners;  // under g_published_mutex: owners load_one created for stamped kiln/plugins DLLs
+
+void trusted_plugin_owner_add(KilnOwner owner) {
+    if (!owner) return;
+    std::lock_guard lock(g_published_mutex);
+    if (std::find(g_trusted_plugin_owners.begin(), g_trusted_plugin_owners.end(), owner) ==
+        g_trusted_plugin_owners.end()) {
+        g_trusted_plugin_owners.push_back(owner);
+    }
+}
+
+void trusted_plugin_owner_remove(KilnOwner owner) {
+    if (!owner) return;
+    std::lock_guard lock(g_published_mutex);
+    g_trusted_plugin_owners.erase(
+        std::remove(g_trusted_plugin_owners.begin(), g_trusted_plugin_owners.end(), owner),
+        g_trusted_plugin_owners.end());
+}
+
 uintptr_t KILN_CALL api_server_world() { return g_hooks ? hooks::native_server_world(KILN_API_CALLER()) : 0; }
 uintptr_t KILN_CALL api_singleton(uintptr_t world, KilnStr name) {
     return g_hooks ? hooks::native_singleton(KILN_API_CALLER(), world, sv(name)) : 0;
@@ -519,6 +541,20 @@ std::wstring lower_path(const std::filesystem::path& p) {
     return s;
 }
 
+bool in_plugins_dir(const std::filesystem::path& file, const std::filesystem::path& plugins_dir) {
+    if (file.empty() || plugins_dir.empty()) return false;
+    std::error_code ec;
+    const std::filesystem::path canon_file = std::filesystem::canonical(file, ec);
+    if (ec) return false;
+    const std::filesystem::path canon_dir = std::filesystem::canonical(plugins_dir, ec);
+    if (ec) return false;
+    if (!std::filesystem::is_regular_file(canon_file, ec) || ec) return false;
+    if (!std::filesystem::is_directory(canon_dir, ec) || ec) return false;
+    const std::filesystem::path parent = canon_file.parent_path();
+    if (parent.empty()) return false;
+    return std::filesystem::equivalent(parent, canon_dir, ec) && !ec;
+}
+
 void record(const char* kind, const std::filesystem::path& file, const char* status, std::string error,
             const KilnPluginInfo* info = nullptr) {
     if (std::string_view(kind) == "service") {  // boot.json "plugins" lists plugins only; kiln.caps keeps these
@@ -615,15 +651,28 @@ void load_one(const std::filesystem::path& file, const char* kind) {
             caps::service_internal_refused(file, text);
         }
     }
+    // Shipped Kiln plugins in kiln/plugins/ carrying this build's stamp are trusted for kiln.gate.functions
+    // (internal/service stability tiers), while keeping the public KilnApi (no kiln.internal.* tables).
     // The ShroudForge-dialect owner (launch_internal.h): kiln/plugins/kiln-sfi.dll of this very build
     // (the stamp test grant_internal uses), when the frozen backend is kiln. Fixed before its kiln_plugin_main runs, so
     // before the first tick; never moved, also when that main fails.
-    if (std::string_view(kind) == "plugin" && launch::wants_dialect_owner() && launch::is_dialect_dll(file, paths().plugins)) {
-        std::string why;
-        if (launch::designate(owner, service_stamp_trusted(dll_build_stamp(h)), why))
-            KLOG_I("plugin %s: the ShroudForge-dialect owner (%s)", name.c_str(), reg::owner_name(owner).c_str());
-        else
-            KLOG_W("plugin %s: not the ShroudForge-dialect owner: %s", name.c_str(), why.c_str());
+    if (std::string_view(kind) == "plugin") {
+        std::wstring loaded_buf(4096, L'\0');
+        const DWORD loaded_len = GetModuleFileNameW(h, loaded_buf.data(), static_cast<DWORD>(loaded_buf.size()));
+        const bool have_loaded = loaded_len > 0 && loaded_len < loaded_buf.size();
+        if (have_loaded) loaded_buf.resize(loaded_len);
+        const bool in_plugins =
+            have_loaded && in_plugins_dir(file, paths().plugins) &&
+            in_plugins_dir(std::filesystem::path(loaded_buf), paths().plugins);
+        const bool stamp_ok = in_plugins && service_stamp_trusted(dll_build_stamp(h));
+        if (stamp_ok) trusted_plugin_owner_add(owner);
+        if (launch::wants_dialect_owner() && launch::is_dialect_dll(file, paths().plugins)) {
+            std::string why;
+            if (launch::designate(owner, stamp_ok, why))
+                KLOG_I("plugin %s: the ShroudForge-dialect owner (%s)", name.c_str(), reg::owner_name(owner).c_str());
+            else
+                KLOG_W("plugin %s: not the ShroudForge-dialect owner: %s", name.c_str(), why.c_str());
+        }
     }
     KilnPluginInfo info{};
     info.size = sizeof info;
@@ -634,6 +683,7 @@ void load_one(const std::filesystem::path& file, const char* kind) {
         char text[64];
         std::snprintf(text, sizeof text, "kiln_plugin_main faulted (0x%08lx)", code);
         record(kind, file, "failed", text);
+        trusted_plugin_owner_remove(owner);
         reg::owner_revoke(owner);
         caps::owner_gone(owner);
         return;  // keep the module mapped: it may still be on a stack we cannot see
@@ -651,6 +701,7 @@ void load_one(const std::filesystem::path& file, const char* kind) {
         if (!other_side)
             record(kind, file, rc == KILN_ERR_UNAVAILABLE ? "skipped" : "failed",
                    "kiln_plugin_main returned " + std::to_string(rc) + (rc == KILN_ERR_UNAVAILABLE ? " (unavailable)" : ""), &info);
+        trusted_plugin_owner_remove(owner);
         reg::owner_revoke(owner);
         caps::owner_gone(owner);
         return;
@@ -702,6 +753,13 @@ bool service_owner(KilnOwner owner) {
     if (!owner) return false;
     std::lock_guard lock(g_published_mutex);
     return std::find(g_service_owners.begin(), g_service_owners.end(), owner) != g_service_owners.end();
+}
+
+bool trusted_plugin_owner(KilnOwner owner) {
+    if (!owner || !reg::owner_alive(owner)) return false;
+    std::lock_guard lock(g_published_mutex);
+    return std::find(g_trusted_plugin_owners.begin(), g_trusted_plugin_owners.end(), owner) !=
+           g_trusted_plugin_owners.end();
 }
 
 std::vector<std::string> published_services() {

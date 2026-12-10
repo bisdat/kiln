@@ -490,7 +490,7 @@ Lab with no `labPort`, real client through `play-once` mode vanilla unless noted
 ## Ending a machine (dev.28; server 26430253, `f0d824be…`) **[static] [lab]**
 The game's own kick of a machine, below the login result (`SendLoginResult` is a message the client acts on; this one
 does not need the client). kiln.net uses it only when the login failure cannot reach a refused peer (`net.disconnect`,
-`sigdb/symbols/server.d/dev28-15a-net-admission.json`). Full notes: the wave's `out/15a-net-admission/kick-fallback/NOTES.md`.
+`sigdb/symbols/server.d/net.json`). Full notes: the wave's `out/15a-net-admission/kick-fallback/NOTES.md`.
 - `SessionKickMachine(session, machine, ban)` `0xa02c90`: builds session command 3 (`+0x604` machine handle, `+0x608`
   ban) on its stack, pushes it into the session's command queue (`session+0x78c8`, spin-locked ring of 0x640-byte
   entries, `0xa08590`; it waits only while the ring is full) and counts it (`session+0x78c0`). The session object here is
@@ -519,7 +519,7 @@ does not need the client). kiln.net uses it only when the login failure cannot r
   peer). The client exe has the same functions (`net/SessionKickMachine` at `0xa6edc0` on 26430625, through
   `@net.account_kick`), but its command layout differs and was not checked (`@net.session_kick_command` matches no client
   build). kiln.net uses the session kick in the server exe only (a hosted world keeps a refused peer blocked), so since
-  0.2.0-dev.32.14 the client declares none of these names (`sigdb/symbols/client.d/dev28-15a-net-admission.json`) and
+  0.2.0-dev.32.14 the client declares none of these names (`sigdb/symbols/client.d/net.json`) and
   does not report `net.disconnect` as off.
 
 ## Not verified / open

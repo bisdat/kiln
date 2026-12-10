@@ -650,7 +650,7 @@ for the complete safety gates rather than copying the superseded REPORT four-sit
 A full linear sweep of `.text` (pdata bodies and gaps, 5.40 M instructions; no decode stop in the module
 0x190000-0x1b4000), read as a file. Verdict: **the five operands of §4.3.1 are the complete set** for this build;
 changed together before VfxSystemCreate runs they give a consistent 4,096-resource registry. Signatures:
-`sigdb/symbols/client.d/dev29-17a-vfx-cap.json` (each site once; feature `caps.vfx.expansion_sites`).
+`sigdb/symbols/client.d/vfx.json` (each site once; feature `caps.vfx.expansion_sites`).
 
 | Storage | Indexed by | Sized by |
 |---|---|---|

@@ -4,7 +4,7 @@
 |---|---|
 | C table | `native/services/players/kiln_progression.h` (`kiln.progression` v1, published by kiln-players.dll) |
 | Native | `native/services/players/progression.cpp` (next to kiln.players) |
-| Symbols | `sigdb/symbols/server.d/progression.json` (features `players.progression`, `players.skills`, `players.skill_knowledge`, `players.progression_events`), `sigdb/symbols/server.d/dev32-knowledge-share.json` (feature `players.xp_gained`) |
+| Symbols | `sigdb/symbols/server.d/progression.json` (features `players.progression`, `players.skills`, `players.skill_knowledge`, `players.progression_events`, `players.xp_gained`) |
 | Managed | `managed/services/Kiln.Players/Progression.cs`, `ProgressionEvents.cs` (`Kiln.Progression`, `Player.Progression`) |
 | Admin | `mods/Kiln.Admin/Ops.Progression.cs` (ops + `/level`, `/xp`, `/skillpoints`, `/skill`), launcher Players page |
 | Test mod | `mods/tests/progression-test/` |

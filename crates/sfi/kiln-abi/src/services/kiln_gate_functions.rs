@@ -10,6 +10,8 @@ pub type KilnGameFuncFakeFn = Option<unsafe extern "C" fn(*mut KilnCallFrame, *m
 pub const KILN_GATE_FUNCTIONS_SERVICE: &[u8] = b"kiln.gate.functions\0";
 pub const KILN_GATE_FUNCTIONS_VERSION: u32 = 1;
 pub const KILN_GF_CALL_CANCELLED: u32 = 1;
+pub const KILN_GF_CALL_EX_BYPASS_ALL: u32 = 1;
+pub const KILN_GF_CALL_EX_DOWNSTREAM: u32 = 2;
 pub const KILN_GF_CALL_ORIG_CALLED: u32 = 4;
 pub const KILN_GF_CALL_OVERRIDDEN: u32 = 2;
 pub const KILN_GF_ERR_FAULTED: i32 = 200;
@@ -186,4 +188,5 @@ pub struct KilnGateFunctionsApi {
     pub trigger_tap_for_test: Option<unsafe extern "C" fn(u32, u32, *mut KilnRegisters, usize) -> KilnResult>,
     pub resolve_address: Option<unsafe extern "C" fn(usize, *mut core::ffi::c_char, usize, *mut usize) -> KilnResult>,
     pub report_json: Option<unsafe extern "C" fn(*mut core::ffi::c_char, usize, *mut usize) -> KilnResult>,
+    pub call_ex: Option<unsafe extern "C" fn(KilnOwner, u32, *mut KilnCallFrame, i32, u32) -> KilnResult>,
 }

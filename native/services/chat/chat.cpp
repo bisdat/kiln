@@ -154,7 +154,7 @@ bool guarded_sub(KilnChatReceiveFn fn, const KilnChatMessage* m, void* user, boo
 bool guarded_add_inner(ChatResult* r, uint8_t* sys, uint8_t type, const StrView* v, uint32_t tag1, uint32_t tag2,
                        uint32_t handle, uint64_t account, const OptTime* t) {
     __try {
-        return gf::chat::chatLogAdd::call(g_owner, r, sys, type, v, tag1, tag2, handle, account, t).ok();
+        return gf::chat::chatLogAdd::call_downstream(g_owner, 0, r, sys, type, v, tag1, tag2, handle, account, t).ok();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }

@@ -34,7 +34,6 @@ native/core/src/services/progress.cpp	-	exempt:kiln record	no game data
 native/core/src/services/ui_item_detail.cpp	G15	route	client-owned kinds (UI) on the client Gate: frame views + client-only writes with owner
 native/core/src/services/ui_native_chest.cpp	G15	route	client-owned kinds (UI) on the client Gate: frame views + client-only writes with owner
 native/core/src/services/ui_native_tints.cpp	G15	route	client-owned kinds (UI) on the client Gate: frame views + client-only writes with owner
-native/core/src/services/ui_snapshot_service.cpp	G15	route	client-owned kinds (UI) on the client Gate: frame views + client-only writes with owner
 native/core/src/services/ui_values.cpp	G15	route	client-owned kinds (UI) on the client Gate: frame views + client-only writes with owner
 native/core/src/services/ui_values_bars.cpp	G15	route	client-owned kinds (UI) on the client Gate: frame views + client-only writes with owner
 native/core/src/services/ui_values_changes.cpp	G15	route	client-owned kinds (UI) on the client Gate: frame views + client-only writes with owner
@@ -158,7 +157,6 @@ native/services/creatures/catalog.cpp	G3	route	creature templates/arsenals: defi
 native/services/creatures/creatures.cpp	G7	route	creatureState binder (layers per entity, rules, conditions) once/hold with owner
 native/services/creatures/internal.h	G7	route	creatureState binder (layers per entity, rules, conditions) once/hold with owner
 native/services/creatures/layers.cpp	G7	route	creatureState binder (layers per entity, rules, conditions) once/hold with owner
-native/services/creatures/program.cpp	G7	route	creatureState binder (layers per entity, rules, conditions) once/hold with owner
 native/services/creatures/refl.cpp	G7	route	creatureState binder (layers per entity, rules, conditions) once/hold with owner
 native/services/creatures/rules.cpp	G7	route	creatureState binder (layers per entity, rules, conditions) once/hold with owner; PreferTarget's target bytes since 0.2.0-dev.32.2 through kiln.world's frame ai.target binder (kiln.internal.world.aitarget prefer/prefer_release: a claim under the stored calling mod, applied after the game's programs, noted KEEP; unproven: no lab proof yet) (tagged binder creatureState)
 native/services/creatures/seh.cpp	G7	route	creatureState binder (layers per entity, rules, conditions) once/hold with owner
@@ -181,7 +179,6 @@ native/services/gameplay/entities.cpp	G9	route	zones, spawn replacement, build d
 native/services/gameplay/gameplay.cpp	G9	route	zones, spawn replacement, build demand: worldState fields + spawns registry (G11) + actions
 native/services/gameplay/hooks.cpp	G9	route	zones, spawn replacement, build demand: worldState fields + spawns registry (G11) + actions
 native/services/gameplay/intercept.cpp	G9	route	zones, spawn replacement, build demand: worldState fields + spawns registry (G11) + actions
-native/services/gameplay/program.cpp	G9	route	zones, spawn replacement, build demand: worldState fields + spawns registry (G11) + actions
 native/services/gameplay/recipes.cpp	G3	route	recipe/workshop reads -> recipes/stations registry views
 native/services/gameplay/seh.cpp	G9	route	zones, spawn replacement, build demand: worldState fields + spawns registry (G11) + actions
 native/services/items/client_stations.cpp	G15	route	client station cache: client view
@@ -200,7 +197,6 @@ native/services/items/stations.cpp	G9	route	bases/stations/sources: actions with
 native/services/items/storage.cpp	G8	route	itemState / inventory binder: gear values, scales, sockets, dyes, names, equip, give/take actions
 native/services/items/storage_client_guard.h	G8	route	itemState / inventory binder: gear values, scales, sockets, dyes, names, equip, give/take actions
 native/services/items/storage_logic.h	G8	route	itemState / inventory binder: gear values, scales, sockets, dyes, names, equip, give/take actions
-native/services/items/toolwear.cpp	G10	route	per-use wear: event Gate (owner per use kind) + items.toolWear field (G11)
 native/services/items/toolwear.h	G10	route	per-use wear: event Gate (owner per use kind) + items.toolWear field (G11)
 native/services/items/toolwear_table.cpp	G10	route	per-use wear: event Gate (owner per use kind) + items.toolWear field (G11)
 native/services/items/wear.cpp	G10	route	per-use wear: event Gate (owner per use kind) + items.toolWear field (G11)
@@ -272,7 +268,6 @@ native/services/surfaces/surfaces.cpp	G15	route	client surfaces (cook reads file
 native/services/time/time.cpp	G9	route	worldState.timeOfDay/timeScale/weather binder: once + hold (time_scale_hold is a hold today)
 native/services/tools/bootstrap.h	G10	route	tool actions/terrain carve/payment: per-use event Gate; tool families -> declared registry (G13)
 native/services/tools/brush_frame.h	G10	route	tool actions/terrain carve/payment: per-use event Gate; tool families -> declared registry (G13)
-native/services/tools/held_observer.h	G10	route	tool actions/terrain carve/payment: per-use event Gate; tool families -> declared registry (G13)
 native/services/tools/history.cpp	G10	route	tool actions/terrain carve/payment: per-use event Gate; tool families -> declared registry (G13)
 native/services/tools/hooks/build_area.cpp	G9	route	build area reads: worldState views
 native/services/tools/hooks/presentation.cpp	G10	route	tool actions/terrain carve/payment: per-use event Gate; tool families -> declared registry (G13)
@@ -335,7 +330,6 @@ native/services/worldtables/worldtables.cpp	G11	route	voxel materials -> materia
 native/plugins/greeneye/src/find_code.h	G5b	route	hosted foreign DLL loaders (from main 4d5a18b6): Greeneye's code finder reads live code (ReadLive) -> Gate raw views named by mod
 native/services/tools/tools.cpp	G10	route	kiln.tools (from main 4d5a18b6): its one hit today is a string cast (kiln.json path); tag with the service's route (per-use event Gate, G10)
 native/services/ui/font_group.h	G15	route	client UI fonts (from main 4d5a18b6): its one hit today is a string cast (no game data); a client-owned kind with the rest of kiln.ui (G15)
-native/core/src/services/client_game_input_seh.cpp	G15	route	(from beta 2: 31.30) kiln.client.game_input: the local player's input (stale press guard, held item's kind, bow draw): client-owned kind on the client Gate (decision 12); reads as frame views
 native/core/src/services/client_game_input_service.cpp	G15	route	(from beta 2: 31.30) kiln.client.game_input: the local player's input (stale press guard, held item's kind, bow draw): client-owned kind on the client Gate (decision 12); reads as frame views
 native/core/src/services/ui_map.cpp	G15	route	(from beta 2: dev.32 MAP, GitHub 154) kiln.map: the client's world map view, clicks and menu entries: client-owned kind (map views) on the client Gate
 native/services/combat/action_speed.cpp	G7	route	(from beta 2: 31.30) kiln.combat.speed: per-player action rates -> a held playerState/creatureState field (G7 binder); the sequence clock and graph delta per step -> frame writes through tracked writes (G10)

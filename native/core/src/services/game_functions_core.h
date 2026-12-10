@@ -42,6 +42,7 @@ struct GameFunctionsEnv {
                                    KilnMidFn trampoline, void* trampoline_user, KilnHandle* out) = nullptr;
     KilnResult (*call_original_frame)(void* ctx, KilnCallFrame* frame) = nullptr;
     uintptr_t (*caller_of)(void* ctx, KilnHandle link) = nullptr;
+    uintptr_t (*entry_continuation)(void* ctx, KilnHandle entry_hook) = nullptr;
     bool (*call_with_frame)(void* ctx, uintptr_t target, KilnCallFrame* frame, uint32_t nstack) = nullptr;
     bool (*guarded_invoke_sub)(void* ctx, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
                                volatile const bool* in_original) = nullptr;
@@ -82,6 +83,8 @@ public:
     uint32_t revoke_owner(KilnOwner owner);
 
     KilnResult call(KilnOwner owner, uint32_t stable_id, KilnCallFrame* frame);
+    KilnResult call_ex(KilnOwner owner, uint32_t stable_id, KilnCallFrame* frame, int32_t below_priority,
+                       uint32_t flags);
     KilnResult call_original(KilnGameFuncCall* call);
 
     KilnResult set_fake(uint32_t stable_id, KilnGameFuncFakeFn fn, void* user, KilnHandle* out);

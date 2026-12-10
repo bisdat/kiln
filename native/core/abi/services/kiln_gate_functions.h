@@ -134,6 +134,10 @@ extern "C" {
 #define KILN_GF_CALL_OVERRIDDEN (1u << 1)
 #define KILN_GF_CALL_ORIG_CALLED (1u << 2)
 
+/* KilnGateFunctionsApi.call_ex flags */
+#define KILN_GF_CALL_EX_BYPASS_ALL (1u << 0)
+#define KILN_GF_CALL_EX_DOWNSTREAM (1u << 1)
+
 /* KilnGameFuncSubDesc.flags and KilnGameFuncTapDesc.flags */
 #define KILN_GF_SUB_CHECKED (1u << 0)      /* require checked hook installation */
 #define KILN_GF_SUB_ADVANCED_MOD (1u << 1) /* caller is an external advanced mod (requires stability == ADVANCED) */
@@ -256,6 +260,15 @@ typedef struct KilnGateFunctionsApi {
     /* Diagnostics and reporting (any thread). */
     KilnResult(KILN_CALL* resolve_address)(uintptr_t addr, char* buf, size_t cap, size_t* out_len);
     KilnResult(KILN_CALL* report_json)(char* buf, size_t cap, size_t* out_len);
+
+    /* Extended invocation (v1 tail append; check header.size >= offsetof(call_ex) + sizeof(call_ex)):
+     *  - flags == 0: identical to call().
+     *  - KILN_GF_CALL_EX_BYPASS_ALL: invokes the active fake or entry continuation (or target if unhooked),
+     *    bypassing all gameFunctions subscribers and upstream raw hooks.
+     *  - KILN_GF_CALL_EX_DOWNSTREAM: runs only gameFunctions subscribers with priority < below_priority and
+     *    invokes the active fake or entry continuation (or target if unhooked) without re-entering upstream hooks. */
+    KilnResult(KILN_CALL* call_ex)(KilnOwner owner, uint32_t stable_id, KilnCallFrame* frame, int32_t below_priority,
+                                   uint32_t flags);
 } KilnGateFunctionsApi;
 
 #ifdef __cplusplus
@@ -304,7 +317,7 @@ KILN_GF_ASSERT(sizeof(KilnGameFuncTapDesc) == 48 && offsetof(KilnGameFuncTapDesc
                offsetof(KilnGameFuncTapDesc, label) == 24 && offsetof(KilnGameFuncTapDesc, destroy_user) == 40,
                "KilnGameFuncTapDesc v1");
 
-KILN_GF_ASSERT(sizeof(KilnGateFunctionsApi) == 152 && offsetof(KilnGateFunctionsApi, find) == 8 &&
+KILN_GF_ASSERT(sizeof(KilnGateFunctionsApi) == 160 && offsetof(KilnGateFunctionsApi, find) == 8 &&
                offsetof(KilnGateFunctionsApi, find_by_symbol) == 16 && offsetof(KilnGateFunctionsApi, info) == 24 &&
                offsetof(KilnGateFunctionsApi, count) == 32 && offsetof(KilnGateFunctionsApi, at) == 40 &&
                offsetof(KilnGateFunctionsApi, tap_info) == 48 && offsetof(KilnGateFunctionsApi, subscribe) == 56 &&
@@ -315,7 +328,8 @@ KILN_GF_ASSERT(sizeof(KilnGateFunctionsApi) == 152 && offsetof(KilnGateFunctions
                offsetof(KilnGateFunctionsApi, invoke_hook_for_test) == 120 &&
                offsetof(KilnGateFunctionsApi, trigger_tap_for_test) == 128 &&
                offsetof(KilnGateFunctionsApi, resolve_address) == 136 &&
-               offsetof(KilnGateFunctionsApi, report_json) == 144,
+               offsetof(KilnGateFunctionsApi, report_json) == 144 &&
+               offsetof(KilnGateFunctionsApi, call_ex) == 152,
                "KilnGateFunctionsApi v1");
 
 #undef KILN_GF_ASSERT

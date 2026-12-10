@@ -227,6 +227,49 @@ int main() {
     check(fog_calls == was + 1, "a completed sweep adds no more discovery work");
     c::reset_map();
     c::g_map_mode = KILN_RULES_MAP_WHOLE;
+    {
+        // Cross-service re-entrancy guard: creative.cpp's sweep must call fogDiscover unhooked (entry continuation),
+        // never re-entering peer fogDiscover subscribers (such as kiln.map at priority -1000).
+        constexpr uintptr_t kFogEntry = 0x3200;
+        constexpr uintptr_t kFogCont = 0x3201;
+        g_fake_fog.reset();
+        int peer_before = 0, peer_after = 0, cont_calls = 0;
+        float last_cont_range = 0.0f;
+        g_gf.custom_entry_continuation = [&](KilnHandle) -> uintptr_t { return kFogCont; };
+        g_gf.custom_call_with_frame = [&](uintptr_t target, KilnCallFrame* f, uint32_t) -> bool {
+            if (target == kFogEntry) {
+                return g_gf.table()->invoke_hook_for_test(gf::rules::fogDiscover::kStableId, f, 0) == KILN_OK;
+            }
+            if (target == kFogCont) {
+                float r = 0.0f;
+                std::memcpy(&r, f->xmm[2], sizeof r);
+                ++cont_calls;
+                last_cont_range = r;
+                return true;
+            }
+            return false;
+        };
+        auto peer_after_sub = gf::rules::fogDiscover::after(
+            0, [&](const gf::rules::fogDiscover::AfterEvent&) { ++peer_after; }, -1000, 0, "map.fog/FogDiscover");
+        auto peer_before_sub = gf::rules::fogDiscover::before(
+            0,
+            [&](gf::rules::fogDiscover::BeforeEvent& ev) {
+                ++peer_before;
+                ev.range *= 2.0f;
+            },
+            -1000, 0, "map.fog/FogDiscover");
+        call_fog_hook(map, nullptr, 120);
+        check(peer_before == 1 && peer_after == 1 && cont_calls == creative_math::kSweepPerFrame &&
+                  last_cont_range == 2.0f * creative_math::kSweepRadius,
+              "whole-map sweep calls fogDiscover unhooked and never re-enters peer subscribers");
+        peer_before_sub.reset();
+        peer_after_sub.reset();
+        g_gf.custom_entry_continuation = nullptr;
+        g_gf.custom_call_with_frame = nullptr;
+        g_fake_fog = gf::rules::fogDiscover::set_fake(&fog_record);
+        c::reset_map();
+        c::g_map_mode = KILN_RULES_MAP_WHOLE;
+    }
     g_fake_fog = gf::rules::fogDiscover::set_fake(&fog_fault);
     const auto faults_sweep = c::S.faults.load();
     call_fog_hook(map, nullptr, 120);

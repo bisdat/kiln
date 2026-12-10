@@ -1788,6 +1788,12 @@ uintptr_t caller_of(KilnHandle h) {
     return b ? b->caller[l->slot] : 0;
 }
 
+uintptr_t continuation_of(KilnHandle link) {
+    Link* l = lookup(link);
+    if (!l || !l->live.load(std::memory_order_acquire)) return 0;
+    return reinterpret_cast<uintptr_t>(l->cont);
+}
+
 bool is_link_handle(KilnHandle h) { return lookup(h) != nullptr; }
 
 KilnResult revoke(KilnHandle h) {
