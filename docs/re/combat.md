@@ -438,11 +438,19 @@ Static reads of the copy in sfi/out/binaries and the 27054986 lab base's data (t
   23); their programs add it to the Health_Max_Adder attribute with applyAttributeValue and take it back with
   revertApplyAttributeValue. ApplyBuffById of a food buff on a creature applies no amount (the buff's own configs are 0:
   the eaten item supplies them), so Kiln writes its own share into the same slot with attrAdd.
-- **enemy_scaling** (`0x131a20`): when `DynamicEnemyScaling.lastTargets` (+8) or `.lastLevel` (+0xC) changes, it writes
-  Health_Max_Base (`0x1324af`/`0x1325d2`) and recalculates (the Adder stays), then sets Health to
-  trunc(new base × old current / old max) (`0x132542`) or to the new base: a creature with an Adder lands at its share of
-  the base, not of the max. kiln.combat corrects that for the creatures it raised (the Pre after; the base changed and the
-  creature has DynamicEnemyScaling).
+- **enemy_scaling** (`0x131a20` on 27054986; `0x131a10` on server 27235125 / `0x3743e0` on client 27234833, same offsets
+  across all 9 pinned builds): skips when `DynamicEnemyScaling.nextUpdateTime` (+0) > worldTime, or when both
+  `lastTargets` (+8, u32) and `lastLevel` (+0xC, u32) match the current values. When either changes, it saves
+  `prevLastLevel = lastLevel`, updates `lastTargets` and `lastLevel`, updates `DamageMod_Multiplier` only when
+  `|new - lastDamageMultiplier (+0x10)| > eps`, writes Health_Max_Base (`0x13249f`/`0x1325c2` on 27235125) and
+  recalculates (the Adder stays), then updates Health (and Stamina) via two branches: if `prevLastLevel != 0 &&
+  oldHealthMax != 0`, proportional `trunc(new base * old current / old max)` (`0x132423`); if `prevLastLevel == 0 ||
+  oldHealthMax == 0`, initial fill to `new base` (`0x13264a`, full heal). A creature with an Adder therefore lands at its
+  share of the base, not of the max; kiln.combat corrects that for the creatures it raised (the Pre after; the base
+  changed and the creature has DynamicEnemyScaling). Because `prevLastLevel == 0` heals to full, kiln.creatures leaves
+  `lastLevel == 0` alone on never-scaled entities (`lastTargets == 0` already forces scaling because `targets >= 1`) and
+  invalidates already-scaled entities with a non-zero sentinel (`~0u`, or `~1u` if level is `~0u`) resolved via runtime
+  reflection on `keen::ecs::DynamicEnemyScaling`.
 - **Clients.** `network_health_attribute` (around `0x8d040`) copies Health and Health_Max into `NetworkHealth {u32 health,
   u32 healthMax}` with markWritten when they change (`0x8d12a`, `0x8d164`).
 

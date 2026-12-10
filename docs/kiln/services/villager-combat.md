@@ -96,13 +96,15 @@ style against the `Styles` of the villager's own block.
 
 ### Health
 
-`HealthFactor` scales his maximum health at his level. Static evidence (capstone, server 26430253, svn 1287369): the game's
-`enemy_scaling` (`0x12fa80`) reads `EnemyScaling.enemyLevelScaling.healthScaleFactor` (`+0x1c`; times the player-count
-factor when `playerCountScaling.scaleHealth`) and passes it to `0x9363b0`, which multiplies the level's health by it last;
-enemy_scaling writes that result into his health attributes (their names were not decoded; in the level labs of
-[docs/re/creatures.md](../../re/creatures.md#15-stats-and-scaling) a creature at full health stayed at full health: 119/119, then 417/417). It reads
-`EnemyScaling` through his template slot (the program's template list), so Kiln's private copy is his alone; the order's
-level write forces that update in the next step. Not seen in a lab with a factor yet.
+`HealthFactor` scales his maximum health at his level. Static evidence (capstone, server 27235125 `0x131a10` and client
+27234833 `0x3743e0`): the game's `enemy_scaling` reads `EnemyScaling.enemyLevelScaling.healthScaleFactor` (`+0x1c`; times
+the player-count factor when `playerCountScaling.scaleHealth`) and passes it to MaxHealth, which multiplies the level's
+health by it last; `enemy_scaling` writes `Health_Max_Base` and scales `Health` proportionally when `prevLastLevel != 0`.
+It reads `EnemyScaling` through his template slot (the program's template list), so Kiln's private copy is his alone, and
+skips when neither `DynamicEnemyScaling.lastTargets` nor `lastLevel` changed. `kiln.creatures` invalidates
+`DynamicEnemyScaling.nextUpdateTime` and `lastLevel` (using a non-zero sentinel so injured villagers keep proportional
+health) on both `EnemyScaling` copy changes/resets and `Level` writes, so changing `HealthFactor` at the same level,
+returning it to `1`, or calling `Stand` followed by `Fight` rescales on the next step.
 
 ### Refusals
 

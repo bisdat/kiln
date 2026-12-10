@@ -126,11 +126,13 @@ internal sealed unsafe class GameVillagerCombat : IVillagerCombatGame
         }
     }
 
-    // Health: the game's enemy_scaling (server 0x12fa80, svn 1287369) passes his EnemyScaling's
-    // enemyLevelScaling.healthScaleFactor (+0x1c, times the player-count factor) to 0x9363b0, which multiplies the level's
-    // health by it last; enemy_scaling writes that result into his health attributes. It reads
-    // EnemyScaling through his template slot (the program's template list), so his private copy is his alone. The level
-    // write forces that update in the next step (DynamicEnemyScaling.nextUpdateTime = 0). Static (capstone); not seen in a lab.
+    // Health: the game's enemy_scaling (server 27235125 0x131a10 / client 27234833 0x3743e0) passes his EnemyScaling's
+    // enemyLevelScaling.healthScaleFactor (+0x1c, times the player-count factor) to MaxHealth, which multiplies the level's
+    // health by it last; enemy_scaling writes Health_Max_Base and scales Health proportionally when prevLastLevel != 0. It
+    // reads EnemyScaling through his template slot (the program's template list), so his private copy is his alone, and
+    // skips when neither lastTargets nor lastLevel changed. kiln.creatures invalidates DynamicEnemyScaling.nextUpdateTime
+    // and lastLevel (with a non-zero sentinel) on both EnemyScaling copy edits/resets and Level writes, so same-level
+    // HealthFactor changes, resets to 1.0, and Stand -> Fight rescale on the next step without healing to full.
     public void Values(EntityId v, int level, double healthFactor, double damageFactor, VillagerFightStyle style, Guid arsenal)
     {
         var c = Ref(v);
@@ -142,7 +144,7 @@ internal sealed unsafe class GameVillagerCombat : IVillagerCombatGame
             var own = c.Ai.GetNumber(HealthScale);
             c.Ai.Set(HealthScale, own * healthFactor);
         }
-        c.Level = level;  // last: forces enemy_scaling's update, which re-scales his health from the level and the factor
+        c.Level = level;  // last: sets Level and invalidates DynamicEnemyScaling so enemy_scaling rescales on the next step
     }
 
     public void Combat(EntityId v, bool on)
