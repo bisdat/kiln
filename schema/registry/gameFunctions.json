@@ -6622,6 +6622,10 @@
         "cancel",
         "override"
       ],
+      "order": {
+        "before": "kiln.set,kiln.shroudforge,kiln.npcai",
+        "after": "kiln.creatures,kiln.build,kiln.rules"
+      },
       "doc": "Destroys an entity in entity storage (takes entity storage, not World).",
       "params": [
         {
@@ -7535,6 +7539,9 @@
           "name": "entry",
           "symbol": "events/PickupInRange",
           "mode": "modify",
+          "order": {
+            "priority": 100
+          },
           "checked": true,
           "reads": [
             {
@@ -7594,6 +7601,10 @@
         "cancel",
         "override"
       ],
+      "order": {
+        "before": "kiln.set,kiln.shroudforge,kiln.npcai",
+        "after": "kiln.creatures,kiln.build,kiln.rules"
+      },
       "doc": "Impact native executing terrain dig/rake/overgrowth/decay edits. Entry-hooked via chained RawHooks in rules/rules.cpp (t_digger tracking, before kiln.gameplay) and rules/tuning.cpp (radius/damage scaling under owner kiln.rules.tuning, before kiln.tools,kiln.gameplay,kiln.rules).",
       "params": [
         {
@@ -10770,6 +10781,9 @@
           ],
           "checked": false,
           "capability": "repl.messages.server",
+          "order": {
+            "priority": -100
+          },
           "notes": "Switch dispatch for server machine messages. Protected via kiln.internal.hooks::protect_code_ranges(site+12, 1) to guarantee 5-byte E9 jump; priority -100. Reads [rdi], [rbp-0x68], [rbp-0x60]; may rewrite payload in place, update [rbp-0x60], or set rip = repl/ServerMachineFree on DROP."
         },
         {
@@ -10812,6 +10826,9 @@
           ],
           "checked": false,
           "capability": "repl.messages.server",
+          "order": {
+            "priority": -100
+          },
           "notes": "Switch dispatch for server player messages. Protected via protect_code_ranges(site+12, 1) for 5-byte E9 jump; priority -100. Note: C++ receive_player_peer reads r13 or r15 (via net/after_sync.gs_register), which sites-repl.json omits. May rewrite payload in place, update [rbp-0x60], or set rip = repl/ServerPlayerFree on DROP."
         }
       ],
@@ -10897,6 +10914,9 @@
           ],
           "checked": false,
           "capability": "repl.messages.client",
+          "order": {
+            "priority": -100
+          },
           "notes": "Switch dispatch for client machine messages. Protected via protect_code_ranges(site+12, 1) for 5-byte E9 jump; priority -100. Reads [rbp-0x18]/[rbp-0x10]; may rewrite payload in place, update [rbp-0x10], or set rip = repl/ClientMachineFree on DROP."
         },
         {
@@ -10924,6 +10944,9 @@
           ],
           "checked": false,
           "capability": "repl.messages.client",
+          "order": {
+            "priority": -100
+          },
           "notes": "Switch dispatch for client player messages. Protected via protect_code_ranges(site+12, 1) for 5-byte E9 jump; priority -100. Reads [rbp-0x18]/[rbp-0x10]; may rewrite payload in place, update [rbp-0x10], or set rip = repl/ClientPlayerFree on DROP."
         }
       ],
@@ -12575,6 +12598,10 @@
         "cancel",
         "override"
       ],
+      "order": {
+        "before": "kiln.set,kiln.shroudforge,kiln.npcai",
+        "after": "kiln.creatures,kiln.build,kiln.rules"
+      },
       "params": [
         {
           "name": "op",
@@ -12662,6 +12689,10 @@
           "name": "body",
           "symbol": "gameplay/PlacePropBody",
           "mode": "modify",
+          "order": {
+            "before": "kiln.set,kiln.shroudforge,kiln.npcai",
+            "after": "kiln.creatures,kiln.build,kiln.rules"
+          },
           "checked": true,
           "reads": [
             {
@@ -12698,6 +12729,10 @@
           "name": "done",
           "symbol": "gameplay/PlacePropDone",
           "mode": "observe",
+          "order": {
+            "before": "kiln.set,kiln.shroudforge,kiln.npcai",
+            "after": "kiln.creatures,kiln.build,kiln.rules"
+          },
           "checked": true,
           "reads": [
             {
@@ -12717,6 +12752,10 @@
           "name": "doneFalse",
           "symbol": "gameplay/PlacePropDoneFalse",
           "mode": "observe",
+          "order": {
+            "before": "kiln.set,kiln.shroudforge,kiln.npcai",
+            "after": "kiln.creatures,kiln.build,kiln.rules"
+          },
           "checked": true,
           "reads": [
             {
@@ -12749,6 +12788,10 @@
         "cancel",
         "override"
       ],
+      "order": {
+        "before": "kiln.set,kiln.shroudforge,kiln.npcai",
+        "after": "kiln.creatures,kiln.build,kiln.rules"
+      },
       "params": [
         {
           "name": "op",
@@ -12784,6 +12827,10 @@
         "cancel",
         "override"
       ],
+      "order": {
+        "before": "kiln.set,kiln.shroudforge,kiln.npcai",
+        "after": "kiln.creatures,kiln.build,kiln.rules"
+      },
       "params": [
         {
           "name": "op",
@@ -12819,6 +12866,10 @@
         "cancel",
         "override"
       ],
+      "order": {
+        "before": "kiln.set,kiln.shroudforge,kiln.npcai",
+        "after": "kiln.creatures,kiln.build,kiln.rules"
+      },
       "params": [
         {
           "name": "op",
@@ -12854,6 +12905,10 @@
         "cancel",
         "override"
       ],
+      "order": {
+        "before": "kiln.set,kiln.shroudforge,kiln.npcai",
+        "after": "kiln.creatures,kiln.build,kiln.rules"
+      },
       "params": [
         {
           "name": "ctx",
@@ -12918,6 +12973,10 @@
       ],
       "returns": "opaquePtr",
       "capability": "gameplay.spawn",
+      "order": {
+        "before": "kiln.set,kiln.shroudforge,kiln.npcai",
+        "after": "kiln.creatures,kiln.build,kiln.rules"
+      },
       "doc": "On-demand spawn hook (detour_typed_checked). Inspects caller return address against gameplay/RandomSpawnerSpawnRet to distinguish natural spawner spawns and allow spawn-replace GUID substitution.",
       "stackArgs": 2
     },
@@ -16766,6 +16825,10 @@
         "cancel",
         "override"
       ],
+      "order": {
+        "before": "kiln.set,kiln.shroudforge,kiln.npcai",
+        "after": "kiln.creatures,kiln.build,kiln.rules"
+      },
       "params": [
         {
           "name": "storage",
@@ -20572,6 +20635,9 @@
           "name": "deathBoundary",
           "symbol": "events/DeathBoundary",
           "mode": "modify",
+          "order": {
+            "priority": 100
+          },
           "checked": true,
           "reads": [
             {
@@ -20910,6 +20976,9 @@
           "name": "fovSelected",
           "symbol": "camera/RenderFovSelected",
           "mode": "modify",
+          "order": {
+            "priority": -100
+          },
           "checked": false,
           "reads": [
             {
@@ -20951,6 +21020,9 @@
           "name": "frameReady",
           "symbol": "camera/VisualFrameReady",
           "mode": "observe",
+          "order": {
+            "priority": -100
+          },
           "checked": false,
           "reads": [
             {

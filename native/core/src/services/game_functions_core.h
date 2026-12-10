@@ -51,6 +51,11 @@ struct GameFunctionsEnv {
                                      KilnHandle* out) = nullptr;
     KilnResult (*install_tap_hook)(void* ctx, uint32_t func_idx, uint32_t tap_idx, uintptr_t target, bool checked,
                                    KilnMidFn trampoline, void* trampoline_user, KilnHandle* out) = nullptr;
+    // A Kiln-side owner (not an advanced mod, not owner 0) subscribed through `link`, the function's or tap's physical
+    // link from install_*_hook: the host lets that link answer to the owner's name in other links' before/after
+    // (kiln.hooks add_alias; game_functions_link.h). After every such subscription (also on a link already installed),
+    // outside every lock of the core. Optional.
+    void (*add_link_alias)(void* ctx, KilnHandle link, std::string_view owner_name) = nullptr;
     KilnResult (*call_original_frame)(void* ctx, KilnCallFrame* frame) = nullptr;
     uintptr_t (*caller_of)(void* ctx, KilnHandle link) = nullptr;
     uintptr_t (*entry_continuation)(void* ctx, KilnHandle entry_hook) = nullptr;

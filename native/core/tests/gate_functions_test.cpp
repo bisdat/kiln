@@ -21,6 +21,7 @@
 #include "game_functions.g.h"
 #include "nlohmann/json.hpp"
 #include "services/game_functions_core.h"
+#include "services/game_functions_link.h"
 
 // Minimal portable stubs for compat_rules.h symbols referenced by compat_overlaps.cpp outside compute_overlaps().
 namespace kiln::compat {
@@ -2397,6 +2398,163 @@ void test_unsubscribe_while_in_flight() {
 
 }  // namespace
 
+// ---- Test 16 (gfz-order): the multiplexer link's catalog order and its owner aliases --------------------------------
+// Before gameFunctions, Kiln's services installed kiln.hooks links under their own owner names and pinned their order:
+// kiln.gameplay's hooks before kiln.set/kiln.shroudforge/kiln.npcai and after kiln.creatures/kiln.build/kiln.rules,
+// kiln.decisions' mid links at 100, the camera's and kiln.repl's at -100. The multiplexer installs one owner-0 link per
+// function or tap: game_functions_link.h gives it the catalog's order, and the core names every Kiln-side subscriber
+// to the host (add_link_alias) so the link answers to that service's name in other links' before/after.
+void test_link_order_and_aliases() {
+    namespace gfl = kiln::gate::game_functions;
+    auto fn_of = [](const char* id) -> const FuncDesc* {
+        for (uint32_t i = 0; i < kFunctionCount; ++i)
+            if (kFunctions[i].id && std::strcmp(kFunctions[i].id, id) == 0) return &kFunctions[i];
+        return nullptr;
+    };
+    auto tap_of = [](const FuncDesc* fd, const char* name) -> uint32_t {
+        for (uint32_t i = 0; fd && i < fd->tap_count; ++i)
+            if (std::strcmp(fd->taps[i].name, name) == 0) return i;
+        return UINT32_MAX;
+    };
+    const std::string gp_before = "kiln.set,kiln.shroudforge,kiln.npcai";
+    const std::string gp_after = "kiln.creatures,kiln.build,kiln.rules";
+    for (const char* id : {"gameplay.placeBlueprint", "gameplay.dismantleBlock", "gameplay.dismantleBlock2",
+                           "gameplay.pickUpProp", "gameplay.craftRecipe", "gameplay.terraformImpact",
+                           "gameplay.queueSpawn"}) {
+        const FuncDesc* fd = fn_of(id);
+        check(fd != nullptr, std::string("catalog has ") + id);
+        if (!fd) continue;
+        const auto o = gfl::entry_link_order(*fd);
+        check(o.label == id && o.priority == 0 && o.before == gp_before && o.after == gp_after,
+              std::string("order: ") + id + "'s link keeps kiln.gameplay's pins (before \"" + o.before + "\", after \"" +
+                  o.after + "\")");
+    }
+    const FuncDesc* prop = fn_of("gameplay.placeProp");
+    for (const char* tap : {"body", "done", "doneFalse"}) {
+        const uint32_t ti = tap_of(prop, tap);
+        check(ti != UINT32_MAX, std::string("catalog has gameplay.placeProp#") + tap);
+        if (ti == UINT32_MAX) continue;
+        const auto o = gfl::tap_link_order(*prop, ti);
+        check(o.label == std::string("gameplay.placeProp#") + tap && o.before == gp_before && o.after == gp_after,
+              std::string("order: gameplay.placeProp#") + tap + "'s mid link keeps kiln.gameplay's pins");
+    }
+    // kiln.gameplay.hammer's mid link had no pins, nor has the entry of a function nobody pinned
+    const FuncDesc* bp = fn_of("gameplay.placeBlueprint");
+    const uint32_t mat = tap_of(bp, "placeBlueprintMaterial");
+    if (mat != UINT32_MAX) {
+        const auto o = gfl::tap_link_order(*bp, mat);
+        check(o.label == "gameplay.placeBlueprint#placeBlueprintMaterial" && o.priority == 0 && o.before.empty() &&
+                  o.after.empty(), "order: the hammer's tap link stays unpinned");
+    }
+    if (const FuncDesc* frame = fn_of("ui.gameUiFrame")) {
+        const auto o = gfl::entry_link_order(*frame);
+        check(o.label == "ui.gameUiFrame" && o.priority == 0 && o.before.empty() && o.after.empty(),
+              "order: an entry without a catalog order is labelled only");
+    }
+    struct PrioTap {
+        const char* fn;
+        const char* tap;
+        int32_t priority;
+    };
+    for (const PrioTap& p : {PrioTap{"combat.deathProgram", "deathBoundary", 100}, PrioTap{"decisions.pickupInRange", "entry", 100},
+                             PrioTap{"camera.renderFovSelected", "fovSelected", -100},
+                             PrioTap{"camera.visualFrameReady", "frameReady", -100},
+                             PrioTap{"net.serverReceive", "machineDispatch", -100},
+                             PrioTap{"net.serverReceive", "playerDispatch", -100},
+                             PrioTap{"net.clientReceive", "machineDispatch", -100},
+                             PrioTap{"net.clientReceive", "playerDispatch", -100}}) {
+        const FuncDesc* fd = fn_of(p.fn);
+        const uint32_t ti = tap_of(fd, p.tap);
+        check(ti != UINT32_MAX, std::string("catalog has ") + p.fn + "#" + p.tap);
+        if (ti == UINT32_MAX) continue;
+        const auto o = gfl::tap_link_order(*fd, ti);
+        check(o.priority == p.priority && o.before.empty() && o.after.empty(),
+              std::string("order: ") + p.fn + "#" + p.tap + " keeps its service's priority " + std::to_string(p.priority) +
+                  " (got " + std::to_string(o.priority) + ")");
+    }
+
+    // Aliases: the core names each Kiln-side subscriber (service, Kiln plugin, kiln.* child owner) and the link it
+    // subscribed through, after the subscription is in. Not advanced mods, not owner 0, not a refused subscription.
+    static const TapDesc kAliasTaps[] = {
+        {"aliasTap", "alias/Tap", "", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RAX, 0ull},
+    };
+    static const FuncDesc kAliasFuncs[] = {
+        {"test.aliased", "Aliased Fn", "alias/Fn", "", 0x00990050u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_ADVANCED, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER,
+         1u, 0u, KILN_SIG_U64, 8u, false, kAliasTaps, 1u},
+        {"test.capped", "Capped Fn", "alias/Capped", "test.cap_off", 0x00990051u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+    };
+    struct Rec {
+        std::mutex mu;
+        std::vector<std::pair<KilnHandle, std::string>> calls;
+    };
+    static Rec rec;
+    {
+        std::lock_guard l(rec.mu);
+        rec.calls.clear();
+    }
+    MockHost host;
+    host.symbols["alias/Fn"] = host.image_base + 0xC0000;
+    host.symbols["alias/Tap"] = host.image_base + 0xC0040;
+    host.symbols["alias/Capped"] = host.image_base + 0xC0100;
+    host.features["test.cap_off"] = false;
+    host.owner_names[10] = "service:kiln-gameplay.dll";
+    host.owner_names[20] = "kiln.rules.tuning";
+    host.owner_names[30] = "emf:coolmod";
+    host.advanced_mod_owners.insert(30);
+    GameFunctionsEnv env = host.make_env(true);
+    env.add_link_alias = [](void*, KilnHandle link, std::string_view name) {
+        std::lock_guard l(rec.mu);
+        rec.calls.emplace_back(link, std::string(name));
+    };
+    GameFunctionsCore core(env, kAliasFuncs, 2);
+    const KilnGateFunctionsApi* api = core.table();
+    auto calls = [] {
+        std::lock_guard l(rec.mu);
+        return rec.calls;
+    };
+    KilnGameFuncSubDesc d{};
+    d.size = sizeof(d);
+    d.func_id = 0x00990050u;
+    d.phase = KILN_GF_PHASE_BEFORE;
+    auto noop = [](KilnGameFuncCall*, void*) {};
+    KilnHandle h0 = 0, h10 = 0, h20 = 0, h30 = 0, hcap = 0, ht = 0;
+    check(api->subscribe(0, &d, noop, nullptr, &h0) == KILN_OK, "alias: owner 0 subscribes (installs the link)");
+    check(host.entry_hook_installs == 1 && calls().empty(), "alias: owner 0 (\"kiln\", the link's own owner) adds none");
+    const KilnHandle entry_link = host.next_hook_handle - 1;
+    check(api->subscribe(10, &d, noop, nullptr, &h10) == KILN_OK, "alias: a Kiln service subscribes");
+    auto c = calls();
+    check(c.size() == 1 && c[0].first == entry_link && c[0].second == "service:kiln-gameplay.dll",
+          "alias: the service's name goes to the entry link it subscribed through");
+    d.phase = KILN_GF_PHASE_AFTER;
+    check(api->subscribe(20, &d, noop, nullptr, &h20) == KILN_OK, "alias: a kiln.* child owner subscribes");
+    check(api->subscribe(30, &d, noop, nullptr, &h30) == KILN_OK, "alias: an advanced mod subscribes");
+    c = calls();
+    check(c.size() == 2 && c[1].first == entry_link && c[1].second == "kiln.rules.tuning",
+          "alias: the child owner's name too; the advanced mod's not");
+    check(host.entry_hook_installs == 1, "alias: one physical link for every subscriber");
+    KilnGameFuncSubDesc dc{};
+    dc.size = sizeof(dc);
+    dc.func_id = 0x00990051u;
+    dc.phase = KILN_GF_PHASE_BEFORE;
+    check(api->subscribe(10, &dc, noop, nullptr, &hcap) == KILN_ERR_UNAVAILABLE && calls().size() == 2,
+          "alias: a refused subscription (capability off) adds none");
+    KilnGameFuncTapDesc td{};
+    td.size = sizeof(td);
+    td.func_id = 0x00990050u;
+    td.tap_index = 0;
+    td.mode = KILN_GF_TAP_OBSERVE;
+    check(api->subscribe_tap(10, &td, [](KilnRegisters*, uintptr_t, void*) {}, nullptr, &ht) == KILN_OK,
+          "alias: the service subscribes to the tap");
+    c = calls();
+    check(host.tap_hook_installs == 1 && c.size() == 3 && c[2].first == host.next_hook_handle - 1 &&
+              c[2].first != entry_link && c[2].second == "service:kiln-gameplay.dll",
+          "alias: a tap subscription names the tap's own link");
+    for (KilnHandle h : {h0, h10, h20, h30, ht}) api->unsubscribe(h);
+    check(calls().size() == 3, "alias: unsubscribing removes no alias (the link's order stays put)");
+}
+
 int main() {
     test_single_hook_multiplexing_and_order();
     test_cancel_semantics();
@@ -2413,6 +2571,7 @@ int main() {
     test_modify_event_dirty_bit_writeback();
     test_unsubscribe_while_in_flight();
     test_fault_disables_owner_pairs();
+    test_link_order_and_aliases();
 
     const int passed = g_pass.load();
     const int failed = g_fail.load();

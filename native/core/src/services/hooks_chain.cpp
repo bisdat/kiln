@@ -95,6 +95,7 @@ struct Link {
     std::atomic<KilnHandle> handle{0};       // changes when the link is revived (an old handle must not revoke it)
     KilnOwner owner = 0;
     std::string owner_name, owner_key;       // owner_key = normalised for before/after matching
+    std::vector<std::string> aliases;        // more keys others' before/after match (add_alias; mutex only)
     std::string label, before, after;
     int32_t priority = 0;
     bool newest_first = false;               // see Order; read under the mutex only
@@ -112,6 +113,7 @@ struct Link {
     uint8_t* cont = nullptr;                 // continuation stub (raw, structured, v1); null for mid
     std::atomic<uintptr_t>* next = nullptr;  // cell: entry of the following live link, or the trampoline
     std::vector<std::string> warned;         // dropped constraints already reported
+    bool aliases_full = false;               // the kMaxAliases warning was written
     Link* anchor = nullptr;                  // dead: the live link it hung after when it died (null = chain start)
     KilnHandle h() const { return handle.load(std::memory_order_relaxed); }
 };
@@ -374,6 +376,12 @@ std::string target_label(Target& t);
 // (higher first), then, at one priority, the links that ask for it (KILN_HOOK_NEWEST_FIRST) newest first, then the
 // others in registration order.
 
+// Whether a before/after token names this link: its owner, or one of its aliases (add_alias: kiln.gate.functions'
+// multiplexer link, owner 0, also answers to the Kiln services subscribed to its function).
+bool answers_to(const Link* l, const std::string& key) {
+    return l->owner_key == key || std::find(l->aliases.begin(), l->aliases.end(), key) != l->aliases.end();
+}
+
 std::vector<Link*> order_links(std::vector<Link*> live, Target& t) {
     std::sort(live.begin(), live.end(), [](const Link* a, const Link* b) { return a->seq < b->seq; });
     const size_t n = live.size();
@@ -408,13 +416,15 @@ std::vector<Link*> order_links(std::vector<Link*> live, Target& t) {
         out[a].push_back(b);
         ++indeg[b];
     };
+    // A token names the links of that owner and the links that answer to it (add_alias); a link is never ordered
+    // against itself or against another link of its own owner.
     for (size_t i = 0; i < n; ++i) {
         for (const std::string& tok : split_owners(live[i]->before))
             for (size_t j = 0; j < n; ++j)
-                if (live[j]->owner_key == tok) add_edge(i, j, live[i], "before", tok);
+                if (answers_to(live[j], tok)) add_edge(i, j, live[i], "before", tok);
         for (const std::string& tok : split_owners(live[i]->after))
             for (size_t j = 0; j < n; ++j)
-                if (live[j]->owner_key == tok) add_edge(j, i, live[i], "after", tok);
+                if (answers_to(live[j], tok)) add_edge(j, i, live[i], "after", tok);
     }
     std::vector<Link*> sorted;
     std::vector<char> done(n, 0);
@@ -1405,6 +1415,8 @@ KilnResult install(Kind kind, KilnOwner owner, uintptr_t addr, const Order& orde
         if (!kept) {
             t->dead.erase(std::find(t->dead.begin(), t->dead.end(), link));
             t->order.push_back(link);
+            link->aliases.clear();  // a new incarnation: add_alias names its link handle, not this slot
+            link->aliases_full = false;
         }
         old_handle = kept ? link->h() : old_handle;
         link->seq = seq;
@@ -1826,6 +1838,43 @@ size_t revoke_owner(KilnOwner owner) {
     return removed;
 }
 
+KilnResult add_alias(KilnHandle h, std::string_view owner_name) {
+    State& s = S();
+    Link* l = lookup(h);
+    if (!l) return KILN_ERR_NOT_FOUND;
+    const std::string key = norm_owner(std::string(owner_name));
+    if (key.empty()) return KILN_ERR_INVALID_ARGUMENT;
+    std::lock_guard lock(s.mutex);
+    // revived meanwhile under a new handle, or revoked (or retired by a fault): nothing to order
+    if (l->h() != h || !l->live.load(std::memory_order_acquire)) return KILN_ERR_NOT_FOUND;
+    if (answers_to(l, key)) return KILN_OK;  // its owner, or already an alias: nothing changes
+    if (l->aliases.size() >= kMaxAliases) {
+        if (!l->aliases_full) {
+            l->aliases_full = true;
+            KLOG_W("hooks: link \"%s\" on %s has %zu aliases; \"%s\" and later ones are not added (before/after naming "
+                   "them do not match it)", l->label.c_str(), l->target->where.text.c_str(), kMaxAliases, key.c_str());
+        }
+        return KILN_ERR_UNAVAILABLE;
+    }
+    l->aliases.push_back(key);
+    // Kept for the link's life (never taken out): the chain is re-sorted only when the new key changes the order, so
+    // links do not move back and forth as subscribers come and go. Re-sorting rewrites cells like any install (a call
+    // in flight may skip a link or run one twice once; docs/kiln/services/hooks.md, Order).
+    Target& t = *l->target;
+    const size_t had = t.order.size();
+    normalize(t);  // a link a fault retired meanwhile leaves the plan too (its cell is retargeted with it)
+    Plan p = plan_chain(t);
+    const bool moved = p.live != t.order || t.order.size() != had;
+    if (moved) {
+        auto code_guard = code::registry().lock();  // the chain mutex, then the code lock, as every rebuild
+        apply_plan(t, p);
+    }
+    KLOG_D("hooks: link \"%s\" on %s also answers to \"%s\" in before/after%s", l->label.c_str(), t.where.text.c_str(),
+           key.c_str(), moved ? " (the chain was re-sorted)" : "");
+    notify_changed();  // hooks.json lists the link's aliases
+    return KILN_OK;
+}
+
 Stats stats() {
     State& s = S();
     Stats r;
@@ -1929,7 +1978,7 @@ std::vector<TargetInfo> targets() {
         ti.label = target_label(*t);
         for (Link* l : t->order)
             if (l->live.load(std::memory_order_acquire))
-                ti.links.push_back({l->owner_name, l->label, l->kind, l->priority});
+                ti.links.push_back({l->owner_name, l->label, l->kind, l->priority, l->aliases});
         ti.has_before = t->before_present;
         ti.before = t->before;
         ti.has_over = t->over_present;
@@ -1974,6 +2023,7 @@ std::string map_text(const std::vector<ForeignSym>& foreign, const char* phase) 
             jl["kind"] = kind_name(l.kind);
             jl["priority"] = l.priority;
             jl["label"] = l.label;
+            if (!l.aliases.empty()) jl["aliases"] = l.aliases;
             links.push_back(std::move(jl));
         }
         jt["links"] = std::move(links);

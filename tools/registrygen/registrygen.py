@@ -2917,6 +2917,9 @@ GF_MODES = {
     "override": "KILN_GF_MODE_OVERRIDE",
 }
 GF_TAP_MODES = {"observe": "KILN_GF_TAP_OBSERVE", "modify": "KILN_GF_TAP_MODIFY"}
+# A link order's owner names (kiln.hooks before/after: comma-separated, matched loosely by hooks_chain.cpp norm_owner)
+GF_ORDER_OWNER = re.compile(r"^[A-Za-z0-9_.:-]+$")
+GF_ORDER_KEYS = ("priority", "before", "after")
 
 # Primitive canonical type -> (C++ type, KILN_SIG_* macro, byte size, is_float)
 GF_PRIMITIVES = {
@@ -3168,6 +3171,27 @@ def _gf_type_info(tref, reflected_by_side, side, reg=None, explicit_size=None, i
     return ("uint64_t", "KILN_SIG_U64", 8, False)
 
 
+def _gf_check_order(where, order, errs):
+    """An entry's or tap's "order": the multiplexer link's kiln.hooks order (priority, before, after owner lists)."""
+    if not isinstance(order, dict) or not order:
+        errs.append(f"{where}: order must be a non-empty object with priority, before and/or after")
+        return
+    for k in order:
+        if k not in GF_ORDER_KEYS:
+            errs.append(f"{where}: unknown key \"{k}\" in order")
+    if "priority" in order:
+        pr = order["priority"]
+        if type(pr) is not int or not -(1 << 31) <= pr < (1 << 31):
+            errs.append(f"{where}: order.priority must be a 32-bit signed integer")
+    for k in ("before", "after"):
+        if k not in order:
+            continue
+        v = order[k]
+        toks = v.split(",") if isinstance(v, str) else []
+        if not toks or any(not GF_ORDER_OWNER.match(tok) for tok in toks):
+            errs.append(f"{where}: order.{k} must be comma-separated owner names (e.g. \"kiln.set,kiln.npcai\")")
+
+
 def _gf_check_type(where, tref, allow_void, allow_sret_ptr, side, reflected, errs, allow_xmm128=False):
     tag, payload = _gf_parse_type(tref)
     if tag is None:
@@ -3230,11 +3254,11 @@ def check_function(reg, root):
 
     entry_allowed = {
         "id", "stableId", "displayName", "side", "thread", "symbol", "callingConvention", "stability",
-        "modes", "capability", "doc", "stackArgs", "params", "returns", "sret", "returnSize", "taps", "notes",
+        "modes", "capability", "doc", "stackArgs", "params", "returns", "sret", "returnSize", "taps", "notes", "order",
     }
     entry_req = ("id", "side", "thread", "symbol", "callingConvention", "stability", "modes", "params", "returns")
     param_allowed = {"name", "type", "reg", "size", "mutable"}
-    tap_allowed = {"name", "symbol", "mode", "checked", "mutatesMemory", "capability", "reads", "writes", "notes"}
+    tap_allowed = {"name", "symbol", "mode", "checked", "mutatesMemory", "capability", "reads", "writes", "notes", "order"}
     binding_allowed = {"name", "reg", "type"}
 
     seen_ids = set()
@@ -3306,6 +3330,8 @@ def check_function(reg, root):
         for non_empty in ("capability", "displayName"):
             if non_empty in entry and isinstance(entry[non_empty], str) and not entry[non_empty].strip():
                 errs.append(f"{where}: {non_empty} must not be empty")
+        if "order" in entry:
+            _gf_check_order(where, entry["order"], errs)
 
         sym = entry.get("symbol")
         if not isinstance(sym, str) or not sym.strip():
@@ -3417,6 +3443,8 @@ def check_function(reg, root):
                 errs.append(f"{tw}: capability must be a non-empty string")
             if "notes" in tap and not isinstance(tap["notes"], str):
                 errs.append(f"{tw}: notes must be a string")
+            if "order" in tap:
+                _gf_check_order(tw, tap["order"], errs)
             tmode = tap.get("mode")
             if tmode not in GF_TAP_MODES:
                 errs.append(f"{tw}: mode must be 'observe' or 'modify'")
@@ -3550,6 +3578,16 @@ def _gf_stack_args(entry):
     return min_stack
 
 
+def _gf_order_fields(order):
+    """The order_before, order_after, order_priority initializers of a FuncDesc/TapDesc row ("" without an order: the
+    struct's defaults, so rows without one stay as they were)."""
+    if not order:
+        return ""
+    def s(v):
+        return cstr(v) if v else "nullptr"
+    return f", {s(order.get('before'))}, {s(order.get('after'))}, {int(order.get('priority', 0))}"
+
+
 def render_gate_functions_native(regs, lock, root):
     reflected = _load_reflected_types(root)
     out = [
@@ -3573,6 +3611,10 @@ def render_gate_functions_native(regs, lock, root):
         "    bool checked;",
         "    uint64_t read_mask;",
         "    uint64_t write_mask;",
+        "    // the tap link's kiln.hooks order (catalog \"order\"); null / 0 when the catalog sets none",
+        "    const char* order_before = nullptr;",
+        "    const char* order_after = nullptr;",
+        "    int32_t order_priority = 0;",
         "};",
         "",
         "struct FuncDesc {",
@@ -3592,6 +3634,10 @@ def render_gate_functions_native(regs, lock, root):
         "    bool sret;",
         "    const TapDesc* taps;",
         "    uint32_t tap_count;",
+        "    // the entry link's kiln.hooks order (catalog \"order\"); null / 0 when the catalog sets none",
+        "    const char* order_before = nullptr;",
+        "    const char* order_after = nullptr;",
+        "    int32_t order_priority = 0;",
         "};",
         "",
     ]
@@ -3618,7 +3664,8 @@ def render_gate_functions_native(regs, lock, root):
                     tchk = "true" if tap.get("checked") else "false"
                     rmask = _gf_reg_mask_expr(tap.get("reads"))
                     wmask = _gf_reg_mask_expr(tap.get("writes"))
-                    out.append(f"    {{{cstr(tap['name'])}, {cstr(tap['symbol'])}, {cstr(tcap)}, {tmode}, {tchk}, {rmask}, {wmask}}},")
+                    out.append(f"    {{{cstr(tap['name'])}, {cstr(tap['symbol'])}, {cstr(tcap)}, {tmode}, {tchk}, {rmask}, {wmask}"
+                               f"{_gf_order_fields(tap.get('order'))}}},")
                 out.append("};")
                 out.append("")
 
@@ -3644,7 +3691,7 @@ def render_gate_functions_native(regs, lock, root):
                 f"    {{{cstr(eid)}, {cstr(dname)}, {cstr(entry['symbol'])}, {cstr(parent_cap)}, "
                 f"0x{sid:08x}u, {GF_SIDES[side]}, {GF_THREADS[entry['thread']]}, {GF_STABILITIES[entry['stability']]}, "
                 f"{modes_expr}, {len(params)}u, {nstack}u, {ret_kind}, {ret_size}u, "
-                f"{'true' if sret else 'false'}, {taps_ptr}, {len(taps)}u}},"
+                f"{'true' if sret else 'false'}, {taps_ptr}, {len(taps)}u{_gf_order_fields(entry.get('order'))}}},"
             )
             params_ptr = f"kParams_{ident_name}" if params else "nullptr"
             sig_rows.append(

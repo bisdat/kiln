@@ -126,6 +126,15 @@ KilnHookOrder o{sizeof o, /*priority*/ 0, KilnStr{"emf/ChatLogAdd", 14}, {}, Kil
   are optional and `-` equals `.`. A service loaded as `service:kiln-chat.dll` matches `kiln.chat` and `kiln-chat`;
   an EMF mod owner `emf:coolmod` matches `coolmod`.
 - Links of the same owner are never ordered by constraints (use priority).
+- A link can answer to more owner names than its own (`add_alias` in `hooks_chain.h`, Kiln-internal).
+  kiln.gate.functions hooks a cataloged function with one link (owner `kiln`, label the function id, `<id>#<tap>` for
+  a tap) for every subscriber. It adds the owner name of each Kiln service or Kiln plugin that
+  subscribes there, so `after kiln.chat` still runs after kiln.chat's handlers once kiln.chat moved to gameFunctions.
+  Mods' names are not added. A name stays for the link's life (unsubscribing does not move the link back); the chain
+  is re-sorted only when the new name changes the order. That link's own `priority`/`before`/`after` come from the
+  function's catalog entry (`"order"` in `schema/registry/gameFunctions.json`): the pins Kiln's services had on their
+  own links before (kiln.gameplay's hooks run before `kiln.set,kiln.shroudforge,kiln.npcai` and after
+  `kiln.creatures,kiln.build,kiln.rules`; the camera's and kiln.repl's taps at -100, kiln.decisions' at 100).
 - `flags = KILN_HOOK_NEWEST_FIRST` (in `KilnHookOrder`, read only when its `size` covers it, so older plugins are
   unchanged): at one priority the flagged links run before the others, **newest first**; the others keep registration
   order. A (re)install counts as the newest: a revived link, or the same handler installed again in place. This is how
@@ -135,7 +144,7 @@ KilnHookOrder o{sizeof o, /*priority*/ 0, KilnStr{"emf/ChatLogAdd", 14}, {}, Kil
 - A constraint that contradicts an earlier one is dropped, with a warning in kiln.log. The earlier link keeps its
   constraint.
 - Adding or revoking a link while threads call through the chain is safe. Moving links that are already installed
-  (only when adding or revoking a link with `before`/`after` changes the order of two other links) is not atomic: a call in flight at that moment can skip a
+  (only when adding or revoking a link with `before`/`after`, or a new alias, changes the order of two other links) is not atomic: a call in flight at that moment can skip a
   link or run one twice. It cannot crash and it always reaches the real function.
 
 ## `caller()`
@@ -329,6 +338,8 @@ returns the same text; `buf` may be null to ask for the length. Offsets and RVAs
   first-world check of other modules' hooks has run.
 - `linkSlots`: link slots taken since the game started, and how many there are (see Limits).
 - `kind` is `raw`, `structured`, `v1` or `mid`. `links` are in chain order: the first one runs first.
+- `aliases` (only on a link that has some): the more owner names the link answers to in
+  `before`/`after` (see Order), normalised (`kiln.chat`).
 - `symbol` is the sigdb name of the address, or null. `label` is the symbol name, else the first link's label.
 - `foreignBefore` and `foreignOver` are `{module, offset, address, own}` or null. `module` is empty when the jump goes
   to memory outside any module (a relay stub); `"inPlace": true` means bytes were changed but no jump was found;

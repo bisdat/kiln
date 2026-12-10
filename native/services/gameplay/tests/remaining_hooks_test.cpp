@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include "services/kiln_caps.h"
+#include "services/game_functions_link.h"
 namespace kg {
 KilnResult component_change(KilnOwner,KilnEntity,uint32_t,const void*,uint32_t,uint32_t) { return KILN_ERR_UNAVAILABLE; }
 KilnResult workshop_recipes(uint32_t,uint32_t*,uint32_t,uint32_t*) { return KILN_ERR_UNAVAILABLE; }
@@ -49,6 +50,20 @@ static std::set<uint32_t> installed_funcs;
 static std::vector<uint32_t> installed_order;
 static bool tap_body_checked_refused=false;
 #define CHECK(x) do { ++checks; if(!(x)) { ++failed; std::printf("FAIL %d %s\n",__LINE__,#x); } } while(0)
+// kiln.gameplay's order pins: before gameFunctions it put them on its own links (demand_hooks.cpp make_order); now the
+// catalog carries them and the multiplexer link of every function it subscribes to gets them (game_functions_link.h)
+static unsigned pinned=0;
+static void check_pins(uint32_t func_id) {
+    const kiln::gate::functions_schema::FuncDesc* fd = nullptr;
+    for (uint32_t i = 0; i < kiln::gate::functions_schema::kFunctionCount; ++i)
+        if (kiln::gate::functions_schema::kFunctions[i].stable_id == func_id) fd = &kiln::gate::functions_schema::kFunctions[i];
+    CHECK(fd != nullptr);
+    if (!fd) return;
+    const auto o = kiln::gate::game_functions::entry_link_order(*fd);
+    CHECK(o.priority==0 && o.before=="kiln.set,kiln.shroudforge,kiln.npcai" && o.after=="kiln.creatures,kiln.build,kiln.rules");
+    if (o.before.empty()) std::printf("  no kiln.gameplay pins on %s\n", fd->id);
+    ++pinned;
+}
 static uint32_t KILN_CALL event(KilnGameplayEvent*,void*) { return interest; }
 // No-world fallback: the unchecked install, refusals other than unchecked threads, everything logged.
 static unsigned unchecked_installs=0; static bool sigfail=false, always_unchecked=false; static std::vector<std::string> logged;
@@ -100,6 +115,7 @@ int main(int argc,char** argv) {
         return KILN_OK;
     };
     gfa.subscribe=[](KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user, KilnHandle* out)->KilnResult {
+        check_pins(desc->func_id);
         const bool first = !installed_funcs.count(desc->func_id);
         if (first) {
             const bool checked = (desc->flags & KILN_GF_SUB_CHECKED) != 0;
@@ -485,6 +501,7 @@ int main(int argc,char** argv) {
         dispatch_func(installed_order[0], frame);
         CHECK(originals==before_orig+1); CHECK(frame.rax==7);
     }
+    CHECK(pinned>=count);  // every function the group hooked was checked for kiln.gameplay's pins
     kg::zones_retire();
     cleanup();
     std::printf("remaining %s: %u checks, %u failures\n",mode.c_str(),checks,failed); return failed ? 1 : 0;

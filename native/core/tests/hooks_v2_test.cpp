@@ -327,6 +327,9 @@ GAME_ORD(2)
 GAME_ORD(3)
 GAME_ORD(4)
 GAME_ORD(5)
+GAME_ORD(6)
+GAME_ORD(7)
+GAME_ORD(8)
 __declspec(noinline) uint64_t game_hdr(uint64_t a, int b) {
     g_real.fetch_add(1);
     return a * 10 + static_cast<uint64_t>(b);
@@ -1164,6 +1167,154 @@ void test_ordering() {
         check(got == "ab", "a contradictory constraint is dropped; the earlier one holds", got);
         check(log_has("contradicts an earlier constraint"), "the dropped constraint is logged");
     }
+}
+
+// ---- gfz-order: a link that also answers to other owner names (kiln.gate.functions' multiplexer link)
+// kiln.gate.functions hooks a cataloged function with one link (owner 0, "kiln") and names the Kiln services subscribed
+// there with chain::add_alias, so a link that orders itself after "kiln.chat" (the docs' example) still runs after
+// kiln.chat's handlers, as it did when kiln.chat had a link of its own.
+std::vector<std::string> aliases_of(uintptr_t target, const std::string& label) {
+    for (const auto& ti : chain::targets())
+        if (ti.address == target)
+            for (const auto& l : ti.links)
+                if (l.label == label) return l.aliases;
+    return {"(no such link)"};
+}
+
+void test_link_aliases() {
+    std::puts("-- add_alias: before/after naming an owner match a link that answers to it");
+    // owners: 0 = kiln (the multiplexer), 1 = service:kiln-chat.dll ("kiln.chat"), 3 = emf:coolmod, 4 = native:alpha,
+    //         5 = native:beta, 9 = service:kiln-world.dll ("kiln.world")
+    take_order();
+    const uintptr_t t = reinterpret_cast<uintptr_t>(&game_ord6);
+    const KilnHandle ha = add_ord<0>(t, 3, 100, nullptr, "kiln.chat");  // a: a mod, after kiln.chat
+    const KilnHandle hb = add_ord<1>(t, 0, 0);                         // b: the multiplexer link
+    const KilnHandle hc = add_ord<2>(t, 4, 50);                        // c
+    const KilnHandle hd = add_ord<3>(t, 5, -50, "kiln.world");         // d: before kiln.world
+    check(ha && hb && hc && hd, "four links are installed");
+    game_ord6(1);
+    std::string got = take_order();
+    check(got == "acbd", "nobody answers to kiln.chat or kiln.world yet: priority alone", got);
+
+    const size_t debug_before = log_count("also answers to \"kiln.chat\"");
+    check(chain::add_alias(hb, "service:kiln-chat.dll") == KILN_OK, "add_alias: the link answers to kiln.chat");
+    game_ord6(1);
+    got = take_order();
+    check(got == "cbad", "a's after=\"kiln.chat\" now orders it after the multiplexer link; c, b and d keep their order", got);
+    check(log_count("also answers to \"kiln.chat\" in before/after (the chain was re-sorted)") == debug_before + 1,
+          "kiln.log: the alias and the re-sort");
+    check(chain::add_alias(hb, "kiln.chat") == KILN_OK && chain::add_alias(hb, "plugin:kiln-chat") == KILN_OK &&
+              chain::add_alias(hb, "kiln") == KILN_OK,
+          "add_alias: the same name again (any spelling) and the link's own owner are accepted");
+    check(aliases_of(t, "ordb") == std::vector<std::string>{"kiln.chat"}, "...and add nothing");
+    game_ord6(1);
+    got = take_order();
+    check(got == "cbad", "...and move nothing", got);
+
+    check(chain::add_alias(hb, "service:kiln-world.dll") == KILN_OK, "add_alias: a second service");
+    game_ord6(1);
+    got = take_order();
+    check(got == "cdba", "d's before=\"kiln.world\" now orders it before the multiplexer link (and so before a)", got);
+    check(aliases_of(t, "ordb") == std::vector<std::string>{"kiln.chat", "kiln.world"}, "targets(): the link's aliases");
+    {
+        const json map = json::parse(chain::map_text({}, "test"), nullptr, false);
+        bool found = false;
+        if (map.is_object() && map.contains("targets"))
+            for (const auto& jt : map["targets"])
+                for (const auto& jl : jt.value("links", json::array()))
+                    if (jl.value("label", "") == "ordb")
+                        found = jl.value("aliases", json::array()) == json::array({"kiln.chat", "kiln.world"});
+        check(found, "hooks.json: the link's \"aliases\"");
+        bool none_elsewhere = true;
+        if (map.is_object() && map.contains("targets"))
+            for (const auto& jt : map["targets"])
+                for (const auto& jl : jt.value("links", json::array()))
+                    if (jl.value("label", "") != "ordb" && jl.contains("aliases")) none_elsewhere = false;
+        check(none_elsewhere, "hooks.json: links without aliases have no \"aliases\" key");
+    }
+
+    check(chain::add_alias(0, "kiln.chat") == KILN_ERR_NOT_FOUND, "add_alias: no such link");
+    check(chain::add_alias(hb, "") == KILN_ERR_INVALID_ARGUMENT, "add_alias: an empty name");
+
+    // capped: kMaxAliases per link; more are refused once, with a warning (names are normalised: "native:" goes)
+    for (size_t i = aliases_of(t, "ordb").size(); i < chain::kMaxAliases; ++i)
+        chain::add_alias(hb, "native:y" + std::to_string(i));
+    check(aliases_of(t, "ordb").size() == chain::kMaxAliases, "add_alias: up to kMaxAliases");
+    check(chain::add_alias(hb, "native:over") == KILN_ERR_UNAVAILABLE && chain::add_alias(hb, "native:over2") == KILN_ERR_UNAVAILABLE &&
+              log_count("aliases; \"over\" and later ones are not added") == 1 && log_count("\"over2\"") == 0,
+          "add_alias: one more is refused, logged once");
+    check(chain::add_alias(hb, "kiln.chat") == KILN_OK, "...an alias it has is still fine");
+    game_ord6(1);
+    got = take_order();
+    check(got == "cdba", "...and the order holds", got);
+
+    // calls keep running while aliases re-sort the chain under them: the real function runs and its result comes back
+    // on every call (a call in flight may skip a link or run one twice, as for any install; hooks.md, Order)
+    {
+        const uintptr_t t8 = reinterpret_cast<uintptr_t>(&game_ord8);
+        const KilnHandle hs[] = {add_ord<6>(t8, 4, 100, nullptr, "s1"), add_ord<7>(t8, 5, 100, nullptr, "s2"),
+                                 add_ord<8>(t8, 6, 100, nullptr, "s3"), add_ord<9>(t8, 7, 100, nullptr, "s4")};
+        std::atomic<bool> stop{false};
+        std::atomic<int> calls{0}, bad{0};
+        std::thread caller([&] {
+            while (!stop.load(std::memory_order_acquire)) {
+                if (game_ord8(2) != 2 * 3 + 8) bad.fetch_add(1);
+                calls.fetch_add(1);
+            }
+        });
+        // the caller has to be calling through each round's re-sorts (bounded: 1 s per wait)
+        auto wait_calls = [&](int n) {
+            for (int i = 0; i < 20000 && calls.load() < n; ++i) std::this_thread::sleep_for(std::chrono::microseconds(50));
+        };
+        wait_calls(1);
+        int placed = 0;
+        for (int round = 0; round < 40; ++round) {
+            const KilnHandle hm = add_ord<10>(t8, 0, 0);  // a revival from the second round on: no aliases
+            auto ch = chain::chain_of(t8);
+            const bool last = ch.size() == 5 && ch.back() == hm;  // the four links at priority 100 run first
+            const int seen = calls.load();
+            for (const char* s : {"s1", "s2", "s3", "s4"}) chain::add_alias(hm, s);
+            ch = chain::chain_of(t8);
+            if (last && ch.size() == 5 && ch.front() == hm) ++placed;  // each "after sN" now follows it
+            wait_calls(seen + 2);
+            A->revoke(hm);
+        }
+        stop.store(true, std::memory_order_release);
+        caller.join();
+        take_order();
+        check(placed == 40, "each round: last by priority, first once it answers to s1..s4", std::to_string(placed) + "/40");
+        check(bad.load() == 0 && calls.load() > 0, "calls stay correct while aliases re-sort the chain",
+              std::to_string(calls.load()) + " calls, " + std::to_string(bad.load()) + " wrong");
+        for (KilnHandle h : hs) A->revoke(h);
+    }
+
+    // revoked, then installed again (a revival: same owner, label and handler): a new incarnation without aliases
+    check(A->revoke(hb) == KILN_OK && chain::add_alias(hb, "kiln.npcai") == KILN_ERR_NOT_FOUND,
+          "add_alias: a revoked link's handle is refused");
+    const KilnHandle hb2 = add_ord<1>(t, 0, 0);
+    check(hb2 && hb2 != hb && aliases_of(t, "ordb").empty(), "a revived link starts without aliases");
+    game_ord6(1);
+    got = take_order();
+    check(got == "acbd", "...and orders by priority again", got);
+
+    // A link's own pins may name a service that later answers to it (the catalog's gameplay.terraformImpact link is
+    // after kiln.rules, and kiln.rules subscribes there): still no edge to itself, and still after kiln.rules' own link.
+    const uintptr_t t7 = reinterpret_cast<uintptr_t>(&game_ord7);
+    const KilnHandle hp = add_ord<4>(t7, 0, 0, nullptr, "kiln.chat");  // e: the multiplexer link, after kiln.chat
+    const KilnHandle hq = add_ord<5>(t7, 1, -10);                      // f: kiln.chat's own link
+    const size_t warned = log_count("contradicts an earlier constraint");
+    game_ord7(1);
+    got = take_order();
+    check(hp && hq && got == "fe", "after=\"kiln.chat\" beats priority", got);
+    check(chain::add_alias(hp, "kiln.chat") == KILN_OK, "add_alias: the link answers to a name its own after names");
+    game_ord7(1);
+    got = take_order();
+    check(got == "fe" && log_count("contradicts an earlier constraint") == warned,
+          "it still runs after kiln.chat's own link; no edge to itself, no warning", got);
+
+    for (KilnHandle h : {ha, hb2, hc, hd, hp, hq}) A->revoke(h);
+    take_order();
+    check(game_ord6(2) == 2 * 3 + 6 && game_ord7(2) == 2 * 3 + 7 && take_order().empty(), "all revoked: the real functions alone");
 }
 
 // ---- ur8 finding 5: mods of different engines hooking one function: the newest detour runs first
@@ -3658,6 +3809,7 @@ int main(int argc, char** argv) {
     test_structured();
     test_ordering();
     test_newest_first();
+    test_link_aliases();
     test_mid();
     test_mid_registers_and_flags();
     test_v1_compat();

@@ -97,7 +97,8 @@
         "owner": { "type": "string", "description": "The registry's owner name: `service:kiln-chat.dll`, `plugin:kiln-emf.dll`, `emf:<mod id>`, `native:<id>`, a managed mod id..." },
         "kind": { "enum": ["raw", "structured", "v1", "mid"] },
         "priority": { "type": "integer" },
-        "label": { "type": "string" }
+        "label": { "type": "string" },
+        "aliases": { "type": "array", "items": { "type": "string" }, "description": "More owner names the link answers to in other links' before/after, normalised (`kiln.chat`): kiln.gate.functions' link for a cataloged function answers to the Kiln services subscribed there. Absent when there are none." }
       },
       "additionalProperties": true
     },

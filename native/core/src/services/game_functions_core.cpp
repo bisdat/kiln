@@ -545,6 +545,15 @@ struct GameFunctionsCore::Impl {
         return env.owner_is_advanced_mod && env.owner_is_advanced_mod(env.ctx, o);
     }
 
+    // A Kiln service (or Kiln plugin) subscribed through `link`: the physical link answers to its name in other links'
+    // before/after, as that service's own kiln.hooks link did before gameFunctions. Advanced mods and owner 0 add none.
+    void alias_link(KilnHandle link, KilnOwner o) const {
+        if (!env.add_link_alias || !env.owner_name || link == 0 || o == 0 || owner_is_adv_mod(o) || !owner_is_alive(o))
+            return;
+        const std::string n = env.owner_name(env.ctx, o);
+        if (!n.empty()) env.add_link_alias(env.ctx, link, n);
+    }
+
     std::string name_of_owner(KilnOwner o) const {
         if (env.owner_name) {
             std::string n = env.owner_name(env.ctx, o);
@@ -1190,6 +1199,7 @@ KilnResult GameFunctionsCore::subscribe(KilnOwner owner, const KilnGameFuncSubDe
         rec->destroy_user = desc->destroy_user;
     }
     ebr::retire(std::move(old_plan));
+    impl_->alias_link(fs.hook_handle.load(std::memory_order_acquire), owner);
     if (out) *out = handle;
     if (impl_->env.notify_changed) impl_->env.notify_changed(impl_->env.ctx);
     return KILN_OK;
@@ -1287,6 +1297,7 @@ KilnResult GameFunctionsCore::subscribe_tap(KilnOwner owner, const KilnGameFuncT
         rec->destroy_user = desc->destroy_user;
     }
     ebr::retire(std::move(old_plan));
+    impl_->alias_link(tap.hook_handle.load(std::memory_order_acquire), owner);
     if (out) *out = handle;
     if (impl_->env.notify_changed) impl_->env.notify_changed(impl_->env.ctx);
     return KILN_OK;

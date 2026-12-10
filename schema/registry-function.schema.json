@@ -86,6 +86,32 @@
       "type": "string",
       "pattern": "^(r(ax|bx|cx|dx|si|di|bp|sp|8|9|10|11|12|13|14|15|flags|ip)|e(ax|bx|cx|dx|si|di|bp|sp)|[abcd]x|[abcd]l|(si|di|bp|sp)l?|r(8|9|10|11|12|13|14|15)[dwb]|xmm([0-9]|1[0-5])|trampoline_rsp|stack([0-9]|1[0-5]))$"
     },
+    "ownerList": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]+(,[A-Za-z0-9_.:-]+)*$"
+    },
+    "linkOrder": {
+      "type": "object",
+      "description": "How the multiplexer's physical kiln.hooks link of this function (or tap) is ordered against other kiln.hooks links on the same address (docs/kiln/services/hooks.md, Order). Kiln-internal: restores the order Kiln's own services pinned on their links before kiln.gate.functions. Not part of the ids.lock contract.",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "priority": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "The link's kiln.hooks priority (higher runs first; default 0)."
+        },
+        "before": {
+          "$ref": "#/$defs/ownerList",
+          "description": "Comma-separated owner names the link runs before."
+        },
+        "after": {
+          "$ref": "#/$defs/ownerList",
+          "description": "Comma-separated owner names the link runs after."
+        }
+      }
+    },
     "param": {
       "type": "object",
       "required": [
@@ -168,6 +194,9 @@
         "capability": {
           "type": "string",
           "minLength": 1
+        },
+        "order": {
+          "$ref": "#/$defs/linkOrder"
         },
         "reads": {
           "type": "array",
@@ -293,6 +322,9 @@
           "items": {
             "$ref": "#/$defs/tap"
           }
+        },
+        "order": {
+          "$ref": "#/$defs/linkOrder"
         },
         "notes": {
           "type": "string"
