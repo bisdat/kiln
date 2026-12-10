@@ -29,13 +29,16 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "emf_internal.h"
 #include "game_functions/net.g.h"
 #include "net_bridge.h"
 #include "net/net_service.h"
+#include "services/game_functions_core.h"
 
 namespace kemf {
 const KilnApi* g_api = nullptr;
@@ -91,11 +94,6 @@ namespace {
 
 // ---------------------------------------------------------------------------------------------- the fakes ------
 KilnChatPlayer g_person{};
-KilnGameFuncFn g_observe_fn = nullptr;
-void* g_observe_user = nullptr;
-KilnGameFuncDestroyFn g_observe_destroy = nullptr;
-KilnHandle g_observe_handle = 0;
-std::vector<std::pair<KilnGameFuncDestroyFn, void*>> g_retired_users;
 KilnChatReceiveFn g_receive = nullptr;
 std::array<uint8_t, 0xA0 * 7> g_infos{};
 std::array<uint8_t, 0x40> g_game_server{};
@@ -111,33 +109,6 @@ KilnResult f_constant(KilnStr name, int64_t* p) {
     return KILN_OK;
 }
 uintptr_t f_singleton(uintptr_t, KilnStr) { return reinterpret_cast<uintptr_t>(g_infos.data()); }
-uint32_t KILN_CALL f_gf_state(uint32_t id) {
-    return id == kiln::gate::functions::net::serverReceive::kStableId ? KILN_GF_STATE_RESOLVED : KILN_GF_STATE_UNRESOLVED;
-}
-KilnResult KILN_CALL f_gf_subscribe(KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user, KilnHandle* out) {
-    if (!desc || desc->func_id != kiln::gate::functions::net::serverReceive::kStableId) return KILN_ERR_UNAVAILABLE;
-    g_observe_fn = fn;
-    g_observe_user = user;
-    g_observe_destroy = desc->destroy_user;
-    g_observe_handle = 2;
-    if (out) *out = g_observe_handle;
-    return KILN_OK;
-}
-KilnResult KILN_CALL f_gf_unsubscribe(KilnHandle h) {
-    if (h != g_observe_handle || !g_observe_handle) return KILN_ERR_NOT_FOUND;
-    if (g_observe_destroy) g_retired_users.emplace_back(g_observe_destroy, g_observe_user);
-    g_observe_fn = nullptr;
-    g_observe_user = nullptr;
-    g_observe_destroy = nullptr;
-    g_observe_handle = 0;
-    return KILN_OK;
-}
-void drain_retired_users() {
-    auto list = std::move(g_retired_users);
-    g_retired_users.clear();
-    for (auto [d, u] : list) d(u);
-}
-KilnGateFunctionsApi g_gf_api{};
 KilnResult f_client_state(KilnClientState* c) {
     c->local_player = 7;
     c->session = KILN_SESSION_HOST;
@@ -170,6 +141,30 @@ KilnResult f_unsubscribe(KilnHandle) {
 KilnResult f_say(uint32_t, KilnStr, uint32_t) { return KILN_OK; }
 KilnApi g_kapi{};
 KilnHooksApi g_hooks{};
+// kiln.gate.functions: the real multiplexer core over a fake env that resolves net/ServerReceive (api_net.cpp subscribes
+// its reader capture as net.serverReceive's BEFORE), as tests/net_test.cpp sets it up. One core for every case.
+void bind_game_functions() {
+    static std::unique_ptr<kiln::gate::GameFunctionsCore> core;
+    if (!core) {
+        kiln::gate::GameFunctionsEnv env{};
+        env.side = KILN_SIDE_CLIENT;
+        env.resolve_symbol = [](void*, std::string_view sym, uintptr_t* out) -> bool {
+            if (sym != "net/ServerReceive") return false;
+            *out = 0x1000;
+            return true;
+        };
+        env.feature_on = [](void*, std::string_view) -> bool { return true; };
+        env.on_thread = [](void*, uint32_t) -> bool { return true; };
+        env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
+        env.install_entry_hook = [](void*, uint32_t, uintptr_t, uint32_t, uint32_t, bool, KilnTypedFn, void*,
+                                    KilnHandle* out) -> KilnResult {
+            *out = 2;
+            return KILN_OK;
+        };
+        core = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    }
+    kiln::gate::functions::bind(core->table());
+}
 KilnClientApi g_client{};
 KilnChatApi g_chat{};
 
@@ -227,14 +222,8 @@ struct Fixture {
         g_game_server.fill(0);
         auto* sys = g_chat_system.data();
         std::memcpy(g_game_server.data() + 0x20, &sys, sizeof sys);
-        g_hooks = {};
+        g_hooks = {};  // kiln.hooks is not used: the reader capture is a kiln.gate.functions subscription
         S.hooks = &g_hooks;
-        g_gf_api = {};
-        g_gf_api.header = {sizeof g_gf_api, KILN_GATE_FUNCTIONS_VERSION};
-        g_gf_api.state = &f_gf_state;
-        g_gf_api.subscribe = &f_gf_subscribe;
-        g_gf_api.unsubscribe = &f_gf_unsubscribe;
-        kiln::gate::functions::bind(&g_gf_api);
         g_client = {};
         g_client.header.size = sizeof g_client;
         g_client.state = f_client_state;
@@ -257,22 +246,14 @@ struct Fixture {
         REQUIRE(table.net_to_player);
         REQUIRE(table.net_to_players);
         REQUIRE(table.net_peer);
+        bind_game_functions();
         net_on_ready();
-        KilnCallFrame frame{};
-        frame.gpr[0] = reinterpret_cast<uintptr_t>(g_game_server.data());
-        KilnGameFuncCall call{};
-        call.size = sizeof call;
-        call.func_id = kiln::gate::functions::net::serverReceive::kStableId;
-        call.handle = g_observe_handle;
-        call.frame = &frame;
-        REQUIRE(g_observe_fn != nullptr);
-        g_observe_fn(&call, g_observe_user);  // the game's chat receive ran once: the server's reader is known
-        REQUIRE(g_observe_fn != nullptr);      // the capture stays subscribed: every step's GameServer, latest wins
+        // the game's chat receive ran once (net.serverReceive's BEFORE, through kiln.gate.functions as tests/net_test.cpp
+        // drives it): the server's reader is known
+        REQUIRE(kiln::gate::functions::net::serverReceive::invoke_for_test(g_game_server.data()).ok());
     }
     ~Fixture() {
         net_shutdown();
-        drain_retired_users();
-        kiln::gate::functions::bind(nullptr);
         S.hooks = nullptr, S.client = nullptr, S.chat = nullptr;
         g_api = nullptr;
     }

@@ -6,8 +6,9 @@
 # sigdb-client, admin (Kiln.Admin), emf (kiln-emf plugin and source-built Lua host), eml (kiln-eml, GPL-3), samples (hello mod +
 # native hello plugin), shroudforge (ShroudForge's runtime, GPL-3, kiln/plugins/shroudforge/, from
 # third_party/shroudforge), enshwick (Enshwick's own loader, MIT, kiln/plugins/enshwick/, built from the pinned
-# upstream tag by native/plugins/enshwick/tools/build-runtime.sh). The layout rules are tools/deploy-server.sh's (same
-# rsync filters), so a server install of core + sigdb-server + admin (+ emf, eml, shroudforge, enshwick, + samples)
+# upstream tag by native/plugins/enshwick/tools/build-runtime.sh), greeneye (kiln-greeneye, default on; players may leave
+# it out). The layout rules are tools/deploy-server.sh's (same rsync filters), so a server install of core + sigdb-server
+# + admin (+ emf, eml, shroudforge, enshwick, greeneye, + samples)
 # gives the tree deploy-server.sh gives (tools/package/parity.sh checks it).
 # Every part is required: a plugin (native/plugins/*, kiln-eml, the ShroudForge runtime, the Enshwick loader), service,
 # Kiln.Admin, Kiln.Game or the samples that fails to build stops the stage, naming it, and the staged tree must hold
@@ -287,13 +288,15 @@ install -m 644 "$repo"/runtime/locales/*.json "$k/locales/"
 # Kiln's own item icon (the null item "Missing mod item", kiln-content registers it as that item's icon on a client)
 mkdir -p "$k/assets"
 install -m 644 "$repo/runtime/assets/missing-mod-item.png" "$k/assets/"
-# Kiln's own plugins (native/plugins/*): kiln-emf is the emf component, any other plugin is core
+# Kiln's own plugins (native/plugins/*): kiln-emf is the emf component, kiln-greeneye the greeneye one, any other plugin is core
 if [[ -d $bin/plugins ]]; then
   for f in "$bin"/plugins/*.dll "$bin"/plugins/*.pdb; do
     [[ -f $f ]] || continue
     case $(basename "$f") in
       kiln-emf.*) comp=emf ;;
       kiln-eml.*) comp=eml ;;
+      # GreenEye support: a part of its own (default on) that players can leave out; some antivirus tools flag the DLL
+      kiln-greeneye.*) comp=greeneye ;;
       # kiln-sfi (Kiln's interpreter) is its own component, never core's
       kiln-sfi.*) comp=sfi ;;
       *) comp=core ;;
@@ -496,6 +499,9 @@ known = {
                     "description": "ShroudForge's runtime (frostdev-ops/shroudforge fork, GPL-3.0): runs ShroudForge mods through kiln-shroudforge"},
     "enshwick": {"sides": ["server", "client"], "default": True, "requires": ["core"],
                  "description": "Enshwick's own loader (enshwick/enshwick, MIT), built from its pinned tag: runs Enshwick mods through kiln-enshwick"},
+    # kiln-greeneye (MIT): out of core so a player can leave it out (some antivirus tools flag it); Kiln starts without it
+    "greeneye": {"sides": ["server", "client"], "default": True, "requires": ["core"],
+                 "description": "kiln-greeneye (MIT): runs Greeneye Loader mods; Kiln works without it"},
     # kiln-sfi (Kiln's interpreter, MIT); kiln-eml's archive inspector it needs is the eml component's
     "sfi": {"sides": ["server", "client"], "default": True, "requires": ["core", "eml"],
             "description": "kiln-sfi (MIT): runs ShroudForge mods in Kiln itself when Settings chooses it; ShroudForge's runtime stays the default"},

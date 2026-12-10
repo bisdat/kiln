@@ -15,7 +15,7 @@ It asserts
   (c) a per-side install is complete: the components whose kiln-runtime.json "sides" name the side hold, together,
       kiln/regmap/common/*.json, kiln/regmap/<side>/*.json and kiln/sigdb/<side>.json.
 EveryComponent adds a marker file for each other component stage.sh knows (admin, emf, samples, eml, shroudforge,
-enshwick, sfi) and judges their manifest entries the same way; their real files need the builds, so their paths are
+enshwick, greeneye, sfi) and judges their manifest entries the same way; their real files need the builds, so their paths are
 judged by the real kilnctl bundle create release.sh runs on the full stage.
 KILNCTL=<path to a built kilnctl>: also runs the real kilnctl bundle create on both stages (skipped otherwise; the
 same rule runs in Python either way). tools/check.sh sets it when it finds a built kilnctl; release.sh always does. KILN_STAGE_SH=<file>: gate another stage.sh (for example the one before
@@ -239,7 +239,7 @@ class StageBundle(unittest.TestCase):
 
 
 class EveryComponent(unittest.TestCase):
-    """The other components (admin, emf, samples, eml, shroudforge, enshwick, sfi): their manifest entries, judged on a
+    """The other components (admin, emf, samples, eml, shroudforge, enshwick, greeneye, sfi): their manifest entries, judged on a
     stage that has every one of them. Their real files come from the native, managed, Rust and GPL builds, so which paths
     they hold is not judged here: release.sh runs the real kilnctl bundle create on the full stage before the runtime
     zip, and lib/plugins.py check then requires every compatibility plugin in a default component for both sides."""
@@ -288,7 +288,7 @@ class EveryComponent(unittest.TestCase):
                           pre=[f'mkdir -p {d}', f'cp "{source}" {d}/fork-{source.name}'])
 
     def test_the_cut_knows_the_components(self):
-        for c in ("admin", "emf", "samples", "eml", "shroudforge", "enshwick", "sfi"):
+        for c in ("admin", "emf", "samples", "eml", "shroudforge", "enshwick", "greeneye", "sfi"):
             self.assertIn(c, self.extra, f"stage.sh's kiln-runtime.json writer no longer knows {c}: update this gate")
 
     def test_every_component_is_declared_and_well_formed(self):

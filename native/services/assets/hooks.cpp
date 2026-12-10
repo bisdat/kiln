@@ -758,14 +758,14 @@ bool sync_resource_hooks() {
     const bool want_data = (mask & (kResHookHandles | kResHookEverNew)) != 0;
     const bool want_key_of = (mask & kResHookEverNew) != 0;
     bool ok = lazy_sub(s.data_before, want_data, [] {
-        return gf::assets::resourceData::before(g_self, &on_data_before, 0, 0, "assets/ResourceData", &on_res_sub_disabled);
+        return gf::assets::resourceData::before<&on_data_before>(g_self, 0, 0, "assets/ResourceData", &on_res_sub_disabled);
     }, "lazy hook ResourceData failed to install: served resources are not read by the game (retried)");
     ok = lazy_sub(s.key_of_before, want_key_of, [] {
-        return gf::assets::resourceKeyOf::before(g_self, &on_key_of_before, 0, 0, "assets/ResourceKeyOf", &on_res_sub_disabled);
+        return gf::assets::resourceKeyOf::before<&on_key_of_before>(g_self, 0, 0, "assets/ResourceKeyOf", &on_res_sub_disabled);
     }, "lazy hook ResourceKeyOf failed to install: new resources are not handed out (retried)") && ok;
     const bool new_ok = want_new && s.data_before && s.key_of_before;
     ok = lazy_sub(s.by_key_before, new_ok, [] {
-        return gf::assets::resourceByKey::before(g_self, &on_by_key_before, 0, 0, "assets/ResourceByKey", &on_res_sub_disabled);
+        return gf::assets::resourceByKey::before<&on_by_key_before>(g_self, 0, 0, "assets/ResourceByKey", &on_res_sub_disabled);
     }, "lazy hook ResourceByKey failed to install: new resources are not handed out (retried)") && ok;
     ok = ok && new_ok == want_new;
     if (ok) g_res_hooks_note.store("", std::memory_order_release);
@@ -964,11 +964,11 @@ bool install_resource_hooks(std::string* why) {
         // mod's override or addition is served (the game reads resources often). ResourcesByType (a cold enumeration
         // whose handler returns at once without new resources) and ResourceInit stay subscribed. Boot still finds a
         // hook that cannot install, as before the hooks were lazy.
-        ok = prelink(gf::assets::resourceByKey::before(g_self, &on_by_key_before, 0, 0, "assets/ResourceByKey"), "ResourceByKey", &w) &&
-             prelink(gf::assets::resourceData::before(g_self, &on_data_before, 0, 0, "assets/ResourceData"), "ResourceData", &w) &&
-             prelink(gf::assets::resourceKeyOf::before(g_self, &on_key_of_before, 0, 0, "assets/ResourceKeyOf"), "ResourceKeyOf", &w) &&
-             sub_install(s.by_type_after, gf::assets::resourcesByType::after(g_self, &on_by_type_after, 0, 0, "assets/ResourcesByType", &on_res_sub_disabled), "ResourcesByType", &w) &&
-             sub_install(s.init_after, gf::assets::resourceInit::after(g_self, &on_init_after, 0, 0, "assets/ResourceInit"), "ResourceInit", &w);
+        ok = prelink(gf::assets::resourceByKey::before<&on_by_key_before>(g_self, 0, 0, "assets/ResourceByKey"), "ResourceByKey", &w) &&
+             prelink(gf::assets::resourceData::before<&on_data_before>(g_self, 0, 0, "assets/ResourceData"), "ResourceData", &w) &&
+             prelink(gf::assets::resourceKeyOf::before<&on_key_of_before>(g_self, 0, 0, "assets/ResourceKeyOf"), "ResourceKeyOf", &w) &&
+             sub_install(s.by_type_after, gf::assets::resourcesByType::after<&on_by_type_after>(g_self, 0, 0, "assets/ResourcesByType", &on_res_sub_disabled), "ResourcesByType", &w) &&
+             sub_install(s.init_after, gf::assets::resourceInit::after<&on_init_after>(g_self, 0, 0, "assets/ResourceInit"), "ResourceInit", &w);
         if (!ok) {
             s.by_type_after.reset();
             s.init_after.reset();
@@ -1051,8 +1051,8 @@ bool install_content_hooks(std::string* why) {
     }
     if (ok) {
         auto& s = subs();
-        ok = sub_install(s.cmap_after, gf::assets::kfcContentMap::after(g_self, &on_cmap_after, 0, 0, "assets/KfcContentMap"), "KfcContentMap", &w) &&
-             sub_install(s.io_create_override, gf::assets::asyncIoCreate::override_fn(g_self, &on_io_create_override, 0, 0, "assets/AsyncIoCreate"), "AsyncIoCreate", &w);
+        ok = sub_install(s.cmap_after, gf::assets::kfcContentMap::after<&on_cmap_after>(g_self, 0, 0, "assets/KfcContentMap"), "KfcContentMap", &w) &&
+             sub_install(s.io_create_override, gf::assets::asyncIoCreate::override_fn<&on_io_create_override>(g_self, 0, 0, "assets/AsyncIoCreate"), "AsyncIoCreate", &w);
         if (!ok) {
             s.io_create_override.reset();
             s.cmap_after.reset();
@@ -1108,8 +1108,8 @@ bool install_ui_hooks(std::string* why) {
               cst("assets/uitex.free_count", &Y.free_count, &w) & cst("assets/uitex.map", &Y.uitex_map, &w);
     if (ok) {
         auto& s = subs();
-        ok = sub_install(s.populate_after, gf::assets::uiTexturePopulate::after(g_self, &on_populate_after, 0, 0, "assets/UiTexturePopulate.after"), "UiTexturePopulate", &w) &&
-             sub_install(s.populate_before, gf::assets::uiTexturePopulate::before(g_self, &on_populate_before, 0, 0, "assets/UiTexturePopulate.before"), "UiTexturePopulate", &w);
+        ok = sub_install(s.populate_after, gf::assets::uiTexturePopulate::after<&on_populate_after>(g_self, 0, 0, "assets/UiTexturePopulate.after"), "UiTexturePopulate", &w) &&
+             sub_install(s.populate_before, gf::assets::uiTexturePopulate::before<&on_populate_before>(g_self, 0, 0, "assets/UiTexturePopulate.before"), "UiTexturePopulate", &w);
         if (!ok) {
             s.populate_before.reset();
             s.populate_after.reset();

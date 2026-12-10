@@ -52,3 +52,11 @@ export function blockedFile(e: Pick<KilnError, "detail"> | null | undefined): Bl
   const { path, osError } = b as Partial<BlockedFile>;
   return typeof path === "string" && path !== "" && typeof osError === "number" ? { path, osError } : null;
 }
+
+/** The part a failed install offers to leave out (kiln_manage::install::offer_without, `detail.withoutPart`): every file
+ *  Windows or an antivirus refused, or that was gone when read back, belongs to it (GreenEye support). Null otherwise. */
+export function withoutPart(e: Pick<KilnError, "detail"> | null | undefined): string | null {
+  const d = e?.detail;
+  const p = d && typeof d === "object" && !Array.isArray(d) ? (d as { withoutPart?: unknown }).withoutPart : undefined;
+  return typeof p === "string" && p !== "" ? p : null;
+}

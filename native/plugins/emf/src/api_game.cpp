@@ -28,22 +28,32 @@ bool in_server_cb(EmfWorld* w) {
     return w && reinterpret_cast<uintptr_t>(w) == g_api->world(KILN_WORLD_SERVER) && g_api->on_tick_thread();
 }
 bool is_server_world(EmfWorld* w) { return w && reinterpret_cast<uintptr_t>(w) == g_api->world(KILN_WORLD_SERVER); }
+bool is_world(EmfWorld* w, uintptr_t world) { return w && world && reinterpret_cast<uintptr_t>(w) == world; }
 KilnOwner owner_of(const Mod* m) { return m && m->owner ? m->owner : g_owner; }
 
 }  // namespace
 
-// a posted task that runs `f` on the tick thread (Pre of the next step)
+// a posted task that runs `f` on the tick thread (Pre of the next step); it is for the server world and session the
+// caller checked (read them session first, then world, as the core counts them: see tick.cpp), and is dropped (not
+// run) when another one is running by then
 namespace {
 struct Posted {
     std::function<void()> f;
+    std::function<void()> dropped;  // runs instead of `f` when the world or session changed (may be empty)
+    uintptr_t world;
+    uint32_t session;
 };
 void KILN_CALL posted_thunk(void* p) {
     std::unique_ptr<Posted> t(static_cast<Posted*>(p));
+    if (g_api->world(KILN_WORLD_SERVER) != t->world || server_session() != t->session) {
+        if (t->dropped) t->dropped();
+        return;
+    }
     t->f();
 }
 }  // namespace
-bool post_tick(std::function<void()> f) {
-    auto* t = new Posted{std::move(f)};
+bool post_tick(std::function<void()> f, uintptr_t world, uint32_t session, std::function<void()> dropped) {
+    auto* t = new Posted{std::move(f), std::move(dropped), world, session};
     if (g_api->post(g_owner, &posted_thunk, t) == KILN_OK) return true;
     delete t;
     return false;
@@ -548,7 +558,9 @@ bool send_lines(Mod* m, const char* fn, KilnOwner owner, KilnEntity to, const st
 // Plain chat uses kiln.chat's typed lines; SYSTEM uses its notices (no name, also with text chat off).
 // The queued call keeps both the mode and the package owner, and cannot speak into a later world/session.
 bool chat_tell(Mod* m, const char* fn, EmfWorld* w, uint32_t player, const char* text, bool system = false) {
-    if (!is_server_world(w)) return refuse(m, fn, "not a server world"), false;
+    const uint32_t session = server_session();  // before the world, as the core counts them
+    const uintptr_t world = g_api->world(KILN_WORLD_SERVER);
+    if (!is_world(w, world)) return refuse(m, fn, "not a server world"), false;
     if (!player) return refuse(m, fn, "no such player"), false;
     if (player != chat_host_player()) {
         if (!chat_available(m, fn, system)) return false;
@@ -563,17 +575,12 @@ bool chat_tell(Mod* m, const char* fn, EmfWorld* w, uint32_t player, const char*
     for (const auto& l : lines) mod_logf(m, KILN_LOG_INFO, "[tell %u] %s", player, l.c_str());
     const KilnOwner owner = owner_of(m);
     if (g_api->on_tick_thread()) return send_lines(m, fn, owner, player, lines, system);
-    const uint32_t session = server_session();
-    return post_tick([m, fn, owner, w, session, player, lines, system] {
-        if (!is_server_world(w) || server_session() != session) {
-            refuse(m, fn, "not sent: the world it was meant for is gone");
-            return;
-        }
-        send_lines(m, fn, owner, player, lines, system);
-    });
+    return post_tick([m, fn, owner, player, lines, system] { send_lines(m, fn, owner, player, lines, system); }, world, session,
+                     [m, fn] { refuse(m, fn, "not sent: the world it was meant for is gone"); });
 }
 
 bool chat_broadcast(Mod* m, const char* fn, const char* text, bool system = false) {
+    const uint32_t session = server_session();  // before the world, as the core counts them
     const uintptr_t world = g_api->world(KILN_WORLD_SERVER);
     if (!world) return refuse(m, fn, "this game hosts no world"), false;
     if (!chat_host_player() && !chat_available(m, fn, system)) return false;
@@ -582,14 +589,8 @@ bool chat_broadcast(Mod* m, const char* fn, const char* text, bool system = fals
     for (const auto& l : lines) mod_logf(m, KILN_LOG_INFO, "[broadcast] %s", l.c_str());
     const KilnOwner owner = owner_of(m);
     if (g_api->on_tick_thread()) return send_lines(m, fn, owner, 0, lines, system);
-    const uint32_t session = server_session();
-    return post_tick([m, fn, owner, world, session, lines, system] {
-        if (g_api->world(KILN_WORLD_SERVER) != world || server_session() != session) {
-            refuse(m, fn, "not sent: the world it was meant for is gone");
-            return;
-        }
-        send_lines(m, fn, owner, 0, lines, system);
-    });
+    return post_tick([m, fn, owner, lines, system] { send_lines(m, fn, owner, 0, lines, system); }, world, session,
+                     [m, fn] { refuse(m, fn, "not sent: the world it was meant for is gone"); });
 }
 
 bool api_chat_tell(EmfWorld* w, uint32_t player, const char* text) {
@@ -734,9 +735,12 @@ bool damage_now(Mod* m, uint32_t attacker, uint32_t target, int32_t amount) {
 bool api_damage(EmfWorld* w, uint32_t attacker, uint32_t target, int32_t amount) {
     Mod* m = caller_mod(_ReturnAddress());
     if (!S.combat) return unsupported(m, "damage", "kiln.combat is not available"), false;
-    if (!is_server_world(w) || amount <= 0 || !target) return refuse(m, "damage", "server world, target and amount > 0"), false;
+    const uint32_t session = server_session();  // before the world, as the core counts them
+    const uintptr_t world = g_api->world(KILN_WORLD_SERVER);
+    if (!is_world(w, world) || amount <= 0 || !target) return refuse(m, "damage", "server world, target and amount > 0"), false;
     if (g_api->on_tick_thread()) return damage_now(m, attacker, target, amount);
-    return post_tick([m, attacker, target, amount] { damage_now(m, attacker, target, amount); });
+    return post_tick([m, attacker, target, amount] { damage_now(m, attacker, target, amount); }, world, session,
+                     [m] { refuse(m, "damage", "not applied: the world it was meant for is gone", true); });
 }
 
 // ============================================================================================= teleport ======

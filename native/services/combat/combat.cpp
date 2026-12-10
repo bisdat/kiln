@@ -3158,12 +3158,12 @@ void sync_mid_hooks(bool force_disarm, bool fast_path) {
     // armed while any tl_fall_restore is still pending.
     if (want_fall_store && g_falls_ok.load(std::memory_order_relaxed) && !g_tap_subs.fall_store) {
         g_tap_subs.fall_store =
-            gf::combat::fallDamageInfliction::tap_fallStore::modify(g_owner, &hk_fall_store, 0, 0, "combat/FallStore");
+            gf::combat::fallDamageInfliction::tap_fallStore::modify<&hk_fall_store>(g_owner, 0, 0, "combat/FallStore");
         if (!log_mid(g_tap_subs.fall_store, "fall store")) g_falls_ok.store(false, std::memory_order_relaxed);
     }
     if (want_fall_check && g_falls_ok.load(std::memory_order_relaxed) && g_tap_subs.fall_store && !g_tap_subs.fall_check) {
         g_tap_subs.fall_check =
-            gf::combat::fallDamageInfliction::tap_fallCheck::observe(g_owner, &hk_fall_check, 0, 0, "combat/FallCheck");
+            gf::combat::fallDamageInfliction::tap_fallCheck::observe<&hk_fall_check>(g_owner, 0, 0, "combat/FallCheck");
         if (!log_mid(g_tap_subs.fall_check, "fall check")) {
             if (fall_restore_count() == 0) g_tap_subs.fall_store.reset();
             g_falls_ok.store(false, std::memory_order_relaxed);
@@ -3174,14 +3174,14 @@ void sync_mid_hooks(bool force_disarm, bool fast_path) {
 
     // Heal taps: only armed while KILN_COMBAT_HEAL has subscribers.
     if (want_heal && g_regen_ok.load(std::memory_order_relaxed) && !g_tap_subs.regen_add) {
-        g_tap_subs.regen_add = gf::combat::regenProgram::tap_regenAdd::modify(g_owner, &hk_regen, 0, 0, "combat/RegenAdd");
+        g_tap_subs.regen_add = gf::combat::regenProgram::tap_regenAdd::modify<&hk_regen>(g_owner, 0, 0, "combat/RegenAdd");
         if (!log_mid(g_tap_subs.regen_add, "regeneration add")) g_regen_ok.store(false, std::memory_order_relaxed);
     } else if (!want_heal && g_tap_subs.regen_add) {
         g_tap_subs.regen_add.reset();
     }
     if (want_heal && g_attr_ok.load(std::memory_order_relaxed) && !g_tap_subs.attr_record) {
         g_tap_subs.attr_record =
-            gf::combat::changeAttributeValue::tap_attrChangeRecord::observe(g_owner, &hk_attr, 0, 0, "combat/AttrChangeRecord");
+            gf::combat::changeAttributeValue::tap_attrChangeRecord::observe<&hk_attr>(g_owner, 0, 0, "combat/AttrChangeRecord");
         if (!log_mid(g_tap_subs.attr_record, "attribute change record")) g_attr_ok.store(false, std::memory_order_relaxed);
     } else if (!want_heal && g_tap_subs.attr_record) {
         g_tap_subs.attr_record.reset();
@@ -3202,15 +3202,15 @@ void install_mid_hooks() {
 
 bool install_hooks() {
     if (!g_hits_ok) return false;
-    auto c_after = gf::combat::hitConclusion::after(g_owner, &on_conclusion_after, 0, 0, "combat/HitConclusion");
-    auto c_before = c_after ? gf::combat::hitConclusion::before(g_owner, &on_conclusion_before, 0, 0, "combat/HitConclusion")
+    auto c_after = gf::combat::hitConclusion::after<&on_conclusion_after>(g_owner, 0, 0, "combat/HitConclusion");
+    auto c_before = c_after ? gf::combat::hitConclusion::before<&on_conclusion_before>(g_owner, 0, 0, "combat/HitConclusion")
                             : gf::Subscription{};
     if (!c_before || !c_after) {
         LOGE("hooking impact_hit_conclusion failed (before %d, after %d)", c_before.status(), c_after.status());
         return false;
     }
-    auto a_after = gf::combat::applyHit::after(g_owner, &on_apply_hit_after, 0, 0, "combat/ApplyHit");
-    auto a_before = a_after ? gf::combat::applyHit::before(g_owner, &on_apply_hit_before, 0, 0, "combat/ApplyHit")
+    auto a_after = gf::combat::applyHit::after<&on_apply_hit_after>(g_owner, 0, 0, "combat/ApplyHit");
+    auto a_before = a_after ? gf::combat::applyHit::before<&on_apply_hit_before>(g_owner, 0, 0, "combat/ApplyHit")
                             : gf::Subscription{};
     if (!a_before || !a_after) {
         LOGE("hooking applyHitToEntity failed (before %d, after %d)", a_before.status(), a_after.status());

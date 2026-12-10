@@ -393,7 +393,7 @@ void rebuild() {
     // the hook is in while anything can match
     if (hot->any && !g_hooked) {
         auto& sub = filter_snap_sub();
-        sub = gf::repl::snapshot::after(g_owner, &on_snapshot_after, 0, 0, "repl/filter Snapshot");
+        sub = gf::repl::snapshot::after<&on_snapshot_after>(g_owner, 0, 0, "repl/filter Snapshot");
         if (sub.ok()) {
             g_hooked = true;
             remap_hook_refused(false);

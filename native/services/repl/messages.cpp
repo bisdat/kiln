@@ -346,10 +346,10 @@ bool receive_on(uint8_t sides) {
 
 gf::Subscription subscribe_rx_site(int i, const char* label) {
     switch (i) {
-    case 0: return gf::net::serverReceive::tap_machineDispatch::modify(g_owner, &on_srv_machine_rx, -100, 0, label);
-    case 1: return gf::net::serverReceive::tap_playerDispatch::modify(g_owner, &on_srv_player_rx, -100, 0, label);
-    case 2: return gf::net::clientReceive::tap_machineDispatch::modify(g_owner, &on_cli_machine_rx, -100, 0, label);
-    case 3: return gf::net::clientReceive::tap_playerDispatch::modify(g_owner, &on_cli_player_rx, -100, 0, label);
+    case 0: return gf::net::serverReceive::tap_machineDispatch::modify<&on_srv_machine_rx>(g_owner, -100, 0, label);
+    case 1: return gf::net::serverReceive::tap_playerDispatch::modify<&on_srv_player_rx>(g_owner, -100, 0, label);
+    case 2: return gf::net::clientReceive::tap_machineDispatch::modify<&on_cli_machine_rx>(g_owner, -100, 0, label);
+    case 3: return gf::net::clientReceive::tap_playerDispatch::modify<&on_cli_player_rx>(g_owner, -100, 0, label);
     default: return gf::Subscription{};
     }
 }
@@ -397,8 +397,8 @@ void apply_hooks() {
     // send: install consumer (commit) before producer (alloc), and remove producer before consumer
     const bool want_send = g_send && any_hook(KILN_REPL_SEND, msg::kSideServer | msg::kSideClient);
     if (want_send && !g_send_in) {
-        subs.commit = gf::net::sessionCommit::before(g_owner, &on_commit_before, 0, 0, "repl/messages SessionCommit");
-        subs.alloc = subs.commit.ok() ? gf::net::sessionAlloc::after(g_owner, &on_alloc_after, 0, 0, "repl/messages SessionAlloc")
+        subs.commit = gf::net::sessionCommit::before<&on_commit_before>(g_owner, 0, 0, "repl/messages SessionCommit");
+        subs.alloc = subs.commit.ok() ? gf::net::sessionAlloc::after<&on_alloc_after>(g_owner, 0, 0, "repl/messages SessionAlloc")
                                       : gf::Subscription{};
         g_send_in = subs.alloc.ok() && subs.commit.ok();
         if (!g_send_in) {

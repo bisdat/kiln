@@ -62,3 +62,22 @@ export function partRows(b: RuntimeBundle | null, side: RunSide, receipt: Instal
   for (const c of inGame) if (!rows.some((r) => r.name === c)) rows.push({ name: c, state: "installed", part: null });
   return rows;
 }
+
+/** GreenEye support: its own part (kiln_manage::install::GREENEYE_PART), default on; players may leave it out (some
+ *  antivirus tools flag kiln-greeneye.dll, and Kiln works without it). */
+export const GREENEYE_PART = "greeneye";
+/** The file of the greeneye part (kiln_manage::install::GREENEYE_DLL). */
+export const GREENEYE_DLL = "kiln/plugins/kiln-greeneye.dll";
+
+/** "Install without <part>": what an install of `b` with no choice would put in, less `part` and the parts that need
+ *  it. Sent as an explicit choice, so the backend records `part` as turned off (runtime.deselected) and updates keep it
+ *  out until the player turns it on again. */
+export function partsWithout(b: RuntimeBundle, side: RunSide, receipt: InstallReceipt | null, part: string): string[] {
+  const parts = partsFor(b, side);
+  const drop = new Set([part]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const p of parts) if (!drop.has(p.name) && (p.requires ?? []).some((r) => drop.has(r))) { drop.add(p.name); grew = true; }
+  }
+  return resolveParts(b, side, receipt).filter((c) => !drop.has(c));
+}
