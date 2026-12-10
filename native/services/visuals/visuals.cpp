@@ -11,6 +11,7 @@
 #include "kiln_game_enum.hpp"
 #include "../owner_retire.h"
 #include "game_functions/content.g.h"
+#include "game_functions/items.g.h"
 #include "game_functions/visuals.g.h"
 #include "game_functions/world.g.h"
 #include "services/kiln_caps.h"
