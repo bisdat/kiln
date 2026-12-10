@@ -3172,48 +3172,62 @@ fn mods_made_before_the_game_update_are_named() {
 
 // ---------------------------------------------------------------- the game's own log (bugs-1206 K1, K3)
 
-/// Report somamint-1206 (part 2): the game's own enshrouded.log held the fatal that decided the case, but the report only
-/// scanned it. Its tail is in the zip now: the last 400 lines within 64 KiB, redacted as Kiln's logs (the home folder,
-/// Steam ids, addresses, and the players the game's own log lines name).
+/// The game's own enshrouded.log is included whole up to GAME_LOG_MAX (2 MiB), preserving startup headers,
+/// 'Receive building zones', and the end of the run, with full redaction. A runaway log larger than GAME_LOG_MAX
+/// keeps both the head (GAME_LOG_CAP_HEAD) and tail (GAME_LOG_CAP_TAIL) with a middle omission marker.
 #[test]
 fn the_game_logs_tail_is_bounded_and_redacted() {
     let f = Fx::healthy("game-log-tail");
-    // short lines: the line bound decides
+    // A realistic ~200 KiB log with 2000+ lines: must go into the zip whole from line 1 to EOF without truncation.
     let mut log = String::new();
+    log.push_str("[I 00:00:00,000] [app] Enshrouded version 0.8.0.0 build 27063612\n");
     log.push_str("[I 00:00:00,001] [server] Player 'Brambleheart' logged in with Permissions:\n");
-    for n in 0..1000 {
-        log.push_str(&format!("[I 00:00:{:02},{:03}] [graphics] step {n}\n", n / 1000, n % 1000));
+    log.push_str("[I 00:00:01,500] [zone] Receive building zones (16 zones)\n");
+    for n in 0..2500 {
+        log.push_str(&format!("[I 00:00:{:02},{:03}] [graphics] step {n:04} {}\n", (n / 1000) % 60, n % 1000, "a".repeat(45)));
     }
-    log.push_str("[I 00:00:09,264] [app] CommandLineParameters: /var/home/frostling/Games/Enshrouded/enshrouded.exe\n");
+    log.push_str("[I 00:00:09,264] [app] CommandLineParameters: /var/home/frostling/Games/Enshrouded/enshrouded.exe password=hunter2\n");
     log.push_str("[I 00:00:09,265] [online] Added peer 0(1) (steamid:76561198000000001) from 203.0.113.7:15636\n");
     log.push_str("[I 00:00:09,266] [server] Remove Entity for Player 'Brambleheart'\n");
     log.push_str("[X 00:00:09,625] No allocator set in BaseDynamicArray\n");
+    assert!(log.len() > 150 * 1024 && (log.len() as u64) < GAME_LOG_MAX, "realistic ~200 KiB log: {}", log.len());
     f.w("enshrouded.log", &log);
     let r = build(&f.input());
     let text = file(&r, "game/enshrouded.log").expect("the game's log is in the zip");
-    let mut lines = text.lines();
-    assert!(lines.next().unwrap().starts_with("... (older lines left out"), "{text}");
-    assert_eq!(lines.count(), GAME_LOG_LINES, "{text}");
+    assert!(!text.contains("left out"), "normal ~200 KiB log must not be truncated");
+    assert!(text.starts_with("[I 00:00:00,000] [app] Enshrouded version 0.8.0.0 build 27063612\n"), "line 1 preserved");
+    assert!(text.contains("Receive building zones (16 zones)\n"), "startup zone line preserved");
+    assert!(text.contains("step 0000 ") && text.contains("step 2499 "), "all middle lines preserved");
     assert!(text.ends_with("No allocator set in BaseDynamicArray\n"), "the end of the log stays");
-    assert!(!text.contains("step 0\n") && text.contains("step 999\n"), "the oldest lines go");
-    for gone in ["frostling", "76561198000000001", "203.0.113.7", "Brambleheart"] {
-        assert!(!text.contains(gone), "{gone}: {text}");
+    for gone in ["frostling", "76561198000000001", "203.0.113.7", "Brambleheart", "hunter2"] {
+        assert!(!text.contains(gone), "{gone} leaked");
     }
-    assert!(text.contains("<home>/Games") && text.contains("<steamid>") && text.contains("<ip>") && text.contains("Player '<player>'"), "{text}");
+    assert!(text.contains("<home>/Games") && text.contains("<steamid>") && text.contains("<ip>")
+        && text.contains("Player '<player>'") && text.contains("password=<redacted>"));
     // Kiln's group (support needs it, as the game-start log): not one the player leaves out
     assert_eq!(file_kind("game/enshrouded.log"), (FileGroup::Kiln, "game-log"));
     assert!(!excludable("game/enshrouded.log"));
     let c = contents(&r);
     let g = c.files.iter().find(|x| x.path == "game/enshrouded.log").unwrap();
     assert_eq!((g.group, g.about.as_str(), g.excludable), (FileGroup::Kiln, "game-log", false));
-    // long lines: the byte bound decides
-    let long: String = (0..2000).map(|n| format!("[I 00:00:00,000] [vulkan] {n:05} {}\n", "x".repeat(200))).collect();
-    f.w("enshrouded.log", &long);
+    // Runaway log exceeding GAME_LOG_MAX (2 MiB): capped with head + middle marker + tail preserved
+    let mut runaway = String::new();
+    runaway.push_str("[I 00:00:00,000] [app] Runaway header line 1\n");
+    runaway.push_str("[I 00:00:01,000] [zone] Receive building zones\n");
+    let pad = "x".repeat(200);
+    for n in 0..12_000 {
+        runaway.push_str(&format!("[I 00:00:00,000] [vulkan] {n:05} {pad}\n"));
+    }
+    assert!(runaway.len() as u64 > GAME_LOG_MAX + 256 * 1024, "must exceed GAME_LOG_MAX: {}", runaway.len());
+    f.w("enshrouded.log", &runaway);
     let r = build(&f.input());
     let text = file(&r, "game/enshrouded.log").unwrap();
-    assert!(text.len() as u64 <= GAME_LOG_MAX + 200, "{}", text.len());
-    assert!(text.lines().count() < GAME_LOG_LINES, "{}", text.lines().count());
-    assert!(text.ends_with(&format!("01999 {}\n", "x".repeat(200))));
+    assert!(text.len() as u64 <= GAME_LOG_MAX + 256, "{}", text.len());
+    assert!(text.starts_with("[I 00:00:00,000] [app] Runaway header line 1\n"), "head preserved");
+    assert!(text.contains("Receive building zones\n"), "startup line in head preserved");
+    assert!(text.contains("... (middle lines left out:"), "middle omission marker present");
+    assert!(!text.contains("05000 "), "middle lines omitted");
+    assert!(text.ends_with(&format!("11999 {pad}\n")), "tail preserved");
     // a short log goes whole, without a note
     f.w("enshrouded.log", "[I 00:00:00,001] [app] hello\n");
     assert_eq!(file(&build(&f.input()), "game/enshrouded.log"), Some("[I 00:00:00,001] [app] hello\n"));
@@ -3339,7 +3353,7 @@ fn review_k1k3_game_log_drops_a_cut_line_without_a_newline() {
     let r = build(&f.input());
     let text = file(&r, "game/enshrouded.log").unwrap();
     assert!(!text.contains("PrivateSuffix"), "cut player name escaped: {text}");
-    assert!(text.starts_with("... (older lines left out"));
+    assert!(text.starts_with("... (middle lines left out:"), "{text}");
 }
 
 #[test]
@@ -3499,15 +3513,14 @@ fn startup_log(session_lines: usize) -> String {
     l
 }
 
-/// The game's startup graphics lines are in the zip even when the session after them is long: the verdicts of the
-/// log's first seconds (the GPU's vendor id, "Skipping DLSS on non-Nvidia GPU") that the last 400 lines never hold.
+/// The game's startup graphics lines stay in their own summary file beside the full game log.
 #[test]
 fn the_game_logs_startup_graphics_lines_are_kept_beside_its_tail() {
     let f = Fx::healthy("gfx-startup");
     f.w("enshrouded.log", startup_log(3000));
     let r = build(&f.input());
-    let tail = file(&r, "game/enshrouded.log").expect("the tail is there as before");
-    assert!(!tail.contains("Skipping DLSS"), "the tail is the last 400 lines: {tail}");
+    let full = file(&r, "game/enshrouded.log").expect("the full game log is in the zip");
+    assert!(full.contains("Skipping DLSS") && full.contains("play 2999"), "normal ~120 KiB log stays whole");
     let text = file(&r, "game/enshrouded-startup-graphics.txt").expect("the startup lines are in the zip");
     assert!(text.starts_with("The game's startup graphics lines"), "labelled on the first line: {text}");
     for kept in ["Starting device enumeration", "Vulkan device 0 (AMD Custom GPU 0932 (RADV VANGOGH)):", "- vendor id     : 0x00001002",
@@ -3538,19 +3551,35 @@ fn the_game_logs_startup_graphics_lines_are_kept_beside_its_tail() {
     assert!(file(&build(&input), "game/enshrouded-startup-graphics.txt").is_some());
 }
 
-/// The scan of the log's end is 4 MiB: the start of a larger log is out of that window, and still read from its start.
+/// A runaway log larger than the 4 MiB scan window keeps both head and tail in game/enshrouded.log,
+/// redacts player names that only appeared in the startup head (outside the 4 MiB tail scan), and still
+/// populates game/enshrouded-startup-graphics.txt from the start of the file.
 #[test]
 fn the_startup_graphics_lines_of_a_log_larger_than_the_scan_window_are_read_from_its_start() {
     let f = Fx::healthy("gfx-startup-big");
     let mut log = startup_log(0);
+    log.push_str("[I 00:00:02,100] [zone] Receive building zones (early startup)\n");
+    log.push_str("[I 00:00:02,200] [server] Player 'EarlyHeadGuest' logged in with Permissions:\n");
+    log.push_str("[I 00:00:02,300] [app] greeting EarlyHeadGuest from /var/home/frostling/saves\n");
     let filler = format!("[I 00:01:00,000] [app] {}\n", "x".repeat(100));
     log.push_str(&filler.repeat(GAME_LOG_SCAN_MAX as usize / filler.len() + 1000));
     assert!(log.len() as u64 > GAME_LOG_SCAN_MAX + 64 * 1024, "the start is out of the scan window: {}", log.len());
+    log.push_str("[I 00:08:59,000] [server] Player 'LateTailGuest' logged in with Permissions:\n");
+    log.push_str("[I 00:08:59,500] [app] goodbye LateTailGuest from 203.0.113.9\n");
     log.push_str("[I 00:09:00,000] [graphics] a line at the very end\n");
     f.w("enshrouded.log", &log);
     let r = build(&f.input());
-    let tail = file(&r, "game/enshrouded.log").unwrap();
-    assert!(tail.contains("a line at the very end") && !tail.contains("Skipping DLSS"), "{}", tail.len());
+    let capped = file(&r, "game/enshrouded.log").unwrap();
+    assert!(capped.len() as u64 <= GAME_LOG_MAX + 256, "{}", capped.len());
+    assert!(capped.contains("Skipping DLSS on non-Nvidia GPU") && capped.contains("Receive building zones (early startup)"),
+        "head preserved in capped runaway log");
+    assert!(capped.contains("... (middle lines left out:"), "middle omission marker present");
+    assert!(capped.contains("a line at the very end"), "tail preserved in capped runaway log");
+    for gone in ["EarlyHeadGuest", "LateTailGuest", "frostling", "203.0.113.9"] {
+        assert!(!capped.contains(gone), "{gone} leaked in capped runaway log");
+    }
+    assert!(capped.contains("greeting <player> from <home>/saves"), "head player name redacted outside login line too");
+    assert!(capped.contains("goodbye <player> from <ip>"), "tail player name and IP redacted");
     let text = file(&r, "game/enshrouded-startup-graphics.txt").expect("read from the start of the file");
     assert!(text.contains("Skipping DLSS on non-Nvidia GPU") && text.contains("- vendor id     : 0x00001002"), "{text}");
     assert!(!text.contains("a line at the very end"), "only the start of the log: {text}");

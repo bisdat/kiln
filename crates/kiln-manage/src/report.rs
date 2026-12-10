@@ -13,8 +13,8 @@
 //!
 //! Layout of the zip: `summary.txt` (for a forum post), `report.json` (findings and failed sections), `game/<path>`
 //! (tails of kiln.log, proxy.log, eml.log, tick-stats.jsonl, shroudlink_client.log, the game's own enshrouded.log or
-//! logs/enshrouded_server.log ([`GAME_LOGS`]) and the graphics lines at the start of the client's log
-//! ([`STARTUP_GRAPHICS_FILE`]), XHL-Core's XHL-Native-Plugin-Host.log,
+//! logs/enshrouded_server.log ([`GAME_LOGS`], included whole up to [`GAME_LOG_MAX`], else head + tail) and the graphics
+//! lines at the start of the client's log ([`STARTUP_GRAPHICS_FILE`]), XHL-Core's XHL-Native-Plugin-Host.log,
 //! other mods' logs in the game folder (BuildingTools.log, shroudlink.log, auto-loot-plus.log: OTHER_MOD_LOGS; Advanced Terrain
 //! Edit's AdvancedTerrainEdit/*.log: FOLDER_MOD_LOGS), the newest crash
 //! report; `kiln/state/*.json`, `kiln/state/overlay-start.guard`, `kiln/profile.json`,
@@ -45,17 +45,19 @@ pub const SMALL_LOG_MAX: u64 = 192 * 1024;
 pub const TICK_STATS_MAX: u64 = 1024 * 1024;
 /// The newest crash report.
 pub const CRASH_MAX: u64 = 64 * 1024;
-/// (0.2.0-dev.32.24) Tail of the game's own log ([`GAME_LOGS`]) in the zip: at most this many bytes, and of those the
-/// last [`GAME_LOG_LINES`] lines. Its end is where the game says why it stopped (report somamint-1206).
-pub const GAME_LOG_MAX: u64 = 64 * 1024;
-pub const GAME_LOG_LINES: usize = 400;
+/// Safety cap for the game's own log ([`GAME_LOGS`]) in the zip. Normal logs (~150-500 KiB) are included whole from
+/// line 1 to EOF (preserving startup headers, 'Receive building zones', and the end of the run). Only a runaway log
+/// larger than this is capped, keeping [`GAME_LOG_CAP_HEAD`] from the start and [`GAME_LOG_CAP_TAIL`] from the end.
+pub const GAME_LOG_MAX: u64 = 2 << 20;
+/// Head bytes preserved when a runaway game log exceeds [`GAME_LOG_MAX`].
+pub const GAME_LOG_CAP_HEAD: u64 = 512 * 1024;
+/// Tail bytes preserved when a runaway game log exceeds [`GAME_LOG_MAX`].
+pub const GAME_LOG_CAP_TAIL: u64 = GAME_LOG_MAX - GAME_LOG_CAP_HEAD;
 /// The game's own log: the client's `enshrouded.log` in the game folder, a dedicated server's `logs/enshrouded_server.log`.
 pub const GAME_LOGS: [&str; 2] = ["enshrouded.log", "logs/enshrouded_server.log"];
-/// (support-report-gfx, after 0.2.0-dev.32.25) The game says what it found of the player's graphics (the Vulkan devices, the
-/// vendor ids, whether DLSS, XeSS and the others are on) in the first lines of its log, which a log's tail ([`GAME_LOG_LINES`])
-/// drops after a few minutes of play (report somamint-1207: the DLSS verdict was missing). So the client's log is read
-/// from its start as well, this many bytes of it, and its `[graphics]`, `[render]` and `[vulkan]` lines go into
-/// [`STARTUP_GRAPHICS_FILE`].
+/// (support-report-gfx, after 0.2.0-dev.32.25) Distilled startup graphics summary of the client's log: the Vulkan
+/// devices, vendor ids, and DLSS/XeSS/FSR decisions from its first [`GAME_LOG_HEAD_MAX`] bytes, with extension and
+/// memory lists removed, written to [`STARTUP_GRAPHICS_FILE`].
 pub const GAME_LOG_HEAD_MAX: u64 = 256 * 1024;
 /// At most this many of those lines, the first ones, with their lists of extensions, features and memory left out
 /// ([`startup_graphics`]).
@@ -1406,10 +1408,15 @@ struct GameLog {
 }
 
 struct GameLogContent {
+    /// Complete lines of the last [`GAME_LOG_SCAN_MAX`] bytes (the whole file when `<= GAME_LOG_SCAN_MAX`), reused
+    /// for findings, player-name collection, and the zip attachment when `!truncated`.
     text: String,
     /// (support-report-gfx) The start of the client's log: its first [`GAME_LOG_HEAD_MAX`] bytes, whole lines only (empty
-    /// for a server's log). The scan window above reaches only its last [`GAME_LOG_SCAN_MAX`] bytes.
+    /// for a server's log).
     head: String,
+    /// Set only when `truncated` (file exceeded [`GAME_LOG_MAX`]): first [`GAME_LOG_CAP_HEAD`] bytes, whole lines only.
+    report_head: String,
+    /// Set only when `truncated` (file exceeded [`GAME_LOG_MAX`]): last [`GAME_LOG_CAP_TAIL`] bytes, whole lines only.
     report_tail: String,
     truncated: bool,
     modified: Option<SystemTime>,
@@ -1497,24 +1504,53 @@ fn read_game_log(game: &Path, name: &str) -> std::result::Result<Option<GameLogC
     if !m.is_file() {
         return Err("not a file".into());
     }
-    // the client's startup lines (STARTUP_GRAPHICS_FILE), from the same handle and the same sampled length as the tail
-    let head = if name == GAME_LOGS[0] {
-        let mut b = Vec::new();
-        (&mut f).take(m.len().min(GAME_LOG_HEAD_MAX)).read_to_end(&mut b).map_err(|e| e.to_string())?;
-        game_log_text(&b, false)
+    let len = m.len();
+    let client = name == GAME_LOGS[0];
+    if len <= GAME_LOG_SCAN_MAX {
+        let mut bytes = Vec::new();
+        f.take(len).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        let head = if client {
+            game_log_text(&bytes[..bytes.len().min(GAME_LOG_HEAD_MAX as usize)], false)
+        } else {
+            String::new()
+        };
+        let (report_head, report_tail, truncated) = if bytes.len() as u64 > GAME_LOG_MAX {
+            let head_end = GAME_LOG_CAP_HEAD as usize;
+            let tail_start = bytes.len() - GAME_LOG_CAP_TAIL as usize;
+            (game_log_text(&bytes[..head_end], false), game_log_text(&bytes[tail_start..], true), true)
+        } else {
+            (String::new(), String::new(), false)
+        };
+        return Ok(Some(GameLogContent {
+            text: game_log_text(&bytes, false),
+            head,
+            report_head,
+            report_tail,
+            truncated,
+            modified: m.modified().ok(),
+        }));
+    }
+    // Larger than GAME_LOG_SCAN_MAX (also > GAME_LOG_MAX): read the startup head first, then seek to the scan tail,
+    // all through the same pinned handle and within the sampled length.
+    let mut head_bytes = Vec::new();
+    (&mut f).take(GAME_LOG_CAP_HEAD).read_to_end(&mut head_bytes).map_err(|e| e.to_string())?;
+    let head = if client {
+        game_log_text(&head_bytes[..head_bytes.len().min(GAME_LOG_HEAD_MAX as usize)], false)
     } else {
         String::new()
     };
-    let start = m.len().saturating_sub(GAME_LOG_SCAN_MAX);
+    let report_head = game_log_text(&head_bytes, false);
+    let start = len - GAME_LOG_SCAN_MAX;
     f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
-    f.take(m.len() - start).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    let report_start = bytes.len().saturating_sub(GAME_LOG_MAX as usize);
+    f.take(len - start).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    let tail_start = bytes.len().saturating_sub(GAME_LOG_CAP_TAIL as usize);
     Ok(Some(GameLogContent {
-        text: game_log_text(&bytes, start > 0),
+        text: game_log_text(&bytes, true),
         head,
-        report_tail: game_log_text(&bytes[report_start..], start > 0 || report_start > 0),
-        truncated: start > 0 || report_start > 0,
+        report_head,
+        report_tail: game_log_text(&bytes[tail_start..], true),
+        truncated: true,
         modified: m.modified().ok(),
     }))
 }
@@ -1620,14 +1656,6 @@ fn head(path: &Path, max: u64) -> std::result::Result<Option<(Vec<u8>, bool)>, S
     let cut = buf.len() as u64 > max;
     buf.truncate(max as usize);
     Ok(Some((buf, cut)))
-}
-
-/// The last `n` lines of `text` (n > 0), and whether older lines were left out.
-fn last_lines(text: &str, n: usize) -> (&str, bool) {
-    match text.strip_suffix('\n').unwrap_or(text).rmatch_indices('\n').nth(n.saturating_sub(1)) {
-        Some((at, _)) => (&text[at + 1..], true),
-        None => (text, false),
-    }
 }
 
 /// `<kind> <size> <modified> <path>` lines, `depth` levels below `root` (symlinks are listed, never followed).
@@ -2104,15 +2132,27 @@ impl Ctx<'_> {
         let _ = self.add_tail_result(name, &read, max);
     }
 
-    /// (0.2.0-dev.32.24) The game's own log ([`GAME_LOGS`]): its last [`GAME_LOG_LINES`] lines within [`GAME_LOG_MAX`],
-    /// redacted as every file.
+    /// The game's own log ([`GAME_LOGS`]): included whole up to [`GAME_LOG_MAX`], else first [`GAME_LOG_CAP_HEAD`] and
+    /// last [`GAME_LOG_CAP_TAIL`] bytes with a middle omission marker, redacted as every file.
     fn add_game_log(&mut self, log: &GameLog) {
         match &log.content {
             Ok(Some(t)) => {
-                let (text, fewer) = last_lines(&t.report_tail, GAME_LOG_LINES);
-                let note = (t.truncated || fewer).then(|| format!("... (older lines left out: the last {GAME_LOG_LINES} lines within {} only)",
-                    crate::util::human_size(GAME_LOG_MAX)));
-                self.add_log_text(&format!("game/{}", log.name), text, note.as_deref());
+                let path = format!("game/{}", log.name);
+                if !t.truncated {
+                    self.add_log_text(&path, &t.text, None);
+                } else {
+                    let marker = format!(
+                        "... (middle lines left out: log exceeded {}; first {} and last {} kept)\n",
+                        crate::util::human_size(GAME_LOG_MAX),
+                        crate::util::human_size(GAME_LOG_CAP_HEAD),
+                        crate::util::human_size(GAME_LOG_CAP_TAIL),
+                    );
+                    let mut combined = String::with_capacity(t.report_head.len() + marker.len() + t.report_tail.len());
+                    combined.push_str(&t.report_head);
+                    combined.push_str(&marker);
+                    combined.push_str(&t.report_tail);
+                    self.add_log_text(&path, &combined, None);
+                }
             }
             Ok(None) => {}
             Err(e) => self.err(&format!("game/{}", log.name), format!("could not read: {e}")),
@@ -2133,7 +2173,7 @@ impl Ctx<'_> {
         }
         let note = format!(
             "The game's startup graphics lines: the first {} [graphics], [render] and [vulkan] lines of {} (read from its first {}; {left} left out). \
-             The end of the log is in game/{}.",
+             The game's log is in game/{}.",
             g.kept, log.name, crate::util::human_size(GAME_LOG_HEAD_MAX), log.name);
         self.add_text(STARTUP_GRAPHICS_FILE, &g.text, Some(&note));
     }
@@ -2192,6 +2232,9 @@ pub fn build(input: &ReportInput) -> Report {
     }
     for log in game_logs.iter().flatten() {
         if let Ok(Some(t)) = &log.content {
+            if !t.report_head.is_empty() {
+                red.add_players_from(&t.report_head);
+            }
             red.add_players_from(&t.text);
         }
     }
@@ -3743,8 +3786,8 @@ fn sf_report_versions(cx: &mut Ctx, game: &Path, root: &str) -> Vec<(crate::shro
     mods
 }
 
-/// The game's own log is read this far for the findings below (and the players it names); the zip has only its tail
-/// ([`GAME_LOG_MAX`], [`Ctx::add_game_log`]).
+/// The game's own log is scanned up to this far from the end for the findings below (and the players it names);
+/// the zip keeps the whole log up to [`GAME_LOG_MAX`], or head + tail beyond that ([`Ctx::add_game_log`]).
 const GAME_LOG_SCAN_MAX: u64 = 4 << 20;
 
 /// The game's fatal while it sets up its game data (its template infos, after the data files loaded and before a save
