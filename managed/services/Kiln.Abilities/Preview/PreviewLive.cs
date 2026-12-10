@@ -392,44 +392,85 @@ internal static class PreviewCasterReader
 
     /// <summary>Find owned instances of <paramref name="spell"/> across the caster's spell slot, own inventories, and mod
     /// player storages registered with <see cref="Items.RegisterPlayerStorage"/>.</summary>
-    internal static (int? Unlocked, string? Why) ReadOwnedSpellUnlocked(EntityId actor, ItemId spell, int spellRank)
+    internal static (int? Unlocked, string? Why) ReadOwnedSpellUnlocked(EntityId actor, ItemId spell, int spellRank) =>
+        ReadOwnedSpellUnlocked(actor, spell, spellRank, Items.Read, Items.PlayerStorages.Of,
+            r => ItemInstances.Read(r) is { } info ? (info.Record.Level, info.Record.PerksUnlocked) : null);
+
+    /// <summary>The reason <see cref="ReadOwnedSpellUnlocked(EntityId, ItemId, int)"/> gives when no instance was found and
+    /// one of the places it looks in could not be read.</summary>
+    internal const string OwnedSpellUnreadable =
+        "which perks of a spell that is not equipped are unlocked is not known (one of the caster's inventories or storages could not be read)";
+
+    // A read of one place the caster's spells may lie in failed (kiln#253): the capability is off, the game said no
+    // (InvalidOperationException "... failed (rc)"), or kiln.items cannot read the world yet. That place does not count;
+    // the preview goes on (a refusal or a gap is a result, PreviewSpell never throws for it).
+    private static bool Unreadable(Exception e) => e is NotSupportedException or InvalidOperationException;
+
+    /// <summary>As <see cref="ReadOwnedSpellUnlocked(EntityId, ItemId, int)"/>, reading each holder with
+    /// <paramref name="read"/> (<see cref="Items.Read"/>), the caster's storages with <paramref name="storages"/>
+    /// (<see cref="Items.PlayerStorages.Of"/>) and an item's level and unlocked perks with <paramref name="instance"/>
+    /// (item instances; the tests pass their own, the test kit models none).</summary>
+    internal static (int? Unlocked, string? Why) ReadOwnedSpellUnlocked(EntityId actor, ItemId spell, int spellRank,
+        Func<EntityId, InventoryContents?> read, Func<EntityId, IReadOnlyList<PlayerStorageInfo>> storages,
+        Func<ItemInstanceRef, (int Level, int PerksUnlocked)?> instance)
     {
         var list = new List<OwnedSpellCandidate>();
+        var failed = false;
+        void Failed(Exception e)
+        {
+            if (e is not KilnUnavailableException) failed = true;  // a capability that is off: nothing there to count
+        }
         void AddRef(ItemInstanceRef r, bool isEquipped)
         {
             if (r.IsNone || r.Item != spell) return;
-            if (ItemInstances.Read(r) is { } info)
-                list.Add(new OwnedSpellCandidate(r.Entity.Id, info.Record.Level, info.Record.PerksUnlocked, isEquipped));
+            try
+            {
+                if (instance(r) is { } info)
+                    list.Add(new OwnedSpellCandidate(r.Entity.Id, info.Level, info.PerksUnlocked, isEquipped));
+            }
+            catch (Exception e) when (Unreadable(e))
+            {
+                Failed(e);
+            }
         }
         try
         {
             AddRef(Items.Equipped(actor, EquipmentSlot.Spell), true);
         }
-        catch (KilnUnavailableException)
+        catch (Exception e) when (Unreadable(e))
         {
+            Failed(e);
         }
         void ScanHolder(EntityId holder)
         {
+            // a permanent PARKED row (a key no mod has registered now) has no holder: nothing to read
+            if (holder.IsNone) return;
             try
             {
-                if (Items.Read(holder) is not { } inv) return;
+                if (read(holder) is not { } inv) return;
                 foreach (var s in inv.Slots)
                     if (s.Item == spell && !s.Ref.IsNone) AddRef(s.Ref, false);
             }
-            catch (KilnUnavailableException)
+            catch (Exception e) when (Unreadable(e))
             {
+                Failed(e);
             }
         }
         ScanHolder(actor);
+        IReadOnlyList<PlayerStorageInfo> rows;
         try
         {
-            foreach (var st in Items.PlayerStorages.Of(actor))
-                ScanHolder(st.Holder);
+            rows = storages(actor);
         }
-        catch (KilnUnavailableException)
+        catch (Exception e) when (Unreadable(e))
         {
+            Failed(e);
+            rows = [];
         }
-        return ResolveOwnedSpellUnlocked(list, spellRank);
+        foreach (var st in rows)
+            ScanHolder(st.Holder);
+        var owned = ResolveOwnedSpellUnlocked(list, spellRank);
+        return owned is { Unlocked: null, Why: null } && failed ? (null, OwnedSpellUnreadable) : owned;
     }
 
     // Equipment.equipmentImpacts (keen::ecs::ItemImpact): the item, its own impact entity, its perk entities and ids, its gem's
