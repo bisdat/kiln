@@ -1,6 +1,69 @@
 {
   "released": [
     {
+      "version": "0.2.0-dev.32.35",
+      "date": "2026-12-10",
+      "title": "Launcher MCP server, quiet mode, villager combat & visuals polish, dual-pane scroll fix, container blocks, and Mod API 0.2.54",
+      "summary": "Adds a built-in opt-in launcher MCP server, a quiet setting to hide Kiln's in-game menu entry, fixes dual-pane chest/station mouse-wheel scrolling (#206), upgrades support reports and tick-stats, fixes villager combat scaling, weapon visuals, downed poses and running animations, fixes container blocks (#245) and item/prop Tint colors, and ships Mod API 0.2.54 (persistent item IDs #247, crash-recoverable paid item changes #248, instance-aware tooltips #249, and armour colour overrides + color picker).",
+      "patch": true,
+      "features": [
+        {
+          "title": "Built-in launcher MCP server for AI assistants",
+          "text": "Opt-in under Settings > Advanced > AI assistants: lets Claude Code, Claude Desktop or another MCP client inspect status, redacted logs, mods and servers and make changes, while every destructive action or external package prompts inside the launcher with No as default.",
+          "area": "launcher",
+          "kind": "new"
+        },
+        {
+          "title": "Quiet mode: hide Kiln's in-game menu entry",
+          "text": "An accessibility setting in the launcher and in-game settings hides Kiln's pause-menu entry and badges while keeping a keybind and launcher toggle to get back in.",
+          "area": "core",
+          "kind": "new",
+          "gamePending": true
+        },
+        {
+          "title": "Dual-pane chest and station mouse-wheel scrolling fixed (#206)",
+          "text": "Scrolling the mouse wheel on chest and crafting-station transfer screens now moves only the hovered pane (and neither pane in the gap) while keeping gamepad, keyboard navigation, and scrollbar dragging intact.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Fuller support reports and tick-stats hook breakdowns",
+          "text": "Support reports keep the full redacted enshrouded.log (up to 2 MiB under a 7.5 MiB report budget, packing small Kiln files first), and tick-stats logs per-minute hook totals alongside a 25 ms slow-step cutoff.",
+          "area": "launcher",
+          "kind": "improved"
+        },
+        {
+          "title": "Villager combat: HealthFactor rescale, held weapons, downed poses, and Run animation",
+          "text": "Same-level VillagerFightOptions.HealthFactor updates now rescale cleanly, Visuals.Set(MainHand/Shield) renders weapons in villagers' hands on vanilla and Kiln clients, downed villagers play Die_FullBody -> Death_Loop without sliding or StopGuardingEvent spam, and combat villagers smoothly run instead of sliding in Walk.",
+          "area": "api",
+          "kind": "improved",
+          "gamePending": true
+        },
+        {
+          "title": "Armour colour overrides, UiDraw.ColorPicker, and Tint colour fix",
+          "text": "Mods can tint armour slots and individual item instances (VisualColors, Visuals.SetItemColors) with an interactive UiDraw.ColorPicker widget, and Kiln.Blocks item/prop Tint no longer swaps red and blue.",
+          "area": "api",
+          "kind": "new",
+          "gamePending": true
+        },
+        {
+          "title": "Container blocks: craftingStock, areaDeposit, persistent slots, and opt-in windowTitle (#245)",
+          "text": "ContainerBlock supports direct craftingStock/areaDeposit fields, opt-in windowTitle (never overwriting player renames), writes InventorySetupOverwrite so slot counts hold, adopts block containers into the storage registry, and eliminates the VfxComponentResource.vfx self-conflict warning.",
+          "area": "api",
+          "kind": "improved",
+          "gamePending": true
+        },
+        {
+          "title": "Persistent item IDs, crash-recoverable paid mutations, and instance-aware tooltips (Mod API 0.2.54, #247-#249)",
+          "text": "Adds ItemUid (GetUid/FindUid/ParkedUids/ClaimUid/DiscardUid), PaidChanges.Apply with crash recovery across restarts, and opt-in Ui.Tooltip.AddInstanceLines/AddInstanceValues + Ui.Values.InstanceItemBar for per-instance tooltips and bars.",
+          "area": "api",
+          "kind": "new",
+          "gamePending": true
+        }
+      ]
+    },
+    {
       "version": "0.2.0-dev.32.34",
       "date": "2026-12-09",
       "title": "Docker server image, save export/import, Windows start fix, scrolling fix and enemy bar controls",
@@ -6176,71 +6239,8 @@
   ],
   "upcoming": [
     {
-      "version": "0.2.0-dev.32.35",
-      "status": "next",
-      "title": "Launcher MCP server, quiet mode, villager combat & visuals polish, dual-pane scroll fix, container blocks, and Mod API 0.2.54",
-      "summary": "Adds a built-in opt-in launcher MCP server, a quiet setting to hide Kiln's in-game menu entry, fixes dual-pane chest/station mouse-wheel scrolling (#206), upgrades support reports and tick-stats, fixes villager combat scaling, weapon visuals, downed poses and running animations, fixes container blocks (#245) and item/prop Tint colors, and ships Mod API 0.2.54 (persistent item IDs #247, crash-recoverable paid item changes #248, instance-aware tooltips #249, and armour colour overrides + color picker).",
-      "patch": true,
-      "features": [
-        {
-          "title": "Built-in launcher MCP server for AI assistants",
-          "text": "Opt-in under Settings > Advanced > AI assistants: lets Claude Code, Claude Desktop or another MCP client inspect status, redacted logs, mods and servers and make changes, while every destructive action or external package prompts inside the launcher with No as default.",
-          "area": "launcher",
-          "kind": "new"
-        },
-        {
-          "title": "Quiet mode: hide Kiln's in-game menu entry",
-          "text": "An accessibility setting in the launcher and in-game settings hides Kiln's pause-menu entry and badges while keeping a keybind and launcher toggle to get back in.",
-          "area": "core",
-          "kind": "new",
-          "gamePending": true
-        },
-        {
-          "title": "Dual-pane chest and station mouse-wheel scrolling fixed (#206)",
-          "text": "Scrolling the mouse wheel on chest and crafting-station transfer screens now moves only the hovered pane (and neither pane in the gap) while keeping gamepad, keyboard navigation, and scrollbar dragging intact.",
-          "area": "core",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Fuller support reports and tick-stats hook breakdowns",
-          "text": "Support reports keep the full redacted enshrouded.log (up to 2 MiB under a 7.5 MiB report budget, packing small Kiln files first), and tick-stats logs per-minute hook totals alongside a 25 ms slow-step cutoff.",
-          "area": "launcher",
-          "kind": "improved"
-        },
-        {
-          "title": "Villager combat: HealthFactor rescale, held weapons, downed poses, and Run animation",
-          "text": "Same-level VillagerFightOptions.HealthFactor updates now rescale cleanly, Visuals.Set(MainHand/Shield) renders weapons in villagers' hands on vanilla and Kiln clients, downed villagers play Die_FullBody -> Death_Loop without sliding or StopGuardingEvent spam, and combat villagers smoothly run instead of sliding in Walk.",
-          "area": "api",
-          "kind": "improved",
-          "gamePending": true
-        },
-        {
-          "title": "Armour colour overrides, UiDraw.ColorPicker, and Tint colour fix",
-          "text": "Mods can tint armour slots and individual item instances (VisualColors, Visuals.SetItemColors) with an interactive UiDraw.ColorPicker widget, and Kiln.Blocks item/prop Tint no longer swaps red and blue.",
-          "area": "api",
-          "kind": "new",
-          "gamePending": true
-        },
-        {
-          "title": "Container blocks: craftingStock, areaDeposit, persistent slots, and opt-in windowTitle (#245)",
-          "text": "ContainerBlock supports direct craftingStock/areaDeposit fields, opt-in windowTitle (never overwriting player renames), writes InventorySetupOverwrite so slot counts hold, adopts block containers into the storage registry, and eliminates the VfxComponentResource.vfx self-conflict warning.",
-          "area": "api",
-          "kind": "improved",
-          "gamePending": true
-        },
-        {
-          "title": "Persistent item IDs, crash-recoverable paid mutations, and instance-aware tooltips (Mod API 0.2.54, #247-#249)",
-          "text": "Adds ItemUid (GetUid/FindUid/ParkedUids/ClaimUid/DiscardUid), PaidChanges.Apply with crash recovery across restarts, and opt-in Ui.Tooltip.AddInstanceLines/AddInstanceValues + Ui.Values.InstanceItemBar for per-instance tooltips and bars.",
-          "area": "api",
-          "kind": "new",
-          "gamePending": true
-        }
-      ]
-    },
-    {
       "version": "0.2.0-dev.33",
-      "status": "planned",
+      "status": "next",
       "title": "Attach, drive and move anything",
       "summary": "The engine pieces that make mounts and vehicles possible: attachments, player-driven creatures, movement modes with flight, animations from code, bodies of any shape and cameras per entity. Mods decide how their mounts behave.",
       "features": [
