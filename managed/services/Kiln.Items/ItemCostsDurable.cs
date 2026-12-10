@@ -29,7 +29,24 @@ public static unsafe partial class ItemCosts
         /// receipts), so a request id is never looked up before the save's receipts are back.</summary>
         internal static Action? Open;
 
+        /// <summary>Kiln.Saves: true while the world's data is not read yet (its writer is busy with the folder): a cost
+        /// is refused (Busy) rather than looked up without the save's request ids.</summary>
+        internal static Func<bool>? Waiting;
+
         private static bool _savesTried, _opening;
+
+        /// <summary>Request ids a load restored before kiln.item_costs was found: imported when it is.</summary>
+        private static ItemCostsNative.CostSettled[]? _pendingImport;
+
+        /// <summary>The native table was found (Runtime.Table): a restore that came first is imported now.</summary>
+        internal static void Found(ITable t)
+        {
+            if (_pendingImport is not { } ids) return;
+            _pendingImport = null;
+            if (!t.Durable) return;
+            var rc = t.ImportSettled(ids);
+            if (rc != ItemCostsNative.Ok) Backend.Current.Log(0, LogLevel.Warn, $"kiln.item_costs refused the world's saved request ids ({rc})");
+        }
 
         /// <summary>The load that restored the entries vouches for the world that came back (Exact or Staged): only then
         /// does a restored committed receipt prove its debit is in that world.</summary>
@@ -45,6 +62,8 @@ public static unsafe partial class ItemCosts
             _opening = false;
             _exact = true;
             Open = null;
+            Waiting = null;
+            _pendingImport = null;
         }
 
         /// <summary>Starts Kiln.Saves once (an ItemCosts user may never touch it otherwise; WorldConfig does the same) and
@@ -108,8 +127,8 @@ public static unsafe partial class ItemCosts
         /// a shutdown save); a cost still waiting then never ran in that world file.</summary>
         internal static string? Stage(bool settled)
         {
-            Runtime.Pump(quiet: true);
-            var t = Runtime.Table;
+            var t = Runtime.Current;
+            if (t != null) Runtime.Pump(quiet: true);
             ulong epoch = 0;
             if (t != null && t.Status(out var st)) epoch = st.WorldEpoch;
             var receipts = new JsonArray();
@@ -295,8 +314,9 @@ public static unsafe partial class ItemCosts
                     if (converted && done.Receipt.Uncertain && done.Receipt.RefundOf is { } of && Ledger.TryGetValue(of, out var cost) && cost.Restored)
                         cost.Closed = true;
             }
-            var t = Runtime.Table;
-            if (t is { Durable: true })
+            var t = Runtime.Current;
+            if (t is null) _pendingImport = ids.Values.ToArray();  // imported when kiln.item_costs is found
+            else if (t.Durable)
             {
                 var rc = t.ImportSettled(ids.Values.ToArray());
                 if (rc != ItemCostsNative.Ok) Backend.Current.Log(0, LogLevel.Warn, $"kiln.item_costs refused the world's saved request ids ({rc})");
@@ -381,7 +401,8 @@ public static unsafe partial class ItemCosts
                 Reorder(LedgerOrder, [], Ledger.ContainsKey);
             }
             _exact = true;
-            if (Runtime.Table is { Durable: true } t && (had || t.ExportSettled(0, out var left) != ItemCostsNative.Ok || left.Any(e => (e.Flags & ItemCostsNative.SettledRestored) != 0)))
+            _pendingImport = null;
+            if (Runtime.Current is { Durable: true } t && (had || t.ExportSettled(0, out var left) != ItemCostsNative.Ok || left.Any(e => (e.Flags & ItemCostsNative.SettledRestored) != 0)))
                 t.ImportSettled([]);
         }
 

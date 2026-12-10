@@ -1,1 +1,45 @@
 #nullable enable
+const Kiln.InstanceChanges.MaxChanges = 16 -> int
+Kiln.InstanceChanges
+Kiln.InstanceChanges.Count.get -> int
+Kiln.InstanceChanges.InstanceChanges() -> void
+Kiln.InstanceChanges.Remove<T>(Kiln.InstanceKey<T!>! key) -> Kiln.InstanceChanges!
+Kiln.InstanceChanges.Set<T>(Kiln.InstanceKey<T!>! key, T! value) -> Kiln.InstanceChanges!
+Kiln.PaidChangeRecoveredEvent
+Kiln.PaidChangeRecoveredEvent.Result.get -> Kiln.PaidChangeResult!
+Kiln.PaidChangeRefusal
+Kiln.PaidChangeRefusal.Cost = 1 -> Kiln.PaidChangeRefusal
+Kiln.PaidChangeRefusal.None = 0 -> Kiln.PaidChangeRefusal
+Kiln.PaidChangeRefusal.NotKept = 3 -> Kiln.PaidChangeRefusal
+Kiln.PaidChangeRefusal.RequestConflict = 2 -> Kiln.PaidChangeRefusal
+Kiln.PaidChangeResult
+Kiln.PaidChangeResult.<Clone>$() -> Kiln.PaidChangeResult!
+Kiln.PaidChangeResult.Cost.get -> Kiln.CostReceipt?
+Kiln.PaidChangeResult.DisplayName.get -> string!
+Kiln.PaidChangeResult.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.PaidChangeResult.Equals(Kiln.PaidChangeResult? other) -> bool
+Kiln.PaidChangeResult.Item.get -> Kiln.ItemId
+Kiln.PaidChangeResult.Keys.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Kiln.PaidChangeResult.Mod.get -> string!
+Kiln.PaidChangeResult.Ok.get -> bool
+Kiln.PaidChangeResult.Reason.get -> string?
+Kiln.PaidChangeResult.Refusal.get -> Kiln.PaidChangeRefusal
+Kiln.PaidChangeResult.RequestId.get -> System.Guid
+Kiln.PaidChangeResult.State.get -> Kiln.PaidChangeState
+Kiln.PaidChangeResult.Target.get -> Kiln.ItemInstanceRef
+Kiln.PaidChanges
+Kiln.PaidChangeState
+Kiln.PaidChangeState.Applied = 1 -> Kiln.PaidChangeState
+Kiln.PaidChangeState.PaidNotApplied = 5 -> Kiln.PaidChangeState
+Kiln.PaidChangeState.Pending = 0 -> Kiln.PaidChangeState
+Kiln.PaidChangeState.Recovered = 4 -> Kiln.PaidChangeState
+Kiln.PaidChangeState.Refused = 2 -> Kiln.PaidChangeState
+Kiln.PaidChangeState.Uncertain = 3 -> Kiln.PaidChangeState
+override Kiln.PaidChangeResult.Equals(object? obj) -> bool
+override Kiln.PaidChangeResult.GetHashCode() -> int
+override Kiln.PaidChangeResult.ToString() -> string!
+static Kiln.PaidChangeResult.operator !=(Kiln.PaidChangeResult? left, Kiln.PaidChangeResult? right) -> bool
+static Kiln.PaidChangeResult.operator ==(Kiln.PaidChangeResult? left, Kiln.PaidChangeResult? right) -> bool
+static Kiln.PaidChanges.Apply(Kiln.ItemSelection! cost, int amount, System.Guid requestId, Kiln.ItemInstanceRef target, Kiln.InstanceChanges! changes, bool allowBreak = false) -> System.Threading.Tasks.Task<Kiln.PaidChangeResult!>!
+static Kiln.PaidChanges.Find(System.Guid requestId) -> Kiln.PaidChangeResult?
+static Kiln.PaidChanges.Recovered() -> System.Collections.Generic.IReadOnlyList<Kiln.PaidChangeResult!>!

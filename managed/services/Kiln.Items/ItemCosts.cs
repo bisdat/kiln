@@ -568,6 +568,8 @@ public static unsafe partial class ItemCosts
         var mod = service ? null : caller;
         var origin = caller?.Info.Id ?? "kiln";
         Durable.EnsureOpen();  // the world's saved receipts are back before a request id is looked up (kiln#248)
+        if (Durable.Waiting?.Invoke() == true)
+            return Refused(ask, CostRefusal.Busy, "the world's saved receipts are not read yet (Kiln.Saves' writer is still busy with the world's folder): ask again later");
         lock (Gate)
         {
             // one debit per request id: the same cost is the same task or receipt; another is a conflict
@@ -788,12 +790,28 @@ public static unsafe partial class ItemCosts
                 var t = Services.Get<ItemCostsNative.Table>(ItemCostsNative.Service, ItemCostsNative.Version);
                 // the four functions of v1 as shipped; the durable receipts' tail (0.2.0-dev.32.35) is asked for apart
                 if (t != null && t->Header.Size >= ItemCostsNative.BaseTableSize) _table = new NativeTable(t);
+                if (_table != null) Durable.Found(_table);
                 return _table;
             }
             set
             {
                 _table = value;
                 _looked = value != null;
+                if (value != null) Durable.Found(value);
+            }
+        }
+
+        /// <summary>The table if kiln.item_costs is there now, without remembering a miss (<see cref="Table"/> does): Kiln.Saves
+        /// asks at a world's load and saves, which may come before the native table is found (kiln#248).</summary>
+        internal static ITable? Current
+        {
+            get
+            {
+                if (_table != null || _looked) return _table;
+                var t = Services.Get<ItemCostsNative.Table>(ItemCostsNative.Service, ItemCostsNative.Version);
+                if (t == null || t->Header.Size < ItemCostsNative.BaseTableSize) return null;
+                Table = new NativeTable(t);
+                return _table;
             }
         }
 
@@ -843,6 +861,7 @@ public static unsafe partial class ItemCosts
             ReadAll = e => Items.Read(e)?.Slots;
             ReadDurability = r => Items.GearOf(r) is { Durability: { } d, DurabilityMax: { } m } ? (d, m) : null;
             Observer = null;
+            Released = null;
             Deferred.Clear();
             Durable.ResetForTests();
             lock (Gate)
@@ -890,6 +909,9 @@ public static unsafe partial class ItemCosts
         /// (PaidChanges in Kiln.Saves: kiln#248). Also inside a save's staging (<see cref="Pump"/> quiet).</summary>
         internal static Action<CostReceipt>? Observer;
 
+        /// <summary>Kiln's own: runs at every pump that is not a staging's (PaidChanges posts what a staging held back).</summary>
+        internal static Action? Released;
+
         /// <summary>Receipts a quiet pump settled: their events go out at the next pump of the tick.</summary>
         private static readonly List<(CostReceipt Receipt, string Origin)> Deferred = new();
 
@@ -904,6 +926,7 @@ public static unsafe partial class ItemCosts
                 Deferred.Clear();
                 foreach (var (r, o) in later) Report(r, o);
             }
+            if (!quiet) Released?.Invoke();
             var t = Table;
             if (t == null) return;
             List<Pending> live;
