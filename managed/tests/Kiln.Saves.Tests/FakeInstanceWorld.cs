@@ -153,9 +153,17 @@ internal sealed class FakeInstanceWorld : IInstanceWorld
             .OrderBy(h => h.Identity.Position.DistanceTo(near)).Select(h => h.Entity).ToList();
     }
 
-    public IReadOnlyList<(EntityId Entity, WorldPosition Position)> CaptureHolders(Guid template)
+    /// <summary>Whole-world searches answered by CaptureHolders (also counted in FindCalls).</summary>
+    public int CaptureCalls { get; set; }
+
+    /// <summary>No bulk capture (as an adapter without one): every holder search is a FindHolders, as before batching.</summary>
+    public bool CaptureOff { get; set; }
+
+    public IReadOnlyList<(EntityId Entity, WorldPosition Position)>? CaptureHolders(Guid template)
     {
+        if (CaptureOff) return null;
         FindCalls++;
+        CaptureCalls++;
         if (FindOff || SpawnOff) throw new KilnUnavailableException("kiln.spawn", "find unavailable in the test");
         return Holders.Values.Where(h => h.Identity.Kind == HolderKind.World && h.Identity.Template == template)
             .Select(h => (h.Entity, h.Identity.Position)).ToArray();

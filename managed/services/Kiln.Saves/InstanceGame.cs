@@ -67,7 +67,10 @@ internal sealed class InstanceGame : IInstanceWorld
             : identity;
     }
 
-    public IReadOnlyList<EntityId> FindHolders(Guid template, WorldPosition near, double radius) => SpawnLink.Find(template, near, radius, 16, required: true);
+    /// <summary>The most entities one holder search returns, nearest first.</summary>
+    internal const int FindLimit = 16;
+
+    public IReadOnlyList<EntityId> FindHolders(Guid template, WorldPosition near, double radius) => SpawnLink.Find(template, near, radius, FindLimit, required: true);
 
     public IReadOnlyList<(EntityId Entity, WorldPosition Position)>? CaptureHolders(Guid template) => SpawnLink.CaptureHolders(template);
 
