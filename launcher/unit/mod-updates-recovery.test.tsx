@@ -147,3 +147,29 @@ test("UpdateSourceModal shows an error banner with Retry instead of a silently b
     qc.clear();
   }
 });
+
+test("UpdateSourceModal shows a loading placeholder, not an empty editable form, while the first read runs", () => {
+  prevDocumentDesc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  hadDocument = prevDocumentDesc !== undefined;
+  patchedDocument = true;
+  Object.defineProperty(globalThis, "document", {
+    value: { querySelector: () => null, body: {}, documentElement: { lang: "en" } },
+    configurable: true,
+  });
+  portalSpy = spyOn(dom, "createPortal").mockImplementation((node) => node as never);
+
+  const qc = new QueryClient();
+  try {
+    expect(modUpdatesQueryOptions().refetchOnWindowFocus).toBe(false);
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={qc}>
+        <UpdateSourceModal target={{ kind: "eml", id: "custom-mod", name: "Custom Mod" }} onClose={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain("aria-busy");
+    expect(html).not.toContain('id="us-repo"');
+    expect(html).not.toContain("The update check failed");
+  } finally {
+    qc.clear();
+  }
+});

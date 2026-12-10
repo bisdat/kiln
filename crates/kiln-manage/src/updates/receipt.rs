@@ -230,12 +230,18 @@ fn unsupported_format(path: &std::path::Path, found: u64) -> Error {
     )
 }
 
-fn read_valid_backup(dirs: &DataDirs) -> Option<ReceiptFile> {
+/// The backup when it is a readable file of this format. One written by another Kiln version is an error like the
+/// main file's (recovering an empty file here would let the next write replace that newer backup).
+fn read_valid_backup(dirs: &DataDirs) -> Result<Option<ReceiptFile>> {
     let bak = backup_path_of(dirs);
-    let raw = crate::util::read_bytes_with_retry(&bak, IO_RETRY).ok().flatten()?;
+    let Some(raw) = crate::util::read_bytes_with_retry(&bak, IO_RETRY).ok().flatten() else { return Ok(None) };
     let text = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
-    let parsed: ReceiptFile = serde_json::from_slice(text).ok()?;
-    (parsed.format == FORMAT).then_some(parsed)
+    if let Ok(serde_json::Value::Object(map)) = serde_json::from_slice::<serde_json::Value>(text) {
+        if let Some(found) = map.get("format").and_then(serde_json::Value::as_u64).filter(|f| *f != u64::from(FORMAT)) {
+            return Err(unsupported_format(&bak, found));
+        }
+    }
+    Ok(serde_json::from_slice::<ReceiptFile>(text).ok().filter(|f| f.format == FORMAT))
 }
 
 /// When typed deserialization fails, inspect raw JSON so a newer format version is never destroyed,
@@ -281,7 +287,7 @@ fn inspect_unparseable(path: &std::path::Path, raw: &[u8]) -> Result<Option<(Rec
 fn load_checked(dirs: &DataDirs) -> Result<(ReceiptFile, bool)> {
     let path = path_of(dirs);
     let Some(raw) = crate::util::read_bytes_with_retry(&path, IO_RETRY)? else {
-        if let Some(bak) = read_valid_backup(dirs) {
+        if let Some(bak) = read_valid_backup(dirs)? {
             crate::logs::launcher_note("updates", "receipts.json was missing; recovered saved mod sources from receipts.json.bak");
             return Ok((bak, true));
         }
@@ -301,7 +307,7 @@ fn load_checked(dirs: &DataDirs) -> Result<(ReceiptFile, bool)> {
             }
             let aside = crate::util::with_suffix(&path, ".unreadable");
             let _ = std::fs::rename(&path, &aside);
-            if let Some(bak) = read_valid_backup(dirs) {
+            if let Some(bak) = read_valid_backup(dirs)? {
                 crate::logs::launcher_note("updates", "receipts.json was damaged and set aside; recovered saved mod sources from receipts.json.bak");
                 return Ok((bak, true));
             }
@@ -314,7 +320,7 @@ fn load_checked(dirs: &DataDirs) -> Result<(ReceiptFile, bool)> {
 /// Reads the file. Missing: recovers from `receipts.json.bak` if valid, else an empty one. Written by a newer Kiln:
 /// an error (it is not rewritten or renamed by this one). Partially readable JSON of this format: salvages every valid
 /// saved source and receipt. Unreadable JSON: set aside as `receipts.json.unreadable`, recovering from
-/// `receipts.json.bak` when present, else using an empty one.
+/// `receipts.json.bak` when present, else using an empty one. A backup written by a newer Kiln is an error too.
 pub fn load(dirs: &DataDirs) -> Result<ReceiptFile> {
     load_checked(dirs).map(|(f, _)| f)
 }
@@ -338,7 +344,12 @@ pub fn update<T>(dirs: &DataDirs, f: impl FnOnce(&mut ReceiptFile) -> (bool, T))
         text.push('\n');
         let bytes = text.as_bytes();
         crate::util::write_atomic_durable_exclusive_retry(&path, bytes, IO_RETRY)?;
-        let _ = crate::util::write_atomic_durable_exclusive_retry(&backup_path_of(dirs), bytes, IO_RETRY);
+        // The backup is only ever this same content: one that could not be replaced is removed, so an older backup
+        // never brings back a source the player has since changed or removed.
+        let bak = backup_path_of(dirs);
+        if crate::util::write_atomic_durable_exclusive_retry(&bak, bytes, IO_RETRY).is_err() {
+            let _ = std::fs::remove_file(&bak);
+        }
     }
     Ok(out)
 }
@@ -669,6 +680,19 @@ mod tests {
         let rewritten: ReceiptFile = crate::util::read_json(&path_of(&dirs)).unwrap().expect("repaired receipts.json");
         assert_eq!(rewritten.manual(ModKind::Eml, "manual-mod"), Some(&github("Owner/Manual-Mod")));
         assert_eq!(rewritten.source(ModKind::Kiln, "manifest-mod").unwrap().identity.destination, "author/manifest-mod");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn newer_format_backup_is_never_replaced_when_the_main_file_is_missing() {
+        let (dirs, root) = tmp("newer-backup");
+        std::fs::create_dir_all(super::super::root_of(&dirs)).unwrap();
+        let newer = r#"{"format": 2, "policyVersion": 9, "sources": []}"#;
+        std::fs::write(backup_path_of(&dirs), newer).unwrap();
+        assert_eq!(load(&dirs).unwrap_err().code, ErrorCode::Unsupported);
+        assert_eq!(update(&dirs, |_| (true, ())).unwrap_err().code, ErrorCode::Unsupported);
+        assert_eq!(std::fs::read_to_string(backup_path_of(&dirs)).unwrap(), newer);
+        assert!(!path_of(&dirs).exists());
         let _ = std::fs::remove_dir_all(root);
     }
 

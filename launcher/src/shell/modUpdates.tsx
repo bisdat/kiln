@@ -11,7 +11,7 @@ import { useGame, useGameStatus, useNexusEnabled, useSettings } from "../api/hoo
 import * as nx from "../api/nexus";
 import * as up from "../api/updates";
 import type { CheckReport, ModUpdateStatus, UpdatesRequest, UpdatesSpec } from "../api/updates";
-import { Badge, Banner, Button, Field, KeyValue, Modal, Select, TextInput, errorText, fmtAgo, toast, useTasks } from "../ui";
+import { Badge, Banner, Button, Field, KeyValue, Modal, Select, Skeleton, TextInput, errorText, fmtAgo, toast, useTasks } from "../ui";
 import { t, useT } from "../i18n";
 
 const inFlight = new Map<string, Promise<CheckReport>>();
@@ -30,7 +30,8 @@ export function checkModUpdates(qc: QueryClient, request: UpdatesRequest = {}): 
 
 /** Query options for the shared offline update report: successful reads stay fresh until invalidated or updated by an
  *  event, while a transient startup failure retries and stays stale so reopening the Updates dialog recovers instead of
- *  showing blank sources. */
+ *  showing blank sources. A window focus never reads it again (every read hashes the Kiln mods' packages): a failed
+ *  read is read again when a page that shows it mounts, the dialog opens, or Retry is pressed. */
 export function modUpdatesQueryOptions(
   fetchReport: () => Promise<CheckReport> = () => up.updatesCheck({ offline: true }),
   retryBaseMs = 500,
@@ -40,6 +41,7 @@ export function modUpdatesQueryOptions(
     queryFn: fetchReport,
     staleTime: (q: { state: { status: string } }) => (q.state.status === "error" ? 0 : Infinity),
     retry: 2,
+    refetchOnWindowFocus: false,
     retryDelay: (attempt: number) => Math.min(retryBaseMs * (attempt + 1), 4000),
   };
 }
@@ -221,12 +223,14 @@ export function UpdateSourceModal({ target, onClose }: { target: { kind: ModKind
   const page = status ? up.pageOf(status) : null;
   const providers = [{ value: "github", label: t("shell.modUpdates.githubReleases") }, ...(nexusEnabled ? [{ value: "nexus", label: t("shell.modUpdates.nexusFile") }] : [])];
   const filled = chosen === "github" ? repository.trim().length > 0 : modId.trim().length > 0 && fileChainId.trim().length > 0;
+  // the first read (and its retries) still running: no empty form that looks like "no source saved"
+  const loading = report.isPending;
 
   return (
     <Modal open onClose={onClose} width={620} locked={busy} title={t("shell.modUpdates.title", { name: target.name })} footer={<>
       {page && status && <Button variant="ghost" icon={<ExternalLink />} onClick={() => openUpdatePage(status)}>{t("shell.modUpdates.openPage")}</Button>}
       {status?.source?.origin === "manual" && <Button variant="ghost" disabled={busy} onClick={() => void send({ offline: true, source: { action: "unmap", kind: target.kind, id: target.id } }, t("shell.modUpdates.sourceRemoved"))}>{t("shell.modUpdates.removeSource")}</Button>}
-      <Button variant="primary" loading={busy} disabled={!filled || !!conflict} onClick={() => void save(false)}>{t("shell.modUpdates.saveCheck")}</Button>
+      <Button variant="primary" loading={busy} disabled={loading || !filled || !!conflict} onClick={() => void save(false)}>{t("shell.modUpdates.saveCheck")}</Button>
     </>}>
       <div className="k-stack" data-update-source={key}>
         {status && words && (
@@ -261,6 +265,7 @@ export function UpdateSourceModal({ target, onClose }: { target: { kind: ModKind
         )}
         {error && <Banner tone="err" title={t("shell.modUpdates.notSaved")}>{error}</Banner>}
         {savedNexusOff && status.source && <Banner tone="info" title={t("shell.modUpdates.nexusOff")}>{t("shell.modUpdates.nexusOffBody", { destination: status.source.destination })}</Banner>}
+        {loading ? <Skeleton lines={4} /> : <>
         <Field label={t("shell.modUpdates.where")} htmlFor="us-provider" hint={t("shell.modUpdates.whereHint")}>
           <Select id="us-provider" value={chosen} onChange={(v) => { setProvider(v as "github" | "nexus"); setConflict(null); }} options={providers} />
         </Field>
@@ -277,6 +282,7 @@ export function UpdateSourceModal({ target, onClose }: { target: { kind: ModKind
             <Field label={t("shell.modUpdates.fileId")} htmlFor="us-file" hint={t("shell.modUpdates.fileIdHint")}><TextInput id="us-file" mono value={fileChainId} onChange={(e) => { setFileChainId(e.target.value); setConflict(null); }} /></Field>
           </>
         )}
+        </>}
       </div>
     </Modal>
   );
