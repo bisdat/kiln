@@ -190,7 +190,7 @@ enum: None, Active, Deactivated, DeactivatedAfterEdit, Edited
 - `LocalPlayer { get; init; } -> EntityId` — The local player's entity.
 - `Rarity { get; init; } -> ItemRarity` — The item's rarity.
 - `Screen { get; init; } -> GameScreen` — The game screen the value was drawn on.
-- `ServerEntity { get; init; } -> EntityId` — The item's server entity (flag 2) in a detail view of the local player's or the open container's items.
+- `ServerEntity { get; init; } -> EntityId` — The item's server entity (flag 2) in a detail view of the local player's or the open container's items, for a...
 - `SlotIndex { get; init; } -> byte` — The slot's index on its page (flag 4: a real slot).
 - `UnitsPerCharge { get; init; } -> uint` — Raw fuel units per charge: the detail view's divisor, at least 1.
 

@@ -3653,7 +3653,7 @@
             "ui/xp.textSize"
           ],
           "literals": [
-            "native/core/src/services/ui_values_internal.h:612 0x150 (text object size bounding the fields)",
+            "native/core/src/services/ui_values_internal.h:626 0x150 (text object size bounding the fields)",
             "native/core/src/services/ui_values_service.cpp:344 0x80 (frame buffer; the game's is 0x28)",
             "native/core/src/services/ui_values_service.cpp:345 0x200 (text object buffer)",
             "native/core/src/services/ui_values_service.cpp:356 8 (small-size flag)",
@@ -3736,22 +3736,22 @@
         {
           "symbol": "ui/ItemDetail",
           "mode": "observe",
-          "at": "native/core/src/services/ui_values_lines.cpp:298"
+          "at": "native/core/src/services/ui_values_lines.cpp:303"
         },
         {
           "symbol": "ui/DetailStatsBlockCall",
           "mode": "observe",
-          "at": "native/core/src/services/ui_values_tooltip.cpp:454"
+          "at": "native/core/src/services/ui_values_tooltip.cpp:456"
         },
         {
           "symbol": "ui/DetailAfterStats",
           "mode": "observe",
-          "at": "native/core/src/services/ui_values_tooltip.cpp:455"
+          "at": "native/core/src/services/ui_values_tooltip.cpp:457"
         },
         {
           "symbol": "ui/StatValueDraw",
           "mode": "observe",
-          "at": "native/core/src/services/ui_values_tooltip.cpp:456"
+          "at": "native/core/src/services/ui_values_tooltip.cpp:458"
         }
       ],
       "api": [
@@ -3762,8 +3762,8 @@
         "native/core/src/services/ui_item_detail.cpp:5",
         "native/core/src/services/ui_item_detail.cpp:22-62",
         "native/core/src/services/ui_item_detail.cpp:110-120",
-        "native/core/src/services/ui_values_tooltip.cpp:399-413",
-        "native/core/src/services/ui_values_tooltip.cpp:729-732"
+        "native/core/src/services/ui_values_tooltip.cpp:401-415",
+        "native/core/src/services/ui_values_tooltip.cpp:731-734"
       ],
       "confidence": "checked",
       "note": "the StatValueDraw detour is shared with ui.tooltip.values: for this row it calls the game's draw with the value unchanged (item_detail_stat); scaling is ui.tooltip.values'"
@@ -3864,7 +3864,7 @@
         ],
         "literals": [
           "native/core/src/services/ui_values_service.cpp:791 5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77 (layout_supported: the only client build kiln.ui.values' private UI layouts are measured on; gate at ui_values.cpp:530)",
-          "native/core/src/services/ui_values_internal.h:509 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)",
+          "native/core/src/services/ui_values_internal.h:523 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)",
           "native/core/src/services/ui_values_slots.cpp:217 22 / 41 / 28 (HudScreenType numbers: chest, chest-style transfer, factory; the screens whose container is proven)"
         ]
       },
@@ -3886,6 +3886,8 @@
         }
       ],
       "api": [
+        "Ui.Tooltip.AddInstanceLines",
+        "Ui.Tooltip.AddInstanceValues",
         "Ui.Values.Slots",
         "Ui.Values.SubscribeSlots"
       ],
@@ -3925,7 +3927,7 @@
         ],
         "literals": [
           "native/core/src/services/ui_values_service.cpp:791 5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77 (layout_supported: the only client build kiln.ui.values' private UI layouts are measured on; gate at ui_values.cpp:530)",
-          "native/core/src/services/ui_values_internal.h:509 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
+          "native/core/src/services/ui_values_internal.h:523 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
         ]
       },
       "hooks": [
@@ -4021,22 +4023,22 @@
         {
           "symbol": "ui/ItemDetail",
           "mode": "observe",
-          "at": "native/core/src/services/ui_values_lines.cpp:298"
+          "at": "native/core/src/services/ui_values_lines.cpp:303"
         },
         {
           "symbol": "ui/DetailContentEnd",
           "mode": "steer",
-          "at": "native/core/src/services/ui_values_tooltip.cpp:428"
+          "at": "native/core/src/services/ui_values_tooltip.cpp:430"
         },
         {
           "symbol": "ui/DetailAfterStats",
           "mode": "steer",
-          "at": "native/core/src/services/ui_values_tooltip.cpp:429"
+          "at": "native/core/src/services/ui_values_tooltip.cpp:431"
         },
         {
           "symbol": "ui/DetailLinesAppend",
           "mode": "steer",
-          "at": "native/core/src/services/ui_values_tooltip.cpp:430"
+          "at": "native/core/src/services/ui_values_tooltip.cpp:432"
         }
       ],
       "writes": [
@@ -4076,7 +4078,7 @@
             "ui/tt.palUnique"
           ],
           "literals": [
-            "native/core/src/services/ui_values_internal.h:612 0x150 (the game's text object size bounding the field offsets)",
+            "native/core/src/services/ui_values_internal.h:626 0x150 (the game's text object size bounding the field offsets)",
             "native/core/src/services/ui_values_service.cpp:275 0x200 (Kiln's buffer for the text object)",
             "native/core/src/services/ui_values_service.cpp:286 {1, 0} (UiNodeSize mode)",
             "native/core/src/services/ui_values_service.cpp:291 0x40 / bits |= 1 (colour flags)",
@@ -4088,6 +4090,7 @@
         }
       ],
       "api": [
+        "Ui.Tooltip.AddInstanceLines",
         "Ui.Tooltip.AddLines"
       ],
       "evidence": [
@@ -4095,9 +4098,9 @@
         "native/core/src/services/ui_values_tooltip.cpp:5-21",
         "native/core/src/services/ui_values_tooltip.cpp:82-149",
         "native/core/src/services/ui_values_tooltip.cpp:220-258",
-        "native/core/src/services/ui_values_tooltip.cpp:417-446",
+        "native/core/src/services/ui_values_tooltip.cpp:419-448",
         "native/core/src/services/ui_values_service.cpp:264-311",
-        "native/core/src/services/ui_values_internal.h:595-612"
+        "native/core/src/services/ui_values_internal.h:609-626"
       ],
       "confidence": "checked"
     },
@@ -4118,22 +4121,22 @@
         {
           "symbol": "ui/ItemDetail",
           "mode": "observe",
-          "at": "native/core/src/services/ui_values_lines.cpp:298"
+          "at": "native/core/src/services/ui_values_lines.cpp:303"
         },
         {
           "symbol": "ui/DetailStatsBlockCall",
           "mode": "observe",
-          "at": "native/core/src/services/ui_values_tooltip.cpp:454"
+          "at": "native/core/src/services/ui_values_tooltip.cpp:456"
         },
         {
           "symbol": "ui/DetailAfterStats",
           "mode": "observe",
-          "at": "native/core/src/services/ui_values_tooltip.cpp:455"
+          "at": "native/core/src/services/ui_values_tooltip.cpp:457"
         },
         {
           "symbol": "ui/StatValueDraw",
           "mode": "steer",
-          "at": "native/core/src/services/ui_values_tooltip.cpp:456"
+          "at": "native/core/src/services/ui_values_tooltip.cpp:458"
         }
       ],
       "writes": [
@@ -4142,16 +4145,17 @@
           "via": [
             "ui/StatValueDraw"
           ],
-          "at": "native/core/src/services/ui_values_tooltip.cpp:410"
+          "at": "native/core/src/services/ui_values_tooltip.cpp:412"
         }
       ],
       "api": [
+        "Ui.Tooltip.AddInstanceValues",
         "Ui.Tooltip.AddValues"
       ],
       "evidence": [
         "sigdb/symbols/client.d/equip-tooltips.json:324",
         "native/core/src/services/ui_values_tooltip.cpp:285-400",
-        "native/core/src/services/ui_values_tooltip.cpp:448-486"
+        "native/core/src/services/ui_values_tooltip.cpp:450-488"
       ],
       "confidence": "checked"
     },
@@ -4168,7 +4172,7 @@
         ],
         "literals": [
           "native/core/src/services/ui_values_service.cpp:791 5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77 (layout_supported: the only client build kiln.ui.values' private UI layouts are measured on; gate at ui_values.cpp:530)",
-          "native/core/src/services/ui_values_internal.h:509 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
+          "native/core/src/services/ui_values_internal.h:523 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
         ]
       },
       "hooks": [
@@ -4205,7 +4209,7 @@
         "sigdb/symbols/client.d/dev28-05a-value-providers.json:401",
         "native/core/src/services/ui_values_bars.cpp:72-91",
         "native/core/src/services/ui_values_bars.cpp:160-176",
-        "native/core/src/services/ui_values.cpp:535-542",
+        "native/core/src/services/ui_values.cpp:568-575",
         "native/core/src/services/ui_values_service.cpp:790-792"
       ],
       "confidence": "checked"
@@ -4230,7 +4234,7 @@
         ],
         "literals": [
           "native/core/src/services/ui_values_service.cpp:791 5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77 (layout_supported: the only client build kiln.ui.values' private UI layouts are measured on; gate at ui_values.cpp:530)",
-          "native/core/src/services/ui_values_internal.h:509 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
+          "native/core/src/services/ui_values_internal.h:523 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
         ]
       },
       "hooks": [
@@ -4362,7 +4366,7 @@
         ],
         "literals": [
           "native/core/src/services/ui_values_service.cpp:791 5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77 (layout_supported: the only client build kiln.ui.values' private UI layouts are measured on; gate at ui_values.cpp:530)",
-          "native/core/src/services/ui_values_internal.h:509 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
+          "native/core/src/services/ui_values_internal.h:523 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
         ]
       },
       "hooks": [
@@ -4397,7 +4401,7 @@
         "native/core/src/services/ui_values_bars.cpp:72-91",
         "native/core/src/services/ui_values_bars.cpp:150-153",
         "native/core/src/services/ui_values_bars.cpp:178-186",
-        "native/core/src/services/ui_values.cpp:535-542"
+        "native/core/src/services/ui_values.cpp:568-575"
       ],
       "confidence": "checked"
     },
@@ -4414,19 +4418,19 @@
         ],
         "literals": [
           "native/core/src/services/ui_values_service.cpp:791 5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77 (layout_supported: the only client build kiln.ui.values' private UI layouts are measured on; gate at ui_values.cpp:530)",
-          "native/core/src/services/ui_values_internal.h:509 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
+          "native/core/src/services/ui_values_internal.h:523 0x48 (kViewBytes, the ItemView prefix; ui/view.stride must equal it)"
         ]
       },
       "hooks": [
         {
           "symbol": "ui/ItemDetail",
           "mode": "observe",
-          "at": "native/core/src/services/ui_values_lines.cpp:298"
+          "at": "native/core/src/services/ui_values_lines.cpp:303"
         },
         {
           "symbol": "ui/DetailLinesAppend",
           "mode": "observe",
-          "at": "native/core/src/services/ui_values_lines.cpp:241"
+          "at": "native/core/src/services/ui_values_lines.cpp:246"
         }
       ],
       "api": [
@@ -4437,9 +4441,9 @@
       "evidence": [
         "sigdb/symbols/client.d/dev28-05a-value-providers.json:514",
         "native/core/src/services/ui_values_lines.cpp:5-17",
-        "native/core/src/services/ui_values_lines.cpp:216-246",
-        "native/core/src/services/ui_values_lines.cpp:285-305",
-        "native/core/src/services/ui_values_lines.cpp:253-259"
+        "native/core/src/services/ui_values_lines.cpp:221-251",
+        "native/core/src/services/ui_values_lines.cpp:290-310",
+        "native/core/src/services/ui_values_lines.cpp:258-264"
       ],
       "confidence": "checked",
       "note": "lines go to Kiln's own details window only; lines a provider marks KUI_LINES_IN_GAME_TOOLTIP are drawn into the game's tooltip under ui.tooltip.lines"

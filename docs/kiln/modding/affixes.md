@@ -201,11 +201,12 @@ private void OnSynced(InstanceDataSyncedEvent e)
 `Affixes`); `Affixes.Synced(item)` reads one. Both work on any thread, so a window's draw code may call them. The text
 needs no definitions in the game: a roll carries its affix's name and stat.
 
-**In the game's own item tooltip.** A `Ui.Tooltip.AddLines` provider
+**In the game's own item tooltip.** A `Ui.Tooltip.AddInstanceLines` provider
 ([../ui.md](../ui.md#lines-and-numbers-inside-the-games-item-detail-view-uitooltip-equipment-wave)) draws lines into the
-game's item detail view (and Kiln's Item details window). It is told which item it draws (GitHub issue 249): for an item
-in the player's own inventory or in the open container (a chest, the chest-style transfer screen, a factory station),
-`UiItemView.ServerEntity` is the item's server entity, so `Affixes.Synced(item.ServerEntity)` gives its rolls and their
+game's item detail view (and Kiln's Item details window). Added that way (not with `AddLines`, which is told the item's
+type only) it is told which item it draws (GitHub issue 249): for an item in the player's own inventory or in the open
+container (a chest, the chest-style transfer screen, a factory station), `UiItemView.ServerEntity` is the item's server
+entity, so `Affixes.Synced(item.ServerEntity)` gives its rolls and their
 `Text` are the lines. For any other item (another player's gear, a vendor's or loot screen's stock, a recipe) it is
 `EntityId.None`: return `UiTooltipLines.None` there, never guess from the item type
 ([Identity](../ui.md#values-in-the-games-own-ui-dev28)). The provider runs while the game draws: it reads the synced

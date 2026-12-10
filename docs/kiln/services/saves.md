@@ -552,8 +552,8 @@ public sealed class Swords : Mod   // kiln.mod.json: "side": "both"
   client uses the same id for the item entity is proven for the items of the local player and of the open container (a
   storage chest, the chest-style transfer screen, a factory station) and for nothing else: a joined client keeps every
   replicated id (`docs/re/network.md`, GitHub issue 121). For those items Kiln's UI gives the id as
-  `VisibleSlot.ServerEntity` and, in a tooltip or item detail view, `UiItemView.ServerEntity`
-  (`InstanceData.Synced(item.ServerEntity)`). For anything else (another player's gear, a vendor, loot, an item the UI did
+  `VisibleSlot.ServerEntity` and, to a tooltip provider added with `Ui.Tooltip.AddInstanceLines` or `AddInstanceValues`,
+  `UiItemView.ServerEntity` (`InstanceData.Synced(item.ServerEntity)`). For anything else (another player's gear, a vendor, loot, an item the UI did
   not draw) the design's open point O3 stays (a crash dump showed equal ids): find "the item in my slot" by `Own` and
   `FlatSlot`, never by an entity id read on the client and compared by number.
 - **In a hosted game** the host's own game is a connection like any other: its copies arrive over the game's
