@@ -2983,6 +2983,8 @@ GF_RESERVED_PARAM_NAMES = {
     "call_original", "original_called", "sret_out", "flush_", "api_", "call_",
 }
 GF_RESERVED_TAP_NAMES = {"caller", "from_regs_", "flush_"}
+# orig_<name>_: the entry snapshot BeforeEvent, OverrideEvent and ModifyEvent compare against to write back only changes
+GF_RESERVED_SNAPSHOT = re.compile(r"^orig_.*_$")
 
 CPP_KEYWORDS = {
     "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break", "case", "catch", "char",
@@ -3348,7 +3350,7 @@ def check_function(reg, root):
             pn = p.get("name")
             if not isinstance(pn, str) or not GF_PARAM_NAME.match(pn):
                 errs.append(f"{pw}: name {pn!r} is invalid")
-            elif pn in CPP_KEYWORDS or pn in GF_RESERVED_PARAM_NAMES:
+            elif pn in CPP_KEYWORDS or pn in GF_RESERVED_PARAM_NAMES or GF_RESERVED_SNAPSHOT.match(pn):
                 errs.append(f"{pw}: param name {pn!r} is reserved in C++ event bindings")
             elif pn in seen_pnames:
                 errs.append(f"{pw}: duplicate param name {pn!r}")
@@ -3456,7 +3458,7 @@ def check_function(reg, root):
                     if k not in binding_allowed:
                         errs.append(f"{bw}: unknown key \"{k}\"")
                 bn, breg, btype = b.get("name"), b.get("reg"), b.get("type")
-                if not isinstance(bn, str) or not GF_PARAM_NAME.match(bn) or bn in CPP_KEYWORDS or bn in GF_RESERVED_TAP_NAMES:
+                if not isinstance(bn, str) or not GF_PARAM_NAME.match(bn) or bn in CPP_KEYWORDS or bn in GF_RESERVED_TAP_NAMES or GF_RESERVED_SNAPSHOT.match(bn):
                     errs.append(f"{bw}: invalid binding name {bn!r}")
                 elif bn in read_map:
                     errs.append(f"{bw}: duplicate read name {bn!r}")
@@ -3481,7 +3483,7 @@ def check_function(reg, root):
                     if k not in binding_allowed:
                         errs.append(f"{bw}: unknown key \"{k}\"")
                 bn, breg, btype = b.get("name"), b.get("reg"), b.get("type")
-                if not isinstance(bn, str) or not GF_PARAM_NAME.match(bn) or bn in CPP_KEYWORDS or bn in GF_RESERVED_TAP_NAMES:
+                if not isinstance(bn, str) or not GF_PARAM_NAME.match(bn) or bn in CPP_KEYWORDS or bn in GF_RESERVED_TAP_NAMES or GF_RESERVED_SNAPSHOT.match(bn):
                     errs.append(f"{bw}: invalid binding name {bn!r}")
                 elif bn in write_seen:
                     errs.append(f"{bw}: duplicate write name {bn!r}")
@@ -4376,7 +4378,10 @@ def _render_gate_functions_area_abi(area, items, reflected):
                 if not ret_void:
                     out.append(f"    void set_result({ret_cpp} value) noexcept {{ detail::write_ret(call_->frame, value); }}")
                     out.append(f"    void cancel({ret_cpp} value) noexcept {{ set_result(value); cancel(); }}")
+            # flush_ writes back only what the subscriber changed (as a tap's ModifyEvent): an untouched argument keeps
+            # its slot as the game passed it (a narrow one's upper bits, a float's other xmm lanes)
             binit = [f"{n}(detail::read_arg<{t}, {pos}>(kiln_call_->frame))" for n, t, pos, _ in pinfo] + ["call_(kiln_call_)"]
+            binit += [f"orig_{n}_({n})" for n, _, _, mut in pinfo if mut]
             out += [
                 "    explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept",
                 f"        : {', '.join(binit)} {{}}",
@@ -4384,8 +4389,10 @@ def _render_gate_functions_area_abi(area, items, reflected):
             ]
             for n, _, pos, mut in pinfo:
                 if mut:
-                    out.append(f"        detail::write_arg<{pos}>(call_->frame, {n});")
-            out += ["    }", "", "private:", "    KilnGameFuncCall* call_;", "};", ""]
+                    out.append(f"        if (detail::value_changed({n}, orig_{n}_)) detail::write_arg<{pos}>(call_->frame, {n});")
+            out += ["    }", "", "private:", "    KilnGameFuncCall* call_;"]
+            out += [f"    {t} orig_{n}_;" for n, t, _, mut in pinfo if mut]
+            out += ["};", ""]
 
         # AfterEvent struct
         if "after" in modes:
@@ -4433,6 +4440,7 @@ def _render_gate_functions_area_abi(area, items, reflected):
                 out.append(f"    {ret_cpp} result() const noexcept {{ return detail::read_ret<{ret_cpp}>(call_->frame); }}")
                 out.append(f"    void set_result({ret_cpp} value) noexcept {{ detail::write_ret(call_->frame, value); }}")
             oinit = [f"{n}(detail::read_arg<{t}, {pos}>(kiln_call_->frame))" for n, t, pos, _ in pinfo] + ["api_(kiln_api_)", "call_(kiln_call_)"]
+            oinit += [f"orig_{n}_({n})" for n, _, _, mut in pinfo if mut]
             out += [
                 "    OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept",
                 f"        : {', '.join(oinit)} {{}}",
@@ -4440,8 +4448,10 @@ def _render_gate_functions_area_abi(area, items, reflected):
             ]
             for n, _, pos, mut in pinfo:
                 if mut:
-                    out.append(f"        detail::write_arg<{pos}>(call_->frame, {n});")
-            out += ["    }", "", "private:", "    const KilnGateFunctionsApi* api_;", "    KilnGameFuncCall* call_;", "};", ""]
+                    out.append(f"        if (detail::value_changed({n}, orig_{n}_)) detail::write_arg<{pos}>(call_->frame, {n});")
+            out += ["    }", "", "private:", "    const KilnGateFunctionsApi* api_;", "    KilnGameFuncCall* call_;"]
+            out += [f"    {t} orig_{n}_;" for n, t, _, mut in pinfo if mut]
+            out += ["};", ""]
 
         # call(), call_unhooked(), and call_downstream() when "call" in modes
         if "call" in modes:

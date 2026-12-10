@@ -49,14 +49,16 @@ struct BeforeEvent {
     void set_result(bool value) noexcept { detail::write_ret(call_->frame, value); }
     void cancel(bool value) noexcept { set_result(value); cancel(); }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : factionA(detail::read_arg<void*, 0>(kiln_call_->frame)), factionB(detail::read_arg<void*, 1>(kiln_call_->frame)), call_(kiln_call_) {}
+        : factionA(detail::read_arg<void*, 0>(kiln_call_->frame)), factionB(detail::read_arg<void*, 1>(kiln_call_->frame)), call_(kiln_call_), orig_factionA_(factionA), orig_factionB_(factionB) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, factionA);
-        detail::write_arg<1>(call_->frame, factionB);
+        if (detail::value_changed(factionA, orig_factionA_)) detail::write_arg<0>(call_->frame, factionA);
+        if (detail::value_changed(factionB, orig_factionB_)) detail::write_arg<1>(call_->frame, factionB);
     }
 
 private:
     KilnGameFuncCall* call_;
+    void* orig_factionA_;
+    void* orig_factionB_;
 };
 
 struct AfterEvent {
@@ -86,15 +88,17 @@ struct OverrideEvent {
     bool result() const noexcept { return detail::read_ret<bool>(call_->frame); }
     void set_result(bool value) noexcept { detail::write_ret(call_->frame, value); }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : factionA(detail::read_arg<void*, 0>(kiln_call_->frame)), factionB(detail::read_arg<void*, 1>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : factionA(detail::read_arg<void*, 0>(kiln_call_->frame)), factionB(detail::read_arg<void*, 1>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_factionA_(factionA), orig_factionB_(factionB) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, factionA);
-        detail::write_arg<1>(call_->frame, factionB);
+        if (detail::value_changed(factionA, orig_factionA_)) detail::write_arg<0>(call_->frame, factionA);
+        if (detail::value_changed(factionB, orig_factionB_)) detail::write_arg<1>(call_->frame, factionB);
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    void* orig_factionA_;
+    void* orig_factionB_;
 };
 
 inline CallResult<bool> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* factionA, void* factionB) noexcept {
@@ -211,14 +215,16 @@ struct BeforeEvent {
     void set_result(bool value) noexcept { detail::write_ret(call_->frame, value); }
     void cancel(bool value) noexcept { set_result(value); cancel(); }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : factionA(detail::read_arg<void*, 0>(kiln_call_->frame)), factionB(detail::read_arg<void*, 1>(kiln_call_->frame)), call_(kiln_call_) {}
+        : factionA(detail::read_arg<void*, 0>(kiln_call_->frame)), factionB(detail::read_arg<void*, 1>(kiln_call_->frame)), call_(kiln_call_), orig_factionA_(factionA), orig_factionB_(factionB) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, factionA);
-        detail::write_arg<1>(call_->frame, factionB);
+        if (detail::value_changed(factionA, orig_factionA_)) detail::write_arg<0>(call_->frame, factionA);
+        if (detail::value_changed(factionB, orig_factionB_)) detail::write_arg<1>(call_->frame, factionB);
     }
 
 private:
     KilnGameFuncCall* call_;
+    void* orig_factionA_;
+    void* orig_factionB_;
 };
 
 struct AfterEvent {
@@ -248,15 +254,17 @@ struct OverrideEvent {
     bool result() const noexcept { return detail::read_ret<bool>(call_->frame); }
     void set_result(bool value) noexcept { detail::write_ret(call_->frame, value); }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : factionA(detail::read_arg<void*, 0>(kiln_call_->frame)), factionB(detail::read_arg<void*, 1>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : factionA(detail::read_arg<void*, 0>(kiln_call_->frame)), factionB(detail::read_arg<void*, 1>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_factionA_(factionA), orig_factionB_(factionB) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, factionA);
-        detail::write_arg<1>(call_->frame, factionB);
+        if (detail::value_changed(factionA, orig_factionA_)) detail::write_arg<0>(call_->frame, factionA);
+        if (detail::value_changed(factionB, orig_factionB_)) detail::write_arg<1>(call_->frame, factionB);
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    void* orig_factionA_;
+    void* orig_factionB_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>
@@ -356,15 +364,18 @@ struct BeforeEvent {
     void set_result(bool value) noexcept { detail::write_ret(call_->frame, value); }
     void cancel(bool value) noexcept { set_result(value); cancel(); }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : factionA(detail::read_arg<void*, 0>(kiln_call_->frame)), factionB(detail::read_arg<void*, 1>(kiln_call_->frame)), options(detail::read_arg<void*, 2>(kiln_call_->frame)), call_(kiln_call_) {}
+        : factionA(detail::read_arg<void*, 0>(kiln_call_->frame)), factionB(detail::read_arg<void*, 1>(kiln_call_->frame)), options(detail::read_arg<void*, 2>(kiln_call_->frame)), call_(kiln_call_), orig_factionA_(factionA), orig_factionB_(factionB), orig_options_(options) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, factionA);
-        detail::write_arg<1>(call_->frame, factionB);
-        detail::write_arg<2>(call_->frame, options);
+        if (detail::value_changed(factionA, orig_factionA_)) detail::write_arg<0>(call_->frame, factionA);
+        if (detail::value_changed(factionB, orig_factionB_)) detail::write_arg<1>(call_->frame, factionB);
+        if (detail::value_changed(options, orig_options_)) detail::write_arg<2>(call_->frame, options);
     }
 
 private:
     KilnGameFuncCall* call_;
+    void* orig_factionA_;
+    void* orig_factionB_;
+    void* orig_options_;
 };
 
 struct AfterEvent {
@@ -396,16 +407,19 @@ struct OverrideEvent {
     bool result() const noexcept { return detail::read_ret<bool>(call_->frame); }
     void set_result(bool value) noexcept { detail::write_ret(call_->frame, value); }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : factionA(detail::read_arg<void*, 0>(kiln_call_->frame)), factionB(detail::read_arg<void*, 1>(kiln_call_->frame)), options(detail::read_arg<void*, 2>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : factionA(detail::read_arg<void*, 0>(kiln_call_->frame)), factionB(detail::read_arg<void*, 1>(kiln_call_->frame)), options(detail::read_arg<void*, 2>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_factionA_(factionA), orig_factionB_(factionB), orig_options_(options) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, factionA);
-        detail::write_arg<1>(call_->frame, factionB);
-        detail::write_arg<2>(call_->frame, options);
+        if (detail::value_changed(factionA, orig_factionA_)) detail::write_arg<0>(call_->frame, factionA);
+        if (detail::value_changed(factionB, orig_factionB_)) detail::write_arg<1>(call_->frame, factionB);
+        if (detail::value_changed(options, orig_options_)) detail::write_arg<2>(call_->frame, options);
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    void* orig_factionA_;
+    void* orig_factionB_;
+    void* orig_options_;
 };
 
 inline CallResult<bool> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* factionA, void* factionB, void* options) noexcept {

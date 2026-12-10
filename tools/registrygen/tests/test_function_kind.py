@@ -439,6 +439,9 @@ class FunctionKindTests(unittest.TestCase):
         # Reserved event member names refused
         bad(lambda s: s["entries"][0]["params"][0].update(name="caller"), "reserved")
         bad(lambda s: s["entries"][0]["taps"][0]["reads"][0].update(name="caller"), "invalid binding name")
+        # orig_<name>_ is the snapshot an event compares against before writing back
+        bad(lambda s: s["entries"][0]["params"][0].update(name="orig_uiSystem_"), "reserved")
+        bad(lambda s: s["entries"][0]["taps"][0]["reads"][0].update(name="orig_uiSlot_"), "invalid binding name")
         # xmm128 refused on GPR and on function params/returns
         bad(lambda s: s["entries"][3]["taps"][2]["reads"][0].update(reg="rax"), "xmm0..xmm15")
         bad(lambda s: s["entries"][3]["taps"][2]["writes"][0].update(reg="rax"), "xmm0..xmm15")
@@ -825,6 +828,31 @@ class FunctionKindTests(unittest.TestCase):
                         '        int out_buf = 0;\n'
                         '        auto r = gf::items::equipItem::invoke_for_test(&out_buf, nullptr, 1, 2, 0x5678);\n'
                         '        assert(r.ok() && g_mock.orig_called && r.value == &out_buf);\n'
+                        '    }\n'
+                        '    // BEFORE and OVERRIDE write back only the arguments a subscriber changed: an untouched narrow argument\n'
+                        '    // keeps its register\'s upper bits, an untouched float its xmm lanes (as ModifyEvent does for taps)\n'
+                        '    {\n'
+                        '        auto keep = gf::items::sretCall::before(1, [](gf::items::sretCall::BeforeEvent& ev) { assert(ev.a == 7u); });\n'
+                        '        KilnCallFrame f{}; uint64_t stk[1] = {0xDEAD0000BEEF0001ull}; f.stack = stk;\n'
+                        '        int sret_buf = 0; f.gpr[0] = reinterpret_cast<uintptr_t>(&sret_buf); f.gpr[1] = 0x42;\n'
+                        '        f.gpr[2] = 0xABCD000000000007ull;\n'
+                        '        const float b = 1.5f; std::memcpy(f.xmm[3], &b, sizeof b); std::memset(f.xmm[3] + 4, 0x5A, 12);\n'
+                        '        assert(api.invoke_hook_for_test(gf::items::sretCall::kStableId, &f, 0) == KILN_OK);\n'
+                        '        assert(f.gpr[2] == 0xABCD000000000007ull);\n'
+                        '        for (int i = 4; i < 16; ++i) assert(f.xmm[3][i] == 0x5A);\n'
+                        '        assert(stk[0] == 0xDEAD0000BEEF0001ull);\n'
+                        '        keep.reset();\n'
+                        '        auto change = gf::items::sretCall::before(1, [](gf::items::sretCall::BeforeEvent& ev) { ev.a = 9u; });\n'
+                        '        assert(api.invoke_hook_for_test(gf::items::sretCall::kStableId, &f, 0) == KILN_OK);\n'
+                        '        assert(f.gpr[2] == 9u);\n'
+                        '        for (int i = 4; i < 16; ++i) assert(f.xmm[3][i] == 0x5A);\n'
+                        '        assert(stk[0] == 0xDEAD0000BEEF0001ull);\n'
+                        '        change.reset();\n'
+                        '        auto ov = gf::items::equipItem::override_fn(1, [](gf::items::equipItem::OverrideEvent& ev) { ev.call_original(); });\n'
+                        '        KilnCallFrame g{}; int out_buf = 0; g.gpr[0] = reinterpret_cast<uintptr_t>(&out_buf);\n'
+                        '        g.gpr[2] = 12; g.gpr[3] = 0x7700000000000003ull;\n'
+                        '        assert(api.invoke_hook_for_test(gf::items::equipItem::kStableId, &g, 0) == KILN_OK);\n'
+                        '        assert(g.gpr[3] == 0x7700000000000003ull && g.rax == reinterpret_cast<uintptr_t>(&out_buf));\n'
                         '    }\n'
                         '    // Test modify tap (scalar + f32) including dirty-bit changed-only writeback\n'
                         '    {\n'

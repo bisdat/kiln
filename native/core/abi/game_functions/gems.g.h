@@ -43,13 +43,14 @@ struct BeforeEvent {
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     void cancel() noexcept { call_->flags |= KILN_GF_CALL_CANCELLED; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : iter(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_) {}
+        : iter(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_), orig_iter_(iter) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, iter);
+        if (detail::value_changed(iter, orig_iter_)) detail::write_arg<0>(call_->frame, iter);
     }
 
 private:
     KilnGameFuncCall* call_;
+    void* orig_iter_;
 };
 
 struct AfterEvent {
@@ -1059,17 +1060,22 @@ struct BeforeEvent {
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : resultOut(detail::read_arg<void*, 0>(kiln_call_->frame)), tx(detail::read_arg<void*, 1>(kiln_call_->frame)), entity(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), item(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), count(detail::read_arg<uint32_t, 4>(kiln_call_->frame)), call_(kiln_call_) {}
+        : resultOut(detail::read_arg<void*, 0>(kiln_call_->frame)), tx(detail::read_arg<void*, 1>(kiln_call_->frame)), entity(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), item(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), count(detail::read_arg<uint32_t, 4>(kiln_call_->frame)), call_(kiln_call_), orig_resultOut_(resultOut), orig_tx_(tx), orig_entity_(entity), orig_item_(item), orig_count_(count) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, resultOut);
-        detail::write_arg<1>(call_->frame, tx);
-        detail::write_arg<2>(call_->frame, entity);
-        detail::write_arg<3>(call_->frame, item);
-        detail::write_arg<4>(call_->frame, count);
+        if (detail::value_changed(resultOut, orig_resultOut_)) detail::write_arg<0>(call_->frame, resultOut);
+        if (detail::value_changed(tx, orig_tx_)) detail::write_arg<1>(call_->frame, tx);
+        if (detail::value_changed(entity, orig_entity_)) detail::write_arg<2>(call_->frame, entity);
+        if (detail::value_changed(item, orig_item_)) detail::write_arg<3>(call_->frame, item);
+        if (detail::value_changed(count, orig_count_)) detail::write_arg<4>(call_->frame, count);
     }
 
 private:
     KilnGameFuncCall* call_;
+    void* orig_resultOut_;
+    void* orig_tx_;
+    uint32_t orig_entity_;
+    uint32_t orig_item_;
+    uint32_t orig_count_;
 };
 
 struct AfterEvent {
@@ -1197,17 +1203,22 @@ struct BeforeEvent {
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : resultOut(detail::read_arg<void*, 0>(kiln_call_->frame)), iter(detail::read_arg<void*, 1>(kiln_call_->frame)), tx(detail::read_arg<void*, 2>(kiln_call_->frame)), item(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), count(detail::read_arg<uint32_t, 4>(kiln_call_->frame)), call_(kiln_call_) {}
+        : resultOut(detail::read_arg<void*, 0>(kiln_call_->frame)), iter(detail::read_arg<void*, 1>(kiln_call_->frame)), tx(detail::read_arg<void*, 2>(kiln_call_->frame)), item(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), count(detail::read_arg<uint32_t, 4>(kiln_call_->frame)), call_(kiln_call_), orig_resultOut_(resultOut), orig_iter_(iter), orig_tx_(tx), orig_item_(item), orig_count_(count) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, resultOut);
-        detail::write_arg<1>(call_->frame, iter);
-        detail::write_arg<2>(call_->frame, tx);
-        detail::write_arg<3>(call_->frame, item);
-        detail::write_arg<4>(call_->frame, count);
+        if (detail::value_changed(resultOut, orig_resultOut_)) detail::write_arg<0>(call_->frame, resultOut);
+        if (detail::value_changed(iter, orig_iter_)) detail::write_arg<1>(call_->frame, iter);
+        if (detail::value_changed(tx, orig_tx_)) detail::write_arg<2>(call_->frame, tx);
+        if (detail::value_changed(item, orig_item_)) detail::write_arg<3>(call_->frame, item);
+        if (detail::value_changed(count, orig_count_)) detail::write_arg<4>(call_->frame, count);
     }
 
 private:
     KilnGameFuncCall* call_;
+    void* orig_resultOut_;
+    void* orig_iter_;
+    void* orig_tx_;
+    uint32_t orig_item_;
+    uint32_t orig_count_;
 };
 
 struct AfterEvent {

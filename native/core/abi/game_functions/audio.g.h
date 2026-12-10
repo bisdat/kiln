@@ -52,17 +52,22 @@ struct BeforeEvent {
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : soundSystem(detail::read_arg<void*, 0>(kiln_call_->frame)), unused(detail::read_arg<uint64_t, 1>(kiln_call_->frame)), scene(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), guid(detail::read_arg<void*, 3>(kiln_call_->frame)), params(detail::read_arg<void*, 4>(kiln_call_->frame)), call_(kiln_call_) {}
+        : soundSystem(detail::read_arg<void*, 0>(kiln_call_->frame)), unused(detail::read_arg<uint64_t, 1>(kiln_call_->frame)), scene(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), guid(detail::read_arg<void*, 3>(kiln_call_->frame)), params(detail::read_arg<void*, 4>(kiln_call_->frame)), call_(kiln_call_), orig_soundSystem_(soundSystem), orig_unused_(unused), orig_scene_(scene), orig_guid_(guid), orig_params_(params) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, soundSystem);
-        detail::write_arg<1>(call_->frame, unused);
-        detail::write_arg<2>(call_->frame, scene);
-        detail::write_arg<3>(call_->frame, guid);
-        detail::write_arg<4>(call_->frame, params);
+        if (detail::value_changed(soundSystem, orig_soundSystem_)) detail::write_arg<0>(call_->frame, soundSystem);
+        if (detail::value_changed(unused, orig_unused_)) detail::write_arg<1>(call_->frame, unused);
+        if (detail::value_changed(scene, orig_scene_)) detail::write_arg<2>(call_->frame, scene);
+        if (detail::value_changed(guid, orig_guid_)) detail::write_arg<3>(call_->frame, guid);
+        if (detail::value_changed(params, orig_params_)) detail::write_arg<4>(call_->frame, params);
     }
 
 private:
     KilnGameFuncCall* call_;
+    void* orig_soundSystem_;
+    uint64_t orig_unused_;
+    uint32_t orig_scene_;
+    void* orig_guid_;
+    void* orig_params_;
 };
 
 struct AfterEvent {
@@ -458,15 +463,18 @@ struct BeforeEvent {
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : sceneTable(detail::read_arg<void*, 0>(kiln_call_->frame)), soundSystem(detail::read_arg<void*, 1>(kiln_call_->frame)), reverb(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), call_(kiln_call_) {}
+        : sceneTable(detail::read_arg<void*, 0>(kiln_call_->frame)), soundSystem(detail::read_arg<void*, 1>(kiln_call_->frame)), reverb(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), call_(kiln_call_), orig_sceneTable_(sceneTable), orig_soundSystem_(soundSystem), orig_reverb_(reverb) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, sceneTable);
-        detail::write_arg<1>(call_->frame, soundSystem);
-        detail::write_arg<2>(call_->frame, reverb);
+        if (detail::value_changed(sceneTable, orig_sceneTable_)) detail::write_arg<0>(call_->frame, sceneTable);
+        if (detail::value_changed(soundSystem, orig_soundSystem_)) detail::write_arg<1>(call_->frame, soundSystem);
+        if (detail::value_changed(reverb, orig_reverb_)) detail::write_arg<2>(call_->frame, reverb);
     }
 
 private:
     KilnGameFuncCall* call_;
+    void* orig_sceneTable_;
+    void* orig_soundSystem_;
+    uint32_t orig_reverb_;
 };
 
 struct AfterEvent {
@@ -697,13 +705,14 @@ struct BeforeEvent {
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : voManager(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_) {}
+        : voManager(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_), orig_voManager_(voManager) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, voManager);
+        if (detail::value_changed(voManager, orig_voManager_)) detail::write_arg<0>(call_->frame, voManager);
     }
 
 private:
     KilnGameFuncCall* call_;
+    void* orig_voManager_;
 };
 
 struct AfterEvent {

@@ -55,17 +55,22 @@ struct BeforeEvent {
     void set_result(uint32_t value) noexcept { detail::write_ret(call_->frame, value); }
     void cancel(uint32_t value) noexcept { set_result(value); cancel(); }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : playerLevel(detail::read_arg<uint32_t, 0>(kiln_call_->frame)), victimLevelOpt(detail::read_arg<void*, 1>(kiln_call_->frame)), xpMod(detail::read_arg<float, 2>(kiln_call_->frame)), playersSharing(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), context(detail::read_arg<void*, 4>(kiln_call_->frame)), call_(kiln_call_) {}
+        : playerLevel(detail::read_arg<uint32_t, 0>(kiln_call_->frame)), victimLevelOpt(detail::read_arg<void*, 1>(kiln_call_->frame)), xpMod(detail::read_arg<float, 2>(kiln_call_->frame)), playersSharing(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), context(detail::read_arg<void*, 4>(kiln_call_->frame)), call_(kiln_call_), orig_playerLevel_(playerLevel), orig_victimLevelOpt_(victimLevelOpt), orig_xpMod_(xpMod), orig_playersSharing_(playersSharing), orig_context_(context) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, playerLevel);
-        detail::write_arg<1>(call_->frame, victimLevelOpt);
-        detail::write_arg<2>(call_->frame, xpMod);
-        detail::write_arg<3>(call_->frame, playersSharing);
-        detail::write_arg<4>(call_->frame, context);
+        if (detail::value_changed(playerLevel, orig_playerLevel_)) detail::write_arg<0>(call_->frame, playerLevel);
+        if (detail::value_changed(victimLevelOpt, orig_victimLevelOpt_)) detail::write_arg<1>(call_->frame, victimLevelOpt);
+        if (detail::value_changed(xpMod, orig_xpMod_)) detail::write_arg<2>(call_->frame, xpMod);
+        if (detail::value_changed(playersSharing, orig_playersSharing_)) detail::write_arg<3>(call_->frame, playersSharing);
+        if (detail::value_changed(context, orig_context_)) detail::write_arg<4>(call_->frame, context);
     }
 
 private:
     KilnGameFuncCall* call_;
+    uint32_t orig_playerLevel_;
+    void* orig_victimLevelOpt_;
+    float orig_xpMod_;
+    uint32_t orig_playersSharing_;
+    void* orig_context_;
 };
 
 struct AfterEvent {
@@ -101,18 +106,23 @@ struct OverrideEvent {
     uint32_t result() const noexcept { return detail::read_ret<uint32_t>(call_->frame); }
     void set_result(uint32_t value) noexcept { detail::write_ret(call_->frame, value); }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : playerLevel(detail::read_arg<uint32_t, 0>(kiln_call_->frame)), victimLevelOpt(detail::read_arg<void*, 1>(kiln_call_->frame)), xpMod(detail::read_arg<float, 2>(kiln_call_->frame)), playersSharing(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), context(detail::read_arg<void*, 4>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : playerLevel(detail::read_arg<uint32_t, 0>(kiln_call_->frame)), victimLevelOpt(detail::read_arg<void*, 1>(kiln_call_->frame)), xpMod(detail::read_arg<float, 2>(kiln_call_->frame)), playersSharing(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), context(detail::read_arg<void*, 4>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_playerLevel_(playerLevel), orig_victimLevelOpt_(victimLevelOpt), orig_xpMod_(xpMod), orig_playersSharing_(playersSharing), orig_context_(context) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, playerLevel);
-        detail::write_arg<1>(call_->frame, victimLevelOpt);
-        detail::write_arg<2>(call_->frame, xpMod);
-        detail::write_arg<3>(call_->frame, playersSharing);
-        detail::write_arg<4>(call_->frame, context);
+        if (detail::value_changed(playerLevel, orig_playerLevel_)) detail::write_arg<0>(call_->frame, playerLevel);
+        if (detail::value_changed(victimLevelOpt, orig_victimLevelOpt_)) detail::write_arg<1>(call_->frame, victimLevelOpt);
+        if (detail::value_changed(xpMod, orig_xpMod_)) detail::write_arg<2>(call_->frame, xpMod);
+        if (detail::value_changed(playersSharing, orig_playersSharing_)) detail::write_arg<3>(call_->frame, playersSharing);
+        if (detail::value_changed(context, orig_context_)) detail::write_arg<4>(call_->frame, context);
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    uint32_t orig_playerLevel_;
+    void* orig_victimLevelOpt_;
+    float orig_xpMod_;
+    uint32_t orig_playersSharing_;
+    void* orig_context_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>

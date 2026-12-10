@@ -50,16 +50,20 @@ struct BeforeEvent {
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : gameServer(detail::read_arg<void*, 0>(kiln_call_->frame)), a2(detail::read_arg<uint64_t, 1>(kiln_call_->frame)), a3(detail::read_arg<uint64_t, 2>(kiln_call_->frame)), a4(detail::read_arg<uint64_t, 3>(kiln_call_->frame)), call_(kiln_call_) {}
+        : gameServer(detail::read_arg<void*, 0>(kiln_call_->frame)), a2(detail::read_arg<uint64_t, 1>(kiln_call_->frame)), a3(detail::read_arg<uint64_t, 2>(kiln_call_->frame)), a4(detail::read_arg<uint64_t, 3>(kiln_call_->frame)), call_(kiln_call_), orig_gameServer_(gameServer), orig_a2_(a2), orig_a3_(a3), orig_a4_(a4) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, gameServer);
-        detail::write_arg<1>(call_->frame, a2);
-        detail::write_arg<2>(call_->frame, a3);
-        detail::write_arg<3>(call_->frame, a4);
+        if (detail::value_changed(gameServer, orig_gameServer_)) detail::write_arg<0>(call_->frame, gameServer);
+        if (detail::value_changed(a2, orig_a2_)) detail::write_arg<1>(call_->frame, a2);
+        if (detail::value_changed(a3, orig_a3_)) detail::write_arg<2>(call_->frame, a3);
+        if (detail::value_changed(a4, orig_a4_)) detail::write_arg<3>(call_->frame, a4);
     }
 
 private:
     KilnGameFuncCall* call_;
+    void* orig_gameServer_;
+    uint64_t orig_a2_;
+    uint64_t orig_a3_;
+    uint64_t orig_a4_;
 };
 
 struct AfterEvent {
