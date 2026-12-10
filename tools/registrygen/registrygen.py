@@ -1097,7 +1097,7 @@ def contract(row):
     """What a field promises: kind, applies, ops, ranges, shape and effective availability/ownership."""
     if row.kind == "function":
         s = row.spec
-        return {
+        c = {
             "kind": "function",
             "side": s.get("side", "both"),
             "stability": s.get("stability", "internal"),
@@ -1105,6 +1105,8 @@ def contract(row):
             "modes": list(s.get("modes") or []),
             "taps": [t.get("name", "") for t in (s.get("taps") or []) if isinstance(t, dict)],
         }
+        c.update(function_signature(s))
+        return c
     s, el = row.spec, scalar_spec(row)
     c = {"kind": row.kind, "applies": row.applies, "ops": row.ops, "readOnly": row.read_only}
     if s.get("side", "both") != "both":
@@ -1130,7 +1132,32 @@ def contract(row):
 
 CONTRACT_KEYS = ("kind", "applies", "ops", "readOnly", "element", "min", "max", "values", "optional", "maxItems",
                  "fixedLength", "lengthField", "lengthOffset", "keys", "tier", "side", "joinedClient")
-FUNCTION_CONTRACT_KEYS = ("kind", "side", "stability", "symbol", "modes", "taps")
+# The signature half of a function's contract (since gameFunctions 0.1.8): what generated bindings and taps depend on.
+# Any change to one of these is breaking; a lock written before they were recorded takes them as an addition.
+FUNCTION_SIGNATURE_KEYS = ("thread", "params", "returns", "returnSize", "stackArgs", "tapMasks")
+FUNCTION_CONTRACT_KEYS = ("kind", "side", "stability", "symbol", "modes", "taps") + FUNCTION_SIGNATURE_KEYS
+
+
+def _gf_bindings(items):
+    return [f"{b.get('name', '')}:{b.get('type', '')}@{b.get('reg', '')}" for b in (items or []) if isinstance(b, dict)]
+
+
+def function_signature(s):
+    """A function's signature as ids.lock records it: thread, each param as name:type@reg, the return type and its sret
+    size, the stack argument count, and per tap its mode, checked flag and read/write bindings (the register masks)."""
+    sig = {
+        "thread": s.get("thread", "any"),
+        "params": _gf_bindings(s.get("params")),
+        "returns": s.get("returns", "void"),
+        "returnSize": int(s.get("returnSize") or 0),
+        "stackArgs": int(s.get("stackArgs") or 0),
+        "tapMasks": [
+            {"name": t.get("name", ""), "mode": t.get("mode", "observe"), "checked": bool(t.get("checked", False)),
+             "reads": _gf_bindings(t.get("reads")), "writes": _gf_bindings(t.get("writes"))}
+            for t in (s.get("taps") or []) if isinstance(t, dict)
+        ],
+    }
+    return sig
 GF_STABILITY_RANK = {"internal": 0, "service": 1, "advanced": 2}
 
 
@@ -1168,6 +1195,19 @@ def contract_change(old, new):
                 add.append(f"taps + {', '.join(nt[len(ot):])}")
             else:
                 brk.append(f"taps {ot!r} -> {nt!r}")
+        for k in FUNCTION_SIGNATURE_KEYS:
+            if k not in new:
+                continue
+            if k not in old:
+                add.append(f"{k} recorded")  # a lock from before the signature was part of the contract
+                continue
+            a, b = old[k], new[k]
+            if a == b:
+                continue
+            if k == "tapMasks" and isinstance(a, list) and isinstance(b, list) and b[:len(a)] == a:
+                add.append(f"tapMasks + {', '.join(str(x.get('name')) for x in b[len(a):])}")  # a new tap, as above
+            else:
+                brk.append(f"{k} {a!r} -> {b!r}")
         return add, brk
     add, brk = [], []
     for k in CONTRACT_KEYS:

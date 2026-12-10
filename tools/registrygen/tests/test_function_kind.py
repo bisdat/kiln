@@ -518,6 +518,60 @@ class FunctionKindTests(unittest.TestCase):
         finally:
             t.close()
 
+    def test_ids_lock_covers_the_signature(self):
+        # Z item 7: params, returns, thread, sret and tap read/write masks are part of the lock contract, so a signature
+        # change without a breaking version step is refused; a lock written before they were recorded takes them.
+        t = make_tree()
+        try:
+            lock = rg.update_lock(t.root)
+            ad = lock["registries"]["gameFunctions"]["fields"]["combat.applyDamage"]
+            self.assertEqual(ad["params"], ["resultOut:sretPtr@rcx", "args:opaquePtr@rdx", "ctx:opaquePtr@r8"])
+            self.assertEqual(ad["returns"], "opaquePtr")
+            self.assertEqual([m["name"] for m in ad["tapMasks"]], ["damageRaw", "damageMod", "xmmGuid", "memMutate"])
+            self.assertEqual(ad["tapMasks"][1]["writes"], ["damage:s32@eax", "scale:f32@xmm1"])
+
+            def refused(mutate, needle):
+                s = copy.deepcopy(SAMPLE)
+                s["version"] = "0.1.1"
+                mutate(s)
+                t.write(s, "gameFunctions")
+                errs = rg.lock_errors(rg.load(t.root), lock)
+                self.assertTrue(any(needle in e and "breaking change" in e for e in errs), (needle, errs))
+
+            refused(lambda s: s["entries"][0].update(thread="any"), "thread")
+            refused(lambda s: s["entries"][0]["params"][0].update(type="u64"), "params")
+            refused(lambda s: s["entries"][0]["params"][0].update(reg="rdx"), "params")
+            refused(lambda s: s["entries"][3].update(returns="void"), "returns")
+            refused(lambda s: s["entries"][3]["params"][0].update(type="opaquePtr"), "params")  # the sret pointer
+            refused(lambda s: s["entries"][3].update(returnSize=24), "returnSize")
+            refused(lambda s: s["entries"][3]["taps"][1]["writes"].pop(), "tapMasks")
+            refused(lambda s: s["entries"][3]["taps"][0]["reads"][0].update(reg="ecx"), "tapMasks")
+            refused(lambda s: s["entries"][3]["taps"][0].update(checked=False), "tapMasks")
+
+            # The same signature with only text changed is no contract change.
+            s = copy.deepcopy(SAMPLE)
+            s["entries"][3]["doc"] = "Reworded."
+            t.write(s, "gameFunctions")
+            self.assertEqual(rg.lock_errors(rg.load(t.root), lock), [])
+
+            # A lock from before the signature was recorded: an additive bump records it, nothing is refused.
+            t.write(copy.deepcopy(SAMPLE), "gameFunctions")
+            legacy = copy.deepcopy(lock)
+            for f in legacy["registries"]["gameFunctions"]["fields"].values():
+                for k in rg.FUNCTION_SIGNATURE_KEYS:
+                    f.pop(k, None)
+            rg.write_lock(t.root, legacy)
+            errs = rg.lock_errors(rg.load(t.root), legacy)
+            self.assertFalse(any("breaking change" in e for e in errs), errs)
+            s = copy.deepcopy(SAMPLE)
+            s["version"] = "0.1.1"
+            t.write(s, "gameFunctions")
+            relocked = rg.update_lock(t.root)
+            self.assertEqual(relocked["registries"]["gameFunctions"]["fields"]["combat.applyDamage"]["params"],
+                             ad["params"])
+        finally:
+            t.close()
+
     def test_outputs_and_cpp_compilation(self):
         t = make_tree()
         try:
