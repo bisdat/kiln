@@ -1030,7 +1030,7 @@ today (zones, channels, ticks of periodic damage), which can change what a membe
 ## KILNX035: the gameFunctions registry
 **What.** The code uses Kiln's registry of game functions (`kiln.gate.functions`, the catalog:
 [registries/gameFunctions.md](registries/gameFunctions.md)): `GameFunctions` (`All`, `Find`, `FindBySymbol`, `FindTap`,
-`Conflicts`, the entry hooks `Observe`, `Before`, `After` and `Override`, the mid-function taps `TapObserve` and
+`IsResolved`, `Conflicts`, the entry hooks `Observe`, `Before`, `After` and `Override`, the mid-function taps `TapObserve` and
 `TapModify`, and the generated descriptors such as `GameFunctions.Items.GetItemVolume`) with `GameFunctionCall`,
 `GameFunctionDescriptor`, `GameFunctionInfo`, `GameFunctionTapInfo` and `GameFunctionConflict`; the read-only view
 `Registries.GameFunctions` (`GameFunctionStatus`, `GameFunctionConflictInfo`); and the test kit's fake

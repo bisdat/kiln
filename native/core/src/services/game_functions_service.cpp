@@ -25,6 +25,7 @@
 #include "game_functions_host.h"
 #include "game_functions_link.h"
 #include "hooks_chain.h"
+#include "hooks_code.h"
 #include "hooks_internal.h"
 #include "hooks_patch_policy.h"
 #include "nlohmann/json.hpp"
@@ -181,8 +182,18 @@ uintptr_t env_caller_of(void*, KilnHandle link) {
     return hooks::chain::caller_of(link);
 }
 
+uintptr_t env_exchange_caller(void*, KilnHandle link, uintptr_t caller) {
+    return hooks::chain::exchange_caller(link, caller);
+}
+
 uintptr_t env_entry_continuation(void*, KilnHandle entry_hook) {
     return hooks::chain::continuation_of(entry_hook);
+}
+
+size_t env_patch_len(void*, uintptr_t addr) {
+    auto& reg = hooks::code::registry();
+    const auto lock = reg.lock();
+    return reg.installed_len_at_locked(addr);
 }
 
 // A direct call into the game that faulted comes back as KILN_GF_ERR_FAULTED, which carries no code: the first fault per
@@ -378,6 +389,13 @@ KilnResult KILN_CALL t_call_ex(KilnOwner o, uint32_t sid, KilnCallFrame* f, int3
     GF_GUARD("call_ex", static_cast<KilnResult>(KILN_ERR_INTERNAL),
              return g_core->call_ex(o, sid, f, below_priority, flags););
 }
+// Lock-free and noexcept (the generated is_resolved() asks on every call): no GF_GUARD needed.
+uint32_t KILN_CALL t_state(uint32_t sid) {
+    return g_core ? g_core->state(sid) : KILN_GF_STATE_UNRESOLVED;
+}
+uint32_t KILN_CALL t_tap_state(uint32_t sid, uint32_t ti) {
+    return g_core ? g_core->tap_state(sid, ti) : KILN_GF_STATE_UNRESOLVED;
+}
 
 const KilnGateFunctionsApi kTable = {
     {sizeof(KilnGateFunctionsApi), KILN_GATE_FUNCTIONS_VERSION},
@@ -400,6 +418,8 @@ const KilnGateFunctionsApi kTable = {
     &t_resolve_address,
     &t_report_json,
     &t_call_ex,
+    &t_state,
+    &t_tap_state,
 };
 
 bool init() {
@@ -420,7 +440,9 @@ bool init() {
     env.add_link_alias = &env_add_link_alias;
     env.call_original_frame = &env_call_original_frame;
     env.caller_of = &env_caller_of;
+    env.exchange_caller = &env_exchange_caller;
     env.entry_continuation = &env_entry_continuation;
+    env.patch_len = &env_patch_len;
     env.call_with_frame = &env_call_with_frame;
     env.guarded_invoke_sub = &env_guarded_invoke_sub;
     env.guarded_invoke_tap = &env_guarded_invoke_tap;

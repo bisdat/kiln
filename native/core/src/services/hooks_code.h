@@ -176,6 +176,14 @@ public:
             changes_moved_locked();
         }
     }
+    // lock() held: how many bytes the Kiln detour or patch recorded at exactly `address` writes (the longest when
+    // several are; 0: none). kiln.gate.functions' overlap refusal uses it for hooks already installed.
+    size_t installed_len_at_locked(uintptr_t address) const {
+        size_t n = 0;
+        for (const Replacement& x : replacements_)
+            if (x.address == address && x.installed.size() > n) n = x.installed.size();
+        return n;
+    }
     // The fence keeps the writer's bytes after the move for a reader on another thread (changes() fences too).
     void changes_moved_locked() {
         changes_.fetch_add(1, std::memory_order_relaxed);

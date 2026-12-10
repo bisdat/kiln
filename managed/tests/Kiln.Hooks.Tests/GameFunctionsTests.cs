@@ -61,6 +61,7 @@ internal static unsafe class FakeGameFunctions
         public string Label = "";
         public delegate* unmanaged[Cdecl]<GameFunctionsNative.CallRaw*, void*, void> Fn;
         public void* User;
+        public delegate* unmanaged[Cdecl]<ulong, void*, void> OnDisabled;
     }
 
     public sealed class TapSub
@@ -75,6 +76,7 @@ internal static unsafe class FakeGameFunctions
         public string Label = "";
         public delegate* unmanaged[Cdecl]<HooksNative.RegsRaw*, nuint, void*, void> Fn;
         public void* User;
+        public delegate* unmanaged[Cdecl]<ulong, void*, void> OnDisabled;
     }
 
     private sealed class OrigScope
@@ -98,6 +100,7 @@ internal static unsafe class FakeGameFunctions
     public static uint LastSubscribeFlags;
     public static int ForceSubscribeResult;
     public static int ForceUncheckedFor;
+    public static int StateCalls;
     public static int ForceCallResult;
     public static string? ForceReportJson;
     public static int OriginalCalls;
@@ -119,6 +122,7 @@ internal static unsafe class FakeGameFunctions
             LastSubscribeFlags = 0;
             ForceSubscribeResult = 0;
             ForceUncheckedFor = 0;
+            StateCalls = 0;
             ForceCallResult = 0;
             ForceReportJson = null;
             OriginalCalls = 0;
@@ -144,6 +148,8 @@ internal static unsafe class FakeGameFunctions
             _table->Call = &Call;
             _table->CallOriginal = &CallOriginal;
             _table->ReportJson = &ReportJson;
+            _table->State = &State;
+            _table->TapState = &TapState;
         }
         GameFunctionsNative.UseForTests(_table);
     }
@@ -208,15 +214,17 @@ internal static unsafe class FakeGameFunctions
                 Caller = (nuint)caller,
             };
             var cancelAllowed = (fn.Modes & (uint)GameFunctionModes.Cancel) != 0;
+            var cancelIdx = -1;
 
-            foreach (var s in before)
+            for (var bi = 0; bi < before.Length; bi++)
             {
+                var s = before[bi];
                 call.Handle = s.Handle;
                 call.Reserved = null;
                 s.Fn(&call, s.User);
                 if (cancelAllowed)
                 {
-                    if ((call.Flags & GameFunctionsNative.CallCancelled) != 0) break;
+                    if ((call.Flags & GameFunctionsNative.CallCancelled) != 0) { cancelIdx = bi; break; }
                 }
                 else
                 {
@@ -251,6 +259,7 @@ internal static unsafe class FakeGameFunctions
 
             foreach (var s in after)
             {
+                if (cancelIdx >= 0 && !ReachedByCancel(s, before, cancelIdx)) continue;
                 call.Handle = s.Handle;
                 call.Reserved = null;
                 s.Fn(&call, s.User);
@@ -275,6 +284,50 @@ internal static unsafe class FakeGameFunctions
             frame.Stack = null;
             return frame;
         }
+    }
+
+    // The core's cancel rule (kiln_gate_functions.h "Cancel"): only the AFTERs the call reached.
+    private static bool ReachedByCancel(EntrySub a, EntrySub[] before, int cancelIdx)
+    {
+        if (a.Owner != 0)
+        {
+            var first = Array.FindIndex(before, b => b.Owner == a.Owner);
+            if (first >= 0) return first <= cancelIdx;
+        }
+        var c = before[cancelIdx];
+        return a.Priority > c.Priority || (a.Priority == c.Priority && a.Seq < c.Seq);
+    }
+
+    // What the core's disable_faulted does after a native fault in `handle`: switches it off with every other
+    // subscription its owner holds on the same function (entry and taps), then calls each one's on_disabled (outside the
+    // lock). Returns how many were switched off.
+    public static int DisableFaulted(ulong handle)
+    {
+        var notify = new List<(ulong H, nint Fn, nint User)>();
+        var removed = 0;
+        lock (Gate)
+        {
+            foreach (var f in Funcs)
+            {
+                ulong owner = 0;
+                var hit = false;
+                foreach (var sub in f.Subs) if (sub.Handle == handle) { owner = sub.Owner; hit = true; }
+                foreach (var t in f.Taps) foreach (var sub in t.Subs) if (sub.Handle == handle) { owner = sub.Owner; hit = true; }
+                if (!hit) continue;
+                bool Grouped(ulong h, ulong o) => h == handle || (owner != 0 && o == owner);
+                foreach (var sub in f.Subs.Where(x => Grouped(x.Handle, x.Owner)))
+                    if (sub.OnDisabled != null) notify.Add((sub.Handle, (nint)sub.OnDisabled, (nint)sub.User));
+                foreach (var t in f.Taps)
+                    foreach (var sub in t.Subs.Where(x => Grouped(x.Handle, x.Owner)))
+                        if (sub.OnDisabled != null) notify.Add((sub.Handle, (nint)sub.OnDisabled, (nint)sub.User));
+                removed = f.Subs.RemoveAll(x => Grouped(x.Handle, x.Owner));
+                foreach (var t in f.Taps) removed += t.Subs.RemoveAll(x => Grouped(x.Handle, x.Owner));
+                break;
+            }
+        }
+        foreach (var (h, fn, user) in notify)
+            ((delegate* unmanaged[Cdecl]<ulong, void*, void>)fn)(h, (void*)user);
+        return removed;
     }
 
     public static HooksNative.RegsRaw DispatchTap(string id, string tapName, HooksNative.RegsRaw initial, ulong caller = 0x1400AAAA0UL)
@@ -396,6 +449,31 @@ internal static unsafe class FakeGameFunctions
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint State(uint stableId)
+    {
+        lock (Gate)
+        {
+            StateCalls++;
+            var fn = Funcs.FirstOrDefault(f => f.StableId == stableId);
+            if (fn is null) return 0;
+            return fn.Subs.Count > 0 ? (uint)GameFunctionState.Hooked : fn.State;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint TapState(uint stableId, uint tapIndex)
+    {
+        lock (Gate)
+        {
+            StateCalls++;
+            var fn = Funcs.FirstOrDefault(f => f.StableId == stableId);
+            if (fn is null || tapIndex >= (uint)fn.Taps.Count) return 0;
+            var tap = fn.Taps[(int)tapIndex];
+            return tap.Subs.Count > 0 ? (uint)GameFunctionState.Hooked : tap.State;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static uint Count()
     {
         lock (Gate) return (uint)Funcs.Count;
@@ -430,7 +508,7 @@ internal static unsafe class FakeGameFunctions
     private static int Subscribe(ulong owner, GameFunctionsNative.SubDescRaw* desc,
         delegate* unmanaged[Cdecl]<GameFunctionsNative.CallRaw*, void*, void> fn, void* user, ulong* outHandle)
     {
-        if (desc == null || desc->Size < (uint)sizeof(GameFunctionsNative.SubDescRaw) || fn == null)
+        if (desc == null || desc->Size < GameFunctionsNative.DescV1Size || fn == null)
             return GameFunctionsNative.InvalidArgument;
         lock (Gate)
         {
@@ -466,6 +544,7 @@ internal static unsafe class FakeGameFunctions
                 Label = label.Length > 0 ? label : entry.Id,
                 Fn = fn,
                 User = user,
+                OnDisabled = desc->Size >= (uint)sizeof(GameFunctionsNative.SubDescRaw) ? desc->OnDisabled : null,
             });
             if (outHandle != null) *outHandle = h;
             return GameFunctionsNative.Ok;
@@ -476,7 +555,7 @@ internal static unsafe class FakeGameFunctions
     private static int SubscribeTap(ulong owner, GameFunctionsNative.TapDescRaw* desc,
         delegate* unmanaged[Cdecl]<HooksNative.RegsRaw*, nuint, void*, void> fn, void* user, ulong* outHandle)
     {
-        if (desc == null || desc->Size < (uint)sizeof(GameFunctionsNative.TapDescRaw) || fn == null)
+        if (desc == null || desc->Size < GameFunctionsNative.DescV1Size || fn == null)
             return GameFunctionsNative.InvalidArgument;
         lock (Gate)
         {
@@ -506,6 +585,7 @@ internal static unsafe class FakeGameFunctions
                 Label = label.Length > 0 ? label : $"{entry.Id}#{tap.Name}",
                 Fn = fn,
                 User = user,
+                OnDisabled = desc->Size >= (uint)sizeof(GameFunctionsNative.TapDescRaw) ? desc->OnDisabled : null,
             });
             if (outHandle != null) *outHandle = h;
             return GameFunctionsNative.Ok;
@@ -688,15 +768,15 @@ public sealed unsafe class GameFunctionsTests : IDisposable
         Assert.Equal(128, (int)Marshal.OffsetOf<GameFunctionsNative.TapInfoRaw>(nameof(GameFunctionsNative.TapInfoRaw.Symbol)));
         Assert.Equal(224, (int)Marshal.OffsetOf<GameFunctionsNative.TapInfoRaw>(nameof(GameFunctionsNative.TapInfoRaw.Capability)));
 
-        Assert.Equal(48, sizeof(GameFunctionsNative.SubDescRaw));
+        Assert.Equal(56, sizeof(GameFunctionsNative.SubDescRaw));
         Assert.Equal(24, (int)Marshal.OffsetOf<GameFunctionsNative.SubDescRaw>(nameof(GameFunctionsNative.SubDescRaw.Label)));
         Assert.Equal(40, (int)Marshal.OffsetOf<GameFunctionsNative.SubDescRaw>(nameof(GameFunctionsNative.SubDescRaw.DestroyUser)));
 
-        Assert.Equal(48, sizeof(GameFunctionsNative.TapDescRaw));
+        Assert.Equal(56, sizeof(GameFunctionsNative.TapDescRaw));
         Assert.Equal(24, (int)Marshal.OffsetOf<GameFunctionsNative.TapDescRaw>(nameof(GameFunctionsNative.TapDescRaw.Label)));
         Assert.Equal(40, (int)Marshal.OffsetOf<GameFunctionsNative.TapDescRaw>(nameof(GameFunctionsNative.TapDescRaw.DestroyUser)));
 
-        Assert.Equal(160, sizeof(GameFunctionsNative.Table));
+        Assert.Equal(176, sizeof(GameFunctionsNative.Table));
         Assert.Equal(8, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Find)));
         Assert.Equal(56, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Subscribe)));
         Assert.Equal(88, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Call)));
@@ -1187,7 +1267,8 @@ public sealed unsafe class GameFunctionsTests : IDisposable
         var shortTable = (GameFunctionsNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(GameFunctionsNative.Table));
         try
         {
-            shortTable->Header = new GameFunctionsNative.HeaderRaw { Size = (uint)sizeof(GameFunctionsNative.Table) - 8, Version = GameFunctionsNative.Version };
+            // Shorter than the v1 table (call_ex is the last v1 field); a 160-byte v1 table without state/tap_state is accepted.
+            shortTable->Header = new GameFunctionsNative.HeaderRaw { Size = GameFunctionsNative.TableV1Size - 8, Version = GameFunctionsNative.Version };
             GameFunctionsNative.UseForTests(shortTable);
             Assert.False(GameFunctions.Available);
             Assert.Empty(GameFunctions.All());
@@ -1556,5 +1637,191 @@ public sealed unsafe class GameFunctionsTests : IDisposable
         {
             TestMods.Retire(mod);
         }
+    }
+
+    // KILN_HOOKS_ERR_UNCHECKED (kiln.hooks could not check every thread; nothing written): like a typed hook, the
+    // subscription is accepted as Pending and tried again at later safe ticks, then refused after the last attempt.
+    [Fact]
+    public void UncheckedSubscriptionsArePendingAndRetriedAtSafeTicks()
+    {
+        var fn = FakeGameFunctions.Add(new FakeGameFunctions.FuncEntry
+        {
+            StableId = 0x001A00F0,
+            Id = "combat.retryHit",
+            Symbol = "combat/RetryHit",
+        });
+        fn.Taps.Add(new FakeGameFunctions.TapEntry { Index = 0, Name = "scale", Symbol = "combat/RetryScale" });
+        var mod = MakeMod("gf-unchecked");
+        try
+        {
+            var ran = 0;
+            FakeGameFunctions.ForceUncheckedFor = 1;
+            var before = TestMods.As(mod, () => GameFunctions.Before("combat.retryHit", (ref GameFunctionCall _) => ran++));
+            Assert.True(before.Ok, before.Reason);
+            Assert.Equal(HookRegistrationState.Pending, before.Handle!.State);
+            Assert.Equal(0, FakeGameFunctions.ActiveSubCount("combat.retryHit"));
+            TestMods.DrainPending(mod);
+            Assert.Equal(HookRegistrationState.Installed, before.Handle.State);
+            Assert.Equal(1, FakeGameFunctions.ActiveSubCount("combat.retryHit"));
+            FakeGameFunctions.DispatchEntry("combat.retryHit", null);
+            Assert.Equal(1, ran);
+
+            // a tap that needs the third attempt
+            FakeGameFunctions.ForceUncheckedFor = 2;
+            var tap = TestMods.As(mod, () => GameFunctions.TapObserve("combat.retryHit", "scale", (ref Registers _, nuint _) => { }));
+            Assert.True(tap.Ok, tap.Reason);
+            TestMods.DrainPending(mod);
+            Assert.Equal(HookRegistrationState.Pending, tap.Handle!.State);
+            TestMods.DrainPending(mod);
+            Assert.Equal(HookRegistrationState.Installed, tap.Handle.State);
+            Assert.Equal(1, FakeGameFunctions.ActiveTapSubCount("combat.retryHit", "scale"));
+
+            // refused once the attempts are used up; nothing subscribed
+            FakeGameFunctions.ForceUncheckedFor = 1000;
+            var after = TestMods.As(mod, () => GameFunctions.After("combat.retryHit", (ref GameFunctionCall _) => { }));
+            Assert.True(after.Ok, after.Reason);
+            for (var i = 1; i < TypedHooks.CheckedInstallAttempts; i++) TestMods.DrainPending(mod);
+            Assert.Equal(HookRegistrationState.Refused, after.Handle!.State);
+            Assert.Contains("could not check every thread", after.Handle.Reason);
+            Assert.Equal(1, FakeGameFunctions.ActiveSubCount("combat.retryHit"));
+
+            // a pending subscription removed before its retry never installs
+            FakeGameFunctions.ForceUncheckedFor = 1;
+            var gone = TestMods.As(mod, () => GameFunctions.Observe("combat.retryHit", (ref GameFunctionCall _) => { }));
+            gone.Handle!.Remove();
+            TestMods.DrainPending(mod);
+            Assert.Equal(HookRegistrationState.Removed, gone.Handle.State);
+            Assert.Equal(1, FakeGameFunctions.ActiveSubCount("combat.retryHit"));
+
+            // removing a completed pending handle removes the subscription it installed
+            before.Handle.Remove();
+            Assert.Equal(0, FakeGameFunctions.ActiveSubCount("combat.retryHit"));
+            tap.Handle.Remove();
+        }
+        finally
+        {
+            TestMods.Retire(mod);
+        }
+    }
+
+    // on_disabled: Kiln switched the subscription off after a native fault (its own or a grouped partner's).
+    [Fact]
+    public void OnDisabledRunsForAFaultSwitchOffAsTheModAndNeverForRemove()
+    {
+        var fn = FakeGameFunctions.Add(new FakeGameFunctions.FuncEntry
+        {
+            StableId = 0x001A00F1,
+            Id = "combat.disHit",
+            Symbol = "combat/DisHit",
+        });
+        fn.Taps.Add(new FakeGameFunctions.TapEntry { Index = 0, Name = "scale", Symbol = "combat/DisScale" });
+        var mod = MakeMod("gf-disabled");
+        var calls = new List<string>();
+        ModContext? seen = null;
+        try
+        {
+            var rB = TestMods.As(mod, () => GameFunctions.Before("combat.disHit", (ref GameFunctionCall _) => { }, 0,
+                () => { calls.Add("before"); seen = TestMods.Current; }));
+            var rA = TestMods.As(mod, () => GameFunctions.After("combat.disHit", (ref GameFunctionCall _) => { }, 0,
+                () => calls.Add("after")));
+            var rT = TestMods.As(mod, () => GameFunctions.TapObserve("combat.disHit", "scale", (ref Registers _, nuint _) => { }, 0,
+                () => throw new InvalidOperationException("on-disabled boom")));
+            var rPlain = TestMods.As(mod, () => GameFunctions.Observe("combat.disHit", (ref GameFunctionCall _) => { }));
+            var rGone = TestMods.As(mod, () => GameFunctions.Observe("combat.disHit", (ref GameFunctionCall _) => { }, 0,
+                () => calls.Add("removed")));
+            Assert.True(rB.Ok && rA.Ok && rT.Ok && rPlain.Ok && rGone.Ok);
+            Assert.Throws<ArgumentNullException>(() => TestMods.As(mod, () =>
+                GameFunctions.After("combat.disHit", (ref GameFunctionCall _) => { }, 0, null!)));
+
+            rGone.Handle!.Remove();
+            Assert.Empty(calls);  // a removal never calls it
+
+            // A native fault in the Before switches off the mod's whole group on the function (Before, After, tap, the
+            // plain Observe); each that gave a callback gets it once, as the mod; a throwing one is caught.
+            Assert.Equal(4, FakeGameFunctions.DisableFaulted(rB.Handle!.Native));
+            Assert.Equal(["before", "after"], calls);
+            Assert.Same(mod, seen);
+            Assert.Equal(0, FakeGameFunctions.ActiveSubCount("combat.disHit"));
+            rB.Handle.Remove();
+            rA.Handle!.Remove();
+            rT.Handle!.Remove();
+            rPlain.Handle!.Remove();
+            Assert.Equal(["before", "after"], calls);
+        }
+        finally
+        {
+            TestMods.Retire(mod);
+        }
+    }
+
+    [Fact]
+    public void IsResolvedReadsTheLockFreeStateAndFallsBackToInfoOnAnOlderTable()
+    {
+        const GameFunctionModes modes = GameFunctionModes.Before;
+        FakeGameFunctions.Add(new FakeGameFunctions.FuncEntry { StableId = 0x001A00F2, Id = "combat.resHit", Symbol = "combat/ResHit" });
+        FakeGameFunctions.Add(new FakeGameFunctions.FuncEntry
+        {
+            StableId = 0x001A00F3, Id = "combat.unresHit", Symbol = "combat/UnresHit", State = (uint)GameFunctionState.Unresolved,
+        });
+        FakeGameFunctions.Add(new FakeGameFunctions.FuncEntry
+        {
+            StableId = 0x001A00F4, Id = "combat.offHit", Symbol = "combat/OffHit", State = (uint)GameFunctionState.Unavailable,
+        });
+        GameFunctionDescriptor D(string id, uint sid) =>
+            new(id, sid, "", GameFunctionSide.Both, GameFunctionThread.Any, GameFunctionStability.Advanced, modes);
+        var res = D("combat.resHit", 0x001A00F2);
+        var unres = D("combat.unresHit", 0x001A00F3);
+        var off = D("combat.offHit", 0x001A00F4);
+        var unknown = D("combat.noSuchHit", 0x001A0FFF);
+
+        Assert.True(GameFunctions.IsResolved(res));
+        Assert.True(FakeGameFunctions.StateCalls > 0);  // the lock-free entry, not info()
+        Assert.False(GameFunctions.IsResolved(unres));
+        Assert.False(GameFunctions.IsResolved(off));
+        Assert.False(GameFunctions.IsResolved(unknown));
+        Assert.True(GameFunctions.IsResolved("combat.resHit"));
+        Assert.False(GameFunctions.IsResolved("combat.offHit"));
+        Assert.False(GameFunctions.IsResolved("combat.noSuchHit"));
+
+        // A core from before state(): a 160-byte table answers the same through info().
+        var t = GameFunctionsNative.T;
+        var old = *t;
+        old.Header.Size = GameFunctionsNative.TableV1Size;
+        try
+        {
+            GameFunctionsNative.UseForTests(&old);
+            Assert.False(GameFunctionsNative.HasState(GameFunctionsNative.T));
+            FakeGameFunctions.StateCalls = 0;
+            Assert.True(GameFunctions.IsResolved(res));
+            Assert.False(GameFunctions.IsResolved(unres));
+            Assert.False(GameFunctions.IsResolved(off));
+            Assert.Equal(0, FakeGameFunctions.StateCalls);  // not read past the table's size
+        }
+        finally
+        {
+            GameFunctionsNative.UseForTests(t);
+        }
+    }
+
+    [Fact]
+    public void UnwindingAndTheNewAbiLayoutsMatchTheHeader()
+    {
+        var raw = new GameFunctionsNative.CallRaw
+        {
+            Size = (uint)sizeof(GameFunctionsNative.CallRaw),
+            Flags = GameFunctionsNative.CallUnwinding,
+        };
+        Assert.True(new GameFunctionCall(&raw).Unwinding);
+        raw.Flags = GameFunctionsNative.CallCancelled;
+        Assert.False(new GameFunctionCall(&raw).Unwinding);
+        Assert.Equal(8u, GameFunctionsNative.CallUnwinding);
+
+        Assert.Equal(56, sizeof(GameFunctionsNative.SubDescRaw));
+        Assert.Equal(56, sizeof(GameFunctionsNative.TapDescRaw));
+        Assert.Equal(48, (int)Marshal.OffsetOf<GameFunctionsNative.SubDescRaw>(nameof(GameFunctionsNative.SubDescRaw.OnDisabled)));
+        Assert.Equal(48, (int)Marshal.OffsetOf<GameFunctionsNative.TapDescRaw>(nameof(GameFunctionsNative.TapDescRaw.OnDisabled)));
+        Assert.Equal(176, sizeof(GameFunctionsNative.Table));
+        Assert.Equal(160, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.State)));
+        Assert.Equal(168, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.TapState)));
     }
 }

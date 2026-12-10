@@ -32,7 +32,7 @@ KILN_GF_TEST_ASSERT(KILN_GF_STATE_UNRESOLVED == 0u && KILN_GF_STATE_RESOLVED == 
 KILN_GF_TEST_ASSERT(KILN_GF_ERR_FAULTED == 200 && KILN_GF_ERR_MODE_DENIED == 201 &&
                     KILN_GF_ERR_WRONG_SIDE == 202 && KILN_GF_ERR_STABILITY_DENIED == 203, "errors");
 KILN_GF_TEST_ASSERT(KILN_GF_CALL_CANCELLED == 1u && KILN_GF_CALL_OVERRIDDEN == 2u &&
-                    KILN_GF_CALL_ORIG_CALLED == 4u, "call flags");
+                    KILN_GF_CALL_ORIG_CALLED == 4u && KILN_GF_CALL_UNWINDING == 8u, "call flags");
 KILN_GF_TEST_ASSERT(KILN_GF_CALL_EX_BYPASS_ALL == 1u && KILN_GF_CALL_EX_DOWNSTREAM == 2u, "call_ex flags");
 KILN_GF_TEST_ASSERT(KILN_GF_SUB_CHECKED == 1u && KILN_GF_SUB_ADVANCED_MOD == 2u, "sub flags");
 
@@ -84,25 +84,27 @@ KILN_GF_TEST_ASSERT(offsetof(KilnGameFuncTapInfo, size) == 0 && offsetof(KilnGam
                     offsetof(KilnGameFuncTapInfo, capability) == 224, "KilnGameFuncTapInfo offsets");
 
 /* KilnGameFuncSubDesc */
-KILN_GF_TEST_ASSERT(sizeof(KilnGameFuncSubDesc) == 48 && KILN_GF_TEST_ALIGNOF(KilnGameFuncSubDesc) == 8,
+KILN_GF_TEST_ASSERT(sizeof(KilnGameFuncSubDesc) == 56 && KILN_GF_TEST_ALIGNOF(KilnGameFuncSubDesc) == 8,
                     "KilnGameFuncSubDesc");
 KILN_GF_TEST_ASSERT(offsetof(KilnGameFuncSubDesc, size) == 0 && offsetof(KilnGameFuncSubDesc, func_id) == 4 &&
                     offsetof(KilnGameFuncSubDesc, phase) == 8 && offsetof(KilnGameFuncSubDesc, priority) == 12 &&
                     offsetof(KilnGameFuncSubDesc, flags) == 16 && offsetof(KilnGameFuncSubDesc, pad) == 20 &&
-                    offsetof(KilnGameFuncSubDesc, label) == 24 && offsetof(KilnGameFuncSubDesc, destroy_user) == 40,
+                    offsetof(KilnGameFuncSubDesc, label) == 24 && offsetof(KilnGameFuncSubDesc, destroy_user) == 40 &&
+                    offsetof(KilnGameFuncSubDesc, on_disabled) == 48,
                     "KilnGameFuncSubDesc offsets");
 
 /* KilnGameFuncTapDesc */
-KILN_GF_TEST_ASSERT(sizeof(KilnGameFuncTapDesc) == 48 && KILN_GF_TEST_ALIGNOF(KilnGameFuncTapDesc) == 8,
+KILN_GF_TEST_ASSERT(sizeof(KilnGameFuncTapDesc) == 56 && KILN_GF_TEST_ALIGNOF(KilnGameFuncTapDesc) == 8,
                     "KilnGameFuncTapDesc");
 KILN_GF_TEST_ASSERT(offsetof(KilnGameFuncTapDesc, size) == 0 && offsetof(KilnGameFuncTapDesc, func_id) == 4 &&
                     offsetof(KilnGameFuncTapDesc, tap_index) == 8 && offsetof(KilnGameFuncTapDesc, mode) == 12 &&
                     offsetof(KilnGameFuncTapDesc, priority) == 16 && offsetof(KilnGameFuncTapDesc, flags) == 20 &&
-                    offsetof(KilnGameFuncTapDesc, label) == 24 && offsetof(KilnGameFuncTapDesc, destroy_user) == 40,
+                    offsetof(KilnGameFuncTapDesc, label) == 24 && offsetof(KilnGameFuncTapDesc, destroy_user) == 40 &&
+                    offsetof(KilnGameFuncTapDesc, on_disabled) == 48,
                     "KilnGameFuncTapDesc offsets");
 
 /* KilnGateFunctionsApi */
-KILN_GF_TEST_ASSERT(sizeof(KilnGateFunctionsApi) == 160 && KILN_GF_TEST_ALIGNOF(KilnGateFunctionsApi) == 8,
+KILN_GF_TEST_ASSERT(sizeof(KilnGateFunctionsApi) == 176 && KILN_GF_TEST_ALIGNOF(KilnGateFunctionsApi) == 8,
                     "KilnGateFunctionsApi");
 KILN_GF_TEST_ASSERT(offsetof(KilnGateFunctionsApi, header) == 0 &&
                     offsetof(KilnGateFunctionsApi, find) == 8 &&
@@ -123,5 +125,7 @@ KILN_GF_TEST_ASSERT(offsetof(KilnGateFunctionsApi, header) == 0 &&
                     offsetof(KilnGateFunctionsApi, trigger_tap_for_test) == 128 &&
                     offsetof(KilnGateFunctionsApi, resolve_address) == 136 &&
                     offsetof(KilnGateFunctionsApi, report_json) == 144 &&
-                    offsetof(KilnGateFunctionsApi, call_ex) == 152,
+                    offsetof(KilnGateFunctionsApi, call_ex) == 152 &&
+                    offsetof(KilnGateFunctionsApi, state) == 160 &&
+                    offsetof(KilnGateFunctionsApi, tap_state) == 168,
                     "KilnGateFunctionsApi offsets");

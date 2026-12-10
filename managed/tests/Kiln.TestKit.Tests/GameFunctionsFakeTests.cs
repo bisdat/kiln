@@ -131,6 +131,38 @@ public sealed class GameFunctionsFakeTests
         Assert.True(online.Ok, online.Reason);
     }
 
+    // As kiln.gate.functions: a cancelled call runs only the After handlers it reached (a mod whose Before ran gets all
+    // its Afters; a mod with no Before here only those above the cancelling Before), and IsResolved reads state().
+    [Fact]
+    public void CancelledCallRunsOnlyTheAftersItReachedAndIsResolvedReadsState()
+    {
+        using var kiln = new KilnHarness();
+        var modA = kiln.Load<GfModA>(new ModManifest("gf-reach-a") { Advanced = true });
+        var modB = kiln.Load<GfModB>(new ModManifest("gf-reach-b") { Advanced = true });
+        kiln.Step();
+        kiln.GameFunctions
+            .Add("combat.reach", displayName: "Reach")
+            .Add("combat.gone", displayName: "Gone", state: GameFunctionState.Unresolved);
+
+        var log = new List<string>();
+        var subs = new[]
+        {
+            kiln.As(modA, () => GameFunctions.Before("combat.reach", (ref GameFunctionCall c) => { log.Add("A.before"); c.Cancel(); }, 100)),
+            kiln.As(modA, () => GameFunctions.After("combat.reach", (ref GameFunctionCall c) => log.Add(c.Cancelled ? "A.after-cancelled" : "A.after"), -50)),
+            kiln.As(modB, () => GameFunctions.After("combat.reach", (ref GameFunctionCall _) => log.Add("B.after200"), 200)),
+            kiln.As(modB, () => GameFunctions.After("combat.reach", (ref GameFunctionCall _) => log.Add("B.after0"), 0)),
+        };
+        Assert.All(subs, r => Assert.True(r.Ok, r.Reason));
+        kiln.GameFunctions.Invoke("combat.reach", _ => { log.Add("original"); return 0; });
+        Assert.Equal(["A.before", "A.after-cancelled", "B.after200"], log);
+
+        Assert.True(kiln.As(modA, () => GameFunctions.IsResolved("combat.reach")));
+        Assert.False(kiln.As(modA, () => GameFunctions.IsResolved("combat.gone")));
+        var gone = kiln.As(modA, () => GameFunctions.Find("combat.gone"))!;
+        Assert.False(kiln.As(modA, () => GameFunctions.IsResolved(new GameFunctionDescriptor(gone.Id, gone.StableId, gone.Symbol,
+            GameFunctionSide.Both, GameFunctionThread.Any, GameFunctionStability.Advanced, GameFunctionModes.Before))));
+    }
+
     [Fact]
     public void WriteMaskCoversHighBitsAndDisposeRestoresSeamsAfterException()
     {

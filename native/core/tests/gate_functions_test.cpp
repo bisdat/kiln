@@ -2,14 +2,17 @@
 // Host test suite for kiln.gate.functions portable core multiplexer (services/game_functions_core.cpp),
 // generated C++20 typed bindings (abi/game_functions.g.h), and compat_overlaps.cpp gameFunction propagation.
 // Built and run under both ASan+UBSan and TSan by tests/test-gate-functions.sh.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -82,6 +85,8 @@ struct MockHost {
     std::map<std::pair<uint32_t, uint32_t>, std::pair<KilnMidFn, void*>> installed_tap_trampolines;
     std::map<KilnHandle, uintptr_t> link_callers;
     std::map<KilnHandle, uintptr_t> link_continuations;
+    std::vector<std::pair<KilnHandle, uintptr_t>> caller_exchanges;  // (link, value set), in order
+    std::map<uintptr_t, size_t> patch_lens;                          // env.patch_len answers (absent: 0)
     std::vector<bool> tap_checked_flags;
 
     int orig_frame_calls = 0;
@@ -195,6 +200,20 @@ struct MockHost {
             std::lock_guard l(h->mu);
             auto it = h->link_continuations.find(link);
             return it == h->link_continuations.end() ? 0 : it->second;
+        };
+        e.exchange_caller = [](void* c, KilnHandle link, uintptr_t caller) -> uintptr_t {
+            auto* h = static_cast<MockHost*>(c);
+            std::lock_guard l(h->mu);
+            h->caller_exchanges.emplace_back(link, caller);
+            const uintptr_t prev = h->link_callers[link];
+            h->link_callers[link] = caller;
+            return prev;
+        };
+        e.patch_len = [](void* c, uintptr_t addr) -> size_t {
+            auto* h = static_cast<MockHost*>(c);
+            std::lock_guard l(h->mu);
+            auto it = h->patch_lens.find(addr);
+            return it == h->patch_lens.end() ? 0 : it->second;
         };
         e.call_with_frame = [](void* c, uintptr_t target, KilnCallFrame* frame, uint32_t nstack) -> bool {
             auto* h = static_cast<MockHost*>(c);
@@ -431,10 +450,15 @@ void test_cancel_semantics() {
     }, &second_before_ran, &h2) == KILN_OK, "cancel: sub before low");
 
     d.phase = KILN_GF_PHASE_AFTER;
-    d.priority = 0;
+    d.priority = 200;  // above the cancelling BEFORE: reached
     check(api->subscribe(3, &d, [](KilnGameFuncCall* c, void* u) {
         if (c->flags & KILN_GF_CALL_CANCELLED) ++(*static_cast<int*>(u));
     }, &after_saw_cancel, &h3) == KILN_OK, "cancel: sub after");
+    d.priority = 0;  // below it, and owner 5 has no BEFORE: not reached
+    int low_after_ran = 0;
+    KilnHandle h3b = 0;
+    check(api->subscribe(5, &d, [](KilnGameFuncCall*, void* u) { ++(*static_cast<int*>(u)); }, &low_after_ran,
+                         &h3b) == KILN_OK, "cancel: sub low after");
 
     d.phase = KILN_GF_PHASE_OBSERVE;
     struct ObsState { int* saw; uint64_t* ret; } obs_st{&obs_saw_cancel, &obs_ret};
@@ -450,6 +474,7 @@ void test_cancel_semantics() {
     check(fake_ran == 0, "cancel: original/fake skipped on cancel");
     check(frame.rax == 0xCAFE, "cancel: return value set before cancel preserved");
     check(after_saw_cancel == 1 && obs_saw_cancel == 1 && obs_ret == 0xCAFE, "cancel: after and observe saw KILN_GF_CALL_CANCELLED and rax");
+    check(low_after_ran == 0, "cancel: an AFTER below the cancel that the call never reached does not run");
 
     // 2b) Denied on ui.gameUiFrame (0x00360001, KILN_GF_MODE_CANCEL NOT set)
     int ui_second_before = 0, ui_fake_ran = 0, ui_after_cancelled = 0;
@@ -1587,7 +1612,8 @@ void test_after_unwind_safety() {
     check(log == want_after_throw_norm,
           "unwind: normal-path throwing AFTER did not skip outer AFTER subscribers or OBSERVE");
 
-    // 11f) BEFORE cancels call: AFTER runs exactly once with KILN_GF_CALL_CANCELLED set, original/override skipped.
+    // 11f) BEFORE cancels call: original/override skipped; AFTER runs exactly once with KILN_GF_CALL_CANCELLED set, but
+    // only for subscribers the call reached: owner 4 (its BEFORE cancelled), not owner 1 (its BEFOREs never ran).
     log.clear();
     struct CancelCheck {
         std::vector<std::string>* log;
@@ -1619,9 +1645,9 @@ void test_after_unwind_safety() {
     frame = {};
     check(api->invoke_hook_for_test(0x00990020u, &frame, 0) == KILN_OK && frame.rax == 555,
           "unwind: cancelled call returns cancel rax 555");
-    const std::vector<std::string> want_cancel = {"B200_CANCEL", "A10", "A50b", "A50a", "A110", "A200", "O1"};
+    const std::vector<std::string> want_cancel = {"B200_CANCEL", "A200", "O1"};
     check(cancel_ctx.after_cancelled_hits == 1 && log == want_cancel,
-          "unwind: cancelled call runs AFTER exactly once with KILN_GF_CALL_CANCELLED set");
+          "unwind: cancelled call runs the reached AFTER exactly once with KILN_GF_CALL_CANCELLED set");
 }
 
 // ---- Test 12: call_ex (BYPASS_ALL and DOWNSTREAM), validation, cancel, unwind, override, and generated helpers ------
@@ -2396,6 +2422,510 @@ void test_unsubscribe_while_in_flight() {
     }
 }
 
+// ---- Test 16: which AFTERs a cancelled call runs (reached rule), DOWNSTREAM, and KILN_GF_CALL_UNWINDING ---------------
+void test_cancel_reach_and_unwinding() {
+    static const FuncDesc kReachFuncs[] = {
+        {"test.reach", "Reach Fn", "reach/Fn", "", 0x00990060u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_ADVANCED,
+         KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL,
+         1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+    };
+    struct UnwindEx {
+        int code = 0;
+    };
+    MockHost host;
+    host.symbols["reach/Fn"] = host.image_base + 0xD8000;
+    GameFunctionsCore core(host.make_env(true), kReachFuncs, 1);
+    const KilnGateFunctionsApi* api = core.table();
+    if (!api) return;
+
+    std::vector<std::string> log;
+    bool cancel = false;
+    struct Tag {
+        std::vector<std::string>* log;
+        const char* tag;
+        bool* cancel;
+    };
+    // Logs the tag, plus "c" when the call is cancelled and "u" when it is unwinding.
+    auto log_cb = [](KilnGameFuncCall* c, void* u) {
+        auto* t = static_cast<Tag*>(u);
+        std::string e = t->tag;
+        if (c->flags & KILN_GF_CALL_CANCELLED) e += "c";
+        if (c->flags & KILN_GF_CALL_UNWINDING) e += "u";
+        t->log->push_back(e);
+        if (t->cancel && *t->cancel) c->flags |= KILN_GF_CALL_CANCELLED;
+    };
+    std::vector<std::unique_ptr<Tag>> tags;
+    auto sub = [&](KilnOwner owner, uint32_t phase, int32_t prio, const char* tag, bool canceller = false) {
+        tags.push_back(std::make_unique<Tag>(Tag{&log, tag, canceller ? &cancel : nullptr}));
+        KilnGameFuncSubDesc d{};
+        d.size = sizeof(d);
+        d.func_id = 0x00990060u;
+        d.phase = phase;
+        d.priority = prio;
+        KilnHandle h = 0;
+        check(api->subscribe(owner, &d, log_cb, tags.back().get(), &h) == KILN_OK, std::string("reach: sub ") + tag);
+    };
+    // Subscription order is the seq order. BEFORE chain: B5(300) B11(150) B6(100) B12(100) B0(50) B7(50).
+    sub(5, KILN_GF_PHASE_BEFORE, 300, "B5");
+    sub(5, KILN_GF_PHASE_AFTER, 300, "A5");          // pair above the cancel: runs
+    sub(0, KILN_GF_PHASE_AFTER, 250, "A0hi");        // owner 0 is positional: above, runs
+    sub(8, KILN_GF_PHASE_AFTER, 200, "A8");          // AFTER-only owner, above: runs
+    sub(11, KILN_GF_PHASE_BEFORE, 150, "B11");
+    sub(11, KILN_GF_PHASE_AFTER, 10, "A11");         // its BEFORE ran: runs though it sits below the cancel
+    sub(9, KILN_GF_PHASE_AFTER, 100, "A9");          // AFTER-only, same priority, subscribed before the canceller: runs
+    sub(6, KILN_GF_PHASE_AFTER, 100, "A6");          // the canceller's own AFTER (subscribed first): runs
+    sub(6, KILN_GF_PHASE_BEFORE, 100, "B6", true);   // cancels when `cancel`
+    sub(10, KILN_GF_PHASE_AFTER, 100, "A10");        // AFTER-only, same priority, subscribed after: skipped
+    sub(12, KILN_GF_PHASE_BEFORE, 100, "B12");
+    sub(12, KILN_GF_PHASE_AFTER, 400, "A12");        // its BEFORE never ran: skipped though it sits above
+    sub(0, KILN_GF_PHASE_BEFORE, 50, "B0");
+    sub(0, KILN_GF_PHASE_AFTER, 20, "A0lo");         // owner 0 is positional: below, skipped
+    sub(7, KILN_GF_PHASE_BEFORE, 50, "B7");
+    sub(7, KILN_GF_PHASE_AFTER, 50, "A7");           // its BEFORE never ran: skipped
+    sub(13, KILN_GF_PHASE_OBSERVE, 0, "O13");
+
+    struct Orig {
+        std::vector<std::string>* log;
+        bool do_throw = false;
+    } orig{&log};
+    KilnHandle fh = 0;
+    check(api->set_fake(0x00990060u, [](KilnCallFrame* f, void* u) -> KilnResult {
+        auto* o = static_cast<Orig*>(u);
+        o->log->push_back(o->do_throw ? "ORIG_THROW" : "ORIG");
+        if (o->do_throw) throw UnwindEx{7};
+        f->rax = 1;
+        return KILN_OK;
+    }, &orig, &fh) == KILN_OK, "reach: set_fake");
+
+    // 16a) Not cancelled: every stage, nothing flagged.
+    KilnCallFrame frame{};
+    check(api->invoke_hook_for_test(0x00990060u, &frame, 0) == KILN_OK, "reach: plain call");
+    const std::vector<std::string> want_plain = {"B5", "B11", "B6", "B12", "B0", "B7", "ORIG", "A11", "A0lo", "A7",
+                                                 "A10", "A6", "A9", "A8", "A0hi", "A5", "A12", "O13"};
+    check(log == want_plain, "reach: uncancelled call runs every AFTER, LIFO, no CANCELLED/UNWINDING flag");
+
+    // 16b) Cancelled by B6: only the reached AFTERs run, in the same LIFO order, flagged CANCELLED.
+    log.clear();
+    cancel = true;
+    check(api->invoke_hook_for_test(0x00990060u, &frame, 0) == KILN_OK, "reach: cancelled call");
+    const std::vector<std::string> want_cancel = {"B5", "B11", "B6", "A11c", "A6c", "A9c", "A8c", "A0hic", "A5c",
+                                                  "O13c"};
+    check(log == want_cancel, "reach: cancelled call runs only the AFTERs it reached (owner pairs whole, others "
+                              "by chain position), flagged CANCELLED; OBSERVE still runs");
+
+    // 16c) DOWNSTREAM below 200: the same rule over the subscribers below 200 (owner 5's BEFORE is not in this call).
+    log.clear();
+    check(api->call_ex(1, 0x00990060u, &frame, 200, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_OK, "reach: DOWNSTREAM call");
+    std::vector<std::string> afters;
+    for (const auto& e : log)
+        if (e[0] == 'A') afters.push_back(e);
+    const std::vector<std::string> want_ds = {"A11c", "A6c", "A9c"};
+    check(afters == want_ds, "reach: DOWNSTREAM cancel applies the reached rule below its priority");
+
+    // 16d) The original throws: every AFTER runs with UNWINDING (and not CANCELLED), OBSERVE does not.
+    log.clear();
+    cancel = false;
+    orig.do_throw = true;
+    int caught = 0;
+    try {
+        (void)api->invoke_hook_for_test(0x00990060u, &frame, 0);
+    } catch (const UnwindEx& ex) {
+        caught = ex.code;
+    }
+    const std::vector<std::string> want_unwind = {"B5", "B11", "B6", "B12", "B0", "B7", "ORIG_THROW", "A11u",
+                                                  "A0lou", "A7u", "A10u", "A6u", "A9u", "A8u", "A0hiu", "A5u", "A12u"};
+    check(caught == 7 && log == want_unwind, "reach: unwinding call runs every AFTER flagged UNWINDING, no OBSERVE");
+
+    // 16e) The next call is clean again (the flag belongs to the unwound call only).
+    log.clear();
+    orig.do_throw = false;
+    check(api->invoke_hook_for_test(0x00990060u, &frame, 0) == KILN_OK && log == want_plain,
+          "reach: UNWINDING does not leak into the next call");
+}
+
+// ---- Test 17: on_disabled (grouped fault switch-off), never on unsubscribe/revoke, 48-byte descriptors -------------
+void test_on_disabled() {
+    static const TapDesc kDisTaps[] = {
+        {"disTap", "dis/Tap", "", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RAX, 0ull},
+    };
+    static const FuncDesc kDisFuncs[] = {
+        {"test.disFn", "Dis Fn", "dis/Fn", "", 0x00990070u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u,
+         KILN_SIG_U64, 8u, false, kDisTaps, 1u},
+        {"test.disOther", "Dis Other", "dis/Other", "", 0x00990071u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+    };
+    MockHost host;
+    host.symbols["dis/Fn"] = host.image_base + 0xE0000;
+    host.symbols["dis/Tap"] = host.image_base + 0xE0040;
+    host.symbols["dis/Other"] = host.image_base + 0xE1000;
+    GameFunctionsCore core(host.make_env(true), kDisFuncs, 2);
+    const KilnGateFunctionsApi* api = core.table();
+    if (!api) return;
+
+    std::mutex lmu;
+    std::vector<std::string> log;  // "N:<tag>" from on_disabled, "D:<tag>" from destroy_user
+    struct Note {
+        std::vector<std::string>* log;
+        std::mutex* lmu;
+        MockHost* host;
+        const KilnGateFunctionsApi* api;
+        const char* tag;
+        KilnHandle seen = 0;
+        size_t reports_seen = 0;
+        KilnHandle unsubscribe_from_inside = 0;
+        bool do_throw = false;
+    };
+    auto push = [](Note* n, const char* kind) {
+        std::lock_guard l(*n->lmu);
+        n->log->push_back(std::string(kind) + n->tag);
+    };
+    static auto push_s = push;
+    const KilnGameFuncDisabledFn on_dis = [](KilnHandle h, void* u) {
+        auto* n = static_cast<Note*>(u);
+        n->seen = h;
+        {
+            std::lock_guard l(n->host->mu);
+            n->reports_seen = n->host->fault_reports.size();
+        }
+        // Outside Kiln's locks: an unsubscribe from here must not deadlock.
+        if (n->unsubscribe_from_inside) (void)n->api->unsubscribe(n->unsubscribe_from_inside);
+        push_s(n, "N:");
+        if (n->do_throw) throw 5;
+    };
+    const KilnGameFuncDestroyFn on_destroy = [](void* u) { push_s(static_cast<Note*>(u), "D:"); };
+    auto note = [&](const char* tag) { return new Note{&log, &lmu, &host, api, tag}; };
+    std::vector<std::unique_ptr<Note>> keep;
+    auto sub = [&](KilnOwner owner, uint32_t func_id, uint32_t phase, Note* n, uint32_t size, bool with_dis) {
+        keep.emplace_back(n);
+        KilnGameFuncSubDesc d{};
+        d.size = size;
+        d.func_id = func_id;
+        d.phase = phase;
+        d.destroy_user = on_destroy;
+        d.on_disabled = on_dis;  // present in memory; read only when size covers it
+        if (!with_dis) d.on_disabled = nullptr;
+        KilnHandle h = 0;
+        const KilnResult rc = api->subscribe(owner, &d, [](KilnGameFuncCall*, void*) {}, n, &h);
+        check(rc == KILN_OK, std::string("on_disabled: sub ") + n->tag);
+        return h;
+    };
+    const uint32_t kFull = sizeof(KilnGameFuncSubDesc);
+    const uint32_t kV1 = offsetof(KilnGameFuncSubDesc, on_disabled);
+    check(kFull == 56 && kV1 == 48, "on_disabled: descriptor is 56 bytes, 48 before on_disabled");
+
+    // Owner 5: BEFORE, AFTER (faults), tap, an old 48-byte BEFORE, and a BEFORE on another function.
+    Note* nb = note("b5");
+    Note* na = note("a5");
+    Note* nt = note("t5");
+    Note* nold = note("old5");
+    Note* nx = note("x5");
+    Note* n6 = note("a6");
+    const KilnHandle hb = sub(5, 0x00990070u, KILN_GF_PHASE_BEFORE, nb, kFull, true);
+    const KilnHandle ha = sub(5, 0x00990070u, KILN_GF_PHASE_AFTER, na, kFull, true);
+    keep.emplace_back(nt);
+    KilnGameFuncTapDesc td{};
+    td.size = sizeof(td);
+    td.func_id = 0x00990070u;
+    td.tap_index = 0;
+    td.mode = KILN_GF_TAP_OBSERVE;
+    td.destroy_user = on_destroy;
+    td.on_disabled = on_dis;
+    KilnHandle ht = 0;
+    check(api->subscribe_tap(5, &td, [](KilnRegisters*, uintptr_t, void*) {}, nt, &ht) == KILN_OK,
+          "on_disabled: sub tap t5");
+    sub(5, 0x00990070u, KILN_GF_PHASE_BEFORE, nold, kV1, true);  // 48 bytes: accepted, on_disabled never read
+    const KilnHandle hx = sub(5, 0x00990071u, KILN_GF_PHASE_BEFORE, nx, kFull, true);
+    sub(6, 0x00990070u, KILN_GF_PHASE_AFTER, n6, kFull, true);
+    nb->unsubscribe_from_inside = hx;  // b5's on_disabled unsubscribes x5 (no on_disabled for that: an unsubscribe)
+    {
+        std::lock_guard l(host.mu);
+        host.fault_sub_users.insert(na);
+    }
+    KilnCallFrame f{};
+    check(api->invoke_hook_for_test(0x00990070u, &f, 0) == KILN_OK, "on_disabled: invoke with a faulting AFTER");
+
+    std::vector<std::string> got;
+    {
+        std::lock_guard l(lmu);
+        got = log;
+    }
+    auto pos = [&](const std::string& e) {
+        const auto it = std::find(got.begin(), got.end(), e);
+        return it == got.end() ? -1 : static_cast<int>(it - got.begin());
+    };
+    check(pos("N:b5") >= 0 && pos("N:a5") >= 0 && pos("N:t5") >= 0,
+          "on_disabled: called for the faulting AFTER and its owner's BEFORE and tap");
+    check(std::count_if(got.begin(), got.end(), [](const std::string& e) { return e.rfind("N:", 0) == 0; }) == 3,
+          "on_disabled: called once each, and not for the 48-byte one, the other function, the other owner");
+    check(nb->seen == hb && na->seen == ha && nt->seen == ht, "on_disabled: each gets its own handle and user");
+    check(nb->reports_seen == 1 && na->reports_seen == 1 && nt->reports_seen == 1,
+          "on_disabled: called after report_fault");
+    check(pos("D:x5") >= 0, "on_disabled: ran outside Kiln's locks (it unsubscribed another subscription)");
+    for (const char* t : {"b5", "a5", "t5"}) {
+        const int d = pos(std::string("D:") + t);
+        check(d < 0 || d > pos(std::string("N:") + t), std::string("on_disabled: before destroy_user for ") + t);
+    }
+
+    // 17b) Unsubscribe and revoke never call it.
+    Note* nu = note("u7");
+    Note* nr = note("r8");
+    const KilnHandle hu = sub(7, 0x00990070u, KILN_GF_PHASE_AFTER, nu, kFull, true);
+    sub(8, 0x00990070u, KILN_GF_PHASE_BEFORE, nr, kFull, true);
+    check(api->unsubscribe(hu) == KILN_OK && api->revoke_owner(8) == 1, "on_disabled: unsubscribe + revoke");
+    {
+        std::lock_guard l(lmu);
+        check(std::find(log.begin(), log.end(), "N:u7") == log.end() &&
+                  std::find(log.begin(), log.end(), "N:r8") == log.end(),
+              "on_disabled: never called for an unsubscribe or a revoke");
+    }
+
+    // 17c) An on_disabled that throws is ignored; the others still get theirs.
+    Note* nthrow = note("th9");
+    Note* nnext = note("nx9");
+    nthrow->do_throw = true;
+    sub(9, 0x00990070u, KILN_GF_PHASE_BEFORE, nthrow, kFull, true);
+    sub(9, 0x00990070u, KILN_GF_PHASE_AFTER, nnext, kFull, true);
+    {
+        std::lock_guard l(host.mu);
+        host.fault_sub_users.insert(nthrow);
+    }
+    check(api->invoke_hook_for_test(0x00990070u, &f, 0) == KILN_OK, "on_disabled: invoke with a throwing on_disabled");
+    {
+        std::lock_guard l(lmu);
+        check(std::find(log.begin(), log.end(), "N:th9") != log.end() &&
+                  std::find(log.begin(), log.end(), "N:nx9") != log.end(),
+              "on_disabled: a throwing on_disabled is ignored and the group's others still run");
+    }
+
+    // 17d) Shorter than the v1 descriptor: refused.
+    KilnGameFuncSubDesc shortd{};
+    shortd.size = kV1 - 1;
+    shortd.func_id = 0x00990070u;
+    shortd.phase = KILN_GF_PHASE_BEFORE;
+    KilnHandle hs = 0;
+    check(api->subscribe(10, &shortd, [](KilnGameFuncCall*, void*) {}, nullptr, &hs) == KILN_ERR_INVALID_ARGUMENT,
+          "on_disabled: 47-byte sub descriptor refused");
+    KilnGameFuncTapDesc shortt = td;
+    shortt.size = offsetof(KilnGameFuncTapDesc, on_disabled) - 1;
+    check(api->subscribe_tap(10, &shortt, [](KilnRegisters*, uintptr_t, void*) {}, nullptr, &hs) ==
+              KILN_ERR_INVALID_ARGUMENT,
+          "on_disabled: 47-byte tap descriptor refused");
+    KilnGameFuncTapDesc oldt = td;
+    oldt.size = offsetof(KilnGameFuncTapDesc, on_disabled);
+    oldt.destroy_user = nullptr;
+    check(api->subscribe_tap(10, &oldt, [](KilnRegisters*, uintptr_t, void*) {}, nullptr, &hs) == KILN_OK,
+          "on_disabled: 48-byte tap descriptor accepted");
+    core.revoke_owner(5);
+    core.revoke_owner(6);
+    core.revoke_owner(9);
+    core.revoke_owner(10);
+}
+
+// ---- Test 18: state() / tap_state() agree with info() / tap_info(); generated is_resolved() with and without them -----
+void test_state_and_tap_state() {
+    namespace gf = kiln::gate::functions;
+    static const TapDesc kStTaps[] = {
+        {"stTap", "st/Tap", "", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RAX, 0ull},
+        {"stTapMissing", "st/TapMissing", "", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RAX, 0ull},
+    };
+    static const FuncDesc kStFuncs[] = {
+        {"test.st", "St Fn", "st/Fn", "st.cap", 0x009900A0u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64, 8u, false, kStTaps, 2u},
+        {"test.stMissing", "St Missing", "st/Missing", "", 0x009900A1u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+        {"test.stServer", "St Server", "st/Server", "", 0x009900A2u, KILN_GF_SIDE_SERVER, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+    };
+    MockHost host;
+    host.side = KILN_SIDE_CLIENT;
+    host.symbols["st/Fn"] = host.image_base + 0xF0000;
+    host.symbols["st/Tap"] = host.image_base + 0xF0040;
+    host.symbols["st/Server"] = host.image_base + 0xF1000;
+    GameFunctionsCore core(host.make_env(true), kStFuncs, 3);
+    const KilnGateFunctionsApi* api = core.table();
+    if (!api) return;
+    check(api->header.size >= offsetof(KilnGateFunctionsApi, tap_state) + sizeof(api->tap_state) && api->state &&
+              api->tap_state,
+          "state: table carries state and tap_state");
+    check(sizeof(KilnGateFunctionsApi) == 176 && offsetof(KilnGateFunctionsApi, state) == 160,
+          "state: appended after call_ex (160 -> 176 bytes)");
+
+    auto agree = [&](uint32_t id, const char* what) {
+        KilnGameFuncInfo fi{};
+        fi.size = sizeof(fi);
+        check(api->info(id, &fi) == KILN_OK && api->state(id) == fi.state, std::string("state: agrees with info: ") + what);
+        return fi.state;
+    };
+    auto tap_agree = [&](uint32_t id, uint32_t ti, const char* what) {
+        KilnGameFuncTapInfo info{};
+        info.size = sizeof(info);
+        check(api->tap_info(id, ti, &info) == KILN_OK && api->tap_state(id, ti) == info.state,
+              std::string("tap_state: agrees with tap_info: ") + what);
+        return info.state;
+    };
+    check(api->state(0xDEAD0000u) == 0 && api->tap_state(0xDEAD0000u, 0) == 0 && api->tap_state(0x009900A0u, 9) == 0,
+          "state: 0 for an unknown id or tap");
+    check(agree(0x009900A2u, "wrong side") == KILN_GF_STATE_UNAVAILABLE, "state: wrong side -> UNAVAILABLE");
+    check(agree(0x009900A1u, "missing symbol") == KILN_GF_STATE_UNRESOLVED, "state: missing symbol -> UNRESOLVED");
+    check(!gf::is_resolved(0x009900A1u, api), "state: generated is_resolved false for UNRESOLVED");
+    check(agree(0x009900A0u, "resolved") == KILN_GF_STATE_RESOLVED, "state: resolved -> RESOLVED");
+    check(gf::is_resolved(0x009900A0u, api), "state: generated is_resolved true for RESOLVED");
+    host.features["st.cap"] = false;
+    check(agree(0x009900A0u, "capability off") == KILN_GF_STATE_UNAVAILABLE, "state: capability off -> UNAVAILABLE");
+    check(tap_agree(0x009900A0u, 0, "capability off") == KILN_GF_STATE_UNAVAILABLE, "tap_state: capability off");
+    host.features["st.cap"] = true;
+    check(tap_agree(0x009900A0u, 1, "missing") == KILN_GF_STATE_UNRESOLVED, "tap_state: missing tap -> UNRESOLVED");
+    KilnGameFuncSubDesc d{};
+    d.size = sizeof(d);
+    d.func_id = 0x009900A0u;
+    d.phase = KILN_GF_PHASE_BEFORE;
+    KilnHandle h = 0;
+    check(api->subscribe(1, &d, [](KilnGameFuncCall*, void*) {}, nullptr, &h) == KILN_OK, "state: subscribe");
+    check(agree(0x009900A0u, "hooked") == KILN_GF_STATE_HOOKED, "state: hooked -> HOOKED");
+    KilnGameFuncTapDesc td{};
+    td.size = sizeof(td);
+    td.func_id = 0x009900A0u;
+    td.tap_index = 0;
+    td.mode = KILN_GF_TAP_OBSERVE;
+    KilnHandle th = 0;
+    check(api->subscribe_tap(1, &td, [](KilnRegisters*, uintptr_t, void*) {}, nullptr, &th) == KILN_OK,
+          "tap_state: subscribe tap");
+    check(tap_agree(0x009900A0u, 0, "hooked") == KILN_GF_STATE_HOOKED, "tap_state: hooked -> HOOKED");
+    check(gf::is_tap_resolved(0x009900A0u, 0, api) && !gf::is_tap_resolved(0x009900A0u, 1, api),
+          "tap_state: generated is_tap_resolved");
+
+    // A core that predates state(): the generated helpers fall back to info() / tap_info().
+    KilnGateFunctionsApi old = *api;
+    old.header.size = offsetof(KilnGateFunctionsApi, state);
+    old.state = nullptr;
+    old.tap_state = nullptr;
+    check(gf::is_resolved(0x009900A0u, &old) && !gf::is_resolved(0x009900A1u, &old) &&
+              gf::is_tap_resolved(0x009900A0u, 0, &old) && !gf::is_tap_resolved(0x009900A0u, 1, &old),
+          "state: generated helpers fall back to info() on a v1 table");
+    // ... and do not read state() past a short header even when the slot holds something.
+    old.state = [](uint32_t) -> uint32_t { return KILN_GF_STATE_HOOKED; };
+    check(!gf::is_resolved(0x009900A1u, &old), "state: state() not read past header.size");
+    core.revoke_owner(1);
+}
+
+// ---- Test 19: caller for direct continuation calls (F7) and overlap with the real patch length (F8) -----------------
+void test_continuation_caller_and_patch_len() {
+    static const TapDesc kPlTaps[] = {
+        {"near", "pl/Near", "", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RAX, 0ull},
+        {"far", "pl/Far", "", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RAX, 0ull},
+    };
+    static const FuncDesc kPlFuncs[] = {
+        {"test.pl", "Pl Fn", "pl/Fn", "", 0x009900B0u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_ADVANCED, KILN_GF_MODE_CALL | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u,
+         KILN_SIG_U64, 8u, false, kPlTaps, 2u},
+    };
+    MockHost host;
+    const uintptr_t kFn = host.image_base + 0xF8000;
+    host.symbols["pl/Fn"] = kFn;
+    host.symbols["pl/Near"] = kFn + 8;   // inside a 14-byte entry patch
+    host.symbols["pl/Far"] = kFn + 14;   // just past it
+    host.patch_lens[kFn] = 14;           // what the entry install overwrites
+    GameFunctionsCore core(host.make_env(true), kPlFuncs, 1);
+    const KilnGateFunctionsApi* api = core.table();
+    if (!api) return;
+
+    // F7: unhooked, BYPASS_ALL calls the target itself: no caller to change.
+    KilnCallFrame frame{};
+    check(api->call_ex(1, 0x009900B0u, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_OK &&
+              host.last_call_target == kFn && host.caller_exchanges.empty(),
+          "caller: unhooked BYPASS_ALL calls the target and leaves callers alone");
+
+    KilnGameFuncSubDesc d{};
+    d.size = sizeof(d);
+    d.func_id = 0x009900B0u;
+    d.phase = KILN_GF_PHASE_BEFORE;
+    KilnHandle h = 0;
+    check(api->subscribe(1, &d, [](KilnGameFuncCall*, void*) {}, nullptr, &h) == KILN_OK, "caller: subscribe");
+    KilnGameFuncInfo fi{};
+    fi.size = sizeof(fi);
+    check(api->info(0x009900B0u, &fi) == KILN_OK && fi.state == KILN_GF_STATE_HOOKED, "caller: hooked");
+    const KilnHandle entry_link = host.next_hook_handle - 1;
+    {
+        std::lock_guard l(host.mu);
+        host.link_callers[entry_link] = 0xC0FFEEu;  // an outer game call's caller, recorded by the entry stub
+    }
+    uintptr_t seen = 1;
+    host.call_with_frame_hook = [&](uintptr_t, KilnCallFrame* f, uint32_t) {
+        std::lock_guard l(host.mu);
+        seen = host.link_callers[entry_link];
+        f->rax = 3;
+        return true;
+    };
+    check(api->call_ex(1, 0x009900B0u, &frame, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_OK &&
+              host.last_call_target == kFn + 0x10000000ull,
+          "caller: hooked BYPASS_ALL calls the continuation");
+    check(seen == 0, "caller: links after the multiplexer read caller 0 during a BYPASS_ALL continuation call");
+    {
+        std::lock_guard l(host.mu);
+        check(host.link_callers[entry_link] == 0xC0FFEEu, "caller: the outer caller is restored after BYPASS_ALL");
+    }
+    seen = 1;
+    check(api->call_ex(1, 0x009900B0u, &frame, 1000, KILN_GF_CALL_EX_DOWNSTREAM) == KILN_OK && seen == 0,
+          "caller: links after the multiplexer read caller 0 during a DOWNSTREAM continuation call");
+    {
+        std::lock_guard l(host.mu);
+        check(host.link_callers[entry_link] == 0xC0FFEEu, "caller: the outer caller is restored after DOWNSTREAM");
+    }
+    host.call_with_frame_hook = nullptr;
+
+    // F8: the entry's patch is 14 bytes: a tap 8 bytes in is refused, one 14 bytes in is not.
+    KilnGameFuncTapDesc td{};
+    td.size = sizeof(td);
+    td.func_id = 0x009900B0u;
+    td.tap_index = 0;
+    td.mode = KILN_GF_TAP_OBSERVE;
+    KilnHandle th = 0;
+    check(api->subscribe_tap(2, &td, [](KilnRegisters*, uintptr_t, void*) {}, nullptr, &th) == KILN_ERR_UNAVAILABLE,
+          "patch_len: tap inside the entry's 14-byte patch refused");
+    td.tap_index = 1;
+    check(api->subscribe_tap(2, &td, [](KilnRegisters*, uintptr_t, void*) {}, nullptr, &th) == KILN_OK,
+          "patch_len: tap right after the entry's 14-byte patch allowed");
+    core.revoke_owner(1);
+    core.revoke_owner(2);
+}
+
+// ---- Test 20: the generated builders' on_disabled argument, and AfterEvent::unwinding() ------------------------------
+void test_generated_on_disabled() {
+    namespace gf = kiln::gate::functions;
+    MockHost host;
+    host.side = KILN_SIDE_CLIENT;
+    host.symbols["ui/GameUiFrame"] = host.image_base + 0x10000;
+    host.symbols["preview/UiSlotHook"] = host.image_base + 0x10047;
+    GameFunctionsCore core(host.make_env(true));
+    const KilnGateFunctionsApi* api = core.table();
+    if (!api) return;
+    int before_dis = 0, after_dis = 0, tap_dis = 0, plain_ran = 0;
+    KilnHandle before_seen = 0;
+    bool after_unwinding = true;
+    auto sb = gf::ui::gameUiFrame::before(api, 7, [&](gf::ui::gameUiFrame::BeforeEvent&) {}, 0, 0, nullptr,
+                                          [&](KilnHandle h) {
+                                              ++before_dis;
+                                              before_seen = h;
+                                          });
+    auto sa = gf::ui::gameUiFrame::after(
+        api, 7, [&](gf::ui::gameUiFrame::AfterEvent& ev) { after_unwinding = ev.unwinding(); }, 0, 0, nullptr,
+        [&](KilnHandle) { ++after_dis; });
+    auto st = gf::ui::gameUiFrame::tap_slotLoaded::observe(
+        api, 7, [&](const gf::ui::gameUiFrame::tap_slotLoaded::Event&) {}, 0, 0, nullptr, [&](KilnHandle) { ++tap_dis; });
+    auto sp = gf::ui::gameUiFrame::before(api, 8, [&](gf::ui::gameUiFrame::BeforeEvent&) { ++plain_ran; });
+    check(sb.ok() && sa.ok() && st.ok() && sp.ok(), "gen on_disabled: subscribed (with and without on_disabled)");
+    KilnCallFrame f{};
+    check(api->invoke_hook_for_test(0x00360001u, &f, 0) == KILN_OK && !after_unwinding && plain_ran == 1,
+          "gen on_disabled: plain call; AfterEvent::unwinding() false");
+    host.fault_next_sub = true;  // owner 7's BEFORE runs first (same priority, subscribed first)
+    check(api->invoke_hook_for_test(0x00360001u, &f, 0) == KILN_OK, "gen on_disabled: call with a faulting BEFORE");
+    check(before_dis == 1 && after_dis == 1 && tap_dis == 1 && before_seen == sb.handle(),
+          "gen on_disabled: the generated callable ran once for each of the owner's subscriptions, with its handle");
+    check(plain_ran == 2, "gen on_disabled: another owner's subscription keeps running");
+}
+
 }  // namespace
 
 // ---- Test 16 (gfz-order): the multiplexer link's catalog order and its owner aliases --------------------------------
@@ -2572,6 +3102,11 @@ int main() {
     test_unsubscribe_while_in_flight();
     test_fault_disables_owner_pairs();
     test_link_order_and_aliases();
+    test_cancel_reach_and_unwinding();
+    test_on_disabled();
+    test_state_and_tap_state();
+    test_continuation_caller_and_patch_len();
+    test_generated_on_disabled();
 
     const int passed = g_pass.load();
     const int failed = g_fail.load();

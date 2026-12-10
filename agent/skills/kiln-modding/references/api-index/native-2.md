@@ -131,7 +131,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_gate_actions.h `KilnGateActionsApi.records_json` @32 `0.2.33` — the action records: {"actions": [{"action", "who", "calls", "noted", "refused", "pending", "lastStep"...
 
 ## services/kiln_gate_functions.h — service `kiln.gate.functions`
-### KilnGateFunctionsApi — 160 bytes
+### KilnGateFunctionsApi — 176 bytes
 - kiln_gate_functions.h `KilnGateFunctionsApi.find` @8 `upcoming` — Lookup and enumeration (any thread).
 - kiln_gate_functions.h `KilnGateFunctionsApi.find_by_symbol` @16 `upcoming`
 - kiln_gate_functions.h `KilnGateFunctionsApi.info` @24 `upcoming`
@@ -151,6 +151,8 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_gate_functions.h `KilnGateFunctionsApi.resolve_address` @136 `upcoming` — Diagnostics and reporting (any thread).
 - kiln_gate_functions.h `KilnGateFunctionsApi.report_json` @144 `upcoming`
 - kiln_gate_functions.h `KilnGateFunctionsApi.call_ex` @152 `upcoming` — Extended invocation (v1 tail append; check header.size >= offsetof(call_ex) + sizeof(call_ex)): - flags ==...
+- kiln_gate_functions.h `KilnGateFunctionsApi.state` @160 `upcoming` — Runtime state (v1 tail append; check header.size >= offsetof(state) + sizeof(state), resp. tap_state): -...
+- kiln_gate_functions.h `KilnGateFunctionsApi.tap_state` @168 `upcoming`
 
 ## services/kiln_gemcraft.h — service `kiln.gemcraft`
 ### KilnGemcraftApi — 120 bytes

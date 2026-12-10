@@ -1823,6 +1823,16 @@ uintptr_t caller_of(KilnHandle h) {
     return b ? b->caller[l->slot] : 0;
 }
 
+uintptr_t exchange_caller(KilnHandle h, uintptr_t caller) {
+    Link* l = lookup(h);
+    if (!l) return 0;
+    Block* b = current_block();
+    if (!b) return 0;
+    const uintptr_t prev = b->caller[l->slot];
+    b->caller[l->slot] = caller;
+    return prev;
+}
+
 uintptr_t continuation_of(KilnHandle link) {
     Link* l = lookup(link);
     if (!l || !l->live.load(std::memory_order_acquire)) return 0;
