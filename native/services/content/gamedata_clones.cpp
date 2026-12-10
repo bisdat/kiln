@@ -91,6 +91,7 @@ struct Def {
     std::string source;
     uint8_t guid[16] = {};
     std::string name, base;
+    std::string resolved_base;  // templates: root game template's lower-case GUID, once resolved (for registry adoption)
     gjson fields = gjson::object();
     gjson body;               // the definition as given (sent to clients)
     gjson applied_fields;     // last successful field chain; null after an apply refusal or a placeholder rebuild
@@ -243,8 +244,13 @@ bool valid_name(const std::string& n) {
 const char* wname(uintptr_t world) { return world == g_api->world(KILN_WORLD_CLIENT) ? "client" : "server"; }
 
 std::string mod_of_label(const std::string& label) {
-    // "boot:<mod>": the process owner of a boot generation's definitions; "pending <mod>": a buff a mod stored for this start
-    for (const char* p : {"mod ", "pack ", "boot:", "pending "})
+    // "boot:<mod>": a boot generation's definitions; "blocks:<mod>" (or "blocks:<mod>:kind:<plan>"): Kiln.Blocks data files;
+    // "pending <mod>": a buff a mod stored for this start
+    if (label.rfind("blocks:", 0) == 0) {
+        static constexpr size_t kFrom = sizeof "blocks:" - 1;
+        return label.substr(kFrom, label.find(':', kFrom) - kFrom);
+    }
+    for (const char* p : {"mod ", "pack ", "boot:", "bootpack:", "pending "})
         if (label.rfind(p, 0) == 0) return label.substr(std::strlen(p));
     return {};
 }
@@ -707,9 +713,45 @@ const GEntry* template_of_item(const std::string& item, bool* ready, std::string
     return t;
 }
 
+// Walks a template clone's "base" (item:<name>, template name/GUID/0x id, or another clone) to the root game template's
+// lower-case GUID, for registry adoption (store_mutex and g_mu held). Empty when the base is not in the live tables yet.
+std::string resolve_template_base_guid(const std::string& base, const Def* self) {
+    std::string cur = base;
+    for (int depth = 0; depth < 8 && !cur.empty(); ++depth) {
+        const GEntry* e = nullptr;
+        if (cur.rfind("item:", 0) == 0) {
+            bool ready = false;
+            std::string err;
+            e = template_of_item(cur.substr(5), &ready, &err);
+        } else {
+            e = greg(KILN_GD_TEMPLATES).lookup(cur);
+        }
+        if (e && !e->clone) {
+            std::string g = guid_text(e->guid);
+            for (char& c : g) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+            return g;
+        }
+        const Def* parent = nullptr;
+        if (e) {
+            const auto it = find_def(e->guid);
+            if (it != g_defs.end() && it->section == KILN_GD_TEMPLATES) parent = &*it;
+        } else if (cur.rfind("item:", 0) != 0) {
+            for (const Def& cand : g_defs)
+                if (cand.section == KILN_GD_TEMPLATES && cand.name == cur) {
+                    parent = &cand;
+                    break;
+                }
+        }
+        if (!parent || parent == self || parent->base == cur) break;
+        if (!parent->resolved_base.empty()) return parent->resolved_base;
+        cur = parent->base;
+    }
+    return {};
+}
+
 // "removeComponents": ["SubEntities"]: components of the base a clone does without (a creature's gear on another body). The list keeps its
 // place and order with those entries left out; their data stays unused in the copy. An actor's own (what a puppet needs to live: section 5.1 of
-// docs/re/npc-internals.md) and CurrentTransform are refused, as is a name the base doesn't have.
+// docs/re/npc-internals.md) and CurrentTransform are refused; a valid ECS component absent from the base is a no-op (unknown names are refused).
 bool remove_components(const Def& d, const TType* type, std::vector<uint8_t>* bytes, std::string* err) {
     if (!d.body.contains("removeComponents")) return true;
     const gjson& names = d.body["removeComponents"];
@@ -755,13 +797,13 @@ bool remove_components(const Def& d, const TType* type, std::vector<uint8_t>* by
             return false;
         }
         const std::string brief = n.get<std::string>();
-        if (std::none_of(vars.begin(), vars.end(), [&](const Var& v) { return v.brief == brief; })) {
-            *err = "\"removeComponents\": the base has no " + brief;
-            return false;
-        }
         if (brief == "CurrentTransform" || (actor && kept.count(brief))) {
             *err = "\"removeComponents\": " + brief + " is what " + (actor ? "an actor" : "any entity") + " needs to live";
             return false;
+        }
+        if (std::none_of(vars.begin(), vars.end(), [&](const Var& v) { return v.brief == brief; })) {
+            if (!component_type(brief, err)) return false;
+            continue;
         }
         drop.insert(brief);
     }
@@ -1303,6 +1345,10 @@ void register_template(Def& d, uintptr_t world) {
         const bool wait = by_item && !item_ready && reg(KILN_CONTENT_ITEMS).entries.empty();
         d.state = wait ? "waiting" : "error", d.problem = base_err;
         return;
+    }
+    if (const std::string bg = resolve_template_base_guid(d.base, &d); !bg.empty() && d.resolved_base != bg) {
+        d.resolved_base = bg;
+        ++g_export_changes;
     }
     KilnAssetKey key{};
     std::memcpy(key.guid, d.guid, 16);
@@ -3435,8 +3481,16 @@ std::vector<FrontEndEntry> clones_front_end_entries() {
         if (label == "server sync") continue;  // a joined client's copy of the server's definitions: the server's entries
         std::string guid = guid_text(d.guid);
         for (char& c : guid) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-        const char* what = label.rfind("pack ", 0) == 0 ? "a data pack's add list" : label.rfind("boot:", 0) == 0 ? "a block (boot generation)" : "kiln.gamedata define";
-        out.push_back({true, d.section, std::move(guid), d.name, d.base, d.mod, what});
+        const char* what = label.rfind("pack ", 0) == 0 ? "a data pack's add list"
+                         : label.rfind("boot:", 0) == 0 ? "a block (boot generation)"
+                         : label.rfind("blocks:", 0) == 0 ? "a block"
+                         : "kiln.gamedata define";
+        std::string base = d.base;
+        if (d.section == KILN_GD_TEMPLATES) {
+            if (std::string resolved = gd::resolve_template_base_guid(d.base, &d); !resolved.empty()) base = std::move(resolved);
+            else if (!d.resolved_base.empty()) base = d.resolved_base;
+        }
+        out.push_back({true, d.section, std::move(guid), d.name, std::move(base), d.mod, what});
     }
     return out;
 }

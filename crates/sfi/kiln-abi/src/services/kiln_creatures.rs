@@ -5,6 +5,7 @@ use crate::*;
 pub use super::kiln_spawn::*;
 pub type KilnCreatureListenerFn = Option<unsafe extern "C" fn(*const KilnCreatureEvent, u32, *mut core::ffi::c_void) -> u32>;
 pub type KilnRuleJobFn = Option<unsafe extern "C" fn(KilnEntity, u32, u32, *mut core::ffi::c_void) -> u32>;
+pub const KILN_ANIM_STATE_RETRIGGER: u32 = 1;
 pub const KILN_CF_COUNT: i32 = 14;
 pub const KILN_CF_DAMAGE: i32 = 10;
 pub const KILN_CF_FACTION: i32 = 2;
@@ -350,6 +351,19 @@ pub struct KilnCreatureCalmResult {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct KilnAnimStateStatus {
+    pub size: u32,
+    pub state: u32,
+    pub held: u32,
+    pub reserved: u32,
+    pub slices: u64,
+    pub writes: u64,
+    pub retriggers: u64,
+    pub detail: [core::ffi::c_char; 160],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct KilnCreaturesApi {
     pub header: KilnServiceHeader,
     pub status: Option<unsafe extern "C" fn(*mut KilnCreaturesStatus) -> KilnResult>,
@@ -400,4 +414,7 @@ pub struct KilnCreaturesApi {
     pub npc_go_to_drop: Option<unsafe extern "C" fn(KilnOwner, KilnEntity) -> KilnResult>,
     pub calm: Option<unsafe extern "C" fn(KilnOwner, KilnEntity, u32, *mut KilnCreatureCalmResult) -> KilnResult>,
     pub calm_ready: Option<unsafe extern "C" fn(*mut KilnStr) -> KilnResult>,
+    pub anim_state_set: Option<unsafe extern "C" fn(KilnOwner, KilnEntity, u32, u32) -> KilnResult>,
+    pub anim_state_get: Option<unsafe extern "C" fn(KilnEntity, *mut u32) -> KilnResult>,
+    pub anim_state_status: Option<unsafe extern "C" fn(*mut KilnAnimStateStatus) -> KilnResult>,
 }

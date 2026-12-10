@@ -171,6 +171,23 @@ public sealed record ContainerBlock : PropBlock
     /// <summary>Inventory slots, 1..120. Null: the starter's.</summary>
     public int? Slots { get; init; }
 
+    /// <summary>True: the container counts as its base's crafting stock (linked storage: stations and crafting from base storage draw from it, as Magic chests do).
+    /// False: takes crafting stock off even if the starter (<see cref="VisualBlock.Like"/>) is a Magic chest. Null: the starter's.</summary>
+    public bool? CraftingStock { get; init; }
+
+    /// <summary>True: quick-stack area deposits into base storage can deposit into this container (also enables <see cref="CraftingStock"/> when <see cref="CraftingStock"/> is null;
+    /// refused when <see cref="CraftingStock"/> is false). False: turns area deposits off while keeping crafting stock. Null: the starter's (or false when <see cref="CraftingStock"/>
+    /// is added to a non-Magic starter).</summary>
+    public bool? AreaDeposit { get; init; }
+
+    /// <summary>A title for the chest's screen (in place of the game's "Storage Chest"), given as the container's name: opt-in. Null or empty
+    /// (the default): no title, and nothing is renamed or searched for. Set it to any text within the game's Rename limits (48 characters,
+    /// 64 UTF-8 bytes, no control characters other than tab), the block's own name included (<c>WindowTitle = "Icebox"</c> beside
+    /// <c>Name = "Icebox"</c>). Kiln gives it on the server once for each placed container (by its template and spot, kept in the world's
+    /// data), within a few seconds, and only to one without a name: a player's Rename or a mod's <see cref="Items.SetContainerName"/> is
+    /// never overwritten, and a name cleared later stays cleared. Placed containers in an existing save are titled too (if unnamed).</summary>
+    public string? WindowTitle { get; init; }
+
     /// <summary>What it holds when it is placed: a <see cref="LootTableBlock"/> of this mod by name (<c>"other-mod:name"</c> for another's), or one written here. Kiln rolls it on the server
     /// and gives the stacks into the container once for each container it finds: after a restart, or when the container is placed again on the same spot, it is not filled again, and what
     /// a player took out stays out. Take care with a container a player can make: each new spot is a new fill.</summary>

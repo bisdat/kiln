@@ -42,6 +42,8 @@ pub mod sfi;
 pub mod tray;
 /// The live status feed (conditional ETag polling of frostdev.io/kiln/status/feed.json).
 pub mod status_feed;
+/// Settings > Advanced > AI assistants: the launcher's MCP server (0.2.0-dev.32.35; crate::mcp).
+pub mod mcp;
 
 /// A background task id; the task reports through `kiln://task`.
 pub type TaskId = String;
@@ -420,6 +422,9 @@ pub const NAMES: &[&str] = &[
     "status_feed_get",
     "status_feed_refresh",
     "status_feed_wake",
+    "mcp_status",
+    "mcp_rotate",
+    "mcp_confirm_answer",
 ];
 
 #[cfg(test)]

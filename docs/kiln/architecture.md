@@ -101,16 +101,26 @@ receive budget: `calls`, `packets`, `max_packets`, `max_ms`, `cut`), `kiln` (Kil
 A support report keeps the last 1 MiB of the file. `kilnctl tick-compare` compares two such files
 (before/after a change; `kiln_manage::tick_compare`, the method in [kilnctl.md](kilnctl.md#measuring-a-task-change-tick-compare-t12)).
 
-Since 0.2.0-dev.32.2, a `worst` step longer than 50 ms can also carry `slowHooks`, the five hook targets with the
+Since 0.2.0-dev.32.2, a `worst` step longer than 25 ms (lowered from 50 ms so 25-49 ms hitches are captured while
+normal 60 fps steps stay quiet) can also carry `slowHooks`, the five hook targets with the
 most **time in hook handlers (mods' and Kiln's code), not the game's own function**. For example,
 `"slowHooks":[{"hook":"SomeGameFunction","handlerMs":12.300,"calls":4012,"mods":[{"id":"some-mod","ms":12.300}]}]`.
 `hook` is the sigdb symbol or installed hook name; `handlerMs` sums the target's handlers, `calls` counts their
 invocations, and `mods` splits that time by owning mod id (Kiln services are owners too). Structured/v1, typed and
 mid handlers are measured; raw hooks are not. Explicit calls to the continuation/original and nested handler time
 are excluded, so a chain's links do not count one another's handler time twice. Each world snapshots the global
-counters at its step's start; concurrent handlers on worker or other-world threads during that wall-time interval
-can contribute. A step of 50 ms or less, or one with no measured handlers, has no `slowHooks` key. All older fields
-keep their names, meanings and formatting.
+counters at its step's start; `slowHooks` is resolved only when a step both exceeds 25 ms and beats the minute's
+current worst step, so sustained heavy minutes do not lock or sort on every step. Concurrent handlers on worker or
+other-world threads during that wall-time interval can contribute. A step of 25 ms or less, or one with no measured
+handlers, has no `slowHooks` key.
+
+Each minute's primary world line (the server world on a dedicated server or hosting client, or the client world on a
+joined remote client) also carries a top-level `hooks` object after `total_ms` whenever measured hooks ran in that
+window: `"hooks":{"totalMs":123.450,"calls":54000,"top":[...]}` with `totalMs` and `calls` summed across all measured
+hooks and `top` listing up to 8 targets in the same shape as `slowHooks`. Because it diffs the same global counters
+once per 60 s window, it adds zero per-step work and still shows where hook time accumulated even in minutes where
+no single step crossed 25 ms. When no measured hooks ran in the window, `hooks` is omitted. All older fields keep
+their names, meanings and formatting.
 
 Since 0.2.0-dev.32.17, `worst` can also carry `hostSlow`, after `slowHooks`: Kiln.Host's slowest handler in that step
 when it took 50 ms or more, for example `"hostSlow":{"name":"kiln config","ms":312.500}`. The name is a Kiln service tick

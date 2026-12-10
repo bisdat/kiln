@@ -1,4 +1,4 @@
-# Native ABI rows (mod API 0.2.53): part 4 of 4
+# Native ABI rows (mod API 0.2.54): part 4 of 4
 
 One line per row: header, `Table.row`, @offset, mod API, comment (native.md says more).
 
@@ -304,7 +304,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_ui_tints.h `KilnUiTintsApi.unsubscribe` @16 `0.2.17`
 
 ## services/kiln_ui_values.h — service `kiln.ui.values`
-### KilnUiValuesApi — 160 bytes
+### KilnUiValuesApi — 176 bytes
 - kiln_ui_values.h `KilnUiValuesApi.subscribe` @8 `0.2.3` — A value provider of 'kind' (KilnUiValueKind) for one item id or 0.
 - kiln_ui_values.h `KilnUiValuesApi.tooltip_lines` @16 `0.2.3` — A tooltip-lines provider (Kiln's details window).
 - kiln_ui_values.h `KilnUiValuesApi.unsubscribe` @24 `0.2.3` — Removes any registration of this service (KILN_ERR_NOT_FOUND when unknown or already gone).
@@ -324,6 +324,8 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_ui_values.h `KilnUiValuesApi.tooltip_values` @136 `0.2.12`
 - kiln_ui_values.h `KilnUiValuesApi.tooltip_native_state` @144 `0.2.12`
 - kiln_ui_values.h `KilnUiValuesApi.gemforge_linked_stock` @152 `0.2.51` — Extra counts of items held in the player's Gems-opted linked sources (excluding bag and base Magic chests...
+- kiln_ui_values.h `KilnUiValuesApi.tooltip_values_flags` @160 `0.2.54` — tooltip_values_flags: tooltip_values with flags (KilnUiNativeValuesFlags).
+- kiln_ui_values.h `KilnUiValuesApi.subscribe_flags` @168 `0.2.54` — subscribe_flags: subscribe with flags (KilnUiNativeBarFlags; check header.size).
 
 ## services/kiln_ui_widgets.h — service `kiln.ui.widgets`
 ### KilnUiWidgetsApi — 256 bytes
@@ -395,9 +397,9 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_visuals.h `KilnVisualsApi.clear_owner` @40 `0.2.51`
 - kiln_visuals.h `KilnVisualsApi.get_effective` @48 `0.2.51`
 - kiln_visuals.h `KilnVisualsApi.status` @56 `0.2.51`
-- kiln_visuals.h `KilnVisualsApi.set_ex` @64 `upcoming` — v2, since 0.2.0-dev.32.35 (check header.size >= offsetof(KilnVisualsApi, get_effective_ex) +...
-- kiln_visuals.h `KilnVisualsApi.set_batch_ex` @72 `upcoming`
-- kiln_visuals.h `KilnVisualsApi.get_effective_ex` @80 `upcoming`
+- kiln_visuals.h `KilnVisualsApi.set_ex` @64 `0.2.54` — v2, since 0.2.0-dev.32.35 (check header.size >= offsetof(KilnVisualsApi, get_effective_ex) +...
+- kiln_visuals.h `KilnVisualsApi.set_batch_ex` @72 `0.2.54`
+- kiln_visuals.h `KilnVisualsApi.get_effective_ex` @80 `0.2.54`
 
 ## services/kiln_window_clock.h — service `kiln.window_clock`
 ### KilnWindowClockApiV1 — 16 bytes

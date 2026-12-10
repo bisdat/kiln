@@ -1248,7 +1248,7 @@
         "ItemCosts.StacksAvailable"
       ],
       "evidence": [
-        "managed/services/Kiln.Items/ItemCosts.cs:794-809",
+        "managed/services/Kiln.Items/ItemCosts.cs:897-912",
         "native/services/items/gear.cpp:1834-1843",
         "native/services/items/costs.cpp:80"
       ],
@@ -1293,7 +1293,7 @@
         "ItemCosts.Restore"
       ],
       "evidence": [
-        "managed/services/Kiln.Items/ItemCosts.cs:794-809",
+        "managed/services/Kiln.Items/ItemCosts.cs:897-912",
         "native/services/items/gear.cpp:1845-1852",
         "native/services/items/gear.cpp:865-886"
       ],
@@ -3360,7 +3360,7 @@
       ],
       "evidence": [
         "native/services/items/costs.cpp:70-110",
-        "native/services/items/costs.cpp:134-137",
+        "native/services/items/costs.cpp:154-157",
         "native/services/items/gear.cpp:1834-1852"
       ],
       "confidence": "checked"
@@ -4652,15 +4652,15 @@
         {
           "symbol": "WorldDestroy",
           "mode": "observe",
-          "at": "native/core/src/tick.cpp:900"
+          "at": "native/core/src/tick.cpp:914"
         }
       ],
       "api": [
         "World lifecycle events"
       ],
       "evidence": [
-        "native/core/src/tick.cpp:811-822",
-        "native/core/src/tick.cpp:898-902"
+        "native/core/src/tick.cpp:825-836",
+        "native/core/src/tick.cpp:912-916"
       ],
       "confidence": "checked",
       "note": "the WorldDestroy detour waits for the world's jobs, then calls on with the same argument (it reads the world's kind byte only)"

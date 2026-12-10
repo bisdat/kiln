@@ -20,8 +20,12 @@
 //  - ui/BackpackChestContainerCall / ui/BackpackChestContainerReturn and ui/BackpackChestGridDrawCall /
 //    ui/BackpackChestGridAfterDraw: track ChestBackpackPane's backpack container root node around GridContainerDraw so
 //    StorageChest, CommerceProductChest, and FactoryCrafting wrap ONLY the left Backpack grid, never ChestRightPane.
-//  - ui/ScrollLayoutInputTarget / ui/ScrollLayoutWheelTarget: isolate dual-pane mouse-wheel hit-testing per pane outer
-//    node when ChestBackpackPane is wrapped and isolate Backpack Right-Stick input to the Backpack outer node.
+//  - ui/ScrollInputEval: on dual-pane transfer screens when mouse input is active, passes a local stack copy of
+//    ScrollParams with useGlobalFocus cleared (and gamepad/right-stick hotkey bits cleared) so ScrollLayoutSpeed runs
+//    the game's own hover + clip + z-order occlusion check on each pane's outer node instead of the shared fullscreen
+//    layer root. Gamepad mode, keyboard-only scrollers, focus-follow, and scrollbar dragging pass through untouched.
+//  - ui/ScrollLayoutInputTarget / ui/ScrollLayoutWheelTarget: isolate the fallback ScrollLayoutEnd direct-wheel and
+//    Backpack Right-Stick targets when a scroll layout does not use external ScrollLayoutSetSpeed input.
 //  When the slot grid exceeds the available height (leaving room for action bars/hints), Kiln wraps it in the game's
 //  own scroll view with a fixed viewport height, native scrollbar styling, global focus-follow (controller/keyboard)
 //  and wheel/thumb scrolling, with content-drag and consumeInput off so native slot drag-and-drop stays with the game.
@@ -59,6 +63,8 @@ using ScrollBeginFn = void(__fastcall*)(void* layout, uint8_t kind, void* state,
 using ScrollEndFn = void(__fastcall*)(void* layout);
 using ScrollSpeedFn = float(__fastcall*)(void* layout);
 using ScrollSetSpeedFn = void(__fastcall*)(void* layout, float speed);
+using ScrollInputEvalFn = float(__fastcall*)(void* outer_node, uint8_t* params, uint8_t is_vertical);
+using ScrollGamepadActiveFn = uint8_t(__fastcall*)(void* ui_app);
 using ParamsInitFn = void*(__fastcall*)(void* params);
 using BarInitFn = void*(__fastcall*)(void* bar);
 using FrameStateFn = void*(__fastcall*)(void* node, uint64_t hash, uint32_t size, void* ctor, uint32_t flag);
@@ -98,6 +104,7 @@ struct BackpackState {
     ScrollEndFn end = nullptr;
     ScrollSpeedFn speed = nullptr;
     ScrollSetSpeedFn set_speed = nullptr;
+    ScrollGamepadActiveFn gamepad_active = nullptr;
     ParamsInitFn params_init = nullptr;
     BarInitFn bar_init = nullptr;
     uintptr_t ui_app = 0;
@@ -123,6 +130,7 @@ struct BackpackState {
     kiln::MidHook2 chest_container_call_hook, chest_container_return_hook;
     kiln::MidHook2 chest_open_hook, chest_close_hook;
     kiln::MidHook2 scroll_input_target_hook, scroll_wheel_target_hook, storage_size_hook;
+    kiln::RawHook scroll_input_eval_hook;
     std::atomic<bool> on{false};
     bool broken = false;
     menu_scroll::Pair pair{};
@@ -504,6 +512,29 @@ __declspec(noinline) bool seh_read_float(const float* p, float* out) {
     }
 }
 
+__declspec(noinline) bool seh_gamepad_active(bool* out) {
+    if (!g_bp.gamepad_active || g_bp.ui_app < kMinUserAddr) return false;
+    __try {
+        void* app = *reinterpret_cast<void* const*>(g_bp.ui_app);
+        if (reinterpret_cast<uintptr_t>(app) < kMinUserAddr) return false;
+        *out = g_bp.gamepad_active(app) != 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+__declspec(noinline) bool seh_prepare_isolated_scroll_params(const uint8_t* params, uint8_t* local_params,
+                                                             size_t local_cap) {
+    if (reinterpret_cast<uintptr_t>(params) < kMinUserAddr) return false;
+    __try {
+        return backpack_scroll::prepare_isolated_scroll_params(params, local_params, local_cap, g_bp.params_layout,
+                                                               true, false);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool unwind() {
     menu_scroll::Close order[2];
     const int n = menu_scroll::unwind_order(g_bp.nest, order);
@@ -686,6 +717,27 @@ void on_scroll_wheel_target(KilnRegisters& r) {
         r.rdx = reinterpret_cast<uintptr_t>(outer);
 }
 
+float __fastcall hk_scroll_input_eval(void* outer_node, uint8_t* params, uint8_t is_vertical) {
+    const auto orig = g_bp.scroll_input_eval_hook.original<ScrollInputEvalFn>();
+    if (!orig) return 0.0f;
+    if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !g_bp.screens_read.load(std::memory_order_acquire))
+        return orig(outer_node, params, is_vertical);
+    if (reinterpret_cast<uintptr_t>(outer_node) < kMinUserAddr || reinterpret_cast<uintptr_t>(params) < kMinUserAddr)
+        return orig(outer_node, params, is_vertical);
+    KilnUiScreen screen{};
+    screen.size = sizeof screen;
+    if (game_screen(&screen) != KILN_OK || screen.ui_state != KILN_UI_STATE_PLAY ||
+        !backpack_scroll::should_isolate_wheel(g_bp.screens, screen.hud_screen,
+                                                g_bp.chest_wrapped_frame || g_bp.storage_capped_frame))
+        return orig(outer_node, params, is_vertical);
+    bool gamepad = false;
+    if (!seh_gamepad_active(&gamepad) || gamepad) return orig(outer_node, params, is_vertical);
+    alignas(16) uint8_t local_params[kParamsRoom];
+    if (!seh_prepare_isolated_scroll_params(params, local_params, sizeof local_params))
+        return orig(outer_node, params, is_vertical);
+    return orig(outer_node, local_params, is_vertical);
+}
+
 void on_storage_scroll_size(KilnRegisters& r) {
     if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !g_bp.screens_read.load(std::memory_order_acquire))
         return;
@@ -770,6 +822,8 @@ void backpack_scroll_test_reset() {
     g_bp.scroll_input_target_hook = {};
     g_bp.scroll_wheel_target_hook = {};
     g_bp.storage_size_hook = {};
+    g_bp.scroll_input_eval_hook = {};
+    g_bp.gamepad_active = nullptr;
     g_bp.on.store(false);
     g_bp.broken = false;
     g_bp.pair = {};
@@ -825,7 +879,7 @@ bool backpack_scroll_install() {
     uintptr_t begin = 0, end = 0, model = 0, collect = 0;
     uintptr_t chest_collect = 0, factory_collect = 0, storage_collect = 0;
     uintptr_t cont_call = 0, cont_ret = 0, chest_begin = 0, chest_end = 0;
-    uintptr_t scroll_input = 0, scroll_wheel = 0, storage_size = 0;
+    uintptr_t scroll_input = 0, scroll_wheel = 0, storage_size = 0, scroll_input_eval = 0;
     const bool syms_ok = sym("ui/BackpackGridDrawCall", &begin) && sym("ui/BackpackGridAfterDraw", &end) &&
                          end >= begin + 14 && end - begin <= 32 &&
                          sym("ui/BackpackLocalModelFill", &model) && sym("ui/BackpackCollectSlots", &collect) &&
@@ -841,6 +895,8 @@ bool backpack_scroll_install() {
                          sym("ui/ScrollLayoutInputTarget", &scroll_input) &&
                          sym("ui/ScrollLayoutWheelTarget", &scroll_wheel) &&
                          scroll_wheel >= scroll_input + 14 && scroll_wheel - scroll_input <= 64 &&
+                         sym("ui/ScrollInputEval", &scroll_input_eval) &&
+                         fn("ui/ScrollGamepadActive", &g_bp.gamepad_active) &&
                          sym("ui/ChestStorageScrollSize", &storage_size) &&
                          fn("ui/BackpackNodeFixedHeight", &g_bp.fixed_height) &&
                          fn("ui/ScrollLayoutBegin", &g_bp.begin) && fn("ui/ScrollLayoutEnd", &g_bp.end) &&
@@ -946,9 +1002,12 @@ bool backpack_scroll_install() {
                                                    "ui/EntityChestStorageCollectSlots") ||
         !g_bp.storage_size_hook.install_checked(g_api, g_owner, storage_size, &on_storage_scroll_size,
                                                 "ui/ChestStorageScrollSize") ||
+        !g_bp.scroll_input_eval_hook.install(g_api, g_owner, scroll_input_eval,
+                                             reinterpret_cast<void*>(&hk_scroll_input_eval), "ui/ScrollInputEval") ||
         !g_bp.model_hook.install_checked(g_api, g_owner, model, &before_local_inventory_model,
                                          "ui/BackpackLocalModelFill")) {
         g_bp.model_hook = {};
+        g_bp.scroll_input_eval_hook = {};
         g_bp.storage_size_hook = {};
         g_bp.storage_collect_hook = {};
         g_bp.factory_collect_hook = {};

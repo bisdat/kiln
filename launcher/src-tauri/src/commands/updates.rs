@@ -126,8 +126,14 @@ impl Transport for NoNetwork {
 /// Looks for newer versions of the installed mods. Returns the result set and emits it as `kiln://mod-updates`.
 #[tauri::command]
 pub async fn updates_check(app: AppHandle, request: Option<UpdatesRequest>) -> Result<CheckReport, Error> {
-    let request = request.unwrap_or_default();
-    let report = blocking(move || {
+    let report = check(request.unwrap_or_default()).await?;
+    let _ = app.emit(EVENT, &report);
+    Ok(report)
+}
+
+/// `updates_check` without the event (the MCP server's `updates_check` sends it itself: crate::mcp::read).
+pub async fn check(request: UpdatesRequest) -> Result<CheckReport, Error> {
+    blocking(move || {
         let _one = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
         let dirs = dirs()?;
         let real = net::UreqTransport::with_timeouts(github::REQUEST_TIMEOUT, github::REQUEST_TIMEOUT);
@@ -139,9 +145,7 @@ pub async fn updates_check(app: AppHandle, request: Option<UpdatesRequest>) -> R
         let providers: [&dyn UpdateProvider; 2] = [&github, &nexus];
         run(&dirs, &providers, &request, kiln_manage::util::now_unix())
     })
-    .await?;
-    let _ = app.emit(EVENT, &report);
-    Ok(report)
+    .await
 }
 
 #[cfg(test)]

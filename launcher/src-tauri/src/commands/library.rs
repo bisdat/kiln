@@ -2,7 +2,7 @@
 //! The content-addressed mod library on kiln_manage::library; imports run as tasks.
 
 use super::TaskId;
-use super::app::{launcher_log, spawn_task, to_value};
+use super::app::{Sink, launcher_log, spawn_task, spawn_task_to, to_value};
 use crate::state::{blocking, dirs};
 use kiln_manage::Error;
 use kiln_manage::library::{self, Detected, LibraryEntry, LibraryRef, RemoveReport, TakenOver};
@@ -112,6 +112,11 @@ pub(crate) fn log_replaced(task: &str, r: &AddReport) {
 /// not imported: the result lists them for the consent flow. Refused at once (no task) when Kiln is not in the game.
 #[tauri::command]
 pub async fn library_add(app: AppHandle, game_id: String, paths: Vec<String>) -> Result<TaskId, Error> {
+    library_add_to(&Sink::from(&app), game_id, paths).await
+}
+
+/// [`library_add`] whose events go to `sink` (the AI assistants' `library_add` and `package_install` of a .kiln run it).
+pub async fn library_add_to(sink: &Sink, game_id: String, paths: Vec<String>) -> Result<TaskId, Error> {
     if paths.is_empty() {
         return Err(Error::invalid("Nothing to add."));
     }
@@ -124,13 +129,13 @@ pub async fn library_add(app: AppHandle, game_id: String, paths: Vec<String>) ->
         many => format!("Add {} items", many.len()),
     };
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    let a = app.clone();
-    Ok(spawn_task(&app, "library_add", title, move |p| {
+    let a = sink.clone();
+    Ok(spawn_task_to(sink, "library_add", title, move |p| {
         let r = kiln_manage::quick::add(&dirs()?, &g, &paths, p)?;
         log_import("library_add", &r.import);
         log_replaced("library_add", &r);
         if r.applied {
-            super::profile::emit_status_later(a, game_id);
+            super::profile::emit_status_later_to(a, game_id);
         }
         to_value(r)
     }))

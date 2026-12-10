@@ -105,7 +105,8 @@ bool resolve_layout(Constant constant, const menu_scroll::ParamsLayout& params_l
         "ui/bp.root_node", "ui/bp.grid_node", "ui/bp.chest_root_node", "ui/bp.chest_grid_frame", "ui/bp.group_kind",
         "ui/bp.actionbar_a", "ui/bp.actionbar_b", "ui/bp.group_slots", "ui/bp.group_columns", "ui/bp.group_cell_size",
         "ui/bp.expected_columns", "ui/bp.storage_layout", "ui/bp.storage_group",
-        "ui/bp.layout_params", "ui/bp.layout_global_focus", "ui/bp.layout_consume_input", "ui/bp.layout_content_drag"};
+        "ui/bp.layout_params", "ui/bp.layout_global_focus", "ui/bp.layout_consume_input", "ui/bp.layout_content_drag",
+        "ui/bp.eval_global_focus", "ui/bp.eval_hot_key_mask"};
     enum {
         m_idx, m_idx_cnt, m_idx_cap, m_idx_grow, m_idx_alloc, m_idx_inl,
         m_vw, m_vw_cnt, m_vw_cap, m_vw_grow, m_vw_alloc, m_vw_inl,
@@ -113,7 +114,7 @@ bool resolve_layout(Constant constant, const menu_scroll::ParamsLayout& params_l
         a_slot, f_slot, a_tag, a_align,
         root_nd, grid_nd, ch_root_nd, ch_grid_frm, grp_kind, ab_a, ab_b, grp_slots, grp_cols, grp_cell,
         exp_cols, st_layout, st_group,
-        lay_params, lay_gf, lay_ci, lay_cd, kCount
+        lay_params, lay_gf, lay_ci, lay_cd, eval_gf, eval_hk, kCount
     };
     static_assert(sizeof names / sizeof *names == kCount);
 
@@ -178,6 +179,10 @@ bool resolve_layout(Constant constant, const menu_scroll::ParamsLayout& params_l
     if (ci_off < 0 || static_cast<size_t>(ci_off) >= params_layout.params_size) return false;
     if (cd_off < 0 || static_cast<size_t>(cd_off) >= params_layout.params_size) return false;
     if (ci_off == cd_off || ci_off == gf_off || cd_off == gf_off) return false;
+
+    // ScrollInputEval parameter offsets must match ParamsLayout (same struct copied out by ScrollLayoutSpeed).
+    if (v[eval_gf] < 0 || static_cast<size_t>(v[eval_gf]) != params_layout.global_focus) return false;
+    if (v[eval_hk] < 0 || static_cast<size_t>(v[eval_hk]) != params_layout.hot_key_mask) return false;
 
     Layout L{};
     L.model_indices = static_cast<size_t>(v[m_idx]);
@@ -482,9 +487,10 @@ inline bool is_backpack_screen(const BackpackScreens& s, uint8_t hud) {
     return is_tab_screen(s, hud) || is_chest_screen(s, hud);
 }
 
-// On dual-pane transfer screens with an active wrapped Backpack scroll view, ScrollLayoutEnd's mouse-wheel target
-// must use each pane's own outer ScrollLayout node instead of the full-window layer root so each pane scrolls
-// independently under its hovered region.
+// On dual-pane transfer screens with an active wrapped Backpack or capped Storage scroll view, mouse-wheel evaluation
+// (both the primary ScrollLayoutSpeed -> ScrollInputEval path and the fallback ScrollLayoutEnd path) must target each
+// pane's own outer ScrollLayout node instead of the full-window layer root so each pane scrolls independently under its
+// hovered region.
 inline bool should_isolate_wheel(const BackpackScreens& s, uint8_t hud, bool chest_wrapped) {
     return chest_wrapped && is_chest_screen(s, hud);
 }
@@ -554,6 +560,25 @@ inline void configure_params(uint8_t* params, uint8_t* bar, const uint8_t* cfg,
     menu_scroll::style_params(params, bar, cfg, params_layout);
     params[l.enable_content_drag] = 0;
     params[l.consume_input] = 0;
+}
+
+// Prepares an isolated stack copy of ScrollInputEval's parameter block for dual-pane mouse-wheel routing without
+// mutating the caller's params. Clearing useGlobalFocus switches ScrollInputEval from the shared fullscreen layer root
+// (flags 0x10) to outer_node with native rect + clip + z-order occlusion hover hit-testing (flags 0x1c); clearing the
+// gamepad/right-stick hotkey bits while !gamepad_active keeps distinct outer_node IDs out of the game's fixed 4-slot
+// gamepad multi-scroller array while leaving mouse-wheel evaluation and gamepad/keyboard paths intact.
+inline bool prepare_isolated_scroll_params(const uint8_t* in_params, uint8_t* out_params, size_t out_cap,
+                                           const menu_scroll::ParamsLayout& pl, bool isolate, bool gamepad_active) {
+    if (!isolate || gamepad_active || !in_params || !out_params) return false;
+    if (pl.params_size == 0 || pl.params_size > out_cap) return false;
+    if (pl.global_focus >= pl.params_size || pl.hot_key_mask >= pl.params_size) return false;
+    if (in_params[pl.global_focus] == 0) return false;
+    // Bit 0 gates ScrollInputEval's mouse-wheel block (verified by @ui/ScrollInputEval.params).
+    if ((in_params[pl.hot_key_mask] & 1u) == 0) return false;
+    std::memcpy(out_params, in_params, pl.params_size);
+    out_params[pl.global_focus] = 0;
+    out_params[pl.hot_key_mask] = static_cast<uint8_t>(in_params[pl.hot_key_mask] & ~pl.hot_keys);
+    return true;
 }
 
 }  // namespace kui::backpack_scroll

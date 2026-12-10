@@ -41,6 +41,7 @@ import { CrucibleHost } from "../crucible/Host";
 import { useCrucibleOn } from "../crucible/state";
 // the warning before Play
 import { SfiWarningHost } from "../components/SfiWarningDialog";
+import { McpConfirmHost } from "../components/McpConfirmDialog";
 // unsaved work on a page asks before the page is left
 import { LeaveGuardHost } from "./leaveGuard";
 // the address a page sees while it lingers after it was left
@@ -337,6 +338,7 @@ export function AppShell() {
       <CrucibleHost />
       <OwnFilesNotice />
       <SfiWarningHost />
+      <McpConfirmHost />
       <LeaveGuardHost />
       <Toaster />
       <Splash done={ready} />

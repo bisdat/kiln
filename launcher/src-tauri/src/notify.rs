@@ -72,6 +72,9 @@ pub enum Target {
     Build,
     /// A launcher announcement from the live status feed: Play, where the banner is shown.
     Notice,
+    /// (0.2.0-dev.32.35) A question from the player's AI assistant (crate::mcp::confirm): the launcher comes forward where
+    /// it was; the question's popup shows on every page.
+    Ask,
 }
 
 /// `tray_notify`'s request.

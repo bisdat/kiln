@@ -54,7 +54,9 @@
       "1": { "wrap": "file" }
     } },
     "docs/kiln/modding/item-costs.md": { "cover": "all", "fences": {
-      "1": { "wrap": "file", "stubs": ["void GiveTheBlessing(EntityId player) { }"] }
+      "1": { "wrap": "file", "stubs": ["void GiveTheBlessing(EntityId player) { }"] },
+      "2": { "wrap": "members", "stubs": ["EntityId ShardChest", "ItemId Shards"] },
+      "3": { "wrap": "members", "stubs": ["ItemId Shards"] }
     } },
     "docs/kiln/modding/terrain-tiles.md": { "cover": "all", "fences": {
       "1": { "wrap": "file" }
@@ -69,7 +71,8 @@
     "docs/kiln/modding/inventory.md": { "cover": "listed", "fences": {
       "2": { "wrap": "method", "method": "public override void OnLoad()" },
       "3": { "wrap": "method", "stubs": ["EntityId player", "EntityId chest", "ItemId flint"] },
-      "4": { "wrap": "method", "stubs": ["EntityId player", "ItemId flint"] }
+      "4": { "wrap": "method", "stubs": ["EntityId player", "ItemId flint"] },
+      "11": { "wrap": "members" }
     } },
     "docs/kiln/services/damage-numbers.md": { "cover": "all", "fences": {
       "1": { "wrap": "method", "method": "public override void OnLoad()" },

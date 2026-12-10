@@ -39,6 +39,7 @@ import { watchCrashes } from "../community/crash";
 import { DeckCrucibleHost } from "../crucible/DeckCrucible";
 // the warning before Play
 import { DeckSfiWarningHost } from "../components/SfiWarningDialog";
+import { DeckMcpConfirmHost } from "../components/McpConfirmDialog";
 import "./deck.css";
 
 // the save editor carries its item data (about 2 MB): loaded on the first visit to its tab, as on the desktop
@@ -279,6 +280,7 @@ export default function DeckApp() {
       <DeckNxm />
       <DeckCrucibleHost />
       <DeckSfiWarningHost />
+      <DeckMcpConfirmHost />
       <DeckToaster />
       <DeckDataFolderNotice />
     </div>

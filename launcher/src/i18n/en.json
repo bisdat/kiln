@@ -4753,6 +4753,7 @@
       "look": "Look",
       "computer": "On this computer",
       "tray": "Tray and notifications",
+      "assistants": "AI assistants",
       "adding": "Adding and removing mods",
       "kiln": "Kiln in the game",
       "kilnHint": "Also in the game's Kiln menu (Insert).",
@@ -4802,7 +4803,11 @@
       "trayKeep": "Closing the window hides Kiln in the tray. Quit from its icon.",
       "trayKeepMore": "Kiln keeps checking for updates and watching your servers. Starting Kiln again brings the window back.",
       "trayNotify": "Only while Kiln is hidden, minimized or behind the game.",
-      "trayNotifyMore": "For a Kiln update, mod updates, mods that did not start and a game version Kiln has not verified. Each one once. Click one to open Kiln there."
+      "trayNotifyMore": "For a Kiln update, mod updates, mods that did not start and a game version Kiln has not verified. Each one once. Click one to open Kiln there.",
+      "mcp": "An AI assistant on this computer, such as Claude Code or Claude Desktop, can use Kiln's tools while the launcher is open.",
+      "mcpMore": "Off by default. Only programs on this computer that have the access token can connect; websites cannot. What it reads from logs comes with your name, folders and addresses hidden. Anything that removes something, and mods or packs not built on this PC, ask you here first. It never gets your Nexus Mods account, server passwords or admin logins, and it never starts the game.",
+      "mcpToken": "Kept in a file only you can read. Rotate: the old token stops working at once.",
+      "mcpConnect": "Copies the setup to paste. The assistant starts Kiln Launcher with --mcp, which reaches this open launcher."
     },
     "tag": {
       "nextStart": "next start",
@@ -4859,7 +4864,8 @@
         "chatLinks": "Links in chat",
         "chatClicks": "Clickable chat lines",
         "chatLog": "Chat log",
-        "outlines": "Mods' outlines"
+        "outlines": "Mods' outlines",
+        "kilnMenusAndNotices": "Show Kiln in the game's menus and notices"
       }
     },
     "kilnFile": {
@@ -4888,6 +4894,22 @@
         "platform": "Not on this system."
       },
       "noNotify": "This system has no desktop notifications."
+    },
+    "mcp": {
+      "enable": "Let AI assistants manage Kiln",
+      "token": "Access token",
+      "connect": "Connect an assistant",
+      "show": "Show",
+      "hide": "Hide",
+      "copy": "Copy",
+      "rotate": "Rotate",
+      "rotated": "New token in use. Assistants set up with the buttons below pick it up by themselves.",
+      "tokenCopied": "Access token copied",
+      "claudeCode": "Copy for Claude Code",
+      "claudeDesktop": "Copy for Claude Desktop",
+      "copiedCode": "Command copied. Run it in a terminal.",
+      "copiedDesktop": "Setup copied. Add it to Claude Desktop's claude_desktop_config.json, then restart Claude Desktop.",
+      "notListening": "Not listening: {error}"
     }
   },
   "configEditor": {
@@ -5326,7 +5348,7 @@
       "crash": "The newest crash report Kiln wrote",
       "launcher-log": "The launcher's own log",
       "game-start": "What the game printed when the launcher started it",
-      "game-log": "The end of the game's own log from the last start",
+      "game-log": "The game's own log from the last start",
       "game-graphics": "The graphics lines from the start of the game's own log",
       "kiln-other": "One of Kiln's logs",
       "state": "What Kiln saw at the last start",
@@ -5376,7 +5398,7 @@
     "copiedDetail": "Paste it into your post. The zip has the details.",
     "copyFailed": "Could not copy the summary",
     "title": "Support report",
-    "hint": "Mods don't load? Save one zip with Kiln's logs and state files, the end of the game's own log, the profile and a list of the game folder. Your name, paths and server addresses are replaced; saves and mod settings stay out.",
+    "hint": "Mods don't load? Save one zip with Kiln's logs and state files, the game's own log, the profile and a list of the game folder. Your name, paths and server addresses are replaced; saves and mod settings stay out.",
     "save": "Save report...",
     "copy": "Copy summary"
   },
@@ -6888,7 +6910,7 @@
           "info": "Note"
         },
         "zip": "The report zip",
-        "zipHint": "{size}, {count} files: Kiln's logs and state files, the end of the game's own log, the profile, the launcher's log and lists of the game folder.",
+        "zipHint": "{size}, {count} files: Kiln's logs and state files, the game's own log, the profile, the launcher's log and lists of the game folder.",
         "showFiles": "Show the files",
         "hideFiles": "Hide the files",
         "who": "Who sees the report zip?",
@@ -9034,5 +9056,58 @@
       "other": "Imported {count} files"
     },
     "importedBackupDetail": "Pre-import safety backup: {backupId}"
+  },
+  "mcpConfirm": {
+    "heading": "Your AI assistant asks",
+    "lead": "Your AI assistant wants to do this. It happens only if you say Yes.",
+    "tool": "Tool: {tool}",
+    "countdown": "{seconds} s left. No answer means No.",
+    "waiting": {
+      "one": "{count} more question is waiting.",
+      "other": "{count} more questions are waiting."
+    },
+    "yes": "Yes, do it",
+    "no": "No",
+    "listAria": "What it touches",
+    "title": {
+      "generic": "Let your AI assistant run {tool}?",
+      "library_add": "Add what your AI assistant picked to the Library and the game's profile?",
+      "package_install_mod": "Install the mod package {file}?",
+      "package_install_pack": "Install the pack {name} {version}?",
+      "server_mods_consent": "Change the mods on the server {server}?",
+      "server_remove": "Remove the server {server} from the launcher?",
+      "server_remove_files": "Remove the server {server} and delete its folder?",
+      "server_backup_restore": "Restore the backup {backup} on the server {server}?",
+      "saves_restore": "Restore the save backup from {when}?",
+      "saves_delete": "Delete the save backup from {when}?",
+      "profile_delete": "Delete the profile {profile}?",
+      "library_remove": "Remove {name} {version} from the Library?",
+      "pack_uninstall": "Uninstall the pack {profile}?",
+      "server_mods_remove": "Remove mods from the server {server}?"
+    },
+    "line": {
+      "game": "Game: {path}",
+      "from": "From: {path}",
+      "folder": "Folder: {path}",
+      "notBuiltHere": "It was not built on this PC: it may run code from other people.",
+      "code": "Has code: {names}",
+      "mods": "Mods: {names}",
+      "keepsFiles": "Its folder and the world in it stay on disk.",
+      "deletesFiles": "Its folder is deleted, with the world and everything else in it.",
+      "serverWorld": "The server's current world is replaced by the backup's.",
+      "saves": "The game's current saves are replaced by the backup's.",
+      "note": "Note: {note}",
+      "gone": "It can't be undone.",
+      "profileMods": "Its list of mods goes; the mods stay in the Library.",
+      "usedBy": "Used by: {users}",
+      "settings": "Its settings go too (a copy is kept in the launcher's backups).",
+      "packProfile": "The pack's profile and its own files go; mods other profiles use stay in the Library.",
+      "serverMods": "Removed: {names}",
+      "backedUp": "They go into the launcher's backups: Undo on the server's Mods page puts them back.",
+      "byHand": "Also mods someone put on the server by hand.",
+      "skillCosts": "Players whose talent trees rely on a removed mod's cheaper skills will have their whole tree reset by the game when they next join.",
+      "changesCharacters": "It adds mods that change characters when players join.",
+      "replaceByHand": "It replaces mods someone put on the server by hand (they go into the launcher's backups)."
+    }
   }
 }

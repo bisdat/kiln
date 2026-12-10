@@ -3,7 +3,7 @@
 //! file" (build), verify, diff and the secret scan Pack Studio shows live; the player layer (local.<pid>) for the editors. Crucible's network side is commands/crucible.rs.
 
 use super::TaskId;
-use super::app::{spawn_task, to_value};
+use super::app::{Sink, spawn_task, spawn_task_to, to_value};
 use crate::state::{blocking, dirs, game};
 use kiln_manage::modpack::ModpackSource;
 use kiln_manage::modpack::layers;
@@ -33,12 +33,18 @@ pub async fn pack_inspect(source: ModpackSource) -> Result<PackPreview, Error> {
 
 #[tauri::command]
 pub async fn pack_install(app: AppHandle, game_id: Option<String>, request: pack::InstallRequest) -> Result<TaskId, Error> {
+    pack_install_to(&Sink::from(&app), game_id, request).await
+}
+
+/// [`pack_install`] whose events go to `sink` (the AI assistants' `package_install` of a .kilnpack runs it, its consent
+/// gate included).
+pub async fn pack_install_to(sink: &Sink, game_id: Option<String>, request: pack::InstallRequest) -> Result<TaskId, Error> {
     if !request.consent {
         return Err(Error::new(ErrorCode::ConsentRequired, "This pack contains mods, including code, from other people: confirm first."));
     }
     local(&request.source)?;
     let (d, g) = blocking(move || Ok((dirs()?, game_id.as_deref().map(game).transpose()?))).await?;
-    Ok(spawn_task(&app, "pack_install", "Installing a pack".into(), move |p| to_value(pack::install(&d, g.as_ref(), &request, p)?)))
+    Ok(spawn_task_to(sink, "pack_install", "Installing a pack".into(), move |p| to_value(pack::install(&d, g.as_ref(), &request, p)?)))
 }
 
 #[tauri::command]

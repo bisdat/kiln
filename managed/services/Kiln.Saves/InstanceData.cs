@@ -392,7 +392,7 @@ public sealed class ParkedInstance<T> where T : class
 /// gone, or its id belongs to another item now), an item type the key does not allow and a value over 64 KB as JSON throw
 /// <see cref="ArgumentException"/>, except that <see cref="TryGet{T}"/>, <see cref="Has{T}"/> and <see cref="Remove{T}"/>
 /// answer false for a stale ref. Capability <c>saves.instance_data</c> off: <see cref="KilnUnavailableException"/>.</remarks>
-public static class ItemInstanceDataExtensions
+public static partial class ItemInstanceDataExtensions
 {
     /// <summary>The item's value of <paramref name="key"/>, created with <c>new T()</c> if it has none: a live object,
     /// change it in place and Kiln saves it with the world.</summary>

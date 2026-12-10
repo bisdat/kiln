@@ -243,6 +243,15 @@ internal static class SettingsOwners
                 Default = KilnText.Auto, Choices = langIds.Zip(langLabels, (i, l) => new SettingChoice(i, l)).ToArray(),
                 RawId = "kiln.json · ui.language",
             });
+            // the player's switch for Kiln's own "Mods" entry in the game's menus (kiln.json ui.kilnMenusAndNotices; the launcher has it
+            // too): off hides the entry, the menu's key still opens Kiln's menu
+            fields.Add(new SettingField
+            {
+                Key = ShownKey, Label = KilnText.T("settingspage.kiln.shown"),
+                Description = KilnText.T("settingspage.kiln.shown_about", ("key", MenuKeyText())),
+                Section = KilnText.T("settingspage.kiln.overlay_caption"), Kind = SettingControl.Toggle, Value = cur.KilnMenusAndNotices,
+                Default = d.KilnMenusAndNotices, RawId = "kiln.json · ui.kilnMenusAndNotices",
+            });
             // the overlay's graphics-memory check (kiln.json ui.overlayMemoryCheck, read by kiln.ui at start; the variable wins)
             var forced = OverlayMemoryCheck.Forced();
             var about = KilnText.T("settingspage.kiln.memory_check_about");
@@ -279,9 +288,42 @@ internal static class SettingsOwners
             Value = value, Default = def, RawId = "kiln.json · " + raw,
         };
 
+        /// <summary>The key of the switch "Show Kiln in the game's menus and notices" (LookSettings.KilnMenusAndNotices).</summary>
+        internal const string ShownKey = "menu.kiln_shown";
+
+        /// <summary>The Kiln menu's key as the player's keyboard names it (it always opens the menu, entry or not).</summary>
+        private static string MenuKeyText()
+        {
+            try { return KeyLayout.Show(KeyBindings.MenuKey); }
+            catch (Exception) { return KeyLayout.Show(KeyBindings.MenuDefault); }
+        }
+
+        /// <summary>The switch changed. Showing the entry again applies at once; hiding asks first (ConfirmPanel), saying what
+        /// still opens Kiln's menu and where the entry comes back, and applies on "Hide it". Where nothing can ask (no Kiln
+        /// surface open) the entry stays shown and the switch says so by not changing. False: not a switch's value, or
+        /// nothing to ask in.</summary>
+        private static bool SetShown(object value)
+        {
+            if (value is not bool show) return false;
+            var cur = PlayerLook.Current;
+            if (show == cur.KilnMenusAndNotices) return true;
+            if (show)
+            {
+                PlayerLook.Change(cur with { KilnMenusAndNotices = true });
+                return true;
+            }
+            var asked = ConfirmPanel.Ask(ConfirmQuestion.HideKiln(MenuKeyText()), yes =>
+            {
+                if (yes) PlayerLook.Change(PlayerLook.Current with { KilnMenusAndNotices = false });
+            });
+            if (asked is null) UiEngine.Log(LogLevel.Warn, "Kiln's entry in the game's menus stays shown: no Kiln surface to ask in");
+            return asked is not null;
+        }
+
         public bool Set(string key, object value)
         {
             if (key.Contains('/')) return ConfigFields.Apply(ConfigFields.FilesOf(KilnId), key, value);
+            if (key == ShownKey) return SetShown(value);
             var cur = PlayerLook.Current;
             float Pct() => (float)(Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture) / 100);
             LookSettings? next = key switch

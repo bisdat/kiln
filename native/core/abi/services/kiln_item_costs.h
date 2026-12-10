@@ -22,7 +22,16 @@
  * time after it settled, for an owner that never does); its request id is remembered after that, so the same request id
  * can never debit twice in this process: a submit of a request id still held returns the same ticket when the cost is
  * the same and KILN_ITEM_COSTS_REQUEST_CONFLICT when it is not; one acknowledged or expired returns
- * KILN_ITEM_COSTS_REQUEST_CLOSED.
+ * KILN_ITEM_COSTS_REQUEST_CLOSED (since 0.2.0-dev.32.35: KILN_ITEM_COSTS_REQUEST_CONFLICT when the cost's fingerprint,
+ * below, is not the one it closed with; before, REQUEST_CLOSED for any cost).
+ *
+ * Durable receipts (since 0.2.0-dev.32.35, kiln#248; the tail of the table, check header.size): export_settled lists the
+ * request ids a world's costs used (held receipts and closed ids), import_settled puts a saved list back after a restart,
+ * so a request id never debits twice across a restart either. Kiln.Saves keeps the list in the world's save generation
+ * (bundle service/kiln.item_costs/world, docs/kiln/services/saves.md "Kiln's own bundles"): the snapshot staging reads it
+ * after the simulation step, so it matches the inventories of the same world file. A cost's fingerprint is what it asked
+ * in words that mean the same in any session: FNV-1a 64 (offset 0xcbf29ce484222325, prime 0x100000001b3) over kind, item,
+ * amount and allow_break, each 4 bytes little-endian; holder, slot, item entity, stamp, world and session are left out.
  *
  * The world: world_epoch is the server world's session number (KilnSessionInfo.sessions[KILN_WORLD_SERVER]); a cost of
  * another world refuses at submit, and a world that ends refuses what has not run (KILN_COST_WORLD_ENDED). A player
@@ -30,8 +39,10 @@
  * (kiln.players); a player who left, or a new player on the same entity, refuses (KILN_COST_STALE_SESSION). A holder that
  * is no player (a chest) passes character_session 0.
  *
- * Not promised: atomicity with anything else (a pet record, a save of another store). A committed receipt says the
- * inventory changed in the running world; whether a save kept it is the save's business.
+ * Not promised here: atomicity with anything else (a pet record, a save of another store). A committed receipt says the
+ * inventory changed in the running world; whether a save kept it is the save's business. Since 0.2.0-dev.32.35 the managed
+ * PaidChanges (Kiln.Saves) pairs one cost with instance data changes of one item and recovers the pair after a restart
+ * (docs/kiln/modding/item-costs.md "Pay for a change to one item").
  *
  * Threads: submit, peek, acknowledge on the tick thread (KILN_ERR_WRONG_THREAD otherwise); status on any thread.
  * Capabilities: items.costs.exact (stack takes and refunds), items.costs.wear (gear wear and restore; needs the
@@ -151,6 +162,23 @@ typedef struct KilnItemCostsStatus {
     char wear_reason[160];  /* why wear is 0; "" otherwise */
 } KilnItemCostsStatus;
 
+/* KilnCostSettled.flags (export_settled; import_settled ignores them) */
+enum {
+    KILN_COST_SETTLED_HELD = 1,     /* a receipt still held: queued, running, or settled and not acknowledged */
+    KILN_COST_SETTLED_RESTORED = 2, /* an entry import_settled put back (a world's saved list) */
+};
+
+/* One request id the table remembers (since 0.2.0-dev.32.35). */
+typedef struct KilnCostSettled {
+    uint32_t size;          /* sizeof(KilnCostSettled) */
+    uint32_t state;         /* KILN_COST_QUEUED (export only: held, not settled yet), COMMITTED, REFUSED or UNCERTAIN */
+    uint32_t kind;          /* the cost's kind (KILN_COST_*) */
+    uint32_t flags;         /* KILN_COST_SETTLED_* */
+    uint64_t request_lo, request_hi;
+    uint64_t fingerprint;   /* the cost's fingerprint (above) */
+    uint64_t world_epoch;   /* the world it was submitted in; 0 for a restored entry */
+} KilnCostSettled;
+
 typedef struct KilnItemCostsApi {
     KilnServiceHeader header;
     /* Queues one cost; *ticket = its ticket (never 0). A request id this owner holds: the same ticket when the cost is
@@ -163,6 +191,20 @@ typedef struct KilnItemCostsApi {
     KilnResult(KILN_CALL* acknowledge)(KilnOwner owner, uint64_t ticket);
     /* What can be submitted now, and the counters. Any thread. */
     KilnResult(KILN_CALL* status)(KilnItemCostsStatus* out);
+
+    /* ---- durable receipts: appended since 0.2.0-dev.32.35 (version stays 1). Check header.size >= sizeof(KilnItemCostsApi) ---- */
+    /* The request ids this owner used in the world `world_epoch` (closed ids oldest first, then held receipts by ticket),
+     * and every entry this owner restored with import_settled (whatever the world). *count = how many there are; the first
+     * min(capacity, *count) are written (capacity 0 and out NULL: count only). Nothing changes. Tick thread. */
+    KilnResult(KILN_CALL* export_settled)(KilnOwner owner, uint64_t world_epoch, KilnCostSettled* out, uint32_t capacity,
+                                          uint32_t* count);
+    /* A world's saved list comes back: it replaces every entry this owner restored before (count 0: none is kept). Each
+     * becomes a closed request id of the owner: a submit of it never runs (REQUEST_CLOSED with the same fingerprint,
+     * REQUEST_CONFLICT with another). An id the owner holds or closed in this process keeps its own entry. An entry
+     * smaller than KilnCostSettled, QUEUED or with request id 0: KILN_ERR_INVALID_ARGUMENT and nothing changes. Restored
+     * entries count towards the 65,536 closed ids (oldest forgotten first, restored ones before this process's). Tick
+     * thread. */
+    KilnResult(KILN_CALL* import_settled)(KilnOwner owner, const KilnCostSettled* entries, uint32_t count);
 } KilnItemCostsApi;
 
 #ifdef __cplusplus
@@ -180,7 +222,13 @@ static_assert(offsetof(KilnCostResult, ticket) == 16 && offsetof(KilnCostResult,
                   offsetof(KilnCostResult, step) == 96 && offsetof(KilnCostResult, reason) == 104,
               "KilnCostResult's fields");
 static_assert(sizeof(KilnItemCostsStatus) == 368 && offsetof(KilnItemCostsStatus, stacks_reason) == 48, "KilnItemCostsStatus is 368 bytes");
-static_assert(sizeof(KilnItemCostsApi) == sizeof(KilnServiceHeader) + 4 * sizeof(void*), "kiln.item_costs v1 has four functions");
+static_assert(sizeof(KilnCostSettled) == 48 && offsetof(KilnCostSettled, request_lo) == 16 &&
+                  offsetof(KilnCostSettled, fingerprint) == 32 && offsetof(KilnCostSettled, world_epoch) == 40,
+              "KilnCostSettled is 48 bytes");
+static_assert(offsetof(KilnItemCostsApi, export_settled) == sizeof(KilnServiceHeader) + 4 * sizeof(void*),
+              "kiln.item_costs v1's first four functions stay where they shipped");
+static_assert(sizeof(KilnItemCostsApi) == sizeof(KilnServiceHeader) + 6 * sizeof(void*),
+              "kiln.item_costs v1 has six functions (two appended in 0.2.0-dev.32.35)");
 #endif
 
 #endif /* KILN_ITEM_COSTS_H */

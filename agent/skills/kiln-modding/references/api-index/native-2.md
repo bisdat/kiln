@@ -1,4 +1,4 @@
-# Native ABI rows (mod API 0.2.53): part 2 of 4
+# Native ABI rows (mod API 0.2.54): part 2 of 4
 
 One line per row: header, `Table.row`, @offset, mod API, comment (native.md says more).
 
@@ -203,11 +203,13 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_hooks.h `KilnHooksApi.note_owned` @344 `0.2.33` — note_owned (since 0.2.0-dev.32 round 3, lane G5b): n bytes the caller ALREADY wrote at addr for 'owner'...
 
 ## services/kiln_item_costs.h — service `kiln.item_costs`
-### KilnItemCostsApi — 40 bytes
+### KilnItemCostsApi — 56 bytes
 - kiln_item_costs.h `KilnItemCostsApi.submit` @8 `0.2.33` — Queues one cost; *ticket = its ticket (never 0).
 - kiln_item_costs.h `KilnItemCostsApi.peek` @16 `0.2.33` — The receipt now (QUEUED until it ran).
 - kiln_item_costs.h `KilnItemCostsApi.acknowledge` @24 `0.2.33` — The owner has the receipt: it is let go (its request id stays closed).
 - kiln_item_costs.h `KilnItemCostsApi.status` @32 `0.2.33` — What can be submitted now, and the counters.
+- kiln_item_costs.h `KilnItemCostsApi.export_settled` @40 `0.2.54` — durable receipts: appended since 0.2.0-dev.32.35 (version stays 1).
+- kiln_item_costs.h `KilnItemCostsApi.import_settled` @48 `0.2.54` — A world's saved list comes back: it replaces every entry this owner restored before (count 0: none is kept).
 
 ## services/kiln_items.h — service `kiln.items`
 ### KilnItemsApi — 408 bytes

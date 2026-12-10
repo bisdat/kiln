@@ -142,6 +142,10 @@ pub struct LauncherSettings {
     /// of sight, once each (crate::notify). On by default: they only come when the window cannot show them.
     #[serde(default = "yes")]
     pub desktop_notifications: bool,
+    /// (0.2.0-dev.32.35) "Let AI assistants manage Kiln" (Settings > Advanced > AI assistants): the launcher's MCP server
+    /// on 127.0.0.1 while the launcher runs (crate::mcp, docs/kiln/launcher/mcp.md). Off by default: the player turns it on.
+    #[serde(default)]
+    pub mcp_enabled: bool,
 }
 
 impl Default for LauncherSettings {
@@ -167,6 +171,7 @@ impl Default for LauncherSettings {
             steamcmd_path: None,
             tray_on_close: false,
             desktop_notifications: true,
+            mcp_enabled: false,
         }
     }
 }
@@ -251,15 +256,52 @@ fn store(task: &Task) {
     }
 }
 
-fn emit(app: &AppHandle, task: &Task) {
+fn emit(sink: &Sink, task: &Task) {
     store(task);
-    let _ = app.emit(events::TASK, task);
+    sink.emit(events::TASK, task);
+}
+
+/// Where a command's events go (`kiln://task`, `kiln://server`, `kiln://game` ...): the launcher's window, or a function
+/// (the AI assistants' server, crate::mcp, whose tests run without a window). A command a button and an MCP tool both
+/// run takes one, so both run the same code ([`spawn_task_to`]).
+#[derive(Clone)]
+pub enum Sink {
+    App(AppHandle),
+    Fn(EventFn),
+}
+
+/// What a [`Sink::Fn`] calls with each event and its payload.
+pub type EventFn = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
+
+impl Sink {
+    pub fn emit<S: Serialize + Clone>(&self, event: &str, payload: S) {
+        match self {
+            Sink::App(app) => {
+                let _ = app.emit(event, payload);
+            }
+            Sink::Fn(f) => f(event, serde_json::to_value(payload).unwrap_or_default()),
+        }
+    }
+
+    /// The window's app, when the events go there.
+    pub fn app(&self) -> Option<&AppHandle> {
+        match self {
+            Sink::App(app) => Some(app),
+            Sink::Fn(_) => None,
+        }
+    }
+}
+
+impl From<&AppHandle> for Sink {
+    fn from(app: &AppHandle) -> Sink {
+        Sink::App(app.clone())
+    }
 }
 
 /// The `Progress` a task's work receives: reports become `kiln://task` events (at most ~12 per second, plus every
 /// message or stage change), `canceled()` turns true after `task_cancel`.
 struct TaskProgress {
-    app: AppHandle,
+    sink: Sink,
     task: Task,
     cancel: Arc<AtomicBool>,
     last: Instant,
@@ -276,13 +318,13 @@ impl Progress for TaskProgress {
         self.task.progress = fraction;
         self.task.message = Some(message.to_string());
         self.last = Instant::now();
-        emit(&self.app, &self.task);
+        emit(&self.sink, &self.task);
     }
 
     fn stage(&mut self, id: &str) {
         if self.task.stage.as_deref() != Some(id) {
             self.task.stage = Some(id.to_owned());
-            emit(&self.app, &self.task);
+            emit(&self.sink, &self.task);
         }
     }
 
@@ -296,6 +338,16 @@ impl Progress for TaskProgress {
 /// returns `ErrorCode::Canceled`). `task_cancel` makes `progress.canceled()` true.
 pub fn spawn_task(
     app: &AppHandle,
+    kind: &str,
+    title: String,
+    work: impl FnOnce(&mut dyn Progress) -> Result<serde_json::Value, Error> + Send + 'static,
+) -> super::TaskId {
+    spawn_task_to(&Sink::from(app), kind, title, work)
+}
+
+/// [`spawn_task`] whose events go to `sink`.
+pub fn spawn_task_to(
+    sink: &Sink,
     kind: &str,
     title: String,
     work: impl FnOnce(&mut dyn Progress) -> Result<serde_json::Value, Error> + Send + 'static,
@@ -326,17 +378,17 @@ pub fn spawn_task(
             let t = Task { state: TaskState::Failed, finished: Some(kiln_manage::util::now_rfc3339()), message: Some(e.message.clone()), error: Some(e), ..task };
             map.insert(id.clone(), Entry { task: t.clone(), cancel });
             drop(map);
-            emit(app, &t);
+            emit(sink, &t);
             return id;
         }
         map.insert(id.clone(), Entry { task: task.clone(), cancel: cancel.clone() });
     }
-    emit(app, &task);
+    emit(sink, &task);
     // every task's start and outcome go to launcher.log: the task list lives in memory and ends with the process
     launcher_log("task", &format!("{id} started: {}", task.title));
-    let app = app.clone();
+    let sink = sink.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut p = TaskProgress { app: app.clone(), task, cancel, last: Instant::now() - Duration::from_secs(1) };
+        let mut p = TaskProgress { sink: sink.clone(), task, cancel, last: Instant::now() - Duration::from_secs(1) };
         let alone = ALONE_KINDS.contains(&p.task.kind.as_str());
         let _writing = (!alone).then(crate::state::writing);
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -369,7 +421,7 @@ pub fn spawn_task(
                 t.error = Some(e);
             }
         }
-        emit(&app, &t);
+        emit(&sink, &t);
     });
     id
 }
@@ -536,6 +588,13 @@ pub fn check_steamcmd_setting(settings: &mut LauncherSettings) -> Result<(), Err
 #[tauri::command]
 pub async fn app_settings_set(app: AppHandle, settings: LauncherSettings) -> Result<LauncherSettings, Error> {
     let saved = save_settings(settings).await?;
+    // "Let AI assistants manage Kiln": the MCP server starts or stops at once (crate::mcp; off forgets its token)
+    let (on, host) = (saved.mcp_enabled, std::sync::Arc::new(crate::mcp::AppHost(app.clone())));
+    crate::state::blocking(move || {
+        crate::mcp::apply(host, &crate::state::dirs()?, on);
+        Ok(())
+    })
+    .await?;
     // "Keep running in the tray when closed": the tray icon goes up or away at once (crate::tray; it waits for the main
     // thread, so not on the async runtime)
     let keep = saved.tray_on_close;

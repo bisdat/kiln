@@ -353,7 +353,7 @@ void prime_api(bool lines_row = true, bool values_row = true) {
 
 void tooltip_api_lines() {
     static_assert(offsetof(KilnUiValuesApi, tooltip_values) == 136 && offsetof(KilnUiValuesApi, tooltip_native_state) == 144 &&
-                  offsetof(KilnUiValuesApi, gemforge_linked_stock) == 152 && sizeof(KilnUiValuesApi) == 160);
+                  offsetof(KilnUiValuesApi, gemforge_linked_stock) == 152 && sizeof(KilnUiValuesApi) >= 160);  // tooltip_values_flags follows (kiln#249)
     static_assert(offsetof(KilnUiLineWriter, append) == 280 && offsetof(KilnUiLineWriter, append_line) == 288 &&
                   sizeof(KilnUiLineWriter) == 296 && sizeof(KilnUiTooltipNativeState) == 152);
     prime_api();
@@ -396,7 +396,7 @@ void tooltip_api_lines() {
               fake::logged("wrote an invalid line") == 2,
           "api: an unknown flag or colour is an invalid line (a fault), the other providers' lines stay");
     auto r = reg_record();
-    CHECK(T()->tooltip_lines_native(o, 0, 2, &lines_provider, &plain, &r) == KILN_ERR_INVALID_ARGUMENT,
+    CHECK(T()->tooltip_lines_native(o, 0, 4, &lines_provider, &plain, &r) == KILN_ERR_INVALID_ARGUMENT,
           "api: an unknown registration flag is an argument error");
 }
 

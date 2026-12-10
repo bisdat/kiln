@@ -174,9 +174,13 @@ internal sealed unsafe class UiValuesFake : IKitFake
 
     public void AddCoverage(List<CoverageRow> rows) =>
         rows.Add(new CoverageRow("Values in the game UI", CoverageKind.RecordingFake, [UiValuesAbi.Service, .. UiValuesAbi.Rows],
-            "Ui.Values' own code on the kit's kiln.ui.values: providers register (ItemBar, SlotBar, HeldBar, Hud, TooltipLines) and a test " +
+            "Ui.Values' own code on the kit's kiln.ui.values: providers register (ItemBar, InstanceItemBar, SlotBar, HeldBar, Hud, TooltipLines) and a test " +
             "draws a value or a detail view (KilnHarness.UiValues.Draw, DetailLines) over a fake item: the providers run in order over the " +
-            "accumulated value, edits are checked by the kind's masks, refusals and faults are recorded (Decisions). Offline: the game's " +
+            "accumulated value, edits are checked by the kind's masks, refusals and faults are recorded (Decisions). FakeUiItem.ServerEntity " +
+            "(new in the next release) is the item's server entity as the game proves it for the player's own or the open container's items: " +
+            "DetailLines gives it, with flag 2, only to providers added with Ui.Tooltip.AddInstanceLines, and Draw of a detail value only to " +
+            "Ui.Values.InstanceItemBar; AddLines, Ui.Values.TooltipLines, ItemBar and the other bars see none, as in the game " +
+            "(Ui.Tooltip.AddInstanceValues needs the ui.tooltip.values row, which the offline fake leaves off). Offline: the game's " +
             "drawing and hooks, change events and the Item details window. Slot frames (ui.slots.inspect): the frames a test draws " +
             "with KilnHarness.UiInventory.Draw."));
 

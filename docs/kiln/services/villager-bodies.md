@@ -74,7 +74,10 @@ One resource patch of his template, owned by the first mod that names him:
   to him;
 - the brain's switches: he moves, turns, runs, uses the threat system and goes back to his home zone; no roaming,
   investigating, fleeing home, alarms, calls for help, taunts, prowling, idle turns, cover search or interaction, no
-  dodges or flanks, never "guard me", and never destroyed after a death sequence. **Combat is off in the template:** his
+  dodges or flanks, never "guard me", and never destroyed after a death sequence;
+- his `ClientLocomotion.runSpeed` 4.5 (the game's villagers have 6.5, the Vukah 4.5): the speed from which the game plays his
+  Run state when the brain lets the game pick his gait, so a fighter faster than about 4.5 m/s runs (his real walk and run
+  speeds stay the game's). **Combat is off in the template:** his
   brain fights only once a mod's order turns Combat on for him alone (kiln.creatures' per-creature features), so a body
   never fights by itself, also where a mod's order or Kiln's brain switch is not there.
 

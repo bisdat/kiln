@@ -7,6 +7,7 @@
 //  - InteractionLock: the game's own refusal (an item in the bag, used up or not; a time of day). A player's game shows it locked.
 //  - InteractionAttachment.guestOffset: where a seat's or a bed's guest sits or lies.
 // What the game's components can't say (effects on the player, checks of their state, a bed as a spawn point, sleeping through the night) is InteractRuntime's, on the server.
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Kiln;
@@ -55,9 +56,21 @@ internal static partial class Compiler
                 if (c.Slots is { } slots)
                 {
                     if (slots is < 1 or > MaxContainerSlots) throw new BlockError(ctx.Block, "slots", $"{slots} is outside 1..{MaxContainerSlots}");
+                    // Vanilla chest templates also carry InventorySetupOverwrite.genericSlotCount, which overrides InventorySetup on placement.
+                    // addComponents is idempotent: it preserves the component when the starter has it and adds it zeroed when the starter lacks it.
+                    Components(p, "InventorySetupOverwrite");
                     p.Fields["InventorySetup.genericSlotCount"] = slots;
                     p.Fields["InventorySetup.availableSlotCount"] = slots;
+                    p.Fields["InventorySetupOverwrite.genericSlotCount"] = slots;
                     kind["slots"] = slots;
+                }
+                ApplyContainerStock(p, low, ctx, c, kind);
+                // Opt-in: only a block that sets a title has one (and only those cost a search, ContainerRuntime.StepTitles).
+                if (ResolveWindowTitle(ctx, c.WindowTitle) is { } windowTitle)
+                {
+                    kind["windowTitle"] = windowTitle;
+                    var (template, block, mod2) = (p.Guid, ctx.Block, ctx.Mod);
+                    low.AfterCommit(() => ContainerRuntime.RegisterTitle(mod2, template, block, windowTitle));
                 }
                 if (c.DefaultLoot is { } defaultLoot)
                 {
@@ -99,7 +112,58 @@ internal static partial class Compiler
         };
     }
 
-    // ---- a container's lid, a door's swing and sides ----------------------------------------------------------------
+    // ---- a container's crafting stock, area deposit, window title, lid, a door's swing and sides ---------------------
+
+    private static void ApplyContainerStock(Placed p, Lowered low, BlockContext ctx, ContainerBlock c, JsonObject kind)
+    {
+        if (c.CraftingStock == false && c.AreaDeposit == true)
+            throw new BlockError(ctx.Block, "areaDeposit", "areaDeposit cannot be true when craftingStock is false: only crafting stock containers take area deposits");
+        if (c.CraftingStock == true || (c.CraftingStock == null && c.AreaDeposit == true))
+        {
+            Components(p, "InventoryCraftingStock");
+            if (c.AreaDeposit is { } deposit) p.Fields["InventoryCraftingStock.canReceiveAreaDeposit"] = deposit;
+        }
+        else if (c.CraftingStock == false)
+        {
+            if (!p.Remove.Contains("InventoryCraftingStock")) p.Remove.Add("InventoryCraftingStock");
+        }
+        else if (c.AreaDeposit == false)
+        {
+            // Keep craftingStock unchanged: only turn area deposits off when the starter actually carries InventoryCraftingStock.
+            var (template, mod2) = (p.Template, ctx.Mod);
+            low.AfterCommit(() => BlockRuntime.AddReady(mod2, _ =>
+            {
+                if (Content.Templates.Get(template) is { } t && HasComponent(t, "InventoryCraftingStock"))
+                    BlockRuntime.AddRules(mod2, "templates", template, new JsonObject { ["InventoryCraftingStock.canReceiveAreaDeposit"] = false });
+            }));
+        }
+        if (c.CraftingStock is { } stock) kind["craftingStock"] = stock;
+        if (c.AreaDeposit is { } area) kind["areaDeposit"] = area;
+    }
+
+    // Matches kiln.items rename_logic.h check_text: at most 48 Unicode code points, 64 UTF-8 bytes, no lone surrogates,
+    // and no ASCII control character other than TAB (0x09) or DEL (0x7F). Null or "": no title.
+    internal static string? ResolveWindowTitle(BlockContext ctx, string? windowTitle)
+    {
+        if (string.IsNullOrEmpty(windowTitle)) return null;
+        int chars = 0, bytes = 0;
+        for (var i = 0; i < windowTitle.Length;)
+        {
+            if (Rune.DecodeFromUtf16(windowTitle.AsSpan(i), out var rune, out var consumed) != System.Buffers.OperationStatus.Done)
+                throw new BlockError(ctx.Block, "windowTitle", "the title is not valid text (a lone UTF-16 surrogate)");
+            var cp = rune.Value;
+            if ((cp < 0x20 && cp != 0x09) || cp == 0x7F)
+                throw new BlockError(ctx.Block, "windowTitle", $"the title holds a control character (U+{cp:X4}); the game's Rename field drops it");
+            chars++;
+            bytes += rune.Utf8SequenceLength;
+            if (chars > Items.ContainerNameMaxChars)
+                throw new BlockError(ctx.Block, "windowTitle", $"the title is longer than {Items.ContainerNameMaxChars} characters (the game's Rename field limit)");
+            if (bytes > Items.ContainerNameMaxBytes)
+                throw new BlockError(ctx.Block, "windowTitle", $"the title is more than {Items.ContainerNameMaxBytes} bytes of UTF-8 (the game's Rename field limit)");
+            i += consumed;
+        }
+        return windowTitle;
+    }
 
     // The lid is the game's toggle animation (ToggleAnimation: two states of the entity's animation graph), which the container's use flips. A client sight; the template says it.
     private static void ApplyLid(Placed p, BlockContext ctx, LidBlock lid, JsonObject kind)

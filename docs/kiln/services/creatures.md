@@ -137,6 +137,11 @@ template bytes, applies the field, and points that creature's slot at the copy; 
 - Global template edits (kiln.content `templates`) do not reach a creature that reads a private copy of that component;
   Kiln.Creatures rebuilds copies from the template's current bytes (keeping the overrides) on `ContentReadyEvent`, and
   `Creatures.RefreshCopies()` does it on demand.
+- **`EnemyScaling` re-scales at the same level.** An `EnemyScaling` edit (`Ai.Set`, `Ai.Reset`, a refresh) that changes
+  the bytes the creature reads makes the game's `enemy_scaling` re-scale its health and stamina on the next step, at the
+  level it has: Kiln sets `DynamicEnemyScaling.lastLevel` to a non-zero sentinel, so the current values scale with the
+  maximum (never a heal to full, a dead creature stays dead). An edit that leaves the bytes as they were, or brings them
+  back before that step, re-scales nothing. Evidence: [docs/re/combat.md](../../re/combat.md) (enemy_scaling).
 - Arrays in the component (`BlobArray`, `BlobString`: an offset from the field to its data) keep reading the
   template's data: the copy re-points them, and lies within 1 GB of the template data so the offset reaches (since
   0.2.0-dev.31.32; before, a copy of `ActiveNpcState`, `FleeSensor` or `SubEntities` read them from the bytes next to
@@ -271,6 +276,11 @@ Kiln.Creatures: guard 2607 (assists 2608): threat on 2610
 ```
 `StopGuarding` re-sends the game's StopGuardingEvent (after 1 s, up to 3 more times) until `guardEntityId` is clear:
 one lab run in three still had it set 25 steps after the first event.
+`command(KILN_CREATURE_CMD_STOP_GUARD)` first drops a `CMD_GUARD` for the same guard (and target, or any when target is
+0) that is still queued unsent. When the creature's enemy AI is off (`DynamicEnemy01BehaviorState.enabled` 0: a downed
+or stood-down villager, an `ai_switch` off), enemy01 skips its event handling, so kiln.creatures clears a matching
+`guardEntityId` itself (and marks the component) instead of sending the event; with the AI on, the event and the
+re-sends above are unchanged.
 
 **In a client (a vanilla client joined a lab, LOCAL character):** an ally Vukah ordered to guard the player (`/creature watch`):
 ```
@@ -558,7 +568,13 @@ ai_fields`, `release_owner`, `set_listener` (one listener, events in Pre, return
 `rules_drain`, `rules_condition_set/clear/stats`, `rules_pump`, `rules_phase_set/get`, `rules_status`, `rules_job_handler`, `attack_override`, `attack_pick_arsenal`,
 `ai_switch`, `ai_switch_get`, `target_prefer`; since 0.2.0-dev.31.33 `villager_brain` and `villager_brains_status` (the
 enemy brain gate of villagers with a combat body: off from his first step unless an owner turned it on; a Before stage on
-the game's enemy01 program, [villager-combat.md](villager-combat.md#the-two-brains)). Game-state functions return
+the game's enemy01 program, [villager-combat.md](villager-combat.md#the-two-brains)); appended after `calm_ready`
+(check `header.size`), `anim_state_set(owner, entity, state_id, flags)` (tick; a per-owner hold of the entity's animation
+state id, the last owner's on top; `state_id` 0 drops the owner's hold; `KILN_ANIM_STATE_RETRIGGER` bumps the graph's
+retrigger count once; released with the owner, the entity or the server world), `anim_state_get(entity, &state_id)` (tick;
+0 when nothing holds him) and `anim_state_status(&status)` (any thread; `KilnAnimStateStatus`, 200 bytes). An After stage
+on the game's `locomotion_animation` in the server world writes the held id right before the step replicates it, so clients
+see it; VillagerCombat holds its downed poses with it. Game-state functions return
 `KILN_ERR_WRONG_THREAD` off the tick thread. Native plugins: `api->service({"kiln.creatures", 14}, 1)` in `on_ready`.
 
 **The formula values (since 0.2.0-dev.32.17).** `KilnCreaturesStatus` ends with `health_growth_per_level` and

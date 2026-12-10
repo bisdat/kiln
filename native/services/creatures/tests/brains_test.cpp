@@ -52,13 +52,16 @@ int failures = 0, checks = 0;
 
 constexpr uint32_t kNpcHash = 0xA11CE;  // the fake world's hash of DynamicActiveNpcState
 constexpr int64_t kEnabled = 0x498;     // DynamicEnemy01BehaviorState.enabled
+constexpr uint32_t kWalkingActive = 0x124;  // DynamicPathWalker.isWalkingActive
 constexpr uintptr_t kVillagerArchetype = 1, kEnemyArchetype = 2;
 
 struct Entity {
     bool npc = false, brain = false;
     uint8_t dyn[1256] = {};
     uint8_t npc_state[136] = {};
+    uint8_t walker[456] = {};
     uint8_t& enabled() { return dyn[kEnabled]; }
+    uint8_t& walking() { return walker[kWalkingActive]; }
 };
 
 struct Fake {
@@ -72,6 +75,7 @@ struct Fake {
     KilnWrapStageFn stage_fn = nullptr;
     std::set<KilnEntity> ai_off;
     std::vector<KilnEntity> marks;
+    std::vector<KilnEntity> walker_marks;
     bool archetype_known = true;
     int finds = 0;
 } g;
@@ -93,11 +97,28 @@ void* component(KilnEntity e, uint32_t hash, uint32_t* size) {
         if (size) *size = sizeof it->second.npc_state;
         return it->second.npc_state;
     }
+    if (hash == H::PathWalker) {
+        if (size) *size = sizeof it->second.walker;
+        return it->second.walker;
+    }
     return nullptr;
 }
 bool entity_exists(KilnEntity e) { return g.ents.count(e) != 0; }
 int64_t rules_ai_switch_offset() { return kEnabled; }
 bool rules_ai_off(KilnEntity e) { return g.ai_off.count(e) != 0; }
+bool type_info(std::string_view qname, TypeInfo* out, std::string*) {
+    if (qname != "keen::ecs::DynamicPathWalker") return false;
+    out->qname = std::string(qname);
+    out->size = 456;
+    out->record = 1;
+    return true;
+}
+bool field_layout(const TypeInfo& t, std::string_view name, uint32_t* offset, uint32_t* size) {
+    if (t.qname != "keen::ecs::DynamicPathWalker" || name != "isWalkingActive") return false;
+    *offset = kWalkingActive;
+    *size = 1;
+    return true;
+}
 }  // namespace kcr
 
 namespace {
@@ -121,11 +142,11 @@ int32_t KILN_CALL f_program_find(uint32_t kind, KilnStr name) {
     return kind == KILN_WORLD_SERVER && g.directory && sv(name) == "enemy01" ? 42 : -1;
 }
 int32_t KILN_CALL f_program_list(uint32_t, int32_t index, int32_t list, KilnStr* names, uint32_t cap) {
-    static const char* write[] = {"Actor", "ActorInput", "DynamicEnemy01BehaviorState", "DynamicFleeSensor"};
+    static const char* write[] = {"Actor", "ActorInput", "DynamicEnemy01BehaviorState", "DynamicFleeSensor", "DynamicPathWalker"};
     if (index != 42) return -1;
     if (list != KILN_GAME_LIST_WRITE) return 0;
-    for (uint32_t i = 0; i < 4 && i < cap; ++i) names[i] = kstr(write[i]);
-    return 4;
+    for (uint32_t i = 0; i < 5 && i < cap; ++i) names[i] = kstr(write[i]);
+    return 5;
 }
 KilnResult KILN_CALL f_wrap(KilnOwner, uint32_t kind, int32_t index, int32_t st, int32_t prio, KilnWrapStageFn fn_, void*, KilnHandle* out) {
     if (g.refuse_wrap || kind != KILN_WORLD_SERVER || index != 42) return KILN_ERR_UNAVAILABLE;
@@ -174,17 +195,32 @@ KilnResult KILN_CALL f_slice_iterate(KilnGameSlice* s, KilnSliceEntityFn each_, 
 }
 void* KILN_CALL f_slice_slot(KilnGameSlice* s, const uint64_t* iter, int32_t list, int32_t i, uint32_t* size, uint8_t* writable) {
     auto* fs = reinterpret_cast<FakeSlice*>(s);
-    if (g_no_slot || list != KILN_GAME_LIST_WRITE || i != 2) return nullptr;  // DynamicEnemy01BehaviorState is write[2]
+    if (g_no_slot || list != KILN_GAME_LIST_WRITE) return nullptr;
     Entity& x = g.ents[fs->ids[iter[0]]];
-    *size = sizeof x.dyn;
-    *writable = 1;
-    return x.dyn;
+    if (i == 2) {  // DynamicEnemy01BehaviorState is write[2]
+        *size = sizeof x.dyn;
+        *writable = 1;
+        return x.dyn;
+    }
+    if (i == 4) {  // DynamicPathWalker is write[4]
+        *size = sizeof x.walker;
+        *writable = 1;
+        return x.walker;
+    }
+    return nullptr;
 }
 KilnResult KILN_CALL f_slice_mark(KilnGameSlice* s, const uint64_t* iter, int32_t list, int32_t i) {
     auto* fs = reinterpret_cast<FakeSlice*>(s);
-    if (list != KILN_GAME_LIST_WRITE || i != 2) return KILN_ERR_INVALID_ARGUMENT;
-    g.marks.push_back(fs->ids[iter[0]]);
-    return KILN_OK;
+    if (list != KILN_GAME_LIST_WRITE) return KILN_ERR_INVALID_ARGUMENT;
+    if (i == 2) {
+        g.marks.push_back(fs->ids[iter[0]]);
+        return KILN_OK;
+    }
+    if (i == 4) {
+        g.walker_marks.push_back(fs->ids[iter[0]]);
+        return KILN_OK;
+    }
+    return KILN_ERR_INVALID_ARGUMENT;
 }
 
 KilnWorldApi g_world_api{};
@@ -678,6 +714,43 @@ void test_a_start_without_bodies_says_so_once() {
     stop_world();
 }
 
+void test_brain_off_stops_active_path_walker() {
+    fresh();
+    g.directory = true;
+    villager(10, /*enabled=*/0);
+    pre();
+    g.wrap_state = KILN_WRAP_ACTIVE;
+    pre();
+
+    // Civilian villager walking with enemy brain already off: stage must not touch isWalkingActive.
+    g.ents[10].walking() = 1;
+    g.walker_marks.clear();
+    slice({10}, kVillagerArchetype);
+    CHECK(g.ents[10].enabled() == 0);
+    CHECK(g.ents[10].walking() == 1);
+    CHECK(g.walker_marks.empty());
+
+    // Turn enemy brain on, then off (downed / standing down) while mid-walk: write_switch stops the walker.
+    CHECK(villager_brain_api(42, 10, 1) == KILN_OK);
+    pre();
+    slice({10}, kVillagerArchetype);
+    CHECK(g.ents[10].enabled() == 1);
+    g.ents[10].walking() = 1;
+    CHECK(villager_brain_api(42, 10, 0) == KILN_OK);
+    CHECK(g.ents[10].enabled() == 0);
+    CHECK(g.ents[10].walking() == 0);
+
+    // Stage transition 1 -> 0 (e.g. newly loaded or AI-off villager) also clears and marks DynamicPathWalker.
+    g.ents[10].enabled() = 1;
+    g.ents[10].walking() = 1;
+    g.walker_marks.clear();
+    slice({10}, kVillagerArchetype);
+    CHECK(g.ents[10].enabled() == 0);
+    CHECK(g.ents[10].walking() == 0);
+    CHECK(g.walker_marks.size() == 1 && g.walker_marks[0] == 10);
+    stop_world();
+}
+
 }  // namespace
 
 int main() {
@@ -695,6 +768,7 @@ int main() {
     test_a_refused_stage_keeps_pre_writes();
     test_the_gate_says_why_once_per_change();
     test_a_start_without_bodies_says_so_once();
+    test_brain_off_stops_active_path_walker();
     std::printf("kiln.creatures brains: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

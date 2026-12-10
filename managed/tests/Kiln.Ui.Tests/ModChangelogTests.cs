@@ -107,6 +107,22 @@ public sealed class ModChangelogPlanTests
     }
 
     [Fact]
+    public void With_Kiln_quiet_an_update_with_notes_stays_unseen_and_the_rest_is_recorded_as_always()
+    {
+        // the player's "Show Kiln in the game's menus and notices" off hides What's new, it does not read it: the record stays, so
+        // the notes show at the first start with the switch back on. A mute, an update without notes and a mod new to the player
+        // are recorded as they always are, and Kiln's own setting off still reads everything silently.
+        var seen = Make.Seen(("alpha", "1.1.0", true), ("beta", "1.1.0", false), ("gamma", "1.1.0", false));
+        var mods = new[] { Make.Mod("alpha", "1.4.0", Log), Make.Mod("beta", "1.4.0", Log), Make.Mod("gamma", "1.4.0", []), Make.Mod("delta", "1.0.0", Log) };
+        var plan = ModChangelogPlan.Make(mods, seen, globalOn: true, quiet: true);
+        Assert.Empty(plan.Show);
+        Assert.Equal(["alpha", "delta", "gamma"], plan.SilentUpdates.Keys.Order());
+        plan = ModChangelogPlan.Make(mods, seen, globalOn: false, quiet: true);
+        Assert.Empty(plan.Show);
+        Assert.Equal(["alpha", "beta", "delta", "gamma"], plan.SilentUpdates.Keys.Order());
+    }
+
+    [Fact]
     public void Pre_release_versions_are_ordered_as_semver_does()
     {
         ModChangelogEntry[] log =
@@ -534,7 +550,7 @@ public sealed class ModChangelogNoticeTests : IDisposable
     private ScreenKind _kind = ScreenKind.MainMenu;
     private int _openScreens;
     private string? _off;
-    private bool _globalOn = true, _modsLoaded = true;
+    private bool _globalOn = true, _modsLoaded = true, _quiet;
     private int _modsRead;
     private IReadOnlyList<ModChangelogInput> _mods = [];
     private Func<IReadOnlyList<ModChangelogShow>, IChangelogWindow>? _window;
@@ -560,6 +576,7 @@ public sealed class ModChangelogNoticeTests : IDisposable
             return _mods;
         },
         GlobalOn = () => _globalOn,
+        Quiet = () => _quiet,
         ModsLoaded = () => _modsLoaded,
         Surface = new ModChangelogSurface(() => _known, () => _kind, () => _menuOpen, () => _openScreens, () => _off),
         Window = show => _window is { } make ? make(show) : NewWindow(show),
@@ -722,6 +739,40 @@ public sealed class ModChangelogNoticeTests : IDisposable
         Assert.Empty(_windows);
         Assert.Equal(new ModChangelogRecord("1.4.0", false, 5000), _store.Records["alpha"]);
         Assert.Equal(1, _ticks.Removed);
+    }
+
+    [Fact]
+    public async Task With_Kiln_quiet_nothing_opens_and_the_update_waits_unseen_for_a_start_with_the_switch_on()
+    {
+        Updated("alpha");
+        _quiet = true;
+        await Notice().Arm();
+        Assert.Equal(0, _ticks.Added);
+        Assert.Empty(_windows);
+        Assert.Equal("1.1.0", _store.Records["alpha"].Seen);
+
+        // the next start, the switch back on: the notes it kept show then
+        _quiet = false;
+        await Notice().Arm();
+        Tick();
+        var w = Assert.Single(_windows);
+        Assert.Equal(["alpha"], w.Show.Select(s => s.Id));
+        Assert.Equal(["1.4.0", "1.2.0"], w.Show[0].Entries.Select(e => e.Version));
+    }
+
+    [Fact]
+    public async Task Kiln_made_quiet_before_the_window_opens_keeps_it_shut_and_the_update_unseen()
+    {
+        Updated("alpha", "beta");
+        await Notice().Arm();
+        await _store.SetMuted("beta", true, "1.4.0");
+        _quiet = true;
+        Tick();
+        Tick();
+        Assert.Empty(_windows);
+        Assert.Equal(1, _ticks.Removed);
+        Assert.Equal(new ModChangelogRecord("1.1.0", false, 5000), _store.Records["alpha"]);
+        Assert.Equal(new ModChangelogRecord("1.4.0", true, 5000), _store.Records["beta"]);  // a mute stays as it is
     }
 
     [Fact]

@@ -133,12 +133,13 @@ void with_guard() {
     }
     check(ops == "cm", "the copies and the collider merge (no adds or removes): " + ops);
     check(copied == 21, "20 brain components and the player's hit reactions copied");
-    bool features = false, never_destroyed = false;
+    bool features = false, never_destroyed = false, run_speed = false;
     for (const Set& s : g->docs[0].sets) {
         features |= s.path == "Enemy01BehaviorState.enabledFeatures";
         never_destroyed |= s.path == "Enemy01BehaviorState.deathSetup.destroyAfterDeathSequenceDuration" && s.value == false;
+        run_speed |= s.path == "ClientLocomotion.runSpeed" && s.value == 4.5;
     }
-    check(features && never_destroyed, "the brain's switches are set");
+    check(features && never_destroyed && run_speed, "the brain's switches and runSpeed are set");
     check(rows.count(villagercombat::kBodyRow) && rows[villagercombat::kBodyRow].first == KILN_CAP_AVAILABLE &&
               has(rows[villagercombat::kBodyRow].second, "2 villager template(s)"),
           "villagers.combat.body says which templates got a body");

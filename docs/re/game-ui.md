@@ -1265,6 +1265,22 @@ Definitions live in `sigdb/symbols/client.d/backpack-scroll.json` (feature `ui.b
   `ui/ScrollLayoutEnd` (`0xa46c70`) reads `useGlobalFocus` at `+0x8a` (`+0x32`, matching `InfoScroller`), `consumeInput`
   at `+0x8c` (`+0x34`) and `enableContentDrag` at `+0x88` (`+0x30`). Clearing `enableContentDrag` and `consumeInput`
   keeps native slot drag-and-drop with the game while preserving wheel, scrollbar thumb and controller focus-follow.
+- **Dual-pane mouse wheel (`ui/ScrollInputEval`, kiln#206 follow-up).** Both panes of a chest-style transfer screen call
+  `ScrollLayoutSetSpeed(layout, ScrollLayoutSpeed(layout))` (`layout+0x468 = 1`), so `ScrollLayoutEnd` skips its own wheel
+  query and only integrates the axis `ScrollLayoutSpeed` (`0xd677c0`) returns from `ScrollInputEval(outer_node, params,
+  is_vertical)` (`0xd66b90`; `0xd66e10` on `27234833`). `params` is `ScrollLayoutSpeed`'s own stack copy of the
+  `0x104`-byte block (`0xa51e70`); `ScrollInputEval` reads only `+0x32` (useGlobalFocus), `+0x36` and `+0x40` (hot-key
+  mask) and never passes the pointer on. useGlobalFocus `!= 0` hit-tests the fullscreen layer root with flags `0x10`
+  (no hover), `== 0` the pane's `outer_node` with `0x1c`. Mask bit 0 (wheel, only when `ui/ScrollGamepadActive`
+  `UiApp+0x10 → +1` is 0) adds `0x380` to the flags of every later block; `0x80` drops keyboard bindings (type 1).
+  Bits `0x18` push the target id into the 4-entry multi-scroller list (`cmp dl,4` → exit 42), then with no gamepad
+  re-query the same two actions with `| 0x400` (stricter than the wheel block): masking them in mouse mode drops no
+  keyboard input. **Frame order (all four 27054636..27234833 builds):** `EntityChestWindow` (`0xba81b0`) calls
+  `ChestBackpackPane` (`0xb59a60`, where Kiln wraps the grid and sets `chest_wrapped_frame` before its own
+  `ScrollLayoutSpeed`) before the right pane in each of its three modes (`0xba913e` → storage `0xce7ce0` at `0xba9184`;
+  `0xba8aba` → `0xbc40d0`; `0xba8e44` → `0xb80980`), and the storage pane runs `ui/ChestStorageScrollSize` (`0xce8465`,
+  `storage_capped_frame`) right before its `ScrollLayoutSpeed` (`0xce846c`), so both per-frame flags are set before the
+  first pane they isolate evaluates. **[dis]**
 - **What is verified.** Static disassembly, sigdb resolution and probe-isolation tests on client `27093864`; host tests
   under ASan/UBSan (`backpack_scroll_test.cpp`, `backpack_scroll_host_test.cpp`). Live Windows + dedicated-server tests
   were run by sdfox945 on the prototype patch (+128 Large Backpack = 152 grid cells / 19 rows, 168 generic indices, 192

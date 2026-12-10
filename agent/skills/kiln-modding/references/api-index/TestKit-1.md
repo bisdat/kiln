@@ -549,6 +549,7 @@ enum: Entity, Item, Destroy, Cleanup
 - `Item { get; init; } -> uint` — The item's id.
 - `static operator !=(TestKit.FakeUiItem left, TestKit.FakeUiItem right) -> bool`
 - `static operator ==(TestKit.FakeUiItem left, TestKit.FakeUiItem right) -> bool`
+- `ServerEntity { get; init; } -> uint` `0.2.54` — The server's entity of the item (0: none), as the game proves it for the detail view of an item in the local...
 - `SlotIndex { get; init; } -> byte` — The slot's index on its page; valid with flag 4.
 - `UnitsPerCharge { get; init; } -> uint` — The detail view's divisor for fuel (at least 1; default 1).
 

@@ -46,10 +46,22 @@ pub fn emit_status(app: &AppHandle, game_id: &str) {
     emit_game(app, game_id, GameEventKind::Status, None);
 }
 
-fn emit_game(app: &AppHandle, game_id: &str, kind: GameEventKind, pid: Option<u32>) {
+/// [`emit_status`] to a [`crate::commands::app::Sink`] (a command an MCP tool runs too).
+pub fn emit_status_to(sink: &crate::commands::app::Sink, game_id: &str) {
+    match sink.app() {
+        Some(app) => emit_status(app, game_id),
+        None => sink.emit(events::GAME, game_event(game_id, GameEventKind::Status, None)),
+    }
+}
+
+fn game_event(game_id: &str, kind: GameEventKind, pid: Option<u32>) -> GameEvent {
     let status = crate::state::game(game_id).and_then(|g| crate::state::game_status(&g)).ok();
     let pid = pid.or_else(|| status.as_ref().and_then(|s| s.pid));
-    let _ = app.emit(events::GAME, GameEvent { game_id: game_id.to_string(), kind, pid, status });
+    GameEvent { game_id: game_id.to_string(), kind, pid, status }
+}
+
+fn emit_game(app: &AppHandle, game_id: &str, kind: GameEventKind, pid: Option<u32>) {
+    let _ = app.emit(events::GAME, game_event(game_id, kind, pid));
 }
 
 /// Copy mode: the game wrote mod configs into `<game>/kiln/profiles/<pid>/config/`; bring them back to the launcher's

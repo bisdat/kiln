@@ -77,7 +77,12 @@ enum KilnUiValueKind { KUI_DETAIL = 0, KUI_SLOT = 1, KUI_HELD = 2, KUI_HEALTH = 
 /* KilnUiItemView.flags: which identity fields are valid. Missing identity fields are 0 with their flag clear. */
 enum KilnUiViewFlags {
     KUI_CLIENT_ENTITY = 1,  /* client_entity is the stack's client-world entity (its pide) */
-    KUI_SERVER_ENTITY = 2,  /* server_entity is proven (never a numeric guess) */
+    KUI_SERVER_ENTITY = 2,  /* server_entity is proven (never a numeric guess): the item entity of a slot of a proven holder
+                             * (KUI_HOLDER_SERVER_PROVEN), and for a detail view (KUI_DETAIL_COPY) the same entity when the last
+                             * completed frame drew it in such a slot (kiln#249) and the provider asked for it: only a provider
+                             * registered with KUI_LINES_SERVER_ENTITY / KUI_VALUES_SERVER_ENTITY / KUI_BAR_SERVER_ENTITY is
+                             * given it, every other provider of a detail view sees it clear; a slot value, the held item, a
+                             * synthetic detail and any other holder's item never have it */
     KUI_INVENTORY_SLOT = 4, /* inventory_page / slot_index name a real slot (a stack without a pide can have it) */
     KUI_DETAIL_COPY = 8,    /* the item detail view's own copied record, read-only, identity optional */
     KUI_SYNTHETIC = 16,     /* a detail record the game built for an item id alone: no slot, count or entity */
@@ -98,7 +103,14 @@ enum KilnUiValueReason {
 };
 typedef uint64_t KilnUiTextId; /* 0 = canonical empty text; never a pointer */
 
-/* What the game drew the value for; a copy, valid for the callback. */
+/* What the game drew the value for; a copy, valid for the callback. server_entity is 0 unless flags has KUI_SERVER_ENTITY; for
+ * a detail view that is the item's client entity again, when the item sits in a slot of the local player or of the open
+ * container that the last completed UI frame drew (the #121 proof of KUI_HOLDER_SERVER_PROVEN, looked up by the entity and
+ * the view's page; kiln#249), so a provider may read the item's synced InstanceData under it. Only a provider that asked
+ * (tooltip_lines_native with KUI_LINES_SERVER_ENTITY, tooltip_values_flags with KUI_VALUES_SERVER_ENTITY, a KUI_DETAIL bar
+ * provider of subscribe_flags with KUI_BAR_SERVER_ENTITY) is given it, and its registration brings in the slot capture the
+ * proof reads (ui.slots.inspect: three hooks that run in every UI frame, installed for the rest of the process); no other
+ * provider pays for the capture or sees the field set. */
 typedef struct KilnUiItemView {
     uint32_t size, flags, local_player, client_entity, server_entity, item;
     uint32_t inventory_page, slot_index, count, durability, durability_max;
@@ -180,8 +192,16 @@ enum KilnUiLineColor {
     KUI_COLOR_UNIQUE = 8,
     KUI_COLOR_MUTED = 9,
 };
-/* tooltip_lines_native flags */
-enum KilnUiNativeLinesFlags { KUI_LINES_IN_GAME_TOOLTIP = 1 };
+/* tooltip_lines_native flags. KUI_LINES_SERVER_ENTITY (kiln#249): the provider's views carry the item's server entity and
+ * KUI_SERVER_ENTITY where the item is proven (see KilnUiItemView); the registration brings in the slot capture (best effort:
+ * without the row ui.slots.inspect or its hooks the provider works and the field stays clear). Other bits: KILN_ERR_INVALID_ARGUMENT.
+ * A core older than the bit refuses it the same way: pass it only when header.size covers tooltip_values_flags. */
+enum KilnUiNativeLinesFlags { KUI_LINES_IN_GAME_TOOLTIP = 1, KUI_LINES_SERVER_ENTITY = 2 };
+/* tooltip_values_flags flags: KUI_VALUES_SERVER_ENTITY as KUI_LINES_SERVER_ENTITY (kiln#249). Other bits: KILN_ERR_INVALID_ARGUMENT. */
+enum KilnUiNativeValuesFlags { KUI_VALUES_SERVER_ENTITY = 1 };
+/* subscribe_flags flags: KUI_BAR_SERVER_ENTITY as KUI_LINES_SERVER_ENTITY, for a KUI_DETAIL provider only (the detail view's
+ * number and bar; kiln#249). Another kind with it, or other bits: KILN_ERR_INVALID_ARGUMENT. */
+enum KilnUiNativeBarFlags { KUI_BAR_SERVER_ENTITY = 1 };
 
 /* A tooltip value provider (ui.tooltip.values, 0.2.0-dev.29.19): *scale comes in as the product of the earlier
  * providers' scales (1 for the first) and may be set to any finite value in [0, 1000]. The game's item detail view
@@ -486,6 +506,22 @@ typedef struct KilnUiValuesApi {
      * KUI_GEMFORGE_LINKED_MAX, rows NULL with count > 0, or an item 0; KILN_ERR_UNAVAILABLE: a server, no client world
      * when on != 0, or the price-test hooks could not go in. */
     KilnResult(KILN_CALL* gemforge_linked_stock)(uint32_t on, const KilnUiGemForgeStock* rows, uint32_t count);
+    /* ---- appended (kiln#249): providers of the detail view that read the hovered item's instance. Check header.size. ----
+     * tooltip_values_flags: tooltip_values with flags (KilnUiNativeValuesFlags). With KUI_VALUES_SERVER_ENTITY the provider's
+     * views carry the item's server entity (the proof of KUI_SERVER_ENTITY) and the registration installs the slot capture
+     * that proof reads; without it (and for tooltip_values, tooltip_lines and a lines provider without
+     * KUI_LINES_SERVER_ENTITY) a detail view's server_entity is 0 and the registration installs nothing extra. Same row,
+     * budgets, order and faults as tooltip_values. Client only, any thread. KILN_ERR_INVALID_ARGUMENT: an unknown flag bit. */
+    KilnResult(KILN_CALL* tooltip_values_flags)(KilnOwner, uint32_t item_filter, uint32_t flags, KilnUiScaleFn, void* user,
+                                                KilnUiRegistration*);
+    /* subscribe_flags: subscribe with flags (KilnUiNativeBarFlags; check header.size). With KUI_BAR_SERVER_ENTITY a KUI_DETAIL
+     * provider's views carry the item's server entity as tooltip_values_flags' do, and the registration installs the same slot
+     * capture; without it (and for subscribe) a bar provider's server_entity is 0 and nothing extra is installed. Slot, held
+     * and HUD providers take no flag: their values never have the entity. Same row, budgets, order and faults as subscribe.
+     * Client only, any thread. KILN_ERR_INVALID_ARGUMENT: an unknown flag bit, or KUI_BAR_SERVER_ENTITY with a kind other
+     * than KUI_DETAIL. */
+    KilnResult(KILN_CALL* subscribe_flags)(KilnOwner, uint32_t kind, uint32_t item_filter, uint32_t flags, KilnUiValueFn,
+                                           void* user, KilnUiRegistration*);
 } KilnUiValuesApi;
 
 #ifdef __cplusplus

@@ -14,6 +14,17 @@
 // fight by itself (a Watch's alarm is the mod's order), one mod owns a villager, and nothing of a fight is saved.
 namespace Kiln;
 
+/// <summary>The downed pose held on a villager while he is <see cref="VillagerCombatMode.Downed"/>.</summary>
+internal enum VillagerDownedPose : byte
+{
+    /// <summary>No hold: the game's own locomotion and animation take over again.</summary>
+    None = 0,
+    /// <summary>Collapse into the ground (SM_Main/Die_FullBody, retriggered once on entry).</summary>
+    Fall = 1,
+    /// <summary>Looping lying pose after the collapse finishes (SM_Die_Idle_Fullbody/Death_Loop).</summary>
+    Idle = 2,
+}
+
 /// <summary>What villager combat needs of the game. <see cref="GameVillagerCombat"/> is the real one.</summary>
 internal interface IVillagerCombatGame
 {
@@ -61,6 +72,8 @@ internal interface IVillagerCombatGame
     void Attack(EntityId villager, EntityId target);
     /// <summary>The order's parts on his enemy brain go (the guard order, the home zone and leash, the held target).</summary>
     void StopOrders(EntityId villager);
+    /// <summary>Holds or clears a downed animation pose on the villager (kiln.creatures' anim_state stage on locomotion_animation).</summary>
+    void DownedPose(EntityId villager, VillagerDownedPose pose);
     /// <summary>Every layer of Kiln's owner on him goes: his body's own values come back.</summary>
     void Clear(EntityId villager);
     (int Current, int Max)? Health(EntityId villager);
@@ -77,6 +90,9 @@ internal interface IVillagerCombatGame
 internal sealed class VillagerFights
 {
     internal const long PumpMs = 250, WatchMs = 1000, AttackRefreshMs = 4000, WakeMs = 3000;
+    // Die_FullBody is 150 frames @ 60 fps (2.50 s) and Die_Idle_Fullbody blends in over 0.30 s; switching at 2.40 s
+    // blends seamlessly into looping Death_Loop so late-streaming clients see him lying down instead of collapsing late.
+    internal const long DownedIdleAfterMs = 2400;
     internal static readonly TimeSpan DefaultCalm = TimeSpan.FromSeconds(10);
 
     internal sealed class Entry
@@ -93,6 +109,7 @@ internal sealed class VillagerFights
         public bool Releasing;    // VillagerCombat ended the driver's downing: its Ended is ours
         public VillagerDownedOutcome? OwnThen;  // the downing event changed the outcome: Kiln's own timer
         public long DownSinceMs;
+        public bool DownedPoseActive, DownedIdle;  // downed animation hold (Fall -> Idle -> None)
     }
 
     private readonly Dictionary<EntityId, Entry> _all = [];
@@ -364,6 +381,7 @@ internal sealed class VillagerFights
         f.Mode = VillagerCombatMode.Civilian;
         f.WakeUntilMs = 0;
         f.CalmSinceMs = -1;
+        ClearDownedPose(f);
         _game.Brain(e, false);
         f.BrainOn = false;
         _game.Guard(e, VillagerCombatMode.Civilian, false);
@@ -455,11 +473,20 @@ internal sealed class VillagerFights
 
     private static bool StaysDown(Entry f) => (f.OwnThen ?? f.Options.Downed.Then) == VillagerDownedOutcome.StayDown;
 
+    private void ClearDownedPose(Entry f)
+    {
+        if (!f.DownedPoseActive) return;
+        f.DownedPoseActive = false;
+        f.DownedIdle = false;
+        _game.DownedPose(f.V.Entity, VillagerDownedPose.None);
+    }
+
     // Up from a downing that Kiln ends (Stand, or an order for one who stays down): out of the driver, at his recover health.
     private void GetUp(Entry f)
     {
         Release(f);
         f.OwnThen = null;
+        ClearDownedPose(f);
         Heal(f);
         f.Mode = VillagerCombatMode.Civilian;
     }
@@ -493,6 +520,9 @@ internal sealed class VillagerFights
         f.BrainOn = false;
         Quietly(f, "the Combat feature", () => _game.Combat(e, false));
         Quietly(f, "his order's parts", () => _game.StopOrders(e));
+        f.DownedPoseActive = true;
+        f.DownedIdle = false;
+        _game.DownedPose(e, VillagerDownedPose.Fall);
         var ev = new VillagerDowningEvent(f.V, attacker, f.Options.Downed, f.Mod?.Info);
         _game.Post(ev);
         if (ev.Then != f.Options.Downed.Then)
@@ -515,6 +545,7 @@ internal sealed class VillagerFights
     private void Up(Entry f, VillagerDownedOutcome outcome, int health)
     {
         f.OwnThen = null;
+        ClearDownedPose(f);
         _game.Post(new VillagerRecoveredEvent(f.V, outcome, health, f.Mod?.Info));
         if (outcome == VillagerDownedOutcome.Recover)
         {
@@ -566,6 +597,7 @@ internal sealed class VillagerFights
         var e = f.V.Entity;
         if (!_game.TryGetPosition(e, out _))
         {
+            ClearDownedPose(f);
             _game.ForgetDowning(e);
             _all.Remove(e);
             _game.Post(new VillagerCombatChangedEvent(f.V, f.Mode, VillagerCombatMode.Civilian, null, VillagerCombatChange.Gone, f.Mod?.Info));
@@ -580,6 +612,12 @@ internal sealed class VillagerFights
                     var health = Heal(f);
                     if (then == VillagerDownedOutcome.Recover) _game.Guard(e, VillagerCombatMode.Fighting, f.Options.Targetable);
                     Up(f, then, health);
+                    return;
+                }
+                if (f.DownedPoseActive && !f.DownedIdle && now - f.DownSinceMs >= DownedIdleAfterMs)
+                {
+                    f.DownedIdle = true;
+                    _game.DownedPose(e, VillagerDownedPose.Idle);
                 }
                 return;
             case VillagerCombatMode.Fighting when f.WakeUntilMs > 0:

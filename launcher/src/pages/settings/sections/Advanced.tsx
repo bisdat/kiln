@@ -1,15 +1,17 @@
 // Settings > Advanced: rarely needed, some of it risky. How the launcher draws (Linux), protection (WebKit's sandbox,
-// http modpacks), extra Steam folders, the rest of the game's kiln.json, the game art the launcher makes, the developer
-// switch (the desktop app only).
-import { useQueryClient } from "@tanstack/react-query";
+// http modpacks), AI assistants (the launcher's MCP server), extra Steam folders, the rest of the game's kiln.json, the
+// game art the launcher makes, the developer switch (the desktop app only).
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import * as api from "../../../api/commands";
 import { qk, useAppInfo, useGame, useGameStatus, useSettings } from "../../../api/hooks";
 import { fallbackEnabled } from "../../../api/fallback";
 import { useAssetsStatus, useExtractTask } from "../../../components/GameArt";
+import { saveSettings } from "../../../deck/mode";
 import { rich, useT } from "../../../i18n";
-import { Badge, EmptyState, IconButton, PathPicker, SchemaForm, Skeleton, Toggle, errorText, fmtAgo, fmtBytes, toast } from "../../../ui";
+import { Badge, Button, EmptyState, IconButton, PathPicker, SchemaForm, Skeleton, Toggle, errorText, fmtAgo, fmtBytes, toast } from "../../../ui";
+import { claudeCodeSetup, claudeDesktopSetup } from "../mcpSetup";
 import { useKilnJson } from "../kilnJson";
 import { Group, SettingRow, useSettingsView, useShown } from "../parts";
 import { kilnGroupOf, kilnLabels, kilnSchema } from "../searchIndex";
@@ -21,6 +23,7 @@ export function AdvancedSection() {
     <>
       <DrawingGroup />
       <ProtectionGroup />
+      <AssistantsGroup />
       <SteamGroup />
       <KilnFileGroup />
       <ArtGroup />
@@ -86,6 +89,56 @@ function ProtectionGroup() {
       )}
       <SettingRow id="httpModpacks" htmlFor="st-http-modpacks"
         control={<Toggle id="st-http-modpacks" checked={!!s.data?.allowHttpModpacks} disabled={!s.data} onChange={(on) => set({ allowHttpModpacks: on })} />} />
+    </Group>
+  );
+}
+
+const mcpKey = ["mcp-status"] as const;
+
+/** (0.2.0-dev.32.35) "Let AI assistants manage Kiln": ONE switch, off by default, turns the launcher's MCP server on
+ *  (127.0.0.1 only, a token on every request: src-tauri/src/mcp, docs/kiln/launcher/mcp.md). While it listens: the token
+ *  (hidden until Show) with Copy and Rotate, and the setup Claude Code and Claude Desktop take, to copy. */
+function AssistantsGroup() {
+  const t = useT();
+  const qc = useQueryClient();
+  const s = useSettings();
+  const [shown, setShown] = useState(false);
+  const status = useQuery({ queryKey: mcpKey, queryFn: api.mcpStatus, staleTime: 5_000 });
+  const st = status.data;
+  const on = s.data?.mcpEnabled === true;
+  // the save turns the server on or off (app_settings_set), then the status says how it went
+  const toggle = (next: boolean) => {
+    setShown(false);
+    void saveSettings(qc, () => ({ mcpEnabled: next })).then(() => qc.invalidateQueries({ queryKey: mcpKey }));
+  };
+  const rotate = () => api.mcpRotate().then((next) => {
+    qc.setQueryData(mcpKey, next);
+    toast.ok(t("settings.mcp.rotated"));
+  }).catch((e) => toast.error(e));
+  // a copy that names what was copied without showing it (the token on a screen share; the setup is long)
+  const copy = (text: string, what: string) => (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error(t("servers.folder.noClipboard"))))
+    .then(() => toast.ok(what)).catch((e) => toast.error(e, t("servers.folder.copyFailed")));
+  const hint = on && st && !st.listening && st.error ? t("settings.mcp.notListening", { error: st.error }) : undefined;
+  return (
+    <Group id="assistants" items={["mcpEnabled", "mcpToken", "mcpConnect"]} testId="assistants-group">
+      <SettingRow id="mcpEnabled" htmlFor="st-mcp" hint={hint} testId="mcp-row"
+        control={<Toggle id="st-mcp" checked={on} disabled={!s.data} onChange={(next) => toggle(next)} />} />
+      {st?.listening && (
+        <>
+          <SettingRow id="mcpToken" testId="mcp-token-row"
+            control={<>
+              <span className="k-mono" data-testid="mcp-token">{shown ? st.token : "•".repeat(16)}</span>
+              <Button size="s" variant="ghost" onClick={() => setShown(!shown)}>{shown ? t("settings.mcp.hide") : t("settings.mcp.show")}</Button>
+              <Button size="s" onClick={() => void copy(st.token ?? "", t("settings.mcp.tokenCopied"))}>{t("settings.mcp.copy")}</Button>
+              <Button size="s" onClick={() => void rotate()}>{t("settings.mcp.rotate")}</Button>
+            </>} />
+          <SettingRow id="mcpConnect" testId="mcp-connect-row"
+            control={<>
+              <Button size="s" onClick={() => void copy(claudeCodeSetup(st), t("settings.mcp.copiedCode"))}>{t("settings.mcp.claudeCode")}</Button>
+              <Button size="s" onClick={() => void copy(claudeDesktopSetup(st), t("settings.mcp.copiedDesktop"))}>{t("settings.mcp.claudeDesktop")}</Button>
+            </>} />
+        </>
+      )}
     </Group>
   );
 }

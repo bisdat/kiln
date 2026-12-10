@@ -4964,7 +4964,11 @@
       "trayKeep": "Zamknięcie okna chowa Kiln w zasobniku. Zakończ z jego ikony.",
       "trayKeepMore": "Kiln dalej sprawdza aktualizacje i pilnuje twoich serwerów. Ponowne uruchomienie Kiln przywraca okno.",
       "trayNotify": "Tylko gdy Kiln jest ukryty, zminimalizowany lub za grą.",
-      "trayNotifyMore": "O aktualizacji Kiln, aktualizacjach modów, modach, które się nie uruchomiły, i wersji gry, której Kiln nie zweryfikował. Każde tylko raz. Kliknij, aby otworzyć Kiln w tym miejscu."
+      "trayNotifyMore": "O aktualizacji Kiln, aktualizacjach modów, modach, które się nie uruchomiły, i wersji gry, której Kiln nie zweryfikował. Każde tylko raz. Kliknij, aby otworzyć Kiln w tym miejscu.",
+      "mcp": "Asystent AI na tym komputerze, np. Claude Code lub Claude Desktop, może używać narzędzi Kiln, gdy launcher jest otwarty.",
+      "mcpMore": "Domyślnie wyłączone. Połączyć mogą się tylko programy na tym komputerze, które mają token dostępu; strony internetowe nie. To, co czyta z logów, dostaje bez twojej nazwy, folderów i adresów. Wszystko, co coś usuwa, oraz mody i paczki, które nie powstały na tym PC, najpierw pytają cię tutaj. Nigdy nie dostaje twojego konta Nexus Mods, haseł serwerów ani loginów admina i nigdy nie uruchamia gry.",
+      "mcpToken": "Trzymany w pliku, który tylko ty możesz czytać. Odnów: stary token od razu przestaje działać.",
+      "mcpConnect": "Kopiuje konfigurację do wklejenia. Asystent uruchamia Kiln Launcher z --mcp, który łączy się z tym otwartym launcherem."
     },
     "tag": {
       "nextStart": "następny start",
@@ -5027,7 +5031,8 @@
         "chatLinks": "Linki w czacie",
         "chatClicks": "Klikalne linie czatu",
         "chatLog": "Log czatu",
-        "outlines": "Obrysy modów"
+        "outlines": "Obrysy modów",
+        "kilnMenusAndNotices": "Pokaż Kiln w menu i powiadomieniach gry"
       }
     },
     "kilnFile": {
@@ -5064,7 +5069,8 @@
       "protection": "Ochrona",
       "steam": "Foldery Steam",
       "kilnjson": "Plik Kiln",
-      "developer": "Deweloper"
+      "developer": "Deweloper",
+      "assistants": "Asystenci AI"
     },
     "tray": {
       "keep": "Działaj w zasobniku po zamknięciu",
@@ -5076,6 +5082,22 @@
         "platform": "Nie w tym systemie."
       },
       "noNotify": "Ten system nie ma powiadomień pulpitu."
+    },
+    "mcp": {
+      "enable": "Pozwól asystentom AI zarządzać Kiln",
+      "token": "Token dostępu",
+      "connect": "Połącz asystenta",
+      "show": "Pokaż",
+      "hide": "Ukryj",
+      "copy": "Kopiuj",
+      "rotate": "Odnów",
+      "rotated": "Nowy token w użyciu. Asystenci skonfigurowani przyciskami poniżej przejmą go sami.",
+      "tokenCopied": "Skopiowano token dostępu",
+      "claudeCode": "Kopiuj dla Claude Code",
+      "claudeDesktop": "Kopiuj dla Claude Desktop",
+      "copiedCode": "Skopiowano polecenie. Uruchom je w terminalu.",
+      "copiedDesktop": "Skopiowano konfigurację. Dodaj ją do claude_desktop_config.json w Claude Desktop, potem uruchom ponownie Claude Desktop.",
+      "notListening": "Nie nasłuchuje: {error}"
     }
   },
   "configEditor": {
@@ -5540,7 +5562,7 @@
       "crash": "Najnowszy raport o awarii zapisany przez Kiln",
       "launcher-log": "Własny log launchera",
       "game-start": "Co wypisała gra, gdy launcher ją uruchomił",
-      "game-log": "Koniec własnego logu gry z ostatniego uruchomienia",
+      "game-log": "Własny log gry z ostatniego uruchomienia",
       "game-graphics": "Linie o grafice z początku własnego logu gry",
       "kiln-other": "Jeden z logów Kiln",
       "state": "Co Kiln zobaczył przy ostatnim uruchomieniu",
@@ -5592,7 +5614,7 @@
     "copiedDetail": "Wklej je do swojego posta. Szczegóły są w pliku zip.",
     "copyFailed": "Nie udało się skopiować podsumowania",
     "title": "Raport dla wsparcia",
-    "hint": "Mody się nie wczytują? Zapisz jeden plik zip z logami Kiln, jego plikami stanu, końcówką własnego logu gry, profilem i listą plików folderu gry. Twoja nazwa, ścieżki i adresy serwerów są zastępowane; zapisy i ustawienia modów nie trafiają do raportu.",
+    "hint": "Mody się nie wczytują? Zapisz jeden plik zip z logami Kiln, jego plikami stanu, własnym logiem gry, profilem i listą plików folderu gry. Twoja nazwa, ścieżki i adresy serwerów są zastępowane; zapisy i ustawienia modów nie trafiają do raportu.",
     "save": "Zapisz raport...",
     "copy": "Kopiuj podsumowanie"
   },
@@ -7176,7 +7198,7 @@
           "info": "Uwaga"
         },
         "zip": "Plik zip raportu",
-        "zipHint": "{size}, pliki: {count}: logi i pliki stanu Kiln, koniec własnego logu gry, profil, log launchera i listy plików folderu gry.",
+        "zipHint": "{size}, pliki: {count}: logi i pliki stanu Kiln, własny log gry, profil, log launchera i listy plików folderu gry.",
         "showFiles": "Pokaż pliki",
         "hideFiles": "Ukryj pliki",
         "who": "Kto widzi plik zip raportu?",
@@ -9448,5 +9470,60 @@
       "other": "Zaimportowano {count} pliku"
     },
     "importedBackupDetail": "Kopia zapasowa przed importem: {backupId}"
+  },
+  "mcpConfirm": {
+    "heading": "Twój asystent AI pyta",
+    "lead": "Twój asystent AI chce to zrobić. Stanie się to tylko, jeśli powiesz Tak.",
+    "tool": "Narzędzie: {tool}",
+    "countdown": "Zostało {seconds} s. Brak odpowiedzi oznacza Nie.",
+    "waiting": {
+      "one": "Czeka jeszcze {count} pytanie.",
+      "few": "Czekają jeszcze {count} pytania.",
+      "many": "Czeka jeszcze {count} pytań.",
+      "other": "Czeka jeszcze {count} pytania."
+    },
+    "yes": "Tak, zrób to",
+    "no": "Nie",
+    "listAria": "Czego to dotyczy",
+    "title": {
+      "generic": "Pozwolić asystentowi AI uruchomić {tool}?",
+      "library_add": "Dodać to, co wybrał twój asystent AI, do Biblioteki i profilu gry?",
+      "package_install_mod": "Zainstalować pakiet moda {file}?",
+      "package_install_pack": "Zainstalować paczkę {name} {version}?",
+      "server_mods_consent": "Zmienić mody na serwerze {server}?",
+      "server_remove": "Usunąć serwer {server} z launchera?",
+      "server_remove_files": "Usunąć serwer {server} i skasować jego folder?",
+      "server_backup_restore": "Przywrócić kopię zapasową {backup} na serwerze {server}?",
+      "saves_restore": "Przywrócić kopię zapasową zapisów z {when}?",
+      "saves_delete": "Usunąć kopię zapasową zapisów z {when}?",
+      "profile_delete": "Usunąć profil {profile}?",
+      "library_remove": "Usunąć {name} {version} z Biblioteki?",
+      "pack_uninstall": "Odinstalować paczkę {profile}?",
+      "server_mods_remove": "Usunąć mody z serwera {server}?"
+    },
+    "line": {
+      "game": "Gra: {path}",
+      "from": "Skąd: {path}",
+      "folder": "Folder: {path}",
+      "notBuiltHere": "Nie powstało na tym PC: może uruchamiać kod innych osób.",
+      "code": "Zawiera kod: {names}",
+      "mods": "Mody: {names}",
+      "keepsFiles": "Jego folder i świat w nim zostają na dysku.",
+      "deletesFiles": "Jego folder zostanie skasowany razem ze światem i wszystkim innym w środku.",
+      "serverWorld": "Obecny świat serwera zostanie zastąpiony światem z kopii.",
+      "saves": "Obecne zapisy gry zostaną zastąpione zapisami z kopii.",
+      "note": "Notatka: {note}",
+      "gone": "Tego nie można cofnąć.",
+      "profileMods": "Jego lista modów znika; mody zostają w Bibliotece.",
+      "usedBy": "Używany przez: {users}",
+      "settings": "Jego ustawienia też znikną (kopia zostaje w kopiach zapasowych launchera).",
+      "packProfile": "Profil paczki i jej własne pliki znikną; mody używane przez inne profile zostają w Bibliotece.",
+      "serverMods": "Usuwane: {names}",
+      "backedUp": "Trafią do kopii zapasowych launchera: Cofnij na stronie Mody serwera je przywraca.",
+      "byHand": "Także mody, które ktoś wgrał na serwer ręcznie.",
+      "skillCosts": "Graczom, których drzewka talentów opierają się na tańszych umiejętnościach usuniętego moda, gra zresetuje całe drzewko przy następnym dołączeniu.",
+      "changesCharacters": "Dodaje mody, które zmieniają postacie, gdy gracze dołączają.",
+      "replaceByHand": "Zastępuje mody, które ktoś wgrał na serwer ręcznie (trafią do kopii zapasowych launchera)."
+    }
   }
 }

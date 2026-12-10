@@ -107,8 +107,9 @@ pub fn sign_out(store: &SessionStore, forget: bool, remote: impl FnOnce() -> Res
     if forget { r } else { Ok(()) }
 }
 
-/// Writes a file only the user can read (0600 on Unix, a protected user DACL on Windows), atomically.
-pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+/// Writes a file only the user can read (0600 on Unix, a protected user DACL on Windows), atomically. Also the
+/// launcher's MCP endpoint file (its port and token: launcher/src-tauri/src/mcp/endpoint.rs).
+pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let dir = path.parent().ok_or_else(|| Error::invalid("no folder"))?;
     std::fs::create_dir_all(dir).map_err(crate::util::io_at(dir, "creating"))?;

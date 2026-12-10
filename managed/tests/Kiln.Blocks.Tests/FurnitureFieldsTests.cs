@@ -36,6 +36,12 @@ public sealed class FurnitureFieldsTests : IDisposable
     {
         WorldTablesNative.TestDefine = null;
         WorldTablesNative.TestCraftingPropIndex = null;
+        ContainerRuntime.TestFindTitles = null;
+        ContainerRuntime.TestReadyForTitle = null;
+        ContainerRuntime.TestReadTitle = null;
+        ContainerRuntime.TestSetTitle = null;
+        ContainerRuntime.TestTitlePosition = null;
+        ContainerRuntime.ClearTitleSession();
     }
 
     [Fact]
@@ -814,5 +820,357 @@ public sealed class FurnitureFieldsTests : IDisposable
         Assert.Equal("recipe.needsProps[0]", Assert.Throws<BlockError>(() => Lower(Item("nothing-here"), "c", mod)).Field);
         var many = new ItemBlock { Name = "Thing", Recipe = new RecipeBlock { Needs = { ["Material_T1_Metal_Scraps"] = 1 }, NeedsProps = [.. Enumerable.Repeat((PropRef)"plain-lamp", 9)] } };
         Assert.Equal("recipe.needsProps", Assert.Throws<BlockError>(() => Lower(many, "d", mod)).Field);
+    }
+
+    // ---- container slots, crafting stock, area deposit, and default window title (#245) ----
+
+    [Fact]
+    public void Container_slots_updates_both_inventory_setup_and_inventory_setup_overwrite()
+    {
+        var j = Lower(new ContainerBlock
+        {
+            Name = "Icebox",
+            Slots = 56,
+            Visual = new VisualBlock { Like = "Prop_Storage_40_T5_Chest_Silver" },
+        }, "icebox");
+        var f = Fields(j);
+        Assert.Equal(56, (int)f["InventorySetup.genericSlotCount"]!);
+        Assert.Equal(56, (int)f["InventorySetup.availableSlotCount"]!);
+        Assert.Equal(56, (int)f["InventorySetupOverwrite.genericSlotCount"]!);
+        Assert.Contains("InventorySetupOverwrite", Names(Template(j)["addComponents"]));
+        Assert.Equal(56, (int)j["furniture"]!["slots"]!);
+
+        var plain = Lower(new ContainerBlock { Name = "Plain Chest" }, "plain");
+        Assert.DoesNotContain("InventorySetupOverwrite.genericSlotCount", Fields(plain).Select(x => x.Key));
+        Assert.DoesNotContain("InventorySetupOverwrite", Names(Template(plain)["addComponents"]));
+    }
+
+    [Fact]
+    public void Container_crafting_stock_and_area_deposit_lower_and_validate()
+    {
+        var stockOnly = Lower(new ContainerBlock { Name = "Stock Box", CraftingStock = true }, "stock-only");
+        Assert.Contains("InventoryCraftingStock", Names(Template(stockOnly)["addComponents"]));
+        Assert.DoesNotContain("InventoryCraftingStock.canReceiveAreaDeposit", Fields(stockOnly).Select(x => x.Key));
+        Assert.True((bool)stockOnly["furniture"]!["craftingStock"]!);
+        Assert.Null(stockOnly["furniture"]!["areaDeposit"]);
+
+        var bothTrue = Lower(new ContainerBlock { Name = "Icebox", CraftingStock = true, AreaDeposit = true }, "both-true");
+        Assert.Contains("InventoryCraftingStock", Names(Template(bothTrue)["addComponents"]));
+        Assert.True((bool)Fields(bothTrue)["InventoryCraftingStock.canReceiveAreaDeposit"]!);
+        Assert.True((bool)bothTrue["furniture"]!["craftingStock"]!);
+        Assert.True((bool)bothTrue["furniture"]!["areaDeposit"]!);
+
+        var stockNoDeposit = Lower(new ContainerBlock { Name = "No Deposit", CraftingStock = true, AreaDeposit = false }, "stock-no-dep");
+        Assert.Contains("InventoryCraftingStock", Names(Template(stockNoDeposit)["addComponents"]));
+        Assert.False((bool)Fields(stockNoDeposit)["InventoryCraftingStock.canReceiveAreaDeposit"]!);
+
+        var areaImpliesStock = Lower(new ContainerBlock { Name = "Auto Stock", AreaDeposit = true }, "area-only");
+        Assert.Contains("InventoryCraftingStock", Names(Template(areaImpliesStock)["addComponents"]));
+        Assert.True((bool)Fields(areaImpliesStock)["InventoryCraftingStock.canReceiveAreaDeposit"]!);
+        Assert.Null(areaImpliesStock["furniture"]!["craftingStock"]);
+        Assert.True((bool)areaImpliesStock["furniture"]!["areaDeposit"]!);
+
+        var areaFalseOnly = Lower(new ContainerBlock { Name = "Keep Starter", AreaDeposit = false }, "area-false");
+        Assert.DoesNotContain("InventoryCraftingStock", Names(Template(areaFalseOnly)["addComponents"]));
+        Assert.Null(Template(areaFalseOnly)["removeComponents"]);
+        Assert.False((bool)areaFalseOnly["furniture"]!["areaDeposit"]!);
+
+        var stripStock = Lower(new ContainerBlock { Name = "Non Magic", CraftingStock = false }, "strip-stock");
+        Assert.Contains("InventoryCraftingStock", Names(Template(stripStock)["removeComponents"]));
+        Assert.DoesNotContain("InventoryCraftingStock", Names(Template(stripStock)["addComponents"]));
+        Assert.False((bool)stripStock["furniture"]!["craftingStock"]!);
+
+        var conflict = Assert.Throws<BlockError>(() => Lower(new ContainerBlock { Name = "Bad", CraftingStock = false, AreaDeposit = true }, "bad"));
+        Assert.Equal("areaDeposit", conflict.Field);
+    }
+
+    [Fact]
+    public void Container_json_reads_slots_crafting_stock_area_deposit_and_window_title()
+    {
+        const string json = """
+        {
+          "name": "Icebox",
+          "slots": 56,
+          "craftingStock": true,
+          "areaDeposit": true,
+          "windowTitle": "Cold Storage"
+        }
+        """;
+        var block = JsonSerializer.Deserialize<ContainerBlock>(json, BlockJson.SharedOptions)!;
+        Assert.Equal(56, block.Slots);
+        Assert.True(block.CraftingStock);
+        Assert.True(block.AreaDeposit);
+        Assert.Equal("Cold Storage", block.WindowTitle);
+
+        var lowered = Lower(block, "icebox");
+        var f = Fields(lowered);
+        Assert.Equal(56, (int)f["InventorySetupOverwrite.genericSlotCount"]!);
+        Assert.True((bool)f["InventoryCraftingStock.canReceiveAreaDeposit"]!);
+        Assert.Contains("InventoryCraftingStock", Names(Template(lowered)["addComponents"]));
+        Assert.Equal("Cold Storage", (string?)lowered["furniture"]!["windowTitle"]);
+    }
+
+    [Fact]
+    public void Container_window_title_is_opt_in_and_validates_explicit_values()
+    {
+        // No WindowTitle, or "": no title (the game's own "Storage Chest"), whatever the block's Name.
+        Assert.False(Lower(new ContainerBlock { Name = "Icebox" }, "icebox")["furniture"]!.AsObject().ContainsKey("windowTitle"));
+        Assert.False(Lower(new ContainerBlock { Name = "Icebox", WindowTitle = "" }, "empty")["furniture"]!.AsObject().ContainsKey("windowTitle"));
+        Assert.False(Lower(new ContainerBlock { Name = new string('A', 60) }, "long-name")["furniture"]!.AsObject().ContainsKey("windowTitle"));
+
+        var custom = Lower(new ContainerBlock { Name = "Icebox", WindowTitle = "Cold Storage" }, "custom");
+        Assert.Equal("Cold Storage", (string?)custom["furniture"]!["windowTitle"]);
+        // the block's own name, set explicitly
+        var own = Lower(new ContainerBlock { Name = "Icebox", WindowTitle = "Icebox" }, "own");
+        Assert.Equal("Icebox", (string?)own["furniture"]!["windowTitle"]);
+
+        // Explicit WindowTitle violations are refused by field (the game's Rename limits: 48 characters, 64 UTF-8 bytes).
+        var wideName = string.Concat(Enumerable.Repeat("\U0001F9CA", 20)); // 20 x 4 bytes = 80 UTF-8 bytes
+        Assert.Equal("windowTitle", Assert.Throws<BlockError>(() => Lower(new ContainerBlock { Name = "Box", WindowTitle = new string('B', Items.ContainerNameMaxChars + 1) })).Field);
+        Assert.Equal("windowTitle", Assert.Throws<BlockError>(() => Lower(new ContainerBlock { Name = "Box", WindowTitle = wideName })).Field);
+        Assert.Equal("windowTitle", Assert.Throws<BlockError>(() => Lower(new ContainerBlock { Name = "Box", WindowTitle = "Line1\nLine2" })).Field);
+        Assert.Equal("windowTitle", Assert.Throws<BlockError>(() => Lower(new ContainerBlock { Name = "Box", WindowTitle = "Bad\u007FDel" })).Field);
+        Assert.Equal("windowTitle", Assert.Throws<BlockError>(() => Lower(new ContainerBlock { Name = "Box", WindowTitle = "Bad\uD800Surrogate" })).Field);
+    }
+
+    [Fact]
+    public void Container_window_title_default_renames_nothing_and_searches_nothing_opt_in_renames_once()
+    {
+        var mod = Mod("title-opt-in-" + Guid.NewGuid().ToString("N"));
+        var plain = Compiler.Lower(mod, "plain", new ContainerBlock { Name = "Icebox" }).Low;
+        var titled = Compiler.Lower(mod, "titled", new ContainerBlock { Name = "Icebox", WindowTitle = "Icebox" }).Low;
+        var plainTemplate = Guid.Parse((string)Template(plain.Json)["guid"]!);
+        var titledTemplate = Guid.Parse((string)Template(titled.Json)["guid"]!);
+        var ePlain = new EntityId(301);
+        var eTitled = new EntityId(302);
+        var at = new Dictionary<EntityId, WorldPosition> { [ePlain] = new(1, 0, 0), [eTitled] = new(2, 0, 0) };
+        var names = new Dictionary<EntityId, string?>();
+        var finds = new Dictionary<Guid, int>();
+        var setCalls = new List<(EntityId Entity, string Name)>();
+        var book = new FilledContainers();
+
+        ContainerRuntime.ClearTitleSession();
+        ContainerRuntime.TestBook = book;
+        ContainerRuntime.TestFindTitles = (t, _) =>
+        {
+            finds[t] = finds.GetValueOrDefault(t) + 1;
+            return t == plainTemplate ? [ePlain] : t == titledTemplate ? [eTitled] : [];
+        };
+        ContainerRuntime.TestTitlePosition = e => at.TryGetValue(e, out var p) ? p : null;
+        ContainerRuntime.TestReadyForTitle = _ => true;
+        ContainerRuntime.TestReadTitle = e => names.GetValueOrDefault(e);
+        ContainerRuntime.TestSetTitle = (e, name) =>
+        {
+            setCalls.Add((e, name));
+            names[e] = name;
+            return Task.FromResult(true);
+        };
+        try
+        {
+            // The block without a WindowTitle: no title plan, so no search of the world's entities at all and no rename.
+            plain.CommitAfter();
+            for (var i = 0; i < 4; i++) ContainerRuntime.StepTitles(search: true);
+            Assert.Empty(finds);
+            Assert.Empty(setCalls);
+            Assert.Empty(book.Titled);
+
+            // The block that opts in: its unnamed container is titled, once.
+            titled.CommitAfter();
+            for (var i = 0; i < 4; i++) ContainerRuntime.StepTitles(search: true);
+            Assert.False(finds.ContainsKey(plainTemplate));
+            Assert.True(finds.GetValueOrDefault(titledTemplate) > 0);
+            Assert.Equal((eTitled, "Icebox"), Assert.Single(setCalls));
+            Assert.Null(names.GetValueOrDefault(ePlain));
+
+            // A player clears the name; the world is saved and loaded again: it stays cleared.
+            names[eTitled] = null;
+            ContainerRuntime.TestBook = JsonSerializer.Deserialize<FilledContainers>(JsonSerializer.Serialize(book, new JsonSerializerOptions { IncludeFields = true }), new JsonSerializerOptions { IncludeFields = true })!;
+            ContainerRuntime.ClearTitleSession();
+            for (var i = 0; i < 4; i++) ContainerRuntime.StepTitles(search: true);
+            Assert.Single(setCalls);
+            Assert.Null(names[eTitled]);
+        }
+        finally
+        {
+            ContainerRuntime.Forget(mod.Id);
+            ContainerRuntime.ClearTitleSession();
+            ContainerRuntime.TestBook = null;
+        }
+    }
+
+    [Fact]
+    public void Container_runtime_applies_default_window_title_without_overwriting_player_or_mod_renames()
+    {
+        var mod = Mod("title-runtime-" + Guid.NewGuid().ToString("N"));
+        var template = Guid.NewGuid();
+        var eUnnamed = new EntityId(101);
+        var ePlayerRenamed = new EntityId(102);
+        var eDelayed = new EntityId(103);
+        var eFreshAfterReset = new EntityId(104);
+
+        var worldEntities = new List<EntityId> { eUnnamed, ePlayerRenamed, eDelayed };
+        var ready = new HashSet<EntityId> { eUnnamed, ePlayerRenamed };
+        var names = new Dictionary<EntityId, string?> { [ePlayerRenamed] = "Herbs" };
+        var at = new Dictionary<EntityId, WorldPosition> { [eUnnamed] = new(1, 0, 0), [ePlayerRenamed] = new(2, 0, 0), [eDelayed] = new(3, 0, 0), [eFreshAfterReset] = new(4, 0, 0) };
+        var setCalls = new List<(EntityId Entity, string Name)>();
+        var pending = new Dictionary<EntityId, TaskCompletionSource<bool>>();
+        var book = new FilledContainers();
+
+        ContainerRuntime.ClearTitleSession();
+        ContainerRuntime.TestBook = book;
+        ContainerRuntime.TestFindTitles = (t, _) => t == template ? worldEntities.ToArray() : [];
+        ContainerRuntime.TestTitlePosition = e => at.TryGetValue(e, out var p) ? p : null;
+        ContainerRuntime.TestReadyForTitle = e => ready.Contains(e);
+        ContainerRuntime.TestReadTitle = e => names.GetValueOrDefault(e);
+        ContainerRuntime.TestSetTitle = (e, name) =>
+        {
+            setCalls.Add((e, name));
+            var tcs = new TaskCompletionSource<bool>();
+            pending[e] = tcs;
+            return tcs.Task;
+        };
+
+        try
+        {
+            ContainerRuntime.RegisterTitle(mod, template, "container icebox", "Icebox");
+
+            // Search tick 1: eUnnamed submits rename; ePlayerRenamed already named "Herbs" (never overwritten); eDelayed not ready yet.
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Single(setCalls);
+            Assert.Equal((eUnnamed, "Icebox"), setCalls[0]);
+            Assert.Equal("Herbs", names[ePlayerRenamed]);
+            Assert.Contains(ContainerRuntime.Spot(template, at[ePlayerRenamed]), book.Titled.Keys);
+
+            // While eUnnamed is still in flight, another search does not submit a duplicate request.
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Single(setCalls);
+
+            // Complete eUnnamed's rename; drain tick marks it handled, in the world's data too.
+            names[eUnnamed] = "Icebox";
+            pending[eUnnamed].SetResult(true);
+            ContainerRuntime.StepTitles(search: false);
+            Assert.Contains(ContainerRuntime.Spot(template, at[eUnnamed]), book.Titled.Keys);
+
+            // Even if a mod clears eUnnamed's name during this session, ContainerRuntime does not fight it.
+            names[eUnnamed] = null;
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Single(setCalls);
+
+            // Once eDelayed's inventory becomes ready, it receives the default title on the next search tick.
+            ready.Add(eDelayed);
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Equal(2, setCalls.Count);
+            Assert.Equal((eDelayed, "Icebox"), setCalls[1]);
+            names[eDelayed] = "Icebox";
+            pending[eDelayed].SetResult(true);
+            ContainerRuntime.StepTitles(search: false);
+
+            // eUnnamed streams out (or is taken away) and back on the same spot with its name cleared: not titled again.
+            worldEntities.Remove(eUnnamed);
+            ContainerRuntime.StepTitles(search: true);
+            worldEntities.Add(eUnnamed);
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Equal(2, setCalls.Count);
+
+            // A new container that reuses eUnnamed's id on another spot is titled.
+            worldEntities.Remove(eUnnamed);
+            ContainerRuntime.StepTitles(search: true);
+            at[eUnnamed] = new WorldPosition(9, 0, 0);
+            worldEntities.Add(eUnnamed);
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Equal(3, setCalls.Count);
+            Assert.Equal((eUnnamed, "Icebox"), setCalls[2]);
+            names[eUnnamed] = "Icebox";
+            pending[eUnnamed].SetResult(true);
+            ContainerRuntime.StepTitles(search: false);
+
+            // A player clears eDelayed's name, then the world is saved and loaded again: session state is gone, the world's data
+            // is not. eDelayed stays unnamed, "Herbs" stays, and only the newly discovered unnamed eFreshAfterReset is titled.
+            names[eDelayed] = null;
+            ContainerRuntime.TestBook = JsonSerializer.Deserialize<FilledContainers>(JsonSerializer.Serialize(book, new JsonSerializerOptions { IncludeFields = true }), new JsonSerializerOptions { IncludeFields = true })!;
+            ContainerRuntime.ClearTitleSession();
+            worldEntities.Add(eFreshAfterReset);
+            ready.Add(eFreshAfterReset);
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Equal(4, setCalls.Count);
+            Assert.Equal((eFreshAfterReset, "Icebox"), setCalls[3]);
+            Assert.Null(names[eDelayed]);
+            Assert.Equal("Herbs", names[ePlayerRenamed]);
+
+            // Forget stops titling new containers of the mod.
+            ContainerRuntime.Forget(mod.Id);
+            var eAfterForget = new EntityId(105);
+            at[eAfterForget] = new WorldPosition(5, 0, 0);
+            worldEntities.Add(eAfterForget);
+            ready.Add(eAfterForget);
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Equal(4, setCalls.Count);
+        }
+        finally
+        {
+            ContainerRuntime.Forget(mod.Id);
+            ContainerRuntime.ClearTitleSession();
+            ContainerRuntime.TestBook = null;
+        }
+    }
+
+    [Fact]
+    public void Container_runtime_without_world_data_gives_no_titles()
+    {
+        var mod = Mod("title-nobook-" + Guid.NewGuid().ToString("N"));
+        var template = Guid.NewGuid();
+        var setCalls = 0;
+        ContainerRuntime.ClearTitleSession();
+        ContainerRuntime.TestBook = null;
+        ContainerRuntime.TestFindTitles = (_, _) => [new EntityId(201)];
+        ContainerRuntime.TestTitlePosition = _ => new WorldPosition(1, 2, 3);
+        ContainerRuntime.TestReadyForTitle = _ => true;
+        ContainerRuntime.TestReadTitle = _ => null;
+        ContainerRuntime.TestSetTitle = (_, _) => { setCalls++; return Task.FromResult(true); };
+        try
+        {
+            ContainerRuntime.RegisterTitle(mod, template, "container box", "Box");
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Equal(0, setCalls);
+        }
+        finally
+        {
+            ContainerRuntime.Forget(mod.Id);
+            ContainerRuntime.ClearTitleSession();
+        }
+    }
+
+    [Fact]
+    public void Container_runtime_searches_one_title_plan_per_search()
+    {
+        var mod = Mod("title-turns-" + Guid.NewGuid().ToString("N"));
+        Guid[] templates = [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()];
+        var searched = new List<Guid>();
+        ContainerRuntime.ClearTitleSession();
+        ContainerRuntime.TestBook = new FilledContainers();
+        ContainerRuntime.TestFindTitles = (t, _) => { searched.Add(t); return []; };
+        ContainerRuntime.TestTitlePosition = _ => null;
+        ContainerRuntime.TestReadyForTitle = _ => true;
+        ContainerRuntime.TestReadTitle = _ => null;
+        ContainerRuntime.TestSetTitle = (_, _) => Task.FromResult(true);
+        try
+        {
+            for (var i = 0; i < templates.Length; i++) ContainerRuntime.RegisterTitle(mod, templates[i], $"container c{i}", $"C{i}");
+            // a search walks every entity of the world: one plan per search, every plan in turn
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Single(searched);
+            ContainerRuntime.StepTitles(search: false);
+            Assert.Single(searched);
+            ContainerRuntime.StepTitles(search: true);
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Equal(3, searched.Count);
+            Assert.Equal(templates.OrderBy(g => g), searched.OrderBy(g => g));
+        }
+        finally
+        {
+            ContainerRuntime.Forget(mod.Id);
+            ContainerRuntime.ClearTitleSession();
+            ContainerRuntime.TestBook = null;
+        }
     }
 }

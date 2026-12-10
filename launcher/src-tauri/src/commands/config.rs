@@ -433,6 +433,60 @@ mod kiln_graphics_tests {
 }
 
 #[cfg(test)]
+mod kiln_menus_and_notices_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The player's setting "Show Kiln in the game's menus and notices" (Settings > Game & Kiln > Kiln in the game): kiln.json
+    /// `ui.kilnMenusAndNotices`, on by default, read by Kiln.Ui while the game runs (off: Kiln's Mods entry, its footer line and
+    /// its What's new window go; what the player has to act on still shows). The snapshot has it, kiln_set writes it into a
+    /// commented kiln.json (the rest of the file as it was), refuses a value that is not a boolean, and a reset takes the key
+    /// out again.
+    #[test]
+    fn the_menus_and_notices_switch_is_saved_to_kiln_json_and_read_back() {
+        let schema = kiln_snapshot();
+        let entry = schema.entries.iter().find(|e| e.path == "ui.kilnMenusAndNotices").expect("the snapshot has the switch");
+        assert_eq!((entry.kind.as_str(), &entry.default, entry.requires_restart), ("bool", &json!(true), false));
+        let dir = std::env::temp_dir().join(format!("kiln-launcher-menu-entry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("kiln.json");
+        std::fs::write(&path, "{\n  // keep me\n  \"log_level\": \"debug\",\n  \"ui\": { \"look\": \"kiln\" }\n}\n").unwrap();
+
+        let doc = kiln_set(&path, "client", "ui.kilnMenusAndNotices", Some(&json!(false))).unwrap();
+        assert_eq!(doc.values["ui"]["kilnMenusAndNotices"], json!(false));
+        assert_eq!(doc.values["ui"]["look"], "kiln");
+        assert!(doc.errors.is_empty(), "{:?}", doc.errors);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("// keep me") && text.contains("\"log_level\": \"debug\""), "{text}");
+        assert!(text.contains("\"kilnMenusAndNotices\": false"), "{text}");
+        // read again from the file, as the game's Kiln.Ui does: the key is false in the ui section
+        assert_eq!(kiln_manage::jsonc::parse(&text).unwrap()["ui"]["kilnMenusAndNotices"], json!(false));
+
+        // only true/false is the switch's value (Kiln's own text forms "on"/"off" are read as that, saved as a boolean), and a
+        // refused value leaves the file alone
+        assert!(kiln_set(&path, "client", "ui.kilnMenusAndNotices", Some(&json!("maybe"))).is_err());
+        assert!(kiln_set(&path, "client", "ui.kilnMenusAndNotices", Some(&json!(["x"]))).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+
+        // on again, then back to the default: the key goes out (the game shows the entry without it)
+        let doc = kiln_set(&path, "client", "ui.kilnMenusAndNotices", Some(&json!(true))).unwrap();
+        assert_eq!(doc.values["ui"]["kilnMenusAndNotices"], json!(true));
+        let doc = kiln_set(&path, "client", "ui.kilnMenusAndNotices", None).unwrap();
+        assert!(doc.values["ui"].get("kilnMenusAndNotices").is_none(), "{:?}", doc.values);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("kilnMenusAndNotices"));
+        assert_eq!(doc.values["ui"]["look"], "kiln");
+
+        // a kiln.json that has no ui section yet gets one
+        std::fs::write(&path, "{\n}\n").unwrap();
+        let doc = kiln_set(&path, "client", "ui.kilnMenusAndNotices", Some(&json!(false))).unwrap();
+        assert_eq!(doc.values["ui"]["kilnMenusAndNotices"], json!(false));
+        assert_eq!(kiln_setting_line("steam-client", "ui.kilnMenusAndNotices", Some(&json!(false))), "kiln.json of steam-client: ui.kilnMenusAndNotices = false");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
 mod developer_debugging_tests {
     use super::*;
     use serde_json::json;

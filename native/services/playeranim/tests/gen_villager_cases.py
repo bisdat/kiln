@@ -61,8 +61,22 @@ def main():
     v, p = TV.Villager(), TV.Player()
     vraw, praw = v.raw(), p.raw()
     o.case("synthetic", vraw, praw)
-    o.case("one global transition left", TV.Villager(fill=TV.A.MAX_GLOBAL - 4).raw(), praw)
-    o.case("Main full", TV.Villager(fill=TV.A.MAX_GLOBAL - 3).raw(), praw)
+    o.case("native sprint", TV.Villager(with_sprint=True).raw(), praw)
+    o.case("game sprint on Run's entry", TV.Villager(run_takes_sprint=True).raw(), praw)
+    o.case("one global transition left", TV.Villager(fill=TV.A.MAX_GLOBAL - 5).raw(), praw)
+    o.case("Main full", TV.Villager(fill=TV.A.MAX_GLOBAL - 4).raw(), praw)
+    w = TV.Villager()
+    w.value_of(w.n.nid("s.Run"))["debugName"] = "Run_Gone"
+    o.case("Run state missing", w.raw(), praw)
+    w = TV.Villager()
+    w.value_of(w.n.nid("sel.Run"))["selectA"] = {"value": w.female}
+    o.case("Walk/Run gender mismatch", w.raw(), praw)
+    w = TV.Villager()
+    w.value_of(w.n.nid("p.Idle"))["input"] = {"value": w.n.nid("sel.Walk")}
+    o.case("Walk selector shared", w.raw(), praw)
+    w = TV.Villager()
+    w.value_of(w.n.nid("c.Run"))["parameterHash"] = {"value": TV.FAMILY}
+    o.case("Run entry not state input", w.raw(), praw)
     q = TV.Player()
     q.value_of(q.n.nid("s.stun"))["debugName"] = "Stun_Gone"
     o.case("a state not found", vraw, q.raw())

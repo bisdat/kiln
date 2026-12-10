@@ -47,6 +47,7 @@ internal static unsafe class SavesRuntime
             // the Gate's saved records keep creatures' keys there, matched strictly (one candidate or none: never a guess)
             ServiceEntityData.UseStrict(GateKeys.Scope);
             GateNet.Identity = new GateIdentity();  // kiln:gate's interest sets see every saved entity and players' characters
+            PaidChanges.Wire();  // item costs' receipts ride the world's save; paid changes (kiln#248)
             Ensure();
             SavesCaps.Rows.Ensure();
         }
@@ -369,6 +370,7 @@ internal static unsafe class SavesRuntime
             PlayerStorageNative.Attach();
             Store.Storage.PollWrites();
             Store.Instances.Tick();
+            PaidChanges.Flush();
             InstanceCapabilities.Refresh();
         }
         finally

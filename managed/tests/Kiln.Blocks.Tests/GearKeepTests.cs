@@ -91,6 +91,65 @@ public sealed class GearKeepTests : IDisposable
         Assert.Null(GearKeepRuntime.ToData(new GearKept(1, 1, 60, null), 1).Shown);  // a factor of 1 is not sent
     }
 
+    private static UiItemView DetailView(uint flags, uint client, uint server) =>
+        new(flags, new EntityId(77), new EntityId(client), new EntityId(server), new ItemId(0x1234), new EntityId(0x5000), 0, 0, 0, 1, 0, 0, 1, 1,
+            ItemRarity.Rare, GameScreen.None);
+
+    [Fact]
+    public void ATooltipWithoutAProvenServerEntityChangesNothing()
+    {
+        var context = new UiValueContext(UiValueKind.Detail, 1, 1, 1);
+        // an item the UI could not prove (another holder, a plain stack, a synthetic detail): no factor, never a guess by id.
+        // (A proven one reads the client's synced copies, which starts the process-wide sync runtime: not in a unit test.)
+        Assert.Equal(UiTooltipScale.None, GearKeepRuntime.Provide(context, DetailView(8 | 4 | 1, 960, 0)));
+        Assert.Equal(UiTooltipScale.None, GearKeepRuntime.Provide(context, DetailView(8 | 16, 0, 0)));
+    }
+
+    [Fact]
+    public void TheTooltipProviderWaitsForAKeptValueOnThisGame()
+    {
+        // kiln#249: a detail-view provider brings in kiln.ui.values' slot capture, which works in every UI frame from then
+        // on. A game that holds no kept value the server synced registers none, so a player whose server keeps no gear
+        // values pays nothing for it; it registers at the first try that finds one, once.
+        var held = false;
+        var adds = 0;
+        bool Add()
+        {
+            adds++;
+            return true;
+        }
+        Assert.False(GearKeepRuntime.TryRegisterTooltip(() => held, Add));
+        Assert.False(GearKeepRuntime.TryRegisterTooltip(() => held, Add));
+        Assert.Equal(0, adds);
+        held = true;
+        Assert.False(GearKeepRuntime.TryRegisterTooltip(() => held, () => false));  // refused now: tried again later
+        Assert.True(GearKeepRuntime.TryRegisterTooltip(() => held, Add));
+        Assert.False(GearKeepRuntime.TryRegisterTooltip(() => held, Add));  // registered: not again
+        Assert.Equal(1, adds);
+    }
+
+    [Fact]
+    public void TheTooltipProviderIsAddedThroughTheInstanceOptIn()
+    {
+        // kiln#249: Provide reads the hovered item's own synced value (UiItemView.ServerEntity), which only an instance
+        // registration (Ui.Tooltip.AddInstanceValues) is given; a type-only one would leave it None and the tooltip would
+        // show the type's number. The provider added is Provide itself, and a refused registration is not kept.
+        UiTooltipValuesProvider? added = null;
+        UiValueRegistration Refuse(UiTooltipValuesProvider p)
+        {
+            added = p;
+            return new UiValueRegistration(false, "refused", 0, null);
+        }
+        UiValueRegistration Accept(UiTooltipValuesProvider p)
+        {
+            added = p;
+            return new UiValueRegistration(true, null, 9, null);
+        }
+        Assert.False(GearKeepRuntime.AddTooltip(Refuse));
+        Assert.True(GearKeepRuntime.AddTooltip(Accept));
+        Assert.Equal<Delegate>(new UiTooltipValuesProvider(GearKeepRuntime.Provide), added);
+    }
+
     [Fact]
     public void AClientsTooltipFactorIsTheSyncedShownMultiplier()
     {

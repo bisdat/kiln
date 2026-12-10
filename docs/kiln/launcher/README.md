@@ -25,6 +25,7 @@
 | [pack-studio.md](pack-studio.md) | Pack Studio, the creator's tool: pack sources from a profile, settings captured, the pack layer's data editors, load order and conflicts, the test instance, credits, publish (link-only or public), server packs, kilnctl pack init/add/capture-settings/lint/credits/publish |
 | [crucible.md](crucible.md) | Crucible packs (.kilnpack, format 2): the format, building from a profile, instances and their three layers, updates with a three-way merge, the server part, kilnctl pack, the API for the launcher UI and the Crucible service |
 | [perf.md](perf.md) | what the launcher costs idle and per click, the caches and poll rules that keep it low, and the two harnesses that measure it |
+| [mcp.md](mcp.md) | AI assistants: the launcher's MCP server (Settings > Advanced > AI assistants), connecting Claude Code and Claude Desktop, its tools, what it never does, its safety rules |
 
 Machine-readable contracts:
 - `schema/`: JSON Schemas (`*.schema.json`, draft 2020-12), `examples/`, `fixtures/` (resolver, semver, manifest

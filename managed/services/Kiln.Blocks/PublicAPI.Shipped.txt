@@ -1322,7 +1322,11 @@ Kiln.ConeBlock.Equals(Kiln.ConeBlock? other) -> bool
 Kiln.ConeBlock.Range.get -> float
 Kiln.ConeBlock.Range.init -> void
 Kiln.ContainerBlock
+Kiln.ContainerBlock.AreaDeposit.get -> bool?
+Kiln.ContainerBlock.AreaDeposit.init -> void
 Kiln.ContainerBlock.ContainerBlock() -> void
+Kiln.ContainerBlock.CraftingStock.get -> bool?
+Kiln.ContainerBlock.CraftingStock.init -> void
 Kiln.ContainerBlock.DefaultLoot.get -> Kiln.PartRef<Kiln.LootTableBlock!>?
 Kiln.ContainerBlock.DefaultLoot.init -> void
 Kiln.ContainerBlock.Equals(Kiln.ContainerBlock? other) -> bool
@@ -1330,6 +1334,8 @@ Kiln.ContainerBlock.Lid.get -> Kiln.LidBlock?
 Kiln.ContainerBlock.Lid.init -> void
 Kiln.ContainerBlock.Slots.get -> int?
 Kiln.ContainerBlock.Slots.init -> void
+Kiln.ContainerBlock.WindowTitle.get -> string?
+Kiln.ContainerBlock.WindowTitle.init -> void
 Kiln.CosmeticBlock
 Kiln.CosmeticBlock.<Clone>$() -> Kiln.CosmeticBlock!
 Kiln.CosmeticBlock.CosmeticBlock() -> void

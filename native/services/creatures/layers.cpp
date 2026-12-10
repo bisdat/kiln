@@ -88,9 +88,27 @@ struct MarkReq {
 std::unordered_map<KilnEntity, MarkReq> g_marks;
 std::atomic<bool> g_marks_pending{false};
 
-// DynamicEnemy01BehaviorState offsets resolved by reflection (home position, guard entity).
-int64_t g_off_home = -1, g_off_guard = -1;
+// DynamicEnemy01BehaviorState offsets resolved by reflection (home position, guard entity, enabled switch).
+int64_t g_off_home = -1, g_off_guard = -1, g_off_enabled = -1;
 bool g_dyn_resolved = false;
+
+// DynamicEnemyScaling offsets resolved by reflection (enemy_scaling cache invalidation).
+struct ScalingLayout {
+    bool resolved = false;
+    int64_t next_update = -1;
+    int64_t last_targets = -1;
+    int64_t last_level = -1;
+};
+ScalingLayout g_scaling;
+// An invalidation enemy_scaling has not taken yet (lastLevel still holds Kiln's sentinel): the EnemyScaling bytes the
+// entity read before it, and the lastLevel the sentinel replaced. A later change that brings the bytes back puts that
+// lastLevel back, so a reset and set of the same value (VillagerCombat's Values on every order) re-runs nothing.
+struct ScalingPending {
+    std::vector<uint8_t> before;
+    uint32_t last_level = 0;
+    uint32_t sentinel = 0;
+};
+std::unordered_map<KilnEntity, ScalingPending> g_scaling_pending;
 
 uint32_t key(uint32_t field, uint32_t index) { return field << 8 | (index & 0xFF); }
 
@@ -103,6 +121,28 @@ void resolve_dyn() {
     if (!type_info("keen::ecs::DynamicEnemy01BehaviorState", &t, &err)) return;
     if (resolve_path(t, "homeZonePosition.x", &f, &err) && f.kind == VKind::Float) g_off_home = f.offset;
     if (resolve_path(t, "guardEntityId", &f, &err)) g_off_guard = f.offset;
+    if (resolve_path(t, "enabled", &f, &err) && f.bytes == 1) g_off_enabled = f.offset;
+}
+
+void resolve_scaling() {
+    if (g_scaling.resolved || !F.reflection) return;
+    g_scaling.resolved = true;
+    TypeInfo t;
+    std::string err;
+    FieldRef f;
+    if (!type_info("keen::ecs::DynamicEnemyScaling", &t, &err)) {
+        KC_W("enemy scaling: %s; Level and EnemyScaling changes do not re-scale health until the game's next update", err.c_str());
+        return;
+    }
+    if (resolve_path(t, "nextUpdateTime", &f, &err) && f.kind == VKind::Time && f.bytes == 8)
+        g_scaling.next_update = f.offset;
+    if (resolve_path(t, "lastTargets", &f, &err) && f.kind == VKind::Int && f.bytes == 4 && !f.is_signed)
+        g_scaling.last_targets = f.offset;
+    if (resolve_path(t, "lastLevel", &f, &err) && f.kind == VKind::Int && f.bytes == 4 && !f.is_signed)
+        g_scaling.last_level = f.offset;
+    if (g_scaling.next_update < 0 || g_scaling.last_level < 0)
+        KC_W("enemy scaling: keen::ecs::DynamicEnemyScaling has no %s on this build; EnemyScaling changes at the same level "
+             "do not re-scale health", g_scaling.next_update < 0 ? "nextUpdateTime (keen::Time)" : "lastLevel (uint32)");
 }
 
 template <class T>
@@ -220,6 +260,81 @@ bool read_field(KilnEntity e, uint32_t field, uint32_t index, KilnCreatureValue*
     }
 }
 
+// The game's enemy_scaling program (docs/re/combat.md; server 27235125 0x131a10 / client 27234833 0x3743e0) skips when
+// nextUpdateTime > worldTime, or when both lastTargets == targets and lastLevel == currentLevel. When it runs it writes
+// Health_Max_Base and sets Health to trunc(new base x current / max): with prevLastLevel == 0 ("never scaled yet") or a
+// zero max it fills Health and Stamina instead.
+
+// Clears nextUpdateTime so the next step checks the scaling (a Level write): a changed Level is enemy_scaling's own
+// trigger, and an unchanged one has nothing to re-scale (a re-run at the same base would put a creature with a max-health
+// Adder, Combat.RaiseMaxHealth, at its share of the base, which kiln.combat corrects only after the base changed).
+void scaling_check_soon(KilnEntity e) {
+    uint32_t sn = 0;
+    auto* sc = static_cast<uint8_t*>(component(e, H::Scaling, &sn));
+    if (!sc) return;
+    resolve_scaling();
+    const int64_t off = F.reflection ? g_scaling.next_update : 0;  // no reflection: the field docs/re/creatures.md 1.5 lists
+    if (off >= 0) wrc(sc, sn, static_cast<uint32_t>(off), int64_t{0});
+}
+
+void** slot_of(KilnEntity e, uint32_t hash);
+
+// The EnemyScaling bytes enemy_scaling reads for the entity now (through its template slot: its private copy, else the
+// shared data). Empty when they cannot be read.
+std::vector<uint8_t> scaling_view(KilnEntity e, uint32_t size) {
+    std::vector<uint8_t> v;
+    void** s = size ? slot_of(e, H::EnemyScaling) : nullptr;
+    void* cur = nullptr;
+    if (!s || !seh_read(s, &cur, 8) || !cur) return v;
+    v.resize(size);
+    if (!seh_read(cur, v.data(), size)) v.clear();
+    return v;
+}
+
+// The EnemyScaling the entity reads went from `before` to `after` (scaling_view): makes enemy_scaling re-scale health and
+// stamina on its next step when that changes what it last scaled with. lastLevel gets a non-zero sentinel that is not the
+// current level (never 0: that is the full-heal branch), and a never-scaled entity (lastLevel == 0 && lastTargets == 0)
+// is left alone (targets >= 1 scales it anyway). While the sentinel is still there (enemy_scaling has not run), a change
+// that brings the bytes back to the ones it scaled with restores the lastLevel the sentinel replaced.
+void scaling_changed(KilnEntity e, const std::vector<uint8_t>& before, const std::vector<uint8_t>& after) {
+    uint32_t sn = 0;
+    auto* sc = static_cast<uint8_t*>(component(e, H::Scaling, &sn));
+    if (!sc) {
+        g_scaling_pending.erase(e);
+        return;
+    }
+    resolve_scaling();
+    uint32_t last_level = 0;
+    const bool have_last = F.reflection && g_scaling.last_level >= 0 &&
+                           rdc(sc, sn, static_cast<uint32_t>(g_scaling.last_level), &last_level);
+    if (auto it = g_scaling_pending.find(e); it != g_scaling_pending.end()) {
+        if (have_last && last_level == it->second.sentinel) {
+            if (!after.empty() && after == it->second.before) {
+                wrc(sc, sn, static_cast<uint32_t>(g_scaling.last_level), it->second.last_level);
+                g_scaling_pending.erase(it);
+            } else {
+                scaling_check_soon(e);  // still invalidated
+            }
+            return;
+        }
+        g_scaling_pending.erase(it);  // enemy_scaling took it: this change starts from what it scaled with since
+    }
+    if (!before.empty() && before == after) return;
+    scaling_check_soon(e);
+    if (!have_last) return;
+    uint32_t last_targets = 0;
+    const bool have_targets =
+        g_scaling.last_targets >= 0 && rdc(sc, sn, static_cast<uint32_t>(g_scaling.last_targets), &last_targets);
+    if (last_level == 0 && (!have_targets || last_targets == 0)) return;
+    uint32_t cur_level = 0;
+    KilnCreatureValue lv{};
+    if (read_field(e, KILN_CF_LEVEL, 0, &lv)) cur_level = static_cast<uint32_t>(lv.number);
+    const uint32_t max_u32 = ~uint32_t{0};
+    const uint32_t sentinel = cur_level == max_u32 ? max_u32 - 1 : max_u32;
+    if (!wrc(sc, sn, static_cast<uint32_t>(g_scaling.last_level), sentinel)) return;
+    if (!before.empty()) g_scaling_pending[e] = ScalingPending{before, last_level, sentinel};
+}
+
 // Writes a value into the game's component; requests replication marks.
 bool write_field(KilnEntity e, uint32_t field, uint32_t index, const KilnCreatureValue& v, FieldState* fs) {
     uint32_t n = 0;
@@ -232,10 +347,9 @@ bool write_field(KilnEntity e, uint32_t field, uint32_t index, const KilnCreatur
             if (lv < 1) lv = 1;
             if (mx && lv > mx) lv = mx;
             if (!wrc(c, n, 8, lv)) return false;
-            // force the next enemy_scaling update (health and damage follow the level): docs/re/creatures.md 1.5
-            uint32_t sn = 0;
-            auto* sc = static_cast<uint8_t*>(component(e, H::Scaling, &sn));
-            if (sc) wrc(sc, sn, 0, int64_t{0});
+            // the next enemy_scaling step re-scales health and stamina to a changed level: docs/re/creatures.md 1.5,
+            // docs/re/combat.md (an unchanged level re-runs nothing: scaling_check_soon)
+            scaling_check_soon(e);
             mark_request(e, MK_LEVEL);
             return true;
         }
@@ -599,6 +713,11 @@ uint32_t copy_reset_in(EntityState& st, KilnOwner owner, std::string_view comp, 
             ++ci;
             continue;
         }
+        // what enemy_scaling reads before and after (an owner's layer under another one's changes nothing)
+        const bool is_scaling = c.hash == H::EnemyScaling && entity_alive;
+        const uint32_t scaling_size = c.type.size;
+        const std::vector<uint8_t> scaling_before = is_scaling ? scaling_view(st.e, scaling_size) : std::vector<uint8_t>{};
+        bool changed = false;
         for (auto fi = c.fields.begin(); fi != c.fields.end();) {
             if (!path.empty() && _stricmp(fi->path.c_str(), std::string(path).c_str()) != 0) {
                 ++fi;
@@ -608,7 +727,10 @@ uint32_t copy_reset_in(EntityState& st, KilnOwner owner, std::string_view comp, 
             if (owner) fi->stack.erase(std::remove_if(fi->stack.begin(), fi->stack.end(), [&](auto& l) { return l.first == owner; }), fi->stack.end());
             else fi->stack.clear();
             n += static_cast<uint32_t>(before - fi->stack.size());
-            if (before != fi->stack.size() && c.data) write_override(c, *fi);
+            if (before != fi->stack.size() && c.data) {
+                write_override(c, *fi);
+                changed = true;
+            }
             if (fi->stack.empty()) fi = c.fields.erase(fi);
             else ++fi;
         }
@@ -618,6 +740,7 @@ uint32_t copy_reset_in(EntityState& st, KilnOwner owner, std::string_view comp, 
         } else {
             ++ci;
         }
+        if (changed && is_scaling) scaling_changed(st.e, scaling_before, scaling_view(st.e, scaling_size));
     }
     return n;
 }
@@ -660,13 +783,18 @@ KilnResult copy_set(KilnOwner owner, KilnEntity e, std::string_view component_in
     void** slot = slot_of(e, hash);
     void* cur = nullptr;
     if (!slot || !seh_read(slot, &cur, 8) || !cur) return entity_exists(e) ? KILN_ERR_UNAVAILABLE : KILN_ERR_NOT_FOUND;
+    // what enemy_scaling reads before this edit
+    const bool is_scaling = hash == H::EnemyScaling;
+    const std::vector<uint8_t> scaling_before = is_scaling ? scaling_view(e, type.size) : std::vector<uint8_t>{};
     EntityState* st = state_of(e, owner != 0);
     if (owner == 0) {
         // no layer: write the value into the entity's private copy if it has one, else refuse (would edit the template)
         if (!st) return KILN_ERR_INVALID_ARGUMENT;
         auto ci = std::find_if(st->copies.begin(), st->copies.end(), [&](const Copy& c) { return c.hash == hash; });
         if (ci == st->copies.end()) return KILN_ERR_INVALID_ARGUMENT;
-        return parse_value(ref, value, ci->data + ref.offset, &err) ? KILN_OK : KILN_ERR_INVALID_ARGUMENT;
+        if (!parse_value(ref, value, ci->data + ref.offset, &err)) return KILN_ERR_INVALID_ARGUMENT;
+        if (is_scaling) scaling_changed(e, scaling_before, scaling_view(e, type.size));
+        return KILN_OK;
     }
     if (!st) return KILN_ERR_NOT_FOUND;
     auto ci = std::find_if(st->copies.begin(), st->copies.end(), [&](const Copy& c) { return c.hash == hash; });
@@ -721,6 +849,7 @@ KilnResult copy_set(KilnOwner owner, KilnEntity e, std::string_view component_in
     if (li != fi->stack.end()) fi->stack.erase(li);
     fi->stack.emplace_back(owner, std::move(bytes));
     write_override(*ci, *fi);
+    if (is_scaling) scaling_changed(e, scaling_before, scaling_view(e, type.size));
     mark_request(e, MK_AI);
     return KILN_OK;
 }
@@ -775,15 +904,21 @@ KilnResult copy_reset(KilnOwner owner, KilnEntity e, std::string_view comp_in, s
 
 KilnResult copy_refresh(KilnEntity e, uint32_t* out_count) {
     uint32_t n = 0;
+    const uintptr_t w = world();
     for (auto& [id, st] : g_ents) {
         if (e && id != e) continue;
         for (auto& c : st.copies) {
-            if (!c.data || !seh_read(c.original, c.data, c.type.size)) continue;
+            if (!c.data) continue;
+            // what enemy_scaling reads before and after
+            const bool is_scaling = c.hash == H::EnemyScaling && alive(st, w);
+            const std::vector<uint8_t> scaling_before = is_scaling ? scaling_view(st.e, c.type.size) : std::vector<uint8_t>{};
+            if (!seh_read(c.original, c.data, c.type.size)) continue;
             if (!rebase_relative(c.data, c.original, c.type.size, c.relative)) {
                 blank_relative(c.data, c.type.size, c.relative);  // no arrays rather than another entity's bytes
                 KC_W("entity %u: its %s copy no longer reaches the template's arrays; they read empty", st.e, c.component.c_str());
             }
             for (auto& f : c.fields) write_override(c, f);
+            if (is_scaling) scaling_changed(st.e, scaling_before, scaling_view(st.e, c.type.size));
             ++n;
         }
     }
@@ -796,6 +931,24 @@ bool is_private_copy(const void* p) {
         for (auto& c : st.copies)
             if (c.data == p) return true;
     return false;
+}
+
+bool layer_clear_guard_if_ai_off(KilnEntity e, KilnEntity target) {
+    resolve_dyn();
+    const int64_t off_en = g_off_enabled >= 0 ? g_off_enabled : rules_ai_switch_offset();
+    if (g_off_guard < 0 || off_en < 0) return false;
+    uint32_t n = 0;
+    auto* d = static_cast<uint8_t*>(component(e, H::Dyn, &n));
+    uint8_t enabled = 1;
+    if (!d || !rdc(d, n, static_cast<uint32_t>(off_en), &enabled) || enabled != 0) return false;
+    uint32_t cur = 0;
+    if (!rdc(d, n, static_cast<uint32_t>(g_off_guard), &cur)) return false;
+    if (cur != 0 && (target == 0 || cur == target)) {
+        const uint32_t zero = 0;
+        if (!wrc(d, n, static_cast<uint32_t>(g_off_guard), zero)) return false;
+        mark_request(e, MK_AI);
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------------------------- owners, Pre ----
@@ -814,6 +967,7 @@ uint32_t release_owner_now(KilnOwner owner) {
     ai_release_owner(owner);
     rules_release_owner(owner);
     brains_release_owner(owner);
+    anim_state_release_owner(owner);
     if (n) KC_I("owner %llu released: %u change(s) reverted", static_cast<unsigned long long>(owner), n);
     return n;
 }
@@ -852,11 +1006,24 @@ void layers_pre() {
                          c.component.c_str(), static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(cur)));
                     c.warned = true;
                 }
+                const bool is_scaling = c.hash == H::EnemyScaling;
+                const std::vector<uint8_t> scaling_before = is_scaling ? scaling_view(st.e, c.type.size) : std::vector<uint8_t>{};
                 if (cur) c.original = cur;
                 seh_write(s, &c.data, 8);
+                if (is_scaling) scaling_changed(st.e, scaling_before, scaling_view(st.e, c.type.size));
             }
             ++it;
         }
+        // invalidations enemy_scaling took (lastLevel no longer Kiln's sentinel), or of entities that are gone
+        for (auto it = g_scaling_pending.begin(); it != g_scaling_pending.end();) {
+            uint32_t sn = 0, lv = 0;
+            auto* sc = static_cast<uint8_t*>(component(it->first, H::Scaling, &sn));
+            const bool waiting = sc && g_scaling.last_level >= 0 &&
+                                 rdc(sc, sn, static_cast<uint32_t>(g_scaling.last_level), &lv) && lv == it->second.sentinel;
+            it = waiting ? std::next(it) : g_scaling_pending.erase(it);
+        }
+    } else {
+        g_scaling_pending.clear();
     }
     marks_expire();
     for (auto it = g_free.begin(); it != g_free.end();) {

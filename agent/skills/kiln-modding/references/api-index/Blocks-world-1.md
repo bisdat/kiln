@@ -225,9 +225,12 @@ enum: Outputs, Leftovers, All
 enum: Hearth, Bed, Chair, Table, Bench, Throne, Bathtub, Sink, Toilet, Shower, Carpet, Illumination, Flame, Trophy, Stool, Kitchen, Wellness
 
 ## ContainerBlock — Something that holds items, as the game's chests do.
+- `AreaDeposit { get; init; } -> bool?` `0.2.54` — True: quick-stack area deposits into base storage can deposit into this container (also enables...
+- `CraftingStock { get; init; } -> bool?` `0.2.54` — True: the container counts as its base's crafting stock (linked storage: stations and crafting from base storage...
 - `DefaultLoot { get; init; } -> PartRef<LootTableBlock>?` — What it holds when it is placed: a `LootTableBlock` of this mod by name (`"other-mod:name"` for another's), or one...
 - `Lid { get; init; } -> LidBlock?` — How its lid moves.
 - `Slots { get; init; } -> int?` — Inventory slots, 1..120.
+- `WindowTitle { get; init; } -> string?` `0.2.54` — A title for the chest's screen (in place of the game's "Storage Chest"), given as the container's name: opt-in.
 
 ## Crafting `0.2.15` — Player crafting sources for station, NPC and inventory crafting.
 - `static AddSource(EntityId player, EntityId container, CraftSourceOptions? options = null) -> CraftSourceHandle` — Registers a container for this player, in any base or none.
@@ -516,7 +519,3 @@ enum: Ok, NotAChest, NotPersistent, NoPolicy, NoLock, Busy
 - `Material { get; init; } -> string` — The game material: a `GameMaterials` name, `Cell<id>`, or the material's GUID.
 - `Strength { get; init; } -> PartRef<StrengthBlock>?` — What it takes to dig it.
 - `Surface { get; init; } -> PartRef<SurfaceBlock>?` — New pictures for it: a layer written here replaces the game's, the rest stays.
-
-## MenuBlock — The crafting menu a station opens.
-- `Like { get; init; } -> StationKind?` — The station whose menu it opens.
-- `Tabs { get; init; } -> IReadOnlyList<StationMenuTabBlock>?` `0.2.17` — The menu in tabs of its own: each tab a name, the icon of a tab of the menu it is `MenuBlock.Like`, and sets of...
