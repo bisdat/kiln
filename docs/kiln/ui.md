@@ -63,8 +63,9 @@ e.Visible = false;       // hide for now; e.Text = "…" relabels; e.Dispose() r
     install, the prompt for a game build Kiln has not checked, the crash guard's and the overlay's reasons.
   - **The entry's precedence.** It shows only while the player's setting is on **and** no mod hid it: the player's off always
     hides it, and `KilnEntryVisible = true` never shows an entry the player hid (it only takes back your own hide, never another
-    mod's; your mod's unload takes its hide back too). Kiln's attention marker (pause menu) is a flag of its own and keeps
-    working. Mods' own entries (`Ui.Menus.Add`) are not touched by the switch.
+    mod's; your mod's unload takes its hide back too). Kiln's attention marker (pause menu) is a flag of its own: it is kept
+    while the entry is hidden and shows again with it, and the do-not-save warning it stands for has its banner and its line at
+    the bottom of the main menu, which always show. Mods' own entries (`Ui.Menus.Add`) are not touched by the switch.
   - **The way back.** The Kiln menu's key (Insert unless the player changed it) opens the menu with the entry hidden, and the
     switch is on its **Settings > Kiln** page. There is no controller button for the menu, so a player on a controller alone
     turns it back on in the launcher (no new binding: the launcher toggle is enough).
