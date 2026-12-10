@@ -17,6 +17,7 @@
 #include <thread>
 #include <unistd.h>
 #include "../character_preview.cpp"
+#include "gf_lookup_count.h"
 #include "services/game_functions_core.h"
 #include "vk_bridge_fake.h"
 
@@ -1166,7 +1167,10 @@ static void glue() {
         if (std::strcmp(name.ptr, KILN_CLIENT_SERVICE) == 0) return &client_api;
         if (std::strcmp(name.ptr, KILN_HOOKS_SERVICE) == 0) return &hooks;
         if (std::strcmp(name.ptr, KILN_CAPS_SERVICE) == 0) return &caps;
-        if (std::strcmp(name.ptr, KILN_GATE_FUNCTIONS_SERVICE) == 0) return gf_table;
+        if (std::strcmp(name.ptr, KILN_GATE_FUNCTIONS_SERVICE) == 0) {
+            kiln_test::note_gf_lookup();
+            return gf_table;
+        }
         return nullptr;
     };
     // Policy "any" can resolve every signature on a different executable. That is not a measured build: no hooks,
@@ -1211,6 +1215,9 @@ static void glue() {
     }
     symbols["preview/VulkanBackendVtable"] = reinterpret_cast<uintptr_t>(game::vtable);
     kui::preview_ready(&host, 99);
+    // preview_ready binds kiln.gate.functions once per start (bind_from); from here on, every preview_gf_api() call
+    // (factory, update, destroy, the image calls) must take gf::bound() and never look the service up again
+    const uint32_t gf_lookups_at_ready = kiln_test::gf_lookups_while_bound();
     // every name: the backend is in and advertised; ui.character_preview waits for the overlay to draw with Vulkan
     CHECK(cap_state == KILN_CAP_PENDING && cap_reason == KILN_CAP_REASON_SESSION && cap_text.find("start drawing with Vulkan") != std::string::npos);
     fakevk::overlay = 1;
@@ -1592,6 +1599,8 @@ static void glue() {
           ti.subscriber_count == 0);
     CHECK(gf_table->tap_info(gf::preview::localProducer::kStableId, gf::preview::localProducer::tap_predicateResult::kTapIndex, &ti) == KILN_OK &&
           ti.subscriber_count == 0);
+    // 1B review test 6: no preview_gf_api() call looked kiln.gate.functions up again after the start's bind
+    CHECK(kiln_test::gf_lookups_while_bound() == gf_lookups_at_ready);
     gf_fakes.clear();
     gf::bind(nullptr);
     gf_table = nullptr;

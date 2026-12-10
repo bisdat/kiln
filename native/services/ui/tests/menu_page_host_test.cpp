@@ -16,6 +16,7 @@
 
 #include "services/game_functions_core.h"
 #include "../menu_page.cpp"
+#include "gf_lookup_count.h"
 
 namespace kui {
 const KilnApi* g_api = nullptr;
@@ -100,7 +101,10 @@ static KilnResult KILN_CALL api_constant(KilnStr n, int64_t* out) {
     return KILN_OK;
 }
 static const void* KILN_CALL api_service(KilnStr n, uint32_t) {
-    if (str(n) == KILN_GATE_FUNCTIONS_SERVICE && g_gf_core) return g_gf_core->table();
+    if (str(n) == KILN_GATE_FUNCTIONS_SERVICE) {
+        kiln_test::note_gf_lookup();
+        if (g_gf_core) return g_gf_core->table();
+    }
     return nullptr;
 }
 
@@ -465,6 +469,9 @@ int main() {
     char line[256];
     kui::page_status_line(line, sizeof line);
     CHECK(std::strstr(line, "main-menu page on") != nullptr);
+
+    // 1B review test 6: after the first bind no *_gf_api() helper looked kiln.gate.functions up again (page_gf_api)
+    CHECK(kiln_test::gf_lookups_while_bound() == 0);
 
     kui::page_reset_for_tests();
     g_credits_fake.reset();

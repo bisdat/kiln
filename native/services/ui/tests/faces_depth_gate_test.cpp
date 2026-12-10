@@ -26,6 +26,7 @@
 #include "services/game_functions_core.h"
 
 #include "../faces_depth.cpp"
+#include "gf_lookup_count.h"
 
 // ---- kiln-ui's globals and faces.cpp's side, as faces_depth.cpp uses them ----
 namespace fdt {
@@ -176,6 +177,12 @@ void game_cmd(uint8_t type) {
     put<uint64_t>(chunk, 0x18, get<uint64_t>(chunk, 0x18) + 1);
 }
 const KilnGateFunctionsApi* g_gf = nullptr;
+// kiln.gate.functions for depth_gf_api()'s fallback (bind_from); the table is bound throughout, so it is never asked
+const void* KILN_CALL fake_service(KilnStr n, uint32_t) {
+    if (std::string_view(n.ptr, n.len) != KILN_GATE_FUNCTIONS_SERVICE) return nullptr;
+    kiln_test::note_gf_lookup();
+    return g_gf;
+}
 // PassRecord on the game's render thread: the game's command before the upscaler pass, the pass (Kiln's link runs
 // after it), the game's command after it.
 Chunk* record_frame() {
@@ -247,6 +254,7 @@ void run() {
     api.size = sizeof api;
     api.constant = &fake_constant;
     api.feature = &fake_feature;
+    api.service = &fake_service;
     kui::g_api = &api;
     kui::g_owner = kOwner;
     setup_game();
@@ -388,6 +396,9 @@ void run() {
     g_game.alloc_fails = false;
     for (uint64_t i = 0; i <= kui::CmdWindow::kWindow; ++i) record_frame();
     check(exec_subs() == 0, "after the stop, the link goes once the window closes");
+
+    // 1B review test 6: every depth_gf_api() call (want, ensure_exec) took gf::bound(), none looked the service up
+    check(kiln_test::gf_lookups() == 0, "depth_gf_api() never looks kiln.gate.functions up while a table is bound");
 
     depth_subs().exec.reset();
     depth_subs().record.reset();

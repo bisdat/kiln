@@ -1211,6 +1211,11 @@ void run() {
               gf_info.subscriber_count);
     }
 
+    // 1B review test 6: game_gf_api() and the core services' gf_api() took gf::bound() through every install, frame,
+    // unload and the rollback above, not only the first install
+    CHECK(gf_service_lookups == 0, "no kiln.gate.functions lookup after the first bind across the whole run (lookups=%u)",
+          gf_service_lookups);
+
     // Clean up all static subscriptions before core leaves scope.
     kui::game_unload();
     map_reset_for_tests();

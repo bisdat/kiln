@@ -92,6 +92,9 @@ bash "$here/cmd_window_test.sh"
 # faces_depth.cpp's links over a real GameFunctionsCore: the command taken and cancelled, the gate, the idle drop and
 # re-subscribe, a world stop between record and execute, a retiring owner, a failed write, two threads on the link
 bash "$here/faces_depth_gate_test.sh"
+# every *_gf_api() helper returns gf::bound() first and nothing else looks kiln.gate.functions up per call (the host
+# tests count the lookups of the helpers they drive, gf_lookup_count.h): a source check, so no build
+PYTHONDONTWRITEBYTECODE=1 python3 -I "$here/gf_api_bound_test.py"
 # kiln.render v8's GPU frame clock (gpu_frames_core.h, gpu_frames.cpp): the layout checks, a sample over a fake graphics
 # device (the reads' order, every refusal, the counters moving under a reader), the capability row, the service
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined '-D__declspec(x)=' -I"$here/../../../core/abi" -I"$here/stubs" \
