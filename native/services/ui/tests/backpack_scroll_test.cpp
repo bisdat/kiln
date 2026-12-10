@@ -110,6 +110,8 @@ Captures valid_captures() {
         {"ui/bp.layout_global_focus", 0x8a},
         {"ui/bp.layout_consume_input", 0x8c},
         {"ui/bp.layout_content_drag", 0x88},
+        {"ui/bp.eval_global_focus", 0x32},
+        {"ui/bp.eval_hot_key_mask", 0x40},
     }};
 }
 
@@ -270,6 +272,19 @@ void test_layout_resolution() {
     {
         Captures c = base;
         c.values["ui/bp.layout_global_focus"] += 1;
+        Layout bad{};
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
+    }
+    // Mismatched ScrollInputEval offsets vs ParamsLayout.
+    {
+        Captures c = base;
+        c.values["ui/bp.eval_global_focus"] += 1;
+        Layout bad{};
+        CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
+    }
+    {
+        Captures c = base;
+        c.values["ui/bp.eval_hot_key_mask"] += 1;
         Layout bad{};
         CHECK(!resolve_layout(c.fn(), pl, kFrameNodeOff, &bad));
     }
@@ -764,7 +779,64 @@ void test_screens_viewport_and_params() {
     std::memcpy(&s20, params + pl.scroll_bar + pl.bar_size20, 4);
     CHECK(s24 == 24.0f && s20 == 20.0f);
 
-    // 9. kiln.json + env switch precedence.
+    // 9. prepare_isolated_scroll_params: isolates dual-pane mouse wheel without mutating caller params or
+    // suppressing gamepad, keyboard-only scrollers, already-local layouts, or single-pane screens.
+    {
+        uint8_t src[0x200]{}, dst[0x200]{};
+        for (size_t i = 0; i < pl.params_size; ++i) src[i] = static_cast<uint8_t>((i * 7 + 3) & 0xff);
+        src[pl.global_focus] = 1;
+        src[pl.hot_key_mask] = static_cast<uint8_t>(0x01u | pl.hot_keys);  // 0x19: wheel + gamepad/right-stick
+
+        uint8_t snapshot[0x200]{};
+        std::memcpy(snapshot, src, sizeof snapshot);
+
+        CHECK(prepare_isolated_scroll_params(src, dst, sizeof dst, pl, true, false));
+        CHECK(std::memcmp(src, snapshot, sizeof src) == 0);  // caller buffer untouched
+        CHECK(dst[pl.global_focus] == 0);
+        CHECK(dst[pl.hot_key_mask] == 0x01u);  // wheel bit kept, pl.hot_keys (0x18) cleared
+        for (size_t i = 0; i < pl.params_size; ++i) {
+            if (i == pl.global_focus || i == pl.hot_key_mask) continue;
+            CHECK(dst[i] == src[i]);
+        }
+
+        // Extra non-gamepad bits (e.g. nav bits 0x26) stay preserved when wheel bit 0 is set.
+        src[pl.hot_key_mask] = 0x3fu;
+        CHECK(prepare_isolated_scroll_params(src, dst, sizeof dst, pl, true, false));
+        CHECK(dst[pl.global_focus] == 0);
+        CHECK(dst[pl.hot_key_mask] == static_cast<uint8_t>(0x3fu & ~pl.hot_keys));
+
+        // Gamepad active: passes through unmodified (controller stick/D-pad NOT suppressed).
+        src[pl.hot_key_mask] = static_cast<uint8_t>(0x01u | pl.hot_keys);
+        CHECK(!prepare_isolated_scroll_params(src, dst, sizeof dst, pl, true, true));
+
+        // Non-transfer / single-pane screen (isolate == false): passes through unmodified.
+        CHECK(!prepare_isolated_scroll_params(src, dst, sizeof dst, pl, false, false));
+
+        // Already local (global_focus == 0): no copy needed.
+        src[pl.global_focus] = 0;
+        CHECK(!prepare_isolated_scroll_params(src, dst, sizeof dst, pl, true, false));
+        src[pl.global_focus] = 1;
+
+        // Keyboard/gamepad-only scrollers without mouse-wheel bit 0: pass through unmodified!
+        for (uint8_t mask : {uint8_t{0x00}, uint8_t{0x02}, uint8_t{0x04}, uint8_t{0x18}, uint8_t{0x26}}) {
+            src[pl.hot_key_mask] = mask;
+            CHECK(!prepare_isolated_scroll_params(src, dst, sizeof dst, pl, true, false));
+        }
+
+        // Bounds and null pointer checks fail closed.
+        src[pl.hot_key_mask] = 0x19u;
+        CHECK(!prepare_isolated_scroll_params(nullptr, dst, sizeof dst, pl, true, false));
+        CHECK(!prepare_isolated_scroll_params(src, nullptr, sizeof dst, pl, true, false));
+        CHECK(!prepare_isolated_scroll_params(src, dst, pl.params_size - 1, pl, true, false));
+        ms::ParamsLayout bad_pl = pl;
+        bad_pl.params_size = 0;
+        CHECK(!prepare_isolated_scroll_params(src, dst, sizeof dst, bad_pl, true, false));
+        bad_pl = pl;
+        bad_pl.hot_key_mask = bad_pl.params_size;
+        CHECK(!prepare_isolated_scroll_params(src, dst, sizeof dst, bad_pl, true, false));
+    }
+
+    // 10. kiln.json + env switch precedence.
     CHECK(kui::setting_with_env(-1, kui::chat_setting("{}", "backpackScroll", true)) == true);
     CHECK(kui::setting_with_env(-1, kui::chat_setting(R"({"ui":{"backpackScroll":false}})", "backpackScroll", true)) == false);
     CHECK(kui::setting_with_env(1, kui::chat_setting(R"({"ui":{"backpackScroll":false}})", "backpackScroll", true)) == true);
