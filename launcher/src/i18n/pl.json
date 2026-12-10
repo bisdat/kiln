@@ -9296,7 +9296,7 @@
       "assetServed": "podawany",
       "assetConflict": "{asset}: {text}",
       "gameFunctionsTitle": "Funkcje gry",
-      "gameFunctionsSub": "Kanoniczne funkcje gry przechwytywane przez mody i usługi oraz konflikty nadpisań rozstrzygane według kolejności ładowania.",
+      "gameFunctionsSub": "Kanoniczne funkcje gry przechwytywane przez mody i usługi oraz konflikty nadpisań (wygrywa najnowsze nadpisanie).",
       "gameFunctionsSummary": "Zarejestrowane: {registered} · przechwycone: {hooked} · subskrybenci: {subscribers} · konflikty: {conflicts}",
       "gameFunctionsNoConflicts": "Brak konfliktów nadpisywania funkcji gry.",
       "gameFunctionsConflictLine": "{winner} nadpisuje {losers}",

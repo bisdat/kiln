@@ -8876,7 +8876,7 @@
       "assetServed": "servito",
       "assetConflict": "{asset}: {text}",
       "gameFunctionsTitle": "Funzioni di gioco",
-      "gameFunctionsSub": "Funzioni canoniche del gioco intercettate da mod e servizi, e conflitti di sovrascrittura risolti in ordine di caricamento.",
+      "gameFunctionsSub": "Funzioni canoniche del gioco intercettate da mod e servizi, e conflitti di sovrascrittura (vince la sovrascrittura più recente).",
       "gameFunctionsSummary": "Registrate: {registered} · intercettate: {hooked} · sottoscrittori: {subscribers} · conflitti: {conflicts}",
       "gameFunctionsNoConflicts": "Nessun conflitto di sovrascrittura sulle funzioni di gioco.",
       "gameFunctionsConflictLine": "{winner} sovrascrive {losers}",

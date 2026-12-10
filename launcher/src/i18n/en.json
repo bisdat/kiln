@@ -8854,7 +8854,7 @@
       "assetServed": "served",
       "assetConflict": "{asset}: {text}",
       "gameFunctionsTitle": "Game functions",
-      "gameFunctionsSub": "Canonical game functions hooked by mods and services, and override conflicts resolved in load order.",
+      "gameFunctionsSub": "Canonical game functions hooked by mods and services, and override conflicts (the latest override wins).",
       "gameFunctionsSummary": "Registered: {registered} · hooked: {hooked} · subscribers: {subscribers} · conflicts: {conflicts}",
       "gameFunctionsNoConflicts": "No game function override conflicts.",
       "gameFunctionsConflictLine": "{winner} overrides {losers}",

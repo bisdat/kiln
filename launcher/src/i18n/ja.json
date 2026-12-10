@@ -7338,7 +7338,7 @@
       "assetServed": "提供中",
       "assetConflict": "{asset}: {text}",
       "gameFunctionsTitle": "ゲーム関数",
-      "gameFunctionsSub": "MODやサービスがフックしている正規のゲーム関数と、読み込み順で解決された上書き競合です。",
+      "gameFunctionsSub": "MODやサービスがフックしている正規のゲーム関数と、上書きの競合です（最後に登録された上書きが優先されます）。",
       "gameFunctionsSummary": "登録済み: {registered} · フック済み: {hooked} · サブスクライバー: {subscribers} · 競合: {conflicts}",
       "gameFunctionsNoConflicts": "ゲーム関数の上書き競合はありません。",
       "gameFunctionsConflictLine": "{winner} が {losers} を上書きします",

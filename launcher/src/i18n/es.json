@@ -7512,7 +7512,7 @@
       "assetServed": "servido",
       "assetConflict": "{asset}: {text}",
       "gameFunctionsTitle": "Funciones del juego",
-      "gameFunctionsSub": "Funciones canónicas del juego enlazadas por mods y servicios, y conflictos de sobrescritura resueltos por orden de carga.",
+      "gameFunctionsSub": "Funciones canónicas del juego enlazadas por mods y servicios, y conflictos de sobrescritura (gana la sobrescritura más reciente).",
       "gameFunctionsSummary": "Registradas: {registered} · enlazadas: {hooked} · suscriptores: {subscribers} · conflictos: {conflicts}",
       "gameFunctionsNoConflicts": "Sin conflictos de sobrescritura en funciones del juego.",
       "gameFunctionsConflictLine": "{winner} sobrescribe a {losers}",

@@ -7512,7 +7512,7 @@
       "assetServed": "ausgeliefert",
       "assetConflict": "{asset}: {text}",
       "gameFunctionsTitle": "Spielfunktionen",
-      "gameFunctionsSub": "Kanonische Spielfunktionen, die von Mods und Diensten eingehakt werden, sowie in Ladereihenfolge aufgelöste Überschreibungskonflikte.",
+      "gameFunctionsSub": "Kanonische Spielfunktionen, die von Mods und Diensten eingehakt werden, sowie Überschreibungskonflikte (die zuletzt gesetzte Überschreibung gewinnt).",
       "gameFunctionsSummary": "Registriert: {registered} · eingehakt: {hooked} · Abonnenten: {subscribers} · Konflikte: {conflicts}",
       "gameFunctionsNoConflicts": "Keine Überschreibungskonflikte bei Spielfunktionen.",
       "gameFunctionsConflictLine": "{winner} überschreibt {losers}",

@@ -7599,7 +7599,7 @@
       "assetServed": "제공 중",
       "assetConflict": "{asset}: {text}",
       "gameFunctionsTitle": "게임 함수",
-      "gameFunctionsSub": "모드와 서비스가 후킹한 표준 게임 함수 및 로드 순서에 따라 해결된 재정의 충돌입니다.",
+      "gameFunctionsSub": "모드와 서비스가 후킹한 표준 게임 함수와 재정의 충돌입니다(가장 최근의 재정의가 적용됩니다).",
       "gameFunctionsSummary": "등록됨: {registered} · 후킹됨: {hooked} · 구독자: {subscribers} · 충돌: {conflicts}",
       "gameFunctionsNoConflicts": "게임 함수 재정의 충돌이 없습니다.",
       "gameFunctionsConflictLine": "{winner}이(가) {losers}을(를) 재정의합니다",

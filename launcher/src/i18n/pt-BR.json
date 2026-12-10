@@ -7512,7 +7512,7 @@
       "assetServed": "servido",
       "assetConflict": "{asset}: {text}",
       "gameFunctionsTitle": "Funções do jogo",
-      "gameFunctionsSub": "Funções canônicas do jogo interceptadas por mods e serviços, e conflitos de substituição resolvidos na ordem de carregamento.",
+      "gameFunctionsSub": "Funções canônicas do jogo interceptadas por mods e serviços, e conflitos de substituição (a substituição mais recente vence).",
       "gameFunctionsSummary": "Registradas: {registered} · interceptadas: {hooked} · assinantes: {subscribers} · conflitos: {conflicts}",
       "gameFunctionsNoConflicts": "Nenhum conflito de substituição em funções do jogo.",
       "gameFunctionsConflictLine": "{winner} substitui {losers}",
