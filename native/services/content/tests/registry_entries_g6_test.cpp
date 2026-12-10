@@ -453,6 +453,15 @@ void storage_adoption() {
     live.mods = {g6_mod(live, "packmod", {
         {{"registry", "storage"}, {"select", {{"id", "living-larder:*icebox*"}, {"has", json::array({"container"})}}}, {"field", "craftingStock"}, {"op", true}},
     }, "alter")};
+    {
+        // A mod whose every edit was refused before the stage (no batch, no code): its refusal stays the cause a dangling reference names.
+        registry::ModInput only_refused;
+        only_refused.id = "refusedmod";
+        registry::Refusal r;
+        r.mod = "refusedmod", r.source = "content/g6.json", r.reason = "the IR reader refused it", r.entry = "storage|refusedmod:crate";
+        only_refused.refused.push_back(r);
+        live.mods.push_back(std::move(only_refused));
+    }
     live.on_world_thread = [](uint32_t) { return true; };
     live.adopt = [&](RegistryLive* target) {
         std::vector<std::string> ln;
@@ -496,6 +505,8 @@ void storage_adoption() {
            g.in->result.definitions.count({"storage", "living-larder:icebox.prop"}),
        "install_live_base retains both adopted storage entries on full base");
     g6(!refused_with(g.in->result, "is taken"), "install_live_base re-adoption creates zero duplicate-id refusals");
+    g6(std::any_of(g.in->mods.begin(), g.in->mods.end(), [](const registry::ModInput& m) { return m.id == "refusedmod" && m.refused.size() == 1; }),
+       "install_live_base keeps a mod whose only input is a pre-stage refusal");
 }
 // J3c's open points: a copy the game reads in a slot's place (an item clone, a drop-table copy) carries the slot's stand-in as a
 // layer of the same owner and band, so the replayed value follows the copy and its withdrawal takes it off the copy too

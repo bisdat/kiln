@@ -4249,10 +4249,11 @@ void install_live_base(registry::stage::LiveData&& data) {
     g.in->partial_base = false;  // the whole base now
     g.prepared.reset();  // built at its first need (prepared_base)
     g.in->prepare = {};
-    // Strip any front-end adoption batches added against a partial base before re-adopting against the full base.
+    // Strip any front-end adoption batches added against a partial base before re-adopting against the full base. A mod left with
+    // nothing goes; one with pre-stage refusals stays (a reference to an entry whose add was refused names that refusal as its cause).
     for (auto it = g.in->mods.begin(); it != g.in->mods.end();) {
         std::erase_if(it->batches, [](const registry::Batch& b) { return b.source.rfind("front-end:", 0) == 0; });
-        if (it->batches.empty() && !it->code) it = g.in->mods.erase(it);
+        if (it->batches.empty() && !it->code && it->refused.empty()) it = g.in->mods.erase(it);
         else ++it;
     }
     // G6: the older front-ends' definitions, now that the whole base is here; live changes compose over the result with them
