@@ -185,6 +185,11 @@ int main() {
     };
     auto resolve_lock = [&] { sync_lock_gf(); lock_resolve(); };
     gf_test_shim::set_addr(gf::items::jobStorage::kStableId, 0x1001);
+    gf_test_shim::set_addr(gf::world::getComponent::kStableId, 0x1003);  // E.get_component=&component before the port
+    // before the port the test set g_lock_current=&current_entity and G.pay=&pay up front (as lock_resolve would): the
+    // same functions resolved from the start (lock_resolve's own symbols take over below)
+    gf_test_shim::set_addr(gf::world::currentEntityId::kStableId, 0x1004);
+    gf_test_shim::set_addr(gf::gems::payMaterial::kStableId, 0x1006);
     gf_test_shim::state().on_subscribe_tap = [&](uint32_t func_id, uint32_t tap_index, const char*) -> KilnResult {
         uintptr_t target = 0;
         if (func_id == gf::locks::evalLock::kStableId) target = g_lock.count_ret;

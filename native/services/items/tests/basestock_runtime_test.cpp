@@ -127,6 +127,10 @@ void refused_rebuild_leaves_no_guard() {
     CHECK(!install());
     CHECK(!g_rebuild_sub && !g_deposit_sub && !g_hooks_on.load() && !g_guard_on.load());
     CHECK(g_status.load() == KILN_BASESTOCK_STOOD_DOWN && gf_test_shim::state().unsubscribed.size() == 1);
+    // the one handle taken back is the deposit guard's (the only tap subscribed; the rebuild's was refused)
+    CHECK(gf_test_shim::state().tap_sub_attempts == 1 && gf_test_shim::state().entry_sub_attempts == 1 &&
+          gf_test_shim::tap_sub_count(gf::items::areaDeposit::kStableId, gf::items::areaDeposit::tap_areaDepositStockRet::kTapIndex) == 0 &&
+          gf_test_shim::entry_sub_count(gf::stations::rebuildBaseStock::kStableId) == 0);
 }
 void both_bounded_remote_lists_are_kept_whole() {
     reset();

@@ -274,6 +274,11 @@ uintptr_t server_override = 0; // another world than the program's: a stale acce
 uintptr_t KILN_CALL server() { return server_override ? server_override : game_world(); }
 uintptr_t server_world_now() { return server(); }
 bool KILN_CALL on_tick() { return true; }
+// the client guard's first read faults (a hardware-style SEH exception, as a bad read in the guard would raise)
+bool KILN_CALL on_tick_faults() {
+    RaiseException(0xC0000005u, 0, 0, nullptr);
+    return true;
+}
 KilnGamedataApi fake_gamedata{};
 int64_t authored_slots = 40;
 KilnResult KILN_CALL find_player(uint32_t section, KilnStr key, KilnGdEntry* out) {
@@ -816,6 +821,28 @@ void review_tests() {
     kitems::model.players.at(2).holders.erase("fake:bag");
     kitems::client_actions.clear();
 
+    // 5b. A fault in the client guard (kiln.gate.functions' after subscriber on gameplay/DeliverEvents) stays in it: storage
+    //     turns off (no more moves or captures) and the subscriber is never left by a fault, which would drop it and
+    //     leave storage on with nothing refusing client actions on its pages.
+    {
+        fake_api.on_tick_thread = &on_tick_faults;
+        KilnCallFrame frame{};
+        frame.gpr[0] = server() + E.world_storage;
+        KilnGameFuncCall call{};
+        call.size = sizeof call;
+        call.frame = &frame;
+        kiln::gate::functions::gameplay::deliverEvents::AfterEvent ev(&call);
+        bool escaped = false;
+        try {
+            kitems::on_deliver_events_after(ev);
+        } catch (...) {
+            escaped = true;
+        }
+        fake_api.on_tick_thread = &on_tick;
+        CHECK(!escaped && !kitems::enabled);
+        kitems::enabled = true;
+    }
+
     // 6. A callback that retires the owner of the key being built (and registers another) must not break the pass.
     review_player(4);
     review_register(50, "life:one", 8);
@@ -1336,20 +1363,27 @@ uint8_t deliver_code[32]{0x40, 0x56, 0x41, 0x55, 0x41, 0x56, 0x48, 0x83, 0xec, 0
 uint8_t deliver_file[32]{0x40, 0x56, 0x41, 0x55, 0x41, 0x56, 0x48, 0x83, 0xec, 0x40, 0x48, 0x8b, 0x31, 0x45, 0x33, 0xed};
 bool client_hold = true, deliver_known = true;
 uint32_t deliver_state = KILN_CODE_MANAGED;
-KilnResult detour_rc = KILN_OK;
-unsigned detours = 0, continued = 0;
-uintptr_t detour_target = 0;
-std::string detour_label;
-void* detour_fn = nullptr;
+unsigned continued = 0;
 uintptr_t __fastcall deliver_next(uintptr_t a, uintptr_t, uintptr_t, uintptr_t) {
     ++continued;
     return a + 1;
 }
-KilnResult KILN_CALL guard_symbol(KilnStr name, uintptr_t* out) {
-    if (!deliver_known || std::string(name.ptr, name.len) != "gameplay/DeliverEvents")
-        return KILN_ERR_NOT_FOUND;
-    *out = reinterpret_cast<uintptr_t>(deliver_code);
-    return KILN_OK;
+// The guard resolves DeliverEvents through kiln.gate.functions now: no lookup by name is left to answer.
+KilnResult KILN_CALL guard_symbol(KilnStr, uintptr_t*) { return KILN_ERR_NOT_FOUND; }
+namespace deliver_gf = kiln::gate::functions::gameplay::deliverEvents;
+// The kiln.gate.functions subscriptions on gameplay/DeliverEvents (the guard is one after, "items/StorageClientGuard").
+std::vector<gf_test_shim::SubRecord> guard_subs() {
+    std::vector<gf_test_shim::SubRecord> out;
+    auto& s = gf_test_shim::state();
+    std::lock_guard lk(s.mu);
+    for (const auto& sub : s.subs)
+        if (sub.func_id == deliver_gf::kStableId)
+            out.push_back(sub);
+    return out;
+}
+bool one_guard_sub() {
+    const auto subs = guard_subs();
+    return subs.size() == 1 && subs[0].phase == KILN_GF_PHASE_AFTER && subs[0].label == "items/StorageClientGuard";
 }
 bool KILN_CALL guard_feature(KilnStr name) {
     return client_hold && std::string(name.ptr, name.len) == "players.client_action_hold";
@@ -1376,17 +1410,11 @@ KilnResult KILN_CALL guard_read_original(uintptr_t at, void* out, size_t n) {
     std::memcpy(out, deliver_file + (at - reinterpret_cast<uintptr_t>(deliver_code)), n);
     return KILN_OK;
 }
-KilnResult KILN_CALL guard_raw_detour(KilnOwner, uintptr_t target, const KilnHookOrder* order, void* fn,
-                                      void** original, KilnHandle* out) {
-    ++detours;
-    detour_target = target;
-    detour_label = order && order->label.ptr ? std::string(order->label.ptr, order->label.len) : std::string();
-    detour_fn = fn;
-    if (detour_rc != KILN_OK)
-        return detour_rc;
-    *original = reinterpret_cast<void*>(&deliver_next);
-    *out = 77;
-    return KILN_OK;
+// The guard is a kiln.gate.functions subscription: a raw detour on DeliverEvents as well would hook it twice.
+unsigned raw_detours = 0;
+KilnResult KILN_CALL guard_raw_detour(KilnOwner, uintptr_t, const KilnHookOrder*, void*, void**, KilnHandle*) {
+    ++raw_detours;
+    return KILN_ERR_UNAVAILABLE;
 }
 KilnResult KILN_CALL guard_retiring(KilnOwner, KilnOwnerRetiringFn, void*, KilnHandle* out) {
     *out = 5;
@@ -1429,7 +1457,10 @@ std::string run_ready(fake_types::Catalog& catalog) {
     kitems::detail = "waiting for services";
     kitems::reason = KILN_CAP_REASON_NONE;
     kitems::client_actions.clear();
-    detours = 0;
+    for (const auto& sub : guard_subs()) // the run before's guard
+        gf_test_shim::detail::api_unsubscribe(sub.handle);
+    gf_test_shim::set_addr(deliver_gf::kStableId, deliver_known ? reinterpret_cast<uintptr_t>(deliver_code) : 0);
+    raw_detours = 0;
     guard_caps.clear();
     kitems::storage_ready();
     return kitems::detail;
@@ -1471,21 +1502,23 @@ void guard_ready_tests() {
         fake_types::Catalog c;
         guard_catalog(c);
         const auto why = run_ready(c);
-        CHECK(kitems::enabled && detours == 1 && detour_target == reinterpret_cast<uintptr_t>(deliver_code) &&
-              detour_label == "items/StorageClientGuard");
+        CHECK(kitems::enabled && one_guard_sub() && raw_detours == 0 &&
+              deliver_gf::address() == reinterpret_cast<uintptr_t>(deliver_code));
         CHECK(kitems::client_actions.size() == 9 && kitems::input_size == c.find("keen::ecs::PlayerInput")->size &&
               kitems::consumed_size == 36);
         if (!kitems::enabled)
             std::printf("  storage_ready left: %s\n", why.c_str());
-        // kiln-shroudlink hooks DeliverEvents later, in front of the registry's detour: nothing checks again, and the
-        // chain still reaches the rest of the chain (and the game) through the guard.
+        // kiln-shroudlink hooks DeliverEvents later, in front of the registry's detour: nothing checks again, and a
+        // DeliverEvents call still reaches the game, with the guard after it.
         deliver_state = KILN_CODE_FOREIGN;
         continued = 0;
-        if (detour_fn) {
-            auto guard = reinterpret_cast<uintptr_t(__fastcall*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t)>(detour_fn);
-            CHECK(guard(41, 0, 0, 0) == 42 && continued == 1 && kitems::enabled);
-        } else
-            CHECK(detour_fn != nullptr);
+        {
+            auto original = deliver_gf::set_fake([](void* st, uint64_t a, uint64_t b, uint64_t d) -> uint64_t {
+                return deliver_next(reinterpret_cast<uintptr_t>(st), a, b, d);
+            });
+            const auto r = deliver_gf::invoke_for_test(reinterpret_cast<void*>(uintptr_t{41}), 0, 0, 0);
+            CHECK(r.ok() && r.value == 42 && continued == 1 && kitems::enabled && one_guard_sub());
+        }
         deliver_state = KILN_CODE_MANAGED;
     }
     // 2. Each refusal says which check failed; the caps reason stays symbol-missing.
@@ -1496,7 +1529,7 @@ void guard_ready_tests() {
         client_hold = false;
         const auto why = run_ready(c);
         client_hold = true;
-        CHECK(!kitems::enabled && detours == 0 && kitems::reason == KILN_CAP_REASON_SYMBOL_MISSING &&
+        CHECK(!kitems::enabled && guard_subs().empty() && kitems::reason == KILN_CAP_REASON_SYMBOL_MISSING &&
               why == std::string(prefix) + "sigdb feature players.client_action_hold is off on this build");
         CHECK(!guard_caps.empty() && guard_caps.back().first == "items.storage" && guard_caps.back().second == why);
     }
@@ -1506,7 +1539,7 @@ void guard_ready_tests() {
         deliver_known = false;
         const auto why = run_ready(c);
         deliver_known = true;
-        CHECK(!kitems::enabled && detours == 0 && why == std::string(prefix) + "symbol missing: gameplay/DeliverEvents");
+        CHECK(!kitems::enabled && guard_subs().empty() && why == std::string(prefix) + "symbol missing: gameplay/DeliverEvents");
     }
     {
         // A Kiln detour placed over another module's patch (Kiln's E9 in front): refused, with the bytes Kiln saw and
@@ -1516,7 +1549,7 @@ void guard_ready_tests() {
         deliver_state = KILN_CODE_FOREIGN;
         const auto why = run_ready(c);
         deliver_state = KILN_CODE_MANAGED;
-        CHECK(!kitems::enabled && detours == 0 && has(why, prefix) && has(why, "gameplay/DeliverEvents") &&
+        CHECK(!kitems::enabled && guard_subs().empty() && has(why, prefix) && has(why, "gameplay/DeliverEvents") &&
               has(why, "outside Kiln's hook registry") && has(why, "live e9 10 20 30 40 90 48 83") &&
               has(why, "file 40 56 41 55 41 56 48 83") && has(why, "(in no module") &&
               has(why, "Remove that mod or loader"));
@@ -1546,7 +1579,7 @@ void guard_ready_tests() {
         std::memcpy(deliver_code, saved, 16);
         if (relay)
             VirtualFree(relay, 0, MEM_RELEASE);
-        CHECK(!kitems::enabled && detours == 0 && has(why, prefix) && has(why, "its jump leads into ") &&
+        CHECK(!kitems::enabled && guard_subs().empty() && has(why, prefix) && has(why, "its jump leads into ") &&
               has(why, ".exe+0x") && !has(why, "in no module") && has(why, "Remove that mod or loader") &&
               has(why, "restart") && has(why, "shroudlink's own core") && has(why, "live ff 25 00 00 00 00") &&
               has(why, "file 40 56 41 55 41 56 48 83"));
@@ -1558,32 +1591,36 @@ void guard_ready_tests() {
         deliver_state = KILN_CODE_UNKNOWN;
         const auto why = run_ready(c);
         deliver_state = KILN_CODE_MANAGED;
-        CHECK(!kitems::enabled && detours == 0 && has(why, "gameplay/DeliverEvents") && has(why, "could not be read"));
+        CHECK(!kitems::enabled && guard_subs().empty() && has(why, "gameplay/DeliverEvents") && has(why, "could not be read"));
     }
     {
         fake_types::Catalog c;
         guard_catalog(c, "itemAction");
         const auto why = run_ready(c);
-        CHECK(!kitems::enabled && detours == 0 && has(why, prefix) &&
+        CHECK(!kitems::enabled && guard_subs().empty() && has(why, prefix) &&
               has(why, "PlayerInput.fromClient has no itemAction"));
     }
     {
         fake_types::Catalog c;
         guard_catalog(c, nullptr, "weaponGemAction");
         const auto why = run_ready(c);
-        CHECK(!kitems::enabled && detours == 0 && has(why, "weaponGemAction") &&
+        CHECK(!kitems::enabled && guard_subs().empty() && has(why, "weaponGemAction") &&
               has(why, "no consumedWeaponGemAction in ServerConsumedPlayerInput"));
     }
     {
         fake_types::Catalog c;
         guard_catalog(c);
-        detour_rc = KILN_ERR_UNAVAILABLE;
+        const int attempts = gf_test_shim::state().entry_sub_attempts;
+        gf_test_shim::state().fail_nth_sub = gf_test_shim::state().sub_attempts + 1;
         const auto why = run_ready(c);
-        detour_rc = KILN_OK;
-        CHECK(!kitems::enabled && detours == 1 && has(why, "gameplay/DeliverEvents") &&
-              has(why, "raw_detour returned 3 (unavailable"));
+        gf_test_shim::state().fail_nth_sub = 0;
+        CHECK(!kitems::enabled && guard_subs().empty() && gf_test_shim::state().entry_sub_attempts == attempts + 1 &&
+              why == std::string(prefix) + "gameplay/DeliverEvents: kiln.gate.functions subscription failed");
         std::printf("  install: %s\n", why.c_str());
     }
+    for (const auto& sub : guard_subs())
+        gf_test_shim::detail::api_unsubscribe(sub.handle);
+    gf_test_shim::set_addr(deliver_gf::kStableId, 0);
     fake_api = saved_api;
     fake_caps = saved_caps;
     kitems::world_api = nullptr;
