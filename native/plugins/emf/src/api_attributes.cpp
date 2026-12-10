@@ -21,6 +21,7 @@ namespace kemf {
 namespace {
 
 bool is_server_world(EmfWorld* w) { return w && reinterpret_cast<uintptr_t>(w) == g_api->world(KILN_WORLD_SERVER); }
+bool is_world(EmfWorld* w, uintptr_t world) { return w && world && reinterpret_cast<uintptr_t>(w) == world; }
 
 // kiln.combat v2: the attribute functions are the last slots of the table.
 bool combat_has_attributes() {
@@ -85,10 +86,13 @@ bool api_attribute_get(EmfWorld* w, uint32_t entity, uint32_t attr, int32_t* out
 bool api_attribute_add(EmfWorld* w, uint32_t entity, uint32_t attr, int32_t delta) {
     Mod* m = caller_mod(_ReturnAddress());
     if (v26::is_progression_attribute(attr)) return level_attribute_add(m, w, entity, attr, delta);  // v22: kiln.progression
-    if (!is_server_world(w)) return refuse(m, "attribute_add", "server world only"), false;
+    const uint32_t session = server_session();  // before the world, as the core counts them
+    const uintptr_t world = g_api->world(KILN_WORLD_SERVER);
+    if (!is_world(w, world)) return refuse(m, "attribute_add", "server world only"), false;
     if (!combat_has_attributes()) return off(m, "attribute_add"), false;
     if (g_api->on_tick_thread()) return add_now(m, entity, attr, delta);
-    return post_tick([m, entity, attr, delta] { add_now(m, entity, attr, delta); });
+    return post_tick([m, entity, attr, delta] { add_now(m, entity, attr, delta); }, world, session,
+                    [m] { refuse(m, "attribute_add", "not applied: the world it was meant for is gone", true); });
 }
 
 }  // namespace

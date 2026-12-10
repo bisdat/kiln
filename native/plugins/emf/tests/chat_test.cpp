@@ -19,12 +19,17 @@ static Mod mod;
 Mod* caller_mod(const void*) { return &mod; }
 static std::string last_why;
 void unsupported(const Mod*, const char*, const char* why) { last_why = why; }
-void refuse(const Mod*, const char*, const char* why, bool) { last_why = why; }
-void mod_logf(const Mod*, int, const char*, ...) {}
+static bool last_once = false;
+void refuse(const Mod*, const char*, const char* why, bool once) { last_why = why; last_once = once; }
+static std::function<void()> on_log;  // runs once, inside the next mod_logf (a gap between a caller's checks and its queue call)
+void mod_logf(const Mod*, int, const char*, ...) {
+    if (auto f = std::move(on_log)) { on_log = nullptr; f(); }
+}
 static uint64_t clock_ms = 1000;
 uint64_t now_ms() { return clock_ms; }
 static uint32_t session_id = 1;
-uint32_t server_session() { return session_id; }
+static std::string reads;  // 'S' for each server_session() read, 'W' for each server world read: their order
+uint32_t server_session() { reads += 'S'; return session_id; }
 bool windows_want_frame() { return false; }
 void copy_cstr(char* dst, size_t cap, std::string_view s) {  // util.cpp's (Win32 file), cut between UTF-8 characters
     if (!dst || cap == 0) return;
@@ -46,11 +51,14 @@ static std::vector<KilnChatPlayer> roster;
 static std::vector<std::function<void()>> posted;
 static bool on_tick = true, post_ok = true;
 static uintptr_t server = 0x1000;
+static int world_reads = 0, swap_at = -1;  // from the swap_at'th server world read on, the world is 0x2000
 static KilnResult send_rc = KILN_OK, players_rc = KILN_OK;
 static unsigned enumerations = 0;
 static std::map<uint32_t, std::string> platform_names;  // kiln.players' record names by entity
 
+static std::function<void()> on_find;  // runs once, inside the next find_player (the same kind of gap)
 static KilnResult KILN_CALL find_player(KilnEntity entity, KilnChatPlayer* out) {
+    if (auto f = std::move(on_find)) { on_find = nullptr; f(); }
     for (const auto& p : roster) if (p.entity == entity && entity) { *out = p; return KILN_OK; }
     return KILN_ERR_NOT_FOUND;
 }
@@ -74,7 +82,8 @@ static KilnResult KILN_CALL say_by(KilnOwner owner, KilnEntity speaker, KilnStr 
 static KilnResult KILN_CALL send_old(KilnEntity to, KilnStr text, uint32_t* n) { return send_by(0, to, text, n); }
 static KilnResult KILN_CALL say_old(KilnEntity speaker, KilnStr text, KilnEntity to) { return say_by(0, speaker, text, to); }
 static void reset() {
-    sent.clear(); posted.clear(); last_why.clear(); g_notes.clear();
+    sent.clear(); posted.clear(); last_why.clear(); last_once = false; g_notes.clear();
+    on_log = nullptr; on_find = nullptr; reads.clear(); world_reads = 0; swap_at = -1;
     on_tick = post_ok = true; send_rc = players_rc = KILN_OK;
 }
 static void drain() {
@@ -86,7 +95,11 @@ static void drain() {
 
 int main() {
     KilnApi api{};
-    api.world = [](uint32_t kind) { return kind == KILN_WORLD_SERVER ? server : uintptr_t{0}; };
+    api.world = [](uint32_t kind) {
+        if (kind != KILN_WORLD_SERVER) return uintptr_t{0};
+        reads += 'W';
+        return swap_at >= 0 && world_reads++ >= swap_at ? uintptr_t{0x2000} : server;
+    };
     api.on_tick_thread = [] { return on_tick; };
     api.post = [](KilnOwner, KilnTaskFn fn, void* user) -> KilnResult {
         if (!post_ok) return KILN_ERR_UNAVAILABLE;
@@ -157,15 +170,82 @@ int main() {
     CHECK(api_chat_tell_ex(w, 1, "old session", 0));
     ++session_id;
     drain();
-    CHECK(sent.empty());
+    CHECK(sent.empty() && last_why == "not sent: the world it was meant for is gone");
     reset(); on_tick = false;
     CHECK(api_chat_broadcast_ex("old world", EMF_CHAT_SYSTEM));
     server = 0x2000;
     drain();
-    CHECK(sent.empty());
+    CHECK(sent.empty() && last_why == "not sent: the world it was meant for is gone");
     server = reinterpret_cast<uintptr_t>(w);
+
+    // The world and session the caller checked are the ones the call is queued for: a world or session that changes
+    // after the caller's checks (find_player, the log line) and before the queue call makes the line be dropped.
+    const char* gone = "not sent: the world it was meant for is gone";
+    reset(); on_tick = false;
+    on_find = [] { ++session_id; };
+    CHECK(api_chat_tell_ex(w, 1, "gap session", 0) && posted.size() == 1);
+    drain();
+    CHECK(sent.empty() && last_why == gone);
+    reset(); on_tick = false;
+    on_find = [] { server = 0x2000; };
+    CHECK(api_chat_tell_ex(w, 1, "gap world", 0) && posted.size() == 1);
+    drain();
+    CHECK(sent.empty() && last_why == gone);
+    server = reinterpret_cast<uintptr_t>(w);
+    reset(); on_tick = false;
+    on_log = [] { ++session_id; };
+    CHECK(api_chat_broadcast_ex("gap session", 0) && posted.size() == 1);
+    drain();
+    CHECK(sent.empty() && last_why == gone);
+    reset(); on_tick = false;
+    on_log = [] { server = 0x2000; };
+    CHECK(api_chat_broadcast_ex("gap world", 0) && posted.size() == 1);
+    drain();
+    CHECK(sent.empty() && last_why == gone);
+    server = reinterpret_cast<uintptr_t>(w);
+    // the session is read before the world, and once each
+    reset(); on_tick = false;
+    CHECK(api_chat_broadcast_ex("order", 0));
+    CHECK(reads.substr(0, 2) == "SW" && reads.find('W', 2) == std::string::npos);
+    drain();
     reset(); on_tick = false; post_ok = false;
     CHECK(!api_chat_tell(w, 1, "not queued") && posted.empty() && sent.empty());
+
+    // post_tick drops what was queued for another world or session instead of running it in the new one
+    // (damage here; attribute_add and the chat calls use the same queue).
+    KilnCombatApi combat{};
+    combat.header = {sizeof combat, KILN_COMBAT_VERSION};
+    static std::vector<KilnDamageRequest> hits;
+    combat.damage = [](KilnOwner, const KilnDamageRequest* r, uint64_t*) -> KilnResult { hits.push_back(*r); return KILN_OK; };
+    S.combat = &combat;
+    reset(); hits.clear(); on_tick = false;
+    CHECK(api_damage(w, 0, 5, 10) && hits.empty() && posted.size() == 1);
+    drain();
+    CHECK(hits.size() == 1 && hits[0].target == 5 && hits[0].amount == 10);  // the normal path still runs
+    reset(); hits.clear(); on_tick = false;
+    CHECK(api_damage(w, 0, 5, 10) && posted.size() == 1);
+    ++session_id;  // a new session in the same world
+    drain();
+    CHECK(hits.empty());
+    reset(); hits.clear(); on_tick = false;
+    CHECK(api_damage(w, 0, 5, 10) && posted.size() == 1);
+    server = 0x2000;  // another world
+    drain();
+    CHECK(hits.empty());
+    server = reinterpret_cast<uintptr_t>(w);
+    // damage reads the session, then the world, once each, and queues for that world even if the world read again
+    // (the same pointer reused, or another one) differs
+    reset(); hits.clear(); on_tick = false;
+    CHECK(api_damage(w, 0, 5, 10) && posted.size() == 1);
+    CHECK(reads == "SW");
+    drain();
+    reset(); hits.clear(); on_tick = false; swap_at = 1;  // the second world read already sees another world
+    CHECK(api_damage(w, 0, 5, 10) && posted.size() == 1);
+    drain();
+    CHECK(hits.empty());
+    CHECK(last_why == "not applied: the world it was meant for is gone" && last_once);
+    server = reinterpret_cast<uintptr_t>(w);
+    S.combat = nullptr;
 
     // A service refusal is returned, not reported as a delivered line or retried as a notice.
     reset(); send_rc = KILN_ERR_UNAVAILABLE;
