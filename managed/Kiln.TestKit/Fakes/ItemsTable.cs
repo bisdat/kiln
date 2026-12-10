@@ -704,7 +704,8 @@ internal static unsafe partial class ItemsTable
     {
         try
         {
-            if (info == null || info->Size < (uint)sizeof(ItemsAbi.Inventory) || count == null || (slots == null && capacity > 0))
+            // entity 0 is the native read's InvalidArgument (items.cpp t_read), not NotFound (kiln#253: a parked storage row's none holder)
+            if (entity == 0 || info == null || info->Size < (uint)sizeof(ItemsAbi.Inventory) || count == null || (slots == null && capacity > 0))
                 return FakeTables.InvalidArgument;
             *count = 0;
             if (Fake is not { } f || FakeTables.Off(ItemsFake.ReadFeature)) return FakeTables.Unavailable;

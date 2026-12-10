@@ -22085,6 +22085,57 @@
       ],
       "returns": "opaquePtr",
       "notes": "sret RootIdentity {item, name tag, description tag, present} in rcx. Its own physical link at content.itemShown's address, as the base's two raw hooks were."
+    },
+    {
+      "id": "preview.appearancePrefix",
+      "displayName": "Character Preview Appearance Records",
+      "side": "client",
+      "thread": "any",
+      "symbol": "preview/AppearancePrefix",
+      "callingConvention": "win64",
+      "stability": "service",
+      "modes": [
+        "observe",
+        "before",
+        "after"
+      ],
+      "capability": "visuals.colors_preview",
+      "doc": "Writes the 24 appearance records (one per resolved equipment slot) the stock character preview draws from, for kiln.visuals' preview colours (native/services/visuals/visuals.cpp). The equipment screen's producer (preview.localProducer, render) calls it right after visuals.resolveEquipmentVisuals with the same slot array; four other callers fill their own previews' buffers, so it is not tied to one thread.",
+      "stackArgs": 2,
+      "params": [
+        {
+          "name": "out",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "outMask",
+          "type": "opaquePtr",
+          "reg": "rdx"
+        },
+        {
+          "name": "characterSetup",
+          "type": "constOpaquePtr",
+          "reg": "r8"
+        },
+        {
+          "name": "selections",
+          "type": "constOpaquePtr",
+          "reg": "r9"
+        },
+        {
+          "name": "itemRegistry",
+          "type": "opaquePtr",
+          "reg": "stack0"
+        },
+        {
+          "name": "presetRegistry",
+          "type": "opaquePtr",
+          "reg": "stack1"
+        }
+      ],
+      "returns": "bool",
+      "notes": "The bool says whether every item lookup succeeded; each record stands alone and the producer does not test it. Records start zeroed (zero GUID = no model), so a non-zero GUID means this call wrote the record (docs/re/building.md 3.2.2)."
     }
   ]
 }

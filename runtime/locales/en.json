@@ -899,6 +899,32 @@
     "open_failed": "SET tools are unavailable; check the engine status."
   },
   "emf": {
+    "settings": {
+      "locked": "Change this in a world you host, or in the launcher.",
+      "not_changed": "Not changed: {why}",
+      "hint_key": "A key name, such as F3",
+      "hint_color": "A colour as #rrggbb",
+      "hint_text": "Up to {max} characters",
+      "hint_number": "A number",
+      "why_switch": "a switch takes on or off",
+      "why_number": "not a number",
+      "why_whole": "a whole number is needed",
+      "why_min": "below the minimum {min}",
+      "why_max": "above the maximum {max}",
+      "why_range": "out of range",
+      "why_choice": "not one of its choices",
+      "why_option": "not one of its options",
+      "why_text": "a text is needed",
+      "why_color": "a colour is #rrggbb",
+      "why_long": "too long",
+      "why_breaks": "no line breaks",
+      "why_control": "no control characters",
+      "why_quote": "no quotation marks",
+      "why_line": "this value cannot be sent as a command",
+      "why_write": "the command file could not be written ({why})",
+      "why_link": "the game's emf/commands.txt is a link or a folder",
+      "why_queued": "the game has not taken the earlier commands yet"
+    },
     "switch": {
       "next": "Switching it on or off takes effect at the next game start.",
       "profile_off": "Switched off in the profile: turn it on in the Kiln launcher (Profiles)",

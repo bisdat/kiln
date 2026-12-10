@@ -128,7 +128,7 @@ if (Visuals.ColorsAvailable && Capabilities.Is("saves.instance_data") && Capabil
 
 namespace DocSnippets.docs_services_visuals_5
 {
-#line 189 "docs/kiln/services/visuals.md"
+#line 195 "docs/kiln/services/visuals.md"
 public sealed record KeepChestColors(uint C0, uint C1, uint C2) : INetMessage<KeepChestColors>
 {
     public void Encode(NetWriter w) => w.UInt32(C0).UInt32(C1).UInt32(C2);

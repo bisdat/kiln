@@ -22,7 +22,9 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub const FILE_NAME: &str = "receipts.json";
+pub const BACKUP_NAME: &str = "receipts.json.bak";
 pub const FORMAT: u32 = 1;
+const IO_RETRY: std::time::Duration = std::time::Duration::from_millis(250);
 /// Nexus Mods' name for the game: the `destination` of a Nexus receipt.
 pub const NEXUS_DESTINATION: &str = "enshrouded";
 
@@ -212,35 +214,142 @@ pub fn path_of(dirs: &DataDirs) -> PathBuf {
     super::root_of(dirs).join(FILE_NAME)
 }
 
-/// Reads the file. Missing: an empty one. Written by a newer Kiln: an error (it is not rewritten by this one). Not
-/// readable as JSON: it is set aside as `receipts.json.unreadable` and an empty one is used; what is lost is
-/// provenance, so the mods it described read as unbound, which is the safe side.
-pub fn load(dirs: &DataDirs) -> Result<ReceiptFile> {
+/// `<data>/updates/receipts.json.bak`
+pub fn backup_path_of(dirs: &DataDirs) -> PathBuf {
+    super::root_of(dirs).join(BACKUP_NAME)
+}
+
+fn empty_file() -> ReceiptFile {
+    ReceiptFile { format: FORMAT, policy_version: POLICY_VERSION, ..Default::default() }
+}
+
+fn unsupported_format(path: &std::path::Path, found: u64) -> Error {
+    Error::new(
+        ErrorCode::Unsupported,
+        format!("{}: format {found} was written by another Kiln version (this one reads {FORMAT}); it is left as it is", path.display()),
+    )
+}
+
+/// The backup when it is a readable file of this format. One written by another Kiln version is an error like the
+/// main file's (recovering an empty file here would let the next write replace that newer backup).
+fn read_valid_backup(dirs: &DataDirs) -> Result<Option<ReceiptFile>> {
+    let bak = backup_path_of(dirs);
+    let Some(raw) = crate::util::read_bytes_with_retry(&bak, IO_RETRY).ok().flatten() else { return Ok(None) };
+    let text = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
+    if let Ok(serde_json::Value::Object(map)) = serde_json::from_slice::<serde_json::Value>(text) {
+        if let Some(found) = map.get("format").and_then(serde_json::Value::as_u64).filter(|f| *f != u64::from(FORMAT)) {
+            return Err(unsupported_format(&bak, found));
+        }
+    }
+    Ok(serde_json::from_slice::<ReceiptFile>(text).ok().filter(|f| f.format == FORMAT))
+}
+
+/// When typed deserialization fails, inspect raw JSON so a newer format version is never destroyed,
+/// and a `format == FORMAT` document with one bad or future entry salvages all remaining valid sources and receipts.
+fn inspect_unparseable(path: &std::path::Path, raw: &[u8]) -> Result<Option<(ReceiptFile, usize)>> {
+    let text = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_slice::<serde_json::Value>(text) else {
+        return Ok(None);
+    };
+    if let Some(found) = map.get("format").and_then(serde_json::Value::as_u64) {
+        if found != u64::from(FORMAT) {
+            return Err(unsupported_format(path, found));
+        }
+    } else {
+        return Ok(None);
+    }
+    let policy_version = map.get("policyVersion").and_then(serde_json::Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(POLICY_VERSION);
+    let mut dropped = 0usize;
+    let mut receipts = Vec::new();
+    if let Some(arr) = map.get("receipts").and_then(serde_json::Value::as_array) {
+        for item in arr {
+            match serde_json::from_value::<SourceReceipt>(item.clone()) {
+                Ok(r) => receipts.push(r),
+                Err(_) => dropped += 1,
+            }
+        }
+    }
+    let mut sources = Vec::new();
+    if let Some(arr) = map.get("sources").and_then(serde_json::Value::as_array) {
+        for item in arr {
+            match serde_json::from_value::<SourceRecord>(item.clone()) {
+                Ok(s) => sources.push(s),
+                Err(_) => dropped += 1,
+            }
+        }
+    }
+    if receipts.is_empty() && sources.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((ReceiptFile { format: FORMAT, policy_version, receipts, sources }, dropped)))
+}
+
+fn load_checked(dirs: &DataDirs) -> Result<(ReceiptFile, bool)> {
     let path = path_of(dirs);
-    match crate::util::read_json::<ReceiptFile>(&path) {
-        Ok(None) => Ok(ReceiptFile { format: FORMAT, policy_version: POLICY_VERSION, ..Default::default() }),
-        Ok(Some(f)) if f.format == FORMAT => Ok(f),
-        Ok(Some(f)) => Err(Error::new(ErrorCode::Unsupported, format!("{}: format {} was written by another Kiln version (this one reads {FORMAT}); it is left as it is", path.display(), f.format))),
-        Err(e) if e.code == ErrorCode::Parse => {
+    let Some(raw) = crate::util::read_bytes_with_retry(&path, IO_RETRY)? else {
+        if let Some(bak) = read_valid_backup(dirs)? {
+            crate::logs::launcher_note("updates", "receipts.json was missing; recovered saved mod sources from receipts.json.bak");
+            return Ok((bak, true));
+        }
+        return Ok((empty_file(), false));
+    };
+    let text = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
+    match serde_json::from_slice::<ReceiptFile>(text) {
+        Ok(f) if f.format == FORMAT => Ok((f, false)),
+        Ok(f) => Err(unsupported_format(&path, u64::from(f.format))),
+        Err(_) => {
+            if let Some((salvaged, dropped)) = inspect_unparseable(&path, &raw)? {
+                crate::logs::launcher_note(
+                    "updates",
+                    &format!("receipts.json had {dropped} unreadable entry(s); salvaged {} saved source(s) and {} receipt(s)", salvaged.sources.len(), salvaged.receipts.len()),
+                );
+                return Ok((salvaged, true));
+            }
             let aside = crate::util::with_suffix(&path, ".unreadable");
             let _ = std::fs::rename(&path, &aside);
-            Ok(ReceiptFile { format: FORMAT, policy_version: POLICY_VERSION, ..Default::default() })
+            if let Some(bak) = read_valid_backup(dirs)? {
+                crate::logs::launcher_note("updates", "receipts.json was damaged and set aside; recovered saved mod sources from receipts.json.bak");
+                return Ok((bak, true));
+            }
+            crate::logs::launcher_note("updates", "receipts.json was damaged and set aside with no valid backup");
+            Ok((empty_file(), false))
         }
-        Err(e) => Err(e),
     }
 }
 
+/// Reads the file. Missing: recovers from `receipts.json.bak` if valid, else an empty one. Written by a newer Kiln:
+/// an error (it is not rewritten or renamed by this one). Partially readable JSON of this format: salvages every valid
+/// saved source and receipt. Unreadable JSON: set aside as `receipts.json.unreadable`, recovering from
+/// `receipts.json.bak` when present, else using an empty one. A backup written by a newer Kiln is an error too.
+pub fn load(dirs: &DataDirs) -> Result<ReceiptFile> {
+    load_checked(dirs).map(|(f, _)| f)
+}
+
 /// One read-modify-write of the file, serialized across threads and processes. `f` returns whether it changed
-/// anything; the file is written only then.
+/// anything; the file is written only then (or when recovery restored/salvaged it).
 pub fn update<T>(dirs: &DataDirs, f: impl FnOnce(&mut ReceiptFile) -> (bool, T)) -> Result<T> {
     let _lock = super::lock(dirs)?;
-    let mut file = load(dirs)?;
+    let (mut file, needs_rewrite) = load_checked(dirs)?;
     let (changed, out) = f(&mut file);
-    if changed {
+    if changed || needs_rewrite {
+        let path = path_of(dirs);
+        if needs_rewrite && path.is_file() {
+            let aside = crate::util::with_suffix(&path, ".unreadable");
+            let _ = std::fs::copy(&path, &aside);
+        }
         file.format = FORMAT;
         file.policy_version = POLICY_VERSION;
         file.receipts.sort_by(|a, b| key(&a.library_ref).cmp(&key(&b.library_ref)));
-        crate::util::write_json_atomic(&path_of(dirs), &file)?;
+        let mut text = serde_json::to_string_pretty(&file)?;
+        text.push('\n');
+        let bytes = text.as_bytes();
+        crate::util::write_atomic_durable_exclusive_retry(&path, bytes, IO_RETRY)?;
+        // The backup is only ever this same content: one that could not be replaced is removed, so an older backup
+        // never brings back a source the player has since changed or removed.
+        let bak = backup_path_of(dirs);
+        if crate::util::write_atomic_durable_exclusive_retry(&bak, bytes, IO_RETRY).is_err() {
+            let _ = std::fs::remove_file(&bak);
+        }
     }
     Ok(out)
 }
@@ -485,5 +594,117 @@ mod tests {
         assert_eq!(keys(&schema["$defs"]["receipt"]), written(&json["receipts"][0]));
         assert_eq!(keys(&schema["$defs"]["source"]), written(&json["sources"][0]));
         assert_eq!(schema["$defs"]["receipt"]["additionalProperties"], false);
+    }
+
+    #[test]
+    fn corrupted_or_missing_receipts_recovers_manual_and_accepted_sources_from_backup() {
+        let (dirs, root) = tmp("recover-backup");
+        let now = 1_800_000_000;
+        let manual = UpdatesSpec::Github {
+            repository: "Example-Org/Custom-Mod".into(),
+            tag_pattern: "release-{version}".into(),
+            asset: Some("custom-{version}.zip".into()),
+            channel: crate::manifest::UpdateChannel::Prerelease,
+        };
+        set_manual_source(&dirs, ModKind::Eml, "custom-mod", &manual, false, now).unwrap();
+        update(&dirs, |f| {
+            f.accept(ModKind::Kiln, "remembered-mod", &github("author/remembered-mod"), SourceOrigin::Manifest, now);
+            (true, ())
+        }).unwrap();
+
+        // Simulate abrupt truncation / corruption of receipts.json during a launcher update or crash.
+        std::fs::write(path_of(&dirs), b"{\"format\": 1, \"sources\": [").unwrap();
+        let recovered = load(&dirs).unwrap();
+        assert_eq!(recovered.manual(ModKind::Eml, "custom-mod"), Some(&manual));
+        assert_eq!(recovered.source(ModKind::Kiln, "remembered-mod").unwrap().identity.destination, "author/remembered-mod");
+        assert!(crate::util::with_suffix(&path_of(&dirs), ".unreadable").exists());
+
+        // Subsequent read-only load and next update restore the primary file cleanly.
+        assert_eq!(load(&dirs).unwrap().manual(ModKind::Eml, "custom-mod"), Some(&manual));
+        update(&dirs, |_| (false, ())).unwrap();
+        let restored: ReceiptFile = crate::util::read_json(&path_of(&dirs)).unwrap().expect("primary receipts.json restored");
+        assert_eq!(restored.manual(ModKind::Eml, "custom-mod"), Some(&manual));
+        assert_eq!(restored.source(ModKind::Kiln, "remembered-mod").unwrap().identity.destination, "author/remembered-mod");
+
+        // Missing primary file with an intact backup also recovers.
+        std::fs::remove_file(path_of(&dirs)).unwrap();
+        let recovered = load(&dirs).unwrap();
+        assert_eq!(recovered.manual(ModKind::Eml, "custom-mod"), Some(&manual));
+        assert_eq!(recovered.source(ModKind::Kiln, "remembered-mod").unwrap().identity.destination, "author/remembered-mod");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn single_unrecognized_entry_salvages_remaining_sources_instead_of_wiping_file() {
+        let (dirs, root) = tmp("salvage");
+        std::fs::create_dir_all(super::super::root_of(&dirs)).unwrap();
+        let partial = serde_json::json!({
+            "format": 1,
+            "policyVersion": 2,
+            "receipts": [
+                {
+                    "libraryRef": {"kind": "future-engine", "id": "mystery", "version": "1.0.0", "hash": "kdh1:x"},
+                    "provider": "local", "destination": "", "modId": "mystery", "installedVersion": "1.0.0",
+                    "releaseId": null, "tag": null, "assetId": null, "artifactSha256": null,
+                    "fileChainId": null, "fileVersionId": null, "metadataSha256": null, "policyVersion": 2
+                }
+            ],
+            "sources": [
+                {
+                    "kind": "future-engine", "id": "mystery", "provider": "github",
+                    "destination": "other/mystery", "origin": "manual", "accepted": "2026-12-08T00:00:00Z"
+                },
+                {
+                    "kind": "eml", "id": "manual-mod", "provider": "github",
+                    "destination": "owner/manual-mod", "origin": "manual",
+                    "spec": {"provider": "github", "repository": "Owner/Manual-Mod", "tagPattern": "v{version}", "channel": "stable"},
+                    "accepted": "2026-12-08T00:00:00Z"
+                },
+                {
+                    "kind": "kiln", "id": "manifest-mod", "provider": "github",
+                    "destination": "author/manifest-mod", "origin": "manifest",
+                    "accepted": "2026-12-08T00:00:00Z"
+                }
+            ]
+        });
+        std::fs::write(path_of(&dirs), serde_json::to_vec_pretty(&partial).unwrap()).unwrap();
+
+        let salvaged = load(&dirs).unwrap();
+        assert_eq!(salvaged.manual(ModKind::Eml, "manual-mod"), Some(&github("Owner/Manual-Mod")));
+        assert_eq!(salvaged.source(ModKind::Kiln, "manifest-mod").unwrap().identity.destination, "author/manifest-mod");
+        // A second load before any update must still see the salvaged entries.
+        assert_eq!(load(&dirs).unwrap().manual(ModKind::Eml, "manual-mod"), Some(&github("Owner/Manual-Mod")));
+        // Next update rewrites the repaired file durably and keeps the original aside.
+        update(&dirs, |_| (false, ())).unwrap();
+        assert!(crate::util::with_suffix(&path_of(&dirs), ".unreadable").exists());
+        let rewritten: ReceiptFile = crate::util::read_json(&path_of(&dirs)).unwrap().expect("repaired receipts.json");
+        assert_eq!(rewritten.manual(ModKind::Eml, "manual-mod"), Some(&github("Owner/Manual-Mod")));
+        assert_eq!(rewritten.source(ModKind::Kiln, "manifest-mod").unwrap().identity.destination, "author/manifest-mod");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn newer_format_backup_is_never_replaced_when_the_main_file_is_missing() {
+        let (dirs, root) = tmp("newer-backup");
+        std::fs::create_dir_all(super::super::root_of(&dirs)).unwrap();
+        let newer = r#"{"format": 2, "policyVersion": 9, "sources": []}"#;
+        std::fs::write(backup_path_of(&dirs), newer).unwrap();
+        assert_eq!(load(&dirs).unwrap_err().code, ErrorCode::Unsupported);
+        assert_eq!(update(&dirs, |_| (true, ())).unwrap_err().code, ErrorCode::Unsupported);
+        assert_eq!(std::fs::read_to_string(backup_path_of(&dirs)).unwrap(), newer);
+        assert!(!path_of(&dirs).exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn newer_format_with_incompatible_entries_returns_unsupported_without_destroying_file() {
+        let (dirs, root) = tmp("newer-incompatible");
+        std::fs::create_dir_all(super::super::root_of(&dirs)).unwrap();
+        let newer = r#"{"format": 2, "policyVersion": 9, "sources": [{"kind": "future-engine", "id": "x"}]}"#;
+        std::fs::write(path_of(&dirs), newer).unwrap();
+        assert_eq!(load(&dirs).unwrap_err().code, ErrorCode::Unsupported);
+        assert_eq!(std::fs::read_to_string(path_of(&dirs)).unwrap(), newer);
+        assert!(!crate::util::with_suffix(&path_of(&dirs), ".unreadable").exists());
+        let _ = std::fs::remove_dir_all(root);
     }
 }

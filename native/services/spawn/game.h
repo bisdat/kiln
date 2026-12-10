@@ -106,6 +106,9 @@ bool entity_template(uint32_t id, Guid* out, uint32_t* parent = nullptr);
 bool templates(std::vector<TemplateRow>& out);
 // Every live server-world entity with its template. False if unreadable.
 bool entities(std::vector<EntityRow>& out);
+// Live server-world entity ids matching `tmpl` (filtered during the bitset walk, avoiding full-world copies). Tick
+// thread (i_find checks on_tick). False, with `out` empty, on a fault or a key/record mismatch: never a partial list.
+bool entities_by_template(const Guid& tmpl, std::vector<uint32_t>& out);
 // Diagnostics of the entity map: capacity, the map's own count field, occupied slots, key/record mismatches.
 std::string entity_map_stats();
 

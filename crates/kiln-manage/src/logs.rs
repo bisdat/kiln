@@ -187,7 +187,7 @@ fn strip_cr(bytes: &[u8]) -> String {
 /// `offset` None: the last `max_bytes` (default 256 KiB), starting at a line.
 pub fn read(game_dir: &Path, name: &str, offset: Option<u64>, max_bytes: Option<u64>) -> Result<LogChunk> {
     if !allowed(name) {
-        return Err(Error::invalid(format!("{name}: not a log file name")));
+        return Err(Error::invalid(format!("{name:?} is not a log file name: use a name from the list of logs.")));
     }
     let path = name.split('/').fold(game_dir.to_path_buf(), |p, c| p.join(c));
     let mut chunk = read_path(&path, offset, max_bytes)?;

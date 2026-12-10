@@ -240,7 +240,7 @@ pub fn save(dirs: &DataDirs, changed: &BTreeMap<String, CacheEntry>, limits: &BT
         file.limits = limits.clone();
     }
     let bytes = file.bounded_json()?;
-    crate::util::write_atomic(&path_of(dirs), &bytes)
+    crate::util::write_atomic_durable_exclusive_retry(&path_of(dirs), &bytes, std::time::Duration::from_millis(250))
 }
 
 #[cfg(test)]

@@ -23987,6 +23987,33 @@
           "returnSize": 0,
           "stackArgs": 0,
           "tapMasks": []
+        },
+        "preview.appearancePrefix": {
+          "id": 575,
+          "since": "0.1.8",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "preview/AppearancePrefix",
+          "modes": [
+            "observe",
+            "before",
+            "after"
+          ],
+          "taps": [],
+          "thread": "any",
+          "params": [
+            "out:opaquePtr@rcx",
+            "outMask:opaquePtr@rdx",
+            "characterSetup:constOpaquePtr@r8",
+            "selections:constOpaquePtr@r9",
+            "itemRegistry:opaquePtr@stack0",
+            "presetRegistry:opaquePtr@stack1"
+          ],
+          "returns": "bool",
+          "returnSize": 0,
+          "stackArgs": 2,
+          "tapMasks": []
         }
       },
       "retired": {},

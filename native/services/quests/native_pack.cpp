@@ -82,7 +82,7 @@ void ensure_layout() {
     qb::Layout l;
     if (!qb::resolve_layout(src, &l))
         for (const uint32_t part : {qb::kPartKnowledge, qb::kPartJournal, qb::kPartNpcs, qb::kPartTemplates, qb::kPartLines,
-                                    qb::kPartQueries, qb::kPartEvents})
+                                    qb::kPartQueries, qb::kPartEvents, qb::kPartItems})
             if (!l.has(part)) KW("%s: what needs it is off", l.refusal(part).c_str());
     qb::set_layout(l);
 }
@@ -1079,8 +1079,9 @@ void build_per_mod(const std::vector<qb::ModInput>& mods, const qb::GameData& ga
         if (stop) *stop = Stop{true, result.roster_refused ? StartStop::Roster : StartStop::Content, result.reason, result.stopped_mods};
         return;
     }
-    KI("native: %zu mod(s): %zu new knowledge object(s), %zu quest(s), %zu NPC(s) in the roster, %zu template(s), %zu text(s); per-mod boot rollback",
-        g_served.size(), result.knowledge, result.quests, result.npcs, result.templates, client ? result.texts : 0);
+    KI("native: %zu mod(s): %zu new knowledge object(s), %zu quest(s), %zu NPC(s) in the roster, %zu template(s), %zu text(s), "
+       "%zu tracked item row(s); per-mod boot rollback",
+        g_served.size(), result.knowledge, result.quests, result.npcs, result.templates, client ? result.texts : 0, result.item_rows);
 }
 
 // `left_out` (a boot generation): the required mods of `required` the build could not build whole. `stop`: set when
@@ -1207,6 +1208,11 @@ void build_locked(const std::vector<qb::ModInput>* prepared = nullptr, const std
     for (const qb::TemplateOut& t : p.templates)
         if (!put_resource(t.name.c_str(), t.guid, qb::kTypeTemplate, t.data, t.is_new ? KILN_ASSET_PUT_NEW : kLayoutOverride) && whole.empty())
             whole = "kiln.assets refused the built template " + t.name;
+    // the tracked items' rows (auto_item_rows): never a stop; refused, the items keep the backpack's "new" mark
+    qb::Guid gi;
+    qb::parse_guid(qb::kGuidItemKnowledge, &gi);
+    if (whole.empty() && !put_resource("ItemKnowledgeResource", gi, qb::kTypeItemKnowledge, p.res_items, kLayoutOverride))
+        KW("native: the mods' tracked items keep the backpack's \"new\" mark");
     // a refused part: the shared pack is not served as it was built (every mod's knowledge, journal and NPCs are in it)
     if (!whole.empty()) whole_stop(stop, whole, built(manifest_mods));
     else g_served = built(manifest_mods);
@@ -1251,9 +1257,10 @@ void build_locked(const std::vector<qb::ModInput>* prepared = nullptr, const std
             for (const std::string& j : p.content_recipes) define(KILN_CONTENT_RECIPES, j);
         }
     }
-    KI("native: %zu mod(s): %zu new knowledge object(s), %zu quest(s), %zu NPC(s) in the roster, %zu template(s), %d text(s); "
-       "GameKnowledgeResource %zu bytes served by kiln.assets",
-       mods.size(), p.knowledge.size(), p.quests.size(), p.npcs.size(), p.templates.size(), texts, p.res_knowledge.size());
+    KI("native: %zu mod(s): %zu new knowledge object(s), %zu quest(s), %zu NPC(s) in the roster, %zu template(s), %d text(s), "
+       "%zu tracked item row(s); GameKnowledgeResource %zu bytes served by kiln.assets",
+       mods.size(), p.knowledge.size(), p.quests.size(), p.npcs.size(), p.templates.size(), texts,
+       p.res_items.empty() ? size_t{0} : p.manifest.value("autoItemKnowledge", qb::ojson::object()).value("rows", size_t{0}), p.res_knowledge.size());
 }
 
 void build_once() {

@@ -1038,23 +1038,31 @@ KilnResult i_find(const KilnGuid* guid, KilnStr name_filter, KilnVec3 center, do
         if (!catalog::engine_loaded()) load_templates();
         for (const Guid& g : catalog::match_names(filter)) names.insert(g);
     }
-    std::vector<EntityRow> rows;
-    if (!game::entities(rows)) return KILN_ERR_UNAVAILABLE;
     std::vector<std::pair<double, uint32_t>> hits;
     const double c[3] = {center.x, center.y, center.z};
-    for (const EntityRow& e : rows) {
-        if (by_guid ? !(e.has_tmpl && e.tmpl == want) : (!filter.empty() && !(e.has_tmpl && names.count(e.tmpl))))
-            continue;
+    const auto add_hit = [&](uint32_t id) {
         double d = 0;
         if (radius > 0) {
             WorldTransform xf{};
-            if (!game::transform(e.id, &xf)) continue;
+            if (!game::transform(id, &xf)) return;
             double p[3];
             to_m(xf, p);
             d = dist2(p, c);
-            if (d > radius * radius) continue;
+            if (d > radius * radius) return;
         }
-        hits.emplace_back(d, e.id);
+        hits.emplace_back(d, id);
+    };
+    if (by_guid) {
+        std::vector<uint32_t> ids;
+        if (!game::entities_by_template(want, ids)) return KILN_ERR_UNAVAILABLE;
+        for (uint32_t id : ids) add_hit(id);
+    } else {
+        std::vector<EntityRow> rows;
+        if (!game::entities(rows)) return KILN_ERR_UNAVAILABLE;
+        for (const EntityRow& e : rows) {
+            if (!filter.empty() && !(e.has_tmpl && names.count(e.tmpl))) continue;
+            add_hit(e.id);
+        }
     }
     std::sort(hits.begin(), hits.end());
     if (count) *count = hits.size();

@@ -5,11 +5,43 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <new>
 #include <thread>
 #include <unordered_map>
 #include <vector>
+
+// Counts heap allocations made while g_count_allocs is set (the "no per-frame allocation" checks). Forwards to malloc/free,
+// so ASan/TSan still see every block.
+namespace {
+std::atomic<bool>   g_count_allocs{false};
+std::atomic<size_t> g_alloc_count{0};
+} // namespace
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete"  // free() of what our operator new malloc'ed, seen through inlining
+#endif
+void* operator new(size_t n) {
+    if (g_count_allocs.load(std::memory_order_relaxed)) g_alloc_count.fetch_add(1, std::memory_order_relaxed);
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void* operator new[](size_t n) { return operator new(n); }
+void* operator new(size_t n, const std::nothrow_t&) noexcept {
+    if (g_count_allocs.load(std::memory_order_relaxed)) g_alloc_count.fetch_add(1, std::memory_order_relaxed);
+    return std::malloc(n ? n : 1);
+}
+void* operator new[](size_t n, const std::nothrow_t& t) noexcept { return operator new(n, t); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, size_t) noexcept { std::free(p); }
+void operator delete[](void* p, size_t) noexcept { std::free(p); }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 namespace {
 
@@ -1475,6 +1507,7 @@ void test_color_copy_cap() {
     const kvis::VisualLayout layout = make_color_layout();
     kvis::ColorCopies copies;
     copies.set_clock(&test_clock);
+    g_test_now_ms = 1000;
     FakeWorld world;
     kvis::VisualMemOps mem{host_copy_in, host_copy_out, host_current_entity_id, host_item_registry_find, &world};
     FakeColorItem src{};
@@ -1491,6 +1524,33 @@ void test_color_copy_cap() {
     CHECK(copies.hit_cap());
     // An existing colour set still resolves at the cap.
     CHECK(copies.acquire(layout, mem, make_colors(5, 0, 0), &reg, &src) != nullptr);
+
+    // The refusals are reported, so an author can tell why a recolour shows the dye: the first poll after one reports at once
+    // with how many there were; then at most once per kColorCopyCapLogEveryMs, with the count since the last report; never
+    // for a colour set that resolved. (g_test_now_ms is the clock; polling takes no allocation.)
+    g_test_now_ms = 1000;
+    uint64_t refused = 0;
+    CHECK(copies.poll_cap_refusals(&refused));  // the one refusal above
+    CHECK_EQ(refused, 1u);
+    CHECK(!copies.poll_cap_refusals(&refused));  // nothing new
+    CHECK(copies.acquire(layout, mem, make_colors(6, 0, 0), &reg, &src) != nullptr);  // resolved: no refusal
+    CHECK(!copies.poll_cap_refusals(&refused));
+    for (int i = 0; i < 3; ++i) CHECK(copies.acquire(layout, mem, make_colors(0xf0000000u + i, 9, 9), &reg, &src) == nullptr);
+    g_test_now_ms = 1000 + kvis::kColorCopyCapLogEveryMs - 1;
+    CHECK(!copies.poll_cap_refusals(&refused));  // inside the window: held back, not lost
+    g_test_now_ms = 1000 + kvis::kColorCopyCapLogEveryMs;
+    CHECK(copies.poll_cap_refusals(&refused));
+    CHECK_EQ(refused, 3u);
+    CHECK(!copies.poll_cap_refusals(&refused));
+    g_test_now_ms = 1000 - 1;  // a clock read that is older than the last report (two threads): still inside the window
+    CHECK(copies.acquire(layout, mem, make_colors(0xf0000009u, 9, 9), &reg, &src) == nullptr);
+    CHECK(!copies.poll_cap_refusals(&refused));
+    g_test_now_ms = 1000;
+    g_alloc_count.store(0);
+    g_count_allocs.store(true);
+    for (int i = 0; i < 100; ++i) (void)copies.poll_cap_refusals(&refused);
+    g_count_allocs.store(false);
+    CHECK_EQ(g_alloc_count.load(), 0u);
     // A source that cannot be read makes nothing.
     copies.reset();
     world.fail_mem = true;
@@ -1530,6 +1590,268 @@ void test_color_copy_reclaim_clock_order() {
     g_test_now_ms = 1000;
 }
 
+
+// ---- preview colours: AppearancePrefix's records (docs/re/building.md 3.2.2) ----
+
+// An appearance record as a fake build lays it out: NOT the stock 0x58 layout, so the code can only be reading the layout.
+struct FakeRecord {
+    uint8_t  head[8];
+    uint8_t  guid[16];     // the model's GUID; zero = this slot draws no model
+    uint8_t  mid[20];
+    uint32_t color0;
+    uint32_t color1;
+    uint32_t color2;
+    uint8_t  has_colors;
+    uint8_t  tail[19];
+};
+
+constexpr uint32_t kSentinel = 0xdddddd00u;
+
+kvis::VisualLayout make_preview_layout() {
+    kvis::VisualLayout l = make_color_layout();
+    l.preview_valid = true;
+    l.preview_record_stride = static_cast<uint32_t>(sizeof(FakeRecord));
+    l.preview_record_count = 24;
+    l.preview_guid_off = static_cast<uint32_t>(offsetof(FakeRecord, guid));
+    l.preview_color_off[0] = static_cast<uint32_t>(offsetof(FakeRecord, color0));
+    l.preview_color_off[1] = static_cast<uint32_t>(offsetof(FakeRecord, color1));
+    l.preview_color_off[2] = static_cast<uint32_t>(offsetof(FakeRecord, color2));
+    l.preview_flag_off = static_cast<uint32_t>(offsetof(FakeRecord, has_colors));
+    return l;
+}
+
+// What AppearancePrefix leaves: a sentinel colour and no colours flag everywhere, a model GUID for slots 15..22 except `empty`.
+void fill_records(FakeRecord* r, uint32_t empty) {
+    std::memset(r, 0, 24 * sizeof(FakeRecord));
+    for (uint32_t j = 0; j < 24; ++j) {
+        r[j].color0 = kSentinel + j;
+        r[j].color1 = kSentinel + 0x100u + j;
+        r[j].color2 = kSentinel + 0x200u + j;
+        if (j >= 15 && j <= 22 && j != empty) r[j].guid[3] = static_cast<uint8_t>(0x40 + j);
+    }
+}
+
+bool record_untouched(const FakeRecord& r, uint32_t j) {
+    return r.color0 == kSentinel + j && r.color1 == kSentinel + 0x100u + j && r.color2 == kSentinel + 0x200u + j &&
+           r.has_colors == 0;
+}
+
+bool record_has(const FakeRecord& r, const KilnVisualColors& c) {
+    return r.color0 == c.color0 && r.color1 == c.color1 && r.color2 == c.color2 && r.has_colors == 1;
+}
+
+void test_preview_colors() {
+    const kvis::VisualLayout layout = make_preview_layout();
+    kvis::Store store;
+    store.color_copies().set_clock(&test_clock);
+    g_test_now_ms = 1000;
+    FakeWorld world;
+    kvis::VisualMemOps mem{host_copy_in, host_copy_out, host_current_entity_id, host_item_registry_find, &world};
+
+    FakeColorItem helm{}, chest{}, arms{}, legs{}, shield{}, dye_red{};
+    helm.base.item_id = 10;
+    chest.base.item_id = 20;
+    chest.color0 = 0x11111111u;
+    chest.is_set = 1;
+    arms.base.item_id = 30;
+    legs.base.item_id = 40;
+    shield.base.item_id = 50;
+    dye_red.base.item_id = 900;
+    dye_red.color0 = 0xff0000ffu;
+    dye_red.is_set = 1;
+    for (const FakeColorItem* p : {&helm, &chest, &arms, &legs, &shield, &dye_red}) world.items[p->base.item_id] = &p->base;
+
+    int ctx_a = 1, ctx_c = 3, reg = 5;
+    const uint32_t ent_a = 41, ent_c = 43;
+    world.ctx_entities[&ctx_a] = ent_a;
+    world.ctx_entities[&ctx_c] = ent_c;
+
+    auto base = [&](uint32_t idx, const FakeColorItem& it) {
+        world.base_slots[idx].item_id = it.base.item_id;
+        world.base_slots[idx].item_info = &it.base;
+    };
+    base(15, helm);
+    base(16, chest);
+    world.base_slots[16].dye_palette_item_id = dye_red.base.item_id;
+    world.base_slots[16].dye_item_info = &dye_red.base;
+    base(17, arms);
+    base(18, legs);
+    base(22, shield);
+
+    const KilnOwner owner = 8;
+    const KilnVisualColors green = make_colors(0xff00ff00u, 0xff010203u, 0x80405060u);
+    const KilnVisualColors pink = make_colors(0xffcc88ffu, 1u, 2u);
+    const KilnVisualColors blue = make_colors(0xffff0000u, 3u, 4u);
+    const KilnVisualColors yellow = make_colors(0xff00ffffu, 5u, 6u);
+    KilnVisualOverride ov_head = make_ov(ent_a, KILN_VISUAL_HEAD, KILN_VISUAL_KEEP, 0, 0, KILN_VISUAL_FLAG_COLORS);
+    KilnVisualOverride ov_upper = make_ov(ent_a, KILN_VISUAL_UPPER_BODY, KILN_VISUAL_KEEP, 0, 0, KILN_VISUAL_FLAG_COLORS);
+    KilnVisualOverride ov_arms = make_ov(ent_a, KILN_VISUAL_ARMS, KILN_VISUAL_KEEP, 0, 0, KILN_VISUAL_FLAG_CLEAR_DYE);
+    KilnVisualOverride ov_lower = make_ov(ent_a, KILN_VISUAL_LOWER_BODY, KILN_VISUAL_KEEP, 0, 0, KILN_VISUAL_FLAG_COLORS);
+    KilnVisualOverride ov_shield = make_ov(ent_a, KILN_VISUAL_SHIELD, KILN_VISUAL_KEEP, 0, 0, KILN_VISUAL_FLAG_COLORS);
+    CHECK_EQ(store.set_ex(owner, &ov_head, &green), KILN_OK);
+    CHECK_EQ(store.set_ex(owner, &ov_upper, &pink), KILN_OK);
+    CHECK_EQ(store.set(owner, &ov_arms), KILN_OK);               // shown, not coloured
+    CHECK_EQ(store.set_ex(owner, &ov_lower, &blue), KILN_OK);    // coloured, but its record will be empty
+    CHECK_EQ(store.set_ex(owner, &ov_shield, &yellow), KILN_OK);
+
+    kvis::GameVisualSlot out[24]{};
+    kvis::GameVisualSpan span{out, 24};
+    auto resolve = [&](const void* ctx, const kvis::VisualLayout& l) {
+        FakeResolveParams params{ctx, &reg};
+        uint32_t hide = 0, blend = 0;
+        std::memset(out, 0, sizeof(out));
+        store.apply_equipment_visuals(l, mem, &span, &hide, &blend, &params, fake_orig_resolve, &world);
+    };
+    FakeRecord records[24];
+
+    // The patch: coloured, shown slots with a model get their three colours and the flag; nothing else changes.
+    fill_records(records, /*empty=*/18);
+    resolve(&ctx_a, layout);
+    CHECK(out[16].dye_item_info != &dye_red.base);  // the world still draws the copy
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out), 3u);
+    CHECK(record_has(records[15], green));
+    CHECK(record_has(records[16], pink));
+    CHECK(record_has(records[22], yellow));
+    CHECK(record_untouched(records[17], 17));  // shown, never coloured
+    CHECK(record_untouched(records[18], 18));  // coloured, but the record draws no model
+    for (uint32_t j : {0u, 1u, 14u, 19u, 20u, 21u, 23u}) CHECK(record_untouched(records[j], j));
+    CHECK(records[15].guid[3] == 0x40 + 15);   // the bytes between are the producer's
+    // Used once: the next AppearancePrefix on this thread starts clean.
+    fill_records(records, 18);
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out), 0u);
+    CHECK(record_untouched(records[15], 15));
+
+    // Another array (a different preview's call) is not ours: nothing patched, and the stash is gone.
+    kvis::GameVisualSlot other[24]{};
+    resolve(&ctx_a, layout);
+    std::memcpy(other, out, sizeof(out));  // the same contents at another address: only the address tells them apart
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), other), 0u);
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out), 0u);
+    CHECK(record_untouched(records[16], 16));
+
+    // A slot whose item or dye pointer is no longer what was drawn (something changed the array in between) is skipped.
+    resolve(&ctx_a, layout);
+    out[16].item_info = &helm.base;
+    out[22].dye_item_info = &dye_red.base;
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out), 1u);
+    CHECK(record_has(records[15], green));
+    CHECK(record_untouched(records[16], 16));
+    CHECK(record_untouched(records[22], 22));
+    fill_records(records, 18);
+
+    // A later resolve for an entity with no overrides forgets the earlier colours (the world's own draws never leave a
+    // stash a preview could pick up).
+    resolve(&ctx_a, layout);
+    resolve(&ctx_c, layout);
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out), 0u);
+    CHECK(record_untouched(records[15], 15));
+    // ... even when that later resolve hands back exactly the pointers the coloured one did (so only the clear, not the
+    // per-slot comparison, can tell).
+    resolve(&ctx_a, layout);
+    const void* const keep_dye[3] = {out[15].dye_item_info, out[16].dye_item_info, out[22].dye_item_info};
+    world.base_slots[15].dye_item_info = keep_dye[0];
+    world.base_slots[16].dye_item_info = keep_dye[1];
+    world.base_slots[22].dye_item_info = keep_dye[2];
+    resolve(&ctx_c, layout);
+    CHECK(out[16].dye_item_info == keep_dye[1]);
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out), 0u);
+    world.base_slots[15].dye_item_info = nullptr;
+    world.base_slots[16].dye_item_info = &dye_red.base;
+    world.base_slots[22].dye_item_info = nullptr;
+    CHECK(record_untouched(records[15], 15));
+
+    // The stash is per thread: another thread's AppearancePrefix cannot take (or consume) this thread's colours.
+    resolve(&ctx_a, layout);
+    uint32_t other_thread = 99;
+    std::thread th([&] {
+        other_thread = kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out);
+    });
+    th.join();
+    CHECK_EQ(other_thread, 0u);
+    CHECK(record_untouched(records[15], 15));
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out), 3u);
+    fill_records(records, 18);
+
+    // discard drops the stash without writing (AppearancePrefix is not the call that follows).
+    resolve(&ctx_a, layout);
+    kvis::discard_preview_colors();
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out), 0u);
+
+    // Safe fallbacks: layout not valid (no stash is made), geometry that does not fit a record, a null buffer, unreadable
+    // memory. The preview then shows the dye, as before.
+    kvis::VisualLayout off = layout;
+    off.preview_valid = false;
+    resolve(&ctx_a, off);
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out), 0u);
+    CHECK_EQ(kvis::apply_preview_colors(off, mem, reinterpret_cast<uintptr_t>(records), out), 0u);
+    CHECK(record_untouched(records[15], 15));
+
+    kvis::VisualLayout bad = layout;
+    bad.preview_flag_off = bad.preview_record_stride;  // the byte would be outside the record
+    resolve(&ctx_a, bad);
+    CHECK_EQ(kvis::apply_preview_colors(bad, mem, reinterpret_cast<uintptr_t>(records), out), 0u);
+    bad = layout;
+    bad.preview_color_off[2] = bad.preview_record_stride - 2;
+    resolve(&ctx_a, bad);
+    CHECK_EQ(kvis::apply_preview_colors(bad, mem, reinterpret_cast<uintptr_t>(records), out), 0u);
+    bad = layout;
+    bad.preview_guid_off = bad.preview_record_stride - 8;
+    resolve(&ctx_a, bad);
+    CHECK_EQ(kvis::apply_preview_colors(bad, mem, reinterpret_cast<uintptr_t>(records), out), 0u);
+    bad = layout;
+    bad.preview_record_stride = kvis::kMaxPreviewRecordBytes + 1;
+    resolve(&ctx_a, bad);
+    CHECK_EQ(kvis::apply_preview_colors(bad, mem, reinterpret_cast<uintptr_t>(records), out), 0u);
+    CHECK(record_untouched(records[16], 16));
+
+    resolve(&ctx_a, layout);
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, 0, out), 0u);
+    resolve(&ctx_a, layout);
+    world.fail_mem = true;
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out), 0u);
+    world.fail_mem = false;
+    CHECK(record_untouched(records[16], 16));
+
+    // Slots past the record count are not patched (the count is the build's, 24 on every measured client).
+    kvis::VisualLayout few = layout;
+    few.preview_record_count = 16;
+    resolve(&ctx_a, few);
+    CHECK_EQ(kvis::apply_preview_colors(few, mem, reinterpret_cast<uintptr_t>(records), out), 1u);
+    CHECK(record_has(records[15], green));
+    CHECK(record_untouched(records[22], 22));
+    fill_records(records, 18);
+
+    // A colour set that got no copy (all kMaxColorCopies in use) is drawn with the dye in the world, so its preview record
+    // keeps the dye too: only a slot the world draws with a copy is stashed.
+    const KilnVisualColors fresh = make_colors(0xff123456u, 7u, 8u);
+    CHECK_EQ(store.set_ex(owner, &ov_head, &fresh), KILN_OK);
+    for (uint32_t i = 0; store.color_copies().count() < kvis::kMaxColorCopies; ++i) {
+        CHECK(store.color_copies().acquire(layout, mem, make_colors(0xa0000000u + i, 0, 0), &reg, &helm) != nullptr);
+    }
+    resolve(&ctx_a, layout);
+    CHECK(out[15].dye_item_info == nullptr);  // refused: the head keeps its (no) dye
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out), 2u);
+    CHECK(record_untouched(records[15], 15));
+    CHECK(record_has(records[16], pink));
+    CHECK(record_has(records[22], yellow));
+    fill_records(records, 18);
+    store.color_copies().reset();
+    CHECK_EQ(store.set_ex(owner, &ov_head, &green), KILN_OK);
+
+    // No allocation per frame: with the copies cached, a resolve and the patch allocate nothing.
+    resolve(&ctx_a, layout);
+    kvis::discard_preview_colors();
+    g_alloc_count.store(0);
+    g_count_allocs.store(true);
+    for (int i = 0; i < 100; ++i) {
+        resolve(&ctx_a, layout);
+        (void)kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out);
+        fill_records(records, 18);
+    }
+    g_count_allocs.store(false);
+    CHECK_EQ(g_alloc_count.load(), 0u);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1545,6 +1867,7 @@ int main(int argc, char** argv) {
         test_colors_apply_and_copies();
         test_color_copy_cap();
         test_color_copy_reclaim_clock_order();
+        test_preview_colors();
     }
     test_concurrent_rcu_reads_and_writes();
     if (g_failures > 0) {

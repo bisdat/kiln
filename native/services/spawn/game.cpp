@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "entity_scan.h"
 #include "game_functions/abilities.g.h"
 #include "game_functions/core.g.h"
 #include "game_functions/items.g.h"
@@ -356,12 +357,7 @@ bool seh_entity_template(uintptr_t storage, uint32_t id, Guid* out, uint32_t* pa
     }
 }
 
-struct EntityRaw {
-    uint32_t id;
-    uint32_t has;
-    uint32_t parent;
-    uint8_t guid[16];
-};
+using scan::EntityRaw;
 
 // Walks the entity map. Returns entries written (<= cap_out); *total = occupied slots; *bad = key/record mismatches.
 size_t seh_entities(uintptr_t storage, EntityRaw* out, size_t cap_out, size_t* total, size_t* bad, unsigned long* code) {
@@ -370,37 +366,26 @@ size_t seh_entities(uintptr_t storage, EntityRaw* out, size_t cap_out, size_t* t
         *bad = 0;
         const uintptr_t map = storage + static_cast<uintptr_t>(g_o.entity_map);
         const uint64_t cap = *reinterpret_cast<const uint64_t*>(storage + g_o.entity_cap);
-        if (cap == 0 || (cap & (cap - 1)) != 0 || cap > (1ull << 26)) {
-            *bad = 1;
-            return 0;
-        }
         const uint64_t* bits = *reinterpret_cast<uint64_t* const*>(map + kMapBits);
         const uint32_t* keys = *reinterpret_cast<uint32_t* const*>(map + kMapKeys);
         const uintptr_t* recs = *reinterpret_cast<uintptr_t* const*>(storage + g_o.entity_records);
-        size_t n = 0;
-        for (uint64_t i = 0; i < cap; ++i) {
-            if ((i & 63) == 0 && bits[i >> 6] == 0) {  // skip empty words (the map has 2^20 slots)
-                i += 63;
-                continue;
-            }
-            if (!((bits[i >> 6] >> (i & 63)) & 1)) continue;
-            const uintptr_t rec = recs[i];
-            if (!rec) continue;
-            ++*total;
-            const uint32_t id = keys[i];
-            if (*reinterpret_cast<const uint32_t*>(rec + g_o.rec_id) != id) {
-                ++*bad;
-                continue;
-            }
-            if (n >= cap_out) continue;
-            out[n].id = id;
-            out[n].parent = *reinterpret_cast<const uint32_t*>(rec + g_o.rec_parent);
-            const uintptr_t ti = *reinterpret_cast<const uintptr_t*>(rec + g_o.rec_template);
-            out[n].has = ti != 0;
-            for (int k = 0; k < 16; ++k) out[n].guid[k] = ti ? reinterpret_cast<const uint8_t*>(ti)[k] : 0;
-            ++n;
-        }
-        return n;
+        return scan::scan_all(bits, keys, recs, cap, g_o.rec_id, g_o.rec_parent, g_o.rec_template, out, cap_out, total, bad);
+    } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+size_t seh_entities_for_guid(uintptr_t storage, const uint8_t want[16], uint32_t* out, size_t cap_out, size_t* matched,
+                             size_t* bad, unsigned long* code) {
+    __try {
+        *matched = 0;
+        *bad = 0;
+        const uintptr_t map = storage + static_cast<uintptr_t>(g_o.entity_map);
+        const uint64_t cap = *reinterpret_cast<const uint64_t*>(storage + g_o.entity_cap);
+        const uint64_t* bits = *reinterpret_cast<uint64_t* const*>(map + kMapBits);
+        const uint32_t* keys = *reinterpret_cast<uint32_t* const*>(map + kMapKeys);
+        const uintptr_t* recs = *reinterpret_cast<uintptr_t* const*>(storage + g_o.entity_records);
+        return scan::scan_by_template(bits, keys, recs, cap, g_o.rec_id, g_o.rec_template, want, out, cap_out, matched, bad);
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
@@ -752,6 +737,29 @@ bool entities(std::vector<EntityRow>& out) {
         out.push_back(row);
     }
     return true;
+}
+
+bool entities_by_template(const Guid& tmpl, std::vector<uint32_t>& out) {
+    out.clear();
+    const uintptr_t s = storage_ptr();
+    if (!s || !g_have_entities) return false;
+    out.resize(256);
+    size_t matched = 0, bad = 0;
+    unsigned long code = 0;
+    for (int pass = 0; pass < 3; ++pass) {
+        const size_t n = seh_entities_for_guid(s, tmpl.b, out.data(), out.size(), &matched, &bad, &code);
+        if (code || bad) {
+            out.clear();
+            return false;
+        }
+        if (n == matched) {
+            out.resize(n);
+            return true;
+        }
+        out.resize(matched + 64);
+    }
+    out.clear();
+    return false;
 }
 
 namespace {

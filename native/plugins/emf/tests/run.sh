@@ -65,6 +65,56 @@ conf test_api_chat_on_chat "$here/../src/commands.cpp" "$out/conformance_util_te
 conf test_api_chat_v40 "$here/../src/api_v40.cpp"
 conf test_api_chat_helpers "$here/../src/api_game.cpp" "$here/../src/commands.cpp" "$here/../src/api_v40.cpp" \
     "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+# the v33 markers, v32 buffs and v34 map cases: the adapters are linked and called through fill_<area>() (fill_v40 for
+# world_to_screen) over fake kiln.markers, kiln.playerstate / kiln.abilities / kiln.spawn and kiln.map / kiln.ui
+conf test_api_markers "$here/../src/api_markers.cpp" "$here/../src/api_v40.cpp"
+conf test_api_buffs "$here/../src/buffs_model.cpp" "$here/../src/api_buffs.cpp" "$out/conformance_util_text.o"
+conf test_api_map "$here/../src/api_map.cpp"
+# the v18 attribute, v22 level and damage cases: api_attributes.cpp and api_level.cpp through fill_attributes() /
+# fill_level(), damage through api_game.cpp's fill_game(), over fake kiln.combat and kiln.progression
+conf test_api_attributes "$here/../src/api_attributes.cpp" "$here/../src/api_level.cpp" "$here/../src/api_game.cpp" \
+    "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+# the v13 settings cases: settings.cpp through fill_settings() over temporary ini and schema files (the Win32 gmtime_s
+# becomes gmtime_r; the production file has one unused helper, set_in)
+conf test_api_settings "-Dgmtime_s(t,s)=gmtime_r(s,t)" -I"$here/../../../third_party" -Wno-unused-function \
+    "$here/../src/settings.cpp" "$out/conformance_util_text.o"
+# the v20 teleport cases: api_game.cpp's teleport through fill_game() over a fake kiln.world
+conf test_api_teleport "$here/../src/api_game.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+# the v15 command_sender cases: commands.cpp's chat and commands.txt paths over a fake kiln.chat
+conf test_api_sender "$here/../src/commands.cpp" "$out/conformance_util_text.o"
+# the v23 change_component cases: api_components.cpp and the request queue of v26_model.cpp through fill_components()
+# over a fake kiln.world
+conf test_api_components "$here/../src/api_components.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+# the v38 door cases: api_doors.cpp through fill_doors() over a fake kiln.queries door service
+conf test_doors "$here/../src/api_doors.cpp"
+# the v39/v40 move-order cases: api_orders.cpp and orders_model.cpp through fill_orders() over fakes of kiln.creatures,
+# kiln.creature_control, kiln.spawn, kiln.world, kiln.types and kiln.build (the hit rules are stubs)
+conf test_move_orders "$here/../src/api_orders.cpp" "$here/../src/orders_model.cpp"
+# the v24 window and v26 picture cases: api_windows.cpp and v26_model.cpp through fill_windows() over a fake kiln.ui and PNG
+# files under a temporary folder (the wheel, the markers and the portrait worker are stubs)
+conf test_api_windows "$here/../src/api_windows.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+# the v21 world setting cases: api_game.cpp through fill_game() over a fake kiln.settings and kiln.saves, the kept values in a
+# temporary folder
+conf test_api_world_settings "$here/../src/api_game.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+# the v27 mod message cases: api_net.cpp and EMF's own net/ service through fill_net() over a fake kiln.client, kiln.chat and
+# kiln.hooks (loopback; the client link's test build, as net_test)
+conf test_api_net -DKEMF_NET_CLIENT_TEST "$here/../src/api_net.cpp" "$here/../src/api_net_client.cpp" "$here/../src/net/net_service.cpp"     "$here/../src/net/net_link.cpp" "$here/../src/net/net_line.cpp" "$here/../src/net/net_peers.cpp" "$out/conformance_util_text.o"
+# the v14 pattern, hook and game_build cases: api_hooks.cpp and api_core.cpp (game_build) through fill_hooks() / fill_core() over a
+# PE file under a temporary folder and a fake kiln.hooks. The Win32 calls they make about the exe and safetyhook are host
+# stand-ins (conformance/host_pe, found before tests/host), so this binary has its own include order and is not made by conf()
+g++ "${conf_flags[@]}" -D__fastcall= -I"$here/conformance/host_pe" "${conf_inc[@]}" -I"$here/../../../third_party"     "$here/conformance/test_api_patterns.cpp" "$here/../src/api_hooks.cpp" "$here/../src/api_core.cpp" "$out/conformance_util_text.o"     "$out/conformance_doctest_main.o" -Wl,--gc-sections -o "$out/conformance_test_api_patterns"
+"$out/conformance_test_api_patterns"
+# EMF's main API file (test_api.cpp, 63 cases) as conformance checks, split by area over five binaries (kiln#215): the programs
+# and events (api_events.cpp over a fake kiln.world), the items (api_game.cpp and api_text.cpp over fake kiln.items and
+# kiln.content), spawn, destroy and saves (api_spawn.cpp and api_game.cpp), the commands, wheel, notes and HUD (commands.cpp,
+# api_wheel.cpp and api_game.cpp over a fake kiln.ui); the worlds, components, ticks and signatures (api_core.cpp and
+# api_hooks.cpp) have their own g++ line like test_api_patterns: the Win32 stand-ins of conformance/host_pe come first
+conf test_api_core_events "$here/../src/api_events.cpp" "$out/conformance_util_text.o"
+conf test_api_core_items "$here/../src/api_game.cpp" "$here/../src/api_text.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+conf test_api_core_spawn "$here/../src/api_game.cpp" "$here/../src/api_spawn.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+conf test_api_core_ui "$here/../src/api_game.cpp" "$here/../src/api_wheel.cpp" "$here/../src/commands.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+g++ "${conf_flags[@]}" -D__fastcall= -I"$here/conformance/host_pe" "${conf_inc[@]}" -I"$here/../../../third_party"     "$here/conformance/test_api_core.cpp" "$here/../src/api_hooks.cpp" "$here/../src/api_core.cpp" "$out/conformance_util_text.o"     "$out/conformance_doctest_main.o" -Wl,--gc-sections -o "$out/conformance_test_api_core"
+"$out/conformance_test_api_core"
 # on_chat's waiting lines through the production commands.cpp: the overflow warning is logged once per burst.
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread \
     -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \

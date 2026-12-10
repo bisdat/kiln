@@ -19,8 +19,9 @@ pub struct LauncherMcp {
 
 pub const INSTRUCTIONS: &str = "Tools for the player's own Kiln Launcher (Kiln: the mod framework for Enshrouded) on this PC: its games, \
     profiles, mods, logs, crash reports, support report summary, local dedicated servers, saves and mod updates: to read them and \
-    to change them as the launcher's buttons do. Start with `status`. Logs and reports come redacted (<home>, <user>, <steamid>, <ip>...). \
-    Long jobs answer with a task id: poll `task_get`. Tools that remove or overwrite need \"confirm\": true and the player's Yes in the \
+    to change them as the launcher's buttons do. Start with `status`. Answers carry the launcher's real data as the player's own pages \
+    show it: folders and file paths, the user name, Steam ids, addresses, links and logs as they are on disk (passwords, tokens and keys \
+    show as <secret>). Long jobs answer with a task id: poll `task_get`. Tools that remove or overwrite need \"confirm\": true and the player's Yes in the \
     launcher; mods and packages not built on this PC need the player's Yes there too (it may take them a moment to answer). This server \
     never launches the game, never reads account sign-ins or keys, and never reaches remote or rented servers.";
 

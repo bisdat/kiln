@@ -39,6 +39,7 @@ template<class T> size_t retained_bytes(const T& before) {
 struct Store {
     struct Layer { uint64_t owner; Guid guid; uint32_t type; Bytes bytes; };
     Bytes original = base();
+    Bytes items_original;  // the game's ItemKnowledgeResource when a test sets it (auto_knowledge_test.cpp); empty: none
     std::vector<Layer> layers;
     uint64_t next_owner = 0;
     bool corrupt_restore = false, foreign_write = false;
@@ -47,7 +48,10 @@ struct Store {
         b.game.read = [this](const Guid& guid, uint32_t type, const uint8_t** p, size_t* n) {
             for (auto it = layers.rbegin(); it != layers.rend(); ++it)
                 if (it->guid == guid && it->type == type) { *p = it->bytes.data(); *n = it->bytes.size(); return true; }
-            Guid knowledge; parse_guid(kGuidKnowledge, &knowledge);
+            Guid knowledge, items; parse_guid(kGuidKnowledge, &knowledge); parse_guid(kGuidItemKnowledge, &items);
+            if (guid == items && type == kTypeItemKnowledge && !items_original.empty()) {
+                *p = items_original.data(); *n = items_original.size(); return true;
+            }
             if (guid != knowledge || type != kTypeKnowledge) return false;
             *p = original.data(); *n = original.size(); return true;
         };

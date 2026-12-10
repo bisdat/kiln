@@ -31,6 +31,10 @@ test("the switch, the token and the setup are found by their words", () => {
   expect(on).toMatchObject({ section: "advanced", label: "Let AI assistants manage Kiln" });
   expect(on.words).toEqual(expect.arrayContaining(["MCP", "Claude", "AI", "assistant"]));
   expect(on.more).toContain("never");
+  // (0.2.0-dev.32.36) no promise of hiding: the assistant sees the launcher's data as it is; saved or sent reports still hide it
+  expect(on.more).toContain("are not hidden from it");
+  expect(on.more).toContain("support reports you save or send still hide them");
+  expect(on.more).not.toContain("addresses hidden");
   expect(rows[1].label).toBe("Access token");
   expect(rows[1].words).toEqual(expect.arrayContaining(["Rotate"]));
   expect(rows[2].label).toBe("Connect an assistant");

@@ -8,7 +8,7 @@ Kiln's catalog of the game functions a mod may call or hook, and of the points i
 - C ABI service: `kiln.gate.functions` (`kiln_gate_functions.h`)
 - C++20 typed bindings: `game_functions/<area>.g.h` or `game_functions.g.h` (`namespace kiln::gate::functions`)
 - C#: `Kiln.GameFunctions` (Kiln.Hooks) and `Registries.GameFunctions` (Kiln.Registry)
-- Listed: the service and advanced tiers (309 functions). Internal-tier functions are Kiln's own and are not listed.
+- Listed: the service and advanced tiers (310 functions). Internal-tier functions are Kiln's own and are not listed.
 
 How to read it: **Stages** are the ways a mod may use a function (call it; observe, before, after, cancel or override its entry). **Thread** is the game thread it runs on. **Arguments** give each argument's zero-based position, the accessor that reads it from a hooked call (`ArgInt`, `ArgF32`, `ArgF64`) and its kind. A tap's **write_mask** is the set it may change, as `GameFunctionTapInfo.WriteMask` reports it; 0 means observe only.
 
@@ -327,6 +327,7 @@ How a hooked call runs: the before handlers (highest priority first, then in sub
 | `players.skillUiRebuild` | Players: Skill Tree UI Rebuild | both | any | service | call | `players.skills` | - |
 | `players.skillTreeConnected` | Players: Skill Tree Connected Check | both | any | service | call | `players.skills` | - |
 | `tools.rootIdentity` | Tools: Root Identity | client | clientMain | service | before, after, cancel | `tools.identity` | - |
+| `preview.appearancePrefix` | Character Preview Appearance Records | client | any | service | observe, before, after | `visuals.colors_preview` | - |
 
 ## Functions in detail
 
@@ -3824,4 +3825,15 @@ Resolves the display identity of an item in client UI, for kiln.tools' family ro
 - Stages: before, after, cancel
 - Arguments: 0 `out`: return buffer (ArgInt), 1 `item`: read-only pointer (ArgInt)
 - Returns: pointer
+
+### `preview.appearancePrefix`
+
+Writes the 24 appearance records (one per resolved equipment slot) the stock character preview draws from, for kiln.visuals' preview colours. The equipment screen's producer (preview.localProducer, render) calls it right after visuals.resolveEquipmentVisuals with the same slot array; four other callers fill their own previews' buffers, so it is not tied to one thread.
+
+- Stable id: `0x0036023f`
+- Side and thread: client, any
+- Tier: service; capability: `visuals.colors_preview`
+- Stages: observe, before, after
+- Arguments: 0 `out`: pointer (ArgInt), 1 `outMask`: pointer (ArgInt), 2 `characterSetup`: read-only pointer (ArgInt), 3 `selections`: read-only pointer (ArgInt), 4 `itemRegistry`: pointer (ArgInt), 5 `presetRegistry`: pointer (ArgInt)
+- Returns: bool
 

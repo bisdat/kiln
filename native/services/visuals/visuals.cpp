@@ -12,6 +12,7 @@
 #include "../owner_retire.h"
 #include "game_functions/content.g.h"
 #include "game_functions/items.g.h"
+#include "game_functions/preview.g.h"
 #include "game_functions/visuals.g.h"
 #include "game_functions/world.g.h"
 #include "services/kiln_caps.h"
@@ -178,6 +179,52 @@ bool resolve_color_layout(const KilnTypesApi* types, kvis::VisualLayout* out) {
     for (int i = 0; i < 3; ++i) out->color_off[i] = color_off[i];
     out->color_is_set_off = is_set_off;
     out->colors_valid = true;
+    return true;
+}
+
+// visuals.colors_preview: the geometry of the stock preview's appearance record, from sigdb (docs/re/building.md 3.2.2).
+// The displacements are signed bytes relative to the producer's record cursor (preview/prefix.base): the GUID, colours 0 and
+// 1 and the 'has colours' byte at base + disp, colour 2 at the cursor itself. The producer reads the item's own colours from
+// ItemInfo fields sigdb pins; they must be the fields kiln.types names (the colour copies write those), else the preview and
+// the world would not be drawing from the same data. Needs the colour layout and slot_count first. False leaves `out` as it was.
+bool resolve_preview_layout(kvis::VisualLayout* out) {
+    uint32_t stride = 0, count = 0, sel_stride = 0, base = 0, guid_d = 0, c0_d = 0, c1_d = 0, flag_d = 0;
+    uint32_t i0 = 0, i1 = 0, i2 = 0, iset = 0;
+    if (!out || !out->colors_valid || out->slot_count == 0) return false;
+    if (!cst("preview/prefix.stride", &stride) || !cst("preview/selection.count", &count) ||
+        !cst("preview/selection.stride", &sel_stride) || !cst("preview/prefix.base", &base) ||
+        !cst("preview/prefix.guid_disp", &guid_d) || !cst("preview/prefix.color0_disp", &c0_d) ||
+        !cst("preview/prefix.color1_disp", &c1_d) || !cst("preview/prefix.flag_disp", &flag_d) ||
+        !cst("preview/item.color0", &i0) || !cst("preview/item.color1", &i1) || !cst("preview/item.color2", &i2) ||
+        !cst("preview/item.color_set", &iset)) {
+        return false;
+    }
+    // One record per resolved slot, read from the array the resolve filled.
+    if (sel_stride != sizeof(kvis::GameVisualSlot) || count != out->slot_count) return false;
+    if (stride == 0 || stride > kvis::kMaxPreviewRecordBytes || base >= stride) return false;
+    if (guid_d > 0xff || c0_d > 0xff || c1_d > 0xff || flag_d > 0xff) return false;
+    if (i0 != out->color_off[0] || i1 != out->color_off[1] || i2 != out->color_off[2] || iset != out->color_is_set_off) {
+        return false;
+    }
+    auto at = [&](uint32_t disp, uint32_t* o) {
+        const int64_t v = static_cast<int64_t>(base) + static_cast<int8_t>(static_cast<uint8_t>(disp));
+        if (v < 0 || v >= static_cast<int64_t>(stride)) return false;
+        *o = static_cast<uint32_t>(v);
+        return true;
+    };
+    uint32_t guid = 0, c0 = 0, c1 = 0, flag = 0;
+    if (!at(guid_d, &guid) || !at(c0_d, &c0) || !at(c1_d, &c1) || !at(flag_d, &flag)) return false;
+    const uint32_t c2 = base;
+    if (guid + sizeof(kvis::VisualGuid) > stride || c0 + 4 > stride || c1 + 4 > stride || c2 + 4 > stride || flag + 1 > stride) {
+        return false;
+    }
+    out->preview_record_stride = stride;
+    out->preview_record_count = count;
+    out->preview_guid_off = guid;
+    out->preview_color_off[0] = c0;
+    out->preview_color_off[1] = c1;
+    out->preview_color_off[2] = c2;
+    out->preview_flag_off = flag;
     return true;
 }
 
@@ -491,6 +538,18 @@ void on_equipment_before(gf::visuals::resolveEquipmentVisuals::BeforeEvent& ev) 
     }
 }
 
+// A recolour that shows its dye because Kiln's colour copies are all in use says so in the log (once, then at most once a
+// minute): without it an author sees only "my colours do not draw". One atomic load when nothing was refused.
+void log_color_cap_refusals() {
+    uint64_t refused = 0;
+    if (!g_store.color_copies().poll_cap_refusals(&refused)) return;
+    logf(KILN_LOG_WARN,
+         "visuals: %llu colour set(s) were not drawn: %zu colour copies are in use (the limit; a copy is freed %llu s after its "
+         "last use). Those slots show their dye or the item's own colours. Fewer distinct colours at once avoids it.",
+         static_cast<unsigned long long>(refused), kvis::kMaxColorCopies,
+         static_cast<unsigned long long>(kvis::kColorCopyGraceMs / 1000));
+}
+
 void on_equipment_after(gf::visuals::resolveEquipmentVisuals::AfterEvent& ev) {
     if (t_eq_depth == 0) return;
     const EquipmentFrame& top = t_eq_stack[t_eq_depth - 1];
@@ -503,6 +562,20 @@ void on_equipment_after(gf::visuals::resolveEquipmentVisuals::AfterEvent& ev) {
     g_store.finish_equipment_visuals(
         g_layout, kLiveMemOps, ev.outSlots, static_cast<uint32_t*>(ev.inOutHideMask),
         static_cast<uint32_t*>(ev.optOutBlendMask), ev.params, pending);
+    log_color_cap_refusals();
+}
+
+// preview.appearancePrefix AFTER (out records, out blend mask, CharacterSetup, selections, item and preset registries): the
+// stock preview's producer. After the real function wrote the records, the colours the world drew for the same array go
+// in. Patching does not depend on the returned bool (it says whether every lookup succeeded; each record stands alone).
+// Unwinding (it threw or faulted) or cancelled (the original never ran): the records hold no result of this call, so
+// nothing is patched; this thread's stash is dropped (plain thread-local stores, no game memory).
+void on_appearance_prefix_after(gf::preview::appearancePrefix::AfterEvent& ev) {
+    if (ev.unwinding() || ev.cancelled()) {
+        kvis::discard_preview_colors();
+        return;
+    }
+    (void)kvis::apply_preview_colors(g_layout, kLiveMemOps, reinterpret_cast<uintptr_t>(ev.out), ev.selections);
 }
 
 void on_resolve_spawn_entity_mid(gf::visuals::resolveSpawnEntity::tap_resolveMid::ModifyEvent& ev) {
@@ -699,6 +772,26 @@ void KILN_CALL on_ready(void*) {
         logf(KILN_LOG_WARN, "visuals: ItemInfo.itemColorCombinationSetup reflection incomplete; custom colours inactive");
     }
 
+    // visuals.colors_preview: preview.appearancePrefix's AFTER is subscribed together with the equipment subscriber (just
+    // before it, so the stash the equipment AFTER leaves always has its consumer) and goes out with it when the equipment
+    // subscription fails. Without the equipment subscriber nothing is stashed for it to use.
+    bool        preview_installed = false;
+    std::string preview_why;
+    uint32_t    preview_reason = KILN_CAP_REASON_SYMBOL_MISSING;
+    bool        preview_ready = false;  // the layout fits: subscribe with the equipment subscriber
+    const bool  preview_wanted = feat("visuals.colors_preview") && !kiln_caps_held(g_caps, ks("visuals.colors_preview"));
+    if (preview_wanted) {
+        if (!colors_layout_ok) {
+            preview_why = "keen::ItemInfo.itemColorCombinationSetup is missing from kiln.types";
+        } else if (!gf::preview::appearancePrefix::is_resolved()) {
+            preview_why = "preview/AppearancePrefix did not resolve";
+        } else if (!resolve_preview_layout(&g_layout)) {
+            preview_why = "the preview's appearance record does not match the item colour layout or the resolved slots";
+        } else {
+            preview_ready = true;
+        }
+    }
+
     bool eq_installed = false;
     bool glider_installed = false;
     std::string detail;
@@ -712,8 +805,24 @@ void KILN_CALL on_ready(void*) {
             detail += "eq:layout/sym missing; ";
         } else {
             g_layout.equipment_valid = true;
+            // visuals.colors_preview first: preview_valid is set while nothing reads it yet (the equipment AFTER stashes only
+            // with it set), and a failed preview subscribe clears it before the equipment subscriber goes in.
+            gf::Subscription sub_prefix;
+            if (preview_ready) {
+                g_layout.preview_valid = true;
+                sub_prefix = gf::preview::appearancePrefix::after(
+                    g_owner, &on_appearance_prefix_after, 0, 0, "visuals/AppearancePrefix");
+                if (!sub_prefix) {
+                    g_layout.preview_valid = false;
+                    preview_why = "hook failed (rc=" + std::to_string(sub_prefix.status()) + ")";
+                    preview_reason = KILN_CAP_REASON_FAULTED;
+                    logf(KILN_LOG_WARN, "visuals: AppearancePrefix hook failed (%s); the preview shows the dye",
+                         preview_why.c_str());
+                }
+            }
             // Subscribe after before before so an in-flight call can never leave t_eq_stack unmatched
-            // (and partial-failure rollback unsubscribes before before after).
+            // (and partial-failure rollback unsubscribes before before after, then the preview's AFTER: the locals
+            // go out of scope in reverse order).
             auto sub_after = gf::visuals::resolveEquipmentVisuals::after(
                 g_owner, &on_equipment_after, 0, 0, "visuals/ResolveEquipmentVisuals");
             auto sub_before =
@@ -726,6 +835,12 @@ void KILN_CALL on_ready(void*) {
                 eq_installed = true;
                 logf(KILN_LOG_INFO, "visuals: hooked ResolveEquipmentVisuals at 0x%llx",
                      static_cast<unsigned long long>(gf::visuals::resolveEquipmentVisuals::address()));
+                if (sub_prefix) {
+                    sub_prefix.detach();
+                    preview_installed = true;
+                    logf(KILN_LOG_INFO, "visuals: hooked AppearancePrefix at 0x%llx (preview colours)",
+                         static_cast<unsigned long long>(gf::preview::appearancePrefix::address()));
+                }
             } else {
                 g_layout.equipment_valid = false;
                 const KilnResult rc = !sub_after ? sub_after.status() : sub_before.status();
@@ -828,6 +943,19 @@ void KILN_CALL on_ready(void*) {
         report_cap("visuals.colors", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_SYMBOL_MISSING,
                    "keen::ItemInfo.itemColorCombinationSetup is missing from kiln.types");
         detail += "colors:reflection missing; ";
+    }
+
+    // visuals.colors_preview: the preview draws custom colours when both subscribers are in. Without the equipment
+    // subscriber nothing is stashed for the preview's AFTER to use, so it was not kept.
+    if (preview_ready && !eq_installed) {
+        preview_why = "the ResolveEquipmentVisuals hook is not active";
+        preview_reason = KILN_CAP_REASON_FAULTED;
+    }
+    if (preview_installed) {
+        report_cap("visuals.colors_preview", KILN_CAP_AVAILABLE, KILN_CAP_REASON_NONE, "");
+    } else if (preview_wanted) {
+        report_cap("visuals.colors_preview", KILN_CAP_UNAVAILABLE, preview_reason, preview_why.c_str());
+        detail += "colors_preview:off; ";
     }
 
     if (eq_installed && glider_installed) {

@@ -23,13 +23,13 @@
             "visuals/ResolveEquipmentVisuals",
             "visuals/ResolveSpawnEntityMid"
           ],
-          "at": "native/services/visuals/visuals.cpp:717"
+          "at": "native/services/visuals/visuals.cpp:826"
         }
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:868",
+        "native/services/visuals/visuals.cpp:996",
         "native/core/abi/services/kiln_visuals.h:27",
-        "native/services/visuals/visuals.cpp:850",
+        "native/services/visuals/visuals.cpp:978",
         "managed/services/Kiln.Visuals/VisualsNative.cs:10"
       ],
       "confidence": "checked",
@@ -52,7 +52,7 @@
         {
           "symbol": "visuals/ResolveEquipmentVisuals",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:717"
+          "at": "native/services/visuals/visuals.cpp:826"
         }
       ],
       "writes": [
@@ -61,14 +61,14 @@
           "via": [
             "visuals/ResolveEquipmentVisuals"
           ],
-          "at": "native/services/visuals/visuals_core.cpp:713"
+          "at": "native/services/visuals/visuals_core.cpp:777"
         },
         {
           "what": "ResolvedVisualSlot entries (armor 15..19, shield 22, mainhand 23) and recomputed hideMask / blendShapeMask",
           "via": [
             "visuals/ResolveEquipmentVisuals"
           ],
-          "at": "native/services/visuals/visuals_core.cpp:713"
+          "at": "native/services/visuals/visuals_core.cpp:777"
         },
         {
           "what": "Server-side held visual entities (MainHand, Shield, rigid headgear) for non-player NPCs lacking Equipment + PlayerState via kiln_visuals_entities command buffer",
@@ -76,7 +76,7 @@
             "items/CommandCreateEntity",
             "items/CmdDestroyEntity"
           ],
-          "at": "native/services/visuals/visuals_core.cpp:854"
+          "at": "native/services/visuals/visuals_core.cpp:964"
         }
       ],
       "api": [
@@ -90,11 +90,11 @@
         "Visuals.ClearAllLocalPreview"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:503",
-        "native/services/visuals/visuals_core.cpp:713",
-        "native/services/visuals/visuals.cpp:430",
-        "native/services/visuals/visuals_core.cpp:713",
-        "native/services/visuals/visuals_core.cpp:854",
+        "native/services/visuals/visuals.cpp:562",
+        "native/services/visuals/visuals_core.cpp:777",
+        "native/services/visuals/visuals.cpp:477",
+        "native/services/visuals/visuals_core.cpp:777",
+        "native/services/visuals/visuals_core.cpp:964",
         "managed/services/Kiln.Visuals/Visuals.cs:38"
       ],
       "confidence": "checked",
@@ -117,7 +117,7 @@
         {
           "symbol": "visuals/ResolveSpawnEntityMid",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:801"
+          "at": "native/services/visuals/visuals.cpp:916"
         }
       ],
       "writes": [
@@ -126,7 +126,7 @@
           "via": [
             "visuals/ResolveSpawnEntityMid"
           ],
-          "at": "native/services/visuals/visuals_core.cpp:728"
+          "at": "native/services/visuals/visuals_core.cpp:838"
         }
       ],
       "api": [
@@ -134,9 +134,9 @@
         "Visuals.Set"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:510",
-        "native/services/visuals/visuals_core.cpp:728",
-        "native/services/visuals/visuals_core.cpp:728",
+        "native/services/visuals/visuals.cpp:583",
+        "native/services/visuals/visuals_core.cpp:838",
+        "native/services/visuals/visuals_core.cpp:838",
         "managed/services/Kiln.Visuals/Visuals.cs:41"
       ],
       "confidence": "checked",
@@ -175,6 +175,67 @@
       ],
       "confidence": "checked",
       "note": "Internal kiln:visuals v1 (required: false) replication channel syncing winning server overrides to ready non-host Kiln clients"
+    },
+    "visuals.colors_preview": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "client"
+      ],
+      "producer": "kiln.visuals",
+      "class": 4,
+      "inputs": {
+        "capabilities": [
+          "kiln.types",
+          "visuals.equipment"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "preview/AppearancePrefix",
+          "mode": "steer",
+          "at": "native/services/visuals/visuals.cpp:813"
+        }
+      ],
+      "writes": [
+        {
+          "what": "the three colours and the 'has colours' byte of the preview's appearance records (G38UiPlayData play.prefix, one 0x58-byte record per resolved slot), after the original wrote them, for the slots the same thread's ResolveEquipmentVisuals coloured",
+          "via": [
+            "preview/AppearancePrefix",
+            "preview/Update",
+            "visuals/ResolveEquipmentVisuals"
+          ],
+          "constants": [
+            "preview/prefix.stride",
+            "preview/prefix.base",
+            "preview/prefix.guid_disp",
+            "preview/prefix.color0_disp",
+            "preview/prefix.color1_disp",
+            "preview/prefix.flag_disp",
+            "preview/selection.count",
+            "preview/selection.stride",
+            "preview/item.color0",
+            "preview/item.color1",
+            "preview/item.color2",
+            "preview/item.color_set"
+          ],
+          "layouts": [
+            "keen::ItemInfo.itemColorCombinationSetup"
+          ],
+          "at": "native/services/visuals/visuals_core.cpp:792"
+        }
+      ],
+      "api": [
+        "Visuals.Set",
+        "Visuals.SetItemColors"
+      ],
+      "evidence": [
+        "native/services/visuals/visuals.cpp:190",
+        "native/services/visuals/visuals.cpp:573",
+        "native/services/visuals/visuals_core.cpp:150",
+        "native/services/visuals/visuals_core.cpp:792"
+      ],
+      "confidence": "checked",
+      "note": "AFTER subscription on preview.appearancePrefix (kiln.gate.functions), subscribed and removed together with the visuals.equipment subscriber: after the real function wrote the 24 appearance records, writes the winning override's colours into the records of the slots ResolveEquipmentVisuals' AFTER just coloured on this thread (same array, same item and dye pointers, record draws a model); nothing on unwind or cancel. The geometry is sigdb's (guards @preview/AppearancePrefix.colors and @preview/Update.colors, static proof on five client builds); off, the preview shows the dye as before."
     }
   }
 }

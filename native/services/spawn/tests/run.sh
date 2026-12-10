@@ -29,3 +29,7 @@ g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -Werror -fsanitize=address,undefine
     -I"$here/host" -I"$here/../../../core/abi" -I"$here/../../../third_party" -I"$here/.." \
     "$here/spawn_owner_test.cpp" "$here/../catalog.cpp" "$here/../tracker.cpp" -o "$KILN_OUT/spawn-tests/spawn-owner-test"
 ASAN_OPTIONS=detect_leaks=0 "$KILN_OUT/spawn-tests/spawn-owner-test"
+# pure bitset entity-map scanner (entity_scan.h): scan_all and scan_by_template parity, mismatch detection, short buffers.
+g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+    -I"$here/.." "$here/entity_scan_test.cpp" -o "$KILN_OUT/spawn-tests/entity-scan-test"
+"$KILN_OUT/spawn-tests/entity-scan-test"

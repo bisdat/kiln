@@ -309,7 +309,7 @@ internal sealed record SpellPreviewInput(EntityId Actor, ulong Revision, ItemIns
     /// <summary>How many perks of the previewed spell are unlocked (from its <see cref="ItemInstanceRef"/> or a uniquely
     /// matched owned instance in the caster's inventories or mod storages); null: not known.</summary>
     public int? SpellUnlocked { get; init; }
-    /// <summary>Why <see cref="SpellUnlocked"/> is not known when the caster owns several conflicting copies; null: default reason.</summary>
+    /// <summary>Why <see cref="SpellUnlocked"/> is not known (the caster owns several conflicting copies, or a place they may lie in could not be read); null: default reason.</summary>
     public string? SpellUnlockedWhy { get; init; }
 }
 
@@ -690,17 +690,18 @@ public static class CombatPreview
         return new CombatPreviewContextParts(actor, worn, held, talents, effects) { Attributes = attributes };
     }
 
-    // The staff lies in the caster's own inventories, or in one of the caster's storages.
-    private static bool Owned(EntityId actor, EntityId holder)
+    // The staff lies in the caster's own inventories, or in one of the caster's storages. Storages that cannot be listed
+    // (the capability off, or the read failed) do not count: the preview is refused NotOwned, it does not throw (kiln#253).
+    internal static bool Owned(EntityId actor, EntityId holder, Func<EntityId, IReadOnlyList<PlayerStorageInfo>>? storages = null)
     {
         if (holder.IsNone) return false;
         if (holder == actor) return true;
         try
         {
-            foreach (var s in Items.PlayerStorages.Of(actor))
-                if (s.Holder == holder) return true;
+            foreach (var s in (storages ?? Items.PlayerStorages.Of)(actor))
+                if (!s.Holder.IsNone && s.Holder == holder) return true;
         }
-        catch (KilnUnavailableException)
+        catch (Exception e) when (e is NotSupportedException or InvalidOperationException)
         {
         }
         return false;

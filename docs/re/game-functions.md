@@ -588,6 +588,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `players.skillUiRebuild` | Players: Skill Tree UI Rebuild | both | any | service | call | `players.skills` | `players/SkillUiRebuild` | - |
 | `players.skillTreeConnected` | Players: Skill Tree Connected Check | both | any | service | call | `players.skills` | `players/SkillTreeConnected` | - |
 | `tools.rootIdentity` | Tools: Root Identity | client | clientMain | service | before, after, cancel | `tools.identity` | `tools/RootIdentity` | - |
+| `preview.appearancePrefix` | Character Preview Appearance Records | client | any | service | observe, before, after | `visuals.colors_preview` | `preview/AppearancePrefix` | - |
 
 ## Signatures and taps
 
@@ -6894,4 +6895,14 @@ Resolves the display identity of an item in client UI, for kiln.tools' family ro
 - Stability: service; capability: `tools.identity`
 - Parameters: out: sretPtr (rcx), item: constOpaquePtr (rdx)
 - Returns: `opaquePtr`
+
+### `preview.appearancePrefix`
+
+Writes the 24 appearance records (one per resolved equipment slot) the stock character preview draws from, for kiln.visuals' preview colours (native/services/visuals/visuals.cpp). The equipment screen's producer (preview.localProducer, render) calls it right after visuals.resolveEquipmentVisuals with the same slot array; four other callers fill their own previews' buffers, so it is not tied to one thread.
+
+- Stable id: `0x0036023f`
+- Symbol: `preview/AppearancePrefix` (client, any, win64)
+- Stability: service; capability: `visuals.colors_preview`
+- Parameters: out: opaquePtr (rcx), outMask: opaquePtr (rdx), characterSetup: constOpaquePtr (r8), selections: constOpaquePtr (r9), itemRegistry: opaquePtr (stack0), presetRegistry: opaquePtr (stack1)
+- Returns: `bool`
 

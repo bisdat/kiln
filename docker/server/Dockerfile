@@ -172,7 +172,7 @@ RUN chmod 0755 \
       /usr/local/bin/kiln-cmd \
       /usr/local/bin/kiln-healthcheck
 
-EXPOSE 15636/udp 15637/udp 8080/tcp
+EXPOSE 15637/udp 8080/tcp
 VOLUME ["/data"]
 WORKDIR /data
 

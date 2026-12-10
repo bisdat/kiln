@@ -460,3 +460,53 @@ test("detail selection transitions handle open, toggle, switch mod, mod removal,
     nextDetailEscapeAction({ inDetail: false, inList: false, selecting: false, hasDetail: true }),
   ).toBeNull();
 });
+
+test("extractModDetails prefers a saved manual update source over the manifest updates link", () => {
+  const row = makeRow({
+    id: "override-mod",
+    name: "Override Mod",
+    lib: {
+      kind: "kiln",
+      id: "override-mod",
+      name: "Override Mod",
+      versions: [
+        makeVersion({
+          manifest: {
+            updates: { provider: "github", repository: "upstream/override-mod" },
+          },
+        }),
+      ],
+    },
+  });
+  const manualStatus: ModUpdateStatus = {
+    libraryRef: { kind: "kiln", id: "override-mod", version: "1.2.0", hash: "sha256:abc" },
+    name: "Override Mod",
+    source: {
+      provider: "github",
+      destination: "player-fork/override-mod",
+      origin: "manual",
+      authenticated: false,
+      spec: { provider: "github", repository: "player-fork/override-mod" },
+    },
+    installedVersion: "1.2.0",
+    candidateVersion: null,
+    candidateIdentity: null,
+    state: "unknown",
+    compatibility: "unknown",
+    coverage: "incomplete",
+    checkedAt: null,
+    stale: false,
+    reason: "not_checked",
+    pageUrl: "https://github.com/player-fork/override-mod/releases",
+  };
+
+  expect(extractModDetails(row, manualStatus, false).releases).toEqual({
+    provider: "github",
+    url: "https://github.com/player-fork/override-mod/releases",
+  });
+  // Before update status loads, the manifest link still renders as fallback.
+  expect(extractModDetails(row, undefined, false).releases).toEqual({
+    provider: "github",
+    url: "https://github.com/upstream/override-mod/releases",
+  });
+});

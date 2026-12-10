@@ -319,3 +319,41 @@ fn backup_json_without_the_field_reads_as_before() {
         assert_eq!(serde_json::to_value(w).unwrap(), text);
     }
 }
+
+/// (0.2.0-dev.32.36) A launch backup's `fingerprint` names the Kiln mod set its start loads (kms1), never the files it
+/// holds. A start that loads no Kiln mod recorded the empty set's kms1 (`kms1:e3b0c442...`, sha256 of nothing), which
+/// read as a fingerprint of no files: it now records none, and such a record an earlier launcher wrote reads as none.
+/// Neither changes the backup's files, their sha256 or the restore.
+#[test]
+fn a_start_without_mods_records_no_mod_set_fingerprint() {
+    let fx = fixture("fingerprint");
+    let empty = kiln_manage::hash::fingerprint([]);
+    let with = play(&fx, &req(LaunchMode::Profile)).backup.expect("the first start backs up");
+    assert!(with.fingerprint.as_deref().is_some_and(|f| f.starts_with("kms1:") && f != empty), "{with:?}");
+    for mode in [LaunchMode::Vanilla, LaunchMode::NoMods] {
+        let b = play(&fx, &req(mode)).backup.expect("a start without mods backs up");
+        assert_eq!(b.fingerprint, None, "{mode:?}: {b:?}");
+        assert_eq!(b.files, 1);
+    }
+    // the next start with mods still sees the mod set change (last-launch.json keeps the empty set) and backs up
+    assert!(play(&fx, &req(LaunchMode::Profile)).backup.is_some_and(|b| b.fingerprint == with.fingerprint));
+    // a no-mods backup an earlier launcher wrote, with the empty set's kms1: listed with none, restored as before
+    let nomods = saves::backups(&fx.dirs, &fx.inst).unwrap().into_iter().find(|b| b.without_mods == Some(WithoutMods::NoMods)).unwrap();
+    let json = fx.dirs.backups().join("saves").join(&fx.inst.id).join(&nomods.id).join("backup.json");
+    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    m["backup"]["fingerprint"] = empty.clone().into();
+    std::fs::write(&json, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
+    let listed = saves::backups(&fx.dirs, &fx.inst).unwrap();
+    let old = listed.iter().find(|b| b.id == nomods.id).unwrap();
+    assert_eq!((old.fingerprint.as_deref(), old.without_mods, old.files), (None, Some(WithoutMods::NoMods), 1), "{old:?}");
+    assert_eq!(listed.iter().filter(|b| b.fingerprint.as_deref() == Some(empty.as_str())).count(), 0);
+    put(&fx.saves[0].path.join("3ad85aea"), b"changed since");
+    saves::restore_to(&fx.dirs, &fx.inst, &fx.saves, &nomods.id).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(std::fs::read(fx.saves[0].path.join("3ad85aea")).unwrap(), b"world with a ledger and relays".to_vec());
+    // Ask (the player's Continue in the game may load the mods) keeps the start's mod set
+    let mut ask = saves::SaveBackup { without_mods: Some(WithoutMods::Ask), fingerprint: Some(empty.clone()), ..nomods.clone() };
+    ask.forget_empty_mod_set();
+    assert_eq!(ask.fingerprint.as_deref(), Some(empty.as_str()));
+    assert!(WithoutMods::NoMods.loads_no_mods() && WithoutMods::Vanilla.loads_no_mods() && WithoutMods::Unverified.loads_no_mods());
+    assert!(!WithoutMods::Ask.loads_no_mods());
+}

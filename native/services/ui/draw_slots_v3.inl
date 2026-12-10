@@ -264,6 +264,12 @@ inline ImGuiKey key_of(uint32_t k) {
         case KILN_UI_KEY_GAMEPAD_LT: return ImGuiKey_GamepadL2;  // fed down from a pull of 30 (input.cpp feed_pad)
         case KILN_UI_KEY_GAMEPAD_RT: return ImGuiKey_GamepadR2;
         case KILN_UI_KEY_GAMEPAD_B: return ImGuiKey_GamepadFaceRight;
+        // the d-pad: a claimed press is invisible to ImGui's own navigation (it reads the pad with NoOwner), so a widget that
+        // adjusts with it (the colour picker) does not also move the focus
+        case KILN_UI_KEY_GAMEPAD_DPAD_UP: return ImGuiKey_GamepadDpadUp;
+        case KILN_UI_KEY_GAMEPAD_DPAD_DOWN: return ImGuiKey_GamepadDpadDown;
+        case KILN_UI_KEY_GAMEPAD_DPAD_LEFT: return ImGuiKey_GamepadDpadLeft;
+        case KILN_UI_KEY_GAMEPAD_DPAD_RIGHT: return ImGuiKey_GamepadDpadRight;
         case kKeyMouseBack: return ImGuiKey_MouseX1;
         default:  // the letters (0.2.0-dev.32.24): ImGuiKey_A..Z are contiguous
             if (k >= KILN_UI_KEY_A && k <= KILN_UI_KEY_Z) return static_cast<ImGuiKey>(ImGuiKey_A + (k - KILN_UI_KEY_A));

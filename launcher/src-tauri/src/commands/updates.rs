@@ -135,17 +135,38 @@ pub async fn updates_check(app: AppHandle, request: Option<UpdatesRequest>) -> R
 pub async fn check(request: UpdatesRequest) -> Result<CheckReport, Error> {
     blocking(move || {
         let _one = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
-        let dirs = dirs()?;
-        let real = net::UreqTransport::with_timeouts(github::REQUEST_TIMEOUT, github::REQUEST_TIMEOUT);
-        let transport: &dyn Transport = if request.asks(Provider::Github) { &real } else { &NoNetwork };
-        let github = GithubProvider::new(&dirs, transport, &github::user_agent());
-        // the launcher's own catalog (the player's sign-in, if any); none in a build with Nexus Mods off
-        let catalog = super::nexus::the_catalog().ok();
-        let nexus = NexusProvider::new(&dirs, catalog.as_deref());
-        let providers: [&dyn UpdateProvider; 2] = [&github, &nexus];
-        run(&dirs, &providers, &request, kiln_manage::util::now_unix())
+        check_now(&request)
     })
     .await
+}
+
+/// (0.2.0-dev.32.36) What the last checks remember for each installed mod, no request sent (an offline check, no
+/// event); None while another check runs or when it fails. The MCP server's `mods_list` (crate::mcp::read).
+pub async fn remembered() -> Option<CheckReport> {
+    blocking(|| {
+        let _one = match CHECKING.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+        };
+        Ok(check_now(&UpdatesRequest { offline: true, ..Default::default() }).ok())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// One check, under [`CHECKING`].
+fn check_now(request: &UpdatesRequest) -> Result<CheckReport, Error> {
+    let dirs = dirs()?;
+    let real = net::UreqTransport::with_timeouts(github::REQUEST_TIMEOUT, github::REQUEST_TIMEOUT);
+    let transport: &dyn Transport = if request.asks(Provider::Github) { &real } else { &NoNetwork };
+    let github = GithubProvider::new(&dirs, transport, &github::user_agent());
+    // the launcher's own catalog (the player's sign-in, if any); none in a build with Nexus Mods off
+    let catalog = super::nexus::the_catalog().ok();
+    let nexus = NexusProvider::new(&dirs, catalog.as_deref());
+    let providers: [&dyn UpdateProvider; 2] = [&github, &nexus];
+    run(&dirs, &providers, request, kiln_manage::util::now_unix())
 }
 
 #[cfg(test)]

@@ -186,8 +186,10 @@ new ItemBlock { Identity = BlockIdentity.Legacy(new Guid("...")) }   // or Block
   tracked as for the game's own: `Trigger` (`Pickup`, `Craft`), `Of` (an item or recipe block of this mod), or `Identity`,
   `Scope` (`TrackingScope.Both`, `World`, `Player`; a recipe is always `Player`). A tracked recipe says `TrackCrafted = true`
   (`"trackCrafted": true`). The table is built at start: a block takes effect from the next start (the first, when built with
-  Kiln.Sdk, which bakes `quests/generated/<mod>.json`). Players need the mod (`clients: mod`). Reading and changing what
-  players know: `Knowledge` (Kiln.Quests), `docs/kiln/services/knowledge.md`.
+  Kiln.Sdk, which bakes `quests/generated/<mod>.json`). Players need the mod (`clients: mod`). Since dev.32.36 a `Pickup`
+  item (scope `Both` or `Player`) also gets the game's item knowledge row, so its backpack "new" diamond clears once looked
+  at; an untracked mod item keeps the diamond. Reading and changing what players know: `Knowledge` (Kiln.Quests),
+  `docs/kiln/services/knowledge.md`.
 - **`BlockIdentity.Legacy(Guid)` / `Legacy(uint id)`** (`"identity": { "legacy": "<guid>" }` or `{ "legacyId": 3205570361 }`) on
   `ItemBlock.Identity` and `RecipeBlock.Identity`; the block's game name stays `<mod id>.<name>`. Refused by field: an empty
   guid, id 0, an id of another block or mod. Never change it after release: saves keep the id.

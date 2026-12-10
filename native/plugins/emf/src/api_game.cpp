@@ -61,7 +61,7 @@ uint32_t live_max_stack(uint32_t id, uint32_t fallback) {
 
 void fill_item(const KilnItemInfo& k, EmfItemInfo* out) {
     const uint32_t size = out->size;
-    std::memset(out, 0, sizeof(EmfItemInfo));
+    std::memset(out, 0, std::min<size_t>(size, sizeof(EmfItemInfo)));  // a v5 caller owns 122 bytes, not the padding after name
     out->size = size;
     out->item_id = k.id;
     std::memcpy(out->guid, k.guid, 16);
@@ -95,7 +95,7 @@ uint32_t api_find_item(EmfWorld*, const char* name) {
 }
 
 bool api_item_info(EmfWorld*, uint32_t id, EmfItemInfo* out) {
-    if (!out || out->size < sizeof(EmfItemInfo) || !S.items) return false;
+    if (!out || out->size < offsetof(EmfItemInfo, name) + sizeof(out->name) || !S.items) return false;
     KilnItemInfo k{};
     k.size = sizeof k;
     if (S.items->item_info(id, &k) != KILN_OK) return false;
@@ -260,6 +260,11 @@ uint32_t api_give_item(EmfWorld* w, uint32_t player, uint32_t item, uint32_t cou
     KilnVec3 p{};
     if (S.world->position(player, &p) != KILN_OK) return refuse(m, "give_item", "the player has no position"), 0;
     p.y += 1.0;
+    if (S.items && S.items->item_info) {  // an id that is no item would spawn a broken pickup
+        KilnItemInfo k{};
+        k.size = sizeof k;
+        if (S.items->item_info(item, &k) != KILN_OK) return refuse(m, "give_item", "unknown item"), 0;
+    }
     const uint32_t e = spawn_pickup_for(m, item, count, p);  // api_spawn.cpp: kiln.spawn records emf:<package> as its maker
     if (!e) return refuse(m, "give_item", "the pickup could not be spawned (kiln.log)"), 0;
     return e;

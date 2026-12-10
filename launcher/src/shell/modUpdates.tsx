@@ -11,7 +11,7 @@ import { useGame, useGameStatus, useNexusEnabled, useSettings } from "../api/hoo
 import * as nx from "../api/nexus";
 import * as up from "../api/updates";
 import type { CheckReport, ModUpdateStatus, UpdatesRequest, UpdatesSpec } from "../api/updates";
-import { Badge, Banner, Button, Field, KeyValue, Modal, Select, TextInput, errorText, fmtAgo, toast, useTasks } from "../ui";
+import { Badge, Banner, Button, Field, KeyValue, Modal, Select, Skeleton, TextInput, errorText, fmtAgo, toast, useTasks } from "../ui";
 import { t, useT } from "../i18n";
 
 const inFlight = new Map<string, Promise<CheckReport>>();
@@ -28,9 +28,40 @@ export function checkModUpdates(qc: QueryClient, request: UpdatesRequest = {}): 
   return run;
 }
 
+/** Query options for the shared offline update report: successful reads stay fresh until invalidated or updated by an
+ *  event, while a transient startup failure retries and stays stale so reopening the Updates dialog recovers instead of
+ *  showing blank sources. A window focus never reads it again (every read hashes the Kiln mods' packages): a failed
+ *  read is read again when a page that shows it mounts, the dialog opens, or Retry is pressed. */
+export function modUpdatesQueryOptions(
+  fetchReport: () => Promise<CheckReport> = () => up.updatesCheck({ offline: true }),
+  retryBaseMs = 500,
+) {
+  return {
+    queryKey: up.uk.report,
+    queryFn: fetchReport,
+    staleTime: (q: { state: { status: string } }) => (q.state.status === "error" ? 0 : Infinity),
+    retry: 2,
+    refetchOnWindowFocus: false,
+    retryDelay: (attempt: number) => Math.min(retryBaseMs * (attempt + 1), 4000),
+  };
+}
+
 /** The last result set. The first read makes no request to any provider (an offline check: what is remembered). */
 export function useModUpdates() {
-  return useQuery({ queryKey: up.uk.report, queryFn: () => up.updatesCheck({ offline: true }), staleTime: Infinity, retry: false });
+  return useQuery(modUpdatesQueryOptions());
+}
+
+/** Stable value signature of a mod's update source so background check events with unchanged data do not reset edits
+ *  inside UpdateSourceModal. */
+export function sourceSignature(src: up.UpdateSourceInfo | null | undefined): string {
+  if (!src) return "";
+  const spec = src.spec;
+  const specSig = spec
+    ? spec.provider === "github"
+      ? `gh:${spec.repository}|${spec.tagPattern ?? ""}|${spec.asset ?? ""}|${spec.channel ?? ""}`
+      : `nx:${spec.gameId}|${spec.modId}|${spec.fileChainId}`
+    : "";
+  return `${src.provider}|${src.destination}|${src.origin}|${specSig}`;
 }
 
 /** The status of one Library mod in a result set. */
@@ -152,6 +183,11 @@ export function UpdateSourceModal({ target, onClose }: { target: { kind: ModKind
   const [conflict, setConflict] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const key = target ? `${target.kind}/${target.id}` : "";
+  const srcSig = sourceSignature(status?.source);
+  useEffect(() => {
+    if (key && !report.data && report.isError && !report.isFetching) void report.refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
   useEffect(() => {
     // a fresh dialog for each mod: the form starts from the source it has
     const src = status?.source;
@@ -162,7 +198,7 @@ export function UpdateSourceModal({ target, onClose }: { target: { kind: ModKind
     const gh = src?.spec?.provider === "github" ? src.spec : undefined;
     setTagPattern(gh?.tagPattern ?? ""); setAsset(gh?.asset ?? ""); setChannel(gh?.channel ?? "stable"); setConflict(null); setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, status?.source]);
+  }, [key, srcSig]);
   if (!target) return null;
   // what the form edits: GitHub whenever Nexus Mods is off here, whatever was picked before
   const chosen = nexusEnabled ? provider : "github";
@@ -187,12 +223,14 @@ export function UpdateSourceModal({ target, onClose }: { target: { kind: ModKind
   const page = status ? up.pageOf(status) : null;
   const providers = [{ value: "github", label: t("shell.modUpdates.githubReleases") }, ...(nexusEnabled ? [{ value: "nexus", label: t("shell.modUpdates.nexusFile") }] : [])];
   const filled = chosen === "github" ? repository.trim().length > 0 : modId.trim().length > 0 && fileChainId.trim().length > 0;
+  // the first read (and its retries) still running: no empty form that looks like "no source saved"
+  const loading = report.isPending;
 
   return (
     <Modal open onClose={onClose} width={620} locked={busy} title={t("shell.modUpdates.title", { name: target.name })} footer={<>
       {page && status && <Button variant="ghost" icon={<ExternalLink />} onClick={() => openUpdatePage(status)}>{t("shell.modUpdates.openPage")}</Button>}
       {status?.source?.origin === "manual" && <Button variant="ghost" disabled={busy} onClick={() => void send({ offline: true, source: { action: "unmap", kind: target.kind, id: target.id } }, t("shell.modUpdates.sourceRemoved"))}>{t("shell.modUpdates.removeSource")}</Button>}
-      <Button variant="primary" loading={busy} disabled={!filled || !!conflict} onClick={() => void save(false)}>{t("shell.modUpdates.saveCheck")}</Button>
+      <Button variant="primary" loading={busy} disabled={loading || !filled || !!conflict} onClick={() => void save(false)}>{t("shell.modUpdates.saveCheck")}</Button>
     </>}>
       <div className="k-stack" data-update-source={key}>
         {status && words && (
@@ -220,8 +258,14 @@ export function UpdateSourceModal({ target, onClose }: { target: { kind: ModKind
             <Button size="s" variant="primary" loading={busy} onClick={() => void save(true)}>{t("shell.modUpdates.changeIt")}</Button>
           </>}>{conflict}</Banner>
         )}
+        {report.isError && !report.data && (
+          <Banner tone="err" title={t("shell.modUpdates.checkFailed")} actions={
+            <Button size="s" loading={report.isFetching} onClick={() => void report.refetch()}>{t("common.retry")}</Button>
+          }>{errorText(report.error)}</Banner>
+        )}
         {error && <Banner tone="err" title={t("shell.modUpdates.notSaved")}>{error}</Banner>}
         {savedNexusOff && status.source && <Banner tone="info" title={t("shell.modUpdates.nexusOff")}>{t("shell.modUpdates.nexusOffBody", { destination: status.source.destination })}</Banner>}
+        {loading ? <Skeleton lines={4} /> : <>
         <Field label={t("shell.modUpdates.where")} htmlFor="us-provider" hint={t("shell.modUpdates.whereHint")}>
           <Select id="us-provider" value={chosen} onChange={(v) => { setProvider(v as "github" | "nexus"); setConflict(null); }} options={providers} />
         </Field>
@@ -238,6 +282,7 @@ export function UpdateSourceModal({ target, onClose }: { target: { kind: ModKind
             <Field label={t("shell.modUpdates.fileId")} htmlFor="us-file" hint={t("shell.modUpdates.fileIdHint")}><TextInput id="us-file" mono value={fileChainId} onChange={(e) => { setFileChainId(e.target.value); setConflict(null); }} /></Field>
           </>
         )}
+        </>}
       </div>
     </Modal>
   );

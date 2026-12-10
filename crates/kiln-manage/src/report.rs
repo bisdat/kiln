@@ -141,12 +141,15 @@ const SHORT_MAX: usize = 3500;
 // ---------------------------------------------------------------- redaction
 
 /// What [`redact`] replaces. Build it with [`Redactor::new`] (tests, explicit values) or [`Redactor::current`] (this
-/// machine: home, user, host, the Steam accounts in loginusers.vdf).
+/// machine: home, user, host, the Steam accounts in loginusers.vdf). [`Redactor::off`] replaces nothing: only for what
+/// stays on this PC (the launcher's MCP server answers the player's own assistant); a report built with it is never
+/// written or sent ([`Report::unredacted`]).
 #[derive(Debug, Clone, Default)]
 pub struct Redactor {
     paths: Vec<PathNeedle>,
     words: Vec<Word>,
     players_overflow: bool,
+    off: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -189,6 +192,19 @@ fn is_sep(c: char) -> bool {
 }
 
 impl Redactor {
+    /// (0.2.0-dev.32.36) Replaces nothing: [`redact`] gives the text back as it is. Only for answers that stay on this PC
+    /// (the launcher's MCP server, for the player's own assistant). A [`Report`] built with it says so
+    /// ([`Report::unredacted`]): [`write_zip`] and [`zip_bytes`] refuse it and [`public_json`] gives nothing, so it can
+    /// never become a support report that is saved, uploaded or posted.
+    pub fn off() -> Self {
+        Redactor { off: true, ..Redactor::default() }
+    }
+
+    /// [`Redactor::off`]'s.
+    pub fn is_off(&self) -> bool {
+        self.off
+    }
+
     /// `home`: a home folder in Linux (`/home/x`) or Windows (`C:\Users\x`) form; `user`, `host`: names.
     pub fn new(home: Option<&str>, user: Option<&str>, host: Option<&str>) -> Self {
         let mut r = Redactor::default();
@@ -353,6 +369,9 @@ pub fn host_name() -> Option<String> {
 /// machine name `<host>`, the user name `<user>` (also inside other words), Steam ids `<steamid>`, IPv4 addresses other
 /// than loopback `<ip>`.
 pub fn redact(text: &str, r: &Redactor) -> String {
+    if r.off {
+        return text.to_string();
+    }
     if r.players_overflow {
         return "Contents withheld: player-name safety limit exceeded.".into();
     }
@@ -923,6 +942,71 @@ pub fn redact_json(v: &mut serde_json::Value) {
     }
 }
 
+/// (0.2.0-dev.32.36) JSON inside log lines (launcher.log's MCP lines carry a change tool's arguments as the agent sent
+/// them, only credentials blanked): the string and number value of every `"<secret key>": value` ([`is_secret_key`]:
+/// addresses, hosts, URLs, account names, tokens ...) becomes `"<redacted>"`, as [`redact_json`] does for a JSON file;
+/// the rest of the line stays.
+fn redact_json_fields(text: &str) -> String {
+    let b = text.as_bytes();
+    // the closing quote of the string opened at `open` (escapes skipped), on the same line
+    let close = |open: usize| {
+        let mut j = open + 1;
+        while j < b.len() {
+            match b[j] {
+                b'\\' => j += 2,
+                b'"' => return Some(j),
+                b'\n' => return None,
+                _ => j += 1,
+            }
+        }
+        None
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0; // copied up to here
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        let Some(end) = close(i) else {
+            i += 1;
+            continue;
+        };
+        let mut k = end + 1;
+        while k < b.len() && matches!(b[k], b' ' | b'\t') {
+            k += 1;
+        }
+        if k < b.len() && b[k] == b':' && is_secret_key(&text[i + 1..end]) {
+            k += 1;
+            while k < b.len() && matches!(b[k], b' ' | b'\t') {
+                k += 1;
+            }
+            let value = match b.get(k) {
+                Some(b'"') => close(k).map(|e| e + 1),
+                Some(c) if c.is_ascii_digit() || *c == b'-' => {
+                    let mut e = k + 1;
+                    while e < b.len() && (b[e].is_ascii_digit() || matches!(b[e], b'.' | b'e' | b'E' | b'+' | b'-')) {
+                        e += 1;
+                    }
+                    Some(e)
+                }
+                _ => None,
+            };
+            if let Some(e) = value {
+                out.push_str(&text[at..k]);
+                out.push_str("\"<redacted>\"");
+                at = e;
+                i = e;
+                continue;
+            }
+        }
+        i = end + 1;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 /// For JSON that does not parse (or was cut): every `"<secret key>": value` keeps only its name.
 fn redact_json_lines(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -1124,6 +1208,10 @@ impl PublicFacts {
 /// the post from it; the privacy page: "only the facts shown in the post go to frostdev.io"). Not when the report was
 /// written, not a test build's number, not the sections that could not be read, not the channel.
 pub fn public_json(r: &Report) -> Vec<u8> {
+    // a report built without redaction (the MCP server's, [`Report::unredacted`]) gives nothing to send
+    if r.unredacted {
+        return Vec::new();
+    }
     // the relay takes `kiln-launcher <version>`: the version the post shows, without a test build's " beta N"
     let tool = r.facts.launcher().map(|v| format!("kiln-launcher {v}")).unwrap_or_else(|| r.facts.tool.clone());
     serde_json::to_vec_pretty(&serde_json::json!({
@@ -1132,7 +1220,7 @@ pub fn public_json(r: &Report) -> Vec<u8> {
     .unwrap_or_default()
 }
 
-/// A built report. Everything in it is redacted.
+/// A built report. Everything in it is redacted (except in one built with [`Redactor::off`]: [`Report::unredacted`]).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -1154,6 +1242,20 @@ pub struct Report {
     /// written, only described by [`contents`].
     #[serde(skip)]
     pub left_out: Vec<(String, Vec<u8>)>,
+    /// (0.2.0-dev.32.36) Built with [`Redactor::off`] (the launcher's MCP server reads it on this PC): nothing in it is
+    /// redacted, so it is never a support report: [`write_zip`] and [`zip_bytes`] refuse it, [`public_json`] gives nothing.
+    #[serde(skip)]
+    pub unredacted: bool,
+}
+
+/// [`Report::unredacted`]: refused wherever a report would leave this PC or be saved (the zip writers, [`save_zip`] before
+/// it reserves a file name, the launcher's Copy summary before its text reaches the clipboard).
+pub fn shareable(r: &Report) -> crate::Result<()> {
+    if r.unredacted {
+        return Err(crate::Error::new(crate::ErrorCode::Unsupported,
+            "This report was built without redaction for this PC only; it is never saved or sent. Build the support report again."));
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- what is in a report (the launcher's preview)
@@ -2373,7 +2475,11 @@ pub fn build(input: &ReportInput) -> Report {
 
     let _ = writeln!(s, "Kiln support report");
     let _ = writeln!(s, "Written {} by {tool} (kiln-manage {}).", rfc(now), crate::VERSION);
-    let _ = writeln!(s, "Paths, user and machine names are replaced: see \"Left out\" at the end.");
+    if red.is_off() {
+        let _ = writeln!(s, "{UNREDACTED_NOTE}");
+    } else {
+        let _ = writeln!(s, "Paths, user and machine names are replaced: see \"Left out\" at the end.");
+    }
 
     let running = install.as_ref().and_then(|i| crate::proc::find_game(i).ok().flatten());
     let ps = input.prefer_system32.clone().unwrap_or_else(|| {
@@ -4392,7 +4498,9 @@ fn add_launcher_log(cx: &mut Ctx, input: &ReportInput, dirs: Option<&DataDirs>, 
         match tail(&p, SMALL_LOG_MAX) {
             Ok(Some((t, cut))) => {
                 check_blocked_install(cx, &t, facts);
-                cx.add_log_text("launcher/launcher.log", &t, cut.then_some("... (older lines left out)"));
+                // the MCP server's lines hold a change tool's arguments as JSON: its address, host, URL and account
+                // fields are blanked as in a JSON file (the rest of the text as in every log)
+                cx.add_log_text("launcher/launcher.log", &redact_json_fields(&t), cut.then_some("... (older lines left out)"));
             }
             Ok(None) => {}
             Err(e) => cx.err("launcher.log", format!("could not read: {e}")),
@@ -4433,7 +4541,8 @@ fn finish(mut cx: Ctx, mut s: String, sys: String, body: String, input: &ReportI
             let _ = writeln!(s, "  {n}");
         }
     }
-    let _ = writeln!(s, "\n== Left out ==\n{LEFT_OUT}");
+    let left_out = if cx.red.is_off() { LEFT_OUT.split("\nReplaced in every file:").next().unwrap_or(LEFT_OUT) } else { LEFT_OUT };
+    let _ = writeln!(s, "\n== Left out ==\n{left_out}");
     let s: String = s.lines().map(str::trim_end).collect::<Vec<_>>().join("\n") + "\n";
     let summary = cap_summary(redact(&s, cx.red));
 
@@ -4483,8 +4592,9 @@ fn finish(mut cx: Ctx, mut s: String, sys: String, body: String, input: &ReportI
         game_build: facts.build.clone(),
         mods_on: facts.mods_on,
     };
+    let unredacted = cx.red.is_off();
     let mut report = Report { written: rfc(now), summary, short, findings: cx.findings, errors: cx.errors, facts: public, files: Vec::new(),
-        left_out: Vec::new() };
+        left_out: Vec::new(), unredacted };
     let (tool, versions) = (redact(tool, cx.red), report.facts.versions());
     let left_out: Vec<&str> = cx.left_out.iter().map(|(n, _)| n.as_str()).collect();
     let json = report_json(&report.findings, &report.errors, |findings, errors| serde_json::json!({
@@ -4508,6 +4618,10 @@ pub const NEVER_COLLECTED: [(&str, &str); 6] = [
     ("steam", "Steam's own files, besides the compat tool and launch options shown above"),
 ];
 
+/// summary.txt's second line in a report built with [`Redactor::off`] (in place of "Paths ... are replaced"; its "Left
+/// out" section names what is never collected, not the replacements).
+pub const UNREDACTED_NOTE: &str = "Nothing is replaced in this copy: it was built for the AI assistant on this PC and is never saved or sent.";
+
 /// What a report never holds (summary.txt's last section).
 pub const LEFT_OUT: &str = "Never collected:
 - your saves and world data (the game's savegame folder, kiln/data/worlds/, kiln/data/characters/);
@@ -4526,6 +4640,7 @@ URLs or account names (<redacted>; the server you joined last keeps its name, no
 #[cfg(feature = "zip")]
 pub fn write_zip(report: &Report, out: &Path) -> crate::Result<u64> {
     use std::io::Write;
+    shareable(report)?;
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = crate::util::with_suffix(out, &format!(".{}.{n}.tmp", std::process::id()));
@@ -4584,6 +4699,8 @@ pub fn save_zip(report: &Report, out: &Path, destination: SaveDestination, folde
 /// through to home. All path operations use native Paths, including Windows drive letters and redirected Downloads.
 #[cfg(feature = "zip")]
 fn save_zip_with(report: &Report, out: &Path, destination: SaveDestination, folders: &SaveFolders, log: &mut impl FnMut(String), write: &mut impl FnMut(&Report, &Path) -> crate::Result<u64>) -> crate::Result<(PathBuf, u64)> {
+    // before a file name is reserved: an unredacted report leaves not even an empty file behind
+    shareable(report)?;
     let name = out.file_name().ok_or_else(|| crate::Error::invalid("Choose a report file name."))?;
     let mut paths = match destination {
         SaveDestination::Chosen => vec![out.to_path_buf()],
@@ -4722,6 +4839,7 @@ fn zip_options() -> zip::write::SimpleFileOptions {
 #[cfg(feature = "zip")]
 pub fn zip_bytes(report: &Report) -> crate::Result<Vec<u8>> {
     use std::io::Write;
+    shareable(report)?;
     let zerr = |e: zip::result::ZipError| crate::Error::new(crate::ErrorCode::Io, format!("the report zip: {e}"));
     let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let opts = zip_options();

@@ -166,6 +166,11 @@ internal sealed class HolderEntry
     public bool Crowded;
     public uint LastWitness;
 
+    /// <summary>A world holder: searches in a row that found no free entity of its template within reach, and the tick
+    /// pass it is looked for again (session memory; <see cref="InstanceStore.ResolveBackoffPasses"/>).</summary>
+    public int ResolveMisses;
+    public ulong ResolveNext;
+
     /// <summary>A player: joins counted, for the ids of join states (<see cref="InstanceStore.JoinIdBase"/>).</summary>
     public uint Joins;
 
@@ -209,8 +214,21 @@ internal sealed partial class InstanceStore
     internal const int PlayerStatesKept = 5;
 
     /// <summary>World holders not found yet are looked for all session, this many per tick (about a second), in turn: one
-    /// kiln.spawn find each, and one read of the holder's items when exactly one entity fits.</summary>
+    /// kiln.spawn search per template among them (a single holder of its template: its own radius find), and one read of
+    /// the holder's items when exactly one entity fits.</summary>
     internal const int ResolvePerTick = 16;
+
+    /// <summary>A world holder whose search found nothing this many times in a row is looked for less often: every 2,
+    /// then <see cref="ResolveBackoffMaxPasses"/> tick passes. Never dropped for it (only the match window counts missed
+    /// sessions). A search of its template for another holder that finds a free entity within its reach makes it due
+    /// on the next pass, so a holder that streams in late waits at most that many passes (about 4 s; one more when more
+    /// than <see cref="ResolvePerTick"/> are due at once), inside the ~7 s that 100 waiting holders took before the back-off.
+    /// The window before a player can move its items out of the chest is what this bounds.</summary>
+    internal const int ResolveFullRateMisses = 5;
+    internal const int ResolveBackoffMaxPasses = 4;
+
+    internal static ulong ResolveBackoffPasses(int misses) =>
+        misses <= ResolveFullRateMisses ? 1UL : (ulong)Math.Min(ResolveBackoffMaxPasses, 1 << Math.Min(misses - ResolveFullRateMisses, 16));
 
     private readonly WorldStore _owner;
     private IInstanceWorld? _world;
@@ -227,6 +245,7 @@ internal sealed partial class InstanceStore
     private bool _matching, _windowCounted;
     private ulong _windowEnd;
     private int _resolveCursor;
+    private ulong _resolvePass;
     private Dictionary<uint, (HolderIdentity Identity, KilnUnavailableException? Error)>? _stagingHolders;
 
     private bool TrackPlayerInventories => _keys.Count != 0 || _holders.Any(h => h.Records.Count != 0);
@@ -303,6 +322,9 @@ internal sealed partial class InstanceStore
         _playerGenerationTrusted = true;
         _matching = _windowCounted = false;
         _windowEnd = 0;
+        // the world holders' turn order and back-off passes are this world's: the next one starts at its first holder
+        _resolveCursor = 0;
+        _resolvePass = 0;
     }
 
     /// <summary>A test-kit session ends: the declared keys go too (the next session's mods declare their own).</summary>
@@ -898,7 +920,12 @@ internal sealed partial class InstanceStore
         _matching = true;
         _windowCounted = false;
         _windowEnd = 0;
-        foreach (var h in _holders) h.MissCounted = h.FindUnavailable = false;
+        foreach (var h in _holders)
+        {
+            h.MissCounted = h.FindUnavailable = false;
+            h.ResolveMisses = 0;
+            h.ResolveNext = 0;
+        }
     }
 
     /// <summary>Tick thread, about once a second: players who left or joined, world holders that streamed in, the end of
@@ -1077,21 +1104,107 @@ internal sealed partial class InstanceStore
         return (seen, slot, alt);
     }
 
-    /// <summary>Up to <see cref="ResolvePerTick"/> unbound world holders, in turn, so a holder that streams in late is
-    /// matched within a pass (200 unbound holders: 13 ticks) instead of when a mod happens to touch one of its items.</summary>
+    /// <summary>Up to <see cref="ResolvePerTick"/> unbound world holders that are due, in turn, so a holder that streams in
+    /// late is matched within a pass (200 unbound holders: 13 ticks) instead of when a mod happens to touch one of its
+    /// items. Holders of one template share one world search per pass (<see cref="HolderSearch"/>); a holder that keeps
+    /// finding nothing backs off (<see cref="ResolveBackoffPasses"/>).</summary>
     private void ResolveWorldHolders(IInstanceWorld w)
     {
+        var pass = ++_resolvePass;
         var waiting = _holders.Where(h => h.Key.Kind == HolderKind.World && !h.IsBound && h.Aside is null && h.Records.Count > 0).ToArray();
         if (waiting.Length == 0) return;
-        var n = Math.Min(ResolvePerTick, waiting.Length);
-        var start = _resolveCursor % waiting.Length;
-        for (var i = 0; i < n; i++) TryResolve(w, waiting[(start + i) % waiting.Length]);
-        _resolveCursor = (start + n) % waiting.Length;
+        var due = waiting.Where(h => h.ResolveNext <= pass).ToArray();
+        if (due.Length == 0) return;
+        var n = Math.Min(ResolvePerTick, due.Length);
+        var start = _resolveCursor % due.Length;
+        var picked = new HolderEntry[n];
+        for (var i = 0; i < n; i++) picked[i] = due[(start + i) % due.Length];
+        _resolveCursor = (start + n) % due.Length;
+
+        // One capture per template when two or more waiting holders can use it (the picked ones now, the others to see
+        // whether they are worth looking for); a lone holder keeps kiln.spawn's own radius find. A crowded holder is set
+        // aside without a search, as before.
+        var search = new HolderSearch(w);
+        var sharing = waiting.Where(h => !h.Crowded).GroupBy(h => h.Key.Template).ToDictionary(g => g.Key, g => g.Count());
+        foreach (var template in picked.Where(h => !h.Crowded).Select(h => h.Key.Template).Distinct())
+            if (sharing[template] >= 2) search.Capture(template);
+        foreach (var h in picked) TryResolve(w, h, search, pass);
+
+        // The others of a captured template: a free entity within reach makes the holder due next pass; none counts as a
+        // search that found nothing (it was one, and it keeps the template's holders on one schedule).
+        var tried = new HashSet<HolderEntry>(picked, ReferenceEqualityComparer.Instance);
+        foreach (var h in waiting)
+        {
+            if (tried.Contains(h) || h.IsBound || h.Aside is not null || h.Crowded) continue;
+            if (search.Peek(h.Key) is not { } found) continue;
+            if (found.Any(e => !_byEntity.ContainsKey(e.Value))) h.ResolveNext = 0;
+            else FoundNothing(h, pass);
+        }
+    }
+
+    private static void FoundNothing(HolderEntry h, ulong pass)
+    {
+        h.ResolveMisses++;
+        h.ResolveNext = pass + ResolveBackoffPasses(h.ResolveMisses);
+    }
+
+    /// <summary>One tick pass's world searches: at most one capture of each template, and radius queries answered from it
+    /// with kiln.spawn's own rule (inclusive distance, nearest first, at most <see cref="InstanceGame.FindLimit"/>). A
+    /// template with no capture (one holder, no bulk capture, a position it could not prove, or the capture refused) and
+    /// a centre kiln.spawn would refuse are asked of <see cref="IInstanceWorld.FindHolders"/> itself, as before. Lives for
+    /// one synchronous pass: no entity of a holder template is added, moved or destroyed inside it.</summary>
+    private sealed class HolderSearch(IInstanceWorld w)
+    {
+        private readonly Dictionary<Guid, IReadOnlyList<(EntityId Entity, WorldPosition Position)>> _captured = new();
+
+        public void Capture(Guid template)
+        {
+            try
+            {
+                if (w.CaptureHolders(template) is { } all) _captured[template] = all;
+            }
+            catch (KilnUnavailableException)
+            {
+                // each holder asks FindHolders, which answers (or refuses) for itself
+            }
+        }
+
+        public IReadOnlyList<EntityId> Find(HolderKey key) =>
+            Peek(key) ?? w.FindHolders(key.Template, key.Position, key.Radius);
+
+        /// <summary>The answer from this pass's capture; null when there is none for the query.</summary>
+        public IReadOnlyList<EntityId>? Peek(HolderKey key) =>
+            _captured.TryGetValue(key.Template, out var all) && key.Radius > 0 && Searchable(key.Position)
+                ? Nearest(all, key.Position, key.Radius, InstanceGame.FindLimit)
+                : null;
+
+        // kiln.spawn refuses a centre that is not finite or 1e6 m or more out (KILN_ERR_INVALID_ARGUMENT)
+        private static bool Searchable(WorldPosition p) =>
+            double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z) && Math.Abs(p.X) < 1e6 && Math.Abs(p.Y) < 1e6 && Math.Abs(p.Z) < 1e6;
+
+        private static IReadOnlyList<EntityId> Nearest(IReadOnlyList<(EntityId Entity, WorldPosition Position)> all, WorldPosition near, double radius, int max)
+        {
+            List<(double D2, uint Id)>? hits = null;
+            var r2 = radius * radius;
+            foreach (var (entity, pos) in all)
+            {
+                var x = pos.X - near.X;
+                var y = pos.Y - near.Y;
+                var z = pos.Z - near.Z;
+                var d2 = x * x + y * y + z * z;
+                if (d2 <= r2) (hits ??= []).Add((d2, entity.Value));  // the native Find's inclusive squared-distance test
+            }
+            if (hits is null) return [];
+            hits.Sort(static (a, b) => a.D2 != b.D2 ? a.D2.CompareTo(b.D2) : a.Id.CompareTo(b.Id));
+            var result = new EntityId[Math.Min(hits.Count, max)];
+            for (var i = 0; i < result.Length; i++) result[i] = new EntityId(hits[i].Id);
+            return result;
+        }
     }
 
     /// <summary>PLAN D6 rule 5: exactly one unclaimed entity of the template inside the radius, else the holder's records
-    /// are set aside; none yet: it is looked for again.</summary>
-    private bool TryResolve(IInstanceWorld w, HolderEntry h)
+    /// are set aside; none yet: it is looked for again (from the tick: later and later, <see cref="ResolveBackoffPasses"/>).</summary>
+    private bool TryResolve(IInstanceWorld w, HolderEntry h, HolderSearch? search = null, ulong pass = 0)
     {
         if (h.Crowded)
         {
@@ -1101,7 +1214,7 @@ internal sealed partial class InstanceStore
         IReadOnlyList<EntityId> found;
         try
         {
-            found = w.FindHolders(h.Key.Template, h.Key.Position, h.Key.Radius);
+            found = search is null ? w.FindHolders(h.Key.Template, h.Key.Position, h.Key.Radius) : search.Find(h.Key);
         }
         catch (KilnUnavailableException)
         {
@@ -1109,7 +1222,11 @@ internal sealed partial class InstanceStore
             return false;
         }
         var free = found.Where(e => !_byEntity.ContainsKey(e.Value)).Distinct().ToArray();
-        if (free.Length == 0) return false;
+        if (free.Length == 0)
+        {
+            if (search is not null && !h.IsBound) FoundNothing(h, pass);
+            return false;
+        }
         if (free.Length > 1)
         {
             SetHolderAside(h, $"{free.Length} entities of its template within {h.Key.Radius} m: not certain which one it is");
@@ -1172,6 +1289,8 @@ internal sealed partial class InstanceStore
         h.BoundVisit = visit;
         h.Matched = false;
         h.Missed = 0;  // found: its missed sessions start over
+        h.ResolveMisses = 0;
+        h.ResolveNext = 0;
         _byEntity[entity.Value] = h;
     }
 

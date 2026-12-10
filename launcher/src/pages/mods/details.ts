@@ -277,7 +277,7 @@ export function extractModDetails(
     authors: readAuthors(manifest),
     description: cleanString(manifest?.description),
     homepage: readHomepage(manifest),
-    releases: manifestRelease ?? statusRelease,
+    releases: statusRelease ?? manifestRelease,
     license: cleanString(manifest?.license),
     side: activeVersion?.side ?? cleanString(manifest?.side),
     clients: activeVersion?.clients ?? cleanString(manifest?.clients),

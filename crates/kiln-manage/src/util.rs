@@ -387,6 +387,12 @@ pub fn write_atomic_durable(path: &Path, data: &[u8]) -> Result<()> {
 
 /// Durable replacement using an unpredictable, exclusively created temporary file.
 pub fn write_atomic_durable_exclusive(path: &Path, data: &[u8]) -> Result<()> {
+    write_atomic_durable_exclusive_retry(path, data, Duration::ZERO)
+}
+
+/// Durable replacement using an unpredictable, exclusively created temporary file, retrying transient
+/// Windows rename contention (access denied / sharing violation) for up to `retry`.
+pub(crate) fn write_atomic_durable_exclusive_retry(path: &Path, data: &[u8], retry: Duration) -> Result<()> {
     use std::io::Write;
     let dir = path.parent().ok_or_else(|| Error::invalid(format!("{}: no parent folder", path.display())))?;
     let name = path.file_name().ok_or_else(|| Error::invalid(format!("{}: no file name", path.display())))?;
@@ -396,9 +402,56 @@ pub fn write_atomic_durable_exclusive(path: &Path, data: &[u8]) -> Result<()> {
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(io_at(&tmp, "writing"))?;
     let written = f.write_all(data).map_err(io_at(&tmp, "writing")).and_then(|_| f.sync_all().map_err(io_at(&tmp, "flushing")));
     drop(f);
-    written.and_then(|_| replace_durable(&tmp, path)).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    written
+        .and_then(|_| {
+            #[cfg(windows)]
+            {
+                replace_durable_with_retry(&tmp, path, retry)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = retry;
+                replace_durable(&tmp, path)
+            }
+        })
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+}
+
+/// Reads a file's bytes; Ok(None) when missing. On Windows, retries transient sharing/access contention
+/// for up to `retry` so brief AV scans or concurrent atomic replaces do not fail startup reads.
+pub(crate) fn read_bytes_with_retry(path: &Path, retry: Duration) -> Result<Option<Vec<u8>>> {
+    #[cfg(windows)]
+    {
+        use std::time::Instant;
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+        let start = Instant::now();
+        loop {
+            match std::fs::read(path) {
+                Ok(bytes) => return Ok(Some(bytes)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => {
+                    let remaining = retry.saturating_sub(start.elapsed());
+                    match e.raw_os_error().map(|code| code as u32) {
+                        Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION) if !remaining.is_zero() => {
+                            std::thread::sleep(remaining.min(Duration::from_millis(5)));
+                        }
+                        _ => return Err(io_at(path, "reading")(e)),
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = retry;
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(io_at(path, "reading")(e)),
+        }
+    }
 }
 
 /// Unix: the rename is made durable by flushing the folder that holds both names.

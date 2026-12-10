@@ -548,7 +548,13 @@ enum {
      * layout as Dear ImGui names it (ImGuiKey_A..Z); KILN_UI_KEY_A + 5 is F as KILN_UI_KEY_F is */
     KILN_UI_KEY_A = 23,
     KILN_UI_KEY_Z = 48,
-    KILN_UI_KEY_COUNT = 49,             /* 20 before 0.2.0-dev.32.2, 23 before 0.2.0-dev.32.24 */
+    /* The next release (an older kiln-ui.dll answers false for these): the d-pad, for a widget a gamepad adjusts with
+     * (UiDraw.ColorPicker). 49 is Kiln's own Mouse4 slot (kKeyMouseBack in draw_slots_v3.inl), not a mod's key. */
+    KILN_UI_KEY_GAMEPAD_DPAD_UP = 50,
+    KILN_UI_KEY_GAMEPAD_DPAD_DOWN = 51,
+    KILN_UI_KEY_GAMEPAD_DPAD_LEFT = 52,
+    KILN_UI_KEY_GAMEPAD_DPAD_RIGHT = 53,
+    KILN_UI_KEY_COUNT = 54,             /* 20 before 0.2.0-dev.32.2, 23 before 0.2.0-dev.32.24, 49 before the d-pad keys */
 };
 
 /* key_pressed flags */

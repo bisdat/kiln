@@ -1,0 +1,127 @@
+{
+  "format": 1,
+  "side": "client",
+  "comment": "kiln.visuals preview colours: the colours of a custom-coloured armour piece in the equipment screen's paper doll and in kiln.preview. The stock preview takes its look from 24 appearance records of 0x58 bytes that AppearancePrefix writes into G38UiPlayData (play.prefix) and that Description copies into the preview's options; Update reads each record's three colours and its 'colours present' byte straight from those options (docs/re/building.md 3.2.1). AppearancePrefix looks the dye up again by id, so a colour override the world draws through a dye copy never reaches the record: kiln.visuals hooks AppearancePrefix (an existing, pinned symbol, no new function) and writes the winning override's colours into the records of the slots it coloured. These guards pin both ends of the record: the producer's stores (where each colour and the byte land, relative to the record pointer the loop advances by prefix.stride) and the consumer's reads (the same bytes, in Update's own copy of the options), plus the ItemInfo fields the producer reads the item's own colours from, which kiln.visuals compares with kiln.types. Identical bytes on all five measured client builds (26430625, 27054636, 27063612, 27093864, 27234833).",
+  "symbols": {
+    "@preview/AppearancePrefix.colors": {
+      "comment": "AppearancePrefix's loop keeps rsi at record + prefix.base (add rsi, 0x50 before the loop, add rsi, prefix.stride per record). The item branch (slots 15..23: the 'dye or the item's own colours' step) reads ItemInfo.itemColorCombinationSetup.isSet, then color2, color0, color1 (+0x744, +0x73c, +0x740), and stores color0 at rsi+color0_disp, color1 at rsi+color1_disp, color2 at [rsi] and sets the byte at rsi+flag_disp to 1: so the record's colours are at base+disp (0x48, 0x4c, 0x50) and its 'colours present' byte at 0x54. The displacements are signed bytes (0xf8 = -8, 0xfc = -4). The model's GUID (16 bytes, zero when the slot draws no model; the producer then also clears the byte) is stored at rsi+guid_disp (0xb0 = -0x50), the record's start.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "preview/AppearancePrefix",
+            "size": 1712
+          },
+          "pattern": "4C 89 74 24 30 48 83 C6 {preview/prefix.base:d8} 66 90 45 0F B6 E5 44 0F A3 E7"
+        },
+        {
+          "scope": {
+            "symbol": "preview/AppearancePrefix",
+            "size": 1712
+          },
+          "pattern": "41 80 BE {preview/item.color_set:d32} 00 74 33 45 8B 86 {preview/item.color2:d32} 41 8B 86 {preview/item.color0:d32} 41 8B 8E {preview/item.color1:d32} 89 46 {preview/prefix.color0_disp:d8} 0F B6 84 24 18 01 00 00 89 4E {preview/prefix.color1_disp:d8} 44 89 06 45 33 C0 84 D2 75 11 C6 46 {preview/prefix.flag_disp:d8} 01"
+        },
+        {
+          "scope": {
+            "symbol": "preview/AppearancePrefix",
+            "size": 1712
+          },
+          "pattern": "48 8D 8C 24 ?? ?? ?? ?? 0F 11 46 {preview/prefix.guid_disp:d8} E8 ?? ?? ?? ??"
+        }
+      ]
+    },
+    "@preview/Update.colors": {
+      "comment": "Update's loop over the 24 records of its copy of the options (L = rbp+0x160, @preview/Update.layout): r15 walks L + 0x54 in steps of prefix.stride, so [r15] is a record's 'colours present' byte, [r15-0xc] its color0 and color1 and [r15-4] its color2. With the byte set, the three colours become shader parameters 0, 1 and 2 of the slot's model instance (and of its second instance); with it clear nothing is read. The consumer reads no item or dye: whatever the record holds is drawn.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "preview/Update",
+            "size": 4815
+          },
+          "pattern": "4C 8D BD B4 01 00 00 49 8D BE 02 01 00 00 48 8D 1D ?? ?? ?? ??"
+        },
+        {
+          "scope": {
+            "symbol": "preview/Update",
+            "size": 4815
+          },
+          "pattern": "45 38 2F 74 50 F2 41 0F 10 47 F4 45 33 C0 8B 57 0A 49 8B 4E 20 41 8B 5F FC F2 0F 11 85 E0 00 00 00 44 8B 8D E0 00 00 00 E8 ?? ?? ?? ?? 44 8B 8D E4 00 00 00 41 B0 01 8B 57 0A 49 8B 4E 20 E8 ?? ?? ?? ?? 8B 57 0A 44 8B CB 49 8B 4E 20 41 B0 02 E8 ?? ?? ?? ??"
+        },
+        {
+          "scope": {
+            "symbol": "preview/Update",
+            "size": 4815
+          },
+          "pattern": "49 83 C7 {preview/prefix.stride:d8} 48 83 C7 28 49 83 FC {preview/selection.count:d8} 0F 82 ?? ?? ?? ??"
+        }
+      ]
+    }
+  },
+  "constants": {
+    "preview/prefix.base": {
+      "value": 80,
+      "comment": "AppearancePrefix's record cursor starts at record + 0x50 (the end of the 0x50-byte part before the colours' tail)"
+    },
+    "preview/prefix.color0_disp": {
+      "value": 248,
+      "comment": "signed byte: -8, so color0 is at record + 0x48"
+    },
+    "preview/prefix.color1_disp": {
+      "value": 252,
+      "comment": "signed byte: -4, so color1 is at record + 0x4c"
+    },
+    "preview/prefix.flag_disp": {
+      "value": 4,
+      "comment": "the 'colours present' byte is at record + 0x54; color2 is at [cursor], record + 0x50"
+    },
+    "preview/item.color_set": {
+      "min_votes": 1,
+      "comment": "ItemInfo.itemColorCombinationSetup.isSet as AppearancePrefix reads it (kiln.visuals compares it with kiln.types)"
+    },
+    "preview/item.color0": {
+      "min_votes": 1,
+      "comment": "ItemInfo.itemColorCombinationSetup.color0 as AppearancePrefix reads it"
+    },
+    "preview/item.color1": {
+      "min_votes": 1,
+      "comment": "ItemInfo.itemColorCombinationSetup.color1 as AppearancePrefix reads it"
+    },
+    "preview/item.color2": {
+      "min_votes": 1,
+      "comment": "ItemInfo.itemColorCombinationSetup.color2 as AppearancePrefix reads it"
+    },
+    "preview/prefix.guid_disp": {
+      "value": 176,
+      "comment": "signed byte: -0x50. record + 0 = prefix.base + guid_disp (the model GUID's first byte)."
+    }
+  },
+  "features": {
+    "visuals.colors_preview": {
+      "comment": "AppearancePrefix post-hook: custom colours in the equipment-screen preview and kiln.preview. Needs both ends of the 0x58-byte appearance record pinned (producer stores, Update's reads) and the record geometry.",
+      "symbols": [
+        "preview/AppearancePrefix",
+        "@preview/AppearancePrefix.pin",
+        "@preview/AppearancePrefix.contract",
+        "@preview/AppearancePrefix.colors",
+        "preview/Update",
+        "@preview/Update.pin",
+        "@preview/Update.contract",
+        "@preview/Update.layout",
+        "@preview/Update.colors"
+      ],
+      "constants": [
+        "preview/prefix.stride",
+        "preview/prefix.base",
+        "preview/prefix.color0_disp",
+        "preview/prefix.color1_disp",
+        "preview/prefix.flag_disp",
+        "preview/prefix.guid_disp",
+        "preview/selection.count",
+        "preview/selection.stride",
+        "preview/item.color_set",
+        "preview/item.color0",
+        "preview/item.color1",
+        "preview/item.color2"
+      ]
+    }
+  }
+}

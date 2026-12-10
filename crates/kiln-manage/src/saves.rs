@@ -80,6 +80,14 @@ pub enum WithoutMods {
     SafeIdle,
 }
 
+impl WithoutMods {
+    /// The start loads no Kiln mod for sure (all but [`WithoutMods::Ask`], where the player's Continue in the game loads
+    /// them): its launch backup records no mod-set fingerprint ([`SaveBackup::fingerprint`]).
+    pub fn loads_no_mods(self) -> bool {
+        !matches!(self, WithoutMods::Ask)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveBackup {
@@ -87,6 +95,9 @@ pub struct SaveBackup {
     pub created: String,
     pub reason: BackupReason,
     pub profile_id: Option<String>,
+    /// Reason launch: the kms1 fingerprint of the Kiln mod set the start it was made before loads (crate::hash), not a
+    /// hash of the backed-up files (each file's sha256 is in `backup.json`'s entries, which restore checks). None: no
+    /// mod set (other reasons; since 0.2.0-dev.32.36 a start that loads no Kiln mod, [`WithoutMods::loads_no_mods`]).
     pub fingerprint: Option<String>,
     pub note: Option<String>,
     pub files: u32,
@@ -99,6 +110,17 @@ pub struct SaveBackup {
     /// (native/core/src/save_backup.h), in the game folder ([`new_build_dir`]): that exe's SHA-256. Left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_build: Option<String>,
+}
+
+impl SaveBackup {
+    /// (0.2.0-dev.32.36) A launch backup an earlier launcher made before a start that loads no Kiln mod recorded the
+    /// empty mod set's kms1 (`kms1:` + sha256 of nothing) as its fingerprint: read as none, as such a backup is written
+    /// now. Only what is listed changes; the files, their sha256 and the restore are untouched.
+    pub fn forget_empty_mod_set(&mut self) {
+        if self.without_mods.is_some_and(WithoutMods::loads_no_mods) && self.fingerprint.as_deref() == Some(hash::fingerprint([]).as_str()) {
+            self.fingerprint = None;
+        }
+    }
 }
 
 /// One folder holding saves: `label` names its sub folder in a backup (`steam-<steamid>`, `local`).
@@ -452,7 +474,8 @@ fn backups_in(store: &Store<'_>) -> Vec<(PathBuf, BackupManifest)> {
             // crash's `.<id>.partial`
             if any_game && !e.file_type().is_ok_and(|t| t.is_dir()) { continue; }
             let Ok(text) = std::fs::read_to_string(e.path().join(BACKUP_JSON)) else { continue };
-            let Ok(m) = serde_json::from_str::<BackupManifest>(&text) else { continue };
+            let Ok(mut m) = serde_json::from_str::<BackupManifest>(&text) else { continue };
+            m.backup.forget_empty_mod_set();
             if any_game && e.file_name().to_str() != Some(m.backup.id.as_str()) { continue; }
             if any_game || m.game_id == store.game_id {
                 out.push((e.path(), m));

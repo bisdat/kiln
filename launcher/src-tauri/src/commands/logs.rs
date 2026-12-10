@@ -363,13 +363,35 @@ pub async fn report_save(app: tauri::AppHandle, target: Option<LogTarget>, path:
 #[tauri::command]
 pub async fn report_summary(app: tauri::AppHandle, target: Option<LogTarget>) -> Result<String, Error> {
     let snap = report_app_snap(&app);
-    blocking(move || Ok(build_report(snap, target)?.short)).await
+    blocking(move || {
+        let r = build_report(snap, target)?;
+        // what reaches the clipboard is only ever a redacted report's (never the MCP server's unredacted copy)
+        kiln_manage::report::shareable(&r)?;
+        Ok(r.short)
+    })
+    .await
 }
 
-/// The support report as `report_save` builds it, nothing written: `report_summary`'s, and the MCP server's `diagnose`
-/// (its summary and findings; crate::mcp::read). Run it on the blocking pool.
+/// The support report as `report_save` builds it, redacted, nothing written: `report_summary`'s. Run it on the blocking
+/// pool.
 pub(crate) fn build_report(snap: ReportAppSnap, target: Option<LogTarget>) -> Result<kiln_manage::report::Report, Error> {
     let input = report_input_from_snap(snap, target)?;
+    Ok(kiln_manage::report::build(&input))
+}
+
+/// The support report as Save report, Copy summary and Send to Kiln support build it (redacted), for the launcher of
+/// this version, nothing written (tests/mcp.rs holds it against the MCP server's `diagnose`). Run it on the blocking pool.
+pub fn support_report(version: &str, target: Option<LogTarget>) -> Result<kiln_manage::report::Report, Error> {
+    build_report(report_app_snap_of(version.to_string()), target)
+}
+
+/// (0.2.0-dev.32.36) What the support report finds, built WITHOUT redaction (kiln_manage::report::Redactor::off) for the
+/// MCP server's `diagnose`, whose answer goes to the player's own assistant on this PC (crate::mcp::read). Such a report
+/// is never saved, uploaded or posted: kiln_manage::report refuses to zip it (`Report::unredacted`), and nothing here
+/// hands it to `report_save` or the Community page. Run it on the blocking pool.
+pub(crate) fn build_report_unredacted(snap: ReportAppSnap, target: Option<LogTarget>) -> Result<kiln_manage::report::Report, Error> {
+    let mut input = report_input_from_snap(snap, target)?;
+    input.redactor = Some(kiln_manage::report::Redactor::off());
     Ok(kiln_manage::report::build(&input))
 }
 

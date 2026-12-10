@@ -940,3 +940,18 @@ fn the_save_backups_lock_folder_is_lock_files_not_data() {
     }
     assert_eq!(df::recognize(&default, &env).unwrap(), FolderState::Empty, "its lock file alone again");
 }
+
+#[test]
+fn updates_folder_is_known_and_its_lock_is_not_data() {
+    let fx = Fixture::build("updates-known");
+    let root = &fx.dirs.root;
+    put(root, "updates/receipts.json", br#"{"format":1,"policyVersion":3,"receipts":[],"sources":[]}"#);
+    put(root, "updates/cache.json", br#"{"format":1,"entries":{},"limits":{}}"#);
+    put(root, "updates/.lock", b"");
+    let inv = df::inventory(root, &fx.env).unwrap();
+    assert!(names(&inv.known).contains(&"updates"), "updates should be a known data folder: {:?}", inv.known);
+    assert!(!names(&inv.unknown).contains(&"updates"), "updates must not be unknown: {:?}", inv.unknown);
+    assert!(inv.locks.contains(&"updates/.lock".to_string()), "updates/.lock should be excluded as a lock: {:?}", inv.locks);
+    let up = inv.known.iter().find(|e| e.name == "updates").unwrap();
+    assert_eq!(up.files, 2, "receipts.json and cache.json only, excluding .lock");
+}

@@ -195,6 +195,7 @@ int main(int argc, char** argv) {
     spit(out / "knowledge.bin", p.res_knowledge.data(), p.res_knowledge.size());
     spit(out / "journal.bin", p.res_journal.data(), p.res_journal.size());
     spit(out / "npcs.bin", p.res_npcs.data(), p.res_npcs.size());
+    spit(out / "items.bin", p.res_items.data(), p.res_items.size());
     ojson summary = {{"ok", p.ok}, {"any", p.any}, {"errors", p.errors}, {"warnings", p.warnings}, {"manifest", p.manifest},
                      {"contentItems", p.content_items}, {"contentRecipes", p.content_recipes}, {"rosterMax", p.roster_max},
                      {"rosterRefused", p.roster_refused}, {"rosterRefusal", p.roster_refusal}, {"rosterMods", p.roster_mods}};

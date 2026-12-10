@@ -910,6 +910,32 @@
     "open_failed": "Narzędzia SET są niedostępne; sprawdź stan silnika."
   },
   "emf": {
+    "settings": {
+      "locked": "Zmień to w świecie, który hostujesz, albo w launcherze.",
+      "not_changed": "Nie zmieniono: {why}",
+      "hint_key": "Nazwa klawisza, np. F3",
+      "hint_color": "Kolor w postaci #rrggbb",
+      "hint_text": "Do {max} znaków",
+      "hint_number": "Liczba",
+      "why_switch": "przełącznik przyjmuje tylko włączony lub wyłączony",
+      "why_number": "to nie jest liczba",
+      "why_whole": "wymagana jest liczba całkowita",
+      "why_min": "poniżej minimum {min}",
+      "why_max": "powyżej maksimum {max}",
+      "why_range": "poza zakresem",
+      "why_choice": "to nie jest jeden z wyborów",
+      "why_option": "to nie jest jedna z opcji",
+      "why_text": "potrzebny jest tekst",
+      "why_color": "kolor ma postać #rrggbb",
+      "why_long": "za długie",
+      "why_breaks": "bez podziałów wiersza",
+      "why_control": "bez znaków sterujących",
+      "why_quote": "bez cudzysłowów",
+      "why_line": "tej wartości nie można wysłać jako polecenia",
+      "why_write": "nie udało się zapisać pliku poleceń ({why})",
+      "why_link": "emf/commands.txt gry jest linkiem albo folderem",
+      "why_queued": "gra nie pobrała jeszcze wcześniejszych poleceń"
+    },
     "switch": {
       "next": "Włączenie lub wyłączenie zadziała przy następnym uruchomieniu gry.",
       "profile_off": "Wyłączony w profilu: włącz go w launcherze Kiln (Profile)",
