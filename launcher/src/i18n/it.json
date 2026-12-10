@@ -4789,7 +4789,8 @@
       "protection": "Protezione",
       "steam": "Cartelle di Steam",
       "kilnjson": "Il file di Kiln",
-      "developer": "Sviluppatore"
+      "developer": "Sviluppatore",
+      "assistants": "Assistenti IA"
     },
     "rows": {
       "removeReplaced": "Quando un aggiornamento sostituisce una mod, rimuovi la versione vecchia dalla Libreria.",
@@ -4824,7 +4825,11 @@
       "trayKeep": "Chiudere la finestra nasconde Kiln nell'area di notifica. Esci dalla sua icona.",
       "trayKeepMore": "Kiln continua a cercare aggiornamenti e a sorvegliare i tuoi server. Riaprendo Kiln torna la finestra.",
       "trayNotify": "Solo mentre Kiln è nascosto, ridotto a icona o dietro il gioco.",
-      "trayNotifyMore": "Per un aggiornamento di Kiln, aggiornamenti delle mod, mod che non si sono avviate e una versione del gioco che Kiln non ha verificato. Ognuna una volta sola. Fai clic su una per aprire Kiln in quel punto."
+      "trayNotifyMore": "Per un aggiornamento di Kiln, aggiornamenti delle mod, mod che non si sono avviate e una versione del gioco che Kiln non ha verificato. Ognuna una volta sola. Fai clic su una per aprire Kiln in quel punto.",
+      "mcp": "Un assistente IA su questo computer, come Claude Code o Claude Desktop, può usare gli strumenti di Kiln mentre il launcher è aperto.",
+      "mcpMore": "Disattivato per impostazione predefinita. Solo i programmi di questo computer che hanno il token di accesso possono connettersi; i siti web no. Ciò che legge dai log arriva senza il tuo nome, le tue cartelle e gli indirizzi. Tutto ciò che rimuove qualcosa te lo chiede prima qui. Non ottiene mai il tuo account Nexus Mods, le password dei server o gli accessi admin, e non avvia mai il gioco.",
+      "mcpToken": "Tenuto in un file che solo tu puoi leggere. Rinnova: il vecchio token smette subito di funzionare.",
+      "mcpConnect": "Copia la configurazione da incollare. L'assistente avvia Kiln Launcher con --mcp, che raggiunge questo launcher aperto."
     },
     "tag": {
       "nextStart": "prossimo avvio",
@@ -4910,6 +4915,22 @@
         "platform": "Non su questo sistema."
       },
       "noNotify": "Questo sistema non ha notifiche desktop."
+    },
+    "mcp": {
+      "enable": "Lascia che gli assistenti IA gestiscano Kiln",
+      "token": "Token di accesso",
+      "connect": "Collega un assistente",
+      "show": "Mostra",
+      "hide": "Nascondi",
+      "copy": "Copia",
+      "rotate": "Rinnova",
+      "rotated": "Nuovo token in uso. Gli assistenti configurati con i pulsanti qui sotto lo prendono da soli.",
+      "tokenCopied": "Token di accesso copiato",
+      "claudeCode": "Copia per Claude Code",
+      "claudeDesktop": "Copia per Claude Desktop",
+      "copiedCode": "Comando copiato. Eseguilo in un terminale.",
+      "copiedDesktop": "Configurazione copiata. Aggiungila a claude_desktop_config.json di Claude Desktop, poi riavvia Claude Desktop.",
+      "notListening": "Non in ascolto: {error}"
     }
   },
   "configEditor": {

@@ -3734,10 +3734,15 @@
       "trayKeep": "Cerrar la ventana oculta Kiln en la bandeja. Sal desde su icono.",
       "trayKeepMore": "Kiln sigue buscando actualizaciones y vigilando tus servidores. Al abrir Kiln de nuevo vuelve la ventana.",
       "trayNotify": "Solo mientras Kiln está oculto, minimizado o detrás del juego.",
-      "trayNotifyMore": "Para una actualización de Kiln, actualizaciones de mods, mods que no se iniciaron y una versión del juego que Kiln no ha verificado. Cada una una sola vez. Haz clic en una para abrir Kiln ahí."
+      "trayNotifyMore": "Para una actualización de Kiln, actualizaciones de mods, mods que no se iniciaron y una versión del juego que Kiln no ha verificado. Cada una una sola vez. Haz clic en una para abrir Kiln ahí.",
+      "mcp": "Un asistente de IA en este equipo, como Claude Code o Claude Desktop, puede usar las herramientas de Kiln mientras el launcher está abierto.",
+      "mcpMore": "Desactivado por defecto. Solo los programas de este equipo que tienen el token de acceso pueden conectarse; las webs no. Lo que lee de los registros llega sin tu nombre, tus carpetas ni direcciones. Todo lo que quite algo te pregunta aquí antes. Nunca obtiene tu cuenta de Nexus Mods, contraseñas de servidor ni accesos de administrador, y nunca inicia el juego.",
+      "mcpToken": "Guardado en un archivo que solo tú puedes leer. Renovar: el token anterior deja de funcionar al instante.",
+      "mcpConnect": "Copia la configuración para pegarla. El asistente inicia Kiln Launcher con --mcp, que llega a este launcher abierto."
     },
     "groups": {
-      "tray": "Bandeja y notificaciones"
+      "tray": "Bandeja y notificaciones",
+      "assistants": "Asistentes de IA"
     },
     "tray": {
       "keep": "Seguir en la bandeja al cerrar",
@@ -3749,6 +3754,22 @@
         "platform": "No en este sistema."
       },
       "noNotify": "Este sistema no tiene notificaciones de escritorio."
+    },
+    "mcp": {
+      "enable": "Dejar que asistentes de IA gestionen Kiln",
+      "token": "Token de acceso",
+      "connect": "Conectar un asistente",
+      "show": "Mostrar",
+      "hide": "Ocultar",
+      "copy": "Copiar",
+      "rotate": "Renovar",
+      "rotated": "Nuevo token en uso. Los asistentes configurados con los botones de abajo lo toman solos.",
+      "tokenCopied": "Token de acceso copiado",
+      "claudeCode": "Copiar para Claude Code",
+      "claudeDesktop": "Copiar para Claude Desktop",
+      "copiedCode": "Comando copiado. Ejecútalo en una terminal.",
+      "copiedDesktop": "Configuración copiada. Añádela a claude_desktop_config.json de Claude Desktop y reinicia Claude Desktop.",
+      "notListening": "No está escuchando: {error}"
     }
   },
   "configEditor": {

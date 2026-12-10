@@ -3734,10 +3734,15 @@
       "trayKeep": "Fermer la fenêtre cache Kiln dans la zone de notification. Quittez depuis son icône.",
       "trayKeepMore": "Kiln continue de chercher des mises à jour et de surveiller vos serveurs. Relancer Kiln fait revenir la fenêtre.",
       "trayNotify": "Seulement quand Kiln est caché, réduit ou derrière le jeu.",
-      "trayNotifyMore": "Pour une mise à jour de Kiln, des mises à jour de mods, des mods qui n'ont pas démarré et une version du jeu que Kiln n'a pas vérifiée. Une seule fois chacune. Cliquez sur l'une d'elles pour ouvrir Kiln à cet endroit."
+      "trayNotifyMore": "Pour une mise à jour de Kiln, des mises à jour de mods, des mods qui n'ont pas démarré et une version du jeu que Kiln n'a pas vérifiée. Une seule fois chacune. Cliquez sur l'une d'elles pour ouvrir Kiln à cet endroit.",
+      "mcp": "Un assistant IA sur cet ordinateur, comme Claude Code ou Claude Desktop, peut utiliser les outils de Kiln tant que le launcher est ouvert.",
+      "mcpMore": "Désactivé par défaut. Seuls les programmes de cet ordinateur qui ont le jeton d'accès peuvent se connecter ; les sites web, non. Ce qu'il lit dans les journaux arrive sans votre nom, vos dossiers ni vos adresses. Tout ce qui supprime quelque chose vous le demande ici d'abord. Il n'obtient jamais votre compte Nexus Mods, les mots de passe de serveur ni les accès admin, et ne lance jamais le jeu.",
+      "mcpToken": "Gardé dans un fichier que vous seul pouvez lire. Renouveler : l'ancien jeton cesse de fonctionner aussitôt.",
+      "mcpConnect": "Copie la configuration à coller. L'assistant lance Kiln Launcher avec --mcp, qui rejoint ce launcher ouvert."
     },
     "groups": {
-      "tray": "Zone de notification et notifications"
+      "tray": "Zone de notification et notifications",
+      "assistants": "Assistants IA"
     },
     "tray": {
       "keep": "Rester dans la zone de notification à la fermeture",
@@ -3749,6 +3754,22 @@
         "platform": "Pas sur ce système."
       },
       "noNotify": "Ce système n'a pas de notifications du bureau."
+    },
+    "mcp": {
+      "enable": "Laisser des assistants IA gérer Kiln",
+      "token": "Jeton d'accès",
+      "connect": "Connecter un assistant",
+      "show": "Afficher",
+      "hide": "Masquer",
+      "copy": "Copier",
+      "rotate": "Renouveler",
+      "rotated": "Nouveau jeton en service. Les assistants configurés avec les boutons ci-dessous le reprennent d'eux-mêmes.",
+      "tokenCopied": "Jeton d'accès copié",
+      "claudeCode": "Copier pour Claude Code",
+      "claudeDesktop": "Copier pour Claude Desktop",
+      "copiedCode": "Commande copiée. Exécutez-la dans un terminal.",
+      "copiedDesktop": "Configuration copiée. Ajoutez-la à claude_desktop_config.json de Claude Desktop, puis redémarrez Claude Desktop.",
+      "notListening": "N'écoute pas : {error}"
     }
   },
   "configEditor": {

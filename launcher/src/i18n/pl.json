@@ -4964,7 +4964,11 @@
       "trayKeep": "Zamknięcie okna chowa Kiln w zasobniku. Zakończ z jego ikony.",
       "trayKeepMore": "Kiln dalej sprawdza aktualizacje i pilnuje twoich serwerów. Ponowne uruchomienie Kiln przywraca okno.",
       "trayNotify": "Tylko gdy Kiln jest ukryty, zminimalizowany lub za grą.",
-      "trayNotifyMore": "O aktualizacji Kiln, aktualizacjach modów, modach, które się nie uruchomiły, i wersji gry, której Kiln nie zweryfikował. Każde tylko raz. Kliknij, aby otworzyć Kiln w tym miejscu."
+      "trayNotifyMore": "O aktualizacji Kiln, aktualizacjach modów, modach, które się nie uruchomiły, i wersji gry, której Kiln nie zweryfikował. Każde tylko raz. Kliknij, aby otworzyć Kiln w tym miejscu.",
+      "mcp": "Asystent AI na tym komputerze, np. Claude Code lub Claude Desktop, może używać narzędzi Kiln, gdy launcher jest otwarty.",
+      "mcpMore": "Domyślnie wyłączone. Połączyć mogą się tylko programy na tym komputerze, które mają token dostępu; strony internetowe nie. To, co czyta z logów, dostaje bez twojej nazwy, folderów i adresów. Wszystko, co coś usuwa, najpierw pyta cię tutaj. Nigdy nie dostaje twojego konta Nexus Mods, haseł serwerów ani loginów admina i nigdy nie uruchamia gry.",
+      "mcpToken": "Trzymany w pliku, który tylko ty możesz czytać. Odnów: stary token od razu przestaje działać.",
+      "mcpConnect": "Kopiuje konfigurację do wklejenia. Asystent uruchamia Kiln Launcher z --mcp, który łączy się z tym otwartym launcherem."
     },
     "tag": {
       "nextStart": "następny start",
@@ -5064,7 +5068,8 @@
       "protection": "Ochrona",
       "steam": "Foldery Steam",
       "kilnjson": "Plik Kiln",
-      "developer": "Deweloper"
+      "developer": "Deweloper",
+      "assistants": "Asystenci AI"
     },
     "tray": {
       "keep": "Działaj w zasobniku po zamknięciu",
@@ -5076,6 +5081,22 @@
         "platform": "Nie w tym systemie."
       },
       "noNotify": "Ten system nie ma powiadomień pulpitu."
+    },
+    "mcp": {
+      "enable": "Pozwól asystentom AI zarządzać Kiln",
+      "token": "Token dostępu",
+      "connect": "Połącz asystenta",
+      "show": "Pokaż",
+      "hide": "Ukryj",
+      "copy": "Kopiuj",
+      "rotate": "Odnów",
+      "rotated": "Nowy token w użyciu. Asystenci skonfigurowani przyciskami poniżej przejmą go sami.",
+      "tokenCopied": "Skopiowano token dostępu",
+      "claudeCode": "Kopiuj dla Claude Code",
+      "claudeDesktop": "Kopiuj dla Claude Desktop",
+      "copiedCode": "Skopiowano polecenie. Uruchom je w terminalu.",
+      "copiedDesktop": "Skopiowano konfigurację. Dodaj ją do claude_desktop_config.json w Claude Desktop, potem uruchom ponownie Claude Desktop.",
+      "notListening": "Nie nasłuchuje: {error}"
     }
   },
   "configEditor": {
