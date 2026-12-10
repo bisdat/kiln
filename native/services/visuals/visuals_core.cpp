@@ -44,6 +44,32 @@ KilnVisualOverride normalized(const KilnVisualOverride& e) {
     return norm;
 }
 
+// This thread's record of the colours its last ResolveEquipmentVisuals drew (see apply_preview_colors). Plain data, no
+// destructor: a thread that never resolves a coloured slot pays nothing.
+struct PreviewColorSlot {
+    uint32_t    color[3];
+    const void* item_info;
+    const void* dye_item_info;
+};
+struct PreviewColorStash {
+    const void*      array;      // the resolved span's data: null = nothing stashed
+    uint32_t         used_mask;  // bit j: slot j holds colours
+    PreviewColorSlot slots[kMaxEngineVisualSlots];
+};
+thread_local PreviewColorStash t_preview_stash;
+
+bool preview_geometry_fits(const VisualLayout& l) {
+    if (!l.preview_valid || l.preview_record_count == 0 || l.preview_record_count > kMaxEngineVisualSlots) return false;
+    const uint32_t stride = l.preview_record_stride;
+    if (stride == 0 || stride > kMaxPreviewRecordBytes) return false;
+    if (static_cast<uint64_t>(l.preview_guid_off) + sizeof(VisualGuid) > stride) return false;
+    if (static_cast<uint64_t>(l.preview_flag_off) + 1 > stride) return false;
+    for (uint32_t i = 0; i < 3; ++i) {
+        if (static_cast<uint64_t>(l.preview_color_off[i]) + sizeof(uint32_t) > stride) return false;
+    }
+    return true;
+}
+
 uint64_t steady_now_ms() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                      std::chrono::steady_clock::now().time_since_epoch())
@@ -108,14 +134,29 @@ bool apply_keep(const KilnVisualOverride& ov, const void* item_registry, const V
 
 // KILN_VISUAL_FLAG_COLORS: the slot's dye pointer goes to Kiln's copy with the entry's colours (the dye id stays, for the
 // game's previews: docs/re/building.md 3.2.1). The copy is made from the slot's dye, else from its item.
-void apply_colors(const VisualLayout& layout, const VisualMemOps& mem, ColorCopies& copies, const KilnVisualColors& colors,
+// True when the slot's dye pointer is now the copy.
+bool apply_colors(const VisualLayout& layout, const VisualMemOps& mem, ColorCopies& copies, const KilnVisualColors& colors,
                   const void* item_registry, GameVisualSlot* slot, bool* touched) {
     const void* source = slot->dye_item_info ? slot->dye_item_info : slot->item_info;
-    if (!source || !item_registry) return;
+    if (!source || !item_registry) return false;
     const void* copy = copies.acquire(layout, mem, colors, item_registry, source);
-    if (!copy) return;
+    if (!copy) return false;
     slot->dye_item_info = copy;
     *touched = true;
+    return true;
+}
+
+// Leaves the slot's colours for the preview's AppearancePrefix (only a slot the world now draws with the copy).
+void stash_preview_color(const VisualLayout& layout, uint32_t idx, const KilnVisualColors& colors, const GameVisualSlot& slot) {
+    if (!layout.preview_valid || idx >= layout.preview_record_count || idx >= kMaxEngineVisualSlots) return;
+    PreviewColorStash& st = t_preview_stash;
+    PreviewColorSlot& d = st.slots[idx];
+    d.color[0] = colors.color0;
+    d.color[1] = colors.color1;
+    d.color[2] = colors.color2;
+    d.item_info = slot.item_info;
+    d.dye_item_info = slot.dye_item_info;
+    st.used_mask |= 1u << idx;
 }
 
 } // namespace
@@ -589,6 +630,9 @@ void Store::apply_equipment_visuals(const VisualLayout& layout, const VisualMemO
                                   void* out_slots_ptr, uint32_t* in_out_hide_mask,
                                   uint32_t* opt_out_blend_mask, const void* params,
                                   ResolveEquipmentOrigFn call_orig, void* orig_user) const {
+    // Whatever an earlier resolve on this thread left for the preview is stale from here on.
+    t_preview_stash.array = nullptr;
+    t_preview_stash.used_mask = 0;
     if (!call_orig) return;
     if (!layout.equipment_valid || active_count() == 0 || !mem.copy_in || !mem.copy_out ||
         !mem.current_entity_id || !mem.item_registry_find || !out_slots_ptr || !in_out_hide_mask || !params) {
@@ -645,6 +689,7 @@ void Store::apply_equipment_visuals(const VisualLayout& layout, const VisualMemO
     bool force_hide_shield = false;
     bool force_hide_main_hand = false;
     bool touched_slots = false;
+    if (layout.preview_valid) t_preview_stash.array = span.data;
 
     for (uint32_t s = 0; s < kVisualEqSlotCount; ++s) {
         if (!ov.has_slot[s]) continue;
@@ -668,8 +713,9 @@ void Store::apply_equipment_visuals(const VisualLayout& layout, const VisualMemO
         } else if (o.mode == KILN_VISUAL_KEEP) {
             shows = apply_keep(o, item_registry, mem, &entry, &touched_slots);
         }
-        if (shows && (o.flags & KILN_VISUAL_FLAG_COLORS) != 0) {
-            apply_colors(layout, mem, colors_, ov.colors[s], item_registry, &entry, &touched_slots);
+        if (shows && (o.flags & KILN_VISUAL_FLAG_COLORS) != 0 &&
+            apply_colors(layout, mem, colors_, ov.colors[s], item_registry, &entry, &touched_slots)) {
+            stash_preview_color(layout, idx, ov.colors[s], entry);
         }
     }
 
@@ -703,6 +749,52 @@ void Store::apply_equipment_visuals(const VisualLayout& layout, const VisualMemO
     if (opt_out_blend_mask) {
         (void)mem.copy_out(reinterpret_cast<uintptr_t>(opt_out_blend_mask), &blend, sizeof(blend), mem.user);
     }
+}
+
+uint32_t apply_preview_colors(const VisualLayout& layout, const VisualMemOps& mem, uintptr_t out_records,
+                              const void* selections) {
+    PreviewColorStash& st = t_preview_stash;
+    const void* const array = st.array;
+    const uint32_t    mask = st.used_mask;
+    st.array = nullptr;  // used once
+    st.used_mask = 0;
+    if (!array || mask == 0 || array != selections || !out_records || !mem.copy_in || !mem.copy_out ||
+        !preview_geometry_fits(layout)) {
+        return 0;
+    }
+
+    uint32_t patched = 0;
+    for (uint32_t j = 0; j < layout.preview_record_count; ++j) {
+        if ((mask & (1u << j)) == 0) continue;
+        const PreviewColorSlot& want = st.slots[j];
+
+        // Still the item and the dye pointer the resolve left? (Something between the two calls may have changed the array.)
+        GameVisualSlot now{};
+        if (!mem.copy_in(reinterpret_cast<uintptr_t>(selections) + static_cast<uintptr_t>(j) * sizeof(GameVisualSlot), &now,
+                         sizeof(now), mem.user)) {
+            continue;
+        }
+        if (now.item_info != want.item_info || now.dye_item_info != want.dye_item_info) continue;
+
+        // The record draws a model (the stock producer sets the colours byte only for one).
+        const uintptr_t rec = out_records + static_cast<uintptr_t>(j) * layout.preview_record_stride;
+        VisualGuid guid{};
+        if (!mem.copy_in(rec + layout.preview_guid_off, guid.b, sizeof(guid.b), mem.user) || guid.is_zero()) continue;
+
+        // Colours first, then the byte the consumer tests.
+        bool ok = true;
+        for (uint32_t i = 0; i < 3 && ok; ++i) {
+            ok = mem.copy_out(rec + layout.preview_color_off[i], &want.color[i], sizeof(uint32_t), mem.user);
+        }
+        const uint8_t one = 1;
+        if (ok && mem.copy_out(rec + layout.preview_flag_off, &one, sizeof(one), mem.user)) ++patched;
+    }
+    return patched;
+}
+
+void discard_preview_colors() {
+    t_preview_stash.array = nullptr;
+    t_preview_stash.used_mask = 0;
 }
 
 void Store::apply_glider_spawn(const VisualLayout& layout, const VisualMemOps& mem,

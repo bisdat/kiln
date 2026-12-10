@@ -769,20 +769,27 @@ other previews (their destination is not `G38UiPlayData`); they are not the equi
 them alone.
 
 **What kiln.visuals does** (`native/services/visuals`, cap `visuals.colors_preview`): a detour on `AppearancePrefix`
-(an already pinned symbol: no new function). Its `ResolveEquipmentVisuals` hook leaves, per thread, the colours it drew into
-slots, the item pointer each was drawn on and the array's address. After the original `AppearancePrefix` returns, the
-detour acts only when (a) that thread's resolve just left colours for exactly the array in `r9`, (b) the out buffer is the
-`G38UiPlayData` singleton's `play.prefix` on the client world thread, and (c) the slot's resolved item is still the one the
-colours were drawn on. For each such slot with a non-empty record it writes the three colours and sets the byte, through
-guarded copies. The preview (stock and kiln.preview alike, as both read that buffer) then draws the colours the world
-draws. The same precedence (try-on, mod override, item colours, dye) applies, because it is the same resolve.
+(an already pinned symbol: no new function). Its `ResolveEquipmentVisuals` hook leaves, per thread, the colours it drew
+into slots (one entry per slot: the three colours, the item pointer and the copy it handed the renderer) and the address
+of the resolved array; every resolve on the thread starts by emptying it. After the original `AppearancePrefix` returns
+(whatever it returned: each record stands alone), the detour takes the stash once and patches a slot only when (a) the
+array in `r9` is the array that resolve filled, (b) the slot's item and dye pointers in it are still the ones the resolve
+left, and (c) the record draws a model (its GUID is not zero; the stock producer sets the byte only for such a record).
+It then writes the three colours and sets the byte, through guarded copies, colours first. A call whose array is not
+ours, an unreadable record or a layout that does not fit the record writes nothing: the preview shows the dye as before.
+The stash is thread-local plain data (no lock, no allocation), so the patch costs a thread-local read when nothing was
+coloured, and the stock equipment screen and kiln.preview (which copies the same `play.prefix` buffer) both draw the
+colours the world draws, under the same precedence (try-on, mod override, item colours, dye), because it is the same
+resolve. The detour is installed before the equipment hook, and goes out again when that hook cannot be installed.
 
 The geometry is not compiled in: `preview/prefix.stride`, `preview/selection.count`, `preview/prefix.base` and the
-displacements of the GUID, the three colours and the byte come from the build's sigdb record, guarded by `@preview/AppearancePrefix.colors` (the producer's stores) and
-`@preview/Update.colors` (the consumer's reads), and the `ItemInfo` colour offsets the producer reads
-(`preview/item.color0..2`, `preview/item.color_set`) must equal kiln.types' `itemColorCombinationSetup` fields, else the
-feature is off and the preview shows the dye. `native/services/visuals/tests/visuals_preview_sigdb_test.py` decodes both
-ends on every measured build and checks they name the same four places.
+displacements of the GUID, the colours and the byte come from the build's sigdb record, guarded by
+`@preview/AppearancePrefix.colors` (the producer's stores) and `@preview/Update.colors` (the consumer's reads). The
+selection stride must equal the resolved slot's size and the record count the slot count, and the `ItemInfo` colour
+offsets the producer reads (`preview/item.color0..2`, `preview/item.color_set`) must equal kiln.types'
+`itemColorCombinationSetup` fields, else the feature is off. `native/services/visuals/tests/visuals_preview_sigdb_test.py`
+decodes both ends on every measured build and checks they name the same places; `visuals_core_test.cpp` covers the patch
+(not stock layout on purpose, so only the layout can place the bytes).
 
 Not checked in a real client: that the equipment screen opens with the same record layout at run time (this is static
 proof only), and how a recoloured held weapon or shield draws in the preview (its record is patched like any other slot's).

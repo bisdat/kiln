@@ -26,6 +26,7 @@ constexpr uint64_t kColorCopyGraceMs = 5000;
 constexpr uint64_t kColorCopyReclaimEveryMs = 1000;
 constexpr size_t   kMaxColorCopies = 4096;
 constexpr uint32_t kMaxItemInfoBytes = 64u * 1024u;               // defensive cap on the reflected keen::ItemInfo size
+constexpr uint32_t kMaxPreviewRecordBytes = 256;                  // defensive cap on the preview's appearance record size
 
 constexpr uint32_t kVisualEqSlotCount = KILN_VISUAL_MAIN_HAND + 1; // 0..6 (Head..MainHand)
 constexpr uint32_t kMaxEngineVisualSlots = 32;                    // defensive cap over engine Count (24)
@@ -78,6 +79,15 @@ struct VisualLayout {
     uint32_t item_info_size = 0;                            // sizeof(keen::ItemInfo)
     uint32_t color_off[3]{};                                // ItemInfo.itemColorCombinationSetup.color0..2
     uint32_t color_is_set_off = 0;                          // ItemInfo.itemColorCombinationSetup.isSet
+
+    // Preview colours: the stock preview's appearance records (docs/re/building.md 3.2.2), from sigdb. Valid only when the
+    // geometry fits (apply_preview_colors checks it again).
+    bool     preview_valid = false;
+    uint32_t preview_record_stride = 0;                     // preview/prefix.stride: one record per resolved slot
+    uint32_t preview_record_count = 0;                      // preview/selection.count (== slot_count)
+    uint32_t preview_guid_off = 0;                          // record: the model's GUID (16 bytes, zero = no model)
+    uint32_t preview_color_off[3]{};                        // record: color0..2
+    uint32_t preview_flag_off = 0;                          // record: the 'has colours' byte
 };
 
 // 16-byte template GUID in engine byte order.
@@ -239,6 +249,18 @@ private:
     bool                                   hit_cap_ = false;
     std::atomic<ClockFn>                   clock_;
 };
+
+// Preview colours. The equipment screen's paper doll and kiln.preview draw each worn piece from an appearance record that
+// the game's AppearancePrefix makes from the resolved slots' item and dye *ids* (a dye copy never reaches it). The
+// ResolveEquipmentVisuals hook leaves, per thread, the colours it drew into slots; the AppearancePrefix hook then calls
+// apply_preview_colors with the record buffer and the array it was given. A slot is patched only when the array is the one
+// that resolve filled, its item and dye pointers are still the ones it left, and its record draws a model. The stash is used
+// once (and every resolve on the thread starts it empty), so a preview that did not come from a coloured resolve is never
+// touched. Returns the number of records patched. Allocates nothing.
+uint32_t apply_preview_colors(const VisualLayout& layout, const VisualMemOps& mem, uintptr_t out_records,
+                              const void* selections);
+// Drops this thread's stash without writing (the call that follows the resolve was not AppearancePrefix's).
+void discard_preview_colors();
 
 class Store {
 public:
