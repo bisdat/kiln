@@ -974,7 +974,7 @@ public sealed unsafe class WindowChromeTests : IDisposable
             UiImage? picture;
             var saved = ModContext.CurrentMod;
             ModContext.CurrentMod = lender;
-            try { picture = Ui.LoadImage(Kiln.ModIconsTests.ModIconsTests.Png(64, 64)); }
+            try { picture = global::Kiln.Ui.LoadImage(Kiln.ModIconsTests.ModIconsTests.Png(64, 64)); }
             finally { ModContext.CurrentMod = saved; }
             Assert.NotNull(picture);
             var options = new UiWindowOptions { TitleMark = picture };
@@ -1013,7 +1013,7 @@ public sealed unsafe class WindowChromeTests : IDisposable
         var mod = ModWithIcon("time-and-weather", null);
         try
         {
-            var image = Ui.ItemImage(item);
+            var image = global::Kiln.Ui.ItemImage(item);
             Assert.NotNull(image);
             Assert.Equal(0ul, image!.Handle);  // an item image has no handle of its own
             var options = new UiWindowOptions { TitleMark = image };
