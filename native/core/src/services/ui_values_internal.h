@@ -387,7 +387,7 @@ struct Provider {
     std::string mod;  // stable mod id at registration (quotas and text are charged to it)
     uint32_t list = 0;
     uint32_t item = 0;  // 0 = any nonempty item
-    uint32_t flags = 0;  // lines: KilnUiNativeLinesFlags (tooltip_lines_native)
+    uint32_t flags = 0;  // lines: KilnUiNativeLinesFlags (tooltip_lines_native); values: KilnUiNativeValuesFlags (tooltip_values_flags)
     void* fn = nullptr;
     void* user = nullptr;
     KilnUiTextId label = 0; // permanent native chest caption, set before publication
@@ -411,6 +411,12 @@ uint64_t providers_revision(uint32_t list);  // changes even when a remove/add l
 size_t active(std::string_view mod);  // registrations the mod holds (tests)
 void owner_retired(KilnOwner owner);  // core owner-retiring notification: flags old dispatch snapshots dead
 bool provider_live(const Provider& p);
+// kiln#249: whether `p` asked for a detail view's server entity (tooltip_lines_native KUI_LINES_SERVER_ENTITY,
+// tooltip_values_flags KUI_VALUES_SERVER_ENTITY), and whether any provider of the snapshot did. Every other provider of a detail
+// view (and a detail bar, which cannot ask) is given the view with `withhold_server_entity`: the field and flag 2 clear.
+bool provider_wants_server_entity(const Provider& p);
+bool any_wants_server_entity(const ProviderList& list);
+void withhold_server_entity(KilnUiItemView* v);
 
 // A fault of `p` (SEH, invalid edit, KILN_ERR_INTERNAL): the fifth in a row removes it.
 void fault(Provider& p, const char* what);

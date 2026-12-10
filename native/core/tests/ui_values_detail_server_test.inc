@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
-// S8 (included by ui_values_test.cpp): the server entity of a detail view's item (kiln#249). A tooltip lines provider, a
-// tooltip value provider, a detail bar provider and Kiln's details window see the item's server entity (and flag 2) when
-// the item sits in a slot of a holder #121 proves (the local player, the open container) in the last completed UI frame,
-// and nothing otherwise. Scripted against the real slot capture (GameUiFrame / ItemSlot) and the real ItemDetail links.
+// S8 (included by ui_values_test.cpp): the server entity of a detail view's item (kiln#249). A tooltip provider that
+// asked for it (tooltip_lines_native with KUI_LINES_SERVER_ENTITY, tooltip_values_flags with KUI_VALUES_SERVER_ENTITY) sees
+// the item's server entity (and flag 2) when the item sits in a slot of a holder #121 proves (the local player, the open
+// container) in the last completed UI frame, and nothing otherwise; its registration installs the slot capture that proof
+// reads. Every other provider of a detail view (tooltip lines, tooltip values, a detail bar) sees it clear and installs no
+// capture. Scripted against the real slot capture (GameUiFrame / ItemSlot) and the real ItemDetail links.
 
 constexpr uint32_t kClientView = KUI_DETAIL_COPY | KUI_INVENTORY_SLOT | KUI_CLIENT_ENTITY;
 constexpr uint32_t kProvenView = kClientView | KUI_SERVER_ENTITY;
@@ -16,6 +18,26 @@ KilnResult KILN_CALL scale_view_provider(const KilnUiProviderContext*, const Kil
     s->view = *v;
     ++s->calls;
     return KILN_OK;
+}
+
+// A tooltip lines provider that asked for the server entity (and one that did not: add_lines).
+KilnHandle add_lines_instance(KilnOwner o, LinesScript* s, uint32_t flags = KUI_LINES_SERVER_ENTITY) {
+    auto r = reg_record();
+    return T()->tooltip_lines_native(o, 0, flags, &lines_provider, s, &r) == KILN_OK && r.ok ? r.handle : 0;
+}
+// A tooltip values provider that asked for the server entity (flags 0: it did not, as tooltip_values).
+KilnHandle add_values_instance(KilnOwner o, ViewSeen* s, uint32_t flags = KUI_VALUES_SERVER_ENTITY) {
+    auto r = reg_record();
+    return T()->tooltip_values_flags(o, 0, flags, &scale_view_provider, s, &r) == KILN_OK && r.ok ? r.handle : 0;
+}
+KilnHandle add_values_type_only(KilnOwner o, ViewSeen* s) {
+    auto r = reg_record();
+    return T()->tooltip_values(o, 0, &scale_view_provider, s, &r) == KILN_OK && r.ok ? r.handle : 0;
+}
+size_t slot_hooks_installed() {
+    size_t n = 0;
+    for (const auto& r : fake::raws) n += r.label == "ui.values/ItemSlot" || r.label == "ui.values/GameUiFrame";
+    return n + mids_labelled("SlotGeometry");
 }
 
 uint64_t g_detail_frame = 1000;
@@ -73,13 +95,10 @@ void detail_server_entity() {
     LinesScript ls;
     ls.lines = {"line"};
     ViewSeen vs;
-    Seen bar;
-    auto r = reg_record();
-    CHECK(add_lines(o, 0, &ls) != 0 && T()->tooltip_values(o, 0, &scale_view_provider, &vs, &r) == KILN_OK && r.ok &&
-              add_value(o, KUI_DETAIL, 0, &observe, &bar) != 0 && arm_tooltip(),
-          "detail server entity: a lines, a values and a detail bar provider register");
+    CHECK(add_lines_instance(o, &ls) != 0 && add_values_instance(o, &vs) != 0 && arm_tooltip(),
+          "detail server entity: an instance lines and an instance values provider register");
     CHECK(slot_capture_armed(),
-          "detail server entity: registering a detail-view provider installs the slot capture (the proof table)");
+          "detail server entity: registering an instance provider installs the slot capture (the proof table)");
     FakeSlot a;
     FakeSlotDesc* own = desc(&a, 0x5000, 0, 0xAA, 900);      // the local player's item with an entity
     FakeSlotDesc* stack = desc(&a, 0x5001, 0, 0xAC, 0);      // the local player's plain stack
@@ -101,12 +120,6 @@ void detail_server_entity() {
     g_stats_draw = false;
     CHECK(vs.calls >= 1 && vs.view.server_entity == 900 && vs.view.flags == kProvenView,
           "local player: the tooltip value provider sees the same (flags %u)", vs.view.flags);
-    fill_bar(0.0f, 0, 100);
-    fill_view_bytes(g_mem.record, 0x5000, 0, 0xAA, 1, 900, 0, 0);
-    bar.view = KilnUiItemView{};
-    draw_detail();
-    CHECK(bar.calls >= 1 && bar.view.server_entity == 900 && bar.view.flags == kProvenView,
-          "local player: the detail bar provider sees the same (flags %u)", bar.view.flags);
     const auto window = read_details(o, 1);
     CHECK(window.ok == 1 && window.client_entity == 900 && window.view_flags == kProvenView &&
               lines_of(window) == std::vector<std::string>{"line"},
@@ -195,8 +208,8 @@ void detail_server_entity_without_capture() {
     ls.lines = {"line"};
     g_slot_hook = nullptr;
     g_frame_hook = nullptr;
-    CHECK(add_lines(o, 0, &ls) != 0 && arm_tooltip() && !arm_slots(),
-          "no slot row: the lines provider registers, the slot capture is not installed");
+    CHECK(add_lines_instance(o, &ls) != 0 && arm_tooltip() && !arm_slots(),
+          "no slot row: the instance lines provider registers, the slot capture is not installed");
     show_detail(0x5000, 0, 0xAA, 1, 900);
     CHECK(ls.calls == 1 && ls.view.server_entity == 0 && ls.view.flags == kClientView,
           "no slot row: ServerEntity None, flag 2 off (flags %u)", ls.view.flags);
@@ -204,15 +217,142 @@ void detail_server_entity_without_capture() {
     prime_detail_server();
     fake::symbols.erase("ui/ItemSlot");
     const KilnOwner p = fake::owner("mod:detail-bad-slots");
-    LinesScript lp;
-    lp.lines = {"line"};
-    CHECK(add_lines(p, 0, &lp) != 0 && arm_tooltip(), "unresolved slot hooks: the lines provider still registers");
+    ViewSeen vp;
+    CHECK(add_values_instance(p, &vp) != 0 && arm_tooltip(), "unresolved slot hooks: the instance values provider still registers");
+    g_stats_draw = true;
     show_detail(0x5000, 0, 0xAA, 1, 900);
-    CHECK(lp.calls == 1 && lp.view.server_entity == 0 && lp.view.flags == kClientView,
-          "unresolved slot hooks: ServerEntity None (flags %u)", lp.view.flags);
+    g_stats_draw = false;
+    CHECK(vp.calls >= 1 && vp.view.server_entity == 0 && vp.view.flags == kClientView,
+          "unresolved slot hooks: ServerEntity None (flags %u)", vp.view.flags);
+}
+
+// A provider that did not ask costs nothing and is told nothing (the default of every provider that existed before the
+// opt-in): no registration of a detail view installs the slot capture, and when another feature has installed it, the
+// type-only providers still see the server entity clear.
+void detail_server_entity_type_only() {
+    prime_detail_server();
+    const KilnOwner o = fake::owner("mod:detail-type-only");
+    LinesScript plain, native_plain;
+    plain.lines = {"plain"};
+    native_plain.lines = {"native"};
+    ViewSeen vs;
+    Seen bar;
+    StyledScript styled;
+    styled.lines = {{"styled", 0}};
+    CHECK(add_lines(o, 0, &plain) != 0 && add_lines_instance(o, &native_plain, 0) != 0 && add_values_type_only(o, &vs) != 0 &&
+              add_values_instance(o, &vs, 0) != 0 && add_value(o, KUI_DETAIL, 0, &observe, &bar) != 0 &&
+              add_styled(o, &styled) != 0 && arm_tooltip(),
+          "type-only: lines, native lines (in-game), values, values with flags 0, a detail bar and styled lines register");
+    CHECK(slot_hooks_installed() == 0 && !arm_slots(),
+          "type-only: no registration of a detail view installs the slot capture (%zu hooks)", slot_hooks_installed());
+
+    // another feature (a slot subscriber, a mod's slot marks) brings the capture in: the type-only providers still see none
+    g_slot_hook = nullptr;
+    g_frame_hook = nullptr;
+    ensure_installed(kListSlots);
+    CHECK(arm_slots(), "type-only: a slot feature installs the capture");
+    FakeSlot a;
+    FakeSlotDesc* own = desc(&a, 0x5000, 0, 0xAA, 900);
+    publish_frame({own});
+    auto v = lines_saw(plain, 0x5000, 0, 0xAA, 1, 900);
+    CHECK(plain.calls == 1 && v.server_entity == 0 && v.flags == kClientView,
+          "type-only: a tooltip lines provider sees ServerEntity None, flag 2 off (flags %u, entity %u)", v.flags, v.server_entity);
+    CHECK(native_plain.calls == 1 && native_plain.view.server_entity == 0 && native_plain.view.flags == kClientView,
+          "type-only: a native lines provider without the flag sees the same (flags %u)", native_plain.view.flags);
+    g_stats_draw = true;
+    g_stat_in = 10.0f;
+    vs.view = KilnUiItemView{};
+    vs.calls = 0;
+    show_detail(0x5000, 0, 0xAA, 1, 900);
+    g_stats_draw = false;
+    CHECK(vs.calls >= 2 && vs.view.server_entity == 0 && vs.view.flags == kClientView,
+          "type-only: tooltip values providers (tooltip_values and flags 0) see ServerEntity None (flags %u)", vs.view.flags);
+    fill_bar(0.0f, 0, 100);
+    fill_view_bytes(g_mem.record, 0x5000, 0, 0xAA, 1, 900, 0, 0);
+    bar.view = KilnUiItemView{};
+    draw_detail();
+    CHECK(bar.calls >= 1 && bar.view.server_entity == 0 && !(bar.view.flags & KUI_SERVER_ENTITY),
+          "type-only: the detail bar provider sees ServerEntity None (flags %u)", bar.view.flags);
+    const auto window = read_details(o, 1);
+    CHECK(window.ok == 1 && window.client_entity == 900 && window.view_flags == kClientView,
+          "type-only: Kiln's details window snapshot carries no server entity either (flags %u)", window.view_flags);
+}
+
+// One occurrence, providers that asked and providers that did not: each is given its own view.
+void detail_server_entity_per_provider() {
+    prime_detail_server();
+    const KilnOwner o = fake::owner("mod:detail-mixed");
+    LinesScript wants, wants_native, plain;
+    wants.lines = {"wants"};
+    wants_native.lines = {"native"};
+    plain.lines = {"plain"};
+    ViewSeen vwants, vplain;
+    Seen bar;
+    CHECK(add_lines(o, 0, &plain) != 0 && add_lines_instance(o, &wants) != 0 &&
+              add_lines_instance(o, &wants_native, KUI_LINES_SERVER_ENTITY | KUI_LINES_IN_GAME_TOOLTIP) != 0 &&
+              add_values_type_only(o, &vplain) != 0 && add_values_instance(o, &vwants) != 0 &&
+              add_value(o, KUI_DETAIL, 0, &observe, &bar) != 0 && arm_tooltip(),
+          "per provider: providers that asked and providers that did not register together");
+    CHECK(slot_capture_armed(), "per provider: the providers that asked installed the capture");
+    FakeSlot a;
+    publish_frame({desc(&a, 0x5000, 0, 0xAA, 900)});
+    auto v = lines_saw(wants, 0x5000, 0, 0xAA, 1, 900);
+    CHECK(wants.calls == 1 && v.server_entity == 900 && v.flags == kProvenView, "per provider: the lines provider that asked sees the entity (flags %u)", v.flags);
+    CHECK(wants_native.calls == 1 && wants_native.view.server_entity == 900 && wants_native.view.flags == kProvenView,
+          "per provider: so does a native lines provider with both flags (flags %u)", wants_native.view.flags);
+    CHECK(plain.calls == 1 && plain.view.server_entity == 0 && plain.view.flags == kClientView,
+          "per provider: the lines provider that did not ask sees None beside them (flags %u)", plain.view.flags);
+    g_stats_draw = true;
+    g_stat_in = 10.0f;
+    vwants.view = vplain.view = KilnUiItemView{};
+    show_detail(0x5000, 0, 0xAA, 1, 900);
+    g_stats_draw = false;
+    CHECK(vwants.view.server_entity == 900 && vwants.view.flags == kProvenView, "per provider: the values provider that asked sees the entity (flags %u)",
+          vwants.view.flags);
+    CHECK(vplain.view.server_entity == 0 && vplain.view.flags == kClientView, "per provider: the values provider that did not ask sees None (flags %u)",
+          vplain.view.flags);
+    fill_bar(0.0f, 0, 100);
+    fill_view_bytes(g_mem.record, 0x5000, 0, 0xAA, 1, 900, 0, 0);
+    bar.view = KilnUiItemView{};
+    draw_detail();
+    CHECK(bar.calls >= 1 && bar.view.server_entity == 0 && !(bar.view.flags & KUI_SERVER_ENTITY),
+          "per provider: a detail bar provider never asks: None (flags %u)", bar.view.flags);
+    const auto window = read_details(o, 1);
+    CHECK(window.ok == 1 && window.view_flags == kProvenView, "per provider: Kiln's details window snapshot carries it while a provider asked (flags %u)",
+          window.view_flags);
+}
+
+void detail_server_flags() {
+    prime_detail_server();
+    static_assert(offsetof(KilnUiValuesApi, gemforge_linked_stock) == 152 && offsetof(KilnUiValuesApi, tooltip_values_flags) == 160 &&
+                  sizeof(KilnUiValuesApi) == 168);
+    const KilnOwner o = fake::owner("mod:detail-flags");
+    LinesScript ls;
+    ls.lines = {"line"};
+    ViewSeen vs;
+    auto r = reg_record();
+    CHECK(T()->header.size == sizeof(KilnUiValuesApi) && T()->tooltip_values_flags, "flags: the table's size covers tooltip_values_flags");
+    CHECK(T()->tooltip_lines_native(o, 0, 4, &lines_provider, &ls, &r) == KILN_ERR_INVALID_ARGUMENT && !r.ok,
+          "flags: an unknown lines flag bit -> INVALID_ARGUMENT");
+    r = reg_record();
+    CHECK(T()->tooltip_values_flags(o, 0, 2, &scale_view_provider, &vs, &r) == KILN_ERR_INVALID_ARGUMENT && !r.ok,
+          "flags: an unknown values flag bit -> INVALID_ARGUMENT");
+    r = reg_record();
+    CHECK(T()->tooltip_values_flags(0, 0, KUI_VALUES_SERVER_ENTITY, &scale_view_provider, &vs, &r) == KILN_ERR_INVALID_ARGUMENT &&
+              T()->tooltip_values_flags(o, 0, KUI_VALUES_SERVER_ENTITY, nullptr, &vs, &r) == KILN_ERR_INVALID_ARGUMENT &&
+              T()->tooltip_values_flags(o, 0, KUI_VALUES_SERVER_ENTITY, &scale_view_provider, &vs, nullptr) == KILN_ERR_INVALID_ARGUMENT,
+          "flags: owner 0, no callback or no result record -> INVALID_ARGUMENT");
+    CHECK(slot_hooks_installed() == 0, "flags: refused registrations install nothing");
+    r = reg_record();
+    CHECK(T()->tooltip_values_flags(o, 0, KUI_VALUES_SERVER_ENTITY, &scale_view_provider, &vs, &r) == KILN_OK && r.ok && r.handle &&
+              T()->unsubscribe(r.handle) == KILN_OK,
+          "flags: a values registration with the flag returns a handle that unsubscribe takes");
 }
 
 void detail_server_tests() {
     detail_server_entity();
     detail_server_entity_without_capture();
+    detail_server_entity_type_only();
+    detail_server_entity_per_provider();
+    detail_server_flags();
 }

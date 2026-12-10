@@ -126,7 +126,6 @@ void run_bar(uint32_t kind, uintptr_t bar, uintptr_t view_addr, uint32_t base_fl
     v.units_per_charge = units_per_charge_in_frame();
     ChainStamp st;
     stamp_now(&v, &st);
-    if (base_flags & KUI_DETAIL_COPY) prove_detail_server_entity(&v);  // kiln#249
     KilnUiBarValue in{};
     in.size = sizeof in;
     in.kind = kind;
