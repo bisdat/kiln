@@ -192,15 +192,15 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_ui_confirm.h `KilnUiConfirmApi.cancel` @24 `0.2.35` — OK: the owner's question 'id' was waiting or showing; it is not drawn again and done() gets CANCELLED...
 
 ## services/kiln_ui_damagenumbers.h — service `kiln.ui.damagenumbers`
-### KilnUiDamageNumbersApi — 56 bytes
+### KilnUiDamageNumbersApi — 72 bytes
 - kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.prepare` @8 `0.2.51` — Resolves sigdb symbols/types, installs the damage-number hooks if not yet attempted, and writes *status.
 - kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.set_hidden` @16 `0.2.51` — Enables (hidden != 0) or disables (hidden == 0) global hiding of game-drawn damage numbers.
 - kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.get_hidden` @24 `0.2.51` — Reads the current global-hide state (1 = hidden, 0 = shown) into *hidden.
 - kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.subscribe` @32 `0.2.51` — Registers a per-number handler (ascending 'order', ties in registration order).
 - kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.unsubscribe` @40 `0.2.51` — Removes a subscription registered by subscribe.
 - kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.copy_live` @48 `0.2.51` — Copies up to 'capacity' snapshots of live floating damage numbers from the last completed frame into...
-- kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.set_labels_hidden` `0.2.53` — Enables (hidden != 0) or disables (hidden == 0) global hiding of floating hit-modifier labels (Critical...
-- kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.get_labels_hidden` `0.2.53` — Reads the current global hit-label-hide state (1 = hidden, 0 = shown) into *hidden.
+- kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.set_labels_hidden` @56 `0.2.53` — Enables (hidden != 0) or disables (hidden == 0) global hiding of floating hit-modifier labels (Critical...
+- kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.get_labels_hidden` @64 `0.2.53` — Reads the current global hit-label-hide state (1 = hidden, 0 = shown) into *hidden.
 
 ## services/kiln_ui_enemybars.h — service `kiln.ui.enemybars`
 ### KilnUiEnemyBarsApi — 72 bytes
