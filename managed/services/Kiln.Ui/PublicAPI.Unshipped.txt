@@ -1,1 +1,22 @@
 #nullable enable
+Kiln.DamageLabel
+Kiln.DamageLabel.Backstab = 2 -> Kiln.DamageLabel
+Kiln.DamageLabel.Critical = 0 -> Kiln.DamageLabel
+Kiln.DamageLabel.Effective = 1 -> Kiln.DamageLabel
+Kiln.DamageLabel.Resisted = 4 -> Kiln.DamageLabel
+Kiln.DamageLabel.SkillShot = 3 -> Kiln.DamageLabel
+Kiln.DamageNumberEvent.GetLabelColor(Kiln.DamageLabel label) -> Kiln.Color?
+Kiln.DamageNumberEvent.GetLabelText(Kiln.DamageLabel label) -> string?
+Kiln.DamageNumberEvent.HasLabel(Kiln.DamageLabel label) -> bool
+Kiln.DamageNumberEvent.HideLabel(Kiln.DamageLabel label, bool hide = true) -> void
+Kiln.DamageNumberEvent.HideLabels.get -> bool
+Kiln.DamageNumberEvent.HideLabels.set -> void
+Kiln.DamageNumberEvent.IsLabelHidden(Kiln.DamageLabel label) -> bool
+Kiln.DamageNumberEvent.IsResisted.get -> bool
+Kiln.DamageNumberEvent.IsSkillShot.get -> bool
+Kiln.DamageNumberEvent.SetLabelColor(Kiln.DamageLabel label, Kiln.Color? color) -> void
+Kiln.DamageNumberEvent.SetLabelText(Kiln.DamageLabel label, string? text) -> void
+const Kiln.Ui.DamageNumbers.MaxLabelTextBytes = 128 -> int
+static Kiln.Ui.DamageNumbers.LabelsAvailable.get -> bool
+static Kiln.Ui.DamageNumbers.LabelsHidden.get -> bool
+static Kiln.Ui.DamageNumbers.LabelsHidden.set -> void

@@ -113,6 +113,9 @@ enum: Right, Left, Bottom
 - `Station { get; init; } -> EntityId` `0.2.7` — On a factory screen, the station's entity: the entity the game's screen is about (play data +0x2c50).
 - `Workshop { get; init; } -> uint` — keen::WorkshopId of the menu (the station's kind, e.g. the Workbench 0x4da88f73; 0 = the player's own crafting).
 
+## DamageLabel `upcoming` — Floating hit-modifier label drawn alongside a damage number or above a target's health bar.
+enum: Critical, Effective, Backstab, SkillShot, Resisted
+
 ## DamageNumberEvent `0.2.51` — One floating damage number (or health resource-change number) about to be laid out and drawn on this client (`DamageNumbers.Subscribe`).
 - `Amount { get; } -> uint` — Absolute displayed magnitude (`|HealthChange|`).
 - `AttackCategory { get; } -> byte` — The engine's `keen::impact::AttackCategoryMask`.
@@ -122,9 +125,14 @@ enum: Right, Left, Bottom
 - `DisplayName { get; } -> string` — The current text (or formatted `DamageNumberEvent.Amount` if empty); never null.
 - `Flags { get; } -> HitFlags` — Hit flags (`keen::ecs::HitEventFlags`).
 - `GameInstanceId { get; } -> ulong` — The game's monotonic hit-number identifier, or 0 when `DamageNumberEvent.IsResourceChange` is true.
+- `GetLabelColor(DamageLabel label) -> Color?` `upcoming` — Gets the custom colour set for `label` on this hit, or `null` if unchanged.
+- `GetLabelText(DamageLabel label) -> string?` `upcoming` — Gets the replacement text set for `label` on this hit, or `null` if the game's default text is used.
 - `HasDamageType(DamageType type) -> bool` — Whether `type` is set in `DamageNumberEvent.DamageTypes`.
+- `HasLabel(DamageLabel label) -> bool` `upcoming` — Whether `DamageNumberEvent.Flags` enables the given hit-modifier `label`.
 - `HealthChange { get; } -> int` — Signed health delta from the game's hit event (negative for damage, positive for healing).
-- `Hide { get; set; } -> bool` — Set to `true` to suppress drawing the game's damage number (and Crit!/Weakspot tags) for this hit.
+- `Hide { get; set; } -> bool` — Set to `true` to suppress drawing the game's floating damage number itself; use `DamageNumberEvent.HideLabels` or...
+- `HideLabel(DamageLabel label, bool hide = true) -> void` `upcoming` — Hides or shows a specific hit-modifier `label` for this hit.
+- `HideLabels { get; set; } -> bool` `upcoming` — Set to `true` to suppress all floating hit-modifier labels (`DamageLabel`) for this hit without altering the damage...
 - `Id { get; } -> ulong` — Stable per-number identifier across frames of this number's lifetime (never 0).
 - `ImpactId { get; } -> uint` — The engine's `keen::impact::ImpactId` (0 when unknown or resource change).
 - `IsBackstab { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Backstab`.
@@ -134,12 +142,17 @@ enum: Right, Left, Bottom
 - `IsImmune { get; } -> bool` — True on the game's Immune / Ineffective draw path.
 - `IsIneffective { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Ineffective`.
 - `IsKillingBlow { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.KillingBlow`.
+- `IsLabelHidden(DamageLabel label) -> bool` `upcoming` — Whether a handler has hidden `label` on this hit.
 - `IsParried { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Parried`.
+- `IsResisted { get; } -> bool` `upcoming` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Resistance`.
 - `IsResourceChange { get; } -> bool` — True when this number came from a passive `ResourceChangeEvent` rather than a `HitEvent`.
+- `IsSkillShot { get; } -> bool` `upcoming` — Whether `DamageNumberEvent.Flags` includes `HitFlags.SkillShot`.
 - `IsWeakspot { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Weakspot`.
 - `OriginalText { get; } -> string` — Text formatted by the game before any handler edited it (for example `"142"` or `"Immune"`).
 - `Part { get; } -> EntityId` — Entity hit directly (weakspot or body part; equals `DamageNumberEvent.Target` otherwise).
 - `Reaction { get; } -> HitReaction` — Hit reaction strength from the hit event.
+- `SetLabelColor(DamageLabel label, Color? color) -> void` `upcoming` — Overrides the RGBA colour of `label` for this hit (`null` keeps the game's colour).
+- `SetLabelText(DamageLabel label, string? text) -> void` `upcoming` — Replaces the text of `label` for this hit (at most 128 UTF-8 bytes, no NUL).
 - `Source { get; } -> EntityId` — Direct source entity: weapon, projectile, spell or attacker.
 - `Target { get; } -> EntityId` — Root target entity whose health changed (or hit target when no root target exists).
 - `Text { get; set; } -> string` — Text to display (starts as `DamageNumberEvent.OriginalText`; at most 128 UTF-8 bytes, no NUL).
@@ -590,25 +603,3 @@ enum: None, Up, Down, Left, Right, Start, Back, LeftStick, RightStick, LB, RB, A
 - `static TextureStats { get; } -> RenderTextureStats?` `0.2.42` — Every mod's render textures together, and why they are off; null without kiln.render v6.
 - `const WorldImageCapability = "ui.world_image" -> string` `0.2.42` — Images on planes in the world (`WorldDraw.Image`) and four-cornered image draws (`RenderDraw.ImageQuad`)...
 - `static WorldImagesAvailable { get; } -> bool` `0.2.42` — `Render.WorldImageCapability` is available now.
-
-## RenderCamera — The game's camera: where it is, where it looks, its lens.
-- `RenderCamera()` — A camera for tests and tools.
-- `RenderCamera(WorldPosition position, Quaternion rotation, float fovY, float near = 0.1, float distance = 0)` — A camera for tests and tools.
-- `AgeMs { get; } -> uint` — Milliseconds since the game last wrote the camera.
-- `Aspect { get; } -> float` — The game's own aspect value (projection uses the screen's width / height).
-- `Distance { get; } -> float` — Distance of the third-person camera from what it looks at (the character), metres.
-- `Far { get; } -> float` — The far plane's distance, in metres.
-- `Forward { get; } -> Vector3` — The view direction (unit vector, world space).
-- `FovY { get; } -> float` — Vertical field of view in radians.
-- `Frame { get; } -> ulong` — Camera writes since the game started (one per client frame).
-- `Heading { get; } -> double` — Compass heading of the view in degrees: 0 north (+z), 90 east (+x), 180 south, 270 west.
-- `Near { get; } -> float` — The near plane's distance, in metres.
-- `Pitch { get; } -> double` — Degrees above the horizon (negative: looking down).
-- `Pivot { get; } -> WorldPosition` — What the camera looks at: `RenderCamera.Position` + `RenderCamera.Forward` x `RenderCamera.Distance` (about the...
-- `Position { get; } -> WorldPosition` — Where the camera is, in world metres.
-- `Project(WorldPosition p, float width, float height, out Vector2 screen, out float depth) -> bool` — Pixels of a world point on a `width` x `height` screen.
-- `Right { get; } -> Vector3` — The camera's right direction (unit vector, world space).
-- `Rotation { get; } -> Quaternion` — Turns camera space into world space.
-- `ToCameraSpace(WorldPosition p) -> (double X, double Y, double Z)` — A world point in camera space (x right, y up, z forward; metres).
-- `Up { get; } -> Vector3` — The camera's up direction (unit vector, world space).
-- `Valid { get; } -> bool` — A camera was written in the last half second (in game).

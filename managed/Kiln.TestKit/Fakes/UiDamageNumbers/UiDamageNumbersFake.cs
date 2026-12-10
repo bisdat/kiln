@@ -27,6 +27,12 @@ internal sealed unsafe class UiDamageNumbersFakeState
         public bool HasColor;
         public uint Rgba;
         public bool Hidden;
+        public bool HideLabels;
+        public uint LabelHideMask;
+        public uint LabelTextMask;
+        public uint LabelColorMask;
+        public readonly string[] LabelText = new string[DamageNumbersNative.LabelCount];
+        public readonly uint[] LabelRgba = new uint[DamageNumbersNative.LabelCount];
     }
 
     internal sealed class LiveEntry
@@ -70,6 +76,8 @@ internal sealed unsafe class UiDamageNumbersFakeState
     public readonly List<LiveEntry> Live = [];
     public bool GlobalHidden;
     public readonly HashSet<ulong> HiddenOwners = [];
+    public bool GlobalLabelsHidden;
+    public readonly HashSet<ulong> LabelsHiddenOwners = [];
     public ulong NextHandle = 1;
     public ulong NextSeq = 1;
     public ulong NextId = 1;
@@ -80,20 +88,22 @@ internal sealed unsafe class UiDamageNumbersFakeState
 internal sealed unsafe class UiDamageNumbersFake : IKitFake
 {
     public string Service => DamageNumbersNative.Service;
-    private static DamageNumbersNative.Table* _table;
+    private static DamageNumbersNative.TableV2* _table;
 
     public void Register()
     {
         if (_table == null)
         {
-            _table = (DamageNumbersNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(DamageNumbersNative.Table));
-            _table->Header = new() { Size = (uint)sizeof(DamageNumbersNative.Table), Version = 1 };
-            _table->Prepare = &Prepare;
-            _table->SetHidden = &SetHidden;
-            _table->GetHidden = &GetHidden;
-            _table->Subscribe = &Subscribe;
-            _table->Unsubscribe = &Unsubscribe;
-            _table->CopyLive = &CopyLive;
+            _table = (DamageNumbersNative.TableV2*)NativeMemory.AllocZeroed((nuint)sizeof(DamageNumbersNative.TableV2));
+            _table->V1.Header = new() { Size = (uint)sizeof(DamageNumbersNative.TableV2), Version = 2 };
+            _table->V1.Prepare = &Prepare;
+            _table->V1.SetHidden = &SetHidden;
+            _table->V1.GetHidden = &GetHidden;
+            _table->V1.Subscribe = &Subscribe;
+            _table->V1.Unsubscribe = &Unsubscribe;
+            _table->V1.CopyLive = &CopyLive;
+            _table->SetLabelsHidden = &SetLabelsHidden;
+            _table->GetLabelsHidden = &GetLabelsHidden;
         }
         KitBackend.Instance.RegisterTable(Service, (nint)_table);
         FakeTables.Features([Ui.DamageNumbers.Capability]);
@@ -113,15 +123,18 @@ internal sealed unsafe class UiDamageNumbersFake : IKitFake
         "Floating damage numbers (since 0.2.0-dev.32.29)",
         CoverageKind.RecordingFake,
         [Service, Ui.DamageNumbers.Capability],
-        "Subscribe runs handlers in (order, registration) once per hit key over copied hit metadata with Text/Color/Hide edits, " +
-        "Hidden toggles suppression globally while keeping Live tracking, five faults stop a handler, and mod unload cleans up " +
-        "subscriptions and global Hidden. Not modelled: client binary hooks, screen-space UI matrix projection or Immune font draw."));
+        "Subscribe runs handlers in (order, registration) once per hit key over copied hit metadata with Text/Color/Hide and " +
+        "per-label HideLabels/HideLabel/SetLabelText/SetLabelColor edits, Hidden and LabelsHidden toggle suppression globally " +
+        "while keeping Live tracking, five faults stop a handler, and mod unload cleans up subscriptions and hides. Not modelled: " +
+        "client binary hooks, screen-space UI matrix projection, enemy healthbar label timestamp persistence, or Immune font draw."));
 
     internal static void PruneRevokedLocked(KilnHarness harness, UiDamageNumbersFakeState st)
     {
         st.Subs.RemoveAll(s => s.Owner != 0 && harness.DamageNumbersOwnerRevoked(s.Owner));
         st.HiddenOwners.RemoveWhere(o => o != 0 && harness.DamageNumbersOwnerRevoked(o));
         if (st.HiddenOwners.Count == 0) st.GlobalHidden = false;
+        st.LabelsHiddenOwners.RemoveWhere(o => o != 0 && harness.DamageNumbersOwnerRevoked(o));
+        if (st.LabelsHiddenOwners.Count == 0) st.GlobalLabelsHidden = false;
     }
 
     private static bool TryState(out KilnHarness harness, out UiDamageNumbersFakeState state)
@@ -159,6 +172,7 @@ internal sealed unsafe class UiDamageNumbersFake : IKitFake
                 Hidden = st.GlobalHidden ? 1u : 0u,
                 SubscriberCount = (uint)st.Subs.Count,
                 LiveCount = (uint)st.Live.Count,
+                LabelsHidden = st.GlobalLabelsHidden ? 1u : 0u,
                 Frame = st.Frame,
             };
         }
@@ -202,6 +216,47 @@ internal sealed unsafe class UiDamageNumbersFake : IKitFake
         {
             PruneRevokedLocked(harness, st);
             *hidden = st.GlobalHidden ? 1u : 0u;
+        }
+        return FakeTables.Ok;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int SetLabelsHidden(ulong owner, uint hidden)
+    {
+        if (!TryState(out var harness, out var st) || FakeTables.Off(Ui.DamageNumbers.Capability))
+            return FakeTables.Unavailable;
+        if (owner != 0 && harness.DamageNumbersOwnerRevoked(owner))
+            return DamageNumbersNative.Revoked;
+        lock (st.Gate)
+        {
+            PruneRevokedLocked(harness, st);
+            if (hidden != 0)
+            {
+                st.GlobalLabelsHidden = true;
+                st.LabelsHiddenOwners.Add(owner);
+            }
+            else
+            {
+                st.GlobalLabelsHidden = false;
+                st.LabelsHiddenOwners.Clear();
+            }
+        }
+        return FakeTables.Ok;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int GetLabelsHidden(uint* hidden)
+    {
+        if (hidden == null) return FakeTables.InvalidArgument;
+        if (!TryState(out var harness, out var st) || FakeTables.Off(Ui.DamageNumbers.Capability))
+        {
+            *hidden = 0;
+            return FakeTables.Unavailable;
+        }
+        lock (st.Gate)
+        {
+            PruneRevokedLocked(harness, st);
+            *hidden = st.GlobalLabelsHidden ? 1u : 0u;
         }
         return FakeTables.Ok;
     }
@@ -400,6 +455,17 @@ public sealed record FakeDamageNumber
     public string? ImmuneText { get; init; }
 }
 
+/// <summary>Outcome recorded for one hit-modifier label on a drawn hit in <see cref="FakeDrawnDamageNumber.Labels"/>.</summary>
+/// <param name="Label">Which hit-modifier label slot was active.</param>
+/// <param name="Visible">True when not suppressed by <see cref="Ui.DamageNumbers.LabelsHidden"/>, <see cref="DamageNumberEvent.HideLabels"/>, or <see cref="DamageNumberEvent.HideLabel"/>.</param>
+/// <param name="Text">Displayed label text (custom text if set by a handler, otherwise the game's default text).</param>
+/// <param name="Color">Custom label colour, or <c>null</c> to use the game's colour.</param>
+public sealed record FakeDrawnDamageLabel(
+    DamageLabel Label,
+    bool Visible,
+    string Text,
+    Color? Color);
+
 /// <summary>Outcome recorded for one floating number drawn by <see cref="HarnessUiDamageNumbers.Frame"/>.
 /// Since 0.2.0-dev.32.29.</summary>
 /// <param name="Id">Stable per-number identifier.</param>
@@ -422,7 +488,16 @@ public sealed record FakeDrawnDamageNumber(
     float AgeSeconds,
     float Alpha,
     float Scale,
-    bool IsImmune);
+    bool IsImmune)
+{
+    /// <summary>True when all hit-modifier labels were suppressed for this hit (globally via
+    /// <see cref="Ui.DamageNumbers.LabelsHidden"/> or per hit via <see cref="DamageNumberEvent.HideLabels"/>).</summary>
+    public bool LabelsHidden { get; init; }
+
+    /// <summary>Per-label outcomes for the hit-modifier flags active on this hit.</summary>
+    public IReadOnlyDictionary<DamageLabel, FakeDrawnDamageLabel> Labels { get; init; } =
+        new Dictionary<DamageLabel, FakeDrawnDamageLabel>();
+}
 
 /// <summary>Offline driver for <see cref="Ui.DamageNumbers"/> on <see cref="KilnHarness"/>; no game client required.
 /// Since 0.2.0-dev.32.29.</summary>
@@ -452,10 +527,12 @@ public sealed class HarnessUiDamageNumbers(KilnHarness harness)
 
                 UiDamageNumbersFakeState.Decision decision;
                 bool globalHidden;
+                bool globalLabelsHidden;
                 if (capOff)
                 {
                     decision = new UiDamageNumbersFakeState.Decision { Id = 0 };
                     globalHidden = false;
+                    globalLabelsHidden = false;
                 }
                 else
                 {
@@ -549,7 +626,21 @@ public sealed class HarnessUiDamageNumbers(KilnHarness harness)
                             HasColor = (edit.EditFlags & DamageNumbersNative.EditColor) != 0,
                             Rgba = edit.Rgba,
                             Hidden = (edit.EditFlags & DamageNumbersNative.EditHide) != 0,
+                            HideLabels = (edit.EditFlags & DamageNumbersNative.EditHideLabels) != 0,
+                            LabelHideMask = edit.LabelHideMask,
+                            LabelTextMask = edit.LabelTextMask,
+                            LabelColorMask = edit.LabelColorMask,
                         };
+                        for (var li = 0; li < DamageNumbersNative.LabelCount; li++)
+                        {
+                            var bit = 1u << li;
+                            if ((edit.LabelTextMask & bit) != 0)
+                                existing.LabelText[li] = DamageNumbersNative.ReadUtf8(
+                                    edit.LabelText + li * DamageNumbersNative.LabelTextMax,
+                                    edit.LabelTextLen[li]);
+                            if ((edit.LabelColorMask & bit) != 0)
+                                existing.LabelRgba[li] = edit.LabelRgba[li];
+                        }
                         lock (st.Gate)
                         {
                             if (n.IsResourceChange)
@@ -574,12 +665,15 @@ public sealed class HarnessUiDamageNumbers(KilnHarness harness)
                     {
                         UiDamageNumbersFake.PruneRevokedLocked(harness, st);
                         globalHidden = st.GlobalHidden;
+                        globalLabelsHidden = st.GlobalLabelsHidden;
                     }
                 }
 
                 var finalText = decision.HasText ? decision.Text : origText;
                 Color? finalColor = decision.HasColor ? Color.FromRgba(decision.Rgba) : null;
                 var hidden = globalHidden || decision.Hidden;
+                var labelsHidden = globalLabelsHidden || decision.HideLabels;
+                var labels = BuildDrawnLabels(n.Flags, decision, globalLabelsHidden);
 
                 if (!capOff)
                 {
@@ -628,7 +722,11 @@ public sealed class HarnessUiDamageNumbers(KilnHarness harness)
                     n.AgeSeconds,
                     n.Alpha,
                     n.Scale,
-                    n.IsImmune));
+                    n.IsImmune)
+                {
+                    LabelsHidden = labelsHidden,
+                    Labels = labels,
+                });
             }
 
             lock (st.Gate)
@@ -665,6 +763,45 @@ public sealed class HarnessUiDamageNumbers(KilnHarness harness)
             st.Live.Clear();
             st.GlobalHidden = false;
             st.HiddenOwners.Clear();
+            st.GlobalLabelsHidden = false;
+            st.LabelsHiddenOwners.Clear();
         }
+    }
+
+    private static IReadOnlyDictionary<DamageLabel, FakeDrawnDamageLabel> BuildDrawnLabels(
+        HitFlags flags,
+        UiDamageNumbersFakeState.Decision decision,
+        bool globalLabelsHidden)
+    {
+        var dict = new Dictionary<DamageLabel, FakeDrawnDamageLabel>();
+        for (var i = 0; i < DamageNumbersNative.LabelCount; i++)
+        {
+            var label = (DamageLabel)i;
+            var hitFlag = label switch
+            {
+                DamageLabel.Critical => HitFlags.Crit,
+                DamageLabel.Effective => HitFlags.Weakspot,
+                DamageLabel.Backstab => HitFlags.Backstab,
+                DamageLabel.SkillShot => HitFlags.SkillShot,
+                DamageLabel.Resisted => HitFlags.Resistance,
+                _ => HitFlags.None,
+            };
+            if ((flags & hitFlag) == 0) continue;
+            var bit = 1u << i;
+            var visible = !(globalLabelsHidden || decision.HideLabels || (decision.LabelHideMask & bit) != 0);
+            var defaultText = label switch
+            {
+                DamageLabel.Critical => "Critical",
+                DamageLabel.Effective => "Effective",
+                DamageLabel.Backstab => "Backstab Damage",
+                DamageLabel.SkillShot => "Skillshot",
+                DamageLabel.Resisted => "Resisted",
+                _ => "",
+            };
+            var text = (decision.LabelTextMask & bit) != 0 ? decision.LabelText[i] : defaultText;
+            Color? color = (decision.LabelColorMask & bit) != 0 ? Color.FromRgba(decision.LabelRgba[i]) : null;
+            dict[label] = new FakeDrawnDamageLabel(label, visible, text, color);
+        }
+        return dict;
     }
 }

@@ -1,1 +1,23 @@
 #nullable enable
+Kiln.TestKit.FakeDrawnDamageLabel
+Kiln.TestKit.FakeDrawnDamageLabel.<Clone>$() -> Kiln.TestKit.FakeDrawnDamageLabel!
+Kiln.TestKit.FakeDrawnDamageLabel.Color.get -> Kiln.Color?
+Kiln.TestKit.FakeDrawnDamageLabel.Color.init -> void
+Kiln.TestKit.FakeDrawnDamageLabel.Deconstruct(out Kiln.DamageLabel Label, out bool Visible, out string! Text, out Kiln.Color? Color) -> void
+Kiln.TestKit.FakeDrawnDamageLabel.Equals(Kiln.TestKit.FakeDrawnDamageLabel? other) -> bool
+override Kiln.TestKit.FakeDrawnDamageLabel.Equals(object? obj) -> bool
+Kiln.TestKit.FakeDrawnDamageLabel.FakeDrawnDamageLabel(Kiln.DamageLabel Label, bool Visible, string! Text, Kiln.Color? Color) -> void
+override Kiln.TestKit.FakeDrawnDamageLabel.GetHashCode() -> int
+Kiln.TestKit.FakeDrawnDamageLabel.Label.get -> Kiln.DamageLabel
+Kiln.TestKit.FakeDrawnDamageLabel.Label.init -> void
+Kiln.TestKit.FakeDrawnDamageLabel.Text.get -> string!
+Kiln.TestKit.FakeDrawnDamageLabel.Text.init -> void
+override Kiln.TestKit.FakeDrawnDamageLabel.ToString() -> string!
+Kiln.TestKit.FakeDrawnDamageLabel.Visible.get -> bool
+Kiln.TestKit.FakeDrawnDamageLabel.Visible.init -> void
+Kiln.TestKit.FakeDrawnDamageNumber.Labels.get -> System.Collections.Generic.IReadOnlyDictionary<Kiln.DamageLabel, Kiln.TestKit.FakeDrawnDamageLabel!>!
+Kiln.TestKit.FakeDrawnDamageNumber.Labels.init -> void
+Kiln.TestKit.FakeDrawnDamageNumber.LabelsHidden.get -> bool
+Kiln.TestKit.FakeDrawnDamageNumber.LabelsHidden.init -> void
+static Kiln.TestKit.FakeDrawnDamageLabel.operator !=(Kiln.TestKit.FakeDrawnDamageLabel? left, Kiln.TestKit.FakeDrawnDamageLabel? right) -> bool
+static Kiln.TestKit.FakeDrawnDamageLabel.operator ==(Kiln.TestKit.FakeDrawnDamageLabel? left, Kiln.TestKit.FakeDrawnDamageLabel? right) -> bool
