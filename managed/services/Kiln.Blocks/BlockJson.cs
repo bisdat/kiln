@@ -368,6 +368,7 @@ internal static class BlocksStartup
     {
         Done.Remove(id);
         DoneLoads.Remove(id);
+        BlocksFolders.Remove(id);
         var mod = Blocks.AllMods.FirstOrDefault(m => m.Id == id);
         // A new OnLoad that defined blocks already reset/read its data (DataLoaded is still false).
         // Otherwise this is the previous lifetime, even if unload and reload fell between data passes.
@@ -430,6 +431,7 @@ internal static class BlocksStartup
                 NpcBodies.ModUnloaded(m.Id);  // a Ready body stays until the process ends: RemovalPendingRestart
                 Done.Remove(m.Id);
                 DoneLoads.Remove(m.Id);
+                BlocksFolders.Remove(m.Id);
                 Reskins.Unloaded(m.Id);
                 var old = Blocks.AllMods.FirstOrDefault(b => b.Id == m.Id);
                 if (old != null && (old.DataLoaded || old.Data != null || old.OwnedByMod)) BlockJson.Unloaded(old);
@@ -442,7 +444,28 @@ internal static class BlocksStartup
     internal static bool PassDue => Mods.All.Any(Due);
 
     private static bool Due(ModEntry m) =>
-        m.IsLoaded && m.Directory.Length > 0 && !Done.Contains(m.Id) && Directory.Exists(Path.Combine(ModFiles.ContentDirectory(m.Directory), "blocks"));
+        m.IsLoaded && m.Directory.Length > 0 && !Done.Contains(m.Id) && HasBlocksFolder(m);
+
+    // Whether a loaded mod has a blocks/ folder, looked up once per load of the mod (its owner) and folder, not at every
+    // data pass: a mod without one is never Done, so the pass (every 10th step, in the server's Pre) asked the disk once
+    // per such mod each time. On a disk that answers slowly that held the hosted world (HTR, 2026-12-10: "kiln blocks data
+    // took 366 ms in Pre"). A reload (a new owner, ModReloadedEvent) or an unload looks again. Tick thread only.
+    private static readonly Dictionary<string, (ulong Load, string Directory, bool Has)> BlocksFolders = new(StringComparer.Ordinal);
+
+    /// <summary>Tests: how the pass asks whether a mod's content folder has blocks/ (the real one asks the disk).</summary>
+    internal static Func<string, bool> BlocksFolderExists = static dir => Directory.Exists(Path.Combine(dir, "blocks"));
+
+    private static bool HasBlocksFolder(ModEntry m)
+    {
+        var load = LoadOf(m);
+        if (BlocksFolders.TryGetValue(m.Id, out var known) && known.Load == load && known.Directory == m.Directory) return known.Has;
+        var has = BlocksFolderExists(ModFiles.ContentDirectory(m.Directory));
+        BlocksFolders[m.Id] = (load, m.Directory, has);
+        return has;
+    }
+
+    /// <summary>Tests: forgets what the passes learned about the mods' folders.</summary>
+    internal static void ForgetFoldersForTests() => BlocksFolders.Clear();
 
     // progress.json's step "content" for the start: the blocks of every mod due at the first pass, counted once (best effort), and
     // carried over the passes until every one of those mods was attempted (a mod whose files throw stops a pass, and the mods after

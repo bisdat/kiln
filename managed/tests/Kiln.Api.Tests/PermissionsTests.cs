@@ -139,6 +139,78 @@ public sealed class PermissionsTests : KilnTest
     }
 
     [Fact]
+    public void The_service_tick_never_looks_at_the_files()
+    {
+        // HTR 2026-12-10: the once-a-second look at permissions.json and enshrouded_server.json ran in the server's Pre and
+        // held the hosted world 2618 ms and 1848 ms on a slow disk. Now the tick reads a flag; the files are looked at off it.
+        PermissionStore.PollerOffForTests = true;
+        Rules("""{ "players": { "76561190000000012": { "name": "Gus", "groups": [], "nodes": ["t.walk"] } } }""");
+        Permissions.Register("t.walk", PermissionLevel.Admin);
+        PermissionStore.Load("file");
+        var tickThread = Environment.CurrentManagedThreadId;
+        var onTick = 0;
+        PermissionStore.StampOf = path =>
+        {
+            if (Environment.CurrentManagedThreadId == tickThread) Interlocked.Increment(ref onTick);
+            var fi = new FileInfo(path);
+            return fi.Exists ? (fi.LastWriteTimeUtc.Ticks, fi.Length) : (0, -1);
+        };
+        for (var i = 0; i < 600; i++) PermissionStore.TickForTests();  // ten seconds of a 60 Hz world
+        Assert.Equal(0, onTick);
+
+        // a change: the poller (any thread) sees it, the next tick loads it; that load reads the changed file once
+        Rules("""{ "players": { "76561190000000012": { "name": "Gus", "groups": [], "nodes": ["-t.walk"] } } }""");
+        File.SetLastWriteTimeUtc(Permissions.FilePath, DateTime.UtcNow.AddSeconds(5));
+        var poller = new Thread(() => Assert.True(PermissionStore.PollStamps()));
+        poller.Start();
+        poller.Join();
+        PermissionStore.TickForTests();
+        Assert.False(Permissions.Has(PermissionSubject.ForSteamId(Gus), "t.walk"));
+        Assert.Equal(2, onTick);  // Load's own stamps of the two files, after a change only
+        for (var i = 0; i < 600; i++) PermissionStore.TickForTests();
+        Assert.Equal(2, onTick);
+
+        // nothing changed: the poller flags nothing
+        var quiet = new Thread(() => Assert.False(PermissionStore.PollStamps()));
+        quiet.Start();
+        quiet.Join();
+    }
+
+    [Fact]
+    public void A_disk_that_does_not_answer_holds_only_the_poller()
+    {
+        PermissionStore.PollerOffForTests = true;
+        Rules("""{ "players": { "76561190000000012": { "name": "Gus", "groups": [], "nodes": ["t.walk"] } } }""");
+        Permissions.Register("t.walk", PermissionLevel.Admin);
+        Permissions.Register("t.run", PermissionLevel.Admin);
+        PermissionStore.Load("file");
+        var tickThread = Environment.CurrentManagedThreadId;
+        using var disk = new ManualResetEventSlim(false);
+        using var waiting = new ManualResetEventSlim(false);
+        PermissionStore.StampOf = path =>
+        {
+            if (Environment.CurrentManagedThreadId != tickThread)
+            {
+                waiting.Set();
+                disk.Wait(TimeSpan.FromSeconds(30));  // a stat that takes seconds (HTR's disk)
+            }
+            var fi = new FileInfo(path);
+            return fi.Exists ? (fi.LastWriteTimeUtc.Ticks, fi.Length) : (0, -1);
+        };
+        var poller = new Thread(() => PermissionStore.PollStamps()) { IsBackground = true };
+        poller.Start();
+        Assert.True(waiting.Wait(TimeSpan.FromSeconds(10)));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < 60; i++) PermissionStore.TickForTests();
+        Permissions.SetPlayerNode(Gus, "t.run", true, "Gus");  // an edit takes the rules' lock: the waiting look does not hold it
+        Assert.True(Permissions.Has(PermissionSubject.ForSteamId(Gus), "t.run"));
+        Assert.False(PermissionStore.PollStamps());  // a second look does not queue behind the first
+        Assert.True(sw.ElapsedMilliseconds < 1000, $"the tick waited {sw.ElapsedMilliseconds} ms for the disk");
+        disk.Set();
+        poller.Join();
+    }
+
+    [Fact]
     public void A_player_ref_is_asked_by_steam_id_also_after_its_session()
     {
         Rules("""{ "players": { "76561190000000012": { "name": "Gus", "groups": [], "nodes": ["t.fly"] } } }""");

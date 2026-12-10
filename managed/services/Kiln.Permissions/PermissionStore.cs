@@ -6,7 +6,13 @@ using System.Text.Json;
 namespace Kiln;
 
 /// <summary>permissions.json on disk: created with defaults, read (JSONC), written after edits, re-read when it or
-/// enshrouded_server.json changes (polled once a second on the service tick).</summary>
+/// enshrouded_server.json changes (polled once a second off the tick thread; the service tick reloads only after a
+/// change was seen).</summary>
+/// <remarks>The poll used to look at both files on the service tick, in the server's Pre: on a disk that answers
+/// slowly (HTR, 2026-12-10, client 27234833: "kiln permissions took 2618 ms in Pre" and again 1848 ms, each one a
+/// server step held for seconds and a pair of client pauses) one look held the hosted world. The look now runs on a
+/// pool timer (<see cref="PollStamps"/>), never under <see cref="Lock"/> while it waits for the disk; the tick only
+/// reads a flag.</remarks>
 internal static class PermissionStore
 {
     private static readonly object Lock = new();
@@ -14,9 +20,17 @@ internal static class PermissionStore
     private static (long, long) _stamp, _serverStamp;
     private static string? _lastText, _badText;
     private static IDisposable? _tick;
+    private static Timer? _poller;
     private static bool _loaded;
-    private const long PollEveryMs = 1000;  // by the clock, not the step count (a 60 Hz world stat'ed 2.4x a second)
-    private static long _nextPoll;
+    private const int PollEveryMs = 1000;  // by the clock, not the step count (a 60 Hz world stat'ed 2.4x a second)
+    private static int _changed;  // 1: the poller saw a file differ from what Load last read; the tick reloads
+    private static int _polling;  // 1: a look is running (a slow disk never stacks them up)
+
+    /// <summary>Tests: the pool timer's looks are skipped (a test calls <see cref="PollStamps"/> itself).</summary>
+    internal static volatile bool PollerOffForTests;
+
+    /// <summary>Tests: how the poller looks at a file (the real one stats it).</summary>
+    internal static Func<string, (long, long)> StampOf = Stamp;
 
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -34,7 +48,14 @@ internal static class PermissionStore
 
     public static void Start()
     {
-        lock (Lock) _tick ??= ServiceTick.Add("kiln permissions", OnTick);
+        lock (Lock)
+        {
+            _tick ??= ServiceTick.Add("kiln permissions", OnTick);
+            _poller ??= new Timer(static _ =>
+            {
+                if (!PollerOffForTests) PollStamps();
+            }, null, PollEveryMs, PollEveryMs);
+        }
         try
         {
             if (!_loaded) Load("file");  // the default file appears as soon as Kiln.Permissions is used
@@ -45,13 +66,44 @@ internal static class PermissionStore
         }
     }
 
+    /// <summary>The service tick: no file is looked at here. A change the poller saw is loaded (Load reads the changed
+    /// file, which happens after an edit, not once a second).</summary>
     private static void OnTick(in TickInfo tick)
     {
-        var now = Environment.TickCount64;
-        if (now < _nextPoll) return;
-        _nextPoll = now + PollEveryMs;
-        if (Stamp(FilePath) != _stamp || Stamp(ServerConfigPath) != _serverStamp) Load("file");
+        if (Volatile.Read(ref _changed) == 0) return;
+        Interlocked.Exchange(ref _changed, 0);
+        Load("file");
     }
+
+    /// <summary>One look at both files, off the tick thread (a pool timer, once a second): their stamps are taken without
+    /// <see cref="Lock"/>, so a disk that takes seconds to answer holds nobody but this timer; then, under the lock, they
+    /// are compared with what <see cref="Load"/> read last. Returns whether a change was flagged.</summary>
+    internal static bool PollStamps()
+    {
+        if (Interlocked.Exchange(ref _polling, 1) == 1) return false;  // the last look still waits for the disk
+        try
+        {
+            var file = StampOf(FilePath);
+            var server = StampOf(ServerConfigPath);
+            bool changed;
+            lock (Lock) changed = _loaded && (file != _stamp || server != _serverStamp);
+            if (changed) Interlocked.Exchange(ref _changed, 1);
+            return changed;
+        }
+        catch (Exception e)
+        {
+            // a timer callback never throws into the pool; the next look tries again
+            try { Backend.Current.Log(0, LogLevel.Debug, $"permissions: looking at the files failed: {e.Message}"); } catch { }
+            return false;
+        }
+        finally
+        {
+            Volatile.Write(ref _polling, 0);
+        }
+    }
+
+    /// <summary>Tests: runs the tick handler once, as the service tick would.</summary>
+    internal static void TickForTests() => OnTick(default);
 
     /// <summary>Test hook: start over (the next read loads the file again).</summary>
     internal static void Reset()
@@ -62,6 +114,9 @@ internal static class PermissionStore
             _loaded = false;
             _stamp = _serverStamp = default;
             _lastText = _badText = null;
+            _changed = 0;
+            StampOf = Stamp;
+            PollerOffForTests = false;
         }
     }
 
@@ -75,7 +130,7 @@ internal static class PermissionStore
             var serverGroups = ReadServerGroups(out var serverChanged);
             var model = _model;
             var fileChanged = false;
-            _stamp = Stamp(FilePath);
+            _stamp = StampOf(FilePath);
             if (!File.Exists(FilePath))
             {
                 if (first || _lastText is not null)
@@ -168,7 +223,7 @@ internal static class PermissionStore
 
     private static IReadOnlyList<ServerUserGroup> ReadServerGroups(out bool changed)
     {
-        var stamp = Stamp(ServerConfigPath);
+        var stamp = StampOf(ServerConfigPath);
         changed = stamp != _serverStamp;
         _serverStamp = stamp;
         if (!changed) return _model.ServerGroups;
@@ -368,7 +423,7 @@ internal static class PermissionStore
             File.WriteAllText(FilePath + ".tmp", text, new UTF8Encoding(false));
             File.Move(FilePath + ".tmp", FilePath, overwrite: true);
             _lastText = text;
-            _stamp = Stamp(FilePath);
+            _stamp = StampOf(FilePath);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
