@@ -1,0 +1,780 @@
+# SPDX-License-Identifier: MIT
+"""Safe mod directory synchronization (/data/mods -> /data/server) and Crucible/.kilnpack modpack sync."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from .common import (
+    copy_tree_no_links,
+    env_bool,
+    env_str,
+    http_download_file,
+    http_get_bytes,
+    http_get_json,
+    log_info,
+    log_warn,
+    read_json_optional,
+    refuse_symlinks_tree,
+    safe_rel_path,
+    sha256_bytes,
+    sha256_file,
+    write_bytes_atomic,
+    write_json_atomic,
+)
+
+MAX_ZIP_ENTRIES = 10_000
+MAX_ZIP_EXPANDED = 2 * 1024 * 1024 * 1024
+MAX_ZIP_FILE = 512 * 1024 * 1024
+
+ALLOWED_MOD_ROOTS = (
+    "kiln/mods/",
+    "kiln/native/",
+    "kiln/plugins/",
+    "kiln/eml/mods/",
+    "emf/mods/",
+    "mods/",
+    "shrouded_engine_tweaks/mods/",
+    "greeneye/",
+    "shroudlink_mods/",
+    "ember/mods/",
+)
+
+EXPLICIT_KIND_SUBDIRS = {
+    "kiln": "kiln/mods",
+    "native": "kiln/native",
+    "plugins": "kiln/plugins",
+    "eml": "kiln/eml/mods",
+    "emf": "emf/mods",
+    "shroudforge": "mods",
+    "flame": "mods",
+    "shroudtopia": "mods",
+    "enshwick": "mods",
+    "set": "shrouded_engine_tweaks/mods",
+    "greeneye": "greeneye",
+    "shroudlink": "shroudlink_mods",
+    "ember": "ember/mods",
+}
+
+CRUCIBLE_API = "https://frostdev.io/kiln/crucible/api/v1"
+CRUCIBLE_CDN = "https://cdn.frostdev.io"
+CRUCIBLE_KEYS_B64 = ("3wedy1u9hKuyGh6UcRGBe1X8YvAiPyeALoIpVaBXK/s=",)
+CRUCIBLE_CODE_ALPHABET = set("23456789ABCDEFGHJKMNPQRSTUVWXYZ")
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,79}$")
+VERSION_ID_RE = re.compile(r"^pv_[A-Za-z0-9]{1,37}$")
+
+
+def _assert_allowed_mod_dest(rel_dst: str) -> str:
+    norm = safe_rel_path(rel_dst)
+    if not any(norm.startswith(prefix) and len(norm) > len(prefix) for prefix in ALLOWED_MOD_ROOTS):
+        raise ValueError(f"destination path {norm!r} is outside allowed mod directories")
+    return norm
+
+
+def _zip_entry_is_symlink(info: zipfile.ZipInfo) -> bool:
+    mode = (info.external_attr >> 16) & 0o170000
+    return mode == 0o120000
+
+
+def inspect_zip_entries(zip_path: Path) -> list[tuple[zipfile.ZipInfo, str]]:
+    """Validate every entry in a zip file against zip-slip, symlinks, and bomb limits."""
+    entries: list[tuple[zipfile.ZipInfo, str]] = []
+    seen_folded: set[str] = set()
+    total_size = 0
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_ZIP_ENTRIES:
+            raise ValueError(f"{zip_path.name}: too many entries ({len(infos)} > {MAX_ZIP_ENTRIES})")
+        for info in infos:
+            raw_name = info.filename
+            if _zip_entry_is_symlink(info):
+                raise ValueError(f"{zip_path.name}: symlink entry refused: {raw_name!r}")
+            is_dir = info.is_dir() or raw_name.endswith("/")
+            cleaned = raw_name.rstrip("/")
+            if not cleaned:
+                continue
+            rel = safe_rel_path(cleaned)
+            if is_dir:
+                continue
+            folded = rel.casefold()
+            if folded in seen_folded:
+                raise ValueError(f"{zip_path.name}: duplicate entry path: {rel!r}")
+            seen_folded.add(folded)
+            if info.file_size > MAX_ZIP_FILE:
+                raise ValueError(f"{zip_path.name}: entry {rel!r} exceeds per-file limit")
+            total_size += info.file_size
+            if total_size > MAX_ZIP_EXPANDED:
+                raise ValueError(f"{zip_path.name}: expanded size exceeds limit")
+            entries.append((info, rel))
+    return entries
+
+
+def extract_zip_safely(zip_path: Path, dest_dir: Path, strip_prefix: str = "") -> list[Path]:
+    """Extract validated zip entries into dest_dir without symlinks or traversal."""
+    entries = inspect_zip_entries(zip_path)
+    if dest_dir.exists() or dest_dir.is_symlink():
+        if dest_dir.is_symlink() or dest_dir.is_file():
+            dest_dir.unlink()
+        else:
+            shutil.rmtree(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    prefix = f"{strip_prefix.rstrip('/')}/" if strip_prefix else ""
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        total_written = 0
+        for info, rel in entries:
+            if prefix:
+                if not rel.startswith(prefix):
+                    continue
+                rel_out = rel[len(prefix):]
+            else:
+                rel_out = rel
+            if not rel_out:
+                continue
+            rel_out = safe_rel_path(rel_out)
+            base_name = rel_out.rsplit("/", 1)[-1]
+            if base_name in (".DS_Store", "Thumbs.db", "desktop.ini") or base_name.startswith("._"):
+                continue
+            target = dest_dir / rel_out
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src, target.open("wb") as dst:
+                copied = 0
+                while True:
+                    chunk = src.read(256 * 1024)
+                    if not chunk:
+                        break
+                    copied += len(chunk)
+                    total_written += len(chunk)
+                    if copied > MAX_ZIP_FILE or total_written > MAX_ZIP_EXPANDED:
+                        raise ValueError(f"{zip_path.name}: actual extracted bytes exceed limit")
+                    dst.write(chunk)
+            written.append(target)
+    return written
+
+
+def _classify_mod_json(mod_json_bytes: bytes, has_native_plugin_ini: bool = False) -> str:
+    """Return destination root ('emf/mods', 'kiln/eml/mods', or 'mods') from a mod.json."""
+    try:
+        doc = json.loads(mod_json_bytes.decode("utf-8-sig"))
+    except Exception:
+        return "mods"
+    if not isinstance(doc, dict):
+        return "mods"
+    loader = str(doc.get("loader") or doc.get("engine") or "").strip().lower()
+    if loader == "emf" or "emfVersion" in doc:
+        return "emf/mods"
+    if loader == "eml" or has_native_plugin_ini or "entryAssembly" in doc:
+        return "kiln/eml/mods"
+    return "mods"
+
+
+def _has_mod_manifest(folder: Path) -> bool:
+    return any(
+        (folder / name).is_file()
+        for name in (
+            "kiln.mod.json",
+            "kiln.native.json",
+            "native.json",
+            "pack.toml",
+            "mod.json",
+            "init.lua",
+            "flame.json",
+            "shroudtopia.json",
+        )
+    )
+
+
+def _classify_folder(folder: Path, explicit_root: str | None = None) -> str | None:
+    if explicit_root is not None:
+        return explicit_root
+    if (folder / "kiln.mod.json").is_file():
+        return "kiln/mods"
+    if (folder / "kiln.native.json").is_file() or (folder / "native.json").is_file():
+        return "kiln/native"
+    if (folder / "pack.toml").is_file():
+        return "mods"
+    if (folder / "mod.json").is_file():
+        return _classify_mod_json(
+            (folder / "mod.json").read_bytes(),
+            has_native_plugin_ini=(folder / "native-plugin.ini").is_file(),
+        )
+    if (folder / "init.lua").is_file():
+        return "shrouded_engine_tweaks/mods"
+    if (folder / "flame.json").is_file() or (folder / "shroudtopia.json").is_file():
+        return "mods"
+    if any(p.is_file() and p.suffix.lower() == ".dll" for p in folder.iterdir()):
+        return "kiln/native"
+    return None
+
+
+def _folder_fingerprint(folder: Path) -> str:
+    h = hashlib.sha256()
+    for dirpath, dirnames, filenames in os.walk(folder, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        rel = Path(dirpath).relative_to(folder).as_posix()
+        for fname in sorted(filenames):
+            if fname.startswith("."):
+                continue
+            p = Path(dirpath) / fname
+            st = p.stat()
+            h.update(f"{rel}/{fname}:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _detect_zip_layout(zip_path: Path, explicit_root: str | None = None) -> tuple[str, str, str]:
+    """Return (kind_mode, strip_prefix, dest_name) for a zip mod archive.
+
+    kind_mode is either 'kiln_pkg' (extract single .kiln file), 'dll_plugin' (extract single .dll),
+    or a destination mod root directory (e.g. 'kiln/mods', 'kiln/native', 'mods', ...).
+    """
+    entries = inspect_zip_entries(zip_path)
+    rels = [rel for _, rel in entries]
+    if not rels:
+        raise ValueError(f"{zip_path.name}: archive is empty")
+
+    # Single .kiln package inside release zip (e.g. kilnwarden-0.3.1.zip)
+    kiln_files = [r for r in rels if r.lower().endswith(".kiln") and r.count("/") <= 1]
+    if len(kiln_files) == 1 and not any(r.endswith("kiln.mod.json") for r in rels):
+        return ("kiln_pkg", kiln_files[0], Path(kiln_files[0]).name)
+
+    top_dirs = {r.split("/", 1)[0] for r in rels if "/" in r}
+    root_files = {r for r in rels if "/" not in r}
+    strip_prefix = ""
+    dest_name = zip_path.stem
+    norm_rels = rels
+    if not root_files and len(top_dirs) == 1:
+        only_top = next(iter(top_dirs))
+        strip_prefix = only_top
+        dest_name = only_top
+        norm_rels = [r[len(only_top) + 1:] for r in rels if r.startswith(only_top + "/")]
+
+    safe_rel_path(dest_name)
+    norm_set = set(norm_rels)
+
+    if explicit_root is not None:
+        return (explicit_root, strip_prefix, dest_name)
+
+    if "kiln.mod.json" in norm_set:
+        return ("kiln/mods", strip_prefix, dest_name)
+    if "kiln.native.json" in norm_set or "native.json" in norm_set:
+        return ("kiln/native", strip_prefix, dest_name)
+    if "pack.toml" in norm_set:
+        return ("mods", strip_prefix, dest_name)
+    if "mod.json" in norm_set:
+        mod_rel = f"{strip_prefix}/mod.json" if strip_prefix else "mod.json"
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            mod_bytes = zf.read(mod_rel)
+        root = _classify_mod_json(mod_bytes, has_native_plugin_ini=("native-plugin.ini" in norm_set))
+        return (root, strip_prefix, dest_name)
+    if "init.lua" in norm_set:
+        return ("shrouded_engine_tweaks/mods", strip_prefix, dest_name)
+    if "flame.json" in norm_set or "shroudtopia.json" in norm_set:
+        return ("mods", strip_prefix, dest_name)
+
+    dlls = [r for r in norm_rels if r.lower().endswith(".dll") and "/" not in r]
+    if len(dlls) == 1 and len(norm_rels) == 1:
+        return ("dll_plugin", (f"{strip_prefix}/{dlls[0]}" if strip_prefix else dlls[0]), dlls[0])
+    if dlls:
+        return ("kiln/native", strip_prefix, dest_name)
+
+    raise ValueError(f"{zip_path.name}: could not identify mod type (no kiln.mod.json, mod.json, pack.toml, or .kiln)")
+
+
+def sync_mods_directory(
+    server_dir: Path,
+    mods_dir: Path,
+    state_dir: Path,
+    protected_dests: set[str] | None = None,
+) -> dict[str, Any]:
+    """Sync /data/mods/ entries safely into /data/server/, tracking removals via manifest."""
+    manifest_path = state_dir / "mods-sync-manifest.json"
+    prev_doc = read_json_optional(manifest_path) or {}
+    prev_entries: dict[str, dict[str, Any]] = prev_doc.get("entries", {}) if isinstance(prev_doc, dict) else {}
+    protected = protected_dests or set()
+
+    if not mods_dir.exists():
+        removed: list[str] = []
+        for entry in prev_entries.values():
+            rel_dst = entry.get("destRel")
+            if not rel_dst or rel_dst in protected:
+                continue
+            try:
+                _assert_allowed_mod_dest(rel_dst)
+            except ValueError:
+                continue
+            target = server_dir / rel_dst
+            if target.is_dir():
+                shutil.rmtree(target)
+                removed.append(rel_dst)
+            elif target.is_file() or target.is_symlink():
+                target.unlink()
+                removed.append(rel_dst)
+        if prev_entries:
+            write_json_atomic(manifest_path, {"format": 1, "entries": {}})
+        return {"synced": [], "removed": removed, "skipped": []}
+
+    refuse_symlinks_tree(mods_dir)
+
+    candidates: list[tuple[str, Path, str | None]] = []
+    for item in sorted(mods_dir.iterdir(), key=lambda p: p.name):
+        if item.name.startswith("."):
+            continue
+        safe_rel_path(item.name)
+        if item.is_dir() and item.name.lower() in EXPLICIT_KIND_SUBDIRS and not _has_mod_manifest(item):
+            explicit_root = EXPLICIT_KIND_SUBDIRS[item.name.lower()]
+            for sub in sorted(item.iterdir(), key=lambda p: p.name):
+                if sub.name.startswith("."):
+                    continue
+                rel_src = f"{item.name}/{sub.name}"
+                safe_rel_path(rel_src)
+                candidates.append((rel_src, sub, explicit_root))
+        else:
+            candidates.append((item.name, item, None))
+
+    new_entries: dict[str, dict[str, Any]] = {}
+    synced: list[str] = []
+    skipped: list[str] = []
+
+    for rel_src, src_path, explicit_root in candidates:
+        try:
+            if src_path.is_file():
+                low = src_path.name.lower()
+                fp = sha256_file(src_path)
+                if low.endswith(".kiln"):
+                    inspect_zip_entries(src_path)
+                    dst_root = explicit_root or "kiln/mods"
+                    rel_dst = _assert_allowed_mod_dest(f"{dst_root}/{src_path.name}")
+                    dst_path = server_dir / rel_dst
+                    prev = prev_entries.get(rel_src)
+                    if prev and prev.get("fingerprint") == fp and prev.get("destRel") == rel_dst and dst_path.is_file():
+                        new_entries[rel_src] = prev
+                        continue
+                    dst_path.parent.mkdir(parents=True, exist_ok=True)
+                    write_bytes_atomic(dst_path, src_path.read_bytes(), mode=0o644)
+                    new_entries[rel_src] = {"fingerprint": fp, "destRel": rel_dst}
+                    synced.append(rel_dst)
+                elif low.endswith(".dll"):
+                    dst_root = explicit_root or "kiln/plugins"
+                    rel_dst = _assert_allowed_mod_dest(f"{dst_root}/{src_path.name}")
+                    dst_path = server_dir / rel_dst
+                    prev = prev_entries.get(rel_src)
+                    if prev and prev.get("fingerprint") == fp and prev.get("destRel") == rel_dst and dst_path.is_file():
+                        new_entries[rel_src] = prev
+                        continue
+                    dst_path.parent.mkdir(parents=True, exist_ok=True)
+                    write_bytes_atomic(dst_path, src_path.read_bytes(), mode=0o644)
+                    new_entries[rel_src] = {"fingerprint": fp, "destRel": rel_dst}
+                    synced.append(rel_dst)
+                elif low.endswith(".zip"):
+                    mode, strip_prefix, dest_name = _detect_zip_layout(src_path, explicit_root)
+                    if mode == "kiln_pkg":
+                        rel_dst = _assert_allowed_mod_dest(f"kiln/mods/{dest_name}")
+                        dst_path = server_dir / rel_dst
+                        prev = prev_entries.get(rel_src)
+                        if prev and prev.get("fingerprint") == fp and prev.get("destRel") == rel_dst and dst_path.is_file():
+                            new_entries[rel_src] = prev
+                            continue
+                        with zipfile.ZipFile(src_path, "r") as zf:
+                            data = zf.read(strip_prefix)
+                        dst_path.parent.mkdir(parents=True, exist_ok=True)
+                        with tempfile.NamedTemporaryFile(suffix=".kiln", dir=str(dst_path.parent)) as tmp_kiln:
+                            tmp_kiln.write(data)
+                            tmp_kiln.flush()
+                            inspect_zip_entries(Path(tmp_kiln.name))
+                        write_bytes_atomic(dst_path, data, mode=0o644)
+                        new_entries[rel_src] = {"fingerprint": fp, "destRel": rel_dst}
+                        synced.append(rel_dst)
+                    elif mode == "dll_plugin":
+                        rel_dst = _assert_allowed_mod_dest(f"kiln/plugins/{dest_name}")
+                        dst_path = server_dir / rel_dst
+                        prev = prev_entries.get(rel_src)
+                        if prev and prev.get("fingerprint") == fp and prev.get("destRel") == rel_dst and dst_path.is_file():
+                            new_entries[rel_src] = prev
+                            continue
+                        with zipfile.ZipFile(src_path, "r") as zf:
+                            data = zf.read(strip_prefix)
+                        write_bytes_atomic(dst_path, data, mode=0o644)
+                        new_entries[rel_src] = {"fingerprint": fp, "destRel": rel_dst}
+                        synced.append(rel_dst)
+                    else:
+                        rel_dst = _assert_allowed_mod_dest(f"{mode}/{dest_name}")
+                        dst_path = server_dir / rel_dst
+                        prev = prev_entries.get(rel_src)
+                        if prev and prev.get("fingerprint") == fp and prev.get("destRel") == rel_dst and dst_path.is_dir():
+                            new_entries[rel_src] = prev
+                            continue
+                        extract_zip_safely(src_path, dst_path, strip_prefix=strip_prefix)
+                        new_entries[rel_src] = {"fingerprint": fp, "destRel": rel_dst}
+                        synced.append(rel_dst)
+                else:
+                    skipped.append(f"{rel_src}: unsupported file extension")
+            elif src_path.is_dir():
+                dst_root = _classify_folder(src_path, explicit_root)
+                if dst_root is None:
+                    skipped.append(f"{rel_src}: no recognized mod manifest")
+                    continue
+                fp = _folder_fingerprint(src_path)
+                rel_dst = _assert_allowed_mod_dest(f"{dst_root}/{src_path.name}")
+                dst_path = server_dir / rel_dst
+                prev = prev_entries.get(rel_src)
+                if prev and prev.get("fingerprint") == fp and prev.get("destRel") == rel_dst and dst_path.is_dir():
+                    new_entries[rel_src] = prev
+                    continue
+                copy_tree_no_links(src_path, dst_path)
+                new_entries[rel_src] = {"fingerprint": fp, "destRel": rel_dst}
+                synced.append(rel_dst)
+        except Exception as exc:
+            log_warn(f"Skipping mod {rel_src!r}: {exc}")
+            skipped.append(f"{rel_src}: {exc}")
+
+    active_dests = {v["destRel"] for v in new_entries.values()}
+    removed: list[str] = []
+    for old_src, old_entry in prev_entries.items():
+        old_dst = old_entry.get("destRel")
+        if not old_dst or old_dst in active_dests or old_dst in protected:
+            continue
+        try:
+            _assert_allowed_mod_dest(old_dst)
+        except ValueError:
+            continue
+        target = server_dir / old_dst
+        if target.is_dir():
+            shutil.rmtree(target)
+            removed.append(old_dst)
+            log_info(f"Removed deleted mod {old_dst} (no longer in {mods_dir})")
+        elif target.is_file() or target.is_symlink():
+            target.unlink()
+            removed.append(old_dst)
+            log_info(f"Removed deleted mod {old_dst} (no longer in {mods_dir})")
+
+    write_json_atomic(manifest_path, {"format": 1, "entries": new_entries})
+    return {"synced": synced, "removed": removed, "skipped": skipped}
+
+
+def parse_crucible_target(text: str) -> tuple[str, str] | None:
+    """Parse a Crucible share code, URL, or kiln:// link into (kind, normalized_value)."""
+    t = text.strip()
+    if not t or len(t) > 300:
+        return None
+    code_chars = "".join(ch.upper() for ch in t if ch not in "- _")
+    if len(code_chars) == 8 and all(ch in CRUCIBLE_CODE_ALPHABET for ch in code_chars):
+        return ("code", f"{code_chars[:4]}-{code_chars[4:]}")
+    if VERSION_ID_RE.fullmatch(t):
+        return ("version", t)
+
+    for prefix in (
+        "kiln://crucible/",
+        "kiln:crucible/",
+        "https://frostdev.io/kiln/crucible/",
+        "https://www.frostdev.io/kiln/crucible/",
+    ):
+        if t.startswith(prefix):
+            rest = t[len(prefix):].split("?", 1)[0].split("#", 1)[0].strip("/")
+            parts = rest.split("/")
+            if len(parts) == 2 and parts[0] == "p":
+                c = "".join(ch.upper() for ch in parts[1] if ch not in "- _")
+                if len(c) == 8 and all(ch in CRUCIBLE_CODE_ALPHABET for ch in c):
+                    return ("code", f"{c[:4]}-{c[4:]}")
+            elif len(parts) == 2 and parts[0] == "pack" and SLUG_RE.fullmatch(parts[1]):
+                return ("pack", parts[1])
+            elif len(parts) == 1:
+                c = "".join(ch.upper() for ch in parts[0] if ch not in "- _")
+                if len(c) == 8 and all(ch in CRUCIBLE_CODE_ALPHABET for ch in c):
+                    return ("code", f"{c[:4]}-{c[4:]}")
+                if SLUG_RE.fullmatch(parts[0]) and parts[0] not in ("api", "oembed", "copyright"):
+                    return ("pack", parts[0])
+            return None
+    return None
+
+
+def verify_crucible_envelope(envelope_bytes: bytes, keys_b64: tuple[str, ...] = CRUCIBLE_KEYS_B64) -> dict[str, Any]:
+    """Verify Crucible's Ed25519 signed-pack envelope using OpenSSL CLI and return the decoded index dict."""
+    env = json.loads(envelope_bytes.decode("utf-8"))
+    if env.get("format") != 2 or env.get("kind") != "signed-pack" or env.get("alg") != "ed25519":
+        raise ValueError("invalid Crucible signed-pack envelope")
+    key_id = env.get("keyId")
+    payload_bytes = base64.b64decode(env["payload"], validate=True)
+    sig_bytes = base64.b64decode(env["signature"], validate=True)
+
+    matched_raw: bytes | None = None
+    for b64_key in keys_b64:
+        raw = base64.b64decode(b64_key)
+        if hashlib.sha256(raw).hexdigest()[:16] == key_id:
+            matched_raw = raw
+            break
+    if matched_raw is None:
+        raise ValueError(f"Crucible envelope signed with unknown keyId {key_id!r}")
+
+    spki_der = bytes.fromhex("302a300506032b6570032100") + matched_raw
+    with tempfile.TemporaryDirectory(prefix="kiln-crucible-sig-") as td:
+        td_path = Path(td)
+        pub_p = td_path / "pub.der"
+        sig_p = td_path / "sig.bin"
+        pay_p = td_path / "payload.bin"
+        pub_p.write_bytes(spki_der)
+        sig_p.write_bytes(sig_bytes)
+        pay_p.write_bytes(payload_bytes)
+        res = subprocess.run(
+            ["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", str(pub_p),
+             "-rawin", "-in", str(pay_p), "-sigfile", str(sig_p)],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0:
+            raise ValueError(f"Crucible Ed25519 signature verification failed: {res.stderr.strip()}")
+
+    index = json.loads(payload_bytes.decode("utf-8"))
+    if index.get("format") != 2 or index.get("kind") != "pack":
+        raise ValueError("Crucible payload is not a format-2 pack index")
+    return index
+
+
+def _crucible_mod_wanted_for_server(mod_entry: dict[str, Any], optional_choices: dict[str, bool]) -> bool:
+    env = mod_entry.get("env") or {}
+    if isinstance(env, dict) and env.get("server") == "unsupported":
+        return False
+    kind = str(mod_entry.get("kind") or "")
+    if kind == "xhl":
+        return False
+    if mod_entry.get("dep") == "optional":
+        mid = str(mod_entry.get("id") or "")
+        if mid in optional_choices:
+            return optional_choices[mid]
+        default_on = mod_entry.get("default")
+        return True if default_on is None else bool(default_on)
+    return True
+
+
+def _parse_optional_switches(raw: str) -> dict[str, bool]:
+    out: dict[str, bool] = {}
+    for tok in raw.split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        if "=" in tok:
+            mid, state = tok.split("=", 1)
+            out[mid.strip()] = state.strip().lower() in ("on", "true", "1", "yes")
+        else:
+            out[tok] = True
+    return out
+
+
+def fetch_crucible_pack_to_file(
+    target_str: str,
+    cache_dir: Path,
+    optional_choices: dict[str, bool] | None = None,
+    verify_signature: bool = True,
+) -> tuple[str, Path]:
+    """Resolve a Crucible pack target, download server-side archives, verify hashes, and assemble a .kilnpack."""
+    parsed = parse_crucible_target(target_str)
+    if parsed is None:
+        raise ValueError(f"not a recognized Crucible target: {target_str!r}")
+    kind, ident = parsed
+    if kind == "code":
+        located = http_get_json(f"{CRUCIBLE_API}/codes/{ident}")
+        ver_obj = located.get("version") or {}
+        version_id = ver_obj.get("id")
+    elif kind == "pack":
+        pack_doc = http_get_json(f"{CRUCIBLE_API}/packs/{ident}")
+        pack = pack_doc.get("pack") or {}
+        version_id = pack.get("latest")
+    else:
+        version_id = ident
+
+    if not version_id or not VERSION_ID_RE.fullmatch(str(version_id)):
+        raise ValueError(f"Crucible target {target_str!r} has no ready version")
+
+    try:
+        envelope = http_get_bytes(f"{CRUCIBLE_CDN}/m/{version_id}.json", max_bytes=2 * 1024 * 1024)
+    except Exception:
+        envelope = http_get_bytes(f"{CRUCIBLE_API}/versions/{version_id}/index", max_bytes=2 * 1024 * 1024)
+
+    if verify_signature:
+        index = verify_crucible_envelope(envelope)
+    else:
+        raw_env = json.loads(envelope.decode("utf-8"))
+        index = json.loads(base64.b64decode(raw_env["payload"]).decode("utf-8"))
+
+    crucible_meta = index.get("crucible") or {}
+    if crucible_meta.get("version") and crucible_meta.get("version") != version_id:
+        raise ValueError("Crucible index version mismatch")
+
+    choices = optional_choices or {}
+    choices_sig = sha256_bytes(
+        json.dumps(sorted(choices.items()), separators=(",", ":")).encode("utf-8")
+    )[:12]
+    archives_dir = cache_dir / "crucible"
+    archives_dir.mkdir(parents=True, exist_ok=True)
+    out_pack = archives_dir / f"{version_id}-{choices_sig}.kilnpack"
+    tmp_pack = archives_dir / f".{version_id}-{choices_sig}.kilnpack.tmp"
+
+    parts_to_pack: list[tuple[str, str, Path]] = []
+    for mod in index.get("mods") or []:
+        if not _crucible_mod_wanted_for_server(mod, choices):
+            continue
+        fmeta = mod.get("file") or {}
+        sha = fmeta["sha256"]
+        size = int(fmeta["size"])
+        url = fmeta.get("url") or f"{CRUCIBLE_CDN}/f/{sha}.zip"
+        arc_path = archives_dir / "f" / f"{sha}.zip"
+        if not arc_path.is_file() or sha256_file(arc_path) != sha:
+            _, dl_size = http_download_file(url, arc_path, max_bytes=size, expected_sha256=sha)
+            if dl_size != size:
+                raise ValueError(f"size mismatch for mod {mod.get('id')}: expected {size}, got {dl_size}")
+        parts_to_pack.append((str(mod.get("kind")), str(mod["path"]), arc_path))
+
+    layer = index.get("layer")
+    if isinstance(layer, dict) and layer.get("file"):
+        fmeta = layer["file"]
+        sha = fmeta["sha256"]
+        size = int(fmeta["size"])
+        url = fmeta.get("url") or f"{CRUCIBLE_CDN}/l/{sha}.zip"
+        arc_path = archives_dir / "l" / f"{sha}.zip"
+        if not arc_path.is_file() or sha256_file(arc_path) != sha:
+            _, dl_size = http_download_file(url, arc_path, max_bytes=size, expected_sha256=sha)
+            if dl_size != size:
+                raise ValueError(f"size mismatch for pack layer: expected {size}, got {dl_size}")
+        parts_to_pack.append(("kiln", str(layer.get("path") or "layer"), arc_path))
+
+    override_blobs: list[tuple[str, bytes]] = []
+    for ov in index.get("overrides") or []:
+        sha = ov["sha256"]
+        raw_size = ov.get("size")
+        size = int(raw_size) if raw_size is not None else 64 * 1024 * 1024
+        url = ov.get("url") or f"{CRUCIBLE_CDN}/b/{sha}"
+        blob_path = archives_dir / "b" / sha
+        if not blob_path.is_file() or sha256_file(blob_path) != sha:
+            _, dl_size = http_download_file(url, blob_path, max_bytes=size, expected_sha256=sha)
+            if raw_size is not None and dl_size != size:
+                raise ValueError(f"size mismatch for override {ov.get('path')}: expected {size}, got {dl_size}")
+        side = str(ov.get("side") or "both")
+        ov_dir = "overrides" if side == "both" else ("client-overrides" if side == "client" else "server-overrides")
+        ov_rel = safe_rel_path(f"{ov_dir}/{ov['path']}")
+        override_blobs.append((ov_rel, blob_path.read_bytes()))
+
+    index_bytes = (json.dumps(index, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    try:
+        with zipfile.ZipFile(tmp_pack, "w", compression=zipfile.ZIP_STORED) as out_zf:
+            out_zf.writestr("kiln-modpack.json", index_bytes)
+            for mod_kind, zip_prefix, arc_path in parts_to_pack:
+                arc_entries = inspect_zip_entries(arc_path)
+                if mod_kind == "plugin" and len(arc_entries) != 1:
+                    raise ValueError(f"plugin archive {arc_path.name} must hold exactly one file")
+                with zipfile.ZipFile(arc_path, "r") as in_zf:
+                    for info, rel in arc_entries:
+                        dst_name = zip_prefix if mod_kind == "plugin" else f"{zip_prefix}/{rel}"
+                        dst_name = safe_rel_path(dst_name)
+                        with in_zf.open(info, "r") as src_entry, out_zf.open(dst_name, "w") as dst_entry:
+                            shutil.copyfileobj(src_entry, dst_entry, length=256 * 1024)
+            for ov_rel, blob in override_blobs:
+                out_zf.writestr(ov_rel, blob)
+        os.replace(tmp_pack, out_pack)
+    except Exception:
+        tmp_pack.unlink(missing_ok=True)
+        raise
+    return str(version_id), out_pack
+
+
+def sync_modpack(
+    server_dir: Path,
+    state_dir: Path,
+    kilnctl_bin: str = "kilnctl",
+    environ: dict[str, str] | None = None,
+    runner: Any = None,
+) -> dict[str, Any]:
+    """Fetch and install a .kilnpack or Crucible pack via `kilnctl pack server`."""
+    env = os.environ if environ is None else environ
+    url = env_str("KILN_MODPACK_URL", "", env).strip()
+    sync_mode = env_str("KILN_MODPACK_SYNC", "on_start", env).strip().lower()
+    if sync_mode not in ("on_start", "always", "off"):
+        raise ValueError(f"KILN_MODPACK_SYNC must be on_start, always, or off, got {sync_mode!r}")
+
+    if not url or sync_mode == "off":
+        return {"status": "disabled"}
+
+    state_file = state_dir / "modpack-state.json"
+    state = read_json_optional(state_file) or {}
+    optional_raw = env_str("KILN_MODPACK_OPTIONAL", "", env).strip()
+    optional_map = _parse_optional_switches(optional_raw) if optional_raw else {}
+    allow_http = env_bool("KILN_MODPACK_ALLOW_HTTP", False, env)
+    apply_settings = env_bool("KILN_MODPACK_APPLY_SETTINGS", True, env)
+    config_mode = env_str("SERVER_CONFIG_MODE", "merge", env).strip().lower()
+    no_settings = (not apply_settings) or (config_mode == "file")
+    run_cmd = runner or subprocess.run
+
+    pack_path: Path
+    pack_id_key: str
+
+    crucible = parse_crucible_target(url)
+    if crucible is not None:
+        ver_id, pack_path = fetch_crucible_pack_to_file(
+            url,
+            cache_dir=state_dir / "modpacks",
+            optional_choices=optional_map,
+        )
+        pack_id_key = f"crucible:{ver_id}"
+        pack_sha = sha256_file(pack_path)
+    elif url.startswith("http://") or url.startswith("https://"):
+        dl_dir = state_dir / "modpacks"
+        dl_dir.mkdir(parents=True, exist_ok=True)
+        url_hash = sha256_bytes(url.encode("utf-8"))[:16]
+        pack_path = dl_dir / f"remote-{url_hash}.kilnpack"
+        pack_sha, _ = http_download_file(url, pack_path, max_bytes=2 * 1024 * 1024 * 1024, allow_http=allow_http)
+        pack_id_key = f"url:{pack_sha}"
+    else:
+        pack_path = Path(url)
+        if not pack_path.is_file():
+            raise FileNotFoundError(f"KILN_MODPACK_URL local file not found: {pack_path}")
+        pack_sha = sha256_file(pack_path)
+        pack_id_key = f"file:{pack_sha}"
+
+    options_sig = {
+        "optional": dict(sorted(optional_map.items())),
+        "noSettings": no_settings,
+    }
+    if (
+        sync_mode == "on_start"
+        and state.get("appliedKey") == pack_id_key
+        and state.get("appliedUrl") == url
+        and state.get("appliedOptions") == options_sig
+    ):
+        log_info(f"Modpack already synced ({pack_id_key}); skipping")
+        return {"status": "unchanged", "key": pack_id_key}
+
+    if crucible is None:
+        v_res = run_cmd([kilnctl_bin, "pack", "verify", str(pack_path)], capture_output=True, text=True)
+        if v_res.returncode != 0:
+            raise RuntimeError(f"kilnctl pack verify failed: {(v_res.stderr or v_res.stdout).strip()}")
+
+    cmd = [kilnctl_bin, "pack", "server", str(pack_path), "--dir", str(server_dir), "--yes", "--confirm"]
+    if no_settings:
+        cmd.append("--no-settings")
+    for mid, on in sorted(optional_map.items()):
+        cmd.extend(["--optional", f"{mid}={'on' if on else 'off'}"])
+
+    log_info(f"Installing server modpack from {url} via kilnctl pack server")
+    res = run_cmd(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"kilnctl pack server failed: {(res.stderr or res.stdout).strip()}")
+
+    write_json_atomic(
+        state_file,
+        {
+            "format": 1,
+            "appliedUrl": url,
+            "appliedKey": pack_id_key,
+            "appliedOptions": options_sig,
+            "sha256": pack_sha,
+        },
+    )
+    return {"status": "applied", "key": pack_id_key, "sha256": pack_sha}
