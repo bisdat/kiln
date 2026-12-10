@@ -14,7 +14,7 @@ inline constexpr const char* kId = "audio.soundStart";
 inline constexpr uint32_t kStableId = 0x0036014bu;
 inline constexpr const char* kSymbol = "audio/SoundStart";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -140,7 +140,7 @@ inline constexpr const char* kId = "audio.soundStop";
 inline constexpr uint32_t kStableId = 0x0036014cu;
 inline constexpr const char* kSymbol = "audio/SoundStop";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -196,7 +196,7 @@ inline constexpr const char* kId = "audio.soundSetVolume";
 inline constexpr uint32_t kStableId = 0x0036014du;
 inline constexpr const char* kSymbol = "audio/SoundSetVolume";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -253,7 +253,7 @@ inline constexpr const char* kId = "audio.soundSetPosition";
 inline constexpr uint32_t kStableId = 0x0036014eu;
 inline constexpr const char* kSymbol = "audio/SoundSetPosition";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -309,7 +309,7 @@ inline constexpr const char* kId = "audio.soundIsPlaying";
 inline constexpr uint32_t kStableId = 0x0036014fu;
 inline constexpr const char* kSymbol = "audio/SoundIsPlaying";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -473,7 +473,7 @@ inline constexpr const char* kId = "audio.voiceoverRequest";
 inline constexpr uint32_t kStableId = 0x00360151u;
 inline constexpr const char* kSymbol = "audio/VoiceoverRequest";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -530,7 +530,7 @@ inline constexpr const char* kId = "audio.voiceoverSetPosition";
 inline constexpr uint32_t kStableId = 0x00360152u;
 inline constexpr const char* kSymbol = "audio/VoiceoverSetPosition";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -585,7 +585,7 @@ inline constexpr const char* kId = "audio.voiceoverUpdate";
 inline constexpr uint32_t kStableId = 0x00360153u;
 inline constexpr const char* kSymbol = "audio/VoiceoverUpdate";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -684,7 +684,7 @@ inline constexpr const char* kId = "audio.voiceoverLorePush";
 inline constexpr uint32_t kStableId = 0x00360154u;
 inline constexpr const char* kSymbol = "audio/VoiceoverLorePush";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 

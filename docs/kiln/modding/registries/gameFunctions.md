@@ -4,7 +4,7 @@
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.1, experimental (KILNX035)
+- Version: 0.1.5, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -228,7 +228,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `gameplay.emitEvent` | Emit ECS Game Event | both | jobWorker | service | call | `-` | `gameplay/EmitEvent` | - |
 | `gameplay.jobProgramId` | Get Job Program ID | both | jobWorker | service | call | `-` | `gameplay/JobProgramId` | - |
 | `gameplay.jobEventBuffer` | Get Job Event Buffer | both | jobWorker | service | call | `-` | `gameplay/JobEventBuffer` | - |
-| `types.programRunner` | ECS Program Slice Runner | both | jobWorker | service | observe, before, after | `-` | `types/ProgramRunner` | - |
+| `types.programRunner` | ECS Program Slice Runner | both | jobWorker | service | observe, before, after, cancel | `-` | `types/ProgramRunner` | - |
 | `abilities.spawnFromImpact` | Spawn Entity From Impact VM | both | jobWorker | internal | observe, before, after | `spawn.owner` | `abilities/SpawnFromImpact` | - |
 | `tools.terrainConfigLookup` | Lookup Terrain Material Config | both | any | service | call, observe, before, after, cancel, override | `-` | `tools/TerrainConfigLookup` | - |
 | `creatures.handleCondition` | Enemy01 Handle FSM Condition | both | jobWorker | service | taps only | `creatures.ai` | `creatures/HandleCondition` | entry |
@@ -311,7 +311,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `net.createEntityReader` | Create Entity Reader | both | any | service | call | `-` | `net/CreateEntityReader` | templateCall, templateMiss |
 | `net.relevanceStep` | Relevance Step | server | jobWorker | internal | call, observe, before, after | `-` | `net/RelevanceStep` | - |
 | `repl.sendStep` | Replication Send Step | both | serverTick | service | observe, before, after | `-` | `repl/SendStep` | - |
-| `repl.sendCallback` | Replication Send Callback | both | jobWorker | service | observe, before, after | `-` | `repl/SendCallback` | - |
+| `repl.sendCallback` | Replication Send Callback | both | jobWorker | service | observe, before, after, cancel | `-` | `repl/SendCallback` | - |
 | `repl.entityWriter` | Replication Entity Writer | both | jobWorker | service | observe, before, after | `-` | `repl/EntityWriter` | - |
 | `repl.deltaWriter` | Replication Delta Writer | both | jobWorker | service | observe, before, after | `-` | `repl/DeltaWriter` | - |
 | `repl.stateIndex` | Replication State Index | both | any | service | call | `-` | `repl/StateIndex` | - |
@@ -323,7 +323,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `repl.schemaEncode` | Replication Schema Encode | both | any | service | call | `repl.schema` | `repl/SchemaEncode` | - |
 | `repl.schemaDecode` | Replication Schema Decode | both | any | service | call | `repl.schema` | `repl/SchemaDecode` | - |
 | `repl.prepare` | Replication Prepare | server | serverTick | internal | observe, before, after | `repl.loopback` | `repl/Prepare` | - |
-| `repl.resetMachine` | Replication Reset Machine | server | serverTick | internal | call, observe, before, after | `repl.loopback` | `repl/ResetMachine` | - |
+| `repl.resetMachine` | Replication Reset Machine | server | serverTick | internal | call, observe, before, after, cancel | `repl.loopback` | `repl/ResetMachine` | - |
 | `repl.relevanceDriver` | Replication Relevance Driver | server | serverTick | internal | observe, before, after | `repl.loopback` | `repl/RelevanceDriver` | - |
 | `repl.ackProcess` | Replication Ack Process | server | serverTick | internal | call | `repl.loopback` | `repl/AckProcess` | - |
 | `repl.recordSent` | Replication Record Sent | server | jobWorker | internal | call | `repl.loopback` | `repl/RecordSent` | - |
@@ -342,16 +342,16 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `abilities.instanceLookup` | Abilities: Instance Lookup | both | any | service | call | `abilities.instances` | `abilities/InstanceLookup` | - |
 | `abilities.triggerSequence` | Abilities: Trigger Sequence | both | serverTick | service | call | `-` | `abilities/TriggerSequence` | - |
 | `abilities.scheduleEnd` | Abilities: Schedule End | both | serverTick | internal | call | `impact.end` | `impact/ScheduleEnd` | - |
-| `audio.soundStart` | Audio: Sound Start | client | serverTick | service | call, observe, before, after | `-` | `audio/SoundStart` | - |
-| `audio.soundStop` | Audio: Sound Stop | client | serverTick | service | call | `-` | `audio/SoundStop` | - |
-| `audio.soundSetVolume` | Audio: Sound Set Volume | client | serverTick | service | call | `-` | `audio/SoundSetVolume` | - |
-| `audio.soundSetPosition` | Audio: Sound Set Position | client | serverTick | service | call | `audio.play` | `audio/SoundSetPosition` | - |
-| `audio.soundIsPlaying` | Audio: Sound Is Playing | client | serverTick | service | call | `-` | `audio/SoundIsPlaying` | - |
+| `audio.soundStart` | Audio: Sound Start | client | clientMain | service | call, observe, before, after | `-` | `audio/SoundStart` | - |
+| `audio.soundStop` | Audio: Sound Stop | client | clientMain | service | call | `-` | `audio/SoundStop` | - |
+| `audio.soundSetVolume` | Audio: Sound Set Volume | client | clientMain | service | call | `-` | `audio/SoundSetVolume` | - |
+| `audio.soundSetPosition` | Audio: Sound Set Position | client | clientMain | service | call | `audio.play` | `audio/SoundSetPosition` | - |
+| `audio.soundIsPlaying` | Audio: Sound Is Playing | client | clientMain | service | call | `-` | `audio/SoundIsPlaying` | - |
 | `audio.soundScenesInit` | Audio: Sound Scenes Init | client | any | service | observe, before, after | `audio.play` | `audio/SoundScenesInit` | - |
-| `audio.voiceoverRequest` | Audio: Voiceover Request | client | serverTick | service | call | `audio.voiceover` | `audio/VoiceoverRequest` | - |
-| `audio.voiceoverSetPosition` | Audio: Voiceover Set Position | client | serverTick | service | call | `audio.voiceover` | `audio/VoiceoverSetPosition` | - |
-| `audio.voiceoverUpdate` | Audio: Voiceover Update | client | serverTick | service | observe, before, after | `-` | `audio/VoiceoverUpdate` | - |
-| `audio.voiceoverLorePush` | Audio: Voiceover Lore Push | client | serverTick | service | call | `audio.narration` | `audio/VoiceoverLorePush` | - |
+| `audio.voiceoverRequest` | Audio: Voiceover Request | client | clientMain | service | call | `audio.voiceover` | `audio/VoiceoverRequest` | - |
+| `audio.voiceoverSetPosition` | Audio: Voiceover Set Position | client | clientMain | service | call | `audio.voiceover` | `audio/VoiceoverSetPosition` | - |
+| `audio.voiceoverUpdate` | Audio: Voiceover Update | client | clientMain | service | observe, before, after | `-` | `audio/VoiceoverUpdate` | - |
+| `audio.voiceoverLorePush` | Audio: Voiceover Lore Push | client | clientMain | service | call | `audio.narration` | `audio/VoiceoverLorePush` | - |
 | `chat.markSent` | Chat: Mark Sent | both | serverTick | service | call | `chat.send` | `chat/MarkSent` | - |
 | `gameplay.placeBlueprint` | Gameplay: Place Blueprint | both | jobWorker | service | observe, before, after, cancel, override | `-` | `gameplay/PlaceBlueprint` | placeBlueprintMaterial |
 | `gameplay.placeProp` | Gameplay: Place Prop | both | jobWorker | service | taps only | `-` | `gameplay/PlaceProp` | body, done, doneFalse |
@@ -360,66 +360,66 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `gameplay.pickUpProp` | Gameplay: Pick Up Prop | both | jobWorker | service | observe, before, after, cancel, override | `-` | `gameplay/PickUpProp` | - |
 | `gameplay.craftRecipe` | Gameplay: Craft Recipe | both | jobWorker | service | observe, before, after, cancel, override | `-` | `gameplay/CraftRecipe` | - |
 | `gameplay.queueSpawn` | Gameplay: Queue Spawn | both | jobWorker | service | observe, before, after, cancel, override | `gameplay.spawn` | `gameplay/QueueSpawn` | - |
-| `pins.create` | Pins: Create | client | serverTick | service | call | `markers.personal_pins` | `pins/Create` | - |
-| `pins.remove` | Pins: Remove | client | serverTick | service | call | `markers.personal_pins` | `pins/Remove` | - |
-| `pins.listHeader` | Pins: List Header | client | serverTick | service | call | `markers.personal_pins` | `pins/ListHeader` | - |
-| `pins.generation` | Pins: Generation | client | serverTick | service | call | `markers.personal_pins` | `pins/Generation` | - |
-| `pins.registry` | Pins: Registry | client | serverTick | internal | call | `markers.personal_pins` | `pins/Registry` | - |
-| `npcai.factionHostile` | Npcai: Faction Hostile | both | jobWorker | service | observe, before, after, cancel, override | `-` | `npcai/FactionHostile` | - |
-| `npcai.factionFriend` | Npcai: Faction Friend | both | jobWorker | service | observe, before, after | `-` | `npcai/FactionFriend` | - |
-| `npcai.factionFriendOpt` | Npcai: Faction Friend Opt | both | jobWorker | service | observe, before, after | `-` | `npcai/FactionFriendOpt` | - |
+| `pins.create` | Pins: Create | client | clientMain | service | call | `markers.personal_pins` | `pins/Create` | - |
+| `pins.remove` | Pins: Remove | client | clientMain | service | call | `markers.personal_pins` | `pins/Remove` | - |
+| `pins.listHeader` | Pins: List Header | client | clientMain | service | call | `markers.personal_pins` | `pins/ListHeader` | - |
+| `pins.generation` | Pins: Generation | client | clientMain | service | call | `markers.personal_pins` | `pins/Generation` | - |
+| `pins.registry` | Pins: Registry | client | clientMain | internal | call | `markers.personal_pins` | `pins/Registry` | - |
+| `npcai.factionHostile` | Npcai: Faction Hostile | both | jobWorker | service | call, observe, before, after, cancel, override | `-` | `npcai/FactionHostile` | - |
+| `npcai.factionFriend` | Npcai: Faction Friend | both | jobWorker | service | observe, before, after, cancel, override | `-` | `npcai/FactionFriend` | - |
+| `npcai.factionFriendOpt` | Npcai: Faction Friend Opt | both | jobWorker | service | call, observe, before, after, cancel, override | `-` | `npcai/FactionFriendOpt` | - |
 | `npcspeech.npcBubble` | Npcspeech: Npc Bubble | client | clientMain | service | observe, before, after, cancel | `-` | `npcspeech/NpcBubble` | - |
 | `npcspeech.bubbleDraw` | Npcspeech: Bubble Draw | client | clientMain | service | observe, before, after | `-` | `npcspeech/BubbleDraw` | - |
 | `npcdialog.dialogUpdate` | Npcdialog: Dialog Update | client | clientMain | service | observe, before, after | `-` | `npcdialog/DialogUpdate` | - |
 | `npcdialog.setLine` | Npcdialog: Set Line | client | clientMain | service | call | `npcspeech.menu_line` | `npcdialog/SetLine` | - |
 | `npcdialog.buildTopics` | Npcdialog: Build Topics | client | clientMain | service | observe, before, after | `npcspeech.topics` | `npcdialog/BuildTopics` | - |
-| `npcdialog.sayLine` | Npcdialog: Say Line | client | clientMain | service | observe, before, after | `-` | `npcdialog/SayLine` | - |
+| `npcdialog.sayLine` | Npcdialog: Say Line | client | clientMain | service | observe, before, after, cancel | `-` | `npcdialog/SayLine` | - |
 | `npcdialog.dialogWindow` | Npcdialog: Dialog Window | client | clientMain | service | observe, before, after, cancel, override | `npcspeech.close` | `npcdialog/DialogWindow` | - |
 | `players.actionReset` | Players: Action Reset | both | serverTick | service | call | `players.action_cancel` | `players/ActionReset` | - |
-| `players.subSequence` | Players: Sub Sequence | both | serverTick | service | call | `players.sequence_names` | `players/SubSequence` | - |
+| `players.subSequence` | Players: Sub Sequence | both | any | service | call | `players.sequence_names` | `players/SubSequence` | - |
 | `players.xpForLevel` | Players: Xp For Level | both | any | service | call | `players.progression` | `players/XpForLevel` | - |
 | `players.levelCap` | Players: Level Cap | both | any | service | call | `players.progression` | `players/LevelCap` | - |
 | `players.skillPointsPerLevel` | Players: Skill Points Per Level | both | any | service | call | `players.skills` | `players/SkillPointsPerLevel` | - |
-| `players.skillPointsTotal` | Players: Skill Points Total | both | serverTick | service | call | `players.skills` | `players/SkillPointsTotal` | - |
+| `players.skillPointsTotal` | Players: Skill Points Total | both | any | service | call | `players.skills` | `players/SkillPointsTotal` | - |
 | `players.knowledgePoints` | Players: Knowledge Points | both | any | service | observe, before, after, cancel, override | `-` | `players/KnowledgePoints` | - |
 | `players.knowledgeIndex` | Players: Knowledge Index | both | any | service | call | `-` | `players/KnowledgeIndex` | - |
 | `players.knowledgePlayerContext` | Players: Knowledge Player Context | both | any | service | call | `-` | `players/KnowledgePlayerContext` | - |
-| `players.knowledgeQueuePush` | Players: Knowledge Queue Push | both | serverTick | service | call | `-` | `players/KnowledgeQueuePush` | - |
+| `players.knowledgeQueuePush` | Players: Knowledge Queue Push | both | any | service | call | `-` | `players/KnowledgeQueuePush` | - |
 | `skills.nodeById` | Players: Skill Node By Id | both | any | service | call | `-` | `skills/NodeById` | - |
-| `skills.nodeSet` | Players: Skill Node Set | both | serverTick | service | call, observe, before, after | `-` | `skills/NodeSet` | - |
+| `skills.nodeSet` | Players: Skill Node Set | both | any | service | call, observe, before, after, cancel, override | `-` | `skills/NodeSet` | - |
 | `skills.pointsSpent` | Players: Skill Points Spent | both | any | service | call, observe, before, after | `-` | `skills/PointsSpent` | - |
-| `skills.reachable` | Players: Skill Reachable | both | any | service | call, observe, before, after | `-` | `skills/Reachable` | - |
+| `skills.reachable` | Players: Skill Reachable | both | any | service | call, observe, before, after, cancel, override | `-` | `skills/Reachable` | - |
 | `skills.treeConnected` | Players: Skill Tree Connected | both | any | service | call | `skills.functions` | `skills/TreeConnected` | - |
-| `skills.uiRebuild` | Players: Skill Ui Rebuild | both | serverTick | service | call | `skills.functions` | `skills/UiRebuild` | - |
+| `skills.uiRebuild` | Players: Skill Ui Rebuild | both | any | service | call | `skills.functions` | `skills/UiRebuild` | - |
 | `players.updatePlayerLevelStats` | Players: Update Player Level Stats | both | jobWorker | internal | observe, before, after | `players.xp_gained` | `players/UpdatePlayerLevelStats` | - |
-| `quests.blockStore` | Quests: Block Store | both | serverTick | service | call | `quests.knowledge` | `quests/BlockStore` | - |
-| `quests.changeListAppend` | Quests: Change List Append | both | serverTick | service | call | `quests.changes` | `quests/ChangeListAppend` | - |
-| `quests.knowledgeApplyOp` | Quests: Knowledge Apply Op | both | serverTick | service | call | `-` | `quests/KnowledgeApplyOp` | - |
+| `quests.blockStore` | Quests: Block Store | both | any | service | call | `quests.knowledge` | `quests/BlockStore` | - |
+| `quests.changeListAppend` | Quests: Change List Append | both | any | service | call | `quests.changes` | `quests/ChangeListAppend` | - |
+| `quests.knowledgeApplyOp` | Quests: Knowledge Apply Op | both | any | service | call | `-` | `quests/KnowledgeApplyOp` | - |
 | `quests.knowledgeApplyPlayer` | Quests: Knowledge Apply Player | both | serverTick | service | observe, before, after, cancel, override | `quests.grant_no_xp` | `quests/KnowledgeApplyPlayer` | - |
-| `quests.knowledgeApplyQueue` | Quests: Knowledge Apply Queue | both | serverTick | service | call, observe, before, after | `-` | `quests/KnowledgeApplyQueue` | - |
+| `quests.knowledgeApplyQueue` | Quests: Knowledge Apply Queue | both | any | service | call, observe, before, after | `-` | `quests/KnowledgeApplyQueue` | - |
 | `quests.queryEval` | Quests: Query Eval | both | serverTick | service | call | `quests.journal` | `quests/QueryEval` | - |
 | `quests.questReward` | Quests: Quest Reward | both | jobWorker | service | observe, before, after | `quests.quest_rewards` | `quests/QuestReward` | rewardPaid |
 | `quests.staticPlayerFind` | Quests: Static Player Find | both | any | service | call | `-` | `quests/StaticPlayerFind` | - |
 | `quests.staticWorldFind` | Quests: Static World Find | both | any | service | call | `-` | `quests/StaticWorldFind` | - |
-| `quests.npcEvalUnlocks` | Quests: Npc Eval Unlocks | both | any | service | observe, before, after | `quests.npc_pages` | `quests/NpcEvalUnlocks` | - |
+| `quests.npcEvalUnlocks` | Quests: Npc Eval Unlocks | both | any | service | call, observe, before, after, cancel, override | `quests.npc_pages` | `quests/NpcEvalUnlocks` | - |
 | `quests.npcRegistrySetUnlocks` | Quests: Npc Registry Set Unlocks | both | any | service | observe, before, after | `-` | `quests/NpcRegistrySetUnlocks` | - |
-| `quests.npcIsUnlocked` | Quests: Npc Is Unlocked | both | any | service | observe, before, after | `quests.npc_pages` | `quests/NpcIsUnlocked` | - |
+| `quests.npcIsUnlocked` | Quests: Npc Is Unlocked | both | any | service | observe, before, after, cancel, override | `quests.npc_pages` | `quests/NpcIsUnlocked` | - |
 | `quests.npcFind` | Quests: Npc Find | both | any | service | call | `quests.npc_pages` | `quests/NpcFind` | - |
 | `routines.villagerWorker` | Routines: Villager Worker | both | jobWorker | service | observe, before, after, cancel | `routines.decisions` | `routines/VillagerWorker` | - |
-| `routines.decideTask` | Routines: Decide Task | both | jobWorker | service | observe, before, after | `routines.decisions` | `routines/DecideTask` | - |
+| `routines.decideTask` | Routines: Decide Task | both | jobWorker | service | observe, before, after, cancel, override | `routines.decisions` | `routines/DecideTask` | - |
 | `routines.setDecision` | Routines: Set Decision | both | jobWorker | service | call, observe, before, after, cancel | `routines.decisions` | `routines/SetDecision` | - |
 | `routines.setState` | Routines: Set State | both | jobWorker | service | call, observe, before, after, cancel | `routines.decisions` | `routines/SetState` | - |
-| `routines.finishState` | Routines: Finish State | both | jobWorker | service | observe, before, after | `routines.decisions` | `routines/FinishState` | - |
-| `routines.sleepCheck` | Routines: Sleep Check | both | jobWorker | service | observe, before, after | `routines.decisions` | `routines/SleepCheck` | - |
+| `routines.finishState` | Routines: Finish State | both | jobWorker | service | call, observe, before, after | `routines.decisions` | `routines/FinishState` | - |
+| `routines.sleepCheck` | Routines: Sleep Check | both | jobWorker | service | call, observe, before, after, cancel, override | `routines.decisions` | `routines/SleepCheck` | - |
 | `routines.processCommands` | Routines: Process Commands | both | jobWorker | service | observe, before, after | `-` | `routines/ProcessCommands` | - |
 | `routines.baseAdoption` | Routines: Base Adoption | both | jobWorker | service | observe, before, after | `routines.keep_home` | `routines/BaseAdoption` | - |
 | `settings.sendServerInfo` | Settings: Send Server Info | both | serverTick | service | observe, before, after | `-` | `settings/SendServerInfo` | - |
-| `settings.worldSettingsStore` | Settings: World Settings Store | client | serverTick | service | call | `settings.world_save` | `settings/WorldSettingsStore` | - |
+| `settings.worldSettingsStore` | Settings: World Settings Store | client | clientMain | service | call | `settings.world_save` | `settings/WorldSettingsStore` | - |
 | `skills.treeLoad` | Skills: Tree Load | both | any | service | observe, before, after | `skills.tree_load` | `skills/TreeLoad` | - |
 | `skills.loginCheck` | Skills: Login Check | both | any | service | observe, before, after, cancel, override | `-` | `skills/LoginCheck` | - |
 | `skills.levelsValid` | Skills: Levels Valid | both | any | service | call | `skills.functions` | `skills/LevelsValid` | - |
 | `skills.writeAccess` | Skills: Write Access | both | any | service | call | `-` | `skills/WriteAccess` | - |
-| `skills.isUnlocked` | Skills: Is Unlocked | both | any | service | observe, before, after | `skills.shadow` | `skills/IsUnlocked` | - |
+| `skills.isUnlocked` | Skills: Is Unlocked | both | any | service | call, observe, before, after, cancel, override | `skills.shadow` | `skills/IsUnlocked` | - |
 | `skills.reset` | Skills: Reset | both | any | service | observe, before, after | `skills.shadow` | `skills/Reset` | - |
 | `skills.treeUi` | Skills: Tree Ui | client | clientMain | service | observe, before, after | `-` | `skills/TreeUi` | - |
 | `skills.treePage` | Skills: Tree Page | client | clientMain | service | observe, before, after | `skills.canvas` | `skills/TreePage` | - |
@@ -430,7 +430,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `time.todToGameTime` | Time: Tod To Game Time | both | serverTick | service | call | `-` | `time/TodToGameTime` | - |
 | `time.gameTimeToTod` | Time: Game Time To Tod | both | serverTick | service | call | `time.read` | `time/GameTimeToTod` | - |
 | `time.getGameTime` | Time: Get Game Time | both | serverTick | service | call | `-` | `time/GetGameTime` | - |
-| `time.setTimeScale` | Time: Set Time Scale | both | serverTick | service | call, observe, before, after | `time.scale` | `time/SetTimeScale` | - |
+| `time.setTimeScale` | Time: Set Time Scale | both | serverTick | service | call, observe, before, after, cancel | `time.scale` | `time/SetTimeScale` | - |
 | `time.weatherUpdate` | Time: Weather Update | both | serverTick | service | observe, before, after | `-` | `time/WeatherUpdate` | - |
 | `time.weatherUpdateLayers` | Time: Weather Update Layers | both | serverTick | service | observe, before, after | `-` | `time/WeatherUpdateLayers` | - |
 | `time.weatherRemoveInstance` | Time: Weather Remove Instance | both | serverTick | service | call | `-` | `time/WeatherRemoveInstance` | - |
@@ -442,28 +442,28 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `tools.terrainCarveKernel` | Tools: Terrain Carve Kernel | both | jobWorker | service | observe, before, after, cancel, override | `-` | `tools/TerrainCarveKernel` | - |
 | `tools.terrainCarveDispatch` | Tools: Terrain Carve Dispatch | both | jobWorker | service | observe, before, after, cancel, override | `-` | `tools/TerrainCarveDispatch` | - |
 | `tools.removeBuildingVoxels` | Tools: Remove Building Voxels | both | jobWorker | service | observe, before, after, cancel, override | `-` | `tools/RemoveBuildingVoxels` | - |
-| `tools.terrainCostBuild` | Tools: Terrain Cost Build | both | jobWorker | service | observe, before, after | `tools.paid_terrain` | `tools/TerrainCostBuild` | - |
-| `tools.terrainCostScale` | Tools: Terrain Cost Scale | both | jobWorker | service | observe, before, after | `tools.paid_terrain` | `tools/TerrainCostScale` | - |
+| `tools.terrainCostBuild` | Tools: Terrain Cost Build | both | jobWorker | service | observe, before, after, cancel, override | `tools.paid_terrain` | `tools/TerrainCostBuild` | - |
+| `tools.terrainCostScale` | Tools: Terrain Cost Scale | both | jobWorker | service | observe, before, after, cancel, override | `tools.paid_terrain` | `tools/TerrainCostScale` | - |
 | `tools.materialListAppend` | Tools: Material List Append | both | jobWorker | service | call | `tools.paid_terrain` | `tools/MaterialListAppend` | - |
 | `ui.ammoFinalizer` | Ui: Ammo Finalizer | client | clientMain | service | observe, before, after | `-` | `ui/AmmoFinalizer` | - |
 | `ui.ammoPick` | Ui: Ammo Pick | client | clientMain | service | observe, before, after, cancel | `-` | `ui/AmmoPick` | - |
 | `ui.ammoSelectAction` | Ui: Ammo Select Action | client | clientMain | service | observe, before, after, cancel, override | `-` | `ui/AmmoSelectAction` | - |
 | `ui.ammoListDraw` | Ui: Ammo List Draw | client | clientMain | internal | observe, before, after | `ui.ammo.trace` | `ui/AmmoListDraw` | - |
 | `vfx.createInstance` | Vfx: Create Instance | client | any | service | observe, before, after, cancel, override | `-` | `vfx/CreateInstance` | - |
-| `vfx.fxStart` | Vfx: Fx Start | client | serverTick | service | observe, before, after | `vfx.play` | `vfx/FxStart` | - |
-| `vfx.fxUpdate` | Vfx: Fx Update | client | serverTick | service | observe, before, after | `vfx.play` | `vfx/FxUpdate` | - |
-| `vfx.fxPlayAt` | Vfx: Fx Play At | client | serverTick | service | call | `vfx.play` | `vfx/FxPlayAt` | - |
-| `vfx.fxPlayAttached` | Vfx: Fx Play Attached | client | serverTick | service | call | `vfx.play` | `vfx/FxPlayAttached` | - |
-| `vfx.fxStop` | Vfx: Fx Stop | client | serverTick | service | call | `vfx.play` | `vfx/FxStop` | - |
-| `vfx.fxLookup` | Vfx: Fx Lookup | client | serverTick | service | call | `vfx.play` | `vfx/FxLookup` | - |
-| `vfx.setParameter` | Vfx: Set Parameter | client | serverTick | service | call | `vfx.play` | `vfx/SetParameter` | - |
-| `vfx.setTransform` | Vfx: Set Transform | client | serverTick | service | call | `vfx.move` | `vfx/SetTransform` | - |
-| `vfx.renderCreateVfx` | Vfx: Render Create Vfx | client | serverTick | service | call | `vfx.play` | `vfx/RenderCreateVfx` | - |
-| `vfx.resolve` | Vfx: Resolve | client | serverTick | service | call | `-` | `vfx/Resolve` | - |
+| `vfx.fxStart` | Vfx: Fx Start | client | clientMain | service | observe, before, after | `vfx.play` | `vfx/FxStart` | - |
+| `vfx.fxUpdate` | Vfx: Fx Update | client | clientMain | service | observe, before, after | `vfx.play` | `vfx/FxUpdate` | - |
+| `vfx.fxPlayAt` | Vfx: Fx Play At | client | clientMain | service | call | `vfx.play` | `vfx/FxPlayAt` | - |
+| `vfx.fxPlayAttached` | Vfx: Fx Play Attached | client | clientMain | service | call | `vfx.play` | `vfx/FxPlayAttached` | - |
+| `vfx.fxStop` | Vfx: Fx Stop | client | clientMain | service | call | `vfx.play` | `vfx/FxStop` | - |
+| `vfx.fxLookup` | Vfx: Fx Lookup | client | any | service | call | `vfx.play` | `vfx/FxLookup` | - |
+| `vfx.setParameter` | Vfx: Set Parameter | client | clientMain | service | call | `vfx.play` | `vfx/SetParameter` | - |
+| `vfx.setTransform` | Vfx: Set Transform | client | clientMain | service | call | `vfx.move` | `vfx/SetTransform` | - |
+| `vfx.renderCreateVfx` | Vfx: Render Create Vfx | client | any | service | call | `vfx.play` | `vfx/RenderCreateVfx` | - |
+| `vfx.resolve` | Vfx: Resolve | client | any | service | call | `-` | `vfx/Resolve` | - |
 | `visuals.resolveEquipmentVisuals` | Visuals: Resolve Equipment Visuals | both | jobWorker | service | observe, before, after, cancel | `visuals.equipment` | `visuals/ResolveEquipmentVisuals` | - |
 | `set.combatXp` | Set: Combat Xp | both | jobWorker | internal | observe, before, after, cancel, override | `-` | `set/CombatXp` | - |
-| `emf.chatClientSend` | Emf: Chat Client Send | client | serverTick | internal | call | `emf.net_client` | `emf/ChatClientSend` | - |
-| `emf.clientOutboxFlush` | Emf: Client Outbox Flush | client | serverTick | internal | observe, before, after | `emf.net_client` | `emf/ClientOutboxFlush` | - |
+| `emf.chatClientSend` | Emf: Chat Client Send | client | clientMain | internal | call | `emf.net_client` | `emf/ChatClientSend` | - |
+| `emf.clientOutboxFlush` | Emf: Client Outbox Flush | client | clientMain | internal | observe, before, after | `emf.net_client` | `emf/ClientOutboxFlush` | - |
 | `emf.serverWorldSetup` | Emf: Server World Setup | both | any | internal | observe, before, after, cancel | `-` | `emf/ServerWorldSetup` | - |
 | `emf.writeOther` | Emf: Write Other | both | jobWorker | internal | call, observe, before, after, cancel, override | `-` | `emf/WriteOther` | - |
 | `emf.clientWorldSetup` | Emf: Client World Setup | client | any | internal | observe, before, after, cancel | `-` | `emf/ClientWorldSetup` | - |
@@ -471,7 +471,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `emf.uiFrame` | Emf: Ui Frame | client | clientMain | internal | observe, before, after, cancel | `-` | `emf/UiFrame` | - |
 | `emf.pregameState` | Emf: Pregame State | client | clientMain | internal | observe, before, after, cancel | `-` | `emf/PregameState` | - |
 | `emf.characterSelected` | Emf: Character Selected | client | clientMain | internal | observe, before, after, cancel | `-` | `emf/CharacterSelected` | - |
-| `spawn.createEntity` | Spawn: Create Entity | both | jobWorker | service | observe, before, after, cancel, override | `-` | `spawn/CreateEntity` | - |
+| `spawn.createEntity` | Spawn: Create Entity | both | any | service | call, observe, before, after, cancel, override | `-` | `spawn/CreateEntity` | - |
 | `ui.uiScopeOpen` | Ui: Ui Scope Open | client | clientMain | service | call | `-` | `ui/UiScopeOpen` | - |
 | `world.getComponentByHash` | World: Get Component By Hash | both | jobWorker | internal | call | `-` | `world/GetComponentByHash` | - |
 | `world.getComponentByHashWrite` | World: Get Component By Hash Write | both | jobWorker | internal | call | `-` | `world/GetComponentByHashWrite` | - |
@@ -3988,7 +3988,7 @@ Called by orphan impact cleanup (off by default) to schedule an ImpactInstance o
 Hooked to probe/observe sound starts and called directly to play mod audio.
 
 - Stable id: `0x0036014b`
-- Symbol: `audio/SoundStart` (client, serverTick, win64)
+- Symbol: `audio/SoundStart` (client, clientMain, win64)
 - Stability: service; capability: `-`
 - Parameters: soundSystem: opaquePtr (rcx), unused: u64 (rdx), scene: u32 (r8d), guid: opaquePtr (r9), params: opaquePtr (stack0)
 - Returns: `u32`
@@ -3998,7 +3998,7 @@ Hooked to probe/observe sound starts and called directly to play mod audio.
 Game function audio/SoundStop.
 
 - Stable id: `0x0036014c`
-- Symbol: `audio/SoundStop` (client, serverTick, win64)
+- Symbol: `audio/SoundStop` (client, clientMain, win64)
 - Stability: service; capability: `-`
 - Parameters: soundSystem: opaquePtr (rcx), instance: u32 (edx), fadeNs: s64 (r8)
 - Returns: `void`
@@ -4008,7 +4008,7 @@ Game function audio/SoundStop.
 3rd Win64 arg is float (xmm2); 4th arg is int64 (r9).
 
 - Stable id: `0x0036014d`
-- Symbol: `audio/SoundSetVolume` (client, serverTick, win64)
+- Symbol: `audio/SoundSetVolume` (client, clientMain, win64)
 - Stability: service; capability: `-`
 - Parameters: soundSystem: opaquePtr (rcx), instance: u32 (edx), volume: f32 (xmm2), fadeNs: s64 (r9)
 - Returns: `void`
@@ -4018,7 +4018,7 @@ Game function audio/SoundStop.
 Game function audio/SoundSetPosition.
 
 - Stable id: `0x0036014e`
-- Symbol: `audio/SoundSetPosition` (client, serverTick, win64)
+- Symbol: `audio/SoundSetPosition` (client, clientMain, win64)
 - Stability: service; capability: `audio.play`
 - Parameters: soundSystem: opaquePtr (rcx), instance: u32 (edx), pos: opaquePtr (r8)
 - Returns: `void`
@@ -4028,7 +4028,7 @@ Game function audio/SoundSetPosition.
 Game function audio/SoundIsPlaying.
 
 - Stable id: `0x0036014f`
-- Symbol: `audio/SoundIsPlaying` (client, serverTick, win64)
+- Symbol: `audio/SoundIsPlaying` (client, clientMain, win64)
 - Stability: service; capability: `-`
 - Parameters: soundSystem: opaquePtr (rcx), instance: u32 (edx)
 - Returns: `bool`
@@ -4048,7 +4048,7 @@ Captures SoundSystem* and sound scene handles at client audio initialization.
 Game function audio/VoiceoverRequest.
 
 - Stable id: `0x00360151`
-- Symbol: `audio/VoiceoverRequest` (client, serverTick, win64)
+- Symbol: `audio/VoiceoverRequest` (client, clientMain, win64)
 - Stability: service; capability: `audio.voiceover`
 - Parameters: voManager: opaquePtr (rcx), guid: opaquePtr (rdx), speaker: u32 (r8d), languageHint: u8 (r9b)
 - Returns: `void`
@@ -4058,7 +4058,7 @@ Game function audio/VoiceoverRequest.
 Game function audio/VoiceoverSetPosition.
 
 - Stable id: `0x00360152`
-- Symbol: `audio/VoiceoverSetPosition` (client, serverTick, win64)
+- Symbol: `audio/VoiceoverSetPosition` (client, clientMain, win64)
 - Stability: service; capability: `audio.voiceover`
 - Parameters: voManager: opaquePtr (rcx), pos: opaquePtr (rdx)
 - Returns: `void`
@@ -4068,7 +4068,7 @@ Game function audio/VoiceoverSetPosition.
 Captures VoiceoverManager* and drains queued narration/voiceover requests on the client thread.
 
 - Stable id: `0x00360153`
-- Symbol: `audio/VoiceoverUpdate` (client, serverTick, win64)
+- Symbol: `audio/VoiceoverUpdate` (client, clientMain, win64)
 - Stability: service; capability: `-`
 - Parameters: voManager: opaquePtr (rcx)
 - Returns: `void`
@@ -4078,7 +4078,7 @@ Captures VoiceoverManager* and drains queued narration/voiceover requests on the
 Game function audio/VoiceoverLorePush.
 
 - Stable id: `0x00360154`
-- Symbol: `audio/VoiceoverLorePush` (client, serverTick, win64)
+- Symbol: `audio/VoiceoverLorePush` (client, clientMain, win64)
 - Stability: service; capability: `audio.narration`
 - Parameters: voManager: opaquePtr (rcx), guid: opaquePtr (rdx), nameTag: u32 (r8d), descTag: u32 (r9d), version: u16 (stack0)
 - Returns: `void`
@@ -4178,7 +4178,7 @@ On-demand spawn hook (detour_typed_checked). Inspects caller return address agai
 Called only on client Pre under SEH guard after verifying all 20 captured pins/* layout constants. Result byte 0 = success, 0x27 = alloc failure; returns outResult.
 
 - Stable id: `0x0036015d`
-- Symbol: `pins/Create` (client, serverTick, win64)
+- Symbol: `pins/Create` (client, clientMain, win64)
 - Stability: service; capability: `markers.personal_pins`
 - Parameters: outResult: sretPtr (rcx), registry: opaquePtr (rdx), position: opaquePtr (r8), type: u32 (r9d), colour: u8 (stack0), nameView: opaquePtr (stack1)
 - Returns: `opaquePtr`
@@ -4188,7 +4188,7 @@ Called only on client Pre under SEH guard after verifying all 20 captured pins/*
 UNSAFE for unchecked handles: bitmap dereference precedes slot-count check! pins_watch validates epoch, serial, bounds, and occupancy before calling on client Pre.
 
 - Stable id: `0x0036015e`
-- Symbol: `pins/Remove` (client, serverTick, win64)
+- Symbol: `pins/Remove` (client, clientMain, win64)
 - Stability: service; capability: `markers.personal_pins`
 - Parameters: registry: opaquePtr (rcx), slot: u32 (edx)
 - Returns: `void`
@@ -4198,7 +4198,7 @@ UNSAFE for unchecked handles: bitmap dereference precedes slot-count check! pins
 Tiny getter returning registry+0x80 (head, tail, count). Verified return == registry + 0x80.
 
 - Stable id: `0x0036015f`
-- Symbol: `pins/ListHeader` (client, serverTick, win64)
+- Symbol: `pins/ListHeader` (client, clientMain, win64)
 - Stability: service; capability: `markers.personal_pins`
 - Parameters: registry: opaquePtr (rcx)
 - Returns: `opaquePtr`
@@ -4208,7 +4208,7 @@ Tiny getter returning registry+0x80 (head, tail, count). Verified return == regi
 Tiny getter returning u32 generation at registry+0x38.
 
 - Stable id: `0x00360160`
-- Symbol: `pins/Generation` (client, serverTick, win64)
+- Symbol: `pins/Generation` (client, clientMain, win64)
 - Stability: service; capability: `markers.personal_pins`
 - Parameters: registry: opaquePtr (rcx)
 - Returns: `u32`
@@ -4218,7 +4218,7 @@ Tiny getter returning u32 generation at registry+0x38.
 Qualified getter returning [clientState + pins/client_state.registry]; pins_watch reads published registry via G38UiPlayData+pins/ui.registry instead, using pins/Registry to cross-check pins/client_state.registry.
 
 - Stable id: `0x00360161`
-- Symbol: `pins/Registry` (client, serverTick, win64)
+- Symbol: `pins/Registry` (client, clientMain, win64)
 - Stability: internal; capability: `markers.personal_pins`
 - Parameters: clientState: opaquePtr (rcx)
 - Returns: `opaquePtr`
@@ -4338,7 +4338,7 @@ Game function players/ActionReset.
 Game function players/SubSequence.
 
 - Stable id: `0x0036016d`
-- Symbol: `players/SubSequence` (both, serverTick, win64)
+- Symbol: `players/SubSequence` (both, any, win64)
 - Stability: service; capability: `players.sequence_names`
 - Parameters: registry: opaquePtr (rcx), sequence: u32 (edx), sub: u8 (r8b)
 - Returns: `opaquePtr`
@@ -4378,7 +4378,7 @@ Game function players/SkillPointsPerLevel.
 Game function players/SkillPointsTotal.
 
 - Stable id: `0x00360171`
-- Symbol: `players/SkillPointsTotal` (both, serverTick, win64)
+- Symbol: `players/SkillPointsTotal` (both, any, win64)
 - Stability: service; capability: `players.skills`
 - Parameters: out12: sretPtr (rcx), knowledge: opaquePtr (rdx), balancing: opaquePtr (r8), level: u32 (r9d), entity: u32 (stack0)
 - Returns: `opaquePtr`
@@ -4418,7 +4418,7 @@ Game function players/KnowledgePlayerContext.
 Game function players/KnowledgeQueuePush.
 
 - Stable id: `0x00360175`
-- Symbol: `players/KnowledgeQueuePush` (both, serverTick, win64)
+- Symbol: `players/KnowledgeQueuePush` (both, any, win64)
 - Stability: service; capability: `-`
 - Parameters: queue: opaquePtr (rcx), op16: opaquePtr (rdx)
 - Returns: `bool`
@@ -4438,7 +4438,7 @@ Game function players/SkillNodeById.
 Game function players/SkillNodeSet.
 
 - Stable id: `0x00360177`
-- Symbol: `skills/NodeSet` (both, serverTick, win64)
+- Symbol: `skills/NodeSet` (both, any, win64)
 - Stability: service; capability: `-`
 - Parameters: nodeId: u32 (ecx), unlocked: opaquePtr (rdx), unlock: bool (r8b), tree: opaquePtr (r9)
 - Returns: `bool`
@@ -4478,7 +4478,7 @@ Game function players/SkillTreeConnected.
 Game function players/SkillUiRebuild.
 
 - Stable id: `0x0036017b`
-- Symbol: `skills/UiRebuild` (both, serverTick, win64)
+- Symbol: `skills/UiRebuild` (both, any, win64)
 - Stability: service; capability: `skills.functions`
 - Parameters: ui: opaquePtr (rcx), unlocked: opaquePtr (rdx), tree: opaquePtr (r8)
 - Returns: `bool`
@@ -4498,7 +4498,7 @@ Named in dev32-knowledge-share.json for shared-progression mods (ECS program upd
 Game function quests/BlockStore.
 
 - Stable id: `0x0036017d`
-- Symbol: `quests/BlockStore` (both, serverTick, win64)
+- Symbol: `quests/BlockStore` (both, any, win64)
 - Stability: service; capability: `quests.knowledge`
 - Parameters: map: opaquePtr (rcx), idPtr: opaquePtr (rdx), statePtr: opaquePtr (r8)
 - Returns: `bool`
@@ -4508,7 +4508,7 @@ Game function quests/BlockStore.
 Game function quests/ChangeListAppend.
 
 - Stable id: `0x0036017e`
-- Symbol: `quests/ChangeListAppend` (both, serverTick, win64)
+- Symbol: `quests/ChangeListAppend` (both, any, win64)
 - Stability: service; capability: `quests.changes`
 - Parameters: list: opaquePtr (rcx), id: u32 (edx), state: u64 (r8)
 - Returns: `void`
@@ -4518,7 +4518,7 @@ Game function quests/ChangeListAppend.
 Game function quests/KnowledgeApplyOp.
 
 - Stable id: `0x0036017f`
-- Symbol: `quests/KnowledgeApplyOp` (both, serverTick, win64)
+- Symbol: `quests/KnowledgeApplyOp` (both, any, win64)
 - Stability: service; capability: `-`
 - Parameters: registry: opaquePtr (rcx), sink: opaquePtr (rdx), op16: opaquePtr (r8)
 - Returns: `void`
@@ -4538,7 +4538,7 @@ Hooked to rollback entries appended to xpList for guarded (player, knowledgeId) 
 Game function quests/KnowledgeApplyQueue.
 
 - Stable id: `0x00360181`
-- Symbol: `quests/KnowledgeApplyQueue` (both, serverTick, win64)
+- Symbol: `quests/KnowledgeApplyQueue` (both, any, win64)
 - Stability: service; capability: `-`
 - Parameters: registry: opaquePtr (rcx), queue: opaquePtr (rdx), sink: opaquePtr (r8)
 - Returns: `void`
@@ -4722,7 +4722,7 @@ Hooked by kiln.settings (captures GameServer* and triggers resend/sync) and unde
 Client-only: persists modified GameSettings into a hosted world's Save2 slot on main thread under SEH.
 
 - Stable id: `0x00360193`
-- Symbol: `settings/WorldSettingsStore` (client, serverTick, win64)
+- Symbol: `settings/WorldSettingsStore` (client, clientMain, win64)
 - Stability: service; capability: `settings.world_save`
 - Parameters: save2: opaquePtr (rcx), settings: opaquePtr (rdx), preset: u8 (r8b)
 - Returns: `void`
@@ -5088,7 +5088,7 @@ Guard detour preventing engine abort on unregistered VFX GUIDs (returns 0 in *ou
 Game function vfx/FxStart.
 
 - Stable id: `0x003601b7`
-- Symbol: `vfx/FxStart` (client, serverTick, win64)
+- Symbol: `vfx/FxStart` (client, clientMain, win64)
 - Stability: service; capability: `vfx.play`
 - Parameters: fxController: u64 (rcx), entry: opaquePtr (rdx), now: s64 (r8), timing: opaquePtr (r9)
 - Returns: `void`
@@ -5098,7 +5098,7 @@ Game function vfx/FxStart.
 Game function vfx/FxUpdate.
 
 - Stable id: `0x003601b8`
-- Symbol: `vfx/FxUpdate` (client, serverTick, win64)
+- Symbol: `vfx/FxUpdate` (client, clientMain, win64)
 - Stability: service; capability: `vfx.play`
 - Parameters: fxController: u64 (rcx), now: s64 (rdx), mask: u16 (r8w)
 - Returns: `void`
@@ -5108,7 +5108,7 @@ Game function vfx/FxUpdate.
 Game function vfx/FxPlayAt.
 
 - Stable id: `0x003601b9`
-- Symbol: `vfx/FxPlayAt` (client, serverTick, win64)
+- Symbol: `vfx/FxPlayAt` (client, clientMain, win64)
 - Stability: service; capability: `vfx.play`
 - Parameters: fxController: u64 (rcx), now: s64 (rdx), guid: opaquePtr (r8), transform: opaquePtr (r9), params: opaquePtr (stack0), timing: opaquePtr (stack1)
 - Returns: `u32`
@@ -5118,7 +5118,7 @@ Game function vfx/FxPlayAt.
 Game function vfx/FxPlayAttached.
 
 - Stable id: `0x003601ba`
-- Symbol: `vfx/FxPlayAttached` (client, serverTick, win64)
+- Symbol: `vfx/FxPlayAttached` (client, clientMain, win64)
 - Stability: service; capability: `vfx.play`
 - Parameters: fxController: u64 (rcx), now: s64 (rdx), guid: opaquePtr (r8), attach: opaquePtr (r9), params: opaquePtr (stack0), timing: opaquePtr (stack1)
 - Returns: `u32`
@@ -5128,7 +5128,7 @@ Game function vfx/FxPlayAttached.
 Game function vfx/FxStop.
 
 - Stable id: `0x003601bb`
-- Symbol: `vfx/FxStop` (client, serverTick, win64)
+- Symbol: `vfx/FxStop` (client, clientMain, win64)
 - Stability: service; capability: `vfx.play`
 - Parameters: fxController: u64 (rcx), handlePtr: opaquePtr (rdx), now: s64 (r8), fade: opaquePtr (r9)
 - Returns: `void`
@@ -5138,7 +5138,7 @@ Game function vfx/FxStop.
 Game function vfx/FxLookup.
 
 - Stable id: `0x003601bc`
-- Symbol: `vfx/FxLookup` (client, serverTick, win64)
+- Symbol: `vfx/FxLookup` (client, any, win64)
 - Stability: service; capability: `vfx.play`
 - Parameters: pool: u64 (rcx), handle: u32 (edx)
 - Returns: `opaquePtr`
@@ -5148,7 +5148,7 @@ Game function vfx/FxLookup.
 Game function vfx/SetParameter.
 
 - Stable id: `0x003601bd`
-- Symbol: `vfx/SetParameter` (client, serverTick, win64)
+- Symbol: `vfx/SetParameter` (client, clientMain, win64)
 - Stability: service; capability: `vfx.play`
 - Parameters: scene: u64 (rcx), instance: u32 (edx), hash: u32 (r8d), type: u32 (r9d), valueSpan: opaquePtr (stack0)
 - Returns: `void`
@@ -5158,7 +5158,7 @@ Game function vfx/SetParameter.
 Game function vfx/SetTransform.
 
 - Stable id: `0x003601be`
-- Symbol: `vfx/SetTransform` (client, serverTick, win64)
+- Symbol: `vfx/SetTransform` (client, clientMain, win64)
 - Stability: service; capability: `vfx.move`
 - Parameters: scene: u64 (rcx), instance: u32 (edx), transform: opaquePtr (r8)
 - Returns: `void`
@@ -5168,7 +5168,7 @@ Game function vfx/SetTransform.
 Game function vfx/RenderCreateVfx.
 
 - Stable id: `0x003601bf`
-- Symbol: `vfx/RenderCreateVfx` (client, serverTick, win64)
+- Symbol: `vfx/RenderCreateVfx` (client, any, win64)
 - Stability: service; capability: `vfx.play`
 - Parameters: render: u64 (rcx), guid: opaquePtr (rdx), params: opaquePtr (r8), transform: opaquePtr (r9)
 - Returns: `u32`
@@ -5178,7 +5178,7 @@ Game function vfx/RenderCreateVfx.
 Game function vfx/Resolve.
 
 - Stable id: `0x003601c0`
-- Symbol: `vfx/Resolve` (client, serverTick, win64)
+- Symbol: `vfx/Resolve` (client, any, win64)
 - Stability: service; capability: `-`
 - Parameters: vfxSystem: u64 (rcx), guid: opaquePtr (rdx)
 - Returns: `u32`
@@ -5208,7 +5208,7 @@ SET catalog target. Leaf function; SET installs v1 hooks->mid at entry for Args/
 Client-only: called from pump() inside ClientOutboxFlush hook to send #!emf1 mod-net payloads.
 
 - Stable id: `0x003601c3`
-- Symbol: `emf/ChatClientSend` (client, serverTick, win64)
+- Symbol: `emf/ChatClientSend` (client, clientMain, win64)
 - Stability: internal; capability: `emf.net_client`
 - Parameters: outResult: sretPtr (rcx), chatSystem: opaquePtr (rdx), kind: u8 (r8b), text: opaquePtr (r9), tag1: u32 (stack0), tag2: u32 (stack1)
 - Returns: `opaquePtr`
@@ -5218,7 +5218,7 @@ Client-only: called from pump() inside ClientOutboxFlush hook to send #!emf1 mod
 Client-only: hooked via RawHook (never revoked) to capture GameClient* and drain EMF client mod-net outbox.
 
 - Stable id: `0x003601c4`
-- Symbol: `emf/ClientOutboxFlush` (client, serverTick, win64)
+- Symbol: `emf/ClientOutboxFlush` (client, clientMain, win64)
 - Stability: internal; capability: `emf.net_client`
 - Parameters: gameClient: opaquePtr (rcx)
 - Returns: `void`
@@ -5298,7 +5298,7 @@ Game function emf/CharacterSelected.
 Hooked on-demand by gameplay/entities.cpp (detour_typed_checked) and at startup by markers/anchors.cpp (RawHook). Also EMF alias 'CreateEntity'.
 
 - Stable id: `0x003601cc`
-- Symbol: `spawn/CreateEntity` (both, jobWorker, win64)
+- Symbol: `spawn/CreateEntity` (both, any, win64)
 - Stability: service; capability: `-`
 - Parameters: storage: u64 (rcx), entityId: u32 (edx), request: opaquePtr (r8), mask: opaquePtr (r9)
 - Returns: `u32`

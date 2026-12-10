@@ -14,7 +14,7 @@ inline constexpr const char* kId = "pins.create";
 inline constexpr uint32_t kStableId = 0x0036015du;
 inline constexpr const char* kSymbol = "pins/Create";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -75,7 +75,7 @@ inline constexpr const char* kId = "pins.remove";
 inline constexpr uint32_t kStableId = 0x0036015eu;
 inline constexpr const char* kSymbol = "pins/Remove";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -130,7 +130,7 @@ inline constexpr const char* kId = "pins.listHeader";
 inline constexpr uint32_t kStableId = 0x0036015fu;
 inline constexpr const char* kSymbol = "pins/ListHeader";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -186,7 +186,7 @@ inline constexpr const char* kId = "pins.generation";
 inline constexpr uint32_t kStableId = 0x00360160u;
 inline constexpr const char* kSymbol = "pins/Generation";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -242,7 +242,7 @@ inline constexpr const char* kId = "pins.registry";
 inline constexpr uint32_t kStableId = 0x00360161u;
 inline constexpr const char* kSymbol = "pins/Registry";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_INTERNAL;
 

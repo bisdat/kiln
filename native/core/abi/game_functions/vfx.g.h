@@ -175,7 +175,7 @@ inline constexpr const char* kId = "vfx.fxStart";
 inline constexpr uint32_t kStableId = 0x003601b7u;
 inline constexpr const char* kSymbol = "vfx/FxStart";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -286,7 +286,7 @@ inline constexpr const char* kId = "vfx.fxUpdate";
 inline constexpr uint32_t kStableId = 0x003601b8u;
 inline constexpr const char* kSymbol = "vfx/FxUpdate";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -393,7 +393,7 @@ inline constexpr const char* kId = "vfx.fxPlayAt";
 inline constexpr uint32_t kStableId = 0x003601b9u;
 inline constexpr const char* kSymbol = "vfx/FxPlayAt";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -454,7 +454,7 @@ inline constexpr const char* kId = "vfx.fxPlayAttached";
 inline constexpr uint32_t kStableId = 0x003601bau;
 inline constexpr const char* kSymbol = "vfx/FxPlayAttached";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -515,7 +515,7 @@ inline constexpr const char* kId = "vfx.fxStop";
 inline constexpr uint32_t kStableId = 0x003601bbu;
 inline constexpr const char* kSymbol = "vfx/FxStop";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -572,7 +572,7 @@ inline constexpr const char* kId = "vfx.fxLookup";
 inline constexpr uint32_t kStableId = 0x003601bcu;
 inline constexpr const char* kSymbol = "vfx/FxLookup";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -629,7 +629,7 @@ inline constexpr const char* kId = "vfx.setParameter";
 inline constexpr uint32_t kStableId = 0x003601bdu;
 inline constexpr const char* kSymbol = "vfx/SetParameter";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -687,7 +687,7 @@ inline constexpr const char* kId = "vfx.setTransform";
 inline constexpr uint32_t kStableId = 0x003601beu;
 inline constexpr const char* kSymbol = "vfx/SetTransform";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -743,7 +743,7 @@ inline constexpr const char* kId = "vfx.renderCreateVfx";
 inline constexpr uint32_t kStableId = 0x003601bfu;
 inline constexpr const char* kSymbol = "vfx/RenderCreateVfx";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -802,7 +802,7 @@ inline constexpr const char* kId = "vfx.resolve";
 inline constexpr uint32_t kStableId = 0x003601c0u;
 inline constexpr const char* kSymbol = "vfx/Resolve";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 

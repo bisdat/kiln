@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.1",
+  "version": "0.1.5",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -7954,7 +7954,8 @@
       "modes": [
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel"
       ],
       "doc": "Executes one scheduled ECS program slice (native/services/world/wraps.cpp). Hooked lazily via detour_typed_checked at priority 1000 to record the engine slice pointer in TLS for WhenArchetype filters.",
       "params": [
@@ -11023,7 +11024,8 @@
       "modes": [
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel"
       ],
       "doc": "Per-job send callback invoked with a CbPair* during replication send (native/services/repl/repl.cpp, stats.cpp, loopback.cpp).",
       "params": [
@@ -11476,7 +11478,8 @@
         "call",
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel"
       ],
       "capability": "repl.loopback",
       "doc": "Resets replication state for a machine slot on the dedicated server; used by lab loopback harness (native/services/repl/loopback.cpp).",
@@ -12087,7 +12090,7 @@
       "id": "audio.soundStart",
       "displayName": "Audio: Sound Start",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "audio/SoundStart",
       "callingConvention": "win64",
       "stability": "service",
@@ -12132,7 +12135,7 @@
       "id": "audio.soundStop",
       "displayName": "Audio: Sound Stop",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "audio/SoundStop",
       "callingConvention": "win64",
       "stability": "service",
@@ -12163,7 +12166,7 @@
       "id": "audio.soundSetVolume",
       "displayName": "Audio: Sound Set Volume",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "audio/SoundSetVolume",
       "callingConvention": "win64",
       "stability": "service",
@@ -12199,7 +12202,7 @@
       "id": "audio.soundSetPosition",
       "displayName": "Audio: Sound Set Position",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "audio/SoundSetPosition",
       "callingConvention": "win64",
       "stability": "service",
@@ -12231,7 +12234,7 @@
       "id": "audio.soundIsPlaying",
       "displayName": "Audio: Sound Is Playing",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "audio/SoundIsPlaying",
       "callingConvention": "win64",
       "stability": "service",
@@ -12291,7 +12294,7 @@
       "id": "audio.voiceoverRequest",
       "displayName": "Audio: Voiceover Request",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "audio/VoiceoverRequest",
       "callingConvention": "win64",
       "stability": "service",
@@ -12328,7 +12331,7 @@
       "id": "audio.voiceoverSetPosition",
       "displayName": "Audio: Voiceover Set Position",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "audio/VoiceoverSetPosition",
       "callingConvention": "win64",
       "stability": "service",
@@ -12355,7 +12358,7 @@
       "id": "audio.voiceoverUpdate",
       "displayName": "Audio: Voiceover Update",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "audio/VoiceoverUpdate",
       "callingConvention": "win64",
       "stability": "service",
@@ -12378,7 +12381,7 @@
       "id": "audio.voiceoverLorePush",
       "displayName": "Audio: Voiceover Lore Push",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "audio/VoiceoverLorePush",
       "callingConvention": "win64",
       "stability": "service",
@@ -12819,7 +12822,7 @@
       "id": "pins.create",
       "displayName": "Pins: Create",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "pins/Create",
       "callingConvention": "win64",
       "stability": "service",
@@ -12867,7 +12870,7 @@
       "id": "pins.remove",
       "displayName": "Pins: Remove",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "pins/Remove",
       "callingConvention": "win64",
       "stability": "service",
@@ -12894,7 +12897,7 @@
       "id": "pins.listHeader",
       "displayName": "Pins: List Header",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "pins/ListHeader",
       "callingConvention": "win64",
       "stability": "service",
@@ -12916,7 +12919,7 @@
       "id": "pins.generation",
       "displayName": "Pins: Generation",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "pins/Generation",
       "callingConvention": "win64",
       "stability": "service",
@@ -12938,7 +12941,7 @@
       "id": "pins.registry",
       "displayName": "Pins: Registry",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "pins/Registry",
       "callingConvention": "win64",
       "stability": "internal",
@@ -12965,6 +12968,7 @@
       "callingConvention": "win64",
       "stability": "service",
       "modes": [
+        "call",
         "observe",
         "before",
         "after",
@@ -12997,7 +13001,9 @@
       "modes": [
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel",
+        "override"
       ],
       "params": [
         {
@@ -13023,9 +13029,12 @@
       "callingConvention": "win64",
       "stability": "service",
       "modes": [
+        "call",
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel",
+        "override"
       ],
       "params": [
         {
@@ -13194,7 +13203,8 @@
       "modes": [
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel"
       ],
       "params": [
         {
@@ -13263,7 +13273,7 @@
       "id": "players.subSequence",
       "displayName": "Players: Sub Sequence",
       "side": "both",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "players/SubSequence",
       "callingConvention": "win64",
       "stability": "service",
@@ -13366,7 +13376,7 @@
       "id": "players.skillPointsTotal",
       "displayName": "Players: Skill Points Total",
       "side": "both",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "players/SkillPointsTotal",
       "callingConvention": "win64",
       "stability": "service",
@@ -13491,7 +13501,7 @@
       "id": "players.knowledgeQueuePush",
       "displayName": "Players: Knowledge Queue Push",
       "side": "both",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "players/KnowledgeQueuePush",
       "callingConvention": "win64",
       "stability": "service",
@@ -13543,7 +13553,7 @@
       "id": "skills.nodeSet",
       "displayName": "Players: Skill Node Set",
       "side": "both",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "skills/NodeSet",
       "callingConvention": "win64",
       "stability": "service",
@@ -13551,7 +13561,9 @@
         "call",
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel",
+        "override"
       ],
       "params": [
         {
@@ -13624,7 +13636,9 @@
         "call",
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel",
+        "override"
       ],
       "params": [
         {
@@ -13677,7 +13691,7 @@
       "id": "skills.uiRebuild",
       "displayName": "Players: Skill Ui Rebuild",
       "side": "both",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "skills/UiRebuild",
       "callingConvention": "win64",
       "stability": "service",
@@ -13733,7 +13747,7 @@
       "id": "quests.blockStore",
       "displayName": "Quests: Block Store",
       "side": "both",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "quests/BlockStore",
       "callingConvention": "win64",
       "stability": "service",
@@ -13765,7 +13779,7 @@
       "id": "quests.changeListAppend",
       "displayName": "Quests: Change List Append",
       "side": "both",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "quests/ChangeListAppend",
       "callingConvention": "win64",
       "stability": "service",
@@ -13797,7 +13811,7 @@
       "id": "quests.knowledgeApplyOp",
       "displayName": "Quests: Knowledge Apply Op",
       "side": "both",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "quests/KnowledgeApplyOp",
       "callingConvention": "win64",
       "stability": "service",
@@ -13869,7 +13883,7 @@
       "id": "quests.knowledgeApplyQueue",
       "displayName": "Quests: Knowledge Apply Queue",
       "side": "both",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "quests/KnowledgeApplyQueue",
       "callingConvention": "win64",
       "stability": "service",
@@ -14076,9 +14090,12 @@
       "callingConvention": "win64",
       "stability": "service",
       "modes": [
+        "call",
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel",
+        "override"
       ],
       "params": [
         {
@@ -14150,7 +14167,9 @@
       "modes": [
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel",
+        "override"
       ],
       "params": [
         {
@@ -14236,7 +14255,9 @@
       "modes": [
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel",
+        "override"
       ],
       "params": [
         {
@@ -14325,6 +14346,7 @@
       "callingConvention": "win64",
       "stability": "service",
       "modes": [
+        "call",
         "observe",
         "before",
         "after"
@@ -14354,9 +14376,12 @@
       "callingConvention": "win64",
       "stability": "service",
       "modes": [
+        "call",
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel",
+        "override"
       ],
       "params": [
         {
@@ -14458,7 +14483,7 @@
       "id": "settings.worldSettingsStore",
       "displayName": "Settings: World Settings Store",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "settings/WorldSettingsStore",
       "callingConvention": "win64",
       "stability": "service",
@@ -14602,9 +14627,12 @@
       "callingConvention": "win64",
       "stability": "service",
       "modes": [
+        "call",
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel",
+        "override"
       ],
       "params": [
         {
@@ -14944,7 +14972,8 @@
         "call",
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel"
       ],
       "params": [
         {
@@ -15468,7 +15497,9 @@
       "modes": [
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel",
+        "override"
       ],
       "params": [
         {
@@ -15507,7 +15538,9 @@
       "modes": [
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel",
+        "override"
       ],
       "params": [
         {
@@ -15812,7 +15845,7 @@
       "id": "vfx.fxStart",
       "displayName": "Vfx: Fx Start",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "vfx/FxStart",
       "callingConvention": "win64",
       "stability": "service",
@@ -15851,7 +15884,7 @@
       "id": "vfx.fxUpdate",
       "displayName": "Vfx: Fx Update",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "vfx/FxUpdate",
       "callingConvention": "win64",
       "stability": "service",
@@ -15885,7 +15918,7 @@
       "id": "vfx.fxPlayAt",
       "displayName": "Vfx: Fx Play At",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "vfx/FxPlayAt",
       "callingConvention": "win64",
       "stability": "service",
@@ -15933,7 +15966,7 @@
       "id": "vfx.fxPlayAttached",
       "displayName": "Vfx: Fx Play Attached",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "vfx/FxPlayAttached",
       "callingConvention": "win64",
       "stability": "service",
@@ -15981,7 +16014,7 @@
       "id": "vfx.fxStop",
       "displayName": "Vfx: Fx Stop",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "vfx/FxStop",
       "callingConvention": "win64",
       "stability": "service",
@@ -16018,7 +16051,7 @@
       "id": "vfx.fxLookup",
       "displayName": "Vfx: Fx Lookup",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "vfx/FxLookup",
       "callingConvention": "win64",
       "stability": "service",
@@ -16045,7 +16078,7 @@
       "id": "vfx.setParameter",
       "displayName": "Vfx: Set Parameter",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "vfx/SetParameter",
       "callingConvention": "win64",
       "stability": "service",
@@ -16088,7 +16121,7 @@
       "id": "vfx.setTransform",
       "displayName": "Vfx: Set Transform",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "vfx/SetTransform",
       "callingConvention": "win64",
       "stability": "service",
@@ -16120,7 +16153,7 @@
       "id": "vfx.renderCreateVfx",
       "displayName": "Vfx: Render Create Vfx",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "vfx/RenderCreateVfx",
       "callingConvention": "win64",
       "stability": "service",
@@ -16157,7 +16190,7 @@
       "id": "vfx.resolve",
       "displayName": "Vfx: Resolve",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "any",
       "symbol": "vfx/Resolve",
       "callingConvention": "win64",
       "stability": "service",
@@ -16269,7 +16302,7 @@
       "id": "emf.chatClientSend",
       "displayName": "Emf: Chat Client Send",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "emf/ChatClientSend",
       "callingConvention": "win64",
       "stability": "internal",
@@ -16317,7 +16350,7 @@
       "id": "emf.clientOutboxFlush",
       "displayName": "Emf: Client Outbox Flush",
       "side": "client",
-      "thread": "serverTick",
+      "thread": "clientMain",
       "symbol": "emf/ClientOutboxFlush",
       "callingConvention": "win64",
       "stability": "internal",
@@ -16558,11 +16591,12 @@
       "id": "spawn.createEntity",
       "displayName": "Spawn: Create Entity",
       "side": "both",
-      "thread": "jobWorker",
+      "thread": "any",
       "symbol": "spawn/CreateEntity",
       "callingConvention": "win64",
       "stability": "service",
       "modes": [
+        "call",
         "observe",
         "before",
         "after",

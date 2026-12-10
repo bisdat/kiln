@@ -14,7 +14,7 @@ inline constexpr const char* kId = "quests.blockStore";
 inline constexpr uint32_t kStableId = 0x0036017du;
 inline constexpr const char* kSymbol = "quests/BlockStore";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -72,7 +72,7 @@ inline constexpr const char* kId = "quests.changeListAppend";
 inline constexpr uint32_t kStableId = 0x0036017eu;
 inline constexpr const char* kSymbol = "quests/ChangeListAppend";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -128,7 +128,7 @@ inline constexpr const char* kId = "quests.knowledgeApplyOp";
 inline constexpr uint32_t kStableId = 0x0036017fu;
 inline constexpr const char* kSymbol = "quests/KnowledgeApplyOp";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -339,7 +339,7 @@ inline constexpr const char* kId = "quests.knowledgeApplyQueue";
 inline constexpr uint32_t kStableId = 0x00360181u;
 inline constexpr const char* kSymbol = "quests/KnowledgeApplyQueue";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
@@ -813,7 +813,7 @@ inline constexpr uint32_t kStableId = 0x00360186u;
 inline constexpr const char* kSymbol = "quests/NpcEvalUnlocks";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
-inline constexpr uint32_t kModes = KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER;
+inline constexpr uint32_t kModes = KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
 inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
@@ -847,6 +847,9 @@ struct BeforeEvent {
     void* span;
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
+    void cancel() noexcept { call_->flags |= KILN_GF_CALL_CANCELLED; }
+    void set_result(void* value) noexcept { detail::write_ret(call_->frame, value); }
+    void cancel(void* value) noexcept { set_result(value); cancel(); }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : out(detail::read_arg<void*, 0>(kiln_call_->frame)), ctx(detail::read_arg<void*, 1>(kiln_call_->frame)), seenVersion(detail::read_arg<void*, 2>(kiln_call_->frame)), span(detail::read_arg<void*, 3>(kiln_call_->frame)), call_(kiln_call_) {}
     void flush_() const noexcept {
@@ -876,6 +879,41 @@ private:
     KilnGameFuncCall* call_;
 };
 
+struct OverrideEvent {
+    void* out;
+    void* ctx;
+    void* seenVersion;
+    void* span;
+    uintptr_t caller() const noexcept { return call_->caller; }
+    bool original_called() const noexcept { return (call_->flags & KILN_GF_CALL_ORIG_CALLED) != 0; }
+    KilnResult call_original() noexcept {
+        flush_();
+        if (!api_ || !api_->call_original) return KILN_ERR_UNAVAILABLE;
+        return api_->call_original(call_);
+    }
+    void* result() const noexcept { return detail::read_ret<void*>(call_->frame); }
+    void set_result(void* value) noexcept { detail::write_ret(call_->frame, value); }
+    OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
+        : out(detail::read_arg<void*, 0>(kiln_call_->frame)), ctx(detail::read_arg<void*, 1>(kiln_call_->frame)), seenVersion(detail::read_arg<void*, 2>(kiln_call_->frame)), span(detail::read_arg<void*, 3>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+    void flush_() const noexcept {
+        detail::write_arg<0>(call_->frame, out);
+        detail::write_arg<1>(call_->frame, ctx);
+        detail::write_arg<2>(call_->frame, seenVersion);
+        detail::write_arg<3>(call_->frame, span);
+    }
+
+private:
+    const KilnGateFunctionsApi* api_;
+    KilnGameFuncCall* call_;
+};
+
+inline CallResult<void*> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* out, void* ctx, void* seenVersion, void* span) noexcept {
+    return detail::call_impl<void*, 0>(kiln_api_, kiln_owner_, kStableId, std::index_sequence<0, 1, 2, 3>{}, out, ctx, seenVersion, span);
+}
+inline CallResult<void*> call(KilnOwner kiln_owner_, void* out, void* ctx, void* seenVersion, void* span) noexcept {
+    return call(bound(), kiln_owner_, out, ctx, seenVersion, span);
+}
+
 template <typename Fn> requires std::invocable<Fn&, const Event&>
 inline Subscription observe(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {
     return detail::subscribe_impl<const Event, false, false>(api, owner, kStableId, KILN_GF_PHASE_OBSERVE, priority, flags, detail::resolve_label(label, kId, 21u), std::forward<Fn>(cb));
@@ -901,6 +939,15 @@ inline Subscription after(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&&
 template <typename Fn> requires std::invocable<Fn&, AfterEvent&>
 inline Subscription after(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {
     return after(bound(), owner, std::forward<Fn>(cb), priority, flags, label);
+}
+
+template <typename Fn> requires std::invocable<Fn&, OverrideEvent&>
+inline Subscription override_fn(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {
+    return detail::subscribe_impl<OverrideEvent, true, true>(api, owner, kStableId, KILN_GF_PHASE_OVERRIDE, priority, flags, detail::resolve_label(label, kId, 21u), std::forward<Fn>(cb));
+}
+template <typename Fn> requires std::invocable<Fn&, OverrideEvent&>
+inline Subscription override_fn(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {
+    return override_fn(bound(), owner, std::forward<Fn>(cb), priority, flags, label);
 }
 
 template <typename Fn> requires std::invocable<Fn&, void*, void*, void*, void*>
@@ -1035,7 +1082,7 @@ inline constexpr uint32_t kStableId = 0x00360188u;
 inline constexpr const char* kSymbol = "quests/NpcIsUnlocked";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
-inline constexpr uint32_t kModes = KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER;
+inline constexpr uint32_t kModes = KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
 inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
@@ -1067,6 +1114,9 @@ struct BeforeEvent {
     uint32_t npcId;
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
+    void cancel() noexcept { call_->flags |= KILN_GF_CALL_CANCELLED; }
+    void set_result(void* value) noexcept { detail::write_ret(call_->frame, value); }
+    void cancel(void* value) noexcept { set_result(value); cancel(); }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : out16(detail::read_arg<void*, 0>(kiln_call_->frame)), registry(detail::read_arg<void*, 1>(kiln_call_->frame)), npcId(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), call_(kiln_call_) {}
     void flush_() const noexcept {
@@ -1091,6 +1141,32 @@ struct AfterEvent {
         : out16(detail::read_arg<void*, 0>(kiln_call_->frame)), registry(detail::read_arg<void*, 1>(kiln_call_->frame)), npcId(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), call_(kiln_call_) {}
 
 private:
+    KilnGameFuncCall* call_;
+};
+
+struct OverrideEvent {
+    void* out16;
+    void* registry;
+    uint32_t npcId;
+    uintptr_t caller() const noexcept { return call_->caller; }
+    bool original_called() const noexcept { return (call_->flags & KILN_GF_CALL_ORIG_CALLED) != 0; }
+    KilnResult call_original() noexcept {
+        flush_();
+        if (!api_ || !api_->call_original) return KILN_ERR_UNAVAILABLE;
+        return api_->call_original(call_);
+    }
+    void* result() const noexcept { return detail::read_ret<void*>(call_->frame); }
+    void set_result(void* value) noexcept { detail::write_ret(call_->frame, value); }
+    OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
+        : out16(detail::read_arg<void*, 0>(kiln_call_->frame)), registry(detail::read_arg<void*, 1>(kiln_call_->frame)), npcId(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+    void flush_() const noexcept {
+        detail::write_arg<0>(call_->frame, out16);
+        detail::write_arg<1>(call_->frame, registry);
+        detail::write_arg<2>(call_->frame, npcId);
+    }
+
+private:
+    const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
 };
 
@@ -1119,6 +1195,15 @@ inline Subscription after(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&&
 template <typename Fn> requires std::invocable<Fn&, AfterEvent&>
 inline Subscription after(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {
     return after(bound(), owner, std::forward<Fn>(cb), priority, flags, label);
+}
+
+template <typename Fn> requires std::invocable<Fn&, OverrideEvent&>
+inline Subscription override_fn(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {
+    return detail::subscribe_impl<OverrideEvent, true, true>(api, owner, kStableId, KILN_GF_PHASE_OVERRIDE, priority, flags, detail::resolve_label(label, kId, 20u), std::forward<Fn>(cb));
+}
+template <typename Fn> requires std::invocable<Fn&, OverrideEvent&>
+inline Subscription override_fn(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {
+    return override_fn(bound(), owner, std::forward<Fn>(cb), priority, flags, label);
 }
 
 template <typename Fn> requires std::invocable<Fn&, void*, void*, uint32_t>

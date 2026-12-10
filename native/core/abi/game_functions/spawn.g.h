@@ -439,8 +439,8 @@ inline constexpr const char* kId = "spawn.createEntity";
 inline constexpr uint32_t kStableId = 0x003601ccu;
 inline constexpr const char* kSymbol = "spawn/CreateEntity";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_JOB_WORKER;
-inline constexpr uint32_t kModes = KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
+inline constexpr uint32_t kModes = KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
 inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
@@ -533,6 +533,13 @@ private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
 };
+
+inline CallResult<uint32_t> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, uint64_t storage, uint32_t entityId, void* request, void* mask) noexcept {
+    return detail::call_impl<uint32_t, 0>(kiln_api_, kiln_owner_, kStableId, std::index_sequence<0, 1, 2, 3>{}, storage, entityId, request, mask);
+}
+inline CallResult<uint32_t> call(KilnOwner kiln_owner_, uint64_t storage, uint32_t entityId, void* request, void* mask) noexcept {
+    return call(bound(), kiln_owner_, storage, entityId, request, mask);
+}
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>
 inline Subscription observe(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {

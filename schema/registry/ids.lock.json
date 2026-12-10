@@ -8646,7 +8646,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.1",
+      "version": "0.1.5",
       "since": "0.1.0",
       "history": [
         {
@@ -8654,6 +8654,18 @@
         },
         {
           "version": "0.1.1"
+        },
+        {
+          "version": "0.1.2"
+        },
+        {
+          "version": "0.1.3"
+        },
+        {
+          "version": "0.1.4"
+        },
+        {
+          "version": "0.1.5"
         }
       ],
       "fields": {
@@ -11528,7 +11540,8 @@
           "modes": [
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel"
           ],
           "taps": []
         },
@@ -12669,7 +12682,8 @@
           "modes": [
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel"
           ],
           "taps": []
         },
@@ -12835,7 +12849,8 @@
             "call",
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel"
           ],
           "taps": []
         },
@@ -13404,6 +13419,7 @@
           "stability": "service",
           "symbol": "npcai/FactionHostile",
           "modes": [
+            "call",
             "observe",
             "before",
             "after",
@@ -13422,7 +13438,9 @@
           "modes": [
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel",
+            "override"
           ],
           "taps": []
         },
@@ -13434,9 +13452,12 @@
           "stability": "service",
           "symbol": "npcai/FactionFriendOpt",
           "modes": [
+            "call",
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel",
+            "override"
           ],
           "taps": []
         },
@@ -13519,7 +13540,8 @@
           "modes": [
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel"
           ],
           "taps": []
         },
@@ -13686,7 +13708,9 @@
             "call",
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel",
+            "override"
           ],
           "taps": []
         },
@@ -13716,7 +13740,9 @@
             "call",
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel",
+            "override"
           ],
           "taps": []
         },
@@ -13885,9 +13911,12 @@
           "stability": "service",
           "symbol": "quests/NpcEvalUnlocks",
           "modes": [
+            "call",
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel",
+            "override"
           ],
           "taps": []
         },
@@ -13915,7 +13944,9 @@
           "modes": [
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel",
+            "override"
           ],
           "taps": []
         },
@@ -13956,7 +13987,9 @@
           "modes": [
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel",
+            "override"
           ],
           "taps": []
         },
@@ -14000,6 +14033,7 @@
           "stability": "service",
           "symbol": "routines/FinishState",
           "modes": [
+            "call",
             "observe",
             "before",
             "after"
@@ -14014,9 +14048,12 @@
           "stability": "service",
           "symbol": "routines/SleepCheck",
           "modes": [
+            "call",
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel",
+            "override"
           ],
           "taps": []
         },
@@ -14136,9 +14173,12 @@
           "stability": "service",
           "symbol": "skills/IsUnlocked",
           "modes": [
+            "call",
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel",
+            "override"
           ],
           "taps": []
         },
@@ -14286,7 +14326,8 @@
             "call",
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel"
           ],
           "taps": []
         },
@@ -14456,7 +14497,9 @@
           "modes": [
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel",
+            "override"
           ],
           "taps": []
         },
@@ -14470,7 +14513,9 @@
           "modes": [
             "observe",
             "before",
-            "after"
+            "after",
+            "cancel",
+            "override"
           ],
           "taps": []
         },
@@ -14858,6 +14903,7 @@
           "stability": "service",
           "symbol": "spawn/CreateEntity",
           "modes": [
+            "call",
             "observe",
             "before",
             "after",

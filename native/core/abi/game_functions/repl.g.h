@@ -114,7 +114,7 @@ inline constexpr uint32_t kStableId = 0x0036012cu;
 inline constexpr const char* kSymbol = "repl/SendCallback";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_JOB_WORKER;
-inline constexpr uint32_t kModes = KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER;
+inline constexpr uint32_t kModes = KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
 inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
@@ -140,6 +140,7 @@ struct BeforeEvent {
     void* pair;
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
+    void cancel() noexcept { call_->flags |= KILN_GF_CALL_CANCELLED; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : pair(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_) {}
     void flush_() const noexcept {
@@ -1342,7 +1343,7 @@ inline constexpr uint32_t kStableId = 0x00360138u;
 inline constexpr const char* kSymbol = "repl/ResetMachine";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_SERVER;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
-inline constexpr uint32_t kModes = KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER;
+inline constexpr uint32_t kModes = KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_INTERNAL;
 
 inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
@@ -1370,6 +1371,7 @@ struct BeforeEvent {
     uint64_t machine;
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
+    void cancel() noexcept { call_->flags |= KILN_GF_CALL_CANCELLED; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : world(detail::read_arg<void*, 0>(kiln_call_->frame)), machine(detail::read_arg<uint64_t, 1>(kiln_call_->frame)), call_(kiln_call_) {}
     void flush_() const noexcept {

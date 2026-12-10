@@ -15,7 +15,7 @@ inline constexpr uint32_t kStableId = 0x003600d9u;
 inline constexpr const char* kSymbol = "types/ProgramRunner";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_JOB_WORKER;
-inline constexpr uint32_t kModes = KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER;
+inline constexpr uint32_t kModes = KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
 
 inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
@@ -47,6 +47,7 @@ struct BeforeEvent {
     uint64_t worker;
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
+    void cancel() noexcept { call_->flags |= KILN_GF_CALL_CANCELLED; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : storage(detail::read_arg<void*, 0>(kiln_call_->frame)), slice(detail::read_arg<void*, 1>(kiln_call_->frame)), index(detail::read_arg<uint64_t, 2>(kiln_call_->frame)), worker(detail::read_arg<uint64_t, 3>(kiln_call_->frame)), call_(kiln_call_) {}
     void flush_() const noexcept {

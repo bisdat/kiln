@@ -14,7 +14,7 @@ inline constexpr const char* kId = "emf.chatClientSend";
 inline constexpr uint32_t kStableId = 0x003601c3u;
 inline constexpr const char* kSymbol = "emf/ChatClientSend";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_INTERNAL;
 
@@ -75,7 +75,7 @@ inline constexpr const char* kId = "emf.clientOutboxFlush";
 inline constexpr uint32_t kStableId = 0x003601c4u;
 inline constexpr const char* kSymbol = "emf/ClientOutboxFlush";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
-inline constexpr uint32_t kThread = KILN_GF_THREAD_SERVER_TICK;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
 inline constexpr uint32_t kModes = KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_INTERNAL;
 
