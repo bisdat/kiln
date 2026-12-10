@@ -3,8 +3,9 @@
 // statements in order, including the order in which it raises, so that the same input gives the same bytes, the same report and the
 // same reason. In short: the player's states of kTransplant (and the overlay machine) are copied with every node they reach, keeping
 // their ids, into one nested machine under the villager's Main, entered on one list of their ids; Walk's SelectPoseByBool gets
-// speed-driven Walk-to-Run BlendSpace_1D inputs (on 0x251ea4f4) and Main/Run accepts Sprint too when absent; the graph's inputs,
-// usedInputIds and syncNodes follow; the villager's own nodes stay byte for byte except Walk's selector and Main.
+// speed-driven Walk-to-Run-to-Sprint BlendSpace_1D inputs (on 0x251ea4f4), Run's SelectPoseByBool gets speed-driven Run-to-Sprint
+// BlendSpace_1D inputs synced with Walk's, and Main/Run accepts Sprint too when absent; the graph's inputs, usedInputIds and
+// syncNodes follow; the villager's own nodes stay byte for byte except Walk's selector, Run's selector and Main.
 #include "villager.h"
 
 #include <algorithm>
@@ -36,20 +37,26 @@ namespace {
 constexpr const char* kMain = "Main";
 constexpr const char* kWalk = "Walk";
 constexpr const char* kRun = "Run";
+constexpr const char* kPlayerSprintMachine = "SM_Locomotion_Sprint_FullBody";
+constexpr const char* kPlayerSprintState = "Sprint_F_FullBody";
 constexpr const char* kOverlay = "SM_Overlay";
 constexpr const char* kMeleeMachine = "SM_Melee_Attack_FullBody";
 constexpr const char* kName = "kiln.villager.Combat";
+constexpr uint64_t kWeaponSetInput = 0x6287FE46u;
+constexpr uint64_t kUnarmedWeaponSet = 0x72B9B21Eu;
 constexpr uint64_t kSpeedInput = 0x251EA4F4u;
 constexpr uint64_t kSprintInput = 0x25369C6Du;
-constexpr double kWalkSpeed = 2.75;
-constexpr double kRunSpeed = 5.0;
+constexpr double kWalkSpeed = 2.625;
+constexpr double kRunSpeed = 4.5;
+constexpr double kSprintSpeed = 6.75;
+constexpr double kRunSpeedMultiplier = 1.125;
 constexpr double kWalkRunInterp = 0.125;
 constexpr const char* const kTransplant[][2] = {{"SM_Idle_FullBody", "Idle_Combat_FullBody"}, {"SM_Main", "Melee_Attack_FullBody"},
                                                 {"SM_Main", "Block_FullBody"},          {"SM_Main", "Hit_FullBody"},
                                                 {"SM_Main", "Stun_FullBody"},           {"SM_Main", "Die_FullBody"},
                                                 {"SM_Main", "Die_Idle_Fullbody"}};
 constexpr size_t kWrapperFrom = 1;
-constexpr const char* const kRoles[] = {"machine", "global", "layer", "pose", "wrapper", "list", "walkrun.a", "walkrun.b", "run.list"};
+constexpr const char* const kRoles[] = {"machine", "global", "layer", "pose", "wrapper", "list", "walkrun.a", "walkrun.b", "run.a", "run.b", "run.list"};
 constexpr const char* const kParams[] = {"floatParameters", "uintParameters", "intParameters", "boolParameters", "idParameters"};
 
 std::string h(uint64_t x) { return hex8(x); }
@@ -59,6 +66,8 @@ void check_uses_villager(const TypeDb& types, const std::string& missing_field) 
     check_uses(types, missing_field);
     static const std::vector<std::pair<std::string, std::vector<const char*>>> u = {
         {kGraphType, {"hierarchy", "floatParameters", "uintParameters", "intParameters", "boolParameters", "idParameters"}},
+        {"keen::anim_graph::AnimationSpeedController", {"useInputId", "rawValueController"}},
+        {"keen::anim_graph::AnimationSpeedControllerRawValue", {"speedMultiplier", "exposeAsPin", "inputHash"}},
         {KPA_NODE "BoolOrMultipleNodeDefinition", {"id", "type", "entries"}},
         {KPA_NODE "BoolNegateNodeDefinition", {"id", "type", "input"}},
         {KPA_NODE "BoolParameterNodeDefinition", {"id", "type", "parameterHash"}},
@@ -186,8 +195,10 @@ struct Loco {
     Value* walk_sel;
     const Value* walk_a;
     const Value* walk_b;
+    Value* run_sel;
     const Value* run_a;
     const Value* run_b;
+    const Value* sprint;
     size_t run_gt_idx;     // Main's global transition into Run, when it gets Sprint (else 0, unused)
     uint64_t run_entry_id;  // the id it enters on, when it gets Sprint (else 0, unused)
 };
@@ -226,6 +237,43 @@ GenderPose gender_pose(const Graph& gv, const char* sname) {
     const auto key = bool_key(gv, sel->at("selectA").id());
     if (!key) off(where + ": its SelectPoseByBool condition is not a bool parameter");
     return {state, pose, sel, ca, cb, *key};
+}
+
+const Value* sprint_clip(const Graph& gp) {
+    const std::string mname = kPlayerSprintMachine;
+    const std::string where = std::string("the player's state ") + kPlayerSprintMachine + "/" + kPlayerSprintState;
+    const auto [state, machine] = one(gp.states_named(kPlayerSprintState, &mname), where);
+    (void)machine;
+    const Value* pose = gp.node(state->at("poseResult").id());
+    if (!pose || !type_is(*pose, "PoseResult")) off(where + ": its poseResult is not a PoseResult");
+    const Value* cur = gp.node(pose->at("input").id());
+    for (int step = 0; step < 8; ++step) {
+        if (!cur) off(where + ": its forward sprint clip is missing");
+        const std::string t = py_str(cur->at("type"));
+        if (t == "SampleAnimationClip") break;
+        if (t == "BlendSpace_1D") {
+            std::vector<const Value*> centers;
+            for (const Value& it : list_of(cur->at("items")).items)
+                if (text_is(it.at("mode"), "Advanced") && equal(it.at("parameterValue"), Value::real(0.0)) && it.at("inputId").id() != 0)
+                    centers.push_back(&it);
+            const Value* center = one(centers, where + ": its center BlendSpace_1D item");
+            cur = gp.node(center->at("inputId").id());
+        } else if (t == "SelectPoseByParameterId") {
+            if (cur->at("parameterHash").id() != kWeaponSetInput) off(where + ": its SelectPoseByParameterId is not on the weapon set input");
+            const Value& vals = list_of(cur->at("values"));
+            const Value& poses = list_of(cur->at("inputPoses"));
+            std::vector<Id> matches;
+            for (size_t i = 0; i < vals.items.size() && i < poses.items.size(); ++i)
+                if (vals.items[i].id() == kUnarmedWeaponSet) matches.push_back(poses.items[i].id());
+            cur = gp.node(one(matches, where + ": its unarmed sprint clip"));
+        } else {
+            off(where + ": unexpected node " + t + " before its sprint clip");
+        }
+    }
+    if (!cur || !type_is(*cur, "SampleAnimationClip")) off(where + ": its forward sprint clip was not found");
+    if (text_is(cur->at("animation"), kZeroGuid) || text_is(cur->at("animationGenderAlternative"), kZeroGuid))
+        off(where + ": its sprint clip lacks male or female animation");
+    return cur;
 }
 
 // Rule 1.
@@ -296,6 +344,15 @@ Found find(Graph& gv, Graph& gp) {
         if (std::find(rs.begin(), rs.end(), wsid) != rs.end())
             off(std::string("the villager's ") + kMain + "/" + kWalk + " pose selector " + h(wsid) + " is shared");
     }
+    const Id rsel_id = id_of(*run.sel), rpid = id_of(*run.pose);
+    for (const Value* v : gv.nodes) {
+        if (id_of(*v) == rpid) continue;
+        const std::vector<Id> rs = refs(*v);
+        if (std::find(rs.begin(), rs.end(), rsel_id) != rs.end())
+            off(std::string("the villager's ") + kMain + "/" + kRun + " pose selector " + h(rsel_id) + " is shared");
+    }
+    if (wsid == rsel_id) off(std::string("the villager's ") + kMain + "/" + kWalk + " pose selector " + h(wsid) + " is shared");
+    const Value* sprint = sprint_clip(gp);
     size_t run_gt_idx = 0;
     uint64_t run_entry_id = 0;
     if (!gv.compared.count(kSprintInput)) {  // Run's entry is read only when it gets Sprint: the game's own Sprint compare leaves it as it is
@@ -312,7 +369,7 @@ Found find(Graph& gv, Graph& gp) {
         run_gt_idx = gt_idx;
         run_entry_id = run_cond->at("value").id();
     }
-    f.loco = {&wrapped_value(*bs_it->second), walk.sel, walk.ca, walk.cb, run.ca, run.cb, run_gt_idx, run_entry_id};
+    f.loco = {&wrapped_value(*bs_it->second), walk.sel, walk.ca, walk.cb, run.sel, run.ca, run.cb, sprint, run_gt_idx, run_entry_id};
     return f;
 }
 
@@ -345,25 +402,43 @@ Value copy_of(std::string_view kind, const Value& node, std::initializer_list<st
     return wrap(kind, std::move(v));
 }
 
-Value make_walkrun(const Value& proto_bs, Id nid, const Value& walk_clip, const Value& run_clip) {
-    const Value& proto_item = list_of(proto_bs.at("items")).items.at(0);
-    auto item = [&](const Value& clip, double speed) {
-        Value it = proto_item;
-        it.set("mode", Value::text("Regular"));
-        it.set("parameterValue", Value::real(speed));
-        it.set("applySpeedMultiplier", Value::boolean(true));
-        it.set("animationDuration", clip.at("animationDuration"));
-        it.set("animation", clip.at("animation"));
-        it.set("animationGenderAlternative", clip.at("animationGenderAlternative"));
-        it.set("animationHash", clip.at("animationHash"));
-        it.set("animationGenderAlternativeHash", clip.at("animationGenderAlternativeHash"));
-        it.set("hasSequences", clip.at("hasSequences"));
-        it.set("inputId", Value::hk(0));
-        return it;
-    };
-    Value items = Value::list();
-    items.items.push_back(item(walk_clip, kWalkSpeed));
-    items.items.push_back(item(run_clip, kRunSpeed));
+Value clip_item(const Value& proto_item, double speed, bool apply_speed, const Value& clip) {
+    Value it = proto_item;
+    it.set("mode", Value::text("Regular"));
+    it.set("parameterValue", Value::real(speed));
+    it.set("applySpeedMultiplier", Value::boolean(apply_speed));
+    it.set("animationDuration", clip.at("animationDuration"));
+    it.set("animation", clip.at("animation"));
+    it.set("animationGenderAlternative", clip.at("animationGenderAlternative"));
+    it.set("animationHash", clip.at("animationHash"));
+    it.set("animationGenderAlternativeHash", clip.at("animationGenderAlternativeHash"));
+    it.set("hasSequences", clip.at("hasSequences"));
+    it.set("inputId", Value::hk(0));
+    return it;
+}
+
+Value sprint_item(const Value& proto_item, double speed, const Value& sprint, bool female) {
+    Value it = proto_item;
+    it.set("mode", Value::text("Regular"));
+    it.set("parameterValue", Value::real(speed));
+    it.set("applySpeedMultiplier", Value::boolean(false));
+    it.set("animationDuration", sprint.at("animationDuration"));
+    it.set("animation", sprint.at(female ? "animationGenderAlternative" : "animation"));
+    it.set("animationGenderAlternative", Value::guid(Guid{}));
+    it.set("animationHash", sprint.at(female ? "animationGenderAlternativeHash" : "animationHash"));
+    it.set("animationGenderAlternativeHash", Value::hk(0));
+    it.set("hasSequences", sprint.at("hasSequences"));
+    it.set("inputId", Value::hk(0));
+    return it;
+}
+
+Value make_loco_blend(const Value& proto_bs, Id nid, const Value& proto_speed, Value items) {
+    Value sc = proto_speed;
+    sc.set("useInputId", Value::boolean(false));
+    Value& raw = sc.at("rawValueController");
+    raw.set("speedMultiplier", Value::real(kRunSpeedMultiplier));
+    raw.set("exposeAsPin", Value::boolean(false));
+    raw.set("inputHash", Value::hk(0));
     return copy_of("BlendSpace_1D", proto_bs,
                    {{"id", Value::hk(nid)},
                     {"items", std::move(items)},
@@ -377,7 +452,7 @@ Value make_walkrun(const Value& proto_bs, Id nid, const Value& walk_clip, const 
                     {"additiveReferenceAnimationHash", Value::hk(0)},
                     {"additiveReferenceAnimationGenderAlternativeHash", Value::hk(0)},
                     {"additiveReferenceFrame", Value::integer(0)},
-                    {"speedController", walk_clip.at("speedController")},
+                    {"speedController", std::move(sc)},
                     {"eventBehaviour", Value::text("SendHigherPriorityEvents")},
                     {"interpolationSpeed", Value::real(kWalkRunInterp)},
                     {"keepInputValueFixed", Value::boolean(false)},
@@ -390,7 +465,7 @@ Value make_walkrun(const Value& proto_bs, Id nid, const Value& walk_clip, const 
 
 void validate_villager(const TypeDb& types, const Value& pristine, const Value& player, const Value& merged, const std::unordered_set<Id>& copies,
                        const std::unordered_set<Id>& kiln, Id main_id, const std::unordered_map<Id, std::string>& changed_parents, Id walk_sel_id,
-                       std::optional<size_t> run_gt_idx) {
+                       Id run_sel_id, std::optional<size_t> run_gt_idx) {
     const std::vector<Value>& wrapped = list_of(merged.at("nodeDefinitions")).items;
     std::vector<const Value*> nodes;
     for (const Value& w : wrapped) nodes.push_back(&wrapped_value(w));
@@ -444,7 +519,7 @@ void validate_villager(const TypeDb& types, const Value& pristine, const Value& 
         for (size_t i = lim; i < g.items.size() && !bad; ++i) bad = !equal(g.items[i], blank);
         if (bad) off("machine " + py_str(v->at("debugName")) + ": numGlobalTransitions " + std::to_string(n) + " does not match its entries");
     }
-    // the villager's nodes: all there, in order, equal except Walk's SelectPoseByBool (inputA/inputB) and Main (states/globalTransitions)
+    // the villager's nodes: all there, in order, equal except Walk/Run's SelectPoseByBool (inputA/inputB) and Main (states/globalTransitions)
     const std::vector<Value>& before = list_of(pristine.at("nodeDefinitions")).items;
     std::vector<const Value*> by_pos;
     for (const Value& w : wrapped) {
@@ -459,15 +534,18 @@ void validate_villager(const TypeDb& types, const Value& pristine, const Value& 
         const Id nid = id_of(va);
         if (wrapped_type(a) != wrapped_type(b) || nid != id_of(vb)) off("node " + h(nid) + " moved or changed its type");
         if (equal(va, vb)) continue;
-        if (nid == walk_sel_id) {
+        if (nid == walk_sel_id || nid == run_sel_id) {
+            const char* sname = nid == walk_sel_id ? kWalk : kRun;
+            const char* role_a = nid == walk_sel_id ? "walkrun.a" : "run.a";
+            const char* role_b = nid == walk_sel_id ? "walkrun.b" : "run.b";
             for (size_t f = 0; f < va.names().size(); ++f) {
                 const std::string_view name = va.names()[f];
                 if (name == "inputA" || name == "inputB") continue;
                 if (!equal(va.items[f], vb.at(name)))
-                    off(std::string("the villager's ") + kMain + "/" + kWalk + ": " + std::string(name) + " changed");
+                    off(std::string("the villager's ") + kMain + "/" + sname + ": " + std::string(name) + " changed");
             }
-            if (!equal(vb.at("inputA"), Value::hk(villager_node_id("walkrun.a"))) || !equal(vb.at("inputB"), Value::hk(villager_node_id("walkrun.b"))))
-                off(std::string("the villager's ") + kMain + "/" + kWalk + ": its BlendSpace_1D inputs do not match Kiln's");
+            if (!equal(vb.at("inputA"), Value::hk(villager_node_id(role_a))) || !equal(vb.at("inputB"), Value::hk(villager_node_id(role_b))))
+                off(std::string("the villager's ") + kMain + "/" + sname + ": its BlendSpace_1D inputs do not match Kiln's");
             continue;
         }
         if (nid != main_id) off("the villager's " + type_text(va) + " " + h(nid) + " changed");
@@ -537,8 +615,11 @@ void validate_villager(const TypeDb& types, const Value& pristine, const Value& 
     for (const Value& w : wrapped) {
         const Value& v = wrapped_value(w);
         const Id nid = id_of(v);
-        if (kiln.count(nid) || nid == main_id || nid == walk_sel_id) check_shape(types, types.get(wrapped_type(w)), v, type_text(v) + " " + h(nid));
+        if (kiln.count(nid) || nid == main_id || nid == walk_sel_id || nid == run_sel_id)
+            check_shape(types, types.get(wrapped_type(w)), v, type_text(v) + " " + h(nid));
     }
+    const Type* sync_t = types.get(KPA_NODE "SyncNodesItem_Runtime");
+    for (const Value& s : list_of(merged.at("syncNodes")).items) check_shape(types, sync_t, s, "syncNodes");
     std::vector<const char*> lists = {"usedInputIds"};
     lists.insert(lists.end(), std::begin(kParams), std::end(kParams));
     for (const char* f : lists) check_shape(types, types.get(KPA_NODE "ParameterList"), merged.at(f), f);
@@ -578,11 +659,12 @@ public:
             Found f = find(gv, gp);
             const Id main_id = id_of(*f.main);
             const Id walk_sel_id = id_of(*f.loco.walk_sel);
+            const Id run_sel_id = id_of(*f.loco.run_sel);
             std::unordered_set<Id> copies, kiln;
             std::unordered_map<Id, std::string> changed;
             std::optional<size_t> run_gt_idx;
             build(gv, gp, f, &copies, &kiln, &changed, &run_gt_idx);
-            validate_villager(types_, pristine, player, value, copies, kiln, main_id, changed, walk_sel_id, run_gt_idx);
+            validate_villager(types_, pristine, player, value, copies, kiln, main_id, changed, walk_sel_id, run_sel_id, run_gt_idx);
             Bytes merged = enc.encode(gt, value, kGraphType);
             const Value back = dec.decode(gt, merged.data(), merged.size(), 0, kGraphType);
             if (!equal(back, value) || enc.encode(gt, back, kGraphType) != merged) off("the merged graph does not decode to itself");
@@ -732,10 +814,30 @@ private:
         block.push_back(std::move(pose));
         block.push_back(std::move(wrapper));
         block.push_back(std::move(lst));
-        Value walkrun_a = make_walkrun(*f.loco.proto_bs, ids["walkrun.a"], *f.loco.walk_a, *f.loco.run_a);
-        Value walkrun_b = make_walkrun(*f.loco.proto_bs, ids["walkrun.b"], *f.loco.walk_b, *f.loco.run_b);
+        const Value& proto_item = list_of(f.loco.proto_bs->at("items")).items.at(0);
+        auto items_of = [](std::initializer_list<Value> xs) {
+            Value v = Value::list();
+            for (const Value& x : xs) v.items.push_back(x);
+            return v;
+        };
+        Value walkrun_a = make_loco_blend(
+            *f.loco.proto_bs, ids["walkrun.a"], f.loco.walk_a->at("speedController"),
+            items_of({clip_item(proto_item, kWalkSpeed, false, *f.loco.walk_a), clip_item(proto_item, kRunSpeed, true, *f.loco.run_a),
+                      sprint_item(proto_item, kSprintSpeed, *f.loco.sprint, false)}));
+        Value walkrun_b = make_loco_blend(
+            *f.loco.proto_bs, ids["walkrun.b"], f.loco.walk_b->at("speedController"),
+            items_of({clip_item(proto_item, kWalkSpeed, false, *f.loco.walk_b), clip_item(proto_item, kRunSpeed, true, *f.loco.run_b),
+                      sprint_item(proto_item, kSprintSpeed, *f.loco.sprint, true)}));
         f.loco.walk_sel->set("inputA", Value::hk(ids["walkrun.a"]));
         f.loco.walk_sel->set("inputB", Value::hk(ids["walkrun.b"]));
+        Value run_a = make_loco_blend(
+            *f.loco.proto_bs, ids["run.a"], f.loco.run_a->at("speedController"),
+            items_of({clip_item(proto_item, kRunSpeed, true, *f.loco.run_a), sprint_item(proto_item, kSprintSpeed, *f.loco.sprint, false)}));
+        Value run_b = make_loco_blend(
+            *f.loco.proto_bs, ids["run.b"], f.loco.run_b->at("speedController"),
+            items_of({clip_item(proto_item, kRunSpeed, true, *f.loco.run_b), sprint_item(proto_item, kSprintSpeed, *f.loco.sprint, true)}));
+        f.loco.run_sel->set("inputA", Value::hk(ids["run.a"]));
+        f.loco.run_sel->set("inputB", Value::hk(ids["run.b"]));
         run_gt_idx->reset();
         if (add_sprint) {
             Value run_lst = make_list(ids["run.list"], {f.loco.run_entry_id, kSprintInput});
@@ -753,14 +855,19 @@ private:
         // rule 5
         const Id main_id = id_of(*f.main);
         const Id walk_sel_id = id_of(*f.loco.walk_sel);
+        const Id run_sel_id = id_of(*f.loco.run_sel);
         const size_t nblock = block.size();
         std::vector<Value> merged;
-        merged.reserve(gv.wrapped->size() + nblock + 2);
+        merged.reserve(gv.wrapped->size() + nblock + 4);
         for (Value& n : *gv.wrapped) {
             const Id nid = id_of(wrapped_value(n));
             if (nid == walk_sel_id) {
                 merged.push_back(std::move(walkrun_a));
                 merged.push_back(std::move(walkrun_b));
+            }
+            if (nid == run_sel_id) {
+                merged.push_back(std::move(run_a));
+                merged.push_back(std::move(run_b));
             }
             if (nid == main_id)
                 for (Value& x : block) merged.push_back(std::move(x));
@@ -806,6 +913,17 @@ private:
                 ++dropped;
             }
         }
+        const Type* sync_t = types_.get(KPA_NODE "SyncNodesItem_Runtime");
+        if (!sync_t) throw PyError("TypeError", "'NoneType' object is not subscriptable");
+        const Bytes sync_zeros(sync_t->size, 0);
+        const Value sync_blank = Decoder(types_).decode(sync_t, sync_zeros);
+        for (const auto& [a_role, b_role] : std::initializer_list<std::pair<const char*, const char*>>{{"walkrun.a", "run.a"}, {"walkrun.b", "run.b"}}) {
+            Value entry = sync_blank;
+            entry.set("node1", Value::hk(ids[a_role]));
+            entry.set("node2", Value::hk(ids[b_role]));
+            list_of(root.at("syncNodes")).items.push_back(std::move(entry));
+            ++added;
+        }
         uint64_t gender = 0;
         for (const Value* v : order) {
             if (type_is(*v, "SampleAnimationClip")) {
@@ -823,7 +941,7 @@ private:
         for (const VillagerStyle& s : kVillagerStyles) sty.push_back(s.key);
         report_["styles"] = std::move(sty);
         report_["entryIds"] = entry_ids.size();
-        report_["nodesAdded"] = nblock + 2;
+        report_["nodesAdded"] = nblock + 4;
         report_["copies"] = order.size();
         report_["usedInputIds"] = used_after - used_before;
         report_["syncNodes"] = {{"added", added}, {"dropped", dropped}};

@@ -190,6 +190,12 @@ class Player:
                          transitions=[n.transition("t.ov.back", flinch, rest, 0.15, 0, auto=True)])
         ov_save = self.save("save.ov", n.pose("p.ov", m_ov), "Overlay")
         ov_use = n._add("UseCachedPose", "use.ov", cachedPose={"value": ov_save}, cachedPoseDebugName="Overlay")
+        # SM_Locomotion_Sprint_FullBody (not transplanted, read for forward male+female Sprint clips)
+        sp_sel = self.by_family("sprint", dur=0.5, loop=True)
+        sp_inner = self.advanced_blend("bs.sprint.inner", LEAN, [(-120.0, self.clip("sprint.l", loop=True)), (0.0, sp_sel), (120.0, self.clip("sprint.r", loop=True))])
+        sp_outer = self.advanced_blend("bs.sprint.outer", AIM, [(-35.0, self.clip("sprint.tl", loop=True)), (0.0, sp_inner), (35.0, self.clip("sprint.tr", loop=True))])
+        s_sp = n.state("s.sprint", VG.PLAYER_SPRINT_STATE, n.pose("p.sprint", sp_outer), "sm.sprint")
+        n.machine("sm.sprint", VG.PLAYER_SPRINT_MACHINE, [s_sp, s_sp], s_sp)
         jump = self.clip("jump")
         root = n.pose("root", n.layer("lb.root", n.pose("p.main", m_main), ov_use))
         self.value = A.graph_value(n, SKELETON, root, floats=(0x28BB2FF6, LEAN, AIM), bools=(0x845B986E, FEMALE), ids=(FAMILY, SI), used=used_of(n))
@@ -201,16 +207,29 @@ class Player:
         blank_unused(self.value)
         G.check_fields(TYPES, self.value)
 
-    def clip(self, name, loop=False):
-        return self.n.clip(f"clip.{name}", cg(name), 1.5, loop=loop, root_motion=True, has_sequences=True)
+    def clip(self, name, loop=False, dur=1.5):
+        return self.n.clip(f"clip.{name}", cg(name), dur, loop=loop, root_motion=True, has_sequences=True)
 
-    def by_family(self, name):
-        a, b = self.clip(name + ".unarmed"), self.clip(name + ".sword")
+    def by_family(self, name, dur=1.5, loop=False):
+        a, b = self.clip(name + ".unarmed", loop=loop, dur=dur), self.clip(name + ".sword", loop=loop, dur=dur)
         self.value_of(a)["animationGenderAlternative"] = cg(name + ".female")
         self.value_of(a)["animationGenderAlternativeHash"] = {"value": A.fnv_guid(cg(name + ".female"))}
         return self.n._add("SelectPoseByParameterId", f"sel.{name}", parameterHash={"value": FAMILY}, inputPoses=[{"value": a}, {"value": b}],
                            values=[{"value": 0x72B9B21E}, {"value": 0xF60BA591}], blendTime=0.2, syncInputs=False, keepInputValueFixed=False,
                            blendCurve="Linear", blendProfile=ZERO)
+
+    def advanced_blend(self, name, input_hash, items):
+        its = [{"mode": "Advanced", "parameterValue": float(v), "applySpeedMultiplier": True, "animationDuration": 0.0,
+                "animation": ZERO, "animationGenderAlternative": ZERO, "animationHash": {"value": 0},
+                "animationGenderAlternativeHash": {"value": 0}, "hasSequences": False, "inputId": {"value": nid}}
+               for v, nid in items]
+        return self.n._add("BlendSpace_1D", name, items=its, useParameterInputPin=False, parameterHash={"value": input_hash},
+                           parameterPinInputHash={"value": 0}, loopMode="Auto", additiveType="None", additiveReferenceAnimation=ZERO,
+                           additiveReferenceAnimationGenderAlternative=ZERO, additiveReferenceAnimationHash={"value": 0},
+                           additiveReferenceAnimationGenderAlternativeHash={"value": 0}, additiveReferenceFrame=0,
+                           speedController=A._SPEED, eventBehaviour="SendHigherPriorityEvents", interpolationSpeed=-1.0,
+                           keepInputValueFixed=False, circularInputValue=False, allowDirectBlending=False, directBlendingThreshold=90.0,
+                           directBlendingDuration=0.3, loop=True, animationContentAdditive=False, preventFromRest=False)
 
     def sel_bool(self, name):
         n = self.n
@@ -268,15 +287,17 @@ class Rules(Base):
         self.assertEqual(len(mine), len(self.vpristine["nodeDefinitions"]))
         main_id = self.v.main
         walk_sel_id = self.v.n.nid("sel.Walk")
+        run_sel_id = self.v.n.nid("sel.Run")
         for a, b in zip(self.vpristine["nodeDefinitions"], mine):
             nid = a["value"]["id"]["value"]
-            if nid not in (main_id, walk_sel_id):
+            if nid not in (main_id, walk_sel_id, run_sel_id):
                 self.assertEqual(a, b)
-        ws_before = self.by_id(self.vpristine)[walk_sel_id]
-        ws_after = self.by_id(m)[walk_sel_id]
-        self.assertEqual({k: x for k, x in ws_before.items() if k not in ("inputA", "inputB")},
-                         {k: x for k, x in ws_after.items() if k not in ("inputA", "inputB")})
-        self.assertEqual((ws_after["inputA"]["value"], ws_after["inputB"]["value"]), (VG.node_id("walkrun.a"), VG.node_id("walkrun.b")))
+        for sel_id, roles in ((walk_sel_id, ("walkrun.a", "walkrun.b")), (run_sel_id, ("run.a", "run.b"))):
+            s_before = self.by_id(self.vpristine)[sel_id]
+            s_after = self.by_id(m)[sel_id]
+            self.assertEqual({k: x for k, x in s_before.items() if k not in ("inputA", "inputB")},
+                             {k: x for k, x in s_after.items() if k not in ("inputA", "inputB")})
+            self.assertEqual((s_after["inputA"]["value"], s_after["inputB"]["value"]), (VG.node_id(roles[0]), VG.node_id(roles[1])))
         main = self.by_id(m)[main_id]
         before = self.by_id(self.vpristine)[main_id]
         self.assertEqual(main["states"][:-1], before["states"])
@@ -303,7 +324,8 @@ class Rules(Base):
         pos = {v["id"]["value"]: i for i, v in enumerate(nodes)}
         b = self.by_id(m)
         ws_at = pos[self.v.n.nid("sel.Walk")]
-        for role, suffix in (("walkrun.a", ".m"), ("walkrun.b", ".f")):
+        rs_at = pos[self.v.n.nid("sel.Run")]
+        for role, suffix, sp_name in (("walkrun.a", ".m", "sprint.unarmed"), ("walkrun.b", ".f", "sprint.female")):
             nid = VG.node_id(role)
             self.assertLess(pos[nid], ws_at)
             bs = b[nid]
@@ -312,11 +334,41 @@ class Rules(Base):
             self.assertFalse(bs["useParameterInputPin"])
             self.assertEqual((bs["loop"], bs["loopMode"], bs["additiveType"], bs["animationContentAdditive"]), (True, "Auto", "None", False))
             self.assertEqual(bs["interpolationSpeed"], VG.WALK_RUN_INTERP)
+            sc = bs["speedController"]
+            self.assertFalse(sc["useInputId"])
+            self.assertEqual(sc["rawValueController"], {"speedMultiplier": VG.RUN_SPEED_MULTIPLIER, "exposeAsPin": False, "inputHash": {"value": 0}})
+            self.assertEqual(len(bs["items"]), 3)
+            self.assertEqual((bs["items"][0]["mode"], bs["items"][0]["parameterValue"], bs["items"][0]["applySpeedMultiplier"],
+                              bs["items"][0]["animation"], bs["items"][0]["animationDuration"], bs["items"][0]["inputId"]),
+                             ("Regular", VG.WALK_SPEED, False, cg("Walk" + suffix), 1.0, {"value": 0}))
+            self.assertEqual((bs["items"][1]["mode"], bs["items"][1]["parameterValue"], bs["items"][1]["applySpeedMultiplier"],
+                              bs["items"][1]["animation"], bs["items"][1]["animationDuration"], bs["items"][1]["inputId"]),
+                             ("Regular", VG.RUN_SPEED, True, cg("Run" + suffix), 0.75, {"value": 0}))
+            self.assertEqual((bs["items"][2]["mode"], bs["items"][2]["parameterValue"], bs["items"][2]["applySpeedMultiplier"],
+                              bs["items"][2]["animation"], bs["items"][2]["animationGenderAlternative"], bs["items"][2]["animationDuration"], bs["items"][2]["inputId"]),
+                             ("Regular", VG.SPRINT_SPEED, False, cg(sp_name), ZERO, 0.5, {"value": 0}))
+        for role, suffix, sp_name in (("run.a", ".m", "sprint.unarmed"), ("run.b", ".f", "sprint.female")):
+            nid = VG.node_id(role)
+            self.assertLess(pos[nid], rs_at)
+            bs = b[nid]
+            self.assertEqual(bs["type"], "BlendSpace_1D")
+            self.assertEqual(bs["parameterHash"], {"value": VG.SPEED_INPUT})
+            self.assertFalse(bs["useParameterInputPin"])
+            self.assertEqual((bs["loop"], bs["loopMode"], bs["additiveType"], bs["animationContentAdditive"]), (True, "Auto", "None", False))
+            self.assertEqual(bs["interpolationSpeed"], VG.WALK_RUN_INTERP)
+            sc = bs["speedController"]
+            self.assertFalse(sc["useInputId"])
+            self.assertEqual(sc["rawValueController"], {"speedMultiplier": VG.RUN_SPEED_MULTIPLIER, "exposeAsPin": False, "inputHash": {"value": 0}})
             self.assertEqual(len(bs["items"]), 2)
-            self.assertEqual((bs["items"][0]["mode"], bs["items"][0]["parameterValue"], bs["items"][0]["animation"], bs["items"][0]["animationDuration"], bs["items"][0]["inputId"]),
-                             ("Regular", VG.WALK_SPEED, cg("Walk" + suffix), 1.0, {"value": 0}))
-            self.assertEqual((bs["items"][1]["mode"], bs["items"][1]["parameterValue"], bs["items"][1]["animation"], bs["items"][1]["animationDuration"], bs["items"][1]["inputId"]),
-                             ("Regular", VG.RUN_SPEED, cg("Run" + suffix), 0.75, {"value": 0}))
+            self.assertEqual((bs["items"][0]["mode"], bs["items"][0]["parameterValue"], bs["items"][0]["applySpeedMultiplier"],
+                              bs["items"][0]["animation"], bs["items"][0]["animationDuration"], bs["items"][0]["inputId"]),
+                             ("Regular", VG.RUN_SPEED, True, cg("Run" + suffix), 0.75, {"value": 0}))
+            self.assertEqual((bs["items"][1]["mode"], bs["items"][1]["parameterValue"], bs["items"][1]["applySpeedMultiplier"],
+                              bs["items"][1]["animation"], bs["items"][1]["animationGenderAlternative"], bs["items"][1]["animationDuration"], bs["items"][1]["inputId"]),
+                             ("Regular", VG.SPRINT_SPEED, False, cg(sp_name), ZERO, 0.5, {"value": 0}))
+        sync_pairs = {(s["node1"]["value"], s["node2"]["value"]) for s in m["syncNodes"]}
+        self.assertIn((VG.node_id("walkrun.a"), VG.node_id("run.a")), sync_pairs)
+        self.assertIn((VG.node_id("walkrun.b"), VG.node_id("run.b")), sync_pairs)
         rl = b[VG.node_id("run.list")]
         self.assertLess(pos[VG.node_id("run.list")], pos[self.v.main])
         self.assertEqual((rl["parameterHash"]["value"], rl["ignoreForAnimationSequences"]), (SI, False))
@@ -329,6 +381,7 @@ class Rules(Base):
         bs = self.by_id(ms)
         self.assertNotIn(VG.node_id("run.list"), bs)
         self.assertIn(VG.node_id("walkrun.a"), bs)
+        self.assertIn(VG.node_id("run.a"), bs)
         self.assertEqual(reps["nodesAdded"], reps["copies"] + len(VG.ROLES) - 2)
         run_gt = next(e for e in bs[vs.main]["globalTransitions"] if e["toState"]["value"] == vs.n.nid("s.Run"))
         self.assertEqual(run_gt["conditionNode"], {"value": vs.n.nid("c.Run")})
@@ -416,8 +469,11 @@ class Rules(Base):
         before = [x["value"] for x in self.vpristine["usedInputIds"]["parameterIds"]]
         self.assertEqual(used[:len(before)], before)
         self.assertEqual(rep["usedInputIds"], len(used) - len(before))
-        self.assertEqual(m["syncNodes"], self.ppristine["syncNodes"][:1])
-        self.assertEqual(rep["syncNodes"], {"added": 1, "dropped": 1})
+        self.assertEqual(m["syncNodes"], self.ppristine["syncNodes"][:1] + [
+            {"node1": {"value": VG.node_id("walkrun.a")}, "node2": {"value": VG.node_id("run.a")}},
+            {"node1": {"value": VG.node_id("walkrun.b")}, "node2": {"value": VG.node_id("run.b")}},
+        ])
+        self.assertEqual(rep["syncNodes"], {"added": 3, "dropped": 1})
         self.assertEqual(rep["genderAlternatives"], 7)  # one per select by family: idle combat, block, stun x2, death loop, hit, die
         for f in ("hierarchy", "hasGenderMapping", "rootNode", "clothColliderReference", "slotBoneIndexMapping"):
             self.assertEqual(m[f], self.vpristine[f], f)
@@ -503,6 +559,21 @@ class Off(Base):
         v.value_of(v.n.nid("p.Idle"))["input"] = {"value": v.n.nid("sel.Walk")}
         self.off(vraw=v.raw(), word="is shared")
 
+    def test_run_selector_shared(self):
+        v = Villager()
+        v.value_of(v.n.nid("p.Idle"))["input"] = {"value": v.n.nid("sel.Run")}
+        self.off(vraw=v.raw(), word="Main/Run pose selector")
+
+    def test_missing_sprint_state(self):
+        p = Player()
+        p.value_of(p.n.nid("s.sprint"))["debugName"] = "Sprint_Gone"
+        self.off(praw=p.raw(), word=f"{VG.PLAYER_SPRINT_MACHINE}/{VG.PLAYER_SPRINT_STATE}: not found")
+
+    def test_sprint_clip_missing_female(self):
+        p = Player()
+        p.value_of(p.n.nid("clip.sprint.unarmed"))["animationGenderAlternative"] = ZERO
+        self.off(praw=p.raw(), word="lacks male or female animation")
+
     def test_run_entry_not_state_input(self):
         v = Villager()
         v.value_of(v.n.nid("c.Run"))["parameterHash"] = {"value": FAMILY}
@@ -527,9 +598,20 @@ class Game(unittest.TestCase):
         by = {n["value"]["id"]["value"]: n["value"] for n in val["nodeDefinitions"]}
         self.assertIn(VG.SPEED_INPUT, [x["value"] for x in val["floatParameters"]["parameterIds"]])
         wa, wb = by[VG.node_id("walkrun.a")], by[VG.node_id("walkrun.b")]
-        self.assertEqual((wa["parameterHash"]["value"], wb["parameterHash"]["value"]), (VG.SPEED_INPUT, VG.SPEED_INPUT))
-        self.assertEqual([it["parameterValue"] for it in wa["items"]], [VG.WALK_SPEED, VG.RUN_SPEED])
-        self.assertEqual([it["parameterValue"] for it in wb["items"]], [VG.WALK_SPEED, VG.RUN_SPEED])
+        ra, rb = by[VG.node_id("run.a")], by[VG.node_id("run.b")]
+        for bs in (wa, wb, ra, rb):
+            self.assertEqual(bs["parameterHash"]["value"], VG.SPEED_INPUT)
+            self.assertFalse(bs["speedController"]["useInputId"])
+            self.assertEqual(bs["speedController"]["rawValueController"]["speedMultiplier"], VG.RUN_SPEED_MULTIPLIER)
+        for bs in (wa, wb):
+            self.assertEqual([it["parameterValue"] for it in bs["items"]], [VG.WALK_SPEED, VG.RUN_SPEED, VG.SPRINT_SPEED])
+            self.assertEqual([it["applySpeedMultiplier"] for it in bs["items"]], [False, True, False])
+        for bs in (ra, rb):
+            self.assertEqual([it["parameterValue"] for it in bs["items"]], [VG.RUN_SPEED, VG.SPRINT_SPEED])
+            self.assertEqual([it["applySpeedMultiplier"] for it in bs["items"]], [True, False])
+        sync_pairs = {(s["node1"]["value"], s["node2"]["value"]) for s in val["syncNodes"]}
+        self.assertIn((VG.node_id("walkrun.a"), VG.node_id("run.a")), sync_pairs)
+        self.assertIn((VG.node_id("walkrun.b"), VG.node_id("run.b")), sync_pairs)
         self.assertEqual([x["value"] for x in by[VG.node_id("run.list")]["values"]], [0x28689701, VG.SPRINT_INPUT])
 
 

@@ -75,6 +75,15 @@ def main():
     w.value_of(w.n.nid("p.Idle"))["input"] = {"value": w.n.nid("sel.Walk")}
     o.case("Walk selector shared", w.raw(), praw)
     w = TV.Villager()
+    w.value_of(w.n.nid("p.Idle"))["input"] = {"value": w.n.nid("sel.Run")}
+    o.case("Run selector shared", w.raw(), praw)
+    q = TV.Player()
+    q.value_of(q.n.nid("s.sprint"))["debugName"] = "Sprint_Gone"
+    o.case("Sprint state missing", vraw, q.raw())
+    q = TV.Player()
+    q.value_of(q.n.nid("clip.sprint.unarmed"))["animationGenderAlternative"] = TV.ZERO
+    o.case("Sprint clip lacks female", vraw, q.raw())
+    w = TV.Villager()
     w.value_of(w.n.nid("c.Run"))["parameterHash"] = {"value": TV.FAMILY}
     o.case("Run entry not state input", w.raw(), praw)
     q = TV.Player()

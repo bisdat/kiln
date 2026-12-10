@@ -126,11 +126,15 @@ No faction change is needed for him to fight. kiln.npcai can give him relations 
   companion skeleton and `Enemy_Scavenger_Melee01` 6.0 (sprint 0). `locomotion_animation`'s state table (client RVA
   `0x155f674`: Walk `0x1a8dbbbb`, Run `0x28689701`, Sprint `0x25369c6d`) gives Run from about `runSpeed` (6.435 m/s for
   6.5, the lane's reading of the code), and none of it while the brain's `currentWalkAnimation` is set: a chasing fighter
-  stays in Walk. Graph
-  `402df515` enters Run on one compare of Run's id and has no Sprint state; its Walk and Run are a gender
-  `SelectPoseByBool` over two clips each (Villager_Walk_M/F 0.9 s, Villager_Run_M/F 0.67 s, no root motion), and it
-  declares no ground-speed input, which the player's graph has (`0x251ea4f4`, its WalkRunBlendCurve's input, 0 to 5 m/s).
-  So the body sets `runSpeed` 4.5 and the merge blends Walk into Run on `0x251ea4f4` (docs/kiln/services/villager-moves.md).
+  stays in Walk. Graph `402df515` enters Run on one compare of Run's id and has no Sprint state; its Walk and Run are a gender
+  `SelectPoseByBool` over two clips each (`Villager_Walk_M/F` 0.900 s, `Villager_Run_M/F` 0.667 s, no root motion, ~2.9 m/s
+  upright jog), and it declares no ground-speed input, which the player's graph has (`0x251ea4f4`, written every tick by
+  `locomotion_animation` and lerped by `client_animationgraph_input_lerp`). At a villager's 7.5 m/s run speed, unscaled
+  `Villager_Run` at 1.0x covers 5.0 m per cycle (2.58x sliding, 1.50 cycles/s, +19/+13 deg lean) next to a sprinting player
+  in `Player_Sprint` (0.517 s, 1.93 cycles/s, +44/+37 deg lean, phase-aligned at t = 0). So the body sets `runSpeed` 4.5 and
+  the merge wires speed-driven `BlendSpace_1D` nodes on `0x251ea4f4` into both `Main/Walk` (Walk 2.625 m/s at 1.0x -> Run
+  4.5 m/s at 1.125x -> Player Sprint 6.75 m/s at 1.0x) and `Main/Run` (Run 4.5 m/s at 1.125x -> Player Sprint 6.75 m/s at
+  1.0x), synced across `Main/Walk` <-> `Main/Run` via `syncNodes` (docs/kiln/services/villager-moves.md).
 
 ## 2. The lab proof (server only, no player, readiness forced)
 
