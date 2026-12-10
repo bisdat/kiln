@@ -98,6 +98,7 @@ void initServices(){
  assets.header={sizeof(assets),1};assets.resource_data=[](const KilnAssetKey*,const void** p,size_t* n)->KilnResult{*p=resourcePtr;*n=resourceSize;return resourcePtr?KILN_OK:KILN_ERR_NOT_FOUND;};
  core.service=[](KilnStr n,uint32_t)->const void*{std::string_view s(n.ptr,n.len);return s=="kiln.types"?static_cast<const void*>(&types):s=="kiln.world"?static_cast<const void*>(&world):s=="kiln.assets"?static_cast<const void*>(&assets):s=="kiln.players"&&toolsPlayerService?static_cast<const void*>(&toolsPlayers):s=="kiln.hooks"&&hooksOn?static_cast<const void*>(&hooksApi):s==KILN_GATE_FUNCTIONS_SERVICE&&hooksOn?static_cast<const void*>(&gfApi):nullptr;};
  core.symbol=[](KilnStr,uintptr_t*)->KilnResult{return KILN_ERR_NOT_FOUND;};initHooks();
+ core.size=sizeof(core);  // a whole table, as the core passes: kcompat::gf::bind reads kiln.gate.functions only from a table that has service()
  core.on_tick_thread=[](){return tickThread;};core.server_world=[]()->uintptr_t{return 1;};
  core.owner_create=[](KilnStr)->KilnOwner{return ++nextOwner;};core.owner_revoke=[](KilnOwner){};
  kset::bind(&core);kset::bindHooks(&core,1);rt::bindKiln(&core,1);rt::setSystemsAvailable(true);
