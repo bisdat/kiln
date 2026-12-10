@@ -5,14 +5,14 @@
   "anchors": {
     "native/core/abi/services/kiln_npcspeech.h:21": "#define KILN_NPCSPEECH_SERVICE",
     "native/services/npcspeech/npcspeech.cpp:1-12": "// SPDX-License-Identifier",
-    "native/services/npcspeech/npcspeech.cpp:8-10": "// bubble widget (BubbleDraw",
-    "native/services/npcspeech/npcspeech.cpp:84-85": "g_bubble_ok = g_api->",
-    "native/services/npcspeech/npcspeech.cpp:92": "g_voice_ok = g_bubble_ok",
-    "native/services/npcspeech/npcspeech.cpp:158": "if (!g_h_draw.install",
-    "native/services/npcspeech/npcspeech.cpp:158-159": "if (!g_h_draw.install",
-    "native/services/npcspeech/npcspeech.cpp:159": "!g_h_bubble.install(",
-    "native/services/npcspeech/npcspeech.cpp:464": "!g_h_build.install(g_api",
-    "native/services/npcspeech/npcspeech.cpp:491": "if (!g_h_update.install",
-    "native/services/npcspeech/npcspeech.cpp:506": "if (!install_say() || !"
+    "native/services/npcspeech/npcspeech.cpp:9-11": "// bubble widget (BubbleDraw",
+    "native/services/npcspeech/npcspeech.cpp:96-97": "g_bubble_ok = g_api->",
+    "native/services/npcspeech/npcspeech.cpp:103": "g_voice_ok = g_bubble_ok",
+    "native/services/npcspeech/npcspeech.cpp:184": "auto sub_draw = gf::",
+    "native/services/npcspeech/npcspeech.cpp:184-194": "auto sub_draw = gf::",
+    "native/services/npcspeech/npcspeech.cpp:187": "sub_draw ? gf::npcspeech",
+    "native/services/npcspeech/npcspeech.cpp:566": "auto sub_build = gf::",
+    "native/services/npcspeech/npcspeech.cpp:593": "auto sub_after = gf::npcdialog::dialogUpdate",
+    "native/services/npcspeech/npcspeech.cpp:614": "auto sub_after = say_ok"
   }
 }

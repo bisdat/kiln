@@ -32,6 +32,7 @@ public sealed class TablesTests
     [InlineData("M:Kiln.Hooks.Detour(System.String,Kiln.DetourHandler,System.Int32)")]
     [InlineData("M:Kiln.Hooks.Module(System.String)")]                                   // HooksGate, via Hooks.Open
     [InlineData("M:Kiln.HookModule.FindAll(System.String,System.Int32)")]
+    [InlineData("M:Kiln.GameFunctions.Before(System.String,Kiln.GameFunctionHandler,System.Int32)")] // HooksGate, gameFunctions registry
     [InlineData("M:Kiln.Abilities.Programs.Register(System.Byte[])")]                     // AbilitiesGate
     [InlineData("M:Kiln.NativeCall.Bytes(System.Int32)")]                                // AbilitiesGate.NotAdvanced
     [InlineData("M:Kiln.Is.Job(System.UInt32,System.UInt32)")]                           // CreaturesGate
@@ -50,8 +51,9 @@ public sealed class TablesTests
         // (CreaturesGate). A new type here means a new gated entry point: check that it is meant to be advanced.
         // TypedHooks (dev.29): the runtime of typed hooks and calls under the generated Kiln.Sigs classes.
         // HookModule (dev.30): another loaded module a mod opens to hook inside (Hooks.Module, docs/kiln/modding/client-hooks.md).
+        // GameFunctions (dev.32): canonical gameFunctions registry entry and tap subscriptions behind HooksGate.
         Assert.All(KilnApis.Advanced, id => Assert.Matches(
-            @"^M:Kiln\.(Hooks|TypedHooks|HookModule|Symbols|Memory|Constants|OriginalCode|Keep|Abilities\.Programs|NativeCall|Is|Act|Arsenals)\.", id));
+            @"^M:Kiln\.(Hooks|TypedHooks|HookModule|GameFunctions|Symbols|Memory|Constants|OriginalCode|Keep|Abilities\.Programs|NativeCall|Is|Act|Arsenals)\.", id));
     }
 
     [Theory]
@@ -81,6 +83,7 @@ public sealed class TablesTests
     [InlineData("P:Kiln.ItemCosts.WearAvailable", "items.costs.wear")]
     [InlineData("P:Kiln.Taming.Available", "taming.steps")]                // => TamingCaps.StepsOn() => Is(Capability)
     [InlineData("P:Kiln.NativeTaming.Available", "taming.native")]
+    [InlineData("P:Kiln.GameFunctions.Available", "kiln.gate.functions")]  // => GameFunctionsNative.Available
     public void Capability_guards(string property, string row) =>
         Assert.Contains(KilnApis.CapabilityGuards, g => g.StartsWith(property + "=", StringComparison.Ordinal) && g.Substring(property.Length + 1).Split(',').Contains(row));
 

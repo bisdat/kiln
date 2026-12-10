@@ -21,7 +21,7 @@
           "via": [
             "npcspeech/BubbleDraw"
           ],
-          "at": "native/services/npcspeech/npcspeech.cpp:158-159"
+          "at": "native/services/npcspeech/npcspeech.cpp:184-194"
         }
       ],
       "evidence": [
@@ -41,12 +41,12 @@
         {
           "symbol": "npcspeech/NpcBubble",
           "mode": "steer",
-          "at": "native/services/npcspeech/npcspeech.cpp:159"
+          "at": "native/services/npcspeech/npcspeech.cpp:187"
         },
         {
           "symbol": "npcspeech/BubbleDraw",
           "mode": "steer",
-          "at": "native/services/npcspeech/npcspeech.cpp:158"
+          "at": "native/services/npcspeech/npcspeech.cpp:184"
         }
       ],
       "writes": [
@@ -56,13 +56,13 @@
             "npcspeech/NpcBubble",
             "npcspeech/BubbleDraw"
           ],
-          "at": "native/services/npcspeech/npcspeech.cpp:158-159"
+          "at": "native/services/npcspeech/npcspeech.cpp:184-194"
         }
       ],
       "evidence": [
         "native/services/npcspeech/npcspeech.cpp:1-12",
-        "native/services/npcspeech/npcspeech.cpp:84-85",
-        "native/services/npcspeech/npcspeech.cpp:158-159"
+        "native/services/npcspeech/npcspeech.cpp:96-97",
+        "native/services/npcspeech/npcspeech.cpp:184-194"
       ],
       "confidence": "checked",
       "note": "an NPC's bubble line swapped, hidden or shown inside the game's bubble call"
@@ -78,7 +78,7 @@
         {
           "symbol": "npcdialog/DialogWindow",
           "mode": "steer",
-          "at": "native/services/npcspeech/npcspeech.cpp:506"
+          "at": "native/services/npcspeech/npcspeech.cpp:614"
         }
       ],
       "writes": [
@@ -87,11 +87,11 @@
           "via": [
             "npcdialog/DialogWindow"
           ],
-          "at": "native/services/npcspeech/npcspeech.cpp:506"
+          "at": "native/services/npcspeech/npcspeech.cpp:614"
         }
       ],
       "evidence": [
-        "native/services/npcspeech/npcspeech.cpp:506"
+        "native/services/npcspeech/npcspeech.cpp:614"
       ],
       "confidence": "checked",
       "note": "the dialogue window closed by Kiln"
@@ -107,7 +107,7 @@
         {
           "symbol": "npcdialog/DialogUpdate",
           "mode": "steer",
-          "at": "native/services/npcspeech/npcspeech.cpp:491"
+          "at": "native/services/npcspeech/npcspeech.cpp:593"
         }
       ],
       "writes": [
@@ -116,11 +116,11 @@
           "via": [
             "npcdialog/DialogUpdate"
           ],
-          "at": "native/services/npcspeech/npcspeech.cpp:491"
+          "at": "native/services/npcspeech/npcspeech.cpp:593"
         }
       ],
       "evidence": [
-        "native/services/npcspeech/npcspeech.cpp:491"
+        "native/services/npcspeech/npcspeech.cpp:593"
       ],
       "confidence": "checked",
       "note": "a Kiln line in the dialogue menu"
@@ -136,7 +136,7 @@
         {
           "symbol": "npcdialog/BuildTopics",
           "mode": "steer",
-          "at": "native/services/npcspeech/npcspeech.cpp:464"
+          "at": "native/services/npcspeech/npcspeech.cpp:566"
         }
       ],
       "writes": [
@@ -145,11 +145,11 @@
           "via": [
             "npcdialog/BuildTopics"
           ],
-          "at": "native/services/npcspeech/npcspeech.cpp:464"
+          "at": "native/services/npcspeech/npcspeech.cpp:566"
         }
       ],
       "evidence": [
-        "native/services/npcspeech/npcspeech.cpp:464"
+        "native/services/npcspeech/npcspeech.cpp:566"
       ],
       "confidence": "checked",
       "note": "Kiln topics added to the dialogue"
@@ -169,12 +169,12 @@
       "writes": [
         {
           "what": "the record's greeting voice-overs muted and put back",
-          "at": "native/services/npcspeech/npcspeech.cpp:92"
+          "at": "native/services/npcspeech/npcspeech.cpp:103"
         }
       ],
       "evidence": [
-        "native/services/npcspeech/npcspeech.cpp:92",
-        "native/services/npcspeech/npcspeech.cpp:8-10"
+        "native/services/npcspeech/npcspeech.cpp:103",
+        "native/services/npcspeech/npcspeech.cpp:9-11"
       ],
       "confidence": "checked",
       "note": "greeting voice-overs muted while an override is on"

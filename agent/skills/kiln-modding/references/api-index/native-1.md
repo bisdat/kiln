@@ -512,3 +512,12 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_eml_archive.h `KilnEmlArchiveApiV1.attribute_evaluate` @128 `0.2.12`
 - kiln_eml_archive.h `KilnEmlArchiveApiV1.error_copy` @136 `0.2.12` — since sfi -- pure immutable error transport, never IO/codec replay.
 - kiln_eml_archive.h `KilnEmlArchiveApiV1.error_release` @144 `0.2.12`
+
+## services/kiln_eml_startup.h
+### KilnEmlStartupApiV1 — 56 bytes
+- kiln_eml_startup.h `KilnEmlStartupApiV1.attach` @8 `0.2.12`
+- kiln_eml_startup.h `KilnEmlStartupApiV1.witness_wait` @16 `0.2.12`
+- kiln_eml_startup.h `KilnEmlStartupApiV1.witness_recheck` @24 `0.2.12`
+- kiln_eml_startup.h `KilnEmlStartupApiV1.native_terminal` @32 `0.2.12`
+- kiln_eml_startup.h `KilnEmlStartupApiV1.outcome` @40 `0.2.12`
+- kiln_eml_startup.h `KilnEmlStartupApiV1.published_identity` @48 `0.2.12`

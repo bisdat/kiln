@@ -9,14 +9,14 @@
     "native/core/abi/services/kiln_steamguard.h:20-30": "* with `size` covering",
     "native/core/abi/services/kiln_steamguard.h:26-29": "* Capability rows: `",
     "native/services/steamguard/steamguard.cpp:1-20": "// SPDX-License-Identifier",
-    "native/services/steamguard/steamguard.cpp:18-20": "// no \"off\" call: a latch",
-    "native/services/steamguard/steamguard.cpp:53": "constexpr uint64_t kDropReturn",
-    "native/services/steamguard/steamguard.cpp:60": "constexpr uint8_t kEntry[]",
-    "native/services/steamguard/steamguard.cpp:66": "const char kUnlockTextPrefix",
-    "native/services/steamguard/steamguard.cpp:134-140": "uint64_t KILN_CALL hk_report",
-    "native/services/steamguard/steamguard.cpp:165-190": "// Runs once, before",
-    "native/services/steamguard/steamguard.cpp:321": "const KilnSteamGuardApi",
-    "native/services/steamguard/steamguard.cpp:355-365": "bool bk_install(uintptr_t target) {",
-    "native/services/steamguard/steamguard.cpp:357": "if (!g_hook.install("
+    "native/services/steamguard/steamguard.cpp:19-21": "// no \"off\" call: a latch",
+    "native/services/steamguard/steamguard.cpp:57": "constexpr uint64_t kDropReturn",
+    "native/services/steamguard/steamguard.cpp:64": "constexpr uint8_t kEntry[]",
+    "native/services/steamguard/steamguard.cpp:70": "const char kUnlockTextPrefix",
+    "native/services/steamguard/steamguard.cpp:136-144": "// guard is on the call",
+    "native/services/steamguard/steamguard.cpp:169-194": "// Runs once, before",
+    "native/services/steamguard/steamguard.cpp:325": "const KilnSteamGuardApi",
+    "native/services/steamguard/steamguard.cpp:367-377": "bool bk_install(uintptr_t target) {",
+    "native/services/steamguard/steamguard.cpp:369": "auto sub = gf::steamguard::reportAchievements::before(g_owner, &on_report_before, kGuardPriority"
   }
 }

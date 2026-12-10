@@ -23,12 +23,12 @@
             "visuals/ResolveEquipmentVisuals",
             "visuals/ResolveSpawnEntityMid"
           ],
-          "at": "native/services/visuals/visuals.cpp:329"
+          "at": "native/services/visuals/visuals.cpp:358"
         }
       ],
       "evidence": [
         "native/core/abi/services/kiln_visuals.h:25",
-        "native/services/visuals/visuals.cpp:415",
+        "native/services/visuals/visuals.cpp:445",
         "managed/services/Kiln.Visuals/VisualsNative.cs:9"
       ],
       "confidence": "checked",
@@ -51,7 +51,7 @@
         {
           "symbol": "visuals/ResolveEquipmentVisuals",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:329"
+          "at": "native/services/visuals/visuals.cpp:358"
         }
       ],
       "writes": [
@@ -60,7 +60,7 @@
           "via": [
             "visuals/ResolveEquipmentVisuals"
           ],
-          "at": "native/services/visuals/visuals_core.cpp:419"
+          "at": "native/services/visuals/visuals_core.cpp:546"
         }
       ],
       "api": [
@@ -74,8 +74,8 @@
         "Visuals.ClearAllLocalPreview"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:152",
-        "native/services/visuals/visuals_core.cpp:419",
+        "native/services/visuals/visuals.cpp:181",
+        "native/services/visuals/visuals_core.cpp:546",
         "managed/services/Kiln.Visuals/Visuals.cs:32"
       ],
       "confidence": "checked",
@@ -98,7 +98,7 @@
         {
           "symbol": "visuals/ResolveSpawnEntityMid",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:362"
+          "at": "native/services/visuals/visuals.cpp:392"
         }
       ],
       "writes": [
@@ -107,7 +107,7 @@
           "via": [
             "visuals/ResolveSpawnEntityMid"
           ],
-          "at": "native/services/visuals/visuals_core.cpp:541"
+          "at": "native/services/visuals/visuals_core.cpp:561"
         }
       ],
       "api": [
@@ -115,8 +115,8 @@
         "Visuals.Set"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:157",
-        "native/services/visuals/visuals_core.cpp:541",
+        "native/services/visuals/visuals.cpp:188",
+        "native/services/visuals/visuals_core.cpp:561",
         "managed/services/Kiln.Visuals/Visuals.cs:35"
       ],
       "confidence": "checked",

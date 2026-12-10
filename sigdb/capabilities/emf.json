@@ -17,11 +17,11 @@
             "combat/AttrAdd",
             "combat/AttrFind"
           ],
-          "at": "native/services/abilities/abilities.cpp:3607-3611"
+          "at": "native/services/abilities/abilities.cpp:3622-3626"
         }
       ],
       "evidence": [
-        "native/services/abilities/abilities.cpp:3607-3611"
+        "native/services/abilities/abilities.cpp:3622-3626"
       ],
       "confidence": "checked",
       "note": "attributes read and added through the game's AttrFind/AttrAdd"
@@ -37,11 +37,11 @@
       "writes": [
         {
           "what": "an NPC commanded (go home, reset, follow)",
-          "at": "native/services/creatures/creatures.cpp:130-136"
+          "at": "native/services/creatures/creatures.cpp:127-133"
         }
       ],
       "evidence": [
-        "native/services/creatures/creatures.cpp:130-136"
+        "native/services/creatures/creatures.cpp:127-133"
       ],
       "confidence": "guess",
       "note": "NPC commands issued through the game's command functions"
@@ -57,7 +57,7 @@
         {
           "symbol": "emf/ClientOutboxFlush",
           "mode": "steer",
-          "at": "native/plugins/emf/src/api_net_client.cpp:213"
+          "at": "native/plugins/emf/src/api_net_client.cpp:209"
         }
       ],
       "writes": [
@@ -71,11 +71,11 @@
           "constants": [
             "emf/gc.chat"
           ],
-          "at": "native/plugins/emf/src/api_net_client.cpp:192-213"
+          "at": "native/plugins/emf/src/api_net_client.cpp:182-203"
         }
       ],
       "evidence": [
-        "native/plugins/emf/src/api_net_client.cpp:185-218",
+        "native/plugins/emf/src/api_net_client.cpp:175-208",
         "sigdb/symbols/client.d/emf-net.json:56"
       ],
       "confidence": "guess",
@@ -113,11 +113,11 @@
       "writes": [
         {
           "what": "an event record emitted into the per-job buffer",
-          "at": "native/services/gameplay/gameplay.cpp:541"
+          "at": "native/services/gameplay/gameplay.cpp:538"
         }
       ],
       "evidence": [
-        "native/services/gameplay/gameplay.cpp:538-544"
+        "native/services/gameplay/gameplay.cpp:535-541"
       ],
       "confidence": "guess",
       "note": "ECS events emitted into the job's event buffer"
@@ -140,9 +140,9 @@
         }
       ],
       "evidence": [
-        "native/core/src/boot.cpp:1048-1052",
+        "native/core/src/boot.cpp:1050-1054",
         "native/core/src/log.cpp:220-225",
-        "native/core/src/api.cpp:178-181"
+        "native/core/src/api.cpp:181-184"
       ],
       "confidence": "checked",
       "note": "AddLogListener is no read: it writes Kiln's callback into the game's listener list through the game's own function (no layout of Kiln's; the call shape rests on that function's bytes). The listener itself only records, but the registration is a write into the game: class 3."
@@ -173,11 +173,11 @@
       "writes": [
         {
           "what": "an entity created",
-          "at": "native/services/spawn/spawn.cpp:1755"
+          "at": "native/services/spawn/spawn.cpp:1758"
         }
       ],
       "evidence": [
-        "native/services/spawn/spawn.cpp:1755"
+        "native/services/spawn/spawn.cpp:1758"
       ],
       "confidence": "checked",
       "note": "entities spawned through the game's create path"
@@ -225,8 +225,8 @@
         "native/core/src/tick.cpp:614-631",
         "native/core/src/tick.cpp:821-836",
         "sigdb/symbols/server.json:38-47",
-        "native/services/saves/saves.cpp:1099-1100",
-        "native/services/decisions/decisions.cpp:596"
+        "native/services/saves/saves.cpp:1153",
+        "native/services/decisions/decisions.cpp:598"
       ],
       "confidence": "checked",
       "note": "Not a read: Kiln calls the game's task-group wait at points where the game itself does not (each step's Post, a world's stop), so the step's control flow changes and a task that never finishes would hang the world's thread there (the watchdog only logs). kiln.saves calls the same function, kiln.window_clock's windows and kiln.decisions need it."
@@ -241,11 +241,11 @@
       "writes": [
         {
           "what": "the tools UI's brush families extended",
-          "at": "native/services/tools/hooks/presentation.cpp:287-296"
+          "at": "native/services/tools/hooks/presentation.cpp:366-375"
         }
       ],
       "evidence": [
-        "native/services/tools/hooks/presentation.cpp:287-296"
+        "native/services/tools/hooks/presentation.cpp:366-375"
       ],
       "confidence": "guess",
       "note": "brush families shown in the tools' presentation"
@@ -259,8 +259,8 @@
       "producer": "core",
       "class": 1,
       "evidence": [
-        "native/services/world/world.cpp:70",
-        "native/services/queries/queries.cpp:295"
+        "native/services/world/world.cpp:67",
+        "native/services/queries/queries.cpp:298"
       ],
       "confidence": "checked",
       "note": "entities iterated (IterNext, CurrentEntityId): reads"

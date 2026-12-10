@@ -22,12 +22,12 @@
         {
           "symbol": "creatures/HandleCondition",
           "mode": "steer",
-          "at": "native/services/creatures/ai.cpp:146"
+          "at": "native/services/creatures/ai.cpp:140"
         },
         {
           "symbol": "creatures/SetState",
           "mode": "steer",
-          "at": "native/services/creatures/ai.cpp:147"
+          "at": "native/services/creatures/ai.cpp:140"
         }
       ],
       "writes": [
@@ -47,7 +47,7 @@
             "creatures/dyn.disabled_features",
             "creatures/tpl.enabled_features"
           ],
-          "at": "native/services/creatures/ai.cpp:140-150"
+          "at": "native/services/creatures/ai.cpp:133-143"
         }
       ],
       "api": [
@@ -55,8 +55,8 @@
         "CreatureControl"
       ],
       "evidence": [
-        "native/services/creatures/creatures.cpp:92-107",
-        "native/services/creatures/ai.cpp:140-150"
+        "native/services/creatures/creatures.cpp:94-109",
+        "native/services/creatures/ai.cpp:133-143"
       ],
       "confidence": "guess",
       "note": "the mid handlers' register changes were not read line by line; the feature words are the AI-off layer creature control relies on"
@@ -112,7 +112,7 @@
         "CreatureRules.Arsenal"
       ],
       "evidence": [
-        "native/services/creatures/creatures.cpp:115-119"
+        "native/services/creatures/creatures.cpp:114-118"
       ],
       "confidence": "checked",
       "note": "ArsenalFind called to look an arsenal up (a read)"
@@ -135,12 +135,12 @@
         {
           "symbol": "creatures/FindAttackBySequence",
           "mode": "steer",
-          "at": "native/services/creatures/rules.cpp:865"
+          "at": "native/services/creatures/rules.cpp:931"
         },
         {
           "symbol": "creatures/SetCurrentAttack",
           "mode": "steer",
-          "at": "native/services/creatures/rules.cpp:871"
+          "at": "native/services/creatures/rules.cpp:938"
         }
       ],
       "writes": [
@@ -158,15 +158,15 @@
             "creatures/ctx.arsenal",
             "creatures/ctx.dyn"
           ],
-          "at": "native/services/creatures/rules.cpp:859-874"
+          "at": "native/services/creatures/rules.cpp:920-935"
         }
       ],
       "api": [
         "CreatureRules.Attacks"
       ],
       "evidence": [
-        "native/services/creatures/rules.cpp:776-784",
-        "native/services/creatures/rules.cpp:859-874"
+        "native/services/creatures/rules.cpp:832-840",
+        "native/services/creatures/rules.cpp:920-935"
       ],
       "confidence": "checked"
     },
@@ -182,7 +182,7 @@
         "Creatures.IsReady"
       ],
       "evidence": [
-        "native/services/creatures/creatures.cpp:112-114"
+        "native/services/creatures/creatures.cpp:111-113"
       ],
       "confidence": "checked",
       "note": "the actor's ready bit read from its state word"
@@ -199,7 +199,7 @@
         "Creatures"
       ],
       "evidence": [
-        "native/services/creatures/creatures.cpp:119-129"
+        "native/services/creatures/creatures.cpp:117-127"
       ],
       "confidence": "checked",
       "note": "the game's type reflection read to name creature fields"
@@ -224,12 +224,12 @@
         {
           "symbol": "creatures/ConstraintEval",
           "mode": "steer",
-          "at": "native/services/creatures/rules.cpp:773"
+          "at": "native/services/creatures/rules.cpp:833"
         },
         {
           "symbol": "creatures/ActionExec",
           "mode": "steer",
-          "at": "native/services/creatures/rules.cpp:774"
+          "at": "native/services/creatures/rules.cpp:834"
         }
       ],
       "writes": [
@@ -243,14 +243,14 @@
             "creatures/ctx.dyn",
             "creatures/ctx.program"
           ],
-          "at": "native/services/creatures/rules.cpp:771-775"
+          "at": "native/services/creatures/rules.cpp:831-835"
         }
       ],
       "api": [
         "CreatureRules"
       ],
       "evidence": [
-        "native/services/creatures/rules.cpp:764-775"
+        "native/services/creatures/rules.cpp:827-838"
       ],
       "confidence": "guess",
       "note": "hook install sites are later in rules.cpp; the rules decide answers (steer)"
@@ -272,7 +272,7 @@
         "Creatures.Components"
       ],
       "evidence": [
-        "native/services/creatures/creatures.cpp:79-91"
+        "native/services/creatures/creatures.cpp:84-96"
       ],
       "confidence": "checked",
       "note": "component and template-component lookups through the entity map (reads)"
@@ -299,7 +299,7 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/creature-stats.json:5-28",
-        "native/services/creatures/stats.cpp:22-44",
+        "native/services/creatures/stats.cpp:23-45",
         "native/services/creatures/stats_values.h:20-53"
       ],
       "confidence": "checked",
@@ -317,8 +317,8 @@
         "Creatures"
       ],
       "evidence": [
-        "native/services/creatures/creatures.cpp:109-112",
-        "native/services/creatures/creatures.cpp:168"
+        "native/services/creatures/creatures.cpp:108-111",
+        "native/services/creatures/creatures.cpp:162"
       ],
       "confidence": "checked",
       "note": "the FSM transition table's address is kept in fn.transition_table and only logged (creatures.cpp:167); no code in native/services reads or writes through it"
@@ -348,7 +348,7 @@
           "constants": [
             "creatures/dyn.enabled_features"
           ],
-          "at": "native/services/creatures/ai.cpp:140-150"
+          "at": "native/services/creatures/ai.cpp:133-143"
         }
       ],
       "api": [
@@ -356,7 +356,7 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_creatures.h:27",
-        "native/services/creatures/creatures.cpp:71-131"
+        "native/services/creatures/creatures.cpp:77-137"
       ],
       "confidence": "guess",
       "note": "highest class of its table (creatures.ai)"

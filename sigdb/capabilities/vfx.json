@@ -64,7 +64,7 @@
           "via": [
             "vfx/CreateInstance"
           ],
-          "at": "native/services/vfx/game.cpp:611-639"
+          "at": "native/services/vfx/game.cpp:535-563"
         }
       ],
       "evidence": [
@@ -102,13 +102,13 @@
       "class": 1,
       "inputs": {
         "literals": [
-          "native/services/vfx/game.cpp:586-587 count limit is the u32 right before the map's count ([map+0x54] vs [map+0x50])"
+          "native/services/vfx/game.cpp:510-511 count limit is the u32 right before the map's count ([map+0x54] vs [map+0x50])"
         ]
       },
       "evidence": [
         "native/services/vfx/boot.cpp:909",
         "native/services/vfx/boot.cpp:1739",
-        "native/services/vfx/game.cpp:586-588"
+        "native/services/vfx/game.cpp:510-512"
       ],
       "confidence": "guess",
       "note": "the VFX resource budget read (count limit and state byte)"
@@ -124,7 +124,7 @@
         {
           "symbol": "vfx/CreateInstance",
           "mode": "steer",
-          "at": "native/services/vfx/game.cpp:603"
+          "at": "native/services/vfx/game.cpp:527"
         }
       ],
       "writes": [
@@ -141,15 +141,15 @@
             "vfx/map.count",
             "vfx/map.keys"
           ],
-          "at": "native/services/vfx/game.cpp:353-366"
+          "at": "native/services/vfx/game.cpp:243-257"
         }
       ],
       "api": [
         "Vfx.Play"
       ],
       "evidence": [
-        "native/services/vfx/game.cpp:353-366",
-        "native/services/vfx/game.cpp:572-608"
+        "native/services/vfx/game.cpp:243-257",
+        "native/services/vfx/game.cpp:498-534"
       ],
       "confidence": "checked",
       "note": "the guard looks the GUID up in the scene system's map (reads) and answers 0 instead of calling the game for an unknown one"
@@ -178,7 +178,7 @@
             "vfx/render.holder",
             "vfx/holder.scene"
           ],
-          "at": "native/services/vfx/game.cpp:484-488"
+          "at": "native/services/vfx/game.cpp:400-404"
         }
       ],
       "api": [
@@ -187,7 +187,7 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/vfx.json:262",
-        "native/services/vfx/game.cpp:632-635",
+        "native/services/vfx/game.cpp:551-554",
         "native/services/vfx/core.cpp:319-325",
         "native/services/vfx/core.cpp:709-729"
       ],
@@ -204,12 +204,12 @@
         {
           "symbol": "vfx/FxStart",
           "mode": "steer",
-          "at": "native/services/vfx/game.cpp:638"
+          "at": "native/services/vfx/game.cpp:556"
         },
         {
           "symbol": "vfx/FxUpdate",
           "mode": "steer",
-          "at": "native/services/vfx/game.cpp:639"
+          "at": "native/services/vfx/game.cpp:557"
         }
       ],
       "writes": [
@@ -220,12 +220,12 @@
             "vfx/FxStart",
             "vfx/FxUpdate"
           ],
-          "at": "native/services/vfx/game.cpp:611-639"
+          "at": "native/services/vfx/game.cpp:535-563"
         }
       ],
       "evidence": [
-        "native/services/vfx/game.cpp:611",
-        "native/services/vfx/game.cpp:638-639",
+        "native/services/vfx/game.cpp:535",
+        "native/services/vfx/game.cpp:552-558",
         "managed/services/Kiln.Vfx/VfxSlots.cs:22"
       ],
       "confidence": "guess",

@@ -22,12 +22,12 @@
             "players/KnowledgeQueuePush",
             "players/KnowledgeIndex"
           ],
-          "at": "native/services/quests/knowledge.cpp:2461-2486"
+          "at": "native/services/quests/knowledge.cpp:2459-2484"
         }
       ],
       "evidence": [
         "native/services/quests/kiln_knowledge.h:48",
-        "native/services/quests/knowledge.cpp:2456-2534"
+        "native/services/quests/knowledge.cpp:2454-2532"
       ],
       "confidence": "guess",
       "note": "knowledge reads, grants, revokes and holds (see the quests.* rows)"
@@ -47,15 +47,15 @@
       "writes": [
         {
           "what": "a survivor's bed assignment written on both sides (tracked)",
-          "at": "native/services/quests/survivors.cpp:97",
+          "at": "native/services/quests/survivors.cpp:100",
           "literals": [
-            "native/services/quests/survivors.cpp:92 hashed type names of the bed records (h_common, h_bed, h_saved, h_base)"
+            "native/services/quests/survivors.cpp:95 hashed type names of the bed records (h_common, h_bed, h_saved, h_base)"
           ]
         }
       ],
       "evidence": [
         "native/core/abi/services/kiln_survivors.h:55",
-        "native/services/quests/survivors.cpp:336-350"
+        "native/services/quests/survivors.cpp:332-346"
       ],
       "confidence": "guess",
       "note": "survivors: read, recruit, summon, assign; highest class the bed writes"
@@ -74,7 +74,7 @@
         ]
       },
       "evidence": [
-        "native/services/quests/roster.cpp:564"
+        "native/services/quests/roster.cpp:550"
       ],
       "confidence": "guess",
       "note": "a client's view of the roster"
@@ -98,11 +98,11 @@
           "via": [
             "quests/NpcRegistrySetUnlocks"
           ],
-          "at": "native/services/quests/roster.cpp:291"
+          "at": "native/services/quests/roster.cpp:278"
         }
       ],
       "evidence": [
-        "native/services/quests/roster.cpp:291"
+        "native/services/quests/roster.cpp:278"
       ],
       "confidence": "guess",
       "note": "Kiln's extra roster pages (quests.npc_pages)"
@@ -121,7 +121,7 @@
         ]
       },
       "evidence": [
-        "native/services/quests/roster.cpp:558"
+        "native/services/quests/roster.cpp:544"
       ],
       "confidence": "guess",
       "note": "the roster's room left (a read)"
@@ -140,7 +140,7 @@
         ]
       },
       "evidence": [
-        "native/services/quests/roster.cpp:557"
+        "native/services/quests/roster.cpp:543"
       ],
       "confidence": "guess",
       "note": "the NPC roster read"
@@ -178,11 +178,11 @@
             "keen::KnowledgeQueryDataType.SimpleCount",
             "keen::CompareOperator.Equals"
           ],
-          "at": "native/services/quests/native_pack.cpp:947"
+          "at": "native/services/quests/native_pack.cpp:948"
         }
       ],
       "evidence": [
-        "native/services/quests/native_pack.cpp:947"
+        "native/services/quests/native_pack.cpp:948"
       ],
       "confidence": "guess",
       "note": "quest and NPC data packs applied at boot into the game's data"
@@ -204,7 +204,7 @@
         {
           "symbol": "quests/KnowledgeApplyQueue",
           "mode": "steer",
-          "at": "native/services/quests/knowledge.cpp:2520"
+          "at": "native/services/quests/knowledge.cpp:2518"
         }
       ],
       "writes": [
@@ -213,12 +213,12 @@
           "via": [
             "quests/KnowledgeApplyQueue"
           ],
-          "at": "native/services/quests/knowledge.cpp:2520"
+          "at": "native/services/quests/knowledge.cpp:2518"
         }
       ],
       "evidence": [
-        "native/services/quests/knowledge.cpp:2489-2502",
-        "native/services/quests/knowledge.cpp:2518-2524"
+        "native/services/quests/knowledge.cpp:2487-2500",
+        "native/services/quests/knowledge.cpp:2516-2522"
       ],
       "confidence": "guess",
       "note": "revoke/set of knowledge and change events: the apply queue is hooked"
@@ -240,7 +240,7 @@
         {
           "symbol": "quests/KnowledgeInputPush",
           "mode": "steer",
-          "at": "native/services/quests/knowledge.cpp:2527"
+          "at": "native/services/quests/knowledge.cpp:2525"
         }
       ],
       "writes": [
@@ -249,12 +249,12 @@
           "via": [
             "quests/KnowledgeInputPush"
           ],
-          "at": "native/services/quests/knowledge.cpp:2527"
+          "at": "native/services/quests/knowledge.cpp:2525"
         }
       ],
       "evidence": [
-        "native/services/quests/knowledge.cpp:2506",
-        "native/services/quests/knowledge.cpp:2527"
+        "native/services/quests/knowledge.cpp:2504",
+        "native/services/quests/knowledge.cpp:2525"
       ],
       "confidence": "checked",
       "note": "client knowledge input vetoed (a mid hook at KnowledgeInputPush)"
@@ -276,7 +276,7 @@
         {
           "symbol": "quests/DialogLineFound",
           "mode": "steer",
-          "at": "native/services/quests/knowledge.cpp:2535"
+          "at": "native/services/quests/knowledge.cpp:2533"
         }
       ],
       "writes": [
@@ -285,12 +285,12 @@
           "via": [
             "quests/DialogLineFound"
           ],
-          "at": "native/services/quests/knowledge.cpp:2535"
+          "at": "native/services/quests/knowledge.cpp:2533"
         }
       ],
       "evidence": [
-        "native/services/quests/knowledge.cpp:2504",
-        "native/services/quests/knowledge.cpp:2535"
+        "native/services/quests/knowledge.cpp:2502",
+        "native/services/quests/knowledge.cpp:2533"
       ],
       "confidence": "checked",
       "note": "dialogue-line knowledge held (a mid hook at DialogLineFound)"
@@ -309,7 +309,7 @@
         ]
       },
       "evidence": [
-        "native/services/quests/knowledge.cpp:2502"
+        "native/services/quests/knowledge.cpp:2500"
       ],
       "confidence": "checked",
       "note": "journal queries evaluated with the game's QueryEval (a read)"
@@ -334,11 +334,11 @@
             "players/KnowledgeQueuePush",
             "players/KnowledgeIndex"
           ],
-          "at": "native/services/quests/knowledge.cpp:2461-2486"
+          "at": "native/services/quests/knowledge.cpp:2459-2484"
         }
       ],
       "evidence": [
-        "native/services/quests/knowledge.cpp:2461-2486"
+        "native/services/quests/knowledge.cpp:2459-2484"
       ],
       "confidence": "guess",
       "note": "the world's knowledge read and granted through the game's knowledge queue"
@@ -353,14 +353,14 @@
       "class": 1,
       "inputs": {
         "literals": [
-          "native/services/quests/roster.cpp:499 NpcResource stride 136"
+          "native/services/quests/roster.cpp:486 NpcResource stride 136"
         ],
         "capabilities": [
           "quests.knowledge"
         ]
       },
       "evidence": [
-        "native/services/quests/roster.cpp:494-498"
+        "native/services/quests/roster.cpp:481-485"
       ],
       "confidence": "guess",
       "note": "the NPC registry's layout read (npcs, version, state); the NpcResource stride 136 is compiled in"
@@ -380,12 +380,12 @@
       "writes": [
         {
           "what": "NPC body templates",
-          "at": "native/services/quests/native_pack.cpp:1049"
+          "at": "native/services/quests/native_pack.cpp:1050"
         }
       ],
       "evidence": [
-        "native/services/quests/native_pack.cpp:954",
-        "native/services/quests/native_pack.cpp:1049"
+        "native/services/quests/native_pack.cpp:955",
+        "native/services/quests/native_pack.cpp:1050"
       ],
       "confidence": "guess",
       "note": "NPC bodies of packs (templates registered at boot)"
@@ -407,17 +407,17 @@
         {
           "symbol": "quests/NpcIsUnlocked",
           "mode": "steer",
-          "at": "native/services/quests/roster.cpp:595"
+          "at": "native/services/quests/roster.cpp:582"
         },
         {
           "symbol": "quests/NpcRegistrySetUnlocks",
           "mode": "steer",
-          "at": "native/services/quests/roster.cpp:596"
+          "at": "native/services/quests/roster.cpp:586"
         },
         {
           "symbol": "quests/NpcEvalUnlocks",
           "mode": "steer",
-          "at": "native/services/quests/roster.cpp:597"
+          "at": "native/services/quests/roster.cpp:589"
         }
       ],
       "writes": [
@@ -429,12 +429,12 @@
             "quests/NpcIsUnlocked",
             "quests/NpcFind"
           ],
-          "at": "native/services/quests/roster.cpp:595-597"
+          "at": "native/services/quests/roster.cpp:582-584"
         }
       ],
       "evidence": [
-        "native/services/quests/roster.cpp:501-511",
-        "native/services/quests/roster.cpp:595-597"
+        "native/services/quests/roster.cpp:488-498",
+        "native/services/quests/roster.cpp:582-584"
       ],
       "confidence": "checked",
       "note": "the roster's second page: NPC unlock functions hooked so Kiln's NPCs unlock"
@@ -454,14 +454,14 @@
       "writes": [
         {
           "what": "a survivor's bed assignment written on both sides (tracked)",
-          "at": "native/services/quests/survivors.cpp:97",
+          "at": "native/services/quests/survivors.cpp:100",
           "literals": [
-            "native/services/quests/survivors.cpp:92 hashed type names of the bed records (h_common, h_bed, h_saved, h_base)"
+            "native/services/quests/survivors.cpp:95 hashed type names of the bed records (h_common, h_bed, h_saved, h_base)"
           ]
         }
       ],
       "evidence": [
-        "native/services/quests/survivors.cpp:347-349"
+        "native/services/quests/survivors.cpp:343-345"
       ],
       "confidence": "checked",
       "note": "two-sided tracked bed writes through the bed program"
@@ -477,14 +477,14 @@
       "writes": [
         {
           "what": "a survivor's bed assignment written on both sides (tracked)",
-          "at": "native/services/quests/survivors.cpp:97",
+          "at": "native/services/quests/survivors.cpp:100",
           "literals": [
-            "native/services/quests/survivors.cpp:92 hashed type names of the bed records (h_common, h_bed, h_saved, h_base)"
+            "native/services/quests/survivors.cpp:95 hashed type names of the bed records (h_common, h_bed, h_saved, h_base)"
           ]
         }
       ],
       "evidence": [
-        "native/services/quests/survivors.cpp:90-100"
+        "native/services/quests/survivors.cpp:93-103"
       ],
       "confidence": "guess",
       "note": "the bed assignment's layout: two-sided tracked bed writes use it"
@@ -502,7 +502,7 @@
         ]
       },
       "evidence": [
-        "native/services/quests/survivors.cpp:340"
+        "native/services/quests/survivors.cpp:336"
       ],
       "confidence": "checked",
       "note": "survivors read (kiln.knowledge's roster)"
@@ -523,11 +523,11 @@
       "writes": [
         {
           "what": "a survivor recruited (knowledge grant + item)",
-          "at": "native/services/quests/survivors.cpp:341"
+          "at": "native/services/quests/survivors.cpp:337"
         }
       ],
       "evidence": [
-        "native/services/quests/survivors.cpp:341"
+        "native/services/quests/survivors.cpp:337"
       ],
       "confidence": "checked",
       "note": "recruit: a knowledge grant, the registry's confirmation and a kiln.items tool"
@@ -548,11 +548,11 @@
       "writes": [
         {
           "what": "a survivor summoned home: kiln.creatures Reset or a kiln.spawn body, inside kiln.build base zones",
-          "at": "native/services/quests/survivors.cpp:342-343"
+          "at": "native/services/quests/survivors.cpp:338-339"
         }
       ],
       "evidence": [
-        "native/services/quests/survivors.cpp:342-343"
+        "native/services/quests/survivors.cpp:338-339"
       ],
       "confidence": "checked"
     },
@@ -582,7 +582,7 @@
             "quests/xplist.count",
             "quests/xplist.capacity"
           ],
-          "at": "native/services/quests/knowledge.cpp:590"
+          "at": "native/services/quests/knowledge.cpp:532"
         }
       ],
       "api": [
@@ -593,8 +593,8 @@
       "evidence": [
         "sigdb/symbols/server.d/quests.json:302-312",
         "sigdb/symbols/server.d/quests.json:543-554",
-        "native/services/quests/knowledge.cpp:544-609",
-        "native/services/quests/knowledge.cpp:636-647"
+        "native/services/quests/knowledge.cpp:486-551",
+        "native/services/quests/knowledge.cpp:578-589"
       ],
       "confidence": "checked",
       "note": "KnowledgeGrantOptions.SuppressExperience and KnowledgeCatchUpOptions.SuppressExperience; kiln.knowledge refuses them while the feature is off (t_submit, t_catchup_start)"
@@ -618,7 +618,7 @@
       "evidence": [
         "sigdb/symbols/server.d/quests.json:313-334",
         "sigdb/symbols/server.d/quests.json:555-564",
-        "native/services/quests/knowledge.cpp:2281-2307"
+        "native/services/quests/knowledge.cpp:2279-2305"
       ],
       "confidence": "checked",
       "note": "the static world and player knowledge maps' id lists (GameKnowledgeResource), read"
@@ -678,7 +678,7 @@
             "quests/KnowledgeApplyQueue",
             "quests/KnowledgeApplyOp"
           ],
-          "at": "native/services/quests/knowledge.cpp:792"
+          "at": "native/services/quests/knowledge.cpp:734"
         }
       ],
       "api": [
@@ -686,9 +686,9 @@
         "KnowledgeCatchUp"
       ],
       "evidence": [
-        "native/services/quests/knowledge.cpp:700-789",
-        "native/services/quests/knowledge.cpp:2351-2370",
-        "native/services/quests/knowledge.cpp:2414-2427",
+        "native/services/quests/knowledge.cpp:642-731",
+        "native/services/quests/knowledge.cpp:2349-2368",
+        "native/services/quests/knowledge.cpp:2412-2425",
         "native/services/quests/share_core.h:1"
       ],
       "confidence": "checked",
@@ -713,7 +713,7 @@
         {
           "symbol": "quests/KnowledgeApplyPlayer",
           "mode": "steer",
-          "at": "native/services/quests/knowledge.cpp:2626"
+          "at": "native/services/quests/knowledge.cpp:2624"
         }
       ],
       "writes": [
@@ -727,7 +727,7 @@
             "quests/xplist.count",
             "quests/xplist.capacity"
           ],
-          "at": "native/services/quests/knowledge.cpp:943"
+          "at": "native/services/quests/knowledge.cpp:906"
         }
       ],
       "api": [
@@ -736,11 +736,11 @@
         "KnowledgeShareStatus.WithheldEvents"
       ],
       "evidence": [
-        "native/services/quests/knowledge.cpp:818-849",
-        "native/services/quests/knowledge.cpp:2383-2411",
-        "native/services/quests/knowledge.cpp:2414-2427",
-        "native/services/quests/knowledge.cpp:895-927",
-        "native/services/quests/knowledge.cpp:1855-1894",
+        "native/services/quests/knowledge.cpp:760-791",
+        "native/services/quests/knowledge.cpp:2381-2409",
+        "native/services/quests/knowledge.cpp:2412-2425",
+        "native/services/quests/knowledge.cpp:836-868",
+        "native/services/quests/knowledge.cpp:1853-1892",
         "managed/services/Kiln.Quests/KnowledgeEvents.cs:222-352"
       ],
       "confidence": "checked",
@@ -763,12 +763,12 @@
         {
           "symbol": "quests/QuestReward",
           "mode": "observe",
-          "at": "native/services/quests/knowledge.cpp:2825"
+          "at": "native/services/quests/knowledge.cpp:2849"
         },
         {
           "symbol": "quests/QuestRewardPaid",
           "mode": "steer",
-          "at": "native/services/quests/knowledge.cpp:2824"
+          "at": "native/services/quests/knowledge.cpp:2846"
         }
       ],
       "writes": [
@@ -781,7 +781,7 @@
             "quests/qreward.amount",
             "quests/qreward.stride"
           ],
-          "at": "native/services/quests/knowledge.cpp:1037"
+          "at": "native/services/quests/knowledge.cpp:1007"
         }
       ],
       "api": [
@@ -792,9 +792,9 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/quests.json:533-542",
-        "native/services/quests/knowledge.cpp:990-1079",
-        "native/services/quests/knowledge.cpp:2770-2785",
-        "native/services/quests/knowledge.cpp:2822-2832"
+        "native/services/quests/knowledge.cpp:959-1048",
+        "native/services/quests/knowledge.cpp:2774-2789",
+        "native/services/quests/knowledge.cpp:2844-2854"
       ],
       "confidence": "checked",
       "note": "kiln.knowledge's hooks on trigger_quest_rewards' payment helper, installed at load; the entry ids of paid rewards go to kiln.progression for PlayerExperienceGainedEvent.QuestEntryId"
@@ -817,7 +817,7 @@
         {
           "symbol": "quests/QuestRewardPaid",
           "mode": "steer",
-          "at": "native/services/quests/knowledge.cpp:1018"
+          "at": "native/services/quests/knowledge.cpp:987"
         }
       ],
       "writes": [
@@ -831,7 +831,7 @@
             "quests/qreward.amount",
             "quests/qreward.stride"
           ],
-          "at": "native/services/quests/knowledge.cpp:1037"
+          "at": "native/services/quests/knowledge.cpp:1007"
         }
       ],
       "api": [
@@ -841,10 +841,10 @@
         "ExperienceWithheldEvent"
       ],
       "evidence": [
-        "native/services/quests/knowledge.cpp:990-1079",
-        "native/services/quests/knowledge.cpp:2602-2625",
-        "native/services/quests/knowledge.cpp:2679-2683",
-        "native/services/players/progression.cpp:1357-1386"
+        "native/services/quests/knowledge.cpp:959-1048",
+        "native/services/quests/knowledge.cpp:2600-2623",
+        "native/services/quests/knowledge.cpp:2686-2690",
+        "native/services/players/progression.cpp:1329-1358"
       ],
       "confidence": "checked",
       "note": "off (symbol-missing) without quests.quest_rewards, faulted when its hooks failed or a reward list did not read; while off, experience_guard refuses quest entry ids (and every id before the journal is read)"
@@ -886,7 +886,7 @@
           "enums": [
             "keen::ecs::AttributeFlags.Initialized"
           ],
-          "at": "native/services/quests/flame.cpp:306"
+          "at": "native/services/quests/flame.cpp:298"
         }
       ],
       "api": [
@@ -894,10 +894,10 @@
         "WorldProgress.Flame"
       ],
       "evidence": [
-        "native/services/quests/flame.cpp:183-205",
-        "native/services/quests/flame.cpp:269-328",
-        "native/services/quests/flame.cpp:639-701",
-        "native/services/quests/flame.cpp:703-720"
+        "native/services/quests/flame.cpp:181-203",
+        "native/services/quests/flame.cpp:261-320",
+        "native/services/quests/flame.cpp:631-693",
+        "native/services/quests/flame.cpp:695-712"
       ],
       "confidence": "checked",
       "note": "since 0.2.0-dev.32.15 the attribute and progress layouts are read by name (kiln.types) and AttrFind's result and AttributeInfo's slot are captured; any of them missing turns the flame off with a reason in flame_status, nothing is written"

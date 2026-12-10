@@ -49,7 +49,7 @@
         {
           "what": "the engine's thread-registry lock word taken Shared by CAS (current + 1) and released (InterlockedDecrement) around the dedicated server's view of the registered Scene (ecs_view, resolve_owners); a client's view takes no lock",
           "literals": [
-            "native/services/engine/memory_win.cpp:55 0x7fffffff (the shared-count bound of the lock word)"
+            "native/services/engine/memory_win.cpp:56 0x7fffffff (the shared-count bound of the lock word)"
           ],
           "at": "native/services/engine/resolve.cpp:128-140",
           "engineProfile": [
@@ -67,7 +67,7 @@
         "native/services/engine/engine.cpp:93-111",
         "native/services/engine/resolve.cpp:125-140",
         "native/services/engine/resolve.cpp:226",
-        "native/services/engine/memory_win.cpp:49-62"
+        "native/services/engine/memory_win.cpp:50-63"
       ],
       "confidence": "checked",
       "note": "Available when the matched profile has the owners and ECS read sections. copy() only reads (SEH). ecs_view() on the dedicated server is not a pure read: resolve_owners takes the game's registry lock word Shared by CAS at a profile offset for the traversal and releases it, so the row is a layout-dependent write (the same lock word kiln.internal.engine's gate takes). Every value comes from the exact-exe profile, so no automatic port enables it."
@@ -93,7 +93,7 @@
         {
           "what": "the Scene write gate: registry/Scene lock words, gated copies to engine memory, the engine's change tracker (kiln.internal.engine ecs_gate_*)",
           "literals": [
-            "native/services/engine/memory_win.cpp:67 0x80000000 (the engine lock word's exclusive value)"
+            "native/services/engine/memory_win.cpp:68 0x80000000 (the engine lock word's exclusive value)"
           ],
           "at": "native/services/engine/gate.cpp:333-339",
           "engineProfile": [
@@ -212,8 +212,8 @@
         {
           "what": "the engine's thread-registry lock word (taken Shared by CAS) and the server Scene lock word (taken Exclusive by CAS to 0x80000000), at profile offsets from the image and the Scene owner (ecs_gate_acquire; released in gate_release)",
           "literals": [
-            "native/services/engine/memory_win.cpp:67 0x80000000 (the engine lock word's exclusive value)",
-            "native/services/engine/memory_win.cpp:55 0x7fffffff (the shared-count bound of the lock word)"
+            "native/services/engine/memory_win.cpp:68 0x80000000 (the engine lock word's exclusive value)",
+            "native/services/engine/memory_win.cpp:56 0x7fffffff (the shared-count bound of the lock word)"
           ],
           "at": "native/services/engine/gate.cpp:269-277",
           "engineProfile": [
@@ -230,7 +230,7 @@
         {
           "what": "the engine's own ECS change tracker called for an entity/component (image + tracker RVA, guard bytes compared first; ecs_gate_track_change)",
           "literals": [
-            "native/services/engine/memory_win.cpp:91 tracker-call-shape (manager, context, entity, index, 0)"
+            "native/services/engine/memory_win.cpp:92 tracker-call-shape (manager, context, entity, index, 0)"
           ],
           "at": "native/services/engine/gate.cpp:342-351",
           "engineProfile": [
@@ -263,7 +263,7 @@
         "native/services/engine/engine.cpp:299-317",
         "native/services/engine/gate.cpp:269-277",
         "native/services/engine/gate.cpp:333-351",
-        "native/services/engine/memory_win.cpp:49-93",
+        "native/services/engine/memory_win.cpp:50-94",
         "native/services/engine/resource_guard.cpp:126",
         "native/services/engine/invoke.cpp:204"
       ],

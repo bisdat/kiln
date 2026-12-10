@@ -22,17 +22,17 @@
         {
           "symbol": "speed/SeqClock",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:344"
+          "at": "native/services/combat/action_speed.cpp:368"
         },
         {
           "symbol": "speed/GraphBind",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:346"
+          "at": "native/services/combat/action_speed.cpp:373"
         },
         {
           "symbol": "speed/GraphEval",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:347"
+          "at": "native/services/combat/action_speed.cpp:375"
         }
       ],
       "writes": [
@@ -59,17 +59,17 @@
             "keen::ranged_weapon::WeaponType.Bow"
           ],
           "literals": [
-            "native/services/combat/action_speed.cpp:932-933 seq.time must be 0x180; seq.modrm a [reg+disp32] form of rsi/rdi"
+            "native/services/combat/action_speed.cpp:988-989 seq.time must be 0x180; seq.modrm a [reg+disp32] form of rsi/rdi"
           ],
-          "at": "native/services/combat/action_speed.cpp:344-347"
+          "at": "native/services/combat/action_speed.cpp:368-378"
         }
       ],
       "api": [
         "ActionSpeed"
       ],
       "evidence": [
-        "native/services/combat/action_speed.cpp:925-939",
-        "native/services/combat/action_speed.cpp:337-357"
+        "native/services/combat/action_speed.cpp:979-993",
+        "native/services/combat/action_speed.cpp:361-381"
       ],
       "confidence": "checked",
       "note": "since 0.2.0-dev.32.16 the routes' trigger and weapon type numbers come from kiln.types by name (action_speed.cpp on_ready): a missing name leaves only the actions it names at the game's timing, with a note in the status"
@@ -95,14 +95,14 @@
           "constants": [
             "speed/graph.client_actor"
           ],
-          "at": "native/services/combat/action_speed.cpp:940-945"
+          "at": "native/services/combat/action_speed.cpp:996-1001"
         }
       ],
       "api": [
         "ActionSpeed"
       ],
       "evidence": [
-        "native/services/combat/action_speed.cpp:940-948"
+        "native/services/combat/action_speed.cpp:996-1004"
       ],
       "confidence": "guess",
       "note": "the presentation part reuses the graph links with the client actor's slot; the hook body's client branch was not read"
@@ -146,7 +146,7 @@
         "Combat.ActorState"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:2966-2972"
+        "native/services/combat/combat.cpp:2996-3002"
       ],
       "confidence": "checked",
       "note": "the game's state test's override layer (flags, on/off) read instead of the raw state bits; a read"
@@ -168,15 +168,15 @@
         {
           "symbol": "combat/AttrChangeRecord",
           "mode": "observe",
-          "at": "native/services/combat/combat.cpp:3041"
+          "at": "native/services/combat/combat.cpp:3080"
         }
       ],
       "api": [
         "Combat.OnHeal"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3018",
-        "native/services/combat/combat.cpp:1020-1027"
+        "native/services/combat/combat.cpp:3097",
+        "native/services/combat/combat.cpp:1063-1069"
       ],
       "confidence": "checked",
       "note": "reads rbx/r13/r14 (attribute, before, after) for health rises and records them; no register is changed. kAttrHealth (0x8EB84995, combat_internal.h:25) is a compiled-in attribute hash"
@@ -229,7 +229,7 @@
         {
           "symbol": "speed/BowTiming",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:351"
+          "at": "native/services/combat/action_speed.cpp:420"
         }
       ],
       "writes": [
@@ -244,15 +244,15 @@
           "enums": [
             "keen::ranged_weapon::WeaponType.Bow"
           ],
-          "at": "native/services/combat/action_speed.cpp:351"
+          "at": "native/services/combat/action_speed.cpp:420"
         }
       ],
       "api": [
         "ActionSpeed"
       ],
       "evidence": [
-        "native/services/combat/action_speed.cpp:949-955",
-        "native/services/combat/action_speed.cpp:351"
+        "native/services/combat/action_speed.cpp:1005-1011",
+        "native/services/combat/action_speed.cpp:420"
       ],
       "confidence": "checked",
       "note": "since 0.2.0-dev.32.16 Bow comes from kiln.types by name (action_speed.cpp on_ready): without it the bow keeps the game's durations"
@@ -269,7 +269,7 @@
         "Combat.OnDeath"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3000-3003"
+        "native/services/combat/combat.cpp:3032-3035"
       ],
       "confidence": "checked",
       "note": "walks the game's event queue blocks (evq.*) and the actor state for deaths; reads only. Since 0.2.0-dev.32.16 the death record's size and its dead entity id come from kiln.types at on_ready: without them only death events are off",
@@ -300,12 +300,12 @@
         {
           "symbol": "combat/FallCheck",
           "mode": "steer",
-          "at": "native/services/combat/combat.cpp:3035"
+          "at": "native/services/combat/combat.cpp:3069"
         },
         {
           "symbol": "combat/FallStore",
           "mode": "steer",
-          "at": "native/services/combat/combat.cpp:3036"
+          "at": "native/services/combat/combat.cpp:3067"
         }
       ],
       "writes": [
@@ -322,17 +322,17 @@
             "combat/fall.pct2"
           ],
           "literals": [
-            "native/services/combat/combat.cpp:3013 fall.pct must be 0xC, fall.frame a disp8 0x80..0xFF"
+            "native/services/combat/combat.cpp:3047 fall.pct must be 0xC, fall.frame a disp8 0x80..0xFF"
           ],
-          "at": "native/services/combat/combat.cpp:995-1000"
+          "at": "native/services/combat/combat.cpp:1038-1043"
         }
       ],
       "api": [
         "Combat.OnFall"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3005-3016",
-        "native/services/combat/combat.cpp:958-1000"
+        "native/services/combat/combat.cpp:3037-3048",
+        "native/services/combat/combat.cpp:1001-1043"
       ],
       "confidence": "checked"
     },
@@ -357,12 +357,12 @@
         {
           "symbol": "combat/HitConclusion",
           "mode": "steer",
-          "at": "native/services/combat/combat.cpp:3048"
+          "at": "native/services/combat/combat.cpp:3090"
         },
         {
           "symbol": "combat/ApplyHit",
           "mode": "steer",
-          "at": "native/services/combat/combat.cpp:3052"
+          "at": "native/services/combat/combat.cpp:3097"
         }
       ],
       "writes": [
@@ -404,10 +404,10 @@
             "keen::ecs::HitEventFlags.ForceInterrupt"
           ],
           "literals": [
-            "native/services/combat/combat.cpp:2997-3005 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)",
+            "native/services/combat/combat.cpp:3029-3037 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)",
             "native/services/combat/combat_internal.h:34-40 HitOffsets: position +0x6C, normal +0x78, direction +0x84, permission source +0xA8, stamina +0xC0, aggro +0xC8, reaction +0xE0, push back +0xE2, target faction +0xF0 (uncaptured; the entity ids are captured, the transforms reflected)"
           ],
-          "at": "native/services/combat/combat.cpp:622-636"
+          "at": "native/services/combat/combat.cpp:635-649"
         }
       ],
       "api": [
@@ -415,12 +415,12 @@
         "Combat.Damage"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:2994-3006",
-        "native/services/combat/combat.cpp:3053-3058",
-        "native/services/combat/combat.cpp:622-636",
+        "native/services/combat/combat.cpp:3026-3038",
+        "native/services/combat/combat.cpp:3101-3106",
+        "native/services/combat/combat.cpp:635-649",
         "native/services/combat/combat_internal.h:29-40",
-        "native/services/combat/combat.cpp:2498-2550",
-        "native/services/combat/combat.cpp:3208-3245"
+        "native/services/combat/combat.cpp:2540-2592",
+        "native/services/combat/combat.cpp:3259-3296"
       ],
       "confidence": "checked",
       "note": "since 0.2.0-dev.32.16 the entity ids come from @combat/HitConclusion.entities (inputs of this row only); Kiln's own damage requests also need the HitCandidate transforms and HitEventFlags bits from kiln.types (read at on_ready): without them damage() refuses alone and the hooks stay on"
@@ -486,27 +486,27 @@
         {
           "symbol": "speed/ContactWriter",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:380"
+          "at": "native/services/combat/action_speed.cpp:415"
         },
         {
           "symbol": "speed/ImpactContacts",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:381"
+          "at": "native/services/combat/action_speed.cpp:417"
         },
         {
           "symbol": "speed/HandSlots",
           "mode": "observe",
-          "at": "native/services/combat/action_speed.cpp:382"
+          "at": "native/services/combat/action_speed.cpp:420"
         },
         {
           "symbol": "speed/ColliderCreate",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:383"
+          "at": "native/services/combat/action_speed.cpp:423"
         },
         {
           "symbol": "speed/ColliderMove",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:384"
+          "at": "native/services/combat/action_speed.cpp:426"
         }
       ],
       "writes": [
@@ -537,8 +537,8 @@
         "ActionSpeed"
       ],
       "evidence": [
-        "native/services/combat/action_speed.cpp:359-389",
-        "native/services/combat/action_speed.cpp:894-908",
+        "native/services/combat/action_speed.cpp:394-424",
+        "native/services/combat/action_speed.cpp:945-959",
         "native/services/combat/sampler_bind.h:71-79"
       ],
       "confidence": "guess",
@@ -564,7 +564,7 @@
         {
           "site": "kiln.abilities Before attachments on the impact natives isEnemy/isFriend/filterFriends",
           "mode": "steer",
-          "at": "native/services/combat/hostility.cpp:186"
+          "at": "native/services/combat/hostility.cpp:194"
         }
       ],
       "writes": [
@@ -583,10 +583,10 @@
             "combat/pvp.acc_hierarchy"
           ],
           "literals": [
-            "native/services/combat/hostility.cpp:389 pvp.ctx_impact must be 0x40, pvp.root_field 4",
+            "native/services/combat/hostility.cpp:387 pvp.ctx_impact must be 0x40, pvp.root_field 4",
             "native/services/combat/hostility_core.h:33 kExpectedEnemyMask 0xF67E (the faction leaves are asked and must answer this)"
           ],
-          "at": "native/services/combat/hostility.cpp:186-202"
+          "at": "native/services/combat/hostility.cpp:194-210"
         }
       ],
       "api": [
@@ -594,8 +594,8 @@
       ],
       "evidence": [
         "native/services/combat/hostility.cpp:1-10",
-        "native/services/combat/hostility.cpp:379-408",
-        "native/services/combat/hostility.cpp:186"
+        "native/services/combat/hostility.cpp:376-405",
+        "native/services/combat/hostility.cpp:194"
       ],
       "confidence": "checked",
       "note": "since 0.2.0-dev.32.16 the impact variable's value offset comes from @combat/pvp.IsEnemy.args (the game's own isEnemy): without it these answers stay the game's"
@@ -620,7 +620,7 @@
         {
           "site": "kiln.abilities Before attachments on filterFaction/hasFaction",
           "mode": "steer",
-          "at": "native/services/combat/hostility.cpp:186"
+          "at": "native/services/combat/hostility.cpp:194"
         }
       ],
       "writes": [
@@ -630,7 +630,7 @@
             "combat/pvp.FilterFaction",
             "combat/pvp.HasFaction"
           ],
-          "at": "native/services/combat/hostility.cpp:186-202",
+          "at": "native/services/combat/hostility.cpp:194-210",
           "literals": []
         }
       ],
@@ -638,7 +638,7 @@
         "PlayerHostility"
       ],
       "evidence": [
-        "native/services/combat/hostility.cpp:405-406"
+        "native/services/combat/hostility.cpp:411-412"
       ],
       "confidence": "checked"
     },
@@ -662,7 +662,7 @@
         {
           "symbol": "combat/RegenAdd",
           "mode": "steer",
-          "at": "native/services/combat/combat.cpp:3039"
+          "at": "native/services/combat/combat.cpp:3075"
         }
       ],
       "writes": [
@@ -672,15 +672,15 @@
             "combat/RegenAdd",
             "combat/AttrAdd"
           ],
-          "at": "native/services/combat/combat.cpp:1016"
+          "at": "native/services/combat/combat.cpp:1059"
         }
       ],
       "api": [
         "Combat.OnHeal"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3017",
-        "native/services/combat/combat.cpp:1003-1018"
+        "native/services/combat/combat.cpp:3051",
+        "native/services/combat/combat.cpp:1046-1060"
       ],
       "confidence": "checked"
     },
@@ -750,7 +750,7 @@
         {
           "site": "kiln.abilities Before attachment on applyBuff",
           "mode": "steer",
-          "at": "native/services/combat/shelter.cpp:561"
+          "at": "native/services/combat/shelter.cpp:563"
         }
       ],
       "writes": [
@@ -770,16 +770,16 @@
           ],
           "literals": [
             "native/services/combat/shelter_core.h:268-269 kBuffArgTarget=1, ImpactVariable stride 24 and offsetInBytes +0x0e (the captures must equal these)",
-            "native/services/combat/shelter.cpp:568 ctx_data must be 0x10, applied 1"
+            "native/services/combat/shelter.cpp:569 ctx_data must be 0x10, applied 1"
           ],
-          "at": "native/services/combat/shelter.cpp:561-571"
+          "at": "native/services/combat/shelter.cpp:563-573"
         }
       ],
       "api": [
         "Shelter"
       ],
       "evidence": [
-        "native/services/combat/shelter.cpp:549-579"
+        "native/services/combat/shelter.cpp:550-580"
       ],
       "confidence": "checked"
     },
@@ -810,16 +810,16 @@
             "keen::FactionType.PlayerAlly"
           ],
           "literals": [
-            "native/services/combat/combat.cpp:2997-2999 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)"
+            "native/services/combat/combat.cpp:3029-3031 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)"
           ],
-          "at": "native/services/combat/combat.cpp:3254"
+          "at": "native/services/combat/combat.cpp:3308"
         }
       ],
       "api": [
         "VillagerGuard"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3253-3260",
+        "native/services/combat/combat.cpp:3307-3314",
         "native/services/content/villagercombat.hpp:38"
       ],
       "confidence": "checked",
@@ -852,9 +852,9 @@
             "combat/hit.size"
           ],
           "literals": [
-            "native/services/combat/combat.cpp:2997-2999 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)"
+            "native/services/combat/combat.cpp:3029-3031 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)"
           ],
-          "at": "native/services/combat/combat.cpp:2975-2999"
+          "at": "native/services/combat/combat.cpp:3004-3028"
         }
       ],
       "api": [
@@ -862,7 +862,7 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_combat.h:29",
-        "native/services/combat/combat.cpp:2955-3025"
+        "native/services/combat/combat.cpp:2994-3064"
       ],
       "confidence": "checked"
     },
@@ -894,10 +894,10 @@
             "combat/pvp.acc_hierarchy"
           ],
           "literals": [
-            "native/services/combat/hostility.cpp:387 pvp.ctx_impact must be 0x40, pvp.root_field 4",
+            "native/services/combat/hostility.cpp:385 pvp.ctx_impact must be 0x40, pvp.root_field 4",
             "native/services/combat/hostility_core.h:33 kExpectedEnemyMask 0xF67E (the faction leaves are asked and must answer this)"
           ],
-          "at": "native/services/combat/hostility.cpp:186-202"
+          "at": "native/services/combat/hostility.cpp:194-210"
         }
       ],
       "evidence": [
@@ -966,9 +966,9 @@
             "speed/graph.server_actor"
           ],
           "literals": [
-            "native/services/combat/action_speed.cpp:932-933 seq.time must be 0x180; seq.modrm a [reg+disp32] form of rsi/rdi"
+            "native/services/combat/action_speed.cpp:988-989 seq.time must be 0x180; seq.modrm a [reg+disp32] form of rsi/rdi"
           ],
-          "at": "native/services/combat/action_speed.cpp:344-347"
+          "at": "native/services/combat/action_speed.cpp:368-378"
         }
       ],
       "evidence": [
@@ -999,9 +999,9 @@
             "combat/hit.health_change"
           ],
           "literals": [
-            "native/services/combat/combat.cpp:2997-2999 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)"
+            "native/services/combat/combat.cpp:3029-3031 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)"
           ],
-          "at": "native/services/combat/combat.cpp:3254"
+          "at": "native/services/combat/combat.cpp:3308"
         }
       ],
       "evidence": [
@@ -1030,7 +1030,7 @@
         }
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:1201-1204",
+        "native/services/combat/combat.cpp:1243-1246",
         "native/services/content/villagercombat.hpp:38-41"
       ],
       "confidence": "guess",
@@ -1057,7 +1057,7 @@
           "via": [
             "combat/ApplyHit"
           ],
-          "at": "native/services/combat/combat.cpp:712",
+          "at": "native/services/combat/combat.cpp:725",
           "constants": [
             "combat/hit.health_change",
             "combat/hit.flags",

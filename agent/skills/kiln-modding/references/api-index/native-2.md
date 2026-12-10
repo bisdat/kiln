@@ -2,15 +2,6 @@
 
 One line per row: header, `Table.row`, @offset, mod API, comment (native.md says more).
 
-## services/kiln_eml_startup.h
-### KilnEmlStartupApiV1 — 56 bytes
-- kiln_eml_startup.h `KilnEmlStartupApiV1.attach` @8 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.witness_wait` @16 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.witness_recheck` @24 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.native_terminal` @32 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.outcome` @40 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.published_identity` @48 `0.2.12`
-
 ## services/kiln_eml_values.h — service `kiln.eml.values`
 ### KilnEmlValuesApiV1 — 144 bytes
 - kiln_eml_values.h `KilnEmlValuesApiV1.arena_create` @8 `0.2.12` — Returns a creator-host CONTROL lease, not the public identity.arena ID.
@@ -138,6 +129,28 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_gate_actions.h `KilnGateActionsApi.find` @16 `0.2.33` — one action by name ("creatureState.damage") or, with name empty, by its field handle (out->size set).
 - kiln_gate_actions.h `KilnGateActionsApi.receipt_json` @24 `0.2.33` — one call's receipt as JSON (what the game did), kept as long as the ticket's result (10 minutes, or until...
 - kiln_gate_actions.h `KilnGateActionsApi.records_json` @32 `0.2.33` — the action records: {"actions": [{"action", "who", "calls", "noted", "refused", "pending", "lastStep"...
+
+## services/kiln_gate_functions.h — service `kiln.gate.functions`
+### KilnGateFunctionsApi — 160 bytes
+- kiln_gate_functions.h `KilnGateFunctionsApi.find` @8 `upcoming` — Lookup and enumeration (any thread).
+- kiln_gate_functions.h `KilnGateFunctionsApi.find_by_symbol` @16 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.info` @24 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.count` @32 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.at` @40 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.tap_info` @48 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.subscribe` @56 `upcoming` — Owner-scoped entry and tap subscriptions.
+- kiln_gate_functions.h `KilnGateFunctionsApi.subscribe_tap` @64 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.unsubscribe` @72 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.revoke_owner` @80 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.call` @88 `upcoming` — Invocation through the registry (runs through the active fake or real target).
+- kiln_gate_functions.h `KilnGateFunctionsApi.call_original` @96 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.set_fake` @104 `upcoming` — Offline / host testing seams.
+- kiln_gate_functions.h `KilnGateFunctionsApi.clear_fake` @112 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.invoke_hook_for_test` @120 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.trigger_tap_for_test` @128 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.resolve_address` @136 `upcoming` — Diagnostics and reporting (any thread).
+- kiln_gate_functions.h `KilnGateFunctionsApi.report_json` @144 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.call_ex` @152 `upcoming` — Extended invocation (v1 tail append; check header.size >= offsetof(call_ex) + sizeof(call_ex)): - flags ==...
 
 ## services/kiln_gemcraft.h — service `kiln.gemcraft`
 ### KilnGemcraftApi — 120 bytes
@@ -516,12 +529,3 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_pets.h `KilnPetsApi.withdraw` @88 `0.2.33` — Two-phase protection loss, phase 1: every row is marked ProtectionLost at once (and stays guarded); new...
 - kiln_pets.h `KilnPetsApi.state_publish` @96 `0.2.33` — since 0.2.0-dev.32 round 3, the Gate (appended; check header.size >= offsetof(KilnPetsApi, state_noted) +...
 - kiln_pets.h `KilnPetsApi.state_noted` @104 `0.2.33`
-
-## services/kiln_pins.h — service `kiln.pins`
-### KilnPinsApi — 56 bytes
-- kiln_pins.h `KilnPinsApi.status` @8 `0.2.35` — UNAVAILABLE on a dedicated server or with no supported personal-pin capability; fills diagnostics for a...
-- kiln_pins.h `KilnPinsApi.snapshot` @16 `0.2.35` — Copies one consistent published snapshot. *count is the total required, not the number copied.
-- kiln_pins.h `KilnPinsApi.subscribe` @24 `0.2.35` — No initial replay: obtain the initial state from snapshot.
-- kiln_pins.h `KilnPinsApi.unsubscribe` @32 `0.2.35` — Waits for a callback running elsewhere; inside its own callback, removes it without waiting on itself.
-- kiln_pins.h `KilnPinsApi.create` @40 `0.2.35` — Both queue calls copy their inputs and return immediately.
-- kiln_pins.h `KilnPinsApi.remove` @48 `0.2.35`

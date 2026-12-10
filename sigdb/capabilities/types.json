@@ -20,11 +20,11 @@
         "native/core/abi/services/kiln_types.h:27",
         "native/core/abi/services/kiln_types.h:124-145",
         "native/services/types/scan.h:67-70",
-        "native/services/types/types.cpp:409",
-        "native/services/types/types.cpp:500",
-        "native/services/types/types.cpp:601-603",
-        "native/services/types/types.cpp:648",
-        "native/services/types/types.cpp:866-871"
+        "native/services/types/types.cpp:459",
+        "native/services/types/types.cpp:550",
+        "native/services/types/types.cpp:651-653",
+        "native/services/types/types.cpp:698",
+        "native/services/types/types.cpp:916-921"
       ],
       "confidence": "checked",
       "note": "The reflection by name: types, fields, enum values, sizes, components, events, systems' names and the ECS registry, read from the game's type table through compiled-in TypeMetadata offsets (inputs.literals: a read's literals; the type dump of a new build is made by the same scan, so a moved offset shows there as missing types). Split 12-01 from the writes the same table serves: each write member checks its own row in code and answers KILN_ERR_UNAVAILABLE without it, so those rows carry them: system_set_enabled (and the Gate's systemEnabled action through it), system_hook and profile check g_systems_ok (types.systems, class 3); event_post, event_post_by and the Gate's postEvent go through prepare_event, which checks g_events_ok (types.events, class 4; event_each, a read, too). system_release_owner and system_unhook only take back what that owner set (nothing while types.systems is off). An available table therefore lets a caller read reflection only; rows that write through layouts they look up here name those layouts in their own writes.",
@@ -56,8 +56,8 @@
             "world.storage"
           ],
           "literals": [
-            "native/services/types/types.cpp:111 kStreamStride 0x48, kStreamCount 8, kPosters 0x70 (the stream table, its count and the posters pointer)",
-            "native/services/types/types.cpp:971 the streams start 0x28 after the captured displacement",
+            "native/services/types/types.cpp:115 kStreamStride 0x48, kStreamCount 8, kPosters 0x70 (the stream table, its count and the posters pointer)",
+            "native/services/types/types.cpp:1031 the streams start 0x28 after the captured displacement",
             "native/services/types/runtime.h:111 a stream's element stride at +0x14",
             "native/services/types/runtime.h:112-113 a poster's buffer +0, capacity +8, used count +0x10",
             "native/services/types/runtime.h:118-120 the event record layout (hash +0, size +6, payload +8)"
@@ -70,9 +70,9 @@
         "GameEvents.Each"
       ],
       "evidence": [
-        "native/services/types/types.cpp:965-972",
-        "native/services/types/types.cpp:646-670",
-        "native/services/types/types.cpp:683-700",
+        "native/services/types/types.cpp:1025-1032",
+        "native/services/types/types.cpp:696-720",
+        "native/services/types/types.cpp:733-750",
         "native/services/types/runtime.h:106-123"
       ],
       "confidence": "checked",
@@ -92,7 +92,7 @@
         ]
       },
       "evidence": [
-        "native/services/types/types.cpp:55"
+        "native/services/types/types.cpp:58"
       ],
       "confidence": "guess",
       "note": "impact names read"
@@ -109,7 +109,7 @@
         {
           "symbol": "types/ProgramRunner",
           "mode": "steer",
-          "at": "native/services/types/types.cpp:948"
+          "at": "native/services/types/types.cpp:1000"
         }
       ],
       "writes": [
@@ -118,14 +118,14 @@
           "via": [
             "types/ProgramRunner"
           ],
-          "at": "native/services/types/types.cpp:499-513"
+          "at": "native/services/types/types.cpp:549-563"
         }
       ],
       "evidence": [
-        "native/services/types/types.cpp:940-950",
-        "native/services/types/types.cpp:409",
-        "native/services/types/types.cpp:500",
-        "native/services/types/types.cpp:601-603"
+        "native/services/types/types.cpp:990-1000",
+        "native/services/types/types.cpp:459",
+        "native/services/types/types.cpp:550",
+        "native/services/types/types.cpp:651-653"
       ],
       "confidence": "guess",
       "note": "the game's program runner detoured for kiln.types' system switches and hooks and for kiln.world wraps (never installed when SET is loaded); kiln.types' table members that steer systems are this row's (split from the kiln.types row 12-01)",

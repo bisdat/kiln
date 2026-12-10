@@ -35,18 +35,18 @@
             "queries/query.space_v"
           ],
           "literals": [
-            "native/services/queries/path.cpp:30 kQuerySize 0x110",
+            "native/services/queries/path.cpp:33 kQuerySize 0x110",
             "native/services/queries/path_core.h:32 audited query layout {0x10,0x1c,0x48,0x54,0xbb,0x36,0xf4,0xfc,0x100,0x104}"
           ],
-          "at": "native/services/queries/path.cpp:135-155"
+          "at": "native/services/queries/path.cpp:137-157"
         }
       ],
       "api": [
         "KilnQueriesApi"
       ],
       "evidence": [
-        "native/services/queries/queries.cpp:441-467",
-        "native/services/queries/path.cpp:135-155"
+        "native/services/queries/queries.cpp:446-472",
+        "native/services/queries/path.cpp:137-157"
       ],
       "confidence": "checked",
       "note": "The table's ray and origin members only read; its path members create and destroy game path queries (queries.path, class 4). No hooks. Without world.lifecycle the service does not register. Its rows (queries.voxel_ray, queries.path, queries.overlap_origins and the managed compositions) depend on it, not the reverse; its class is that of queries.path."
@@ -70,7 +70,7 @@
       "evidence": [
         "managed/services/Kiln.Queries/QueriesCapabilities.cs:51",
         "managed/services/Kiln.Queries/Queries.cs:39-43",
-        "native/services/queries/queries.cpp:93"
+        "native/services/queries/queries.cpp:96"
       ],
       "confidence": "checked",
       "note": "A downward voxel ray; nothing beyond queries.voxel_ray. Reported by Kiln.Queries (ServiceCaps.Static); kiln.queries lowers it with the ray. ServerOnly in the API."
@@ -208,8 +208,8 @@
       ],
       "evidence": [
         "managed/services/Kiln.Queries/QueriesCapabilities.cs:54",
-        "native/services/queries/queries.cpp:295-319",
-        "native/services/queries/queries.cpp:420-423"
+        "native/services/queries/queries.cpp:298-322",
+        "native/services/queries/queries.cpp:424-427"
       ],
       "confidence": "checked",
       "note": "kiln.world find(CurrentTransform) and position() per entity; read only. kiln.queries also honors a capability hold on this row."
@@ -233,12 +233,12 @@
           "queries.voxel_ray"
         ],
         "literals": [
-          "native/services/queries/path.cpp:30 kResultSize 0x28 (GetPathQueryResult's out record must fit)",
+          "native/services/queries/path.cpp:33 kResultSize 0x28 (GetPathQueryResult's out record must fit)",
           "native/services/queries/path_core.h:47 result record: count at +8, counter >= 0x20, counter width 2 or 4",
-          "native/services/queries/path.cpp:187 points pointer at out+0",
+          "native/services/queries/path.cpp:189 points pointer at out+0",
           "native/services/queries/path_core.h:55 RawPoint 16 bytes",
-          "native/services/queries/path.cpp:119 job realm 0 only",
-          "native/services/queries/path.cpp:193 PathfindingResult 1 = found"
+          "native/services/queries/path.cpp:121 job realm 0 only",
+          "native/services/queries/path.cpp:195 PathfindingResult 1 = found"
         ]
       },
       "writes": [
@@ -261,14 +261,14 @@
             "queries/job.realm"
           ],
           "literals": [
-            "native/services/queries/path.cpp:30 kQuerySize 0x110",
+            "native/services/queries/path.cpp:33 kQuerySize 0x110",
             "native/services/queries/path_core.h:32 audited query layout {0x10,0x1c,0x48,0x54,0xbb,0x36,0xf4,0xfc,0x100,0x104}",
-            "native/services/queries/path.cpp:140 anchor u32 at +0",
-            "native/services/queries/path.cpp:143 target type 2 = UseClosestTargetNodeAsFallback",
-            "native/services/queries/path.cpp:145 moves 1 = walk only",
-            "native/services/queries/path.cpp:164-165 start vertical search from the creature profile, or 4; target vertical search 4"
+            "native/services/queries/path.cpp:142 anchor u32 at +0",
+            "native/services/queries/path.cpp:145 target type 2 = UseClosestTargetNodeAsFallback",
+            "native/services/queries/path.cpp:147 moves 1 = walk only",
+            "native/services/queries/path.cpp:166-167 start vertical search from the creature profile, or 4; target vertical search 4"
           ],
-          "at": "native/services/queries/path.cpp:135-155"
+          "at": "native/services/queries/path.cpp:137-157"
         },
         {
           "what": "the game's path query destroyed through the command buffer after its result is read (or its owner is gone)",
@@ -281,7 +281,7 @@
             "queries/pathresult.counter",
             "queries/pathresult.result"
           ],
-          "at": "native/services/queries/path.cpp:210-217"
+          "at": "native/services/queries/path.cpp:212-219"
         }
       ],
       "api": [
@@ -290,11 +290,11 @@
         "Queries.CancelPath"
       ],
       "evidence": [
-        "native/services/queries/path.cpp:254-288",
-        "native/services/queries/path.cpp:301-316",
-        "native/services/queries/path.cpp:135-188",
+        "native/services/queries/path.cpp:256-290",
+        "native/services/queries/path.cpp:302-317",
+        "native/services/queries/path.cpp:137-190",
         "native/services/queries/path_core.h:29-53",
-        "native/services/queries/seh.cpp:101-123"
+        "native/services/queries/path.cpp:138-213"
       ],
       "confidence": "checked",
       "note": "At cb12eff7 the result byte is NOT read at a fixed out[0x24]: it comes from the sigdb constant queries/pathresult.result (server 27054986 moved it to +0x22), validated by path_result_layout; what stays compiled in is the record shape (count +8, counter >= 0x20, width 2/4, buffer 0x28) and the audited query layout array, which refuses any other capture. The program runs through kiln.world (singletons ecs::PathGridSystem, ecs::VoxelGrid, ecs::ColliderSystem; other-read CurrentTransform, SpawnTime). No hooks."
@@ -328,10 +328,10 @@
             "queries/query.moves"
           ],
           "literals": [
-            "native/services/queries/path.cpp:30 kQuerySize 0x110",
+            "native/services/queries/path.cpp:33 kQuerySize 0x110",
             "native/services/queries/path_core.h:32 audited query layout {0x10,0x1c,0x48,0x54,0xbb,0x36,0xf4,0xfc,0x100,0x104}"
           ],
-          "at": "native/services/queries/path.cpp:135-155"
+          "at": "native/services/queries/path.cpp:137-157"
         }
       ],
       "api": [
@@ -340,7 +340,7 @@
       "evidence": [
         "managed/services/Kiln.Queries/QueriesCapabilities.cs:53",
         "managed/services/Kiln.Queries/Paths.cs:51-62",
-        "native/services/queries/path.cpp:58-61"
+        "native/services/queries/path.cpp:60-63"
       ],
       "confidence": "checked"
     },
@@ -358,7 +358,7 @@
         ],
         "literals": [
           "native/services/queries/ray.h:13 kRayMinLengthBits 0x1e3ce508 (compared with the sigdb constant and the game's bytes)",
-          "native/services/queries/queries.cpp:239 VoxelRay options {realm,0,1,1}",
+          "native/services/queries/queries.cpp:242 VoxelRay options {realm,0,1,1}",
           "native/services/queries/ray.h:65 hit record flags at +0x12/+0x13/+0x14",
           "native/services/queries/ray.h:70 hit material +0x0c, voxel +0x10",
           "native/services/queries/ray.h:14 kHitBytes 32"
@@ -368,11 +368,11 @@
         "Queries.RaycastVoxels"
       ],
       "evidence": [
-        "native/services/queries/queries.cpp:106-125",
-        "native/services/queries/queries.cpp:239-244",
+        "native/services/queries/queries.cpp:109-128",
+        "native/services/queries/queries.cpp:242-247",
         "native/services/queries/ray.h:13-14",
         "native/services/queries/ray.h:64-75",
-        "native/services/queries/seh.cpp:24-26"
+        "native/services/queries/queries.cpp:246"
       ],
       "confidence": "checked",
       "note": "Calls the game's VoxelRay, which reads the voxel grid and fills Kiln's own 32-byte hit buffer; the grid box is read through the captured grid constants. The hit record offsets and the options bytes are compiled in."
@@ -400,7 +400,7 @@
         {
           "symbol": "queries/WaterServerUpdate",
           "mode": "observe",
-          "at": "native/services/queries/water.cpp:77-83"
+          "at": "native/services/queries/water.cpp:74-79"
         }
       ],
       "api": [
@@ -412,8 +412,8 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/queries-water.json:5-32",
-        "native/services/queries/water.cpp:283-324",
-        "native/services/queries/seh.cpp:33-42"
+        "native/services/queries/water.cpp:294-335",
+        "native/services/queries/water.cpp:320"
       ],
       "confidence": "checked",
       "note": "The update hook only notes the GameServer and its thread before calling the game's update unchanged. The answer is the game's in-water test (queries/WaterInside, a read) called on the tick thread only when it is the update's thread, between updates; otherwise OtherThread. This row only reads; the game's water writes are queries.water_write (since 0.2.0-dev.32.17), under the same gate. Town Portals 2.0.4 (GreeneyeDS / Greeneye0, MIT) showed both sites."
@@ -442,14 +442,14 @@
         ],
         "literals": [
           "native/services/queries/water_core.h:106 the simulation's area: 0 <= world + origin * cell < size * cell per axis (InArea's test and ClearBox's clamp, decompiled); origin and size each read as the game's movsd reads them, x then y",
-          "native/services/queries/water.cpp:194 the server's water pointer is a handle whose first 8 bytes are the simulation (every pattern's mov reg,[rcx])"
+          "native/services/queries/water.cpp:192 the server's water pointer is a handle whose first 8 bytes are the simulation (every pattern's mov reg,[rcx])"
         ]
       },
       "hooks": [
         {
           "symbol": "queries/WaterServerUpdate",
           "mode": "observe",
-          "at": "native/services/queries/water.cpp:77-83"
+          "at": "native/services/queries/water.cpp:74-79"
         }
       ],
       "writes": [
@@ -467,7 +467,7 @@
             "native/services/queries/water_core.h:163 Add's error byte at +0 (pinned by Add's pattern, mov [rbx],al): 0 done, 2 out of memory, 3 not active; any other code turns the row off",
             "native/services/queries/water_core.h:79 Kiln's 64-byte scratch for Add's Result (checked against queries/water.add_added at start)"
           ],
-          "at": "native/services/queries/water.cpp:336"
+          "at": "native/services/queries/water.cpp:351"
         },
         {
           "what": "water removed at a point: the game's own Remove (the can's fill), after the game's InArea",
@@ -478,7 +478,7 @@
           "literals": [
             "native/services/queries/water_core.h:28 position as i64[3] of 32.32 fixed metres"
           ],
-          "at": "native/services/queries/water.cpp:358"
+          "at": "native/services/queries/water.cpp:374"
         },
         {
           "what": "the water in a box cleared: the game's own ClearBox (the flame altar's Remove water), the box clamped to the simulation's area first",
@@ -494,7 +494,7 @@
           "literals": [
             "native/services/queries/water_core.h:119 ClearBox's box f32[8] {min xyz, 0, max xyz, 0}, 16-byte aligned (pinned by its pattern: movaps [rdx], movaps [rdx+0x10])"
           ],
-          "at": "native/services/queries/water.cpp:374"
+          "at": "native/services/queries/water.cpp:391"
         }
       ],
       "api": [
@@ -504,8 +504,8 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/water-write.json:5-97",
-        "native/services/queries/water.cpp:326-379",
-        "native/services/queries/seh.cpp:44-77",
+        "native/services/queries/water.cpp:341-394",
+        "native/services/queries/water.cpp:351-391",
         "native/services/queries/water_core.h:128-155"
       ],
       "confidence": "checked",
@@ -545,7 +545,7 @@
         {
           "symbol": "queries/ResetBoundsSet",
           "mode": "observe",
-          "at": "native/services/queries/ground.cpp:90-94"
+          "at": "native/services/queries/ground.cpp:88-90"
         }
       ],
       "api": [
@@ -553,8 +553,8 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/queries-ground.json:6-11",
-        "native/services/queries/ground.cpp:76-118",
-        "native/services/queries/ground.cpp:224-243",
+        "native/services/queries/ground.cpp:74-116",
+        "native/services/queries/ground.cpp:221-240",
         "native/services/queries/ground_core.h:53-87"
       ],
       "confidence": "checked",
@@ -585,8 +585,8 @@
           "keen::ecs::ServerProgressSystem.progressLevel"
         ],
         "literals": [
-          "native/services/queries/ground.cpp:289 FogSample's not-loaded byte at the answer's +0 (pinned by @queries/FogSample.unloaded: mov byte [rsi], 1)",
-          "native/services/queries/ground.cpp:279 position as i64[3] of 32.32 fixed metres (as the reader's queries/WaterInside; FogSample's pattern reads [r8], [r8+8], [r8+0x10])"
+          "native/services/queries/ground.cpp:287 FogSample's not-loaded byte at the answer's +0 (pinned by @queries/FogSample.unloaded: mov byte [rsi], 1)",
+          "native/services/queries/ground.cpp:276 position as i64[3] of 32.32 fixed metres (as the reader's queries/WaterInside; FogSample's pattern reads [r8], [r8+8], [r8+0x10])"
         ]
       },
       "api": [
@@ -594,8 +594,8 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/queries-ground.json:12-31",
-        "native/services/queries/ground.cpp:245-291",
-        "native/services/queries/seh.cpp:79-88",
+        "native/services/queries/ground.cpp:242-288",
+        "native/services/queries/ground.cpp:277",
         "native/services/queries/ground_core.h:31-37"
       ],
       "confidence": "checked",

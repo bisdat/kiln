@@ -79,12 +79,12 @@
         {
           "symbol": "world/RegisterAllPrograms",
           "mode": "steer",
-          "at": "native/services/world/programs.cpp:938"
+          "at": "native/services/world/programs.cpp:953"
         },
         {
           "symbol": "types/ProgramRunner",
           "mode": "observe",
-          "at": "native/services/world/wraps.cpp:939"
+          "at": "native/services/world/wraps.cpp:945"
         }
       ],
       "writes": [
@@ -106,7 +106,7 @@
             "native/services/world/wraps.h:14 kEntryUpdateAt 0x28",
             "native/services/world/teleport.cpp:26 Teleport size 80"
           ],
-          "at": "native/services/world/world.cpp:506",
+          "at": "native/services/world/world.cpp:489",
           "layouts": [
             "keen::ecs::DynamicAggro@size",
             "keen::ecs::SelectedTargets@size"
@@ -118,7 +118,7 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_world.h:48",
-        "native/services/world/world.cpp:464-513"
+        "native/services/world/world.cpp:447-496"
       ],
       "confidence": "checked",
       "note": "The highest class of its table: an available table admits every member; the per-path detail is in the rows (world.programs, world.queue, world.teleport, systems.wraps, world.tracked_writes, world.ecs_write, world.named_write, kiln.internal.world.aitarget). It does not register at all when neither world.entities nor world.programs resolved."
@@ -178,15 +178,15 @@
           "literals": [
             "native/services/world/world_internal.h:60 EngineDesc 0x188 (program descriptor layout compiled in; only flags/interval/names offsets are checked against sigdb)"
           ],
-          "at": "native/services/world/programs.cpp:849-858"
+          "at": "native/services/world/programs.cpp:863-872"
         }
       ],
       "api": [
         "Systems.Define"
       ],
       "evidence": [
-        "native/services/world/wraps.cpp:863-871",
-        "native/services/world/world.cpp:473",
+        "native/services/world/wraps.cpp:877-885",
+        "native/services/world/world.cpp:456",
         "managed/services/Kiln.Systems/Define.cs:155-180"
       ],
       "confidence": "checked"
@@ -248,16 +248,16 @@
             "native/services/world/wraps.h:14 kEntryUpdateAt 0x28 (the entry's update pointer)",
             "native/services/world/game_programs.cpp:31 kEntryName 0x10"
           ],
-          "at": "native/services/world/wraps.cpp:683-703"
+          "at": "native/services/world/wraps.cpp:705-725"
         }
       ],
       "api": [
         "Systems.Wrap"
       ],
       "evidence": [
-        "native/services/world/wraps.cpp:6-10",
-        "native/services/world/wraps.cpp:683-703",
-        "native/services/world/wraps.cpp:838-846",
+        "native/services/world/wraps.cpp:7-11",
+        "native/services/world/wraps.cpp:705-725",
+        "native/services/world/wraps.cpp:852-860",
         "native/services/world/wraps.h:14"
       ],
       "confidence": "checked",
@@ -290,13 +290,13 @@
             "native/services/world/wraps.h:14 kEntryUpdateAt 0x28 (the entry's update pointer)",
             "native/services/world/game_programs.cpp:31 kEntryName 0x10"
           ],
-          "at": "native/services/world/wraps.cpp:683-703"
+          "at": "native/services/world/wraps.cpp:705-725"
         }
       ],
       "evidence": [
-        "native/services/world/wraps.cpp:471-477",
-        "native/services/world/wraps.cpp:848-860",
-        "native/services/world/wraps.cpp:1190-1197"
+        "native/services/world/wraps.cpp:493-499",
+        "native/services/world/wraps.cpp:862-874",
+        "native/services/world/wraps.cpp:1206-1213"
       ],
       "confidence": "checked",
       "note": "Unavailable (wrong side) on a dedicated server."
@@ -324,17 +324,17 @@
           "literals": [
             "native/services/world/wraps.h:14 kEntryUpdateAt 0x28 (the entry's update pointer)",
             "native/services/world/game_programs.cpp:31 kEntryName 0x10",
-            "native/services/world/wraps.cpp:133 prediction StepPrograms skips engine bits 0x1, 0x10, 0x40"
+            "native/services/world/wraps.cpp:139 prediction StepPrograms skips engine bits 0x1, 0x10, 0x40"
           ],
-          "at": "native/services/world/wraps.cpp:683-703"
+          "at": "native/services/world/wraps.cpp:705-725"
         }
       ],
       "api": [
         "Systems.PredictionCapability"
       ],
       "evidence": [
-        "native/services/world/wraps.cpp:469-477",
-        "native/services/world/wraps.cpp:1165-1171"
+        "native/services/world/wraps.cpp:491-499",
+        "native/services/world/wraps.cpp:1181-1187"
       ],
       "confidence": "checked"
     },
@@ -362,15 +362,15 @@
             "native/services/world/wraps.h:14 kEntryUpdateAt 0x28 (the entry's update pointer)",
             "native/services/world/game_programs.cpp:31 kEntryName 0x10"
           ],
-          "at": "native/services/world/wraps.cpp:683-703"
+          "at": "native/services/world/wraps.cpp:705-725"
         }
       ],
       "api": [
         "Systems.WrapTyped"
       ],
       "evidence": [
-        "native/services/world/wraps.cpp:454",
-        "native/services/world/wraps.cpp:838-846",
+        "native/services/world/wraps.cpp:476",
+        "native/services/world/wraps.cpp:852-860",
         "managed/services/Kiln.Systems/Systems.cs:182-194"
       ],
       "confidence": "checked",
@@ -386,9 +386,9 @@
       "class": 1,
       "evidence": [
         "sigdb/symbols/server.d/world.json:620",
-        "native/services/world/writes.cpp:564-569",
-        "native/services/world/writes.cpp:447-459",
-        "native/services/world/writes.cpp:855"
+        "native/services/world/writes.cpp:571-576",
+        "native/services/world/writes.cpp:456-468",
+        "native/services/world/writes.cpp:862"
       ],
       "confidence": "checked",
       "note": "Reads the registry's saved and replicated bit sets for a component index; only reported back as KILN_WORLD_WROTE_SAVED/REPLICATED flags on a tracked write's result, never used to choose a write."
@@ -425,8 +425,8 @@
         }
       ],
       "evidence": [
-        "native/services/world/world.cpp:76",
-        "native/services/world/world.cpp:194",
+        "native/services/world/world.cpp:73",
+        "native/services/world/world.cpp:175",
         "native/services/world/teleport.cpp:136-143"
       ],
       "confidence": "checked",
@@ -465,7 +465,7 @@
         {
           "what": "on a dedicated server each view takes the engine's thread-registry lock word Shared (CAS increment, then decrement) for its traversal (kiln.internal.engine ecs_view)",
           "literals": [
-            "native/services/engine/memory_win.cpp:55 0x7fffffff (shared-count bound of the lock word)"
+            "native/services/engine/memory_win.cpp:56 0x7fffffff (shared-count bound of the lock word)"
           ],
           "at": "native/services/engine/resolve.cpp:130-140",
           "engineProfile": [
@@ -509,7 +509,7 @@
         {
           "what": "compare-exchange of bytes of an untracked plain component of the server world, under the engine's Scene write gate, restored on fault; the component's location comes from the profile's ECS layout, its size must equal kiln.types' reflected size and every reflected field must be plain",
           "literals": [
-            "native/services/engine/memory_win.cpp:67 0x80000000 (Scene lock word exclusive value)"
+            "native/services/engine/memory_win.cpp:68 0x80000000 (Scene lock word exclusive value)"
           ],
           "at": "native/services/world/ecs_write_hold.cpp:127",
           "engineProfile": [
@@ -552,9 +552,9 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/world.json:588",
-        "native/services/world/world.cpp:129",
-        "native/services/world/world.cpp:192",
-        "native/services/queries/queries.cpp:305"
+        "native/services/world/world.cpp:109",
+        "native/services/world/world.cpp:173",
+        "native/services/queries/queries.cpp:308"
       ],
       "confidence": "checked",
       "note": "Walks the storage's entity map and the components registry for a component hash; read only."
@@ -581,7 +581,7 @@
         {
           "what": "a view or snapshot of a named plain-data service is taken inside the engine's write gate: the registry lock word Shared and the Scene lock word Exclusive (CAS) for the hold",
           "literals": [
-            "native/services/engine/memory_win.cpp:67 0x80000000 (Scene lock word exclusive value)"
+            "native/services/engine/memory_win.cpp:68 0x80000000 (Scene lock word exclusive value)"
           ],
           "at": "native/services/engine/gate.cpp:269-277",
           "engineProfile": [
@@ -625,7 +625,7 @@
         {
           "what": "compare-exchange of a named plain-data service's bytes (a contract of the profile's serviceLayout: key, type hash, size) under the engine's write gate",
           "literals": [
-            "native/services/engine/memory_win.cpp:67 0x80000000 (Scene lock word exclusive value)"
+            "native/services/engine/memory_win.cpp:68 0x80000000 (Scene lock word exclusive value)"
           ],
           "at": "native/services/world/named_services.cpp:326-354",
           "engineProfile": [
@@ -657,8 +657,8 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/world.json:520",
-        "native/services/world/world.cpp:72",
-        "native/services/world/world.cpp:127-129"
+        "native/services/world/world.cpp:69",
+        "native/services/world/world.cpp:107-109"
       ],
       "confidence": "checked",
       "note": "Reads the components/templates registries and the entity map to name components; read only."
@@ -673,8 +673,8 @@
       "class": 1,
       "evidence": [
         "sigdb/symbols/server.d/world.json:543",
-        "native/services/world/world.cpp:74",
-        "native/services/world/programs.cpp:895-906"
+        "native/services/world/world.cpp:71",
+        "native/services/world/programs.cpp:909-920"
       ],
       "confidence": "checked",
       "note": "Reads the event type map of a world to list its event types; read only."
@@ -689,8 +689,8 @@
       "class": 1,
       "evidence": [
         "sigdb/symbols/server.d/world.json:534",
-        "native/services/world/world.cpp:73",
-        "native/services/world/world.cpp:154-162"
+        "native/services/world/world.cpp:70",
+        "native/services/world/world.cpp:134-142"
       ],
       "confidence": "checked",
       "note": "Reads the singleton name map (generic keen hash map fields); read only."
@@ -743,7 +743,7 @@
         {
           "symbol": "world/RegisterAllPrograms",
           "mode": "steer",
-          "at": "native/services/world/programs.cpp:938"
+          "at": "native/services/world/programs.cpp:953"
         }
       ],
       "writes": [
@@ -761,9 +761,9 @@
           ],
           "literals": [
             "native/services/world/world_internal.h:60 EngineDesc 0x188 (program descriptor layout compiled in; only flags/interval/names offsets are checked against sigdb)",
-            "native/services/world/programs.cpp:776 world+0 finalized byte (table closed)"
+            "native/services/world/programs.cpp:790 world+0 finalized byte (table closed)"
           ],
-          "at": "native/services/world/programs.cpp:849-858"
+          "at": "native/services/world/programs.cpp:863-872"
         }
       ],
       "api": [
@@ -771,10 +771,10 @@
         "EcsPrograms"
       ],
       "evidence": [
-        "native/services/world/world.cpp:78-81",
-        "native/services/world/world.cpp:143-150",
-        "native/services/world/programs.cpp:769-858",
-        "native/services/world/programs.cpp:938",
+        "native/services/world/world.cpp:170",
+        "native/services/world/world.cpp:123-130",
+        "native/services/world/programs.cpp:783-872",
+        "native/services/world/programs.cpp:953",
         "native/services/world/world_internal.h:46-63"
       ],
       "confidence": "checked",
@@ -809,17 +809,17 @@
           ],
           "literals": [
             "native/services/world/world_internal.h:60 EngineDesc 0x188 (program descriptor layout compiled in; only flags/interval/names offsets are checked against sigdb)",
-            "native/services/world/programs.cpp:776 world+0 finalized byte"
+            "native/services/world/programs.cpp:790 world+0 finalized byte"
           ],
-          "at": "native/services/world/programs.cpp:805-815"
+          "at": "native/services/world/programs.cpp:819-829"
         }
       ],
       "api": [
         "EcsPrograms.ClientWorldCapability"
       ],
       "evidence": [
-        "native/services/world/programs.cpp:1664-1668",
-        "native/services/world/programs.cpp:805-815",
+        "native/services/world/programs.cpp:1647-1651",
+        "native/services/world/programs.cpp:819-829",
         "managed/Kiln.Api/EcsPrograms.cs:63"
       ],
       "confidence": "checked"
@@ -852,11 +852,11 @@
             "world/record.remove_size"
           ],
           "literals": [
-            "native/services/world/programs.cpp:1297 command kind 3 = add component",
-            "native/services/world/programs.cpp:1310 command kind 4 = remove component",
-            "native/services/world/programs.cpp:1281 kind 0x11 fatal, record size 16..0x8000"
+            "native/services/world/programs.cpp:1309 command kind 3 = add component",
+            "native/services/world/programs.cpp:1322 command kind 4 = remove component",
+            "native/services/world/programs.cpp:1293 kind 0x11 fatal, record size 16..0x8000"
           ],
-          "at": "native/services/world/programs.cpp:1293-1315"
+          "at": "native/services/world/programs.cpp:1305-1327"
         }
       ],
       "api": [
@@ -865,10 +865,10 @@
         "KilnWorldApi.queue_remove"
       ],
       "evidence": [
-        "native/services/world/world.cpp:83",
-        "native/services/world/world.cpp:121-126",
-        "native/services/world/programs.cpp:1279-1315",
-        "native/services/world/seh.cpp:117-119"
+        "native/services/world/programs.cpp:1296",
+        "native/services/world/world.cpp:101-106",
+        "native/services/world/programs.cpp:1291-1327",
+        "native/services/world/programs.cpp:1296"
       ],
       "confidence": "checked",
       "note": "Record bytes Kiln fills at captured offsets; the command kind numbers are compiled in."
@@ -890,9 +890,9 @@
         "KilnWorldApi.read_other"
       ],
       "evidence": [
-        "native/services/world/world.cpp:85",
-        "native/services/world/world.cpp:123",
-        "native/services/world/writes.cpp:93-107"
+        "native/services/world/programs.cpp:1353-1361",
+        "native/services/world/world.cpp:103",
+        "native/services/world/writes.cpp:94-108"
       ],
       "confidence": "checked",
       "note": "The game's ReadOther returns a slice of another entity's component from a program's job; read only. The tracked writes also call it, but their write is WriteOther (world.tracked_writes)."
@@ -917,7 +917,7 @@
         {
           "symbol": "types/ProgramRunner",
           "mode": "observe",
-          "at": "native/services/world/wraps.cpp:939"
+          "at": "native/services/world/wraps.cpp:945"
         }
       ],
       "writes": [
@@ -932,14 +932,14 @@
             "world/slice.first",
             "world/slice.end"
           ],
-          "at": "native/services/world/wraps.cpp:184-189"
+          "at": "native/services/world/wraps.cpp:189-211"
         }
       ],
       "evidence": [
-        "native/services/world/world.cpp:138-141",
-        "native/services/world/wraps.cpp:819-831",
-        "native/services/world/wraps.cpp:184-189",
-        "native/services/world/wraps.cpp:917-940"
+        "native/services/world/world.cpp:118-121",
+        "native/services/world/wraps.cpp:837-849",
+        "native/services/world/wraps.cpp:189-211",
+        "native/services/world/wraps.cpp:931-954"
       ],
       "confidence": "checked",
       "note": "The detour itself only records the slice and calls the original (observe). Its record then chooses whether a mod's Replace stage stands in for the game's update on that slice: a read that picks a steering path, so class 3."
@@ -1031,8 +1031,8 @@
         "World.Teleport"
       ],
       "evidence": [
-        "native/services/world/world.cpp:75",
-        "native/services/world/world.cpp:132-136",
+        "native/services/world/world.cpp:72",
+        "native/services/world/world.cpp:112-116",
         "native/services/world/teleport.cpp:164-182",
         "native/services/world/teleport.cpp:383-399",
         "native/services/world/transform_layout.h:20-100"
@@ -1070,7 +1070,7 @@
             "items/JobWriteFlag",
             "world/ReadOther"
           ],
-          "at": "native/services/world/writes.cpp:109-128"
+          "at": "native/services/world/writes.cpp:110-129"
         },
         {
           "what": "for an attribute block whose 'has values' flag (byte 6 bit 0) is set, the game's AttrChanged recalculation is called after the write",
@@ -1078,9 +1078,9 @@
             "items/AttrChanged"
           ],
           "literals": [
-            "native/services/world/writes.cpp:135 attribute block 'has values' flag at byte 6 bit 0"
+            "native/services/world/writes.cpp:144 attribute block 'has values' flag at byte 6 bit 0"
           ],
-          "at": "native/services/world/writes.cpp:131-141"
+          "at": "native/services/world/writes.cpp:139-149"
         }
       ],
       "api": [
@@ -1089,9 +1089,9 @@
       ],
       "evidence": [
         "managed/services/Kiln.World/WorldCapabilities.cs:50-86",
-        "native/services/world/writes.cpp:81-141",
-        "native/services/world/seh.cpp:173-176",
-        "native/services/world/world.cpp:86-90"
+        "native/services/world/writes.cpp:82-142",
+        "native/services/world/programs.cpp:1383-1387",
+        "native/services/world/world.cpp:75-79"
       ],
       "confidence": "checked",
       "note": "Needs world.programs, items.fuel's captured WriteOther/JobTracker/JobWriteFlag, world.read_other and world.names (WorldCapabilities.Needs). Which bytes are written is the caller's (its type and offsets); kiln.world only bounds them by the slice the game returns."
@@ -1161,23 +1161,23 @@
           "via": [
             "world/MarkWritten"
           ],
-          "at": "native/services/world/programs.cpp:1332"
+          "at": "native/services/world/programs.cpp:1344"
         },
         {
           "what": "the same mark from a wrap stage's typed view",
           "via": [
             "world/MarkWritten"
           ],
-          "at": "native/services/world/wraps.cpp:1479"
+          "at": "native/services/world/wraps.cpp:1503"
         }
       ],
       "api": [
         "KilnWorldApi.mark_written"
       ],
       "evidence": [
-        "native/services/world/world.cpp:84",
-        "native/services/world/programs.cpp:1318-1333",
-        "native/services/world/wraps.cpp:1472-1479"
+        "native/services/world/programs.cpp:1337-1344",
+        "native/services/world/programs.cpp:1330-1345",
+        "native/services/world/wraps.cpp:1496-1505"
       ],
       "confidence": "checked",
       "note": "Kiln calls the game's change mark; the component bytes themselves are written by the mod's program through its own slot pointer (the mod's layout, not Kiln's), so no layout is named here."
@@ -1222,7 +1222,7 @@
             "keen::WorldTransform.scale",
             "keen::Quaternion.w"
           ],
-          "at": "native/services/world/area.cpp:257-282"
+          "at": "native/services/world/area.cpp:254-279"
         }
       ],
       "api": [
@@ -1235,9 +1235,9 @@
         "World.KeepAreaLoaded"
       ],
       "evidence": [
-        "native/services/world/area.cpp:320-355",
-        "native/services/world/area.cpp:395-397",
-        "native/services/world/area.cpp:518-520",
+        "native/services/world/area.cpp:314-349",
+        "native/services/world/area.cpp:389-391",
+        "native/services/world/area.cpp:510-512",
         "native/core/abi/services/kiln_world_area.h:1-30"
       ],
       "confidence": "checked",
@@ -1281,7 +1281,7 @@
             "keen::WorldTransform.scale",
             "keen::Quaternion.w"
           ],
-          "at": "native/services/world/area.cpp:286-312"
+          "at": "native/services/world/area.cpp:280-306"
         }
       ],
       "api": [
@@ -1290,7 +1290,7 @@
         "AreaLease"
       ],
       "evidence": [
-        "native/services/world/area.cpp:286-312",
+        "native/services/world/area.cpp:280-306",
         "managed/services/Kiln.World/KeepArea.cs:184-229",
         "managed/services/Kiln.World/WorldRows.cs:36-39"
       ],
@@ -1320,7 +1320,7 @@
         {
           "symbol": "world/SceneCellUnload",
           "mode": "steer",
-          "at": "native/services/world/area.cpp:237-253"
+          "at": "native/services/world/area.cpp:233-250"
         }
       ],
       "writes": [
@@ -1335,7 +1335,7 @@
             "world/cell.index",
             "world/scene_cell.size"
           ],
-          "at": "native/services/world/area.cpp:248"
+          "at": "native/services/world/area.cpp:246"
         }
       ],
       "api": [
@@ -1344,7 +1344,7 @@
       "evidence": [
         "sigdb/symbols/server.d/world-area.json:54-65",
         "sigdb/symbols/server.d/world-area.json:128-138",
-        "native/services/world/area.cpp:225-253",
+        "native/services/world/area.cpp:221-249",
         "native/services/world/area_core.h:304-323"
       ],
       "confidence": "checked",
@@ -1374,7 +1374,7 @@
         {
           "symbol": "world/DespawnGather",
           "mode": "steer",
-          "at": "native/services/world/area.cpp:200-216"
+          "at": "native/services/world/area.cpp:198-212"
         }
       ],
       "writes": [
@@ -1399,7 +1399,7 @@
             "keen::Quaternion.w"
           ],
           "literals": [
-            "native/services/world/area.cpp:189 the list's data pointer at +0, before its captured count and capacity (area_core.h:285-296 creatures_layout_ok: off unless count and capacity are the second and third fields)"
+            "native/services/world/area.cpp:187 the list's data pointer at +0, before its captured count and capacity (area_core.h:285-296 creatures_layout_ok: off unless count and capacity are the second and third fields)"
           ],
           "at": "native/services/world/area_core.h:364-377"
         }
@@ -1410,8 +1410,8 @@
       "evidence": [
         "sigdb/symbols/server.d/world-area.json:24-53",
         "sigdb/symbols/server.d/world-area.json:114-127",
-        "native/services/world/area.cpp:179-216",
-        "native/services/world/area.cpp:462-490"
+        "native/services/world/area.cpp:177-214",
+        "native/services/world/area.cpp:454-482"
       ],
       "confidence": "checked",
       "note": "The transform's fields come from kiln.types by name at on_ready; without them the part is off. Town Portals 2.0.4 (GreeneyeDS / Greeneye0, MIT) showed each site; docs/re/world.md 'Keeping a far area'."
@@ -1441,7 +1441,7 @@
         {
           "symbol": "world/ObserverList",
           "mode": "steer",
-          "at": "native/services/world/area.cpp:161-177"
+          "at": "native/services/world/area.cpp:159-175"
         }
       ],
       "writes": [
@@ -1476,7 +1476,7 @@
       "evidence": [
         "sigdb/symbols/server.d/world-area.json:6-23",
         "sigdb/symbols/server.d/world-area.json:96-113",
-        "native/services/world/area.cpp:130-177",
+        "native/services/world/area.cpp:128-175",
         "native/services/world/area_core.h:329-347"
       ],
       "confidence": "checked",

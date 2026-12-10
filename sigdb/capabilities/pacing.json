@@ -14,27 +14,27 @@
         {
           "symbol": "pacing/LoopWait",
           "mode": "observe",
-          "at": "native/services/pacing/pacing.cpp:250"
+          "at": "native/services/pacing/pacing.cpp:244"
         },
         {
           "symbol": "pacing/MessageWait",
           "mode": "observe",
-          "at": "native/services/pacing/pacing.cpp:250"
+          "at": "native/services/pacing/pacing.cpp:244"
         },
         {
           "symbol": "pacing/ServerWait",
           "mode": "steer",
-          "at": "native/services/pacing/pacing.cpp:250"
+          "at": "native/services/pacing/pacing.cpp:244"
         },
         {
           "symbol": "pacing/DefaultWorkers",
           "mode": "steer",
-          "at": "native/services/pacing/pacing.cpp:250"
+          "at": "native/services/pacing/pacing.cpp:244"
         },
         {
           "symbol": "pacing/BackgroundWorkers",
           "mode": "steer",
-          "at": "native/services/pacing/pacing.cpp:250"
+          "at": "native/services/pacing/pacing.cpp:244"
         }
       ],
       "writes": [
@@ -43,7 +43,7 @@
           "via": [
             "pacing/ServerWait"
           ],
-          "at": "native/services/pacing/pacing.cpp:152-169"
+          "at": "native/services/pacing/pacing.cpp:147-164"
         },
         {
           "what": "the task system's worker limits (rax) lowered to the cap at construction (dedicated server only)",
@@ -51,7 +51,7 @@
             "pacing/DefaultWorkers",
             "pacing/BackgroundWorkers"
           ],
-          "at": "native/services/pacing/pacing.cpp:181-189"
+          "at": "native/services/pacing/pacing.cpp:176-184"
         }
       ],
       "api": [
@@ -61,9 +61,9 @@
         "Pacing.Sites"
       ],
       "evidence": [
-        "native/services/pacing/pacing.cpp:427-459",
-        "native/services/pacing/pacing.cpp:129-189",
-        "native/services/pacing/pacing.cpp:261-271"
+        "native/services/pacing/pacing.cpp:420-452",
+        "native/services/pacing/pacing.cpp:124-184",
+        "native/services/pacing/pacing.cpp:254-264"
       ],
       "confidence": "checked",
       "note": "mid-function hooks (kiln::MidHook2) go in only when a mod or kiln-pacing.json asks, and stay in. The registers each site uses (r9/rbx, r8/rbx, r9, rax) are part of the site's code shape."
@@ -80,15 +80,15 @@
         {
           "symbol": "pacing/LoopWait",
           "mode": "observe",
-          "at": "native/services/pacing/pacing.cpp:250"
+          "at": "native/services/pacing/pacing.cpp:244"
         }
       ],
       "api": [
         "Pacing.OnLoopWait"
       ],
       "evidence": [
-        "native/services/pacing/pacing.cpp:119-131",
-        "native/services/pacing/pacing.cpp:244-256"
+        "native/services/pacing/pacing.cpp:114-126",
+        "native/services/pacing/pacing.cpp:237-249"
       ],
       "confidence": "checked",
       "note": "the mid-hook reads r9d (ms) and rbx (ns left) and hands them to the receiver; nothing is written back."
@@ -104,15 +104,15 @@
         {
           "symbol": "pacing/MessageWait",
           "mode": "observe",
-          "at": "native/services/pacing/pacing.cpp:250"
+          "at": "native/services/pacing/pacing.cpp:244"
         }
       ],
       "api": [
         "Pacing.OnLoopWait"
       ],
       "evidence": [
-        "native/services/pacing/pacing.cpp:119-135",
-        "native/services/pacing/pacing.cpp:244-256"
+        "native/services/pacing/pacing.cpp:114-130",
+        "native/services/pacing/pacing.cpp:237-249"
       ],
       "confidence": "checked",
       "note": "reads r8d (ms) and rbx (ns left); nothing is written back."
@@ -129,7 +129,7 @@
         {
           "symbol": "pacing/ServerWait",
           "mode": "steer",
-          "at": "native/services/pacing/pacing.cpp:250"
+          "at": "native/services/pacing/pacing.cpp:244"
         }
       ],
       "writes": [
@@ -138,14 +138,14 @@
           "via": [
             "pacing/ServerWait"
           ],
-          "at": "native/services/pacing/pacing.cpp:161"
+          "at": "native/services/pacing/pacing.cpp:156"
         }
       ],
       "api": [
         "Pacing.OnServerWait"
       ],
       "evidence": [
-        "native/services/pacing/pacing.cpp:152-169"
+        "native/services/pacing/pacing.cpp:147-164"
       ],
       "confidence": "checked"
     },
@@ -161,12 +161,12 @@
         {
           "symbol": "pacing/DefaultWorkers",
           "mode": "steer",
-          "at": "native/services/pacing/pacing.cpp:250"
+          "at": "native/services/pacing/pacing.cpp:244"
         },
         {
           "symbol": "pacing/BackgroundWorkers",
           "mode": "steer",
-          "at": "native/services/pacing/pacing.cpp:250"
+          "at": "native/services/pacing/pacing.cpp:244"
         }
       ],
       "writes": [
@@ -176,7 +176,7 @@
             "pacing/DefaultWorkers",
             "pacing/BackgroundWorkers"
           ],
-          "at": "native/services/pacing/pacing.cpp:181-189"
+          "at": "native/services/pacing/pacing.cpp:176-184"
         }
       ],
       "api": [
@@ -184,8 +184,8 @@
         "Pacing.EffectiveTaskWorkerCaps"
       ],
       "evidence": [
-        "native/services/pacing/pacing.cpp:177-189",
-        "native/services/pacing/pacing.cpp:334-339"
+        "native/services/pacing/pacing.cpp:172-184",
+        "native/services/pacing/pacing.cpp:327-332"
       ],
       "confidence": "checked"
     }

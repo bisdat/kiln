@@ -11,12 +11,12 @@
     "managed/services/Kiln.Visuals/VisualsRuntime.cs:1012": "_host.NativeSetBatch(syncOwner, CollectionsMarshal.AsSpan(snapEntries));",
     "managed/services/Kiln.Visuals/VisualsWire.cs:17": "public const string ChannelName",
     "native/core/abi/services/kiln_visuals.h:25": "#define KILN_VISUALS_SERVICE",
-    "native/services/visuals/visuals.cpp:152": "g_store.apply_equipment_visuals",
-    "native/services/visuals/visuals.cpp:157": "g_store.apply_glider_spawn",
-    "native/services/visuals/visuals.cpp:329": "g_hk_equipment = kiln",
-    "native/services/visuals/visuals.cpp:362": "? g_hk_glider.install_checked(",
-    "native/services/visuals/visuals.cpp:415": "return api->register_service",
-    "native/services/visuals/visuals_core.cpp:419": "void Store::apply_equipment_visuals",
-    "native/services/visuals/visuals_core.cpp:541": "void Store::apply_glider_spawn"
+    "native/services/visuals/visuals.cpp:181": "g_store.finish_equipment_visuals",
+    "native/services/visuals/visuals.cpp:188": "g_store.apply_glider_spawn",
+    "native/services/visuals/visuals.cpp:358": "auto sub_after = gf::",
+    "native/services/visuals/visuals.cpp:392": "auto sub_glider = gf",
+    "native/services/visuals/visuals.cpp:445": "return api->register_service",
+    "native/services/visuals/visuals_core.cpp:546": "void Store::apply_equipment_visuals",
+    "native/services/visuals/visuals_core.cpp:561": "void Store::apply_glider_spawn"
   }
 }

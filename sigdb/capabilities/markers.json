@@ -71,10 +71,10 @@
             "world.storage"
           ],
           "literals": [
-            "native/services/markers/anchors.cpp:229-244 the engine's SpawnRequest (0x30 bytes, components at +0x18) and transform (56 bytes) as Kiln builds them",
+            "native/services/markers/anchors.cpp:267-282 the engine's SpawnRequest (0x30 bytes, components at +0x18) and transform (56 bytes) as Kiln builds them",
             "native/services/markers/world_read.h:31 keen::ecs::CurrentTransform hash 0x027ac564, 56 bytes"
           ],
-          "at": "native/services/markers/anchors.cpp:257-279"
+          "at": "native/services/markers/anchors.cpp:284-306"
         }
       ],
       "api": [
@@ -83,8 +83,8 @@
       "evidence": [
         "native/core/abi/services/kiln_markers_lab.h:1-7",
         "native/core/abi/services/kiln_markers_lab.h:40-50",
-        "native/services/markers/anchors.cpp:257-282",
-        "native/services/markers/anchors.cpp:300-305"
+        "native/services/markers/anchors.cpp:284-309",
+        "native/services/markers/anchors.cpp:327-332"
       ],
       "confidence": "checked",
       "note": "Published only on a dedicated server started with kiln/control/markers.lab (a lab, never a player's server). Besides the follow read and the counters, its create_raw spawns an entity through the game's CreateEntity with a request Kiln lays out itself: a layout-dependent write."
@@ -140,12 +140,12 @@
           "constants": [
             "pins/ui.registry"
           ],
-          "at": "native/services/markers/pins_watch.cpp:240"
+          "at": "native/services/markers/pins_watch.cpp:238"
         }
       ],
       "evidence": [
         "native/core/abi/services/kiln_pins.h:55",
-        "native/services/markers/pins_watch.cpp:240"
+        "native/services/markers/pins_watch.cpp:238"
       ],
       "confidence": "guess",
       "note": "the player's personal pins: snapshot, subscribe, create, remove"
@@ -166,22 +166,22 @@
         {
           "symbol": "spawn/CreateEntity",
           "mode": "observe",
-          "at": "native/services/markers/anchors.cpp:343"
+          "at": "native/services/markers/anchors.cpp:370"
         },
         {
           "symbol": "spawn/DestroyEntity",
           "mode": "observe",
-          "at": "native/services/markers/anchors.cpp:344"
+          "at": "native/services/markers/anchors.cpp:373"
         },
         {
           "symbol": "net/CreateTemplateCall",
           "mode": "observe",
-          "at": "native/services/markers/anchors.cpp:354"
+          "at": "native/services/markers/anchors.cpp:388"
         }
       ],
       "evidence": [
         "native/services/markers/anchors.cpp:1-10",
-        "native/services/markers/anchors.cpp:338-356"
+        "native/services/markers/anchors.cpp:365-383"
       ],
       "confidence": "checked",
       "note": "the client's create/destroy observers and the read-only network-create mid handler; follow reads check the reflected transform layout"
@@ -229,7 +229,7 @@
       ],
       "evidence": [
         "native/services/markers/surfaces.cpp:1-12",
-        "native/services/markers/surfaces.cpp:109-116"
+        "native/services/markers/surfaces.cpp:112-119"
       ],
       "confidence": "guess",
       "note": "the native map list's guards: Kiln's admitted map rows are appended to the game's map list and written again after every client SimStep"
@@ -319,7 +319,7 @@
             "markers/entry.color",
             "markers/pin_colors.count"
           ],
-          "at": "native/services/markers/surfaces.cpp:184-186"
+          "at": "native/services/markers/surfaces.cpp:187-189"
         }
       ],
       "evidence": [
@@ -345,7 +345,7 @@
         {
           "symbol": "markers/MapDeleteRead",
           "mode": "steer",
-          "at": "native/services/markers/surfaces.cpp:1095"
+          "at": "native/services/markers/surfaces.cpp:1096"
         }
       ],
       "api": [
@@ -355,7 +355,7 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/markers-map-delete.json:1-5",
-        "native/services/markers/surfaces.cpp:1053-1069",
+        "native/services/markers/surfaces.cpp:1054-1069",
         "native/services/markers/link.cpp:108-117",
         "native/services/markers/tests/map_delete_sigdb_test.py:1-20"
       ],
@@ -388,7 +388,7 @@
         }
       ],
       "evidence": [
-        "native/services/markers/surfaces.cpp:176-196",
+        "native/services/markers/surfaces.cpp:179-199",
         "native/services/markers/map_list.cpp:205-256",
         "native/services/markers/map_list.cpp:83"
       ],
@@ -416,7 +416,7 @@
             "markers/entry.label_len",
             "markers/entry.label_hash"
           ],
-          "at": "native/services/markers/surfaces.cpp:152-154"
+          "at": "native/services/markers/surfaces.cpp:155-157"
         }
       ],
       "evidence": [
@@ -446,11 +446,11 @@
             "markers/entry.label_len",
             "markers/entry.label_hash"
           ],
-          "at": "native/services/markers/surfaces.cpp:152-154"
+          "at": "native/services/markers/surfaces.cpp:155-157"
         }
       ],
       "evidence": [
-        "native/services/markers/surfaces.cpp:146-156"
+        "native/services/markers/surfaces.cpp:149-159"
       ],
       "confidence": "checked",
       "note": "a NativeTooltip row's text written into its map entry's label (the feature's symbols are guards; Kiln calls and hooks nothing)"
@@ -492,11 +492,11 @@
           "constants": [
             "pins/ui.registry"
           ],
-          "at": "native/services/markers/pins_watch.cpp:240"
+          "at": "native/services/markers/pins_watch.cpp:238"
         }
       ],
       "evidence": [
-        "native/services/markers/pins_watch.cpp:240-252"
+        "native/services/markers/pins_watch.cpp:238-250"
       ],
       "confidence": "guess",
       "note": "the player's own map pins read from the registry G38UiPlayData publishes; kiln.pins' create/remove change them"
@@ -569,12 +569,12 @@
         {
           "symbol": "net/CreateTemplateMiss",
           "mode": "observe",
-          "at": "native/services/net/net.cpp:2242"
+          "at": "native/services/net/net.cpp:2267"
         },
         {
           "symbol": "net/CreateTemplateCall",
           "mode": "steer",
-          "at": "native/services/net/net.cpp:2243"
+          "at": "native/services/net/net.cpp:2268"
         }
       ],
       "writes": [
@@ -588,14 +588,14 @@
             "net/create.parent"
           ],
           "literals": [
-            "native/services/net/net.cpp:2241 resume at call + 0x11 (after the call and its test, which the pattern fixes)"
+            "native/services/net/net.cpp:2266 resume at call + 0x11 (after the call and its test, which the pattern fixes)"
           ],
-          "at": "native/services/net/net.cpp:2241"
+          "at": "native/services/net/net.cpp:2266"
         }
       ],
       "evidence": [
-        "native/services/net/net.cpp:2231-2262",
-        "native/services/net/net.cpp:1393-1467",
+        "native/services/net/net.cpp:2254-2285",
+        "native/services/net/net.cpp:1425-1499",
         "native/services/net/create_guard.cpp:22-40"
       ],
       "confidence": "checked",
@@ -609,7 +609,7 @@
       "producer": "kiln.net",
       "class": 1,
       "evidence": [
-        "native/services/net/net.cpp:2254-2261",
+        "native/services/net/net.cpp:2279-2286",
         "sigdb/symbols/client.d/net.json:290"
       ],
       "confidence": "checked",
@@ -651,7 +651,7 @@
       ],
       "evidence": [
         "native/services/markers/surfaces.cpp:606-663",
-        "native/services/markers/surfaces.cpp:710-746",
+        "native/services/markers/surfaces.cpp:712-748",
         "native/core/abi/services/kiln_markers_map.h:15-31"
       ],
       "confidence": "checked",

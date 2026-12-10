@@ -17,15 +17,15 @@
           "kiln.hooks"
         ],
         "literals": [
-          "native/services/steamguard/steamguard.cpp:60 the target's expected entry bytes (kEntry, masked) checked before install",
-          "native/services/steamguard/steamguard.cpp:66 \"[online] Achievement\": the text steamguard/AchievementUnlockText must read back as"
+          "native/services/steamguard/steamguard.cpp:64 the target's expected entry bytes (kEntry, masked) checked before install",
+          "native/services/steamguard/steamguard.cpp:70 \"[online] Achievement\": the text steamguard/AchievementUnlockText must read back as"
         ]
       },
       "hooks": [
         {
           "symbol": "steamguard/ReportAchievements",
           "mode": "steer",
-          "at": "native/services/steamguard/steamguard.cpp:357"
+          "at": "native/services/steamguard/steamguard.cpp:369"
         }
       ],
       "writes": [
@@ -35,9 +35,9 @@
             "steamguard/ReportAchievements"
           ],
           "literals": [
-            "native/services/steamguard/steamguard.cpp:53 kDropReturn = 0 (the replaced call's return value)"
+            "native/services/steamguard/steamguard.cpp:57 kDropReturn = 0 (the replaced call's return value)"
           ],
-          "at": "native/services/steamguard/steamguard.cpp:134-140"
+          "at": "native/services/steamguard/steamguard.cpp:136-144"
         }
       ],
       "api": [
@@ -45,8 +45,8 @@
         "SteamGuard"
       ],
       "evidence": [
-        "native/services/steamguard/steamguard.cpp:321",
-        "native/services/steamguard/steamguard.cpp:18-20",
+        "native/services/steamguard/steamguard.cpp:325",
+        "native/services/steamguard/steamguard.cpp:19-21",
         "native/core/abi/services/kiln_steamguard.h:20-30"
       ],
       "confidence": "checked",
@@ -61,15 +61,15 @@
       "class": 3,
       "inputs": {
         "literals": [
-          "native/services/steamguard/steamguard.cpp:60 the target's expected entry bytes (kEntry, masked) checked before install",
-          "native/services/steamguard/steamguard.cpp:66 \"[online] Achievement\": the text steamguard/AchievementUnlockText must read back as"
+          "native/services/steamguard/steamguard.cpp:64 the target's expected entry bytes (kEntry, masked) checked before install",
+          "native/services/steamguard/steamguard.cpp:70 \"[online] Achievement\": the text steamguard/AchievementUnlockText must read back as"
         ]
       },
       "hooks": [
         {
           "symbol": "steamguard/ReportAchievements",
           "mode": "steer",
-          "at": "native/services/steamguard/steamguard.cpp:357"
+          "at": "native/services/steamguard/steamguard.cpp:369"
         }
       ],
       "writes": [
@@ -79,9 +79,9 @@
             "steamguard/ReportAchievements"
           ],
           "literals": [
-            "native/services/steamguard/steamguard.cpp:53 kDropReturn = 0 (the replaced call's return value)"
+            "native/services/steamguard/steamguard.cpp:57 kDropReturn = 0 (the replaced call's return value)"
           ],
-          "at": "native/services/steamguard/steamguard.cpp:134-140"
+          "at": "native/services/steamguard/steamguard.cpp:136-144"
         }
       ],
       "api": [
@@ -92,9 +92,9 @@
       ],
       "evidence": [
         "native/services/steamguard/steamguard.cpp:1-20",
-        "native/services/steamguard/steamguard.cpp:134-140",
-        "native/services/steamguard/steamguard.cpp:165-190",
-        "native/services/steamguard/steamguard.cpp:355-365",
+        "native/services/steamguard/steamguard.cpp:136-144",
+        "native/services/steamguard/steamguard.cpp:169-194",
+        "native/services/steamguard/steamguard.cpp:367-377",
         "managed/services/Kiln.Client/SteamGuard.cs:56-61"
       ],
       "confidence": "checked",
@@ -117,7 +117,7 @@
         {
           "symbol": "steamguard/ReportAchievements",
           "mode": "steer",
-          "at": "native/services/steamguard/steamguard.cpp:357"
+          "at": "native/services/steamguard/steamguard.cpp:369"
         }
       ],
       "writes": [
@@ -127,9 +127,9 @@
             "steamguard/ReportAchievements"
           ],
           "literals": [
-            "native/services/steamguard/steamguard.cpp:53 kDropReturn = 0 (the replaced call's return value)"
+            "native/services/steamguard/steamguard.cpp:57 kDropReturn = 0 (the replaced call's return value)"
           ],
-          "at": "native/services/steamguard/steamguard.cpp:134-140"
+          "at": "native/services/steamguard/steamguard.cpp:136-144"
         }
       ],
       "api": [

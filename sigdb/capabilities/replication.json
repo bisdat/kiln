@@ -65,12 +65,12 @@
         {
           "symbol": "net/SessionAlloc",
           "mode": "steer",
-          "at": "native/services/repl/messages.cpp:349"
+          "at": "native/services/repl/messages.cpp:401"
         },
         {
           "symbol": "net/SessionCommit",
           "mode": "steer",
-          "at": "native/services/repl/messages.cpp:350"
+          "at": "native/services/repl/messages.cpp:400"
         }
       ],
       "writes": [
@@ -82,10 +82,10 @@
             "@net.abort_call"
           ],
           "literals": [
-            "native/services/repl/messages.cpp:431 dispatch read-result stack offsets -0x68/-0x60",
-            "native/services/repl/messages.cpp:401 AllocRes.size written before SessionCommit"
+            "native/services/repl/messages.cpp:496 dispatch read-result stack offsets -0x68/-0x60",
+            "native/services/repl/messages.cpp:460 AllocRes.size written before SessionCommit"
           ],
-          "at": "native/services/repl/messages.cpp:386-408"
+          "at": "native/services/repl/messages.cpp:439-461"
         }
       ],
       "api": [

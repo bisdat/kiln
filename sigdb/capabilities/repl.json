@@ -35,7 +35,7 @@
             "native/services/repl/layout.h:103 kCtxNewList 0x8dba0",
             "native/services/repl/layout.h:50 Batch.sent at +0x14"
           ],
-          "at": "native/services/repl/loopback.cpp:304-352"
+          "at": "native/services/repl/loopback.cpp:328-376"
         }
       ],
       "api": [
@@ -43,8 +43,8 @@
         "Replication"
       ],
       "evidence": [
-        "native/services/repl/repl.cpp:320-323",
-        "native/services/repl/repl.cpp:564-625"
+        "native/services/repl/repl.cpp:340-343",
+        "native/services/repl/repl.cpp:584-645"
       ],
       "confidence": "checked",
       "note": "stats, watches and capture are observe-only (repl.observe, repl.client); the table also carries the loopback lab functions (class 4)"
@@ -72,15 +72,15 @@
           "literals": [
             "native/services/repl/layout.h:103 kCtxNewList 0x8dba0"
           ],
-          "at": "native/services/repl/loopback.cpp:304-352"
+          "at": "native/services/repl/loopback.cpp:328-376"
         }
       ],
       "api": [
         "KilnReplLabApi"
       ],
       "evidence": [
-        "native/services/repl/repl.cpp:325",
-        "native/services/repl/repl.cpp:619-621"
+        "native/services/repl/repl.cpp:345",
+        "native/services/repl/repl.cpp:650-652"
       ],
       "confidence": "guess",
       "note": "the table's two functions were not read line by line; class follows the harness it runs on (repl.loopback)"
@@ -122,17 +122,17 @@
         {
           "symbol": "repl/Snapshot",
           "mode": "steer",
-          "at": "native/services/repl/filter.cpp:399"
+          "at": "native/services/repl/filter.cpp:400"
         },
         {
           "symbol": "net/SessionAlloc",
           "mode": "steer",
-          "at": "native/services/repl/messages.cpp:349"
+          "at": "native/services/repl/messages.cpp:401"
         },
         {
           "symbol": "net/SessionCommit",
           "mode": "steer",
-          "at": "native/services/repl/messages.cpp:350"
+          "at": "native/services/repl/messages.cpp:400"
         }
       ],
       "writes": [
@@ -145,7 +145,7 @@
             "native/services/repl/layout.h:152 kIndexBytes 0x7d0 (StateIndex result buffer)",
             "native/services/repl/layout.h:151 kStateHeader 8 (component data at state + 8 + offset)"
           ],
-          "at": "native/services/repl/filter.cpp:256"
+          "at": "native/services/repl/filter.cpp:259"
         },
         {
           "what": "message hooks: received messages dropped/rewritten (repl.messages.*); sent messages rewritten in place or dropped (SessionAbort instead of the commit)",
@@ -155,10 +155,10 @@
             "@net.abort_call"
           ],
           "literals": [
-            "native/services/repl/messages.cpp:431 dispatch read-result stack offsets -0x68/-0x60",
-            "native/services/repl/messages.cpp:441 client dispatch stack offsets -0x18/-0x10"
+            "native/services/repl/messages.cpp:496 dispatch read-result stack offsets -0x68/-0x60",
+            "native/services/repl/messages.cpp:508 client dispatch stack offsets -0x18/-0x10"
           ],
-          "at": "native/services/repl/messages.cpp:169-202"
+          "at": "native/services/repl/messages.cpp:182-217"
         },
         {
           "what": "inject: a message allocated, copied and committed on a server peer's machine socket",
@@ -175,9 +175,9 @@
             "net/channel"
           ],
           "literals": [
-            "native/services/repl/messages.cpp:401 AllocRes.size written before SessionCommit (kiln.repl's own AllocRes copy)"
+            "native/services/repl/messages.cpp:460 AllocRes.size written before SessionCommit (kiln.repl's own AllocRes copy)"
           ],
-          "at": "native/services/repl/messages.cpp:386-408"
+          "at": "native/services/repl/messages.cpp:439-461"
         },
         {
           "what": "touch through kiln.world's write_other (repl.touch)",
@@ -198,8 +198,8 @@
       ],
       "evidence": [
         "native/services/repl/net.cpp:34-55",
-        "native/services/repl/messages.cpp:413-467",
-        "native/services/repl/filter.cpp:536-554"
+        "native/services/repl/messages.cpp:477-531",
+        "native/services/repl/filter.cpp:538-556"
       ],
       "confidence": "checked",
       "note": "peer_entities (KILN_REPL_NET_CAP_TRACK) also reads the client context's state map (repl/ctx.state_map, repl/map.*, captured in items' hash-map readers): without those captures it refuses alone (KILN_ERR_UNAVAILABLE) and tracking stays on (0.2.0-dev.32.15, track.cpp)"
@@ -240,12 +240,12 @@
         {
           "symbol": "repl/ClientStore",
           "mode": "observe",
-          "at": "native/services/repl/client.cpp:315"
+          "at": "native/services/repl/client.cpp:339"
         },
         {
           "symbol": "repl/Decode",
           "mode": "observe",
-          "at": "native/services/repl/client.cpp:324"
+          "at": "native/services/repl/client.cpp:360"
         }
       ],
       "api": [
@@ -253,9 +253,9 @@
         "KilnReplApi.watch"
       ],
       "evidence": [
-        "native/services/repl/client.cpp:158-209",
-        "native/services/repl/client.cpp:378-388",
-        "native/services/repl/client.cpp:310-327"
+        "native/services/repl/client.cpp:170-231",
+        "native/services/repl/client.cpp:415-425",
+        "native/services/repl/client.cpp:333-350"
       ],
       "confidence": "checked",
       "note": "ClientStore and Decode detours call the original and copy what was decoded into Kiln's ring; repl/Decode is the client's through its overlay's base (client.d/repl.json extends server.d/repl.json)"
@@ -300,7 +300,7 @@
         {
           "symbol": "repl/Snapshot",
           "mode": "steer",
-          "at": "native/services/repl/filter.cpp:399"
+          "at": "native/services/repl/filter.cpp:400"
         }
       ],
       "writes": [
@@ -315,7 +315,7 @@
             "native/services/repl/layout.h:151 kStateHeader 8 (component data at state + 8 + offset)",
             "native/services/repl/layout.h:124 kRegSizes 0xe8 (component sizes)"
           ],
-          "at": "native/services/repl/filter.cpp:256"
+          "at": "native/services/repl/filter.cpp:259"
         },
         {
           "what": "the item remap's stores of item ids at component sites (repl.itemremap), last step of the same hook",
@@ -337,9 +337,9 @@
       ],
       "evidence": [
         "native/services/repl/filter.cpp:1-20",
-        "native/services/repl/filter.cpp:303-311",
-        "native/services/repl/filter.cpp:233-258",
-        "native/services/repl/filter.cpp:536-554",
+        "native/services/repl/filter.cpp:306-311",
+        "native/services/repl/filter.cpp:236-261",
+        "native/services/repl/filter.cpp:538-556",
         "native/services/repl/wire.h:125-150"
       ],
       "confidence": "checked"
@@ -373,7 +373,7 @@
           "repl/state_index.whole_set"
         ],
         "literals": [
-          "native/services/repl/loopback.cpp:753 spawn/registry.template_map_cap/_values checked as template_map +0x10/+0x40",
+          "native/services/repl/loopback.cpp:805 spawn/registry.template_map_cap/_values checked as template_map +0x10/+0x40",
           "native/services/repl/layout.h:109 kObjActive 0x0",
           "native/services/repl/layout.h:119 kStoragePlayersMask 0x7ddc0a"
         ],
@@ -395,37 +395,37 @@
         {
           "symbol": "repl/Prepare",
           "mode": "steer",
-          "at": "native/services/repl/loopback.cpp:653"
+          "at": "native/services/repl/loopback.cpp:702"
         },
         {
           "symbol": "repl/ResetMachine",
           "mode": "steer",
-          "at": "native/services/repl/loopback.cpp:654"
+          "at": "native/services/repl/loopback.cpp:706"
         },
         {
           "symbol": "repl/RelevanceDriver",
           "mode": "steer",
-          "at": "native/services/repl/loopback.cpp:655"
+          "at": "native/services/repl/loopback.cpp:708"
         },
         {
           "symbol": "net/RelevanceStep",
           "mode": "steer",
-          "at": "native/services/repl/loopback.cpp:656"
+          "at": "native/services/repl/loopback.cpp:710"
         },
         {
           "symbol": "repl/SendCallback",
           "mode": "steer",
-          "at": "native/services/repl/loopback.cpp:657"
+          "at": "native/services/repl/loopback.cpp:712"
         },
         {
           "symbol": "repl/EntityWriter",
           "mode": "observe",
-          "at": "native/services/repl/loopback.cpp:658"
+          "at": "native/services/repl/loopback.cpp:714"
         },
         {
           "symbol": "repl/DeltaWriter",
           "mode": "observe",
-          "at": "native/services/repl/loopback.cpp:659"
+          "at": "native/services/repl/loopback.cpp:718"
         }
       ],
       "writes": [
@@ -435,10 +435,10 @@
             "repl/Prepare"
           ],
           "literals": [
-            "native/services/repl/loopback.cpp:55 kFakeMax 0x2000 per-message maximum",
+            "native/services/repl/loopback.cpp:57 kFakeMax 0x2000 per-message maximum",
             "native/services/repl/layout.h:16 Item12 layout (machine, slot, pad, max4, ...)"
           ],
-          "at": "native/services/repl/loopback.cpp:219-245"
+          "at": "native/services/repl/loopback.cpp:220-246"
         },
         {
           "what": "forced entities appended to a fake context's newly-relevant list",
@@ -451,7 +451,7 @@
             "native/services/repl/layout.h:105 kCtxNewEntry 0x14",
             "native/services/repl/layout.h:106 kCtxNewMax 1000"
           ],
-          "at": "native/services/repl/loopback.cpp:304-312"
+          "at": "native/services/repl/loopback.cpp:328-336"
         },
         {
           "what": "a fake batch's messages recorded as sent and batch->sent set without a socket; game AckProcess/AckReceive run for fakes",
@@ -464,14 +464,14 @@
           "literals": [
             "native/services/repl/layout.h:50 Batch.sent at +0x14"
           ],
-          "at": "native/services/repl/loopback.cpp:345-352"
+          "at": "native/services/repl/loopback.cpp:367-375"
         },
         {
           "what": "ResetMachine skipped for a fake (returns early)",
           "via": [
             "repl/ResetMachine"
           ],
-          "at": "native/services/repl/loopback.cpp:253"
+          "at": "native/services/repl/loopback.cpp:279"
         }
       ],
       "api": [
@@ -482,8 +482,8 @@
       ],
       "evidence": [
         "native/services/repl/loopback.cpp:1-22",
-        "native/services/repl/loopback.cpp:725-775",
-        "native/services/repl/loopback.cpp:640-665"
+        "native/services/repl/loopback.cpp:778-828",
+        "native/services/repl/loopback.cpp:689-714"
       ],
       "confidence": "checked",
       "note": "lab servers only (kiln.json policy any and kiln.net's lab port); repl.loopback's row is lowered to policy elsewhere"
@@ -504,7 +504,7 @@
         {
           "site": "repl.messages.client machine and player dispatch sites (mid2)",
           "mode": "steer",
-          "at": "native/services/repl/messages.cpp:321"
+          "at": "native/services/repl/messages.cpp:372"
         }
       ],
       "writes": [
@@ -515,10 +515,10 @@
             "repl/ClientPlayerDispatch"
           ],
           "literals": [
-            "native/services/repl/messages.cpp:441 read-result stack offsets of the dispatch site (-0x18 data, -0x10 size)",
+            "native/services/repl/messages.cpp:508 read-result stack offsets of the dispatch site (-0x18 data, -0x10 size)",
             "native/services/repl/msgcore.h:250 kRxJumpRoom 12 (protected byte past the site)"
           ],
-          "at": "native/services/repl/messages.cpp:254"
+          "at": "native/services/repl/messages.cpp:282"
         }
       ],
       "api": [
@@ -527,8 +527,8 @@
       ],
       "evidence": [
         "native/services/repl/messages.cpp:1-17",
-        "native/services/repl/messages.cpp:437-445",
-        "native/services/repl/messages.cpp:238-256",
+        "native/services/repl/messages.cpp:502-512",
+        "native/services/repl/messages.cpp:271-289",
         "native/services/repl/msgcore.h:232-237"
       ],
       "confidence": "checked"
@@ -550,7 +550,7 @@
         {
           "site": "repl.messages.server machine and player dispatch sites (mid2)",
           "mode": "steer",
-          "at": "native/services/repl/messages.cpp:321"
+          "at": "native/services/repl/messages.cpp:372"
         }
       ],
       "writes": [
@@ -561,10 +561,10 @@
             "repl/ServerPlayerDispatch"
           ],
           "literals": [
-            "native/services/repl/messages.cpp:431 read-result stack offsets of the dispatch site (-0x68 data, -0x60 size)",
+            "native/services/repl/messages.cpp:496 read-result stack offsets of the dispatch site (-0x68 data, -0x60 size)",
             "native/services/repl/msgcore.h:250 kRxJumpRoom 12 (protected byte past the site)"
           ],
-          "at": "native/services/repl/messages.cpp:254"
+          "at": "native/services/repl/messages.cpp:282"
         }
       ],
       "api": [
@@ -573,8 +573,8 @@
       ],
       "evidence": [
         "native/services/repl/messages.cpp:1-17",
-        "native/services/repl/messages.cpp:427-435",
-        "native/services/repl/messages.cpp:238-256",
+        "native/services/repl/messages.cpp:490-500",
+        "native/services/repl/messages.cpp:271-289",
         "native/services/repl/msgcore.h:232-237"
       ],
       "confidence": "checked"
@@ -630,32 +630,32 @@
         {
           "symbol": "repl/SendStep",
           "mode": "observe",
-          "at": "native/services/repl/repl.cpp:582"
+          "at": "native/services/repl/repl.cpp:605"
         },
         {
           "symbol": "repl/SendCallback",
           "mode": "observe",
-          "at": "native/services/repl/stats.cpp:208"
+          "at": "native/services/repl/stats.cpp:246-273"
         },
         {
           "symbol": "repl/EntityWriter",
           "mode": "observe",
-          "at": "native/services/repl/stats.cpp:208"
+          "at": "native/services/repl/stats.cpp:246-273"
         },
         {
           "symbol": "repl/AckReceive",
           "mode": "observe",
-          "at": "native/services/repl/stats.cpp:208"
+          "at": "native/services/repl/stats.cpp:246-273"
         },
         {
           "symbol": "repl/EcsReset",
           "mode": "observe",
-          "at": "native/services/repl/stats.cpp:208"
+          "at": "native/services/repl/stats.cpp:246-273"
         },
         {
           "symbol": "repl/DeltaWriter",
           "mode": "observe",
-          "at": "native/services/repl/watch.cpp:696"
+          "at": "native/services/repl/watch.cpp:698"
         }
       ],
       "api": [
@@ -667,11 +667,11 @@
         "Replication.Watch"
       ],
       "evidence": [
-        "native/services/repl/repl.cpp:481-496",
-        "native/services/repl/repl.cpp:104-107",
-        "native/services/repl/repl.cpp:163-204",
-        "native/services/repl/stats.cpp:118-200",
-        "native/services/repl/watch.cpp:189-194",
+        "native/services/repl/repl.cpp:501-516",
+        "native/services/repl/repl.cpp:99-127",
+        "native/services/repl/repl.cpp:183-224",
+        "native/services/repl/stats.cpp:125-227",
+        "native/services/repl/watch.cpp:191-194",
         "native/services/repl/layout.h:81-154"
       ],
       "confidence": "checked",
@@ -687,8 +687,8 @@
       "class": 1,
       "inputs": {
         "literals": [
-          "native/services/repl/schema.cpp:25 the game's BitCursor (0x30 bytes)",
-          "native/services/repl/schema.cpp:85 schema records 0x28 bytes apart in the exe's data"
+          "native/services/repl/schema.cpp:27 the game's BitCursor (0x30 bytes)",
+          "native/services/repl/schema.cpp:84 schema records 0x28 bytes apart in the exe's data"
         ]
       },
       "api": [
@@ -700,7 +700,7 @@
       ],
       "evidence": [
         "native/services/repl/schema.cpp:1-10",
-        "native/services/repl/schema.cpp:178-182"
+        "native/services/repl/schema.cpp:177-181"
       ],
       "confidence": "checked",
       "note": "calls the game's own codec over Kiln's buffers and reads schema records; what gets injected afterwards is repl.messages"
