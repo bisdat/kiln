@@ -175,13 +175,15 @@ const void* ColorCopies::acquire(const VisualLayout& layout, const VisualMemOps&
     }
     if (layout.color_is_set_off >= layout.item_info_size) return nullptr;
 
-    const uint64_t now = clock_.load(std::memory_order_acquire)();
     const Key key{colors.color0, colors.color1, colors.color2, registry};
     std::lock_guard<std::mutex> lk(mu_);
-    if (now - last_reclaim_ms_ >= kColorCopyReclaimEveryMs) reclaim_locked(now);
+    // The clock is read under the lock, so every thread's "now" is in lock order; the comparisons saturate besides (a
+    // copy another render thread used after this "now" must never look unused: it is about to be read).
+    const uint64_t now = clock_.load(std::memory_order_acquire)();
+    if (now > last_reclaim_ms_ && now - last_reclaim_ms_ >= kColorCopyReclaimEveryMs) reclaim_locked(now);
     auto it = copies_.find(key);
     if (it != copies_.end()) {
-        it->second.last_used_ms = now;
+        if (now > it->second.last_used_ms) it->second.last_used_ms = now;
         return it->second.bytes;
     }
     if (copies_.size() >= kMaxColorCopies) {
@@ -202,9 +204,9 @@ const void* ColorCopies::acquire(const VisualLayout& layout, const VisualMemOps&
 }
 
 void ColorCopies::reclaim_locked(uint64_t now) {
-    last_reclaim_ms_ = now;
+    if (now > last_reclaim_ms_) last_reclaim_ms_ = now;
     for (auto it = copies_.begin(); it != copies_.end();) {
-        if (now - it->second.last_used_ms > kColorCopyGraceMs) {
+        if (now > it->second.last_used_ms && now - it->second.last_used_ms > kColorCopyGraceMs) {
             delete[] it->second.bytes;
             it = copies_.erase(it);
         } else {
@@ -215,9 +217,8 @@ void ColorCopies::reclaim_locked(uint64_t now) {
 }
 
 void ColorCopies::reclaim() {
-    const uint64_t now = clock_.load(std::memory_order_acquire)();
     std::lock_guard<std::mutex> lk(mu_);
-    reclaim_locked(now);
+    reclaim_locked(clock_.load(std::memory_order_acquire)());
 }
 
 void ColorCopies::reset() {

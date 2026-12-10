@@ -1498,6 +1498,38 @@ void test_color_copy_cap() {
     CHECK_EQ(copies.count(), 0u);
 }
 
+// Two threads read the clock, then take the lock in the other order: a reclaim whose "now" is older than a copy's last use
+// (another render thread just handed that copy out) must not free it. Unsigned now - last_used used to wrap and free it.
+void test_color_copy_reclaim_clock_order() {
+    const kvis::VisualLayout layout = make_color_layout();
+    kvis::ColorCopies copies;
+    copies.set_clock(&test_clock);
+    FakeWorld world;
+    kvis::VisualMemOps mem{host_copy_in, host_copy_out, host_current_entity_id, host_item_registry_find, &world};
+    FakeColorItem src{};
+    src.base.item_id = 1;
+    int reg = 1;
+
+    g_test_now_ms = 50000;
+    CHECK(copies.acquire(layout, mem, make_colors(1, 2, 3), &reg, &src) != nullptr);
+    g_test_now_ms = 49990;  // Store::set's reclaim read the clock before that acquire took the lock
+    copies.reclaim();
+    CHECK_EQ(copies.count(), 1u);
+
+    // The same through an acquire's periodic reclaim (its clock read older than the last reclaim and the last use).
+    g_test_now_ms = 50000 + kvis::kColorCopyReclaimEveryMs;
+    CHECK(copies.acquire(layout, mem, make_colors(4, 5, 6), &reg, &src) != nullptr);
+    g_test_now_ms = 50000 + kvis::kColorCopyReclaimEveryMs - 1;
+    CHECK(copies.acquire(layout, mem, make_colors(7, 8, 9), &reg, &src) != nullptr);
+    CHECK_EQ(copies.count(), 3u);
+
+    // Time going forward still frees what nobody used.
+    g_test_now_ms = 50000 + kvis::kColorCopyReclaimEveryMs + kvis::kColorCopyGraceMs + 1;
+    copies.reclaim();
+    CHECK_EQ(copies.count(), 0u);
+    g_test_now_ms = 1000;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1512,6 +1544,7 @@ int main(int argc, char** argv) {
         test_base_layer_precedence();
         test_colors_apply_and_copies();
         test_color_copy_cap();
+        test_color_copy_reclaim_clock_order();
     }
     test_concurrent_rcu_reads_and_writes();
     if (g_failures > 0) {
