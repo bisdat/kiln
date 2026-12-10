@@ -20,7 +20,8 @@
 // fall, oxygen or spawn-time components; his faction, home and his own components stay. The brain's switches: no roaming,
 // investigate, flee, alarm, call for help, taunt, prowl, idle turns, cover search or interaction (their sequences are the
 // skeleton's, which his graph does not have), never destroyed after a death sequence, never "guard me", and no Combat
-// until a mod's order turns it on for him (Kiln never makes a villager fight by itself).
+// until a mod's order turns it on for him (Kiln never makes a villager fight by itself). His ClientLocomotion.runSpeed is
+// the Vukah's 4.5 (with the villagers' 6.5 he plays Walk up to about 6.4 m/s; it moves the Run state's threshold only).
 //
 // Several blocks may name one villager (one mod or several): his template gets one patch, owned by the first mod that
 // names him, with every block's styles; a second brain for him refuses the later mod (expand()).
