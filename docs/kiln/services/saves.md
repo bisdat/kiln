@@ -280,6 +280,34 @@ never inside them, and is matched by the same rules. A mark goes at the first sa
 (not staged now, not named by the load's `gate/` bundles, in whatever format they are). InstanceData's events never name `kiln:gate`; `/instances` lists it. A build
 without the Gate (beta 2) reads it as one more owner's data: kept with its item and written back.
 
+**Kiln's item ids (0.2.0-dev.32.35, kiln#247).** An item a mod asked the id of (`ItemUid`: `GetUid`, `TryGetUid`,
+`InstanceData.FindUid`; [modding/inventory.md](../modding/inventory.md#an-items-own-id-itemuid-since-020-dev3235)) carries
+one value of Kiln's own owner `kiln:uid`, key `id`: `{"id":"<guid>"}`, a random version 4 GUID drawn on the server at the
+first request (never eagerly, never from a slot, an entity id or a fingerprint). Its record is written as
+`instances/kiln:uid` or `character-instances/<character key>/kiln:uid`, beside the Gate's marks and the mods' bundles, in
+the same generation (the crash rule above holds unchanged), and is kept, matched, set aside and dropped by the same rules.
+Records are never copied, and the store keeps a session index from id to live item (`FindUid`). If a load (two records with
+one id: an edited or damaged save), a claim or Build's undo would put an id a live item carries on a second item, the id
+stays on the first: at a load the second copy is split off as a set-aside record of its own in that holder
+(`ItemUidLostEvent`, `Ambiguous`; the record's other values still go on their item), a claim leaves it in its record, and an
+undo is refused ("the item's id is already on another item"). A claim (a mod's `InstanceData.Claim` or `/instances claim`)
+moves a record's id along when the item has none, no other live item carries it and no other record (or item being
+decided) waits with it for its own item; an admin's claim of a record that holds only an id does just that. A mod that keys
+its data only by the id has no `InstanceKey`, so `InstanceData.Parked` and `Claim` do not reach the id's records: for it
+`InstanceData.ParkedUids()` lists every record that holds an id (`ParkedItemUid`, waiting or set aside; an item still being
+decided is listed, not claimable), `InstanceData.ClaimUid` claims one onto an item (`ItemUidClaimResult`) and
+`InstanceData.DiscardUid` drops one. They are the admin's `/instances claim` and `discard` of the same record: one code
+(`ClaimRecord` and `DiscardRecord` of the store, for the owner `kiln:uid` alone), so the same refusals (the item has an id,
+a live item carries it, another record or an item being decided waits with it) and the same events (`ItemUidRestoredEvent`
+`Claimed`, `ItemUidLostEvent` `Discarded`). Only the record's id moves or goes; other owners' values stay parked. A discard
+of a damaged save's copy of an id that a live item, an item being decided or another record still holds posts no
+`ItemUidLostEvent` (logged only): the id is not lost.
+InstanceData's events never name `kiln:uid`; its own are `ItemUidRestoredEvent`,
+`ItemUidParkedEvent` and `ItemUidLostEvent`, posted at the same moments as InstanceData's (after the pass that raised them).
+`/instances` lists the ids (`id=<guid>`). Nothing goes to players' games (no sync; a game client in another's world gets
+`KilnUnavailableException` from the calls). A Kiln before 0.2.0-dev.32.35 reads the bundles as one more owner's data: kept
+with the item and written back. Tested in `managed/tests/Kiln.Saves.Tests/ItemUidTests.cs`; not shown in a real game yet.
+
 **Slot numbers.** A record's `slot` is kiln.items' flat slot, kept as an opaque number unique in its holder. 0 to 255
 are the numbers the game's own world and character saves use (Generic links only: 8 per Generic link before this one,
 plus the index). 256 and up are slots the game's save does not number that way (equipment, currency, customization,

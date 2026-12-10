@@ -77,3 +77,37 @@ else if (r.Changes.Count == 2) Log.Info("the two stacks swapped");
         }
     }
 }
+
+namespace DocSnippets.docs_modding_inventory_11
+{
+    public sealed partial class Snippet : Mod
+    {
+#line 467 "docs/kiln/modding/inventory.md"
+public sealed class Upgrades { public Dictionary<ItemUid, int> Levels { get; set; } = []; }
+
+void Upgrade(ItemInstanceRef sword)                              // on the server, tick thread
+{
+    if (!Capabilities.Is("saves.instance_data") || !Capabilities.Is("kiln.saves")) return;
+    var id = sword.GetUid();                                     // drawn now if the sword has none
+    var data = WorldData.Get<Upgrades>("upgrades");              // an ItemUid is its text in JSON, also as a key
+    data.Levels[id] = data.Levels.GetValueOrDefault(id) + 1;
+}
+
+[Subscribe]
+private void OnIdLost(ItemUidLostEvent e)
+{
+    if (e.Reason != InstanceLossReason.Ambiguous && Capabilities.Is("kiln.saves"))
+        WorldData.Get<Upgrades>("upgrades").Levels.Remove(e.Uid);   // gone for good (Ambiguous: set aside, may come back)
+}
+
+// the mod's own data says which item an id belongs to: a set-aside id goes back on that item (this mod declares no InstanceKey)
+void PutBack(ItemInstanceRef item, ItemUid uid)                  // on the server, tick thread
+{
+    if (!Capabilities.Is("saves.instance_data") || !Capabilities.Is("kiln.saves")) return;
+    var parked = InstanceData.ParkedUids().FirstOrDefault(p => p.Uid == uid && p.State == ParkedState.SetAside);
+    if (parked is not null && !InstanceData.ClaimUid(parked, item).Ok)
+        Log.Info($"{uid} stays parked");                         // the item has an id already, or another item waits with it
+}
+#line default
+    }
+}

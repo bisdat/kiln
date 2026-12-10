@@ -296,6 +296,7 @@ internal sealed partial class InstanceStore
         _departed.Clear();
         _departedRefs.Clear();
         _departedMarked.Clear();
+        _byUid.Clear();
         _noted.Clear();
         _loadedGeneration = 0;
         _loadedMatch = DataMatch.None;
@@ -561,7 +562,9 @@ internal sealed partial class InstanceStore
         _holders.Contains(h) && h.Records.Contains(r) && (mod is null ? !r.Values.IsEmpty : r.Values.ByMod.TryGetValue(mod, out var k) && k.Count > 0);
 
     /// <summary>Moves the values of <paramref name="mod"/> (null: every mod) from a parked record onto an item. Nothing moves
-    /// when the item already has a value of one of those keys. The record goes once it holds nothing.</summary>
+    /// when the item already has a value of one of those keys. The record goes once it holds nothing. With
+    /// <paramref name="mod"/> = <see cref="UidOwner"/> only the record's item id moves (InstanceData.ClaimUid; the admin's
+    /// claim of a record that holds only an id takes the same path), by the rules of <see cref="UidRefusal"/>.</summary>
     /// <exception cref="ArgumentException">The record is not parked any more, or the item is none, stamp-less, stale or of a
     /// type <paramref name="info"/> does not allow.</exception>
     internal InstanceClaimResult ClaimRecord(HolderEntry h, SavedRecord r, string? mod, ItemInstanceRef item, InstanceKeyInfo? info, string by)
@@ -570,12 +573,23 @@ internal sealed partial class InstanceStore
         var existed = item.IsNone ? null : LiveOf(item);
         var live = Lookup(item, info, create: true)
                    ?? throw new ArgumentException($"{item} is stale: the item is gone, or its id belongs to another item now", nameof(item));
-        var parts = r.Values.ByMod.Where(kv => kv.Value.Count > 0 && (mod is null || kv.Key == mod)).ToList();
+        // Kiln's item id is not one of the parts: it goes along below when the item has none (InstanceStore.Uid.cs)
+        var parts = r.Values.ByMod.Where(kv => kv.Value.Count > 0 && (mod is null || kv.Key == mod) && kv.Key != UidOwner).ToList();
         var taken = new List<string>();
         foreach (var (m, keys) in parts)
             if (live.Values.ByMod.TryGetValue(m, out var have))
                 taken.AddRange(keys.Keys.Where(have.ContainsKey).Select(k => mod is null ? $"{m}:{k}" : k));
         var names = parts.SelectMany(kv => kv.Value.Keys.Select(k => mod is null ? $"{kv.Key}:{k}" : k)).ToList();
+        if (taken.Count == 0 && parts.Count == 0 && UidRefusal(r, live) is { } refusal)
+        {
+            // the admin's claim of a record that holds only an item id the item cannot take
+            if (existed is null && live.Values.IsEmpty)
+            {
+                _live.Remove(live.Ref.Entity.Id.Value);  // made for this claim only
+                Unfollow(live);
+            }
+            return new InstanceClaimResult(live.Ref, r.Id, mod ?? "", [mod is null ? $"{UidOwner}:{UidKeyName}" : UidKeyName], false, refusal);
+        }
         if (taken.Count > 0)
         {
             if (existed is null && live.Values.IsEmpty)
@@ -593,9 +607,10 @@ internal sealed partial class InstanceStore
             foreach (var (k, slot) in keys) mine[k] = slot;
             r.Values.ByMod.Remove(m);
         }
+        var detail = $"claimed by {by}: record {r.Id} of {h.Describe} slot {r.Slot} ({(r.Aside ? "set aside" : "waiting")})";
+        if (MoveUid(r, live, detail) && (mod is null || mod == UidOwner)) names.Add(mod is null ? $"{UidOwner}:{UidKeyName}" : UidKeyName);
         if (r.Values.IsEmpty) h.Records.Remove(r);
         if (!r.Values.ByMod.ContainsKey(GateOwner)) Returned(r.Id, live.Values, live.Ref);  // Kiln's mark moved with it
-        var detail = $"claimed by {by}: record {r.Id} of {h.Describe} slot {r.Slot} ({(r.Aside ? "set aside" : "waiting")})";
         SavesRuntime.Log(LogLevel.Info, $"Kiln.Saves: instance data {string.Join(", ", names)} {detail} onto {live.Ref}");
         if (Events.HasSubscribers<InstanceDataRestoredEvent>())
             foreach (var (m, keys) in parts.Where(p => Told(p.Key)))
@@ -616,8 +631,16 @@ internal sealed partial class InstanceStore
             r.Values.ByMod.Remove(m);
         }
         if (r.Values.IsEmpty) h.Records.Remove(r);
-        Lost(gone, r.Fields.Item, ItemInstanceRef.None, InstanceLossReason.Discarded,
-            $"discarded by {by}: record {r.Id} of {h.Describe} slot {r.Slot} ({(r.Aside ? "set aside" : "waiting")})");
+        var detail = $"discarded by {by}: record {r.Id} of {h.Describe} slot {r.Slot} ({(r.Aside ? "set aside" : "waiting")})";
+        var told = gone;
+        if (UidIn(gone) is { } id && UidKeptBy(id) is { } keeper)
+        {
+            // a damaged save's copy of an id: the id itself is not lost, so no ItemUidLostEvent (a mod would drop its data)
+            SavesRuntime.Log(LogLevel.Info, $"Kiln.Saves: item id {id:D} {detail}: a copy only, the id stays with {keeper}");
+            told = new InstanceValues();
+            foreach (var (m, keys) in gone.ByMod.Where(kv => kv.Key != UidOwner)) told.ByMod[m] = keys;
+        }
+        if (!told.IsEmpty) Lost(told, r.Fields.Item, ItemInstanceRef.None, InstanceLossReason.Discarded, detail);
         return gone.Parts.ToList();
     }
 
@@ -1228,7 +1251,7 @@ internal sealed partial class InstanceStore
                 case MatchKind.AttachExact:
                 case MatchKind.AttachMoved:
                     h.Records.Remove(r);
-                    Attach(w, r, items[o.Item], o.Kind == MatchKind.AttachExact ? InstanceMatch.Exact : InstanceMatch.Moved, o.Reason);
+                    Attach(w, h, r, items[o.Item], o.Kind == MatchKind.AttachExact ? InstanceMatch.Exact : InstanceMatch.Moved, o.Reason);
                     attached++;
                     break;
                 case MatchKind.SetAside:
@@ -1271,7 +1294,7 @@ internal sealed partial class InstanceStore
         return asMade;
     }
 
-    private void Attach(IInstanceWorld w, SavedRecord r, in InstanceItem item, InstanceMatch match, string reason)
+    private void Attach(IInstanceWorld w, HolderEntry h, SavedRecord r, in InstanceItem item, InstanceMatch match, string reason)
     {
         var live = new LiveItem
         {
@@ -1288,6 +1311,7 @@ internal sealed partial class InstanceStore
         live.Follow = w.Follow(item.Ref);
         _live[item.Ref.Entity.Id.Value] = live;
         Returned(r.Id, live.Values, item.Ref);  // an item its player carried away is back: the Gate follows it (InstanceStore.Gate.cs)
+        AdoptUid(h, r, live, match, reason);    // its item id is this item's now (InstanceStore.Uid.cs)
         if (!Events.HasSubscribers<InstanceDataRestoredEvent>()) return;
         foreach (var (mod, keys) in live.Values.Parts.Where(p => Told(p.Mod)))
             foreach (var k in keys)
@@ -1296,6 +1320,7 @@ internal sealed partial class InstanceStore
 
     private void Parked(HolderEntry h, SavedRecord r, InstanceParkReason reason)
     {
+        PostUidParked(h, r, reason);
         if (!Events.HasSubscribers<InstanceDataParkedEvent>()) return;
         foreach (var (mod, keys) in r.Values.Parts.Where(p => Told(p.Mod)))
             Post(new InstanceDataParkedEvent(h.Describe, h.Key.Kind == HolderKind.Player ? h.Key.Character : default, r.Slot, r.Fields.Item, mod, keys, reason, r.Reason));
@@ -1305,6 +1330,7 @@ internal sealed partial class InstanceStore
     {
         SavesRuntime.Log(reason == InstanceLossReason.Destroyed ? LogLevel.Debug : LogLevel.Info,
             $"Kiln.Saves: instance data of {item} ({string.Join(", ", values.Parts.Select(p => p.Mod))}) {reason}: {detail}");
+        PostUidLost(values, item, last, reason, detail);
         if (!Events.HasSubscribers<InstanceDataLostEvent>()) return;
         foreach (var (mod, keys) in values.Parts.Where(p => Told(p.Mod)))
             Post(new InstanceDataLostEvent(item, last, mod, keys, reason, detail));
@@ -1344,6 +1370,7 @@ internal sealed partial class InstanceStore
         }
         else return;
         if (mod == GateOwner) _ = GateKey;  // the Gate's marks (InstanceStore.Gate.cs): Kiln's owner is declared at this load
+        if (mod == UidOwner) _ = UidKey;    // the items' ids (InstanceStore.Uid.cs), the same way
         if (doc["holders"] is not JsonArray holders) return;
         foreach (var n in holders)
         {
@@ -1953,6 +1980,8 @@ internal sealed partial class InstanceStore
             foreach (var r in h.Records.Where(r => r.Values.ByMod.ContainsKey(mod)).OrderBy(r => r.Since).ThenByDescending(r => r.Missed).Take(over).ToArray())
             {
                 var keys = r.Values.ByMod[mod];
+                if (mod == UidOwner) PostUidLost(r.Values, r.Fields.Item, ItemInstanceRef.None, InstanceLossReason.Capped,
+                    $"{h.Describe} has more than {MaxRecordsPerHolderPerMod} records of {mod}: the oldest waiting or set-aside ones go");
                 r.Values.ByMod.Remove(mod);
                 if (Told(mod) && Events.HasSubscribers<InstanceDataLostEvent>())
                     Post(new InstanceDataLostEvent(r.Fields.Item, ItemInstanceRef.None, mod, keys.Keys.ToList(), InstanceLossReason.Capped,
@@ -1985,7 +2014,7 @@ internal sealed partial class InstanceStore
                 if (!l.Values.ByMod.TryGetValue(mod, out var keys) || keys.Count == 0) continue;
                 if (!Wanted(HolderKey.Of(l.Holder), l.Place.Holder, l.Ref.Entity.Id)) continue;
                 section.Add($"  attached  {l.Ref} in {(l.Holder.Kind == HolderKind.None ? "" : HolderKey.Of(l.Holder).Text + " ")}entity {l.Place.Holder} slot {l.Place.FlatSlot}: " +
-                            string.Join(", ", keys.Select(k => k.Key + (k.Value.Session ? " (session)" : ""))));
+                            KeysText(mod, keys, session: true));
                 foreach (var (k, s) in keys.Where(k => k.Value.TooBig > 0))
                     section.Add($"  too big   {l.Ref} key {k}: {s.TooBig} bytes (cap {MaxValueBytes}); its last form that fit is saved");
             }
@@ -1999,7 +2028,7 @@ internal sealed partial class InstanceStore
                     if (!Wanted(h.Key, h.Bound, EntityId.None)) continue;
                     section.Add($"  {(r.Aside ? "set aside" : "waiting  ")} record {r.Id} {h.Describe}{(h.IsBound ? $" (entity {h.Bound})" : "")} slot {r.Slot} item {r.Fields.Item}: " +
                                 $"{(r.Reason.Length > 0 ? r.Reason : "not matched yet")}" +
-                                $"{(h.Missed > 0 ? $"; holder missed {h.Missed} session(s)" : "")}{(r.Missed > 0 ? $"; missed {r.Missed} session(s)" : "")} [{string.Join(", ", keys.Keys)}]");
+                                $"{(h.Missed > 0 ? $"; holder missed {h.Missed} session(s)" : "")}{(r.Missed > 0 ? $"; missed {r.Missed} session(s)" : "")} [{KeysText(mod, keys, session: false)}]");
                 }
             if (section.Count == 0) continue;
             lines.Add(mod + ":");

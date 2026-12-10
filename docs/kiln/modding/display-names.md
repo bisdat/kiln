@@ -185,7 +185,8 @@ the definition types a mod fills in (`ItemDefinition`, `AbilityDefinition`, `Rec
 and `TamingBlock` too), `CreatureVariant.Name`, `TalentTree` and `TalentNode`
 (`UiText` names), the authoring blocks (`ItemBlock.Name`...). Types that only refer to a thing by id (`ItemId`,
 `KnowledgeInfo`, `GameplayRecipe`; dev.32's `ItemSelection`, `TamingProgress` and the native taming events, which name a
-creature by its entity) are named through the thing: `Items.Get(id).DisplayName`, `Spawn.Inspect(entity)?.DisplayName`,
+creature by its entity; dev.32.35's `ItemUid`, its `ItemUid*Event`s, `ParkedItemUid` and `ItemUidClaimResult`, which name an
+item by its `ItemInstanceRef` or `ItemId`) are named through the thing: `Items.Get(id).DisplayName`, `Spawn.Inspect(entity)?.DisplayName`,
 or `Items.DisplayName(id)` (a method of 0.2.0-dev.29.15 that still answers null for an id Kiln knows no name of).
 
 ## Registry entries and views
