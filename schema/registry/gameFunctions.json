@@ -2752,7 +2752,7 @@
       "id": "rules.fogDiscover",
       "displayName": "Map Fog Discover",
       "side": "client",
-      "thread": "clientMain",
+      "thread": "jobWorker",
       "symbol": "rules/client.FogDiscover",
       "callingConvention": "win64",
       "stability": "service",

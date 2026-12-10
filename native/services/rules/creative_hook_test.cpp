@@ -270,6 +270,23 @@ int main() {
         c::reset_map();
         c::g_map_mode = KILN_RULES_MAP_WHOLE;
     }
+    {
+        // The fog_of_war system is an ECS program: the game calls FogDiscover from a job worker, and the sweep's own
+        // discover runs in that call's after-callback, on the same thread. A client-main-only declaration made it
+        // fail there (KILN_ERR_WRONG_THREAD), and the whole-map reveal stopped at its first step as a "fault".
+        g_gf.custom_on_thread = [](uint32_t kind) {
+            return kind != KILN_GF_THREAD_CLIENT_MAIN && kind != KILN_GF_THREAD_SERVER_TICK;
+        };
+        const auto was_fog = fog_calls;
+        const auto faults_worker = c::S.faults.load();
+        call_fog_hook(map, nullptr, 120);
+        check(fog_calls == was_fog + 1 + creative_math::kSweepPerFrame && c::S.faults == faults_worker &&
+                  c::g_done_fow != map,
+              "the whole-map sweep's discover runs on the fog_of_war system's worker thread");
+        g_gf.custom_on_thread = nullptr;
+        c::reset_map();
+        c::g_map_mode = KILN_RULES_MAP_WHOLE;
+    }
     g_fake_fog = gf::rules::fogDiscover::set_fake(&fog_fault);
     const auto faults_sweep = c::S.faults.load();
     call_fog_hook(map, nullptr, 120);

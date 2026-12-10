@@ -94,7 +94,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `ui.subLayerPush` | UI Sub-Layer Push | client | clientMain | internal | call | `map.layers` | `ui/SubLayerPush` | - |
 | `ui.subLayerPop` | UI Sub-Layer Pop | client | clientMain | internal | call | `map.layers` | `ui/SubLayerPop` | - |
 | `ui.drawImageSubUv` | UI Draw Image Sub-UV | client | clientMain | internal | call | `map.layers` | `ui/DrawImageSubUv` | - |
-| `rules.fogDiscover` | Map Fog Discover | client | clientMain | service | call, observe, before, after | `-` | `rules/client.FogDiscover` | - |
+| `rules.fogDiscover` | Map Fog Discover | client | jobWorker | service | call, observe, before, after | `-` | `rules/client.FogDiscover` | - |
 | `ui.mapRebuildMarkers` | Map Rebuild Markers | client | clientMain | internal | before | `map.markers.refresh` | `ui/MapRebuildMarkers` | - |
 | `ui.chestWindow` | Chest Window Draw | client | clientMain | internal | before, after | `ui.chest.buttons` | `ui/ChestWindow` | factoryCollectSlots, storageCollectSlots |
 | `ui.chestFooter` | Chest Footer Draw | client | clientMain | internal | before, after | `ui.chest.buttons` | `ui/ChestFooter` | - |
@@ -1437,7 +1437,7 @@ Draws a sub-UV textured quad into a native UI widget (used by map tile layers).
 Reveals circular fog-of-war around a world XZ coordinate; Kiln captures the FogOfWar pointer and exposes mod fog reveal calls.
 
 - Stable id: `0x00360053`
-- Symbol: `rules/client.FogDiscover` (client, clientMain, win64)
+- Symbol: `rules/client.FogDiscover` (client, jobWorker, win64)
 - Stability: service; capability: `-`
 - Parameters: fow: opaquePtr (rcx), xz: constOpaquePtr (rdx), range: f32 (xmm2)
 - Returns: `void`
