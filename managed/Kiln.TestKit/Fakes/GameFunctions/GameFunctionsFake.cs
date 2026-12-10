@@ -24,9 +24,11 @@ internal sealed class GameFunctionsFake : IKitFake
         ["kiln.gate.functions"],
         "in-memory fake backing both Kiln.Hooks' GameFunctions and Registries.GameFunctions: seeds cataloged functions " +
         "and mid-function taps, enforces stability tiers and tap write masks, dispatches Before/Override/After/Observe " +
-        "and tap chains (the latest override runs), reports override conflicts, refuses a function seeded unresolved or " +
+        "and tap chains (the latest override runs; a cancelled call runs only the After handlers it reached, as the " +
+        "game does), answers IsResolved, reports override conflicts, refuses a function seeded unresolved or " +
         "unavailable as the game does, and revokes subscriptions on mod unload or harness disposal. Offline: the seeded " +
-        "side, thread and capability (reported, not enforced), the physical hook and its checked install"));
+        "side, thread and capability (reported, not enforced), the physical hook and its checked install, native faults " +
+        "(so no onDisabled callback)"));
 }
 
 internal sealed unsafe class KitGameFunctions : GameFunctionsView.IBackend

@@ -768,15 +768,15 @@ public sealed unsafe class GameFunctionsTests : IDisposable
         Assert.Equal(128, (int)Marshal.OffsetOf<GameFunctionsNative.TapInfoRaw>(nameof(GameFunctionsNative.TapInfoRaw.Symbol)));
         Assert.Equal(224, (int)Marshal.OffsetOf<GameFunctionsNative.TapInfoRaw>(nameof(GameFunctionsNative.TapInfoRaw.Capability)));
 
-        Assert.Equal(48, sizeof(GameFunctionsNative.SubDescRaw));
+        Assert.Equal(56, sizeof(GameFunctionsNative.SubDescRaw));
         Assert.Equal(24, (int)Marshal.OffsetOf<GameFunctionsNative.SubDescRaw>(nameof(GameFunctionsNative.SubDescRaw.Label)));
         Assert.Equal(40, (int)Marshal.OffsetOf<GameFunctionsNative.SubDescRaw>(nameof(GameFunctionsNative.SubDescRaw.DestroyUser)));
 
-        Assert.Equal(48, sizeof(GameFunctionsNative.TapDescRaw));
+        Assert.Equal(56, sizeof(GameFunctionsNative.TapDescRaw));
         Assert.Equal(24, (int)Marshal.OffsetOf<GameFunctionsNative.TapDescRaw>(nameof(GameFunctionsNative.TapDescRaw.Label)));
         Assert.Equal(40, (int)Marshal.OffsetOf<GameFunctionsNative.TapDescRaw>(nameof(GameFunctionsNative.TapDescRaw.DestroyUser)));
 
-        Assert.Equal(160, sizeof(GameFunctionsNative.Table));
+        Assert.Equal(176, sizeof(GameFunctionsNative.Table));
         Assert.Equal(8, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Find)));
         Assert.Equal(56, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Subscribe)));
         Assert.Equal(88, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Call)));
@@ -1267,7 +1267,8 @@ public sealed unsafe class GameFunctionsTests : IDisposable
         var shortTable = (GameFunctionsNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(GameFunctionsNative.Table));
         try
         {
-            shortTable->Header = new GameFunctionsNative.HeaderRaw { Size = (uint)sizeof(GameFunctionsNative.Table) - 8, Version = GameFunctionsNative.Version };
+            // Shorter than the v1 table (call_ex is the last v1 field); a 160-byte v1 table without state/tap_state is accepted.
+            shortTable->Header = new GameFunctionsNative.HeaderRaw { Size = GameFunctionsNative.TableV1Size - 8, Version = GameFunctionsNative.Version };
             GameFunctionsNative.UseForTests(shortTable);
             Assert.False(GameFunctions.Available);
             Assert.Empty(GameFunctions.All());
