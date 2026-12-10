@@ -60,6 +60,7 @@ internal sealed partial class InstanceStore
             return "the recreated item's entity still has another tracked record";
         if (_live.Values.Any(l => l.RecordId == data.RecordId && l.Ref != data.Source))
             return "the original instance data is already attached to another item";
+        if (UidTakenBy(data.Values, data.Source) is { } uidTaken) return uidTaken;  // a claim put its item id on another item
         var live = new LiveItem
         {
             Ref = item, RecordId = data.RecordId, Place = now.Place, Fields = now.Fields,
@@ -85,6 +86,11 @@ internal sealed partial class InstanceStore
             foreach (var holder in _holders) holder.Records.RemoveAll(r => r.Id == data.RecordId);
             _live[item.Entity.Id.Value] = live;
             Returned(data.RecordId, live.Values, item);
+            if (UidIn(live.Values) is { } uid)  // its item id is the recreated item's (InstanceStore.Uid.cs)
+            {
+                _byUid[uid] = live;
+                PostUidRestored(uid, item, InstanceMatch.Claimed, "restored by Build history");
+            }
             if (Events.HasSubscribers<InstanceDataRestoredEvent>())
                 foreach (var (mod, keys) in live.Values.Parts.Where(p => Told(p.Mod)))
                     foreach (var key in keys)

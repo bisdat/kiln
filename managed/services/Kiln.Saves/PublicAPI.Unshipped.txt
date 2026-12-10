@@ -1,1 +1,41 @@
 #nullable enable
+Kiln.ItemUid
+Kiln.ItemUid.Deconstruct(out System.Guid Value) -> void
+Kiln.ItemUid.Equals(Kiln.ItemUid other) -> bool
+Kiln.ItemUid.IsNone.get -> bool
+Kiln.ItemUid.ItemUid() -> void
+Kiln.ItemUid.ItemUid(System.Guid Value) -> void
+Kiln.ItemUid.Value.get -> System.Guid
+Kiln.ItemUid.Value.init -> void
+Kiln.ItemUidLostEvent
+Kiln.ItemUidLostEvent.Detail.get -> string!
+Kiln.ItemUidLostEvent.Item.get -> Kiln.ItemId
+Kiln.ItemUidLostEvent.LastRef.get -> Kiln.ItemInstanceRef
+Kiln.ItemUidLostEvent.Reason.get -> Kiln.InstanceLossReason
+Kiln.ItemUidLostEvent.Uid.get -> Kiln.ItemUid
+Kiln.ItemUidParkedEvent
+Kiln.ItemUidParkedEvent.Character.get -> Kiln.CharacterKey
+Kiln.ItemUidParkedEvent.Detail.get -> string!
+Kiln.ItemUidParkedEvent.FlatSlot.get -> int
+Kiln.ItemUidParkedEvent.Holder.get -> string!
+Kiln.ItemUidParkedEvent.Item.get -> Kiln.ItemId
+Kiln.ItemUidParkedEvent.Reason.get -> Kiln.InstanceParkReason
+Kiln.ItemUidParkedEvent.Uid.get -> Kiln.ItemUid
+Kiln.ItemUidRestoredEvent
+Kiln.ItemUidRestoredEvent.Detail.get -> string!
+Kiln.ItemUidRestoredEvent.Item.get -> Kiln.ItemInstanceRef
+Kiln.ItemUidRestoredEvent.Match.get -> Kiln.InstanceMatch
+Kiln.ItemUidRestoredEvent.Uid.get -> Kiln.ItemUid
+override Kiln.ItemUid.GetHashCode() -> int
+override Kiln.ItemUid.ToString() -> string!
+override Kiln.ItemUidLostEvent.ToString() -> string!
+override Kiln.ItemUidParkedEvent.ToString() -> string!
+override Kiln.ItemUidRestoredEvent.ToString() -> string!
+static Kiln.InstanceData.FindUid(Kiln.ItemUid uid) -> Kiln.ItemInstanceRef?
+static Kiln.ItemInstanceDataExtensions.GetUid(this Kiln.ItemInstanceRef item) -> Kiln.ItemUid
+static Kiln.ItemInstanceDataExtensions.TryGetUid(this Kiln.ItemInstanceRef item, out Kiln.ItemUid uid) -> bool
+static Kiln.ItemUid.None.get -> Kiln.ItemUid
+static Kiln.ItemUid.TryParse(string? text, out Kiln.ItemUid uid) -> bool
+static Kiln.ItemUid.operator !=(Kiln.ItemUid left, Kiln.ItemUid right) -> bool
+static Kiln.ItemUid.operator ==(Kiln.ItemUid left, Kiln.ItemUid right) -> bool
+~override Kiln.ItemUid.Equals(object obj) -> bool
