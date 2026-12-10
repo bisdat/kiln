@@ -132,27 +132,27 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 
 ## services/kiln_gate_functions.h — service `kiln.gate.functions`
 ### KilnGateFunctionsApi — 176 bytes
-- kiln_gate_functions.h `KilnGateFunctionsApi.find` @8 `upcoming` — Lookup and enumeration (any thread).
-- kiln_gate_functions.h `KilnGateFunctionsApi.find_by_symbol` @16 `upcoming`
-- kiln_gate_functions.h `KilnGateFunctionsApi.info` @24 `upcoming`
-- kiln_gate_functions.h `KilnGateFunctionsApi.count` @32 `upcoming`
-- kiln_gate_functions.h `KilnGateFunctionsApi.at` @40 `upcoming`
-- kiln_gate_functions.h `KilnGateFunctionsApi.tap_info` @48 `upcoming`
-- kiln_gate_functions.h `KilnGateFunctionsApi.subscribe` @56 `upcoming` — Owner-scoped entry and tap subscriptions.
-- kiln_gate_functions.h `KilnGateFunctionsApi.subscribe_tap` @64 `upcoming`
-- kiln_gate_functions.h `KilnGateFunctionsApi.unsubscribe` @72 `upcoming`
-- kiln_gate_functions.h `KilnGateFunctionsApi.revoke_owner` @80 `upcoming`
-- kiln_gate_functions.h `KilnGateFunctionsApi.call` @88 `upcoming` — Invocation through the registry (runs through the active fake or real target).
-- kiln_gate_functions.h `KilnGateFunctionsApi.call_original` @96 `upcoming`
-- kiln_gate_functions.h `KilnGateFunctionsApi.set_fake` @104 `upcoming` — Offline / host testing seams.
-- kiln_gate_functions.h `KilnGateFunctionsApi.clear_fake` @112 `upcoming`
-- kiln_gate_functions.h `KilnGateFunctionsApi.invoke_hook_for_test` @120 `upcoming`
-- kiln_gate_functions.h `KilnGateFunctionsApi.trigger_tap_for_test` @128 `upcoming`
-- kiln_gate_functions.h `KilnGateFunctionsApi.resolve_address` @136 `upcoming` — Diagnostics and reporting (any thread).
-- kiln_gate_functions.h `KilnGateFunctionsApi.report_json` @144 `upcoming`
-- kiln_gate_functions.h `KilnGateFunctionsApi.call_ex` @152 `upcoming` — Extended invocation (v1 tail append; check header.size >= offsetof(call_ex) + sizeof(call_ex)): - flags ==...
-- kiln_gate_functions.h `KilnGateFunctionsApi.state` @160 `upcoming` — Runtime state (v1 tail append; check header.size >= offsetof(state) + sizeof(state), resp. tap_state): -...
-- kiln_gate_functions.h `KilnGateFunctionsApi.tap_state` @168 `upcoming`
+- kiln_gate_functions.h `KilnGateFunctionsApi.find` @8 `0.2.55` — Lookup and enumeration (any thread).
+- kiln_gate_functions.h `KilnGateFunctionsApi.find_by_symbol` @16 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.info` @24 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.count` @32 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.at` @40 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.tap_info` @48 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.subscribe` @56 `0.2.55` — Owner-scoped entry and tap subscriptions.
+- kiln_gate_functions.h `KilnGateFunctionsApi.subscribe_tap` @64 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.unsubscribe` @72 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.revoke_owner` @80 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.call` @88 `0.2.55` — Invocation through the registry (runs through the active fake or real target).
+- kiln_gate_functions.h `KilnGateFunctionsApi.call_original` @96 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.set_fake` @104 `0.2.55` — Offline / host testing seams.
+- kiln_gate_functions.h `KilnGateFunctionsApi.clear_fake` @112 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.invoke_hook_for_test` @120 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.trigger_tap_for_test` @128 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.resolve_address` @136 `0.2.55` — Diagnostics and reporting (any thread).
+- kiln_gate_functions.h `KilnGateFunctionsApi.report_json` @144 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.call_ex` @152 `0.2.55` — Extended invocation (v1 tail append; check header.size >= offsetof(call_ex) + sizeof(call_ex)): - flags ==...
+- kiln_gate_functions.h `KilnGateFunctionsApi.state` @160 `0.2.55` — Runtime state (v1 tail append; check header.size >= offsetof(state) + sizeof(state), resp. tap_state): -...
+- kiln_gate_functions.h `KilnGateFunctionsApi.tap_state` @168 `0.2.55`
 
 ## services/kiln_gemcraft.h — service `kiln.gemcraft`
 ### KilnGemcraftApi — 120 bytes
