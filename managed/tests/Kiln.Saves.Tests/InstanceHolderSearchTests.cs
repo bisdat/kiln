@@ -293,6 +293,24 @@ public sealed class InstanceHolderSearchTests
         Assert.Equal(single.Events, batched.Events);
     }
 
+    /// <summary>A new world starts its turn order at its first holder: nothing of an earlier world's passes (the turn
+    /// cursor, the pass count) carries over, so the same world gives the same binds whatever ran before it.</summary>
+    [Fact]
+    public void The_same_world_resolves_the_same_way_whatever_ran_before_it()
+    {
+        var first = Scenario(3, capture: true);
+        using (var h = new InstanceHarness())
+        {
+            Load(h, 21, [ChestTemplate], _ => true);  // leaves the turn cursor mid-way through 21 holders
+            Pass(h);
+        }
+        var again = Scenario(3, capture: true);
+        Assert.Equal(first.FullRate, again.FullRate);
+        Assert.Equal(first.End, again.End);
+        Assert.Equal(first.Events, again.Events);
+        Assert.Equal(first.Searches, again.Searches);
+    }
+
     private sealed record Outcome(List<string> FullRate, string End, List<string> Events, int Searches);
 
     /// <summary>40-odd tagged chests of three templates, some mobile (16 m reach), some crowded at the save; after the load

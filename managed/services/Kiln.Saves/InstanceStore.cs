@@ -322,6 +322,9 @@ internal sealed partial class InstanceStore
         _playerGenerationTrusted = true;
         _matching = _windowCounted = false;
         _windowEnd = 0;
+        // the world holders' turn order and back-off passes are this world's: the next one starts at its first holder
+        _resolveCursor = 0;
+        _resolvePass = 0;
     }
 
     /// <summary>A test-kit session ends: the declared keys go too (the next session's mods declare their own).</summary>
