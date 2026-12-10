@@ -246,9 +246,9 @@ const void* KILN_CALL foreign_read(const KilnForeignLayout* layout, const uint64
     void* storage = storage_of_job(ctx);
     if (!storage) return set_rc(rc, KILN_ERR_UNAVAILABLE), nullptr;
     Slice s{};
-    const auto res = gf::world::readOther::call(g_owner, &s, storage, iter[a->read], entity);
-    if (!res.ok())
-        return set_rc(rc, res.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE), nullptr;
+    // F.read_other is world.read_other, which needs ReadOther: any failure here is INTERNAL, as it always was
+    if (!gf::world::readOther::call(g_owner, &s, storage, iter[a->read], entity).ok())
+        return set_rc(rc, KILN_ERR_INTERNAL), nullptr;
     set_rc(rc, KILN_OK);
     if (!s.ptr || s.size == 0 || s.size > UINT32_MAX) return nullptr;
     if (size) *size = static_cast<uint32_t>(s.size);
@@ -302,8 +302,13 @@ KilnResult KILN_CALL foreign_attr_changed(const KilnForeignLayout* layout, const
         return KILN_ERR_INVALID_ARGUMENT;
     const auto res = gf::items::attrChanged::call(g_owner, component, reinterpret_cast<void*>(iter[v->attr_registry]));
     if (res.ok()) return KILN_OK;
-    if (res.status != KILN_GF_ERR_FAULTED) v->attr_changed_ok.ok.store(false, std::memory_order_release);
-    return res.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
+    // As before the latch: a failure of the function the build has is INTERNAL. One the build no longer has (its
+    // capability went off since the latch was set) is UNAVAILABLE, and the latch is cleared so the check runs again.
+    if (res.status != KILN_GF_ERR_FAULTED && !gf::items::attrChanged::is_resolved()) {
+        v->attr_changed_ok.ok.store(false, std::memory_order_release);
+        return KILN_ERR_UNAVAILABLE;
+    }
+    return KILN_ERR_INTERNAL;
 }
 
 }  // namespace kw

@@ -735,6 +735,7 @@ struct GameFunctionsCore::Impl {
         bool hooked = false;
         size_t patch_len = 0;
         std::atomic<uint64_t> fault_count{0};
+        std::atomic<uint64_t> resolve_miss_epoch{0};  // feature_version at the last failed resolve (0: none)
         std::vector<std::shared_ptr<TapSubRecord>> subs;
         std::shared_ptr<const TapPlan> plan = std::make_shared<TapPlan>();
     };
@@ -754,6 +755,8 @@ struct GameFunctionsCore::Impl {
         bool hooked = false;
         size_t patch_len = 0;
         std::atomic<uint64_t> fault_count{0};
+        // feature_version at the last failed resolve (0: none). HotFunc is full, so the negative cache lives here.
+        std::atomic<uint64_t> resolve_miss_epoch{0};
         std::vector<std::shared_ptr<SubRecord>> subs;
         std::shared_ptr<const EntryPlan> plan = std::make_shared<EntryPlan>();
         std::shared_ptr<FakeRecord> fake;
@@ -1228,17 +1231,36 @@ struct GameFunctionsCore::Impl {
         copy_field(out->capability, ct.capability);
     }
 
+    // The epoch the negative resolve cache is keyed on: sigdb bumps feature_version on every change to its symbols
+    // (load, fragments, holds), so a symbol that did not resolve at epoch g cannot resolve until the epoch moves. 0 (no
+    // feature_version, as in most tests) disables the cache.
+    uint64_t resolve_epoch() const noexcept {
+        if (!env.feature_version) return 0;
+        try {
+            return env.feature_version(env.ctx);
+        } catch (...) {
+            return 0;
+        }
+    }
+
+    // A call() to a function whose symbol is missing used to take mu and look the symbol up (a std::string and a map
+    // find in sigdb) on every call; the miss is now remembered per epoch, so that path stays lock-free.
     uintptr_t ensure_func_resolved(uint32_t func_idx) {
         HotFunc& hf = hot_funcs[func_idx];
         if (const uintptr_t a = hf.address_fast.load(std::memory_order_acquire)) return a;
         ColdFunc& cf = cold_funcs[func_idx];
+        const uint64_t g = resolve_epoch();
+        if (g != 0 && cf.resolve_miss_epoch.load(std::memory_order_acquire) == g) return 0;
         {
             std::lock_guard l(mu);
             if (cf.address != 0) return cf.address;
         }
-        if (!env.resolve_symbol || cf.symbol.empty() || !hf.side_ok) return 0;
         uintptr_t addr = 0;
-        if (!env.resolve_symbol(env.ctx, cf.symbol, &addr) || addr == 0) return 0;
+        if (!env.resolve_symbol || cf.symbol.empty() || !hf.side_ok || !env.resolve_symbol(env.ctx, cf.symbol, &addr) ||
+            addr == 0) {
+            if (g != 0) cf.resolve_miss_epoch.store(g, std::memory_order_release);
+            return 0;
+        }
         std::lock_guard l(mu);
         if (cf.address == 0) {
             cf.address = addr;
@@ -1254,13 +1276,18 @@ struct GameFunctionsCore::Impl {
         HotTap& ht = hot_taps[flat];
         if (const uintptr_t a = ht.address_fast.load(std::memory_order_acquire)) return a;
         ColdTap& ct = cold_taps[flat];
+        const uint64_t g = resolve_epoch();
+        if (g != 0 && ct.resolve_miss_epoch.load(std::memory_order_acquire) == g) return 0;
         {
             std::lock_guard l(mu);
             if (ct.address != 0) return ct.address;
         }
-        if (!env.resolve_symbol || ct.symbol.empty() || !ht.side_ok) return 0;
         uintptr_t addr = 0;
-        if (!env.resolve_symbol(env.ctx, ct.symbol, &addr) || addr == 0) return 0;
+        if (!env.resolve_symbol || ct.symbol.empty() || !ht.side_ok || !env.resolve_symbol(env.ctx, ct.symbol, &addr) ||
+            addr == 0) {
+            if (g != 0) ct.resolve_miss_epoch.store(g, std::memory_order_release);
+            return 0;
+        }
         std::lock_guard l(mu);
         if (ct.address == 0) {
             ct.address = addr;
@@ -2438,8 +2465,12 @@ void GameFunctionsCore::refresh_resolution() {
     {
         std::lock_guard l(impl_->mu);
         for (uint32_t i = 0; i < impl_->num_funcs; ++i) {
+            auto& cf = impl_->cold_funcs[i];
+            // an explicit refresh retries every miss, even at an unchanged feature_version
+            cf.resolve_miss_epoch.store(0, std::memory_order_release);
+            for (uint32_t t = 0; t < cf.tap_count; ++t)
+                impl_->cold_taps[cf.tap_offset + t].resolve_miss_epoch.store(0, std::memory_order_release);
             if (!impl_->hot_funcs[i].side_ok) continue;
-            const auto& cf = impl_->cold_funcs[i];
             if (cf.address == 0 && !cf.symbol.empty()) todo.push_back({false, i, cf.symbol});
             for (uint32_t t = 0; t < cf.tap_count; ++t) {
                 const uint32_t flat = cf.tap_offset + t;

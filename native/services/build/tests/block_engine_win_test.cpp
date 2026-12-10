@@ -77,6 +77,10 @@ int main(){
     check(!kb::block_config_read(true,0,1,0x14,0x1c,&h,&hp),"missing registry rejected");
     int32_t brick[3]={1,2,3};uint16_t voxels[512]{};
     check(kb::block_base_brick(123,brick,voxels)==0 && lock_count==0 && releases==0,"unresolved BaseColumnRelease refuses before acquiring lock");
+    // A refresh that still cannot find it changes nothing. (A resolved address is never dropped again, so this is the
+    // only point where an unresolved release can be shown.)
+    core.refresh_resolution();
+    check(kb::block_base_brick(123,brick,voxels)==0 && lock_count==0 && releases==0,"unresolved BaseColumnRelease refuses before acquiring lock after refresh_resolution");
     resolve_base_release=true;core.refresh_resolution();
     check(kb::block_base_brick(123,brick,voxels)==1 && voxels[0]==0x8002 && voxels[511]==0x8002,"uniform baked brick copied");
     check(lock_count==0 && releases==1,"loader reference and world lock both released");
@@ -94,12 +98,6 @@ int main(){
     wrapped_source=true;check(kb::block_base_brick(123,brick,voxels)==0 && lock_count==0,"compressed source address overflow refused with balanced cleanup");wrapped_source=false;
     check(!kb::block_damage_apply(123,INT64_MAX-1,30,c,128,&d),"native damage expiry overflow refused before engine entry");
     check(kb::block_damage_apply(123,INT64_MAX-20000000000LL,30,c,128,&d),"native damage expiry last safe timestamp accepted");
-    resolve_base_release=false;core.refresh_resolution();
-    {
-        const int rel_before=releases;
-        check(kb::block_base_brick(123,brick,voxels)==0 && lock_count==0 && releases==rel_before,"unresolved BaseColumnRelease refuses before acquiring lock after refresh_resolution");
-    }
-    resolve_base_release=true;core.refresh_resolution();
     acq_mode=1;
     check(kb::block_base_brick(123,brick,voxels)==0 && lock_count==0,"non-fault acquire error returns unknown (0) without latching provenance fault");
     acq_mode=2;

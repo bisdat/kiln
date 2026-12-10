@@ -66,6 +66,7 @@ void init_gf() {
     env.side=KILN_SIDE_SERVER;
     env.resolve_symbol=[](void*,std::string_view name,uintptr_t* out) -> bool {
         if (name=="world/IterBegin" && !g_iter_begin_resolved) return false;
+        if (name=="gameplay/ProgramTime") return false;  // a build without it: program_emit refuses a GameEvent
         *out=0x2000;
         return true;
     };
@@ -178,6 +179,57 @@ int main() {
     check(marks==0,"mark_written rejects foreign/undeclared write records before reading them");
     mark_written(good,iter+2);
     check(marks==1,"declared write record still marks replication/save dirtiness");
+    {
+        // The Gate's programSlots counts a declared write whatever MarkWritten answers, as before the gf-perf wave
+        // (world.write needs MarkWritten, so it is resolved whenever mark_written gets that far).
+        auto f_refuse=gf::world::markWritten::set_fake(
+            [](void*,void*,void*,void*,uint16_t,uint8_t) -> KilnResult { return KILN_ERR_UNAVAILABLE; });
+        const uint64_t writes0=program.slot_writes.load();
+        mark_written(good,iter+2);
+        check(program.slot_writes.load()==writes0+1 && marks==1,"a refused MarkWritten still counts the declared slot write");
+    }
+    {
+        // program_emit's answers as they were with the up-front is_resolved checks: a function the build has that
+        // fails is INTERNAL, faulted or not; a GameEvent on a build without ProgramTime is UNAVAILABLE.
+        static KilnTypesApi types{};
+        types.header={sizeof(KilnTypesApi),KILN_TYPES_VERSION};
+        types.type_by_name=[](KilnStr n) -> const KilnType* {
+            const std::string_view name(n.ptr,n.len);
+            return name=="HitEvent" || name=="GameEvent" ? reinterpret_cast<const KilnType*>(uintptr_t{16}) : nullptr;
+        };
+        types.type_info=[](const KilnType*,KilnTypeInfo* out) -> KilnResult {
+            out->type_size=16;
+            out->name=kstr("HitEvent");
+            out->inner=nullptr;
+            return KILN_OK;
+        };
+        api.service=[](KilnStr n,uint32_t) -> const void* {
+            return std::string_view(n.ptr,n.len)==KILN_TYPES_SERVICE ? &types : nullptr;
+        };
+        program.lists[L_EOUT].names={"HitEvent","GameEvent"};
+        program.lists[L_EOUT].slot={3,4};
+        uint8_t ev[16]{};
+        static KilnResult buf_rc=KILN_ERR_UNAVAILABLE;
+        auto f_buf=gf::gameplay::jobEventBuffer::set_fake(
+            [](void*) -> gf::CallResult<void*> { return {buf_rc,nullptr}; });
+        check(program_emit(good,kstr("HitEvent"),ev,16)==KILN_ERR_INTERNAL,
+              "program_emit: a resolved JobEventBuffer that refuses (not a fault) is INTERNAL");
+        buf_rc=KILN_GF_ERR_FAULTED;
+        check(program_emit(good,kstr("HitEvent"),ev,16)==KILN_ERR_INTERNAL,"program_emit: a faulted JobEventBuffer is INTERNAL");
+        check(program_emit(good,kstr("HitEvent"),ev,8)==KILN_ERR_INVALID_ARGUMENT,
+              "program_emit: a size that is not the event's, with the functions there, is INVALID_ARGUMENT");
+        types.type_info=[](const KilnType*,KilnTypeInfo* out) -> KilnResult {
+            out->type_size=16;
+            out->name=kstr("GameEvent");
+            out->inner=nullptr;
+            return KILN_OK;
+        };
+        buf_rc=KILN_OK;
+        check(program_emit(good,kstr("GameEvent"),ev,16)==KILN_ERR_UNAVAILABLE,
+              "program_emit: a GameEvent on a build without ProgramTime is UNAVAILABLE, nothing emitted");
+        program.lists[L_EOUT]={};
+        api.service=nullptr;
+    }
     {
         KilnResult qp_rc=KILN_ERR_UNAVAILABLE;
         auto f_qp=gf::world::queuePush::set_fake(

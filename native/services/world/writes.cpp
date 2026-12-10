@@ -142,12 +142,11 @@ struct EngineStore final : WriteStore {
         void* registry = g_registry_slot >= 0 ? reinterpret_cast<void*>(iter[g_registry_slot]) : nullptr;
         if (!registry || !(component[6] & 1)) return true;
         const auto res = gf::items::attrChanged::call(g_owner, component, registry);
-        if (!res.ok()) {
-            if (res.status == KILN_GF_ERR_FAULTED) {
-                broken("the game's attribute formulas (AttrChanged) faulted", static_cast<unsigned long>(res.status));
-                return false;
-            }
-            return true;
+        // A build without AttrChanged skips the formulas (call() refuses it: no up-front check on the write path); any
+        // failure of the function the build has breaks the store, as it always did.
+        if (!res.ok() && (res.status == KILN_GF_ERR_FAULTED || gf::items::attrChanged::is_resolved())) {
+            broken("the game's attribute formulas (AttrChanged) faulted", static_cast<unsigned long>(res.status));
+            return false;
         }
         return true;
     }

@@ -318,6 +318,16 @@ static void regressions() {
           prof_only_subs.before && prof_only_subs.after && both_subs.before && both_subs.after &&
           !down_subs.before && !down_subs.after,
           "runner subscription policy arms before only while off_count>0||prof and after only while prof");
+    // After the core dropped the runner subscriptions (a fault), nothing is armed again: a request that needs either is
+    // refused, one that wants neither (stop profiling, all systems back on) still succeeds.
+    CHECK(runner_subs_satisfiable(off_only_subs, false) && runner_subs_satisfiable(both_subs, false) &&
+              !runner_subs_satisfiable(off_only_subs, true) && !runner_subs_satisfiable(prof_only_subs, true) &&
+              !runner_subs_satisfiable(both_subs, true) && runner_subs_satisfiable(idle_subs, true) &&
+              runner_subs_satisfiable(down_subs, true),
+          "a runner subscription the core dropped after a fault is never re-armed; only wanting neither succeeds");
+    CHECK(runner_call_charged(false, false) && runner_call_charged(false, true) && !runner_call_charged(true, false) &&
+              !runner_call_charged(true, true),
+          "the profiler charges every timed runner call that ran, an unwound one too; a cancelled one is not charged");
     bool displaced = false;
     owners.set(5, 0, false);
     CHECK(!displace_runner(false, displaced, owners, profile, 350) && !owners.disabled.empty() && profile.active,
@@ -371,6 +381,36 @@ static void regressions() {
         stop.store(true, std::memory_order_release);
         for (auto& w : workers) w.join();
         CHECK(!leaked.load(), "ProfileWriterGate drain prevents late runner_after writes after inactive state + zero");
+    }
+    // Deterministic: a writer parked inside its Guard keeps drain() waiting until it leaves, whichever stripe it has,
+    // and a writer that rechecks after the stopper published inactive does not count.
+    {
+        ProfileWriterGate gate;
+        std::atomic<uint64_t> state{profile_state_word(7, true)};
+        std::atomic<int> phase{0};  // 1: the writer is inside its Guard; 2: it may leave
+        std::atomic<bool> drained{false};
+        std::atomic<uint64_t> calls{0};
+        std::thread writer([&] {
+            const ProfileWriterGate::Guard g(gate);
+            phase.store(1, std::memory_order_seq_cst);
+            while (phase.load(std::memory_order_seq_cst) != 2) std::this_thread::yield();
+            // the stopper published inactive while this writer was inside: its recheck refuses the late write
+            if (profile_state_accepts(state.load(std::memory_order_seq_cst), 7)) calls.fetch_add(1);
+        });
+        while (phase.load(std::memory_order_seq_cst) != 1) std::this_thread::yield();
+        state.store(profile_state_word(7, false), std::memory_order_seq_cst);
+        std::thread stopper([&] {
+            gate.drain();
+            drained.store(true, std::memory_order_seq_cst);
+        });
+        for (int i = 0; i < 200; ++i) std::this_thread::yield();
+        const bool waited = !drained.load(std::memory_order_seq_cst);
+        phase.store(2, std::memory_order_seq_cst);
+        writer.join();
+        stopper.join();
+        CHECK(waited && drained.load() && calls.load() == 0,
+              "ProfileWriterGate: drain waits for a writer inside its Guard; the writer's recheck refuses the late write");
+        gate.drain();  // no writer inside: returns at once (a hang here is the failure)
     }
 
     Mapped mapped;
