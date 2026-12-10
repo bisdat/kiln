@@ -34,6 +34,11 @@ internal static class ServiceEntityData
 
         /// <summary>Strict replay records, including retained waiting values and their reason. Empty for stores without strict identity support.</summary>
         IReadOnlyList<Replay> Replays(string scope, string key) => [];
+
+        /// <summary>Scopes a synchronous tick-thread pass (staging, replay, periodic check) so strict positional
+        /// uniqueness checks reuse a template's live entity positions within that pass instead of rescanning the
+        /// world per entity. Never spans mutations that add, move, or destroy entities.</summary>
+        IDisposable? BeginHoldBatch(string? fullScope = null) => null;
     }
 
     /// <summary>One retained service value; Entity is None before matching. Reason says why it waits (null: it is on its

@@ -136,8 +136,13 @@ internal static class TransformScaleKeeper
             Backend.Current.Log(0, LogLevel.Warn, $"kiln.world: the transform scale kept for entity {entity} does not read ({json}); left as the game loaded it");
             return;
         }
-        Queue(entity, saved);
-        if (!_recording) ApplyWaiting();
+        var waiting = new Waiting { Saved = saved };
+        ToApply[entity.Value] = waiting;
+        if (!_recording)
+        {
+            ApplyOne(entity.Value, waiting);
+            ReportRefused();
+        }
     }
 
     internal static void Queue(EntityId entity, Saved saved) => ToApply[entity.Value] = new Waiting { Saved = saved };
@@ -163,47 +168,56 @@ internal static class TransformScaleKeeper
 
     internal static void ApplyWaiting()
     {
-        foreach (var (id, w) in ToApply.ToList())
+        using (ServiceEntityData.Store?.BeginHoldBatch(Scope))
+            foreach (var (id, w) in ToApply.ToList())
+                ApplyOne(id, w);
+        ReportRefused();
+    }
+
+    private static void ApplyOne(uint id, Waiting w)
+    {
+        var entity = new EntityId(id);
+        // the id may have been handed out again since the match: only the entity the kept record is on gets it
+        var store = ServiceEntityData.Store;
+        if (store is null || !store.Holds(entity, Scope, Key))
         {
-            var entity = new EntityId(id);
-            // the id may have been handed out again since the match: only the entity the kept record is on gets it
-            var store = ServiceEntityData.Store;
-            if (store is null || !store.Holds(entity, Scope, Key))
-            {
-                if (store is not null && store.Replays(Scope, Key).Any(r => r.Entity == entity && r.Reason is not null))
-                    continue; // retained and reported below; an explicit mod write can resolve it
-                ToApply.Remove(id);
-                _notTheEntity++;
-                Backend.Current.Log(0, LogLevel.Info, $"kiln.world: the transform scale {w.Saved.Scale} kept for entity {entity} is dropped: " +
-                                                      "the entity is no longer the one it was kept for");
-                continue;
-            }
-            var mod = Mods.Get(w.Saved.Mod)?.Info is { } info ? ModContext.FindLive(info) : null;
-            string? wait = null, stop = null;
-            if (mod is null) stop = $"mod '{w.Saved.Mod}' is not loaded (the scale comes back with it)";
-            else if (!Capabilities.Is(TransformScale.Capability)) wait = $"{TransformScale.Capability} is off: {Capabilities.Why(TransformScale.Capability)}";
-            else if (!Capabilities.Is(World.TrackedWritesCapability)) wait = $"{World.TrackedWritesCapability} is off: {Capabilities.Why(World.TrackedWritesCapability)}";
-            else
-            {
-                var state = WorldWrites.Info(TransformScale.Component, mod.Info.Id);
-                if (state.State == WorldWriteState.Pending) wait = "the write program waits for the server world";
-                else if (state.State != WorldWriteState.Ready) stop = state.Reason ?? state.State.ToString();
-            }
-            if (stop is not null || wait is not null)
-            {
-                var why = stop ?? wait!;
-                if (w.Noted != why)
-                {
-                    w.Noted = why;
-                    Backend.Current.Log(0, LogLevel.Info, $"kiln.world: the transform scale {w.Saved.Scale} kept for entity {entity} is not set again " +
-                                                          $"{(stop is not null ? "this session" : "yet")}: {why}");
-                }
-                if (stop is not null) ToApply.Remove(id);
-                continue;
-            }
+            if (store is not null && store.Replays(Scope, Key).Any(r => r.Entity == entity && r.Reason is not null))
+                return; // retained and reported below; an explicit mod write can resolve it
             ToApply.Remove(id);
-            ModInvoke.Run(mod, () => _ = SetAgain(entity, w.Saved), "kiln.world: setting a kept transform scale again");
+            _notTheEntity++;
+            Backend.Current.Log(0, LogLevel.Info, $"kiln.world: the transform scale {w.Saved.Scale} kept for entity {entity} is dropped: " +
+                                                  "the entity is no longer the one it was kept for");
+            return;
         }
+        var mod = Mods.Get(w.Saved.Mod)?.Info is { } info ? ModContext.FindLive(info) : null;
+        string? wait = null, stop = null;
+        if (mod is null) stop = $"mod '{w.Saved.Mod}' is not loaded (the scale comes back with it)";
+        else if (!Capabilities.Is(TransformScale.Capability)) wait = $"{TransformScale.Capability} is off: {Capabilities.Why(TransformScale.Capability)}";
+        else if (!Capabilities.Is(World.TrackedWritesCapability)) wait = $"{World.TrackedWritesCapability} is off: {Capabilities.Why(World.TrackedWritesCapability)}";
+        else
+        {
+            var state = WorldWrites.Info(TransformScale.Component, mod.Info.Id);
+            if (state.State == WorldWriteState.Pending) wait = "the write program waits for the server world";
+            else if (state.State != WorldWriteState.Ready) stop = state.Reason ?? state.State.ToString();
+        }
+        if (stop is not null || wait is not null)
+        {
+            var why = stop ?? wait!;
+            if (w.Noted != why)
+            {
+                w.Noted = why;
+                Backend.Current.Log(0, LogLevel.Info, $"kiln.world: the transform scale {w.Saved.Scale} kept for entity {entity} is not set again " +
+                                                      $"{(stop is not null ? "this session" : "yet")}: {why}");
+            }
+            if (stop is not null) ToApply.Remove(id);
+            return;
+        }
+        ToApply.Remove(id);
+        ModInvoke.Run(mod, () => _ = SetAgain(entity, w.Saved), "kiln.world: setting a kept transform scale again");
+    }
+
+    private static void ReportRefused()
+    {
         // Said once per record and world, and only for a refused identity: a record whose entity has only not loaded
         // yet is the ordinary case at every start (lab: the line came ten seconds before the match) and is not a finding.
         foreach (var record in WaitingScales(null, refusedOnly: true))
@@ -238,26 +252,31 @@ internal static class TransformScaleKeeper
     }
 
     // Right before kiln.saves writes its data: a kept scale that this session wrote follows what the entity has now (the
-    // game or another tool may have changed it since); back at the game's scale, the record goes.
+    // game or another tool may have changed it since); back at the game's scale, the record goes. Read the kept record
+    // and live scale before strict positional Holds() so unchanged props do not trigger full entity-map scans on every
+    // autosave; Entities.Stage checks destroyed/replaced entities directly via O(1) Inspect right after RaiseStaging().
     private static void OnStaging()
     {
         if (ServiceEntityData.Store is not { } store || Applied.Count == 0 || TransformScale.CurrentLayout is not { } layout) return;
         var live = store.Entities(Scope).Select(e => e.Value).ToHashSet();
         Applied.IntersectWith(live);
-        foreach (var id in Applied.ToList())
+        using (store.BeginHoldBatch())
         {
-            var e = new EntityId(id);
-            if (!store.Holds(e, Scope, Key)) continue;
-            if (Parse(store.Get(e, Scope, Key)) is not { } saved) continue;
-            if (World.ReadBytes(e, TransformScale.Component) is not { } bytes || bytes.Length < layout.Offset + 12) continue;
-            var now = MemoryMarshal.Read<Scale3>(bytes.AsSpan(layout.Offset));
-            if (now == saved.Scale || !now.IsValid) continue;
-            if (now == saved.Base)
+            foreach (var id in Applied.ToList())
             {
-                store.Set(e, Scope, Key, null);
-                Applied.Remove(id);
+                var e = new EntityId(id);
+                if (!store.Values(e, Scope).TryGetValue(Key, out var json) || Parse(json) is not { } saved) continue;
+                if (World.ReadBytes(e, TransformScale.Component) is not { } bytes || bytes.Length < layout.Offset + 12) continue;
+                var now = MemoryMarshal.Read<Scale3>(bytes.AsSpan(layout.Offset));
+                if (now == saved.Scale || !now.IsValid) continue;
+                if (!store.Holds(e, Scope, Key)) continue;
+                if (now == saved.Base)
+                {
+                    store.Set(e, Scope, Key, null);
+                    Applied.Remove(id);
+                }
+                else store.Set(e, Scope, Key, Json(saved with { Scale = now }));
             }
-            else store.Set(e, Scope, Key, Json(saved with { Scale = now }));
         }
     }
 }

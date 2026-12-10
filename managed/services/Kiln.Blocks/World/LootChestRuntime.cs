@@ -176,7 +176,8 @@ internal static class LootChestRuntime
         }
         if (_core is null || Side() != LootChestSide.Server || !Capabilities.Is(LootChests.Capability)) return;
         if (check && _core.Locks) Subscribe();
-        _core.Tick(check);
+        using (check ? ServiceEntityData.Store?.BeginHoldBatch(LootChestCore.Scope) : null)
+            _core.Tick(check);
     }
 
     // ---- rows ----

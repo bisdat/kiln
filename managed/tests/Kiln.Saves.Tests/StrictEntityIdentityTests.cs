@@ -240,4 +240,100 @@ public sealed class StrictEntityIdentityTests
         Assert.Equal("1", r.ByMod[scope]["scale"].Json);
     }
 
+    [Fact]
+    public void Strict_MatchLoaded_batches_repeated_templates_and_does_not_double_scan()
+    {
+        var t = new EntityTable(true);
+        var entries = new List<string>();
+        // 19 records sharing Chest + 5 distinct templates.
+        for (var i = 0; i < 19; i++)
+        {
+            var x = 10.0 + i * 5.0;
+            Place((uint)(2000 + i), x);
+            entries.Add($"{{\"template\":\"{Chest}\",\"pos\":[{x},0,0],\"keys\":{{\"scale\":1}}}}");
+        }
+        for (var i = 0; i < 5; i++)
+        {
+            var g = Guid.Parse($"00000003-0000-0000-0000-{i + 1:000000000000}");
+            TestWorld.Templates[g] = new(3, 9, $"Unique{i}");
+            var id = (uint)(2100 + i);
+            var x = 200.0 + i * 5.0;
+            TestWorld.World[id] = new SpawnLink.Ent(new EntityId(id), g, null, new WorldPosition(x, 0, 0), 0, null);
+            entries.Add($"{{\"template\":\"{g}\",\"pos\":[{x},0,0],\"keys\":{{\"scale\":1}}}}");
+        }
+        t.Absorb("kiln:world", JsonNode.Parse("{\"entities\":[" + string.Join(",", entries) + "]}")!.AsObject());
+        t.StartMatching();
+        TestWorld.FindCalls = 0;
+        t.Tick();
+        Assert.Equal(24, t.LiveCount);
+        Assert.Equal(0, t.UnresolvedCount);
+        // 1 CaptureHolders scan for Chest (19 records) + 1 Find each for the 5 singleton templates = 6 scans (was 48).
+        Assert.Equal(6, TestWorld.FindCalls);
+    }
+
+    [Fact]
+    public void Sticky_ambiguous_strict_records_do_not_rescan_on_later_ticks()
+    {
+        Place(1); Place(2, 42.2);
+        var t = Load();
+        t.Tick();
+        Assert.Equal(1, t.UnresolvedCount);
+        TestWorld.FindCalls = 0;
+        typeof(EntityTable).GetField("_nextMatch", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(t, DateTime.MinValue);
+        t.Tick();
+        Assert.Equal(0, TestWorld.FindCalls);
+        Assert.Equal(1, t.UnresolvedCount);
+    }
+
+    [Fact]
+    public void Lookup_batch_reuses_template_capture_detects_ambiguity_and_clears_after_dispose()
+    {
+        const string scope = "kiln:strict-batch";
+        ServiceEntityData.UseStrict(scope);
+        var parent = new EntityTable();
+        var store = new ServiceEntities(parent);
+        var entities = new EntityId[10];
+        for (var i = 0; i < 10; i++)
+        {
+            entities[i] = Place((uint)(3000 + i), 10.0 + i * 5.0);
+            Assert.True(store.Set(entities[i], scope, "scale", "2"));
+        }
+        // Place an ambiguous neighbour next to entity #5.
+        Place(3999, 10.0 + 5 * 5.0 + 0.2);
+
+        TestWorld.FindCalls = 0;
+        using (store.BeginHoldBatch(scope))
+        {
+            for (var i = 0; i < 10; i++)
+                Assert.Equal(i != 5, store.Holds(entities[i], scope, "scale"));
+        }
+        // Full-scope batch captures Chest once for all 10 holds checks.
+        Assert.Equal(1, TestWorld.FindCalls);
+        Assert.Contains("two entities", Assert.Single(store.Replays(scope, "scale"), r => r.Refused).Reason);
+
+        // Once the batch is disposed, subsequent Holds checks read live world state (no stale cache).
+        Place(4000, 10.2);
+        Assert.False(store.Holds(entities[0], scope, "scale"));
+    }
+
+    [Fact]
+    public void Lookup_batch_falls_back_when_an_entity_has_no_transform()
+    {
+        const string scope = "kiln:strict-batch-fallback";
+        ServiceEntityData.UseStrict(scope);
+        var parent = new EntityTable();
+        var store = new ServiceEntities(parent);
+        var a = Place(3100, 10.0);
+        var b = Place(3101, 20.0);
+        Assert.True(store.Set(a, scope, "scale", "2"));
+        Assert.True(store.Set(b, scope, "scale", "2"));
+        TestWorld.WithoutTransform.Add(3101);
+
+        using (store.BeginHoldBatch(scope))
+        {
+            Assert.True(store.Holds(a, scope, "scale"));
+            Assert.True(store.Holds(b, scope, "scale"));
+        }
+    }
+
 }
