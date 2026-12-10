@@ -493,8 +493,10 @@ void step_end(uintptr_t storage, bool ticked) {
     g_list_refs = g_keep_refs;  // issue 163: the list ends with the kept rows again (a player's delete left out)
 }
 
-// SimStep(Storage*, bool ticked): runs in AFTER at priority 100 (AFTER runs priority ASC, so after core's Post at 0).
-// ticked is the bool's byte, as the core's link reads it.
+// SimStep(Storage*, bool ticked): an AFTER on core.simStep. The core's Pre and Post are not subscribers: they live in
+// tick.cpp's own link, the innermost on SimStep (kBasePriority), so the multiplexer's link wraps it and every AFTER here
+// runs once the Pre, the game's step and the Post are done (as the old link pinned before "kiln" did). ticked is the
+// bool's byte, as the core's link reads it.
 void on_sim_step_after(gf::core::simStep::AfterEvent& ev) {
     try {
         step_end(reinterpret_cast<uintptr_t>(ev.storage), (ev.ticked & 0xff) != 0);
@@ -502,8 +504,8 @@ void on_sim_step_after(gf::core::simStep::AfterEvent& ev) {
     }
 }
 
-// surfaces_ready, once the map list's guards hold and the client Post is ours (no Post, no rows to keep): AFTER at
-// priority 100 so step_end runs after core's Post.
+// surfaces_ready, once the map list's guards hold and the client Post is ours (no Post, no rows to keep): the AFTER
+// above (after the core's Post, see there).
 bool steps_setup() {
     if (!g_map_guards || !g.client_post) return false;
     if (!g.api->feature(str("markers.client_map_steps")) || !gf::core::simStep::is_resolved() ||
