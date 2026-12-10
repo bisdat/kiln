@@ -757,7 +757,7 @@
           "size": 88
         }
       },
-      "sha256": "141f26e683ba8e8f12a3c3fc3457d331a65c3ddab30fe1655bbaeaa1c0a049cc"
+      "sha256": "53f3346fdfe4331122a942eca94aac850462689d036150800c567f05b405d77e"
     },
     "native/core/abi/services/kiln_base_count.h": {
       "function_macros": [],
@@ -4134,7 +4134,7 @@
           "size": 208
         }
       },
-      "sha256": "40e25adc39a725ff22f4e18aed000dd5518648b2b562ef977d9b652c7342b361"
+      "sha256": "caa0ca8dd684bb6ffd8721f00d76ab71ea49dae2f794d9803e7ec9601ac3162e"
     },
     "native/core/abi/services/kiln_gemcraft.h": {
       "function_macros": [],

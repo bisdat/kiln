@@ -318,6 +318,7 @@ typedef struct KilnGateFunctionsApi {
      *    (BYPASS_ALL / empty DOWNSTREAM) other links run behind the entry continuation (call_ex sets their caller to 0).
      *    Otherwise writes the direct target (or entry continuation for BYPASS_ALL / empty DOWNSTREAM) to *out_target,
      *    increments the function's call count, and returns KILN_OK.
+     *    KILN_ERR_INTERNAL when Kiln's own checks throw (no call made).
      *  - note_call_fault: records a direct-call fault against stable_id and logs once per target address like call(). */
     uintptr_t(KILN_CALL* address)(uint32_t stable_id);
     uintptr_t(KILN_CALL* tap_address)(uint32_t stable_id, uint32_t tap_index);
