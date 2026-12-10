@@ -105,8 +105,16 @@ bool api_change_component(EmfWorld* w, const EmfComponentChange* c) {
     if (r.add && c->data) {
         if (!c->data_size || c->data_size > 4096)
             return refuse(m, "change_component", "data given, so data_size must be the component's size"), false;
-        const auto* p = static_cast<const uint8_t*>(c->data);
-        r.data.assign(p, p + c->data_size);
+        // Read the mod's bytes only when data_size is the listed component's size (the table is constant, any thread
+        // may read it). Any other size is refused by check_change, so the request gets zeros of that size: the same
+        // reason comes back and a data_size that is larger than the mod's buffer is never read.
+        const v26::ComponentRule* rule = v26::component_rule(c->hash);
+        if (rule && rule->size == c->data_size) {
+            const auto* p = static_cast<const uint8_t*>(c->data);
+            r.data.assign(p, p + c->data_size);
+        } else {
+            r.data.assign(c->data_size, 0);
+        }
     }
     r.flags = c->flags;
     r.owner = owner_key(m);
