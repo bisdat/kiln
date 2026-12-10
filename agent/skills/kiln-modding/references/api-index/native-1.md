@@ -409,7 +409,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_creature_control.h `KilnCreatureControlApi.release_body` @88 `0.2.3` — Drops the owner's binding reference.
 
 ## services/kiln_creatures.h — service `kiln.creatures`
-### KilnCreaturesApi — 392 bytes
+### KilnCreaturesApi — 416 bytes
 - kiln_creatures.h `KilnCreaturesApi.status` @8 — any thread
 - kiln_creatures.h `KilnCreaturesApi.template_count` @16 — catalog (thread-safe) ----
 - kiln_creatures.h `KilnCreaturesApi.template_at` @24 — sorted by name
@@ -458,6 +458,9 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_creatures.h `KilnCreaturesApi.npc_go_to_drop` @368 `0.2.47` — Tick thread.
 - kiln_creatures.h `KilnCreaturesApi.calm` @376 `0.2.47` — Synchronous, tick thread between steps: clear player-only/all fights through attributed synchronous Gate...
 - kiln_creatures.h `KilnCreaturesApi.calm_ready` @384 `0.2.47` — Tick thread: readiness of calm, with a process-lifetime reason.
+- kiln_creatures.h `KilnCreaturesApi.anim_state_set` @392 `upcoming` — Tick thread.
+- kiln_creatures.h `KilnCreaturesApi.anim_state_get` @400 `upcoming` — Tick thread.
+- kiln_creatures.h `KilnCreaturesApi.anim_state_status` @408 `upcoming` — Any thread.
 
 ## services/kiln_decisions.h — service `kiln.decisions`
 ### KilnDecisionsApiV1 — 192 bytes

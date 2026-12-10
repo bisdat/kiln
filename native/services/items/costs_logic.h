@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 // kiln.item_costs (kiln_item_costs.h) without game memory: the request checks, the wear arithmetic and the receipt table
-// (tickets, request ids, settlement, acknowledgement, expiry, closed request ids). costs.cpp wraps the table in a mutex
+// (tickets, request ids, settlement, acknowledgement, expiry, closed request ids, and since 0.2.0-dev.32.35 their export and
+// import for a world's save). costs.cpp wraps the table in a mutex
 // and publishes the service; gear.cpp runs the queued costs inside kiln_items_gear. Host test: tests/costs_test.cpp.
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -65,6 +67,17 @@ inline const char* check_shape(const KilnSelectedCost& c) {
             if (c.expected_count || c.allow_break) return "a gear restore has no expected count or allow_break";
             return nullptr;
     }
+}
+
+// A cost's fingerprint (kiln_item_costs.h, since 0.2.0-dev.32.35): what it asked in words that mean the same in any
+// session, FNV-1a 64 over kind, item, amount and allow_break as 4-byte little-endian words. A closed or restored request id
+// keeps it, so a later submit of the id tells "the same cost again" (REQUEST_CLOSED) from "another cost" (REQUEST_CONFLICT).
+inline uint64_t fingerprint(const KilnSelectedCost& c) {
+    const uint32_t words[4] = {c.kind, c.item, c.amount, c.allow_break};
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (uint32_t w : words)
+        for (int i = 0; i < 4; ++i) h = (h ^ ((w >> (8 * i)) & 0xFFu)) * 0x100000001b3ull;
+    return h;
 }
 
 // The session a player holder's cost carries: the player's connection handle and the step Kiln saw the join, as
@@ -200,7 +213,8 @@ public:
             *ticket = e.job.ticket;
             return KILN_OK;
         }
-        if (closed_.count(key)) return KILN_ITEM_COSTS_REQUEST_CLOSED;
+        if (auto it = closed_.find(key); it != closed_.end())
+            return it->second.fingerprint == fingerprint(c) ? KILN_ITEM_COSTS_REQUEST_CLOSED : KILN_ITEM_COSTS_REQUEST_CONFLICT;
         if (entries_.size() >= kMaxHeld) return KILN_ITEM_COSTS_BUSY;
         Entry e;
         e.job.ticket = next_ticket_++;
@@ -298,6 +312,81 @@ public:
     uint64_t uncertain() const { return uncertain_; }
     size_t closed_count() const { return closed_.size(); }
 
+    // ---- durable receipts (since 0.2.0-dev.32.35, kiln#248) ----
+
+    // export_settled: the owner's closed ids of `world_epoch` and its restored ones (oldest first), then its held receipts
+    // of that world by ticket. *count = all of them; the first `capacity` are written.
+    KilnResult export_settled(KilnOwner owner, uint64_t world_epoch, KilnCostSettled* out, uint32_t capacity, uint32_t* count) const {
+        if (!count || (capacity && !out)) return KILN_ERR_INVALID_ARGUMENT;
+        uint32_t n = 0;
+        auto put = [&](const KilnCostSettled& s) {
+            if (n < capacity) out[n] = s;
+            ++n;
+        };
+        for (const RequestKey& k : closed_order_) {
+            if (k.owner != owner) continue;
+            auto it = closed_.find(k);
+            if (it == closed_.end() || (!it->second.restored && it->second.world_epoch != world_epoch)) continue;
+            KilnCostSettled s{};
+            s.size = sizeof s;
+            s.state = it->second.state;
+            s.kind = it->second.kind;
+            s.flags = it->second.restored ? KILN_COST_SETTLED_RESTORED : 0;
+            s.request_lo = k.lo;
+            s.request_hi = k.hi;
+            s.fingerprint = it->second.fingerprint;
+            s.world_epoch = it->second.restored ? 0 : it->second.world_epoch;
+            put(s);
+        }
+        std::vector<const Entry*> held;
+        for (const auto& [t, e] : entries_)
+            if (e.job.owner == owner && e.job.cost.world_epoch == world_epoch) held.push_back(&e);
+        std::sort(held.begin(), held.end(), [](const Entry* a, const Entry* b) { return a->job.ticket < b->job.ticket; });
+        for (const Entry* e : held) {
+            KilnCostSettled s{};
+            s.size = sizeof s;
+            s.state = e->result.state;
+            s.kind = e->job.cost.kind;
+            s.flags = KILN_COST_SETTLED_HELD;
+            s.request_lo = e->job.cost.request_lo;
+            s.request_hi = e->job.cost.request_hi;
+            s.fingerprint = fingerprint(e->job.cost);
+            s.world_epoch = e->job.cost.world_epoch;
+            put(s);
+        }
+        *count = n;
+        return KILN_OK;
+    }
+
+    // import_settled: the owner's restored entries become these (count 0: none). All are checked before anything changes.
+    KilnResult import_settled(KilnOwner owner, const KilnCostSettled* in, uint32_t count) {
+        if (count && !in) return KILN_ERR_INVALID_ARGUMENT;
+        for (uint32_t i = 0; i < count; ++i) {
+            const KilnCostSettled& s = in[i];
+            if (s.size < sizeof(KilnCostSettled) || (s.request_lo == 0 && s.request_hi == 0)) return KILN_ERR_INVALID_ARGUMENT;
+            if (s.state != KILN_COST_COMMITTED && s.state != KILN_COST_REFUSED && s.state != KILN_COST_UNCERTAIN) return KILN_ERR_INVALID_ARGUMENT;
+        }
+        for (auto it = closed_.begin(); it != closed_.end();) {
+            if (it->first.owner == owner && it->second.restored) it = closed_.erase(it);
+            else ++it;
+        }
+        std::deque<RequestKey> order;
+        for (uint32_t i = 0; i < count; ++i) {
+            const KilnCostSettled& s = in[i];
+            const RequestKey key{owner, s.request_lo, s.request_hi};
+            if (by_request_.count(key) || closed_.count(key)) continue;  // held, closed here, or twice in the list: the first stays
+            closed_.emplace(key, Closed{s.fingerprint, s.state, s.kind, 0, true});
+            order.push_back(key);
+        }
+        for (const RequestKey& k : closed_order_) {
+            auto it = closed_.find(k);
+            if (it != closed_.end() && !(k.owner == owner && it->second.restored)) order.push_back(k);
+        }
+        closed_order_.swap(order);
+        trim_closed();
+        return KILN_OK;
+    }
+
 private:
     struct Entry {
         Job job;
@@ -305,7 +394,22 @@ private:
         bool running = false;
         uint64_t settled_ms = 0;
     };
+    // A request id that will never run again: what its cost asked (fingerprint), how it ended and where.
+    struct Closed {
+        uint64_t fingerprint = 0;
+        uint32_t state = 0;
+        uint32_t kind = 0;
+        uint64_t world_epoch = 0;
+        bool restored = false;
+    };
     using Map = std::unordered_map<uint64_t, Entry>;
+
+    void trim_closed() {
+        while (closed_.size() > kMaxClosed && !closed_order_.empty()) {
+            closed_.erase(closed_order_.front());
+            closed_order_.pop_front();
+        }
+    }
 
     void count(uint32_t state) {
         if (state == KILN_COST_COMMITTED) ++committed_;
@@ -320,19 +424,17 @@ private:
     Map::iterator close(Map::iterator it) {
         const RequestKey key{it->second.job.owner, it->second.job.cost.request_lo, it->second.job.cost.request_hi};
         by_request_.erase(key);
-        if (closed_.insert(key).second) {
+        const Entry& e = it->second;
+        if (closed_.emplace(key, Closed{fingerprint(e.job.cost), e.result.state, e.job.cost.kind, e.job.cost.world_epoch, false}).second) {
             closed_order_.push_back(key);
-            while (closed_order_.size() > kMaxClosed) {
-                closed_.erase(closed_order_.front());
-                closed_order_.pop_front();
-            }
+            trim_closed();
         }
         return entries_.erase(it);
     }
 
     Map entries_;
     std::unordered_map<RequestKey, uint64_t, RequestKeyHash> by_request_;
-    std::unordered_set<RequestKey, RequestKeyHash> closed_;
+    std::unordered_map<RequestKey, Closed, RequestKeyHash> closed_;
     std::deque<RequestKey> closed_order_;
     std::deque<uint64_t> queue_;
     uint64_t next_ticket_ = 1;

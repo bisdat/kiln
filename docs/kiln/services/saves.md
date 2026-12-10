@@ -308,6 +308,14 @@ InstanceData's events never name `kiln:uid`; its own are `ItemUidRestoredEvent`,
 `KilnUnavailableException` from the calls). A Kiln before 0.2.0-dev.32.35 reads the bundles as one more owner's data: kept
 with the item and written back. Tested in `managed/tests/Kiln.Saves.Tests/ItemUidTests.cs`; not shown in a real game yet.
 
+**Paid changes' intents (0.2.0-dev.32.35, kiln#248).** While a paid change's cost runs (`PaidChanges.Apply`:
+[modding/item-costs.md](../modding/item-costs.md#pay-for-a-change-to-one-item)), its item carries one value of Kiln's own
+owner `kiln:paid`, key = the request id (32 hex digits), JSON = what the change will do (`state` `pending`, the mod, the
+cost's kind, item, amount and allowBreak, the changes as mod, key and JSON or null for a removal, a fingerprint). It is
+written as `instances/kiln:paid` or `character-instances/<character key>/kiln:paid` and matched with the item's record. The
+change closes it in the tick the cost settles; a load that rolls one forward ([Kiln's own bundles](#kilns-own-bundles))
+leaves `state` `recovered` on the record until it attaches to its item. InstanceData's events never name `kiln:paid`.
+
 **Slot numbers.** A record's `slot` is kiln.items' flat slot, kept as an opaque number unique in its holder. 0 to 255
 are the numbers the game's own world and character saves use (Generic links only: 8 per Generic link before this one,
 plus the index). 256 and up are slots the game's save does not number that way (equipment, currency, customization,
@@ -717,6 +725,43 @@ recipes, ...) are not saved; mods author them again at every start.
   `native/core/tests/test-gate-save.sh` (format, migration, the load rules over a fake core, the table, the adapter on
   the core's frozen seams) and `managed/tests/Kiln.Saves.Tests/GateRecordsTests.cs` (the bundles in the real store's
   generations, a restart, keys after a restart, mod states). Not shown in a real game yet.
+
+## Kiln's own bundles
+
+Kiln services keep a few documents of their own in the world's generations, under scopes no mod can name
+(`service/<service>/...`), staged, committed and loaded with every mod's data, so a world file of revision R pairs with
+them as it does with the mods' bundles.
+
+**Item cost receipts: `service/kiln.item_costs/world`** (0.2.0-dev.32.35, kiln#248; [item-costs.md](item-costs.md#one-request-id-one-debit)).
+Two keys:
+
+```json
+{ "format": 1, "scope": "service/kiln.item_costs/world",
+  "keys": {
+    "receipts": { "format": 1, "kiln": "0.2.0-dev.32.35", "settled": true,
+                  "ids": "<base64: 32 bytes per request id: id lo, id hi, fingerprint (8 each), state, kind (4 each), little-endian>",
+                  "receipts": [ { "request": "<guid>", "state": "committed", "kind": 1, "item": 43981, "requested": 2,
+                                  "taken": 2, "disposition": 0, "refusal": 0, "reason": "", "ticket": 100, "world": 5,
+                                  "step": 42, "cost": { "kind": 1, "holder": 2501, "slot": 0, "item": 43981, "expected": 30,
+                                  "itemEntity": 0, "itemStamp": 0, "amount": 2, "allowBreak": 0, "session": 0, "world": 5 },
+                                  "selection": { "owner": 2501, "ownerSerial": 0, "slot": 0, "item": 43981, "count": 30 },
+                                  "paid": { "returned": 0, "closed": false, "noRefund": "<why, when a load could not prove it>" } } ] },
+    "paid": { "format": 1, "results": [ { "request": "<guid>", "state": 1, "refusal": 0, "reason": null,
+                                          "mod": "my-mod", "item": 1510801409, "keys": [ "my-mod:rune" ], "fp": "<hex>" } ] } } }
+```
+
+- `receipts`: ItemCosts' receipts of this world (the newest 4,096, restored ones included; a cost still waiting is
+  `"state": "queued"`) and every request id kiln.item_costs keeps for the world. `settled`: the staging was the game's
+  snapshot staging or a shutdown save's, after the simulation step: a cost still waiting there never ran in that world
+  file. `paid` on a paid take or wear says what refunds gave back, and `noRefund` (written once a load could not prove
+  the debit: a player paid it, or the data was older than its world file) keeps it from ever being refunded by Kiln.
+- `paid`: the outcomes of `PaidChanges` (the newest 4,096): `state` is `PaidChangeState`, `refusal` `PaidChangeRefusal`.
+- At a load whose data is the world file's own (`Exact`, `Staged`), a committed receipt paid from a holder that is no player
+  proves its debit; a paid change left `pending` in an item's record is then rolled forward. Anything else is `Uncertain` or
+  `Refused` ([modding/item-costs.md "Across a restart"](../modding/item-costs.md#across-a-restart)). An `Uncertain` one is
+  the asking mod's to settle: Kiln neither makes its change nor refunds it, and lists it in `PaidChanges.Recovered()` and a
+  `PaidChangeRecoveredEvent` ([An uncertain paid change](../modding/item-costs.md#an-uncertain-paid-change-your-mod-decides)).
+  An unreadable document is logged and skipped (nothing restored from it); a newer `format` is not read.
 
 ## Saves
 

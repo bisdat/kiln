@@ -123,7 +123,9 @@ public enum CostRefusal
     /// <summary>The owner is a player who is not in game with the session the selection was read in.</summary>
     StaleSession = 15,
     /// <summary>A refund of a receipt that took nothing, was refused, or is uncertain; or of a receipt Kiln did not issue in
-    /// this process (a changed copy, one made by hand, one too old to remember).</summary>
+    /// this process or this world's save (a changed copy, one made by hand, one too old to remember); or, since
+    /// 0.2.0-dev.32.35, of one from before a restart whose debit the world that came back does not prove (paid from a
+    /// player's inventory, or restored from older data).</summary>
     NothingToRefund = 16,
     /// <summary>A refund of a receipt that was given back already, or whose refund runs or is uncertain: one paid receipt is
     /// given back at most once, whatever request id asks.</summary>
@@ -208,8 +210,12 @@ public sealed class ItemCostSettledEvent : KilnEvent
 /// caller's request id; it runs inside kiln.items' program in the next sim step and the task completes on the tick thread
 /// in the step after, with the receipt. The same request id with the same cost returns the same task (while it runs) or
 /// the same receipt (after); another cost under it is refused (<see cref="CostRefusal.RequestConflict"/>). A network
-/// retry sends the same id; a new intended payment takes a new one. Nothing here is atomic with anything else (a pet
-/// record, a save): a committed receipt says the inventory changed in the running world. Since 0.2.0-dev.32.</summary>
+/// retry sends the same id; a new intended payment takes a new one. Since 0.2.0-dev.32.35 receipts and request ids are
+/// part of the world's save (Kiln.Saves): the same id after a restart gets the same receipt and never pays again, and a
+/// receipt paid from a world holder before a restart refunds once on an exact load (one paid from a player's inventory is
+/// never refunded by Kiln). A cost and instance data changes on one item as one operation: <c>PaidChanges.Apply</c>
+/// (Kiln.Saves). Nothing else is atomic with a cost (a pet record, a mod's own save): a committed receipt says the
+/// inventory changed in the running world. Since 0.2.0-dev.32.</summary>
 /// <remarks>Server only, tick thread. Pick the slot first (<see cref="Choose"/>, or the one a player selected from
 /// <see cref="Items.Read"/> through <see cref="ItemSelection.Of"/>), optionally ask <see cref="Check"/>, then pay with
 /// <see cref="Take"/> or <see cref="Wear"/> and read the <see cref="CostReceipt"/>. A refusal is a receipt, not an exception: check
@@ -229,7 +235,7 @@ public sealed class ItemCostSettledEvent : KilnEvent
 /// <seealso href="https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/item-costs.md">Item costs: the modder's guide</seealso>
 /// <seealso href="https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/services/item-costs.md">Item costs service</seealso>
 [ServerOnly]
-public static unsafe class ItemCosts
+public static unsafe partial class ItemCosts
 {
     /// <summary>The capability of stack takes and stack refunds.</summary>
     public const string StacksCapability = "items.costs.exact";
@@ -400,6 +406,7 @@ public static unsafe class ItemCosts
         Services.RequireTickThread(api);
         if (requestId == Guid.Empty) throw new ArgumentException("an empty request id", nameof(requestId));
         if (receipt.Kind is CostKind.StackRefund or CostKind.GearRestore) throw new ArgumentException("a refund is not refunded", nameof(receipt));
+        Durable.EnsureOpen();  // a receipt paid before a restart is back with the world's save (kiln#248)
         var kind = receipt.Kind == CostKind.StackTake ? CostKind.StackRefund : CostKind.GearRestore;
         Task<CostReceipt> Nothing(CostRefusal why, string reason, int amount) => Task.FromResult(new CostReceipt(receipt.Item, amount, 0, false)
         {
@@ -423,10 +430,11 @@ public static unsafe class ItemCosts
         {
             // what Kiln itself took under that request id, never what a receipt handed in says
             if (!Ledger.TryGetValue(receipt.RequestId, out var paid))
-                return Nothing(CostRefusal.NothingToRefund, "not a cost kiln.item_costs took in this process (or one too old to remember)", receipt.Taken);
+                return Nothing(CostRefusal.NothingToRefund, "not a cost kiln.item_costs took in this process or this world's save (or one too old to remember)", receipt.Taken);
             if (paid.Receipt != receipt)
                 return Nothing(CostRefusal.NothingToRefund, "the receipt is not the one kiln.item_costs issued for its request id", receipt.Taken);
             if (paid.Closed) return Nothing(CostRefusal.AlreadyRefunded, "an earlier refund of it is uncertain: it is never given back again", receipt.Taken);
+            if (paid.NoRefund is { } why) return Nothing(CostRefusal.NothingToRefund, why, receipt.Taken);
             if (paid.Running is { } other) return Nothing(CostRefusal.AlreadyRefunded, $"a refund of it runs (request {other})", receipt.Taken);
             amount = paid.Receipt.Taken - paid.Returned;
             if (amount <= 0) return Nothing(CostRefusal.AlreadyRefunded, "it was given back already", receipt.Taken);
@@ -517,20 +525,37 @@ public static unsafe class ItemCosts
     private static readonly object Gate = new();
     private static readonly Dictionary<ulong, Pending> InFlight = new();           // by native ticket
     private static readonly Dictionary<Guid, Pending> ByRequest = new();           // while it runs
-    private static readonly Dictionary<Guid, (ItemCostsNative.SelectedCost Cost, CostReceipt Receipt)> Settled = new();  // after
+    private static readonly Dictionary<Guid, Done> Settled = new();  // after (restored ones too: kiln#248)
     private static readonly Queue<Guid> SettledOrder = new();
+
+    // the newest SettledKept receipts are remembered (restored ones first in line to go)
+    private static void TrimSettled()
+    {
+        while (SettledOrder.Count > SettledKept) Settled.Remove(SettledOrder.Dequeue());
+    }
     private static readonly HashSet<ModContext> Watched = new();
     private static IDisposable? _tick;
     private const int SettledKept = 4096;
+
+    /// <summary>A settled cost: what was submitted and its receipt. <see cref="Restored"/>: it came back with the world's
+    /// save (kiln#248): a request id of an earlier process, compared by what the cost means in any session.</summary>
+    private sealed class Done(ItemCostsNative.SelectedCost cost, CostReceipt receipt, bool restored)
+    {
+        public readonly ItemCostsNative.SelectedCost Cost = cost;
+        public readonly CostReceipt Receipt = receipt;
+        public readonly bool Restored = restored;
+    }
 
     /// <summary>A paid cost (a committed take or wear) as kiln.item_costs issued it, and what of it came back.</summary>
     private sealed class PaidCost(CostReceipt receipt, ulong world)
     {
         public readonly CostReceipt Receipt = receipt;
-        public readonly ulong World = world;
+        public readonly ulong World = world;  // 0: restored with the world's save (this world's, whatever its epoch now)
         public int Returned;      // given back by committed refunds
         public Guid? Running;     // a refund in flight (its request id)
         public bool Closed;       // a refund of it is uncertain: never again
+        public bool Restored;     // it came back with the world's save
+        public string? NoRefund;  // a restored one Kiln cannot prove is in the world that came back: never refunded
     }
 
     private static readonly Dictionary<Guid, PaidCost> Ledger = new();   // by the paid request id
@@ -548,13 +573,18 @@ public static unsafe class ItemCosts
         if (caller is { Alive: false } && !service) throw new InvalidOperationException("the mod is unloading");
         var mod = service ? null : caller;
         var origin = caller?.Info.Id ?? "kiln";
+        Durable.EnsureOpen();  // the world's saved receipts are back before a request id is looked up (kiln#248)
+        if (Durable.Waiting?.Invoke() == true)
+            return Refused(ask, CostRefusal.Busy, "the world's saved receipts are not read yet (Kiln.Saves' writer is still busy with the world's folder): ask again later");
         lock (Gate)
         {
             // one debit per request id: the same cost is the same task or receipt; another is a conflict
             if (ByRequest.TryGetValue(ask.RequestId, out var running))
                 return Same(running.Cost, c) ? running.Tcs.Task : Refused(ask, CostRefusal.RequestConflict, "the request id is held by another cost");
             if (Settled.TryGetValue(ask.RequestId, out var done))
-                return Same(done.Cost, c) ? Task.FromResult(done.Receipt) : Refused(ask, CostRefusal.RequestConflict, "the request id was used by another cost");
+                return (done.Restored ? SameInAnySession(done.Cost, c) : Same(done.Cost, c))
+                    ? Task.FromResult(done.Receipt)
+                    : Refused(ask, CostRefusal.RequestConflict, done.Restored ? "the request id was used by another cost before the restart" : "the request id was used by another cost");
         }
         // the holder's session: a player must be in game; another holder carries 0
         var (isPlayer, inGame, session) = Runtime.SessionOf(ask.Selection.InventoryOwner.Id);
@@ -600,6 +630,12 @@ public static unsafe class ItemCosts
         a.CharacterSession = b.CharacterSession = 0;
         return a.Equals(b);
     }
+
+    // the same cost as one saved before a restart (kiln#248): what it asked in words that mean the same in any session
+    // (kind, item, amount, allow_break: the native fingerprint's fields); holder, slot, count, item entity and stamp are
+    // the new session's
+    internal static bool SameInAnySession(in ItemCostsNative.SelectedCost a, in ItemCostsNative.SelectedCost b) =>
+        a.Kind == b.Kind && a.Item == b.Item && a.Amount == b.Amount && a.AllowBreak == b.AllowBreak;
 
     private static Task<CostReceipt> Refused(Ask ask, CostRefusal why, string reason) =>
         Task.FromResult(new CostReceipt(ask.Item, ask.Amount, 0, false)
@@ -662,10 +698,56 @@ public static unsafe class ItemCosts
         int Peek(ulong ticket, out ItemCostsNative.CostResult result);
         int Acknowledge(ulong ticket);
         bool Status(out ItemCostsNative.Status status);
+
+        /// <summary>The table has the durable receipts' tail (export_settled, import_settled; since 0.2.0-dev.32.35).</summary>
+        bool Durable => false;
+
+        /// <summary>export_settled for owner 0 (ItemCosts' own) and <paramref name="world"/>.</summary>
+        int ExportSettled(ulong world, out ItemCostsNative.CostSettled[] entries)
+        {
+            entries = [];
+            return ItemCostsNative.Unavailable;
+        }
+
+        /// <summary>import_settled for owner 0.</summary>
+        int ImportSettled(ReadOnlySpan<ItemCostsNative.CostSettled> entries) => ItemCostsNative.Unavailable;
     }
 
     private sealed class NativeTable(ItemCostsNative.Table* t) : ITable
     {
+        public bool Durable => t->Header.Size >= (uint)sizeof(ItemCostsNative.Table);
+
+        public int ExportSettled(ulong world, out ItemCostsNative.CostSettled[] entries)
+        {
+            entries = [];
+            if (!Durable) return ItemCostsNative.Unavailable;
+            uint n = 0;
+            var rc = t->ExportSettled(0, world, null, 0, &n);
+            if (rc != ItemCostsNative.Ok) return rc;
+            for (var tries = 0; tries < 3; tries++)
+            {
+                var buf = new ItemCostsNative.CostSettled[n];
+                uint got = 0;
+                fixed (ItemCostsNative.CostSettled* b = buf)
+                    rc = t->ExportSettled(0, world, b, n, &got);
+                if (rc != ItemCostsNative.Ok) return rc;
+                if (got <= n)
+                {
+                    entries = got == n ? buf : buf[..(int)got];
+                    return ItemCostsNative.Ok;
+                }
+                n = got;  // grew in between (another thread cannot submit: tick thread only; kept for safety)
+            }
+            return ItemCostsNative.Unavailable;
+        }
+
+        public int ImportSettled(ReadOnlySpan<ItemCostsNative.CostSettled> entries)
+        {
+            if (!Durable) return ItemCostsNative.Unavailable;
+            fixed (ItemCostsNative.CostSettled* e = entries)
+                return t->ImportSettled(0, e, (uint)entries.Length);
+        }
+
         public int Submit(in ItemCostsNative.SelectedCost cost, out ulong ticket)
         {
             ulong tk = 0;
@@ -712,13 +794,30 @@ public static unsafe class ItemCosts
                 if (_table != null || _looked) return _table;
                 _looked = true;
                 var t = Services.Get<ItemCostsNative.Table>(ItemCostsNative.Service, ItemCostsNative.Version);
-                if (t != null && t->Header.Size >= (uint)sizeof(ItemCostsNative.Table)) _table = new NativeTable(t);
+                // the four functions of v1 as shipped; the durable receipts' tail (0.2.0-dev.32.35) is asked for apart
+                if (t != null && t->Header.Size >= ItemCostsNative.BaseTableSize) _table = new NativeTable(t);
+                if (_table != null) Durable.Found(_table);
                 return _table;
             }
             set
             {
                 _table = value;
                 _looked = value != null;
+                if (value != null) Durable.Found(value);
+            }
+        }
+
+        /// <summary>The table if kiln.item_costs is there now, without remembering a miss (<see cref="Table"/> does): Kiln.Saves
+        /// asks at a world's load and saves, which may come before the native table is found (kiln#248).</summary>
+        internal static ITable? Current
+        {
+            get
+            {
+                if (_table != null || _looked) return _table;
+                var t = Services.Get<ItemCostsNative.Table>(ItemCostsNative.Service, ItemCostsNative.Version);
+                if (t == null || t->Header.Size < ItemCostsNative.BaseTableSize) return null;
+                Table = new NativeTable(t);
+                return _table;
             }
         }
 
@@ -767,6 +866,10 @@ public static unsafe class ItemCosts
             };
             ReadAll = e => Items.Read(e)?.Slots;
             ReadDurability = r => Items.GearOf(r) is { Durability: { } d, DurabilityMax: { } m } ? (d, m) : null;
+            Observer = null;
+            Released = null;
+            Deferred.Clear();
+            Durable.ResetForTests();
             lock (Gate)
             {
                 InFlight.Clear();
@@ -808,9 +911,28 @@ public static unsafe class ItemCosts
             else Capabilities.Report(WearCapability, CapabilityState.Unavailable, reason, now.Item4);
         }
 
-        /// <summary>Tick thread, Pre: every settled receipt is read, let go natively, reported and handed to its task.</summary>
-        internal static void Pump()
+        /// <summary>Kiln's own observer of every receipt as it settles, on the tick thread, before its task completes
+        /// (PaidChanges in Kiln.Saves: kiln#248). Also inside a save's staging (<see cref="Pump"/> quiet).</summary>
+        internal static Action<CostReceipt>? Observer;
+
+        /// <summary>Kiln's own: runs at every pump that is not a staging's (PaidChanges posts what a staging held back).</summary>
+        internal static Action? Released;
+
+        /// <summary>Receipts a quiet pump settled: their events go out at the next pump of the tick.</summary>
+        private static readonly List<(CostReceipt Receipt, string Origin)> Deferred = new();
+
+        /// <summary>Tick thread, Pre: every settled receipt is read, let go natively, reported and handed to its task.
+        /// <paramref name="quiet"/> (a save's staging, kiln#248): the same, but the events wait for the next pump, so no
+        /// mod handler runs inside the staging.</summary>
+        internal static void Pump(bool quiet = false)
         {
+            if (!quiet && Deferred.Count > 0)
+            {
+                var later = Deferred.ToList();
+                Deferred.Clear();
+                foreach (var (r, o) in later) Report(r, o);
+            }
+            if (!quiet) Released?.Invoke();
             var t = Table;
             if (t == null) return;
             List<Pending> live;
@@ -828,12 +950,21 @@ public static unsafe class ItemCosts
                 {
                     InFlight.Remove(p.Ticket);
                     ByRequest.Remove(p.Ask.RequestId);
-                    Settled[p.Ask.RequestId] = (p.Cost, receipt);
+                    Settled[p.Ask.RequestId] = new Done(p.Cost, receipt, false);
                     SettledOrder.Enqueue(p.Ask.RequestId);
-                    while (SettledOrder.Count > SettledKept) Settled.Remove(SettledOrder.Dequeue());
+                    TrimSettled();
                     Account(receipt, p.Cost.WorldEpoch);
                 }
-                Report(receipt, p.Origin);
+                if (quiet) Deferred.Add((receipt, p.Origin));
+                else Report(receipt, p.Origin);
+                try
+                {
+                    Observer?.Invoke(receipt);
+                }
+                catch (Exception e)
+                {
+                    Backend.Current.Log(0, LogLevel.Error, $"kiln.item_costs: a receipt's observer threw: {e.Message}");
+                }
                 if (!p.Retired) p.Tcs.TrySetResult(receipt);
             }
         }
@@ -887,6 +1018,28 @@ internal static unsafe class ItemCostsNative
     public const uint Queued = 0, Committed = 1, Refused = 2, Uncertain = 3;
     public const uint Exact = 0, WearWaivedByWorld = 1, ModifiedByOther = 2, Partial = 3;
     public const uint StaleSelection = 1;
+    public const uint SettledHeld = 1, SettledRestored = 2;
+
+    /// <summary>The table as v1 shipped it (four functions): what <see cref="Table"/>'s first members need.</summary>
+    public static readonly uint BaseTableSize = (uint)(sizeof(ServiceHeader) + 4 * sizeof(nint));
+
+    /// <summary>A cost's fingerprint (kiln_item_costs.h, since 0.2.0-dev.32.35): FNV-1a 64 over kind, item, amount and
+    /// allow_break as 4-byte little-endian words.</summary>
+    public static ulong Fingerprint(uint kind, uint item, uint amount, uint allowBreak)
+    {
+        var h = 0xcbf29ce484222325ul;
+        foreach (var w in (ReadOnlySpan<uint>)[kind, item, amount, allowBreak])
+            for (var i = 0; i < 4; i++)
+                h = (h ^ ((w >> (8 * i)) & 0xFFu)) * 0x100000001b3ul;
+        return h;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct CostSettled  // 48 bytes
+    {
+        public uint Size, State, Kind, Flags;
+        public ulong RequestLo, RequestHi, Fingerprint, WorldEpoch;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct SelectedCost  // 80 bytes
@@ -932,5 +1085,8 @@ internal static unsafe class ItemCostsNative
         public delegate* unmanaged[Cdecl]<ulong, ulong, CostResult*, int> Peek;
         public delegate* unmanaged[Cdecl]<ulong, ulong, int> Acknowledge;
         public delegate* unmanaged[Cdecl]<Status*, int> GetStatus;
+        // ---- since 0.2.0-dev.32.35 (check Header.Size): durable receipts ----
+        public delegate* unmanaged[Cdecl]<ulong, ulong, CostSettled*, uint, uint*, int> ExportSettled;
+        public delegate* unmanaged[Cdecl]<ulong, CostSettled*, uint, int> ImportSettled;
     }
 }

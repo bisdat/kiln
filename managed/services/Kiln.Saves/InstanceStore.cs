@@ -1308,6 +1308,7 @@ internal sealed partial class InstanceStore
         };
         if (r.Seen != 0) live.SeenEntry = _byEntity.GetValueOrDefault(item.Place.Holder.Value);
         live.Values.Take(r.Values);
+        PaidChanges.OnAttached(live.Values, item.Ref);  // a paid change's intent or recovered mark (kiln#248)
         live.Follow = w.Follow(item.Ref);
         _live[item.Ref.Entity.Id.Value] = live;
         Returned(r.Id, live.Values, item.Ref);  // an item its player carried away is back: the Gate follows it (InstanceStore.Gate.cs)
@@ -1328,6 +1329,7 @@ internal sealed partial class InstanceStore
 
     private void Lost(InstanceValues values, ItemId item, ItemInstanceRef last, InstanceLossReason reason, string detail)
     {
+        PaidChanges.OnLost(values, reason, detail);  // a paid change's intent or recovered mark goes with them (kiln#248)
         SavesRuntime.Log(reason == InstanceLossReason.Destroyed ? LogLevel.Debug : LogLevel.Info,
             $"Kiln.Saves: instance data of {item} ({string.Join(", ", values.Parts.Select(p => p.Mod))}) {reason}: {detail}");
         PostUidLost(values, item, last, reason, detail);

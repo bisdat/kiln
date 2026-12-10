@@ -19,6 +19,8 @@ pub const KILN_COST_PARTIAL: i32 = 3;
 pub const KILN_COST_QUEUED: i32 = 0;
 pub const KILN_COST_REFUSAL_NONE: i32 = 0;
 pub const KILN_COST_REFUSED: i32 = 2;
+pub const KILN_COST_SETTLED_HELD: i32 = 1;
+pub const KILN_COST_SETTLED_RESTORED: i32 = 2;
 pub const KILN_COST_STACK_REFUND: i32 = 3;
 pub const KILN_COST_STACK_TAKE: i32 = 1;
 pub const KILN_COST_STALE_SELECTION: i32 = 1;
@@ -97,10 +99,25 @@ pub struct KilnItemCostsStatus {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct KilnCostSettled {
+    pub size: u32,
+    pub state: u32,
+    pub kind: u32,
+    pub flags: u32,
+    pub request_lo: u64,
+    pub request_hi: u64,
+    pub fingerprint: u64,
+    pub world_epoch: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct KilnItemCostsApi {
     pub header: KilnServiceHeader,
     pub submit: Option<unsafe extern "C" fn(KilnOwner, *const KilnSelectedCost, *mut u64) -> KilnResult>,
     pub peek: Option<unsafe extern "C" fn(KilnOwner, u64, *mut KilnCostResult) -> KilnResult>,
     pub acknowledge: Option<unsafe extern "C" fn(KilnOwner, u64) -> KilnResult>,
     pub status: Option<unsafe extern "C" fn(*mut KilnItemCostsStatus) -> KilnResult>,
+    pub export_settled: Option<unsafe extern "C" fn(KilnOwner, u64, *mut KilnCostSettled, u32, *mut u32) -> KilnResult>,
+    pub import_settled: Option<unsafe extern "C" fn(KilnOwner, *const KilnCostSettled, u32) -> KilnResult>,
 }
