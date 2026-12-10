@@ -96,9 +96,9 @@ public sealed class InstanceHolderSearchTests
             Pass(h);
             perPass.Add(loaded.FindCalls - before);
         }
-        // passes 1-5 at full rate, then every 2, 4, 8 passes: 6, 8, 12, 20, 28, 36, 44, 52, 60
+        // passes 1-5 at full rate, then every 2, then 4 passes: 6, 8, 12, 16, ..., 60
         Assert.Equal(Enumerable.Repeat(1, InstanceStore.ResolveFullRateMisses), perPass.Take(InstanceStore.ResolveFullRateMisses));
-        Assert.Equal(14, perPass.Sum());                         // was 960 (16 a pass)
+        Assert.Equal(20, perPass.Sum());                         // was 960 (16 a pass)
         Assert.True(perPass.Skip(20).Chunk(InstanceStore.ResolveBackoffMaxPasses).All(c => c.Sum() <= 1));
         // nothing dropped or set aside for it: the match window alone counts missed sessions
         Assert.Equal(count, Unbound);
@@ -112,7 +112,8 @@ public sealed class InstanceHolderSearchTests
     public void The_back_off_schedule_is_capped()
     {
         var delays = Enumerable.Range(1, 12).Select(InstanceStore.ResolveBackoffPasses).ToArray();
-        Assert.Equal([1UL, 1, 1, 1, 1, 2, 4, 8, 8, 8, 8, 8], delays);
+        Assert.Equal([1UL, 1, 1, 1, 1, 2, 4, 4, 4, 4, 4, 4], delays);
+        Assert.Equal((ulong)InstanceStore.ResolveBackoffMaxPasses, InstanceStore.ResolveBackoffPasses(int.MaxValue));  // never dropped, never overflows
     }
 
     [Fact]
@@ -192,6 +193,104 @@ public sealed class InstanceHolderSearchTests
         Assert.Equal(single.End, batched.End);
         Assert.Equal(single.Events, batched.Events);
         Assert.True(batched.Searches < single.Searches, $"batched {batched.Searches} >= per-holder {single.Searches}");
+    }
+
+    // ---- parity on the edges of kiln.spawn's rule (FakeInstanceWorld.FindHolders follows i_find) ----
+
+    /// <summary>A mobile holder (16 m reach) whose chest is gone, a second waiting holder of its template far away (so the
+    /// pass captures the template), and 16 static holders bound to their chests, which are then moved around the mobile
+    /// holder's spot at <paramref name="claimedD2"/> (squared distance; the last one stays far when <paramref name="last"/>
+    /// is false). A free look-alike is placed at <paramref name="free"/> (its id is above all of theirs). Returns whether
+    /// the mobile holder bound it, and the store's state.</summary>
+    private static (bool Bound, string State, int Captures) Edge(bool capture, WorldPosition free, bool last = true)
+    {
+        using var h = new InstanceHarness();
+        var w = h.World;
+        h.Tag(w.Give(w.Chest(ChestTemplate, new WorldPosition(0, 0, 0), mobile: true), 0, Ring), 0);
+        h.Tag(w.Give(w.Chest(ChestTemplate, new WorldPosition(-1000, 0, 0)), 0, Ring), 1);
+        for (var i = 0; i < 16; i++) h.Tag(w.Give(w.Chest(ChestTemplate, new WorldPosition(1000 + 10 * i, 0, 0)), 0, Ring), 2 + i);
+        h.Save(1);
+        var loaded = FakeInstanceWorld.Load(w.SaveGame());
+        loaded.CaptureOff = !capture;
+        loaded.Unload(loaded.HolderAt(ChestTemplate, new WorldPosition(0, 0, 0)));
+        loaded.Unload(loaded.HolderAt(ChestTemplate, new WorldPosition(-1000, 0, 0)));
+        h.Restart(1, loaded, tick: false);
+        for (var i = 0; i < 3; i++) Pass(h);
+        var claimed = Store.Instances.Holders.Where(x => x.IsBound).Select(x => x.Bound).ToArray();
+        Assert.Equal(16, claimed.Length);
+        // all at squared distance 81 (permutations and signs of (1, 4, 8)): exact ties, the order is the entity id
+        var tie = new[] { (1, 4, 8), (1, 8, 4), (4, 1, 8), (4, 8, 1), (8, 1, 4), (8, 4, 1) }
+            .SelectMany(p => new[] { (1, 1, 1), (-1, 1, 1), (1, -1, 1), (1, 1, -1) }.Select(s => new WorldPosition(p.Item1 * s.Item1, p.Item2 * s.Item2, p.Item3 * s.Item3)))
+            .ToArray();
+        for (var i = 0; i < claimed.Length; i++)
+        {
+            var at = i < 15 || last ? tie[i] : new WorldPosition(500, 0, 0);
+            loaded.Holders[claimed[i].Value].Identity = loaded.Holders[claimed[i].Value].Identity with { Position = at };
+        }
+        var look = loaded.Chest(ChestTemplate, free);
+        var mobile = Store.Instances.Holders.Single(x => x.Key.Mobile);
+        mobile.ResolveNext = 0;
+        var before = loaded.CaptureCalls;
+        Pass(h);
+        string State() => string.Join("\n", Store.Instances.Holders.OrderBy(x => x.Key.Text)
+            .Select(x => $"{x.Key.Text} bound={x.Bound.Value} aside={x.Aside} misses={x.ResolveMisses}"));  // (pass numbers run on across tests)
+        return (mobile.Bound == look, State(), loaded.CaptureCalls - before);
+    }
+
+    [Theory]
+    [InlineData(1, 4, 8, true, false)]       // a 17th at the tied distance: the cap of 16 cuts it by id, as kiln.spawn: all 16 claimed
+    [InlineData(1, 4, 7, true, true)]        // nearer than the tie: among the 16, the only free one
+    [InlineData(16, 0, 0, false, true)]      // exactly at the 16 m reach (inclusive), 15 claimed nearer
+    [InlineData(16.000001, 0, 0, false, false)]  // just outside it
+    [InlineData(16, 0, 0, true, false)]      // at the reach but 17th of 17: cut by the cap
+    public void The_capture_answers_ties_the_cap_and_the_reach_boundary_as_the_native_search(double x, double y, double z, bool last, bool binds)
+    {
+        var batched = Edge(capture: true, new WorldPosition(x, y, z), last);
+        var single = Edge(capture: false, new WorldPosition(x, y, z), last);
+        Assert.Equal(1, batched.Captures);                       // the capture path answered it
+        Assert.Equal(0, single.Captures);
+        Assert.Equal(binds, single.Bound);                       // kiln.spawn's rule, as the fake's FindHolders follows it
+        Assert.Equal(single.Bound, batched.Bound);
+        Assert.Equal(single.State, batched.State);
+    }
+
+    /// <summary>Static holders A (x 0) and B (x 0.6), 0.5 m reach, both gone; a third holder of the template keeps the
+    /// capture on. Look-alikes at the given x: one within both reaches can go to one holder only, and a holder bound
+    /// earlier in the pass takes its entity out of a later holder's candidates.</summary>
+    [Theory]
+    [InlineData(new[] { 0.3 })]          // one entity in both reaches: the holder searched first takes it, the other finds nothing
+    [InlineData(new[] { 0.3, 0.9 })]     // A takes 0.3; B then has 0.9 alone (0.3 is claimed) and binds it
+    [InlineData(new[] { 0.3, 0.8, 0.9 })]  // B has two free after A: set aside, not certain which
+    [InlineData(new[] { 0.05, 0.3 })]    // A has two free: set aside; B then has 0.3 alone
+    public void Holders_that_compete_for_an_entity_in_one_pass_bind_as_with_one_search_per_holder(double[] xs)
+    {
+        (string State, List<string> Events) Run(bool capture)
+        {
+            using var h = new InstanceHarness();
+            var w = h.World;
+            h.Tag(w.Give(w.Chest(ChestTemplate, new WorldPosition(0, 0, 0)), 0, Ring), 0);
+            h.Tag(w.Give(w.Chest(ChestTemplate, new WorldPosition(0.6, 0, 0)), 0, Ring), 1);
+            h.Tag(w.Give(w.Chest(ChestTemplate, new WorldPosition(3000, 0, 0)), 0, Ring), 2);
+            h.Save(1);
+            var loaded = FakeInstanceWorld.Load(w.SaveGame());
+            loaded.CaptureOff = !capture;
+            foreach (var at in new[] { 0, 0.6, 3000 }) loaded.Unload(loaded.HolderAt(ChestTemplate, new WorldPosition(at, 0, 0)));
+            foreach (var x in xs) loaded.Chest(ChestTemplate, new WorldPosition(x, 0, 0));
+            h.Restart(1, loaded, tick: false);
+            Pass(h);
+            Assert.Equal(capture ? 1 : 0, loaded.CaptureCalls);
+            Pass(h);
+            var bound = Store.Instances.Holders.Where(x => x.IsBound).Select(x => x.Bound).ToArray();
+            Assert.Equal(bound.Length, bound.Distinct().Count());  // no entity is claimed twice
+            var state = string.Join("\n", Store.Instances.Holders.OrderBy(x => x.Key.Text)
+                .Select(x => $"{x.Key.Text} bound={x.Bound.Value} aside={x.Aside} misses={x.ResolveMisses}"));
+            var events = h.Events.Select(e => Regex.Replace(e.ToString() ?? "", "#[0-9]+", "#")).Order(StringComparer.Ordinal).ToList();
+            return (state, events);
+        }
+        var batched = Run(capture: true);
+        var single = Run(capture: false);
+        Assert.Equal(single.State, batched.State);
+        Assert.Equal(single.Events, batched.Events);
     }
 
     private sealed record Outcome(List<string> FullRate, string End, List<string> Events, int Searches);

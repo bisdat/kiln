@@ -218,12 +218,14 @@ internal sealed partial class InstanceStore
     /// the holder's items when exactly one entity fits.</summary>
     internal const int ResolvePerTick = 16;
 
-    /// <summary>A world holder whose search found nothing this many times in a row is looked for less often: every 2, 4,
+    /// <summary>A world holder whose search found nothing this many times in a row is looked for less often: every 2,
     /// then <see cref="ResolveBackoffMaxPasses"/> tick passes. Never dropped for it (only the match window counts missed
     /// sessions). A search of its template for another holder that finds a free entity within its reach makes it due
-    /// on the next pass, so a holder that streams in late waits at most that many passes (about 8 s).</summary>
+    /// on the next pass, so a holder that streams in late waits at most that many passes (about 4 s; one more when more
+    /// than <see cref="ResolvePerTick"/> are due at once), inside the ~7 s that 100 waiting holders took before the back-off.
+    /// The window before a player can move its items out of the chest is what this bounds.</summary>
     internal const int ResolveFullRateMisses = 5;
-    internal const int ResolveBackoffMaxPasses = 8;
+    internal const int ResolveBackoffMaxPasses = 4;
 
     internal static ulong ResolveBackoffPasses(int misses) =>
         misses <= ResolveFullRateMisses ? 1UL : (ulong)Math.Min(ResolveBackoffMaxPasses, 1 << Math.Min(misses - ResolveFullRateMisses, 16));
