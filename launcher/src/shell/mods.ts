@@ -64,6 +64,9 @@ export interface ModInputs {
   retained: RetainedPlacement[];
   /** XHL-Core recognized in this game (engine_status); null: not known. */
   xhlHost: boolean | null;
+  /** GreenEye support is turned off in Runtime in this game (engine_status: the greeneye row's prerequisite,
+   *  kiln_manage::install::greeneye_off): its mods do not run. A note, never a refused start. */
+  greeneyeOff?: boolean;
   /** kiln/state/emf.json of this game (engine_status): what kiln-emf decided at the last start; null: not read. */
   emfState?: Json | null;
   /** mod_age of this game: the Library versions and game-folder mods made before its current update; null: not read. */
@@ -254,6 +257,9 @@ export function buildRows(x: ModInputs): ModRow[] {
       } else if (kind === "xhl" && x.xhlHost === false) {
         row.wontRun = t("shell.mods.xhlWhy");
         row.note = { text: t("shell.mods.needsXhl"), tone: "warn", title: t("shell.mods.xhlTip") };
+      } else if (kind === "greeneye" && x.greeneyeOff) {
+        row.wontRun = t("shell.mods.greeneyeOffWhy");
+        row.note = { text: t("shell.mods.greeneyeOff"), tone: "idle", title: t("shell.mods.greeneyeOffTip") };
       } else if (kind === "kiln" && x.preview) {
         const r = rejected.get(id);
         if (world.has(id)) {

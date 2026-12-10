@@ -131,7 +131,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_gate_actions.h `KilnGateActionsApi.records_json` @32 `0.2.33` — the action records: {"actions": [{"action", "who", "calls", "noted", "refused", "pending", "lastStep"...
 
 ## services/kiln_gate_functions.h — service `kiln.gate.functions`
-### KilnGateFunctionsApi — 176 bytes
+### KilnGateFunctionsApi — 208 bytes
 - kiln_gate_functions.h `KilnGateFunctionsApi.find` @8 `0.2.55` — Lookup and enumeration (any thread).
 - kiln_gate_functions.h `KilnGateFunctionsApi.find_by_symbol` @16 `0.2.55`
 - kiln_gate_functions.h `KilnGateFunctionsApi.info` @24 `0.2.55`
@@ -153,6 +153,10 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_gate_functions.h `KilnGateFunctionsApi.call_ex` @152 `0.2.55` — Extended invocation (v1 tail append; check header.size >= offsetof(call_ex) + sizeof(call_ex)): - flags ==...
 - kiln_gate_functions.h `KilnGateFunctionsApi.state` @160 `0.2.55` — Runtime state (v1 tail append; check header.size >= offsetof(state) + sizeof(state), resp. tap_state): -...
 - kiln_gate_functions.h `KilnGateFunctionsApi.tap_state` @168 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.address` @176 `0.2.55` — Fast address and direct-call preparation (v1 tail append; check header.size >= offsetof(member) +...
+- kiln_gate_functions.h `KilnGateFunctionsApi.tap_address` @184 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.prepare_call` @192 `0.2.55`
+- kiln_gate_functions.h `KilnGateFunctionsApi.note_call_fault` @200 `0.2.55`
 
 ## services/kiln_gemcraft.h — service `kiln.gemcraft`
 ### KilnGemcraftApi — 120 bytes

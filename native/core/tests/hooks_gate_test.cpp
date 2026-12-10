@@ -49,6 +49,8 @@
 #include <thread>
 #include <vector>
 
+#include "game_functions/common.g.h"
+
 #include "common.h"
 #include "guard.h"
 #include "image.h"
@@ -1177,6 +1179,20 @@ __declspec(noinline) int64_t gf_live_callex_target(int64_t x, int64_t y) {
     return acc;
 }
 
+__declspec(noinline) uint64_t gf_live_bool_raw(uint64_t v) {
+    volatile uint64_t vv = v;
+    return vv;
+}
+
+__declspec(noinline) double gf_live_double_target(float a, double b, int32_t c, bool d, double stack0) {
+    volatile float va = a;
+    volatile double vb = b;
+    volatile int32_t vc = c;
+    volatile bool vd = d;
+    volatile double vs = stack0;
+    return static_cast<double>(va) + vb + static_cast<double>(vc) + (vd ? 10.0 : 0.0) + vs;
+}
+
 int64_t gf_callex_front_detour(int64_t x, int64_t y) {
     ++g_callex_front_hits;
     if (g_callex_log) g_callex_log->push_back("FRONT");
@@ -1719,6 +1735,104 @@ void test_game_functions_live() {
         }
         check(bad_reads.load() == 0 && destroys.load() == allocs.load() && allocs.load() == 150,
               "gf-live: Wine multi-thread Asymmetric EBR (FlushProcessWriteBuffers) hammer cleanly reclaimed all 150 subs");
+
+        // 6e. Generated game_functions/common.g.h Win64 direct prepare_call + leaf SEH + note_call_fault + fallback
+        {
+            namespace gf = kiln::gate::functions;
+            const std::string raii_sentinel = "win64-direct-seh-raii";
+
+            // Direct Win64 call with 5 args (GPR + XMM2 float + stack0) via detail::call_impl<..., DirectWin64=true>
+            const auto r_ok = gf::detail::call_impl<int64_t, 1, true>(
+                api, mod_a, 0x00880001u, std::index_sequence<0, 1, 2, 3, 4>{},
+                int64_t{10}, int64_t{2}, 2.0f, int64_t{3}, int64_t{4});
+            check(r_ok.ok() && r_ok.value == 86,
+                  "gf-live: generated direct Win64 call_impl(5 args incl xmm2+stack0) returned 86");
+
+            // Real hardware AV (0xC0000005) caught by leaf direct_call_seh inside a frame with non-trivial C++ RAII
+            const int prev_fault_logs = lctx.fault_log_calls;
+            lctx.fault_log_target = 0;
+            lctx.fault_log_code = 0;
+            const auto r_av = gf::detail::call_impl<int64_t, 1, true>(
+                api, mod_a, 0x00880001u, std::index_sequence<0, 1, 2, 3, 4>{},
+                int64_t{0xDEAD01}, int64_t{0}, 1.0f, int64_t{0}, int64_t{0});
+            check(r_av.status == KILN_GF_ERR_FAULTED && lctx.fault_log_calls == prev_fault_logs + 1 &&
+                      lctx.fault_log_target == lctx.entry_addr && lctx.fault_log_code == 0xC0000005ul &&
+                      raii_sentinel == "win64-direct-seh-raii",
+                  "gf-live: generated direct Win64 call catches real AV (0xC0000005) in leaf SEH and calls note_call_fault");
+
+            // Active fake -> prepare_call returns KILN_GF_ERR_USE_SLOW_CALL -> call_impl falls back cleanly to api->call
+            KilnHandle h_fk = 0;
+            check(api->set_fake(0x00880001u, [](KilnCallFrame* f, void*) -> KilnResult {
+                f->rax = 4242;
+                return KILN_OK;
+            }, nullptr, &h_fk) == KILN_OK, "gf-live: set_fake for direct-call USE_SLOW_CALL test");
+            const auto r_fk = gf::detail::call_impl<int64_t, 1, true>(
+                api, mod_a, 0x00880001u, std::index_sequence<0, 1, 2, 3, 4>{},
+                int64_t{1}, int64_t{1}, 1.0f, int64_t{1}, int64_t{1});
+            check(r_fk.ok() && r_fk.value == 4242,
+                  "gf-live: generated direct Win64 call falls back to slow path on KILN_GF_ERR_USE_SLOW_CALL (fake)");
+            api->clear_fake(h_fk);
+
+            // call_ex_impl BYPASS_ALL (direct continuation) + DOWNSTREAM (live sub -> slow path, empty -> direct cont)
+            KilnHandle h_dir_bo = 0;
+            check(api->subscribe(mod_a, &bsd, [](KilnGameFuncCall* c, void*) { c->frame->gpr[0] += 2; }, nullptr,
+                                 &h_dir_bo) == KILN_OK,
+                  "gf-live: sub BEFORE(0) for direct call_ex_impl test");
+            const auto r_by = gf::detail::call_ex_impl<int64_t, 0, true>(
+                api, mod_a, 0x00880003u, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1>{},
+                int64_t{3}, int64_t{4});
+            const auto r_dn_live = gf::detail::call_ex_impl<int64_t, 0, true>(
+                api, mod_a, 0x00880003u, 10, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1>{},
+                int64_t{3}, int64_t{4});
+            const auto r_dn_empty = gf::detail::call_ex_impl<int64_t, 0, true>(
+                api, mod_a, 0x00880003u, -10, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1>{},
+                int64_t{3}, int64_t{4});
+            check(r_by.ok() && r_by.value == 34 && r_dn_live.ok() && r_dn_live.value == 54 && r_dn_empty.ok() &&
+                      r_dn_empty.value == 34,
+                  "gf-live: generated direct call_ex_impl handles BYPASS_ALL (34), live DOWNSTREAM (54), empty DOWNSTREAM (34)");
+            api->unsubscribe(h_dir_bo);
+
+            // Non-OK error from prepare_call returns immediately without calling api->call
+            KilnGateFunctionsApi err_api = *api;
+            static int unexpected_slow_calls = 0;
+            unexpected_slow_calls = 0;
+            err_api.call = [](KilnOwner, uint32_t, KilnCallFrame*) -> KilnResult {
+                ++unexpected_slow_calls;
+                return KILN_OK;
+            };
+            const auto r_nf = gf::detail::call_impl<int64_t, 0, true>(
+                &err_api, mod_a, 0xDEADBEEFu, std::index_sequence<0, 1>{}, int64_t{1}, int64_t{2});
+            check(r_nf.status == KILN_ERR_NOT_FOUND && unexpected_slow_calls == 0,
+                  "gf-live: direct Win64 call returns prepare_call error immediately without invoking api->call");
+
+            // Legacy 176B header.size falls back cleanly to api->call / api->call_ex
+            KilnGateFunctionsApi old_api = *api;
+            old_api.header.size = offsetof(KilnGateFunctionsApi, tap_state) + sizeof(old_api.tap_state);
+            old_api.prepare_call = nullptr;
+            old_api.note_call_fault = nullptr;
+            const auto r_old = gf::detail::call_impl<int64_t, 0, true>(
+                &old_api, mod_a, 0x00880003u, std::index_sequence<0, 1>{}, int64_t{3}, int64_t{4});
+            const auto r_old_ex = gf::detail::call_ex_impl<int64_t, 0, true>(
+                &old_api, mod_a, 0x00880003u, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1>{},
+                int64_t{3}, int64_t{4});
+            check(r_old.ok() && r_old.value == 34 && r_old_ex.ok() && r_old_ex.value == 34,
+                  "gf-live: legacy 176B table falls back cleanly from direct Win64 call_impl/call_ex_impl to slow path");
+
+            // Direct Win64 ABI type parity: bool return (al=2 -> true, rax=0x123400 -> false) + float/double/bool/stack0
+            KilnGateFunctionsApi type_api = *api;
+            type_api.prepare_call = [](KilnOwner, uint32_t sid, int32_t, uint32_t, uintptr_t* out) -> KilnResult {
+                if (sid == 1u) { *out = reinterpret_cast<uintptr_t>(&gf_live_bool_raw); return KILN_OK; }
+                if (sid == 2u) { *out = reinterpret_cast<uintptr_t>(&gf_live_double_target); return KILN_OK; }
+                return KILN_ERR_NOT_FOUND;
+            };
+            const auto rb_two = gf::detail::call_impl<bool, 0, true>(&type_api, 0, 1u, std::index_sequence<0>{}, uint64_t{2});
+            const auto rb_hi = gf::detail::call_impl<bool, 0, true>(&type_api, 0, 1u, std::index_sequence<0>{}, uint64_t{0x123400});
+            const auto rd_mix = gf::detail::call_impl<double, 1, true>(
+                &type_api, 0, 2u, std::index_sequence<0, 1, 2, 3, 4>{}, 1.5f, 2.25, int32_t{-3}, true, 4.5);
+            check(rb_two.ok() && rb_two.value && rb_hi.ok() && !rb_hi.value &&
+                      rd_mix.ok() && rd_mix.value > 15.24 && rd_mix.value < 15.26,
+                  "gf-live: direct Win64 ABI matches KilnCallFrame for bool (al=2/high-bits), float, double, int32, stack0");
+        }
     }
 }
 

@@ -22,7 +22,7 @@
 #           build, well under a second), judged by kilnctl bundle create's rule: every bundle path in exactly one
 #           component, regmap/common in core only, each side's regmap beside its sigdb, and every side's install
 #           holding regmap/common, regmap/<side> and sigdb/<side>.json; the other components (admin, emf, samples, eml,
-#           shroudforge, enshwick, sfi) by their manifest entries. The real kilnctl bundle create runs on those stages
+#           shroudforge, enshwick, greeneye, sfi) by their manifest entries. The real kilnctl bundle create runs on those stages
 #           when a kilnctl is built: KILNCTL=<kilnctl>, else ${CARGO_TARGET_DIR:-target}/{release,debug}/kilnctl if newer
 #           than crates/kiln-manage/src/bundle.rs; the result line names the one it ran, or why none
 #   drift   tools/docs-site/drift.py: the skill and docs/kiln against the code, no build needed (a second or two): every

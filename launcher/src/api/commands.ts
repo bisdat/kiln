@@ -554,6 +554,9 @@ export interface InstallResult extends InstallReceipt {
 }
 export interface InstallOptions {
   components?: string[] | null;
+  /** Parts left out on purpose (kiln_manage::install::InstallOptions::without): recorded as turned off. With
+   *  `components`, the offered parts the player unticked; GreenEye support counts as off only when named here. */
+  without?: string[];
   switchFromShroudforge?: boolean;
 }
 export interface InstallState {
