@@ -120,6 +120,8 @@ int main(int argc, char** argv) {
         check("villager node ids", villager_node_id("machine") == fnv1a(std::string_view("kiln.villager.machine")) &&
                                        villager_node_id("walkrun.a") == fnv1a(std::string_view("kiln.villager.walkrun.a")) &&
                                        villager_node_id("walkrun.b") == fnv1a(std::string_view("kiln.villager.walkrun.b")) &&
+                                       villager_node_id("run.a") == fnv1a(std::string_view("kiln.villager.run.a")) &&
+                                       villager_node_id("run.b") == fnv1a(std::string_view("kiln.villager.run.b")) &&
                                        villager_node_id("run.list") == fnv1a(std::string_view("kiln.villager.run.list")));
     } else {
         check("villager cases: the synthetic case is there", false);

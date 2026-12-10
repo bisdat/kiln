@@ -30,8 +30,9 @@ player's graph nests its melee machines:
  7. fails closed: a name not found once, an id of the copies or Kiln's taken in the villager's graph, an entry id the villager's graph
     already compares, a missing field, a graph that does not encode back to its own bytes, a merged graph that fails validate(): no graph.
     used_rule / inputs / syncNodes follow; the villager's own nodes stay byte for byte, except Main (whose states and global
-    transitions grow, and whose Run global transition accepts Sprint too when absent) and Walk's SelectPoseByBool (whose male and
-    female inputs become speed-driven Walk-to-Run BlendSpace_1D nodes on the game's smoothed speed parameter 0x251ea4f4)."""
+    transitions grow, and whose Run global transition accepts Sprint too when absent), Walk's SelectPoseByBool (whose male and female
+    inputs become speed-driven Walk-to-Run-to-Sprint BlendSpace_1D nodes on the game's smoothed speed parameter 0x251ea4f4) and Run's
+    SelectPoseByBool (whose male and female inputs become speed-driven Run-to-Sprint BlendSpace_1D nodes synced with Walk's)."""
 import copy
 import hashlib
 import struct
@@ -48,13 +49,20 @@ GRAPH_TYPE = PG.GRAPH_TYPE
 VILLAGER_MAIN = "Main"
 VILLAGER_WALK = "Walk"
 VILLAGER_RUN = "Run"
+PLAYER_SPRINT_MACHINE = "SM_Locomotion_Sprint_FullBody"
+PLAYER_SPRINT_STATE = "Sprint_F_FullBody"
+WEAPON_SET_INPUT = 0x6287FE46
+UNARMED_WEAPON_SET = 0x72B9B21E
 # Smoothed ground speed written every tick by locomotion_animation (0x1404411ff) and lerped by client_animationgraph_input_lerp.
 SPEED_INPUT = 0x251EA4F4
 # State-input id emitted by locomotion_animation above sprintSpeed; 402df515 has no Sprint state, so Main/Run accepts it too.
 SPRINT_INPUT = 0x25369C6D
-# Exact f32 thresholds matching the player's WalkRunBlendCurve (2.78 -> 5.0 m/s), keeping vanilla villager walk (2.3 m/s) 100% Walk.
-WALK_SPEED = 2.75
-RUN_SPEED = 5.0
+# Exact f32 thresholds: vanilla villager walk (2.3 m/s) stays 100% Walk at 1.0x; Run (4.5 m/s, matching ClientLocomotion.runSpeed)
+# plays Villager_Run at 1.125x (0.593 s); villager chase speed (7.5 m/s) blends into the player's forward Sprint (0.517 s) by 6.75 m/s.
+WALK_SPEED = 2.625
+RUN_SPEED = 4.5
+SPRINT_SPEED = 6.75
+RUN_SPEED_MULTIPLIER = 1.125
 WALK_RUN_INTERP = 0.125
 # The player's states that go in, in this order: (machine, state). The first is the nested machine's entry; the second holds the
 # player's melee machine (one state per weapon style).
@@ -67,11 +75,13 @@ MELEE_MACHINE = "SM_Melee_Attack_FullBody"
 STYLES = (("unarmed", "Attack_Unarmed_FullBody"), ("swordAndShield", "Attack_Sword_Shield_FullBody"), ("greatsword", "Attack_Greatsword_FullBody"),
           ("hammer", "Attack_Hammer_FullBody"), ("dualDaggers", "Attack_Dual_Daggers_FullBody"))
 NAME = "kiln.villager.Combat"  # the nested machine's and the wrapper's debugName
-ROLES = ("machine", "global", "layer", "pose", "wrapper", "list", "walkrun.a", "walkrun.b", "run.list")
+ROLES = ("machine", "global", "layer", "pose", "wrapper", "list", "walkrun.a", "walkrun.b", "run.a", "run.b", "run.list")
 PARAMS = ("floatParameters", "uintParameters", "intParameters", "boolParameters", "idParameters")
 # Every field the merge reads or writes beyond playergraph's, by type.
 USES = {
     GRAPH_TYPE: ("hierarchy",) + PARAMS,
+    "keen::anim_graph::AnimationSpeedController": ("useInputId", "rawValueController"),
+    "keen::anim_graph::AnimationSpeedControllerRawValue": ("speedMultiplier", "exposeAsPin", "inputHash"),
     NODE + "BoolOrMultipleNodeDefinition": ("id", "type", "entries"),
     NODE + "BoolNegateNodeDefinition": ("id", "type", "input"),
     NODE + "BoolParameterNodeDefinition": ("id", "type", "parameterHash"),
@@ -210,6 +220,39 @@ def _gender_pose(gv, sname):
     return state, pose, sel, ca, cb, key
 
 
+def _sprint_clip(gp):
+    """The player's forward unarmed Sprint SampleAnimationClip (male animation + female animationGenderAlternative)."""
+    where = f"the player's state {PLAYER_SPRINT_MACHINE}/{PLAYER_SPRINT_STATE}"
+    state, _ = _one(gp.states_named(PLAYER_SPRINT_STATE, PLAYER_SPRINT_MACHINE), where)
+    pose = gp.by_id.get(state["poseResult"]["value"])
+    if pose is None or pose["type"] != "PoseResult":
+        raise MergeOff(f"{where}: its poseResult is not a PoseResult")
+    cur = gp.by_id.get(pose["input"]["value"])
+    for _ in range(8):
+        if cur is None:
+            raise MergeOff(f"{where}: its forward sprint clip is missing")
+        t = cur["type"]
+        if t == "SampleAnimationClip":
+            break
+        if t == "BlendSpace_1D":
+            centers = [it for it in cur["items"] if it["mode"] == "Advanced" and it["parameterValue"] == 0.0 and it["inputId"]["value"] != 0]
+            center = _one(centers, f"{where}: its center BlendSpace_1D item")
+            cur = gp.by_id.get(center["inputId"]["value"])
+        elif t == "SelectPoseByParameterId":
+            if cur["parameterHash"]["value"] != WEAPON_SET_INPUT:
+                raise MergeOff(f"{where}: its SelectPoseByParameterId is not on the weapon set input")
+            matches = [cur["inputPoses"][i]["value"] for i, val in enumerate(cur["values"])
+                       if i < len(cur["inputPoses"]) and val["value"] == UNARMED_WEAPON_SET]
+            cur = gp.by_id.get(_one(matches, f"{where}: its unarmed sprint clip"))
+        else:
+            raise MergeOff(f"{where}: unexpected node {t} before its sprint clip")
+    if cur is None or cur["type"] != "SampleAnimationClip":
+        raise MergeOff(f"{where}: its forward sprint clip was not found")
+    if cur["animation"] == ZERO or cur["animationGenderAlternative"] == ZERO:
+        raise MergeOff(f"{where}: its sprint clip lacks male or female animation")
+    return cur
+
+
 def _find(gv, gp, types):
     """Rule 1. -> (Main, [(state, machine, entry)], overlay machine, villager layer over Main, loco dict)."""
     if gv.value["hierarchy"] != gp.value["hierarchy"]:
@@ -239,7 +282,7 @@ def _find(gv, gp, types):
     if "BlendSpace_1D" not in gv.first or not gv.first["BlendSpace_1D"]["value"]["items"]:
         raise MergeOff("the villager's graph has no BlendSpace_1D to copy")
     _, walk_pose, walk_sel, walk_a, walk_b, walk_key = _gender_pose(gv, VILLAGER_WALK)
-    run_state, _, _, run_a, run_b, run_key = _gender_pose(gv, VILLAGER_RUN)
+    run_state, run_pose, run_sel, run_a, run_b, run_key = _gender_pose(gv, VILLAGER_RUN)
     if walk_key != run_key:
         raise MergeOff(f"the villager's {VILLAGER_MAIN}/{VILLAGER_WALK} and {VILLAGER_MAIN}/{VILLAGER_RUN} select gender differently")
     wsid = walk_sel["id"]["value"]
@@ -247,6 +290,14 @@ def _find(gv, gp, types):
     for v in gv.nodes:
         if v["id"]["value"] != wpid and wsid in _refs(v):
             raise MergeOff(f"the villager's {VILLAGER_MAIN}/{VILLAGER_WALK} pose selector {_h(wsid)} is shared")
+    rsel_id = run_sel["id"]["value"]
+    rpid = run_pose["id"]["value"]
+    for v in gv.nodes:
+        if v["id"]["value"] != rpid and rsel_id in _refs(v):
+            raise MergeOff(f"the villager's {VILLAGER_MAIN}/{VILLAGER_RUN} pose selector {_h(rsel_id)} is shared")
+    if wsid == rsel_id:
+        raise MergeOff(f"the villager's {VILLAGER_MAIN}/{VILLAGER_WALK} pose selector {_h(wsid)} is shared")
+    sprint = _sprint_clip(gp)
     run_gt_idx = run_entry_id = None
     if SPRINT_INPUT not in gv.compared:  # Run's entry is read only when it gets Sprint: the game's own Sprint compare leaves it as it is
         rsid = run_state["id"]["value"]
@@ -256,8 +307,10 @@ def _find(gv, gp, types):
         if run_cond is None or run_cond["type"] != "IdParameterEqualsConstant" or run_cond["parameterHash"]["value"] != STATE_INPUT:
             raise MergeOff(f"the villager's {VILLAGER_MAIN}/{VILLAGER_RUN}: its entry is not a compare of the state input")
         run_entry_id = run_cond["value"]["value"]
+    # inputA is taken while selectA holds: a plain gender bool (the game's female flag) puts the female clip on A, a negated one the male
     loco = {"proto_bs": gv.first["BlendSpace_1D"]["value"], "walk_sel": walk_sel, "walk_a": walk_a, "walk_b": walk_b,
-            "run_a": run_a, "run_b": run_b, "run_gt_idx": run_gt_idx, "run_entry_id": run_entry_id}
+            "run_sel": run_sel, "run_a": run_a, "run_b": run_b, "sprint": sprint, "a_female": not walk_key[0], "run_gt_idx": run_gt_idx,
+            "run_entry_id": run_entry_id}
     return main, picked, overlay, layer, loco
 
 
@@ -266,17 +319,17 @@ def _check_villager_used(gv):
         raise MergeOff("the villager's usedInputIds do not follow the game's rule (every id compare, node by node)")
 
 
-def validate(types, pristine, player, merged, copies, kiln, main_id, changed_parents, walk_sel_id, run_gt_idx):
+def validate(types, pristine, player, merged, copies, kiln, main_id, changed_parents, walk_sel_id, run_sel_id, run_gt_idx):
     """The checks of the merged graph. `copies`: the copied ids; `kiln`: Kiln's ids; `changed_parents`: {id: field} of the copies whose
-    parent link was set; `walk_sel_id`: Walk's SelectPoseByBool id; `run_gt_idx`: Main's Run global transition index when updated for
-    Sprint (else None). Raises MergeOff with the first failure."""
+    parent link was set; `walk_sel_id`/`run_sel_id`: Walk's and Run's SelectPoseByBool ids; `run_gt_idx`: Main's Run global transition
+    index when updated for Sprint (else None). Raises MergeOff with the first failure."""
     try:
-        _validate(types, pristine, player, merged, copies, kiln, main_id, changed_parents, walk_sel_id, run_gt_idx)
+        _validate(types, pristine, player, merged, copies, kiln, main_id, changed_parents, walk_sel_id, run_sel_id, run_gt_idx)
     except PG.MergeOff as e:
         raise MergeOff(str(e)) from None
 
 
-def _validate(types, pristine, player, merged, copies, kiln, main_id, changed_parents, walk_sel_id, run_gt_idx):
+def _validate(types, pristine, player, merged, copies, kiln, main_id, changed_parents, walk_sel_id, run_sel_id, run_gt_idx):
     nodes = [n["value"] for n in merged["nodeDefinitions"]]
     pos = {}
     for i, v in enumerate(nodes):
@@ -318,7 +371,7 @@ def _validate(types, pristine, player, merged, copies, kiln, main_id, changed_pa
             raise MergeOff(f"machine {v['debugName']}: {n} global transitions, the game holds {MAX_GLOBAL}")
         if any(e["toState"]["value"] == 0 for e in v["globalTransitions"][:n]) or any(e != blank for e in v["globalTransitions"][n:]):
             raise MergeOff(f"machine {v['debugName']}: numGlobalTransitions {n} does not match its entries")
-    # the villager's nodes: all there, in order, equal except Walk's SelectPoseByBool (inputA/inputB) and Main (states/globalTransitions)
+    # the villager's nodes: all there, in order, equal except Walk/Run's SelectPoseByBool (inputA/inputB) and Main (states/globalTransitions)
     before = pristine["nodeDefinitions"]
     added = copies | kiln
     by_pos = [n for n in merged["nodeDefinitions"] if n["value"]["id"]["value"] not in added]
@@ -331,12 +384,13 @@ def _validate(types, pristine, player, merged, copies, kiln, main_id, changed_pa
             raise MergeOff(f"node {_h(nid)} moved or changed its type")
         if va == vb:
             continue
-        if nid == walk_sel_id:
+        if nid == walk_sel_id or nid == run_sel_id:
+            sname, role_a, role_b = (VILLAGER_WALK, "walkrun.a", "walkrun.b") if nid == walk_sel_id else (VILLAGER_RUN, "run.a", "run.b")
             for f in va:
                 if f not in ("inputA", "inputB") and va[f] != vb[f]:
-                    raise MergeOff(f"the villager's {VILLAGER_MAIN}/{VILLAGER_WALK}: {f} changed")
-            if vb["inputA"] != {"value": node_id("walkrun.a")} or vb["inputB"] != {"value": node_id("walkrun.b")}:
-                raise MergeOff(f"the villager's {VILLAGER_MAIN}/{VILLAGER_WALK}: its BlendSpace_1D inputs do not match Kiln's")
+                    raise MergeOff(f"the villager's {VILLAGER_MAIN}/{sname}: {f} changed")
+            if vb["inputA"] != {"value": node_id(role_a)} or vb["inputB"] != {"value": node_id(role_b)}:
+                raise MergeOff(f"the villager's {VILLAGER_MAIN}/{sname}: its BlendSpace_1D inputs do not match Kiln's")
             continue
         if nid != main_id:
             raise MergeOff(f"the villager's {va['type']} {_h(nid)} changed")
@@ -382,8 +436,10 @@ def _validate(types, pristine, player, merged, copies, kiln, main_id, changed_pa
         raise MergeOff("usedInputIds do not follow the game's rule after the merge")
     for n in merged["nodeDefinitions"]:
         nid = n["value"]["id"]["value"]
-        if nid in kiln or nid == main_id or nid == walk_sel_id:
+        if nid in kiln or nid == main_id or nid == walk_sel_id or nid == run_sel_id:
             PG.check_shape(types, types.get(n["$type"]), n["value"], f"{n['value']['type']} {_h(nid)}")
+    for s in merged["syncNodes"]:
+        PG.check_shape(types, types.get(NODE + "SyncNodesItem_Runtime"), s, "syncNodes")
     for f in ("usedInputIds",) + PARAMS:
         PG.check_shape(types, types.get(NODE + "ParameterList"), merged[f], f)
 
@@ -431,8 +487,8 @@ def merge(villager_raw, player_raw, types):
         _check_villager_used(gv)
         main, picked, overlay, layer, loco = _find(gv, gp, types)
         out = _build(gv, gp, types, main, picked, overlay, layer, loco, report)
-        copies, kiln, changed, walk_sel_id, run_gt_idx = out
-        validate(types, pristine, player, value, copies, kiln, main["id"]["value"], changed, walk_sel_id, run_gt_idx)
+        copies, kiln, changed, walk_sel_id, run_sel_id, run_gt_idx = out
+        validate(types, pristine, player, value, copies, kiln, main["id"]["value"], changed, walk_sel_id, run_sel_id, run_gt_idx)
         merged = enc.encode(GRAPH_TYPE, value)
         back = dec.decode(GRAPH_TYPE, merged)
         if back != value or enc.encode(GRAPH_TYPE, back) != merged:
@@ -444,33 +500,55 @@ def merge(villager_raw, player_raw, types):
     return _finish(report, "merged", raw=villager_raw, out=merged)
 
 
-def _make_walkrun(proto_bs, nid, walk_clip, run_clip):
-    """Build a non-additive Regular BlendSpace_1D blending walk_clip (WALK_SPEED) to run_clip (RUN_SPEED) on SPEED_INPUT."""
-    def item(clip, speed):
-        it = copy.deepcopy(proto_bs["items"][0])
-        it["mode"] = "Regular"
-        it["parameterValue"] = speed
-        it["applySpeedMultiplier"] = True
-        it["animationDuration"] = clip["animationDuration"]
-        it["animation"] = clip["animation"]
-        it["animationGenderAlternative"] = clip["animationGenderAlternative"]
-        it["animationHash"] = copy.deepcopy(clip["animationHash"])
-        it["animationGenderAlternativeHash"] = copy.deepcopy(clip["animationGenderAlternativeHash"])
-        it["hasSequences"] = clip["hasSequences"]
-        it["inputId"] = {"value": 0}
-        return it
-    return PG._copy_of("BlendSpace_1D", proto_bs, id={"value": nid}, items=[item(walk_clip, WALK_SPEED), item(run_clip, RUN_SPEED)],
+def _clip_item(proto_item, speed, apply_speed, clip):
+    it = copy.deepcopy(proto_item)
+    it["mode"] = "Regular"
+    it["parameterValue"] = speed
+    it["applySpeedMultiplier"] = apply_speed
+    it["animationDuration"] = clip["animationDuration"]
+    it["animation"] = clip["animation"]
+    it["animationGenderAlternative"] = clip["animationGenderAlternative"]
+    it["animationHash"] = copy.deepcopy(clip["animationHash"])
+    it["animationGenderAlternativeHash"] = copy.deepcopy(clip["animationGenderAlternativeHash"])
+    it["hasSequences"] = clip["hasSequences"]
+    it["inputId"] = {"value": 0}
+    return it
+
+
+def _sprint_item(proto_item, speed, sprint_clip, female):
+    it = copy.deepcopy(proto_item)
+    it["mode"] = "Regular"
+    it["parameterValue"] = speed
+    it["applySpeedMultiplier"] = False
+    it["animationDuration"] = sprint_clip["animationDuration"]
+    it["animation"] = sprint_clip["animationGenderAlternative"] if female else sprint_clip["animation"]
+    it["animationGenderAlternative"] = ZERO
+    it["animationHash"] = copy.deepcopy(sprint_clip["animationGenderAlternativeHash"] if female else sprint_clip["animationHash"])
+    it["animationGenderAlternativeHash"] = {"value": 0}
+    it["hasSequences"] = sprint_clip["hasSequences"]
+    it["inputId"] = {"value": 0}
+    return it
+
+
+def _make_loco_blend(proto_bs, nid, proto_speed, items):
+    """Build a non-additive Regular BlendSpace_1D on SPEED_INPUT; items with applySpeedMultiplier=True run at RUN_SPEED_MULTIPLIER."""
+    sc = copy.deepcopy(proto_speed)
+    sc["useInputId"] = False
+    sc["rawValueController"]["speedMultiplier"] = RUN_SPEED_MULTIPLIER
+    sc["rawValueController"]["exposeAsPin"] = False
+    sc["rawValueController"]["inputHash"] = {"value": 0}
+    return PG._copy_of("BlendSpace_1D", proto_bs, id={"value": nid}, items=items,
                        useParameterInputPin=False, parameterHash={"value": SPEED_INPUT}, parameterPinInputHash={"value": 0},
                        loopMode="Auto", additiveType="None", additiveReferenceAnimation=ZERO,
                        additiveReferenceAnimationGenderAlternative=ZERO, additiveReferenceAnimationHash={"value": 0},
                        additiveReferenceAnimationGenderAlternativeHash={"value": 0}, additiveReferenceFrame=0,
-                       speedController=copy.deepcopy(walk_clip["speedController"]), eventBehaviour="SendHigherPriorityEvents",
+                       speedController=sc, eventBehaviour="SendHigherPriorityEvents",
                        interpolationSpeed=WALK_RUN_INTERP, keepInputValueFixed=False, circularInputValue=False,
                        allowDirectBlending=False, loop=True, animationContentAdditive=False, preventFromRest=False)
 
 
 def _build(gv, gp, types, main, picked, overlay, layer, loco, report):
-    """Rules 2 to 6 on gv.value. -> (copied ids, Kiln's ids, {copy id: the parent field set}, walk_sel_id, run_gt_idx or None)."""
+    """Rules 2 to 6 on gv.value. -> (copied ids, Kiln's ids, {copy id: the parent field set}, walk_sel_id, run_sel_id, run_gt_idx or None)."""
     ids = {r: node_id(r) for r in ROLES}
     all_kiln = set(ids.values())
     if len(all_kiln) != len(ROLES):
@@ -533,11 +611,27 @@ def _build(gv, gp, types, main, picked, overlay, layer, loco, report):
                           parentStateMachineId={"value": main["id"]["value"]}, retriggerBlendDuration=wgt["duration"], restartOnRetrigger=False)
     lst = PG.ENTRIES["state"].new_list(gp.first["IdParameterEqualsConstantList"], ids["list"], entry_ids)
     block += [machine, lb, pose, wrapper, lst]
-    walkrun_a = _make_walkrun(loco["proto_bs"], ids["walkrun.a"], loco["walk_a"], loco["run_a"])
-    walkrun_b = _make_walkrun(loco["proto_bs"], ids["walkrun.b"], loco["walk_b"], loco["run_b"])
+    proto_item = loco["proto_bs"]["items"][0]
+    walkrun_a = _make_loco_blend(loco["proto_bs"], ids["walkrun.a"], loco["walk_a"]["speedController"],
+                                 [_clip_item(proto_item, WALK_SPEED, False, loco["walk_a"]),
+                                  _clip_item(proto_item, RUN_SPEED, True, loco["run_a"]),
+                                  _sprint_item(proto_item, SPRINT_SPEED, loco["sprint"], loco["a_female"])])
+    walkrun_b = _make_loco_blend(loco["proto_bs"], ids["walkrun.b"], loco["walk_b"]["speedController"],
+                                 [_clip_item(proto_item, WALK_SPEED, False, loco["walk_b"]),
+                                  _clip_item(proto_item, RUN_SPEED, True, loco["run_b"]),
+                                  _sprint_item(proto_item, SPRINT_SPEED, loco["sprint"], not loco["a_female"])])
     walk_sel = loco["walk_sel"]
     walk_sel["inputA"] = {"value": ids["walkrun.a"]}
     walk_sel["inputB"] = {"value": ids["walkrun.b"]}
+    run_a = _make_loco_blend(loco["proto_bs"], ids["run.a"], loco["run_a"]["speedController"],
+                             [_clip_item(proto_item, RUN_SPEED, True, loco["run_a"]),
+                              _sprint_item(proto_item, SPRINT_SPEED, loco["sprint"], loco["a_female"])])
+    run_b = _make_loco_blend(loco["proto_bs"], ids["run.b"], loco["run_b"]["speedController"],
+                             [_clip_item(proto_item, RUN_SPEED, True, loco["run_b"]),
+                              _sprint_item(proto_item, SPRINT_SPEED, loco["sprint"], not loco["a_female"])])
+    run_sel = loco["run_sel"]
+    run_sel["inputA"] = {"value": ids["run.a"]}
+    run_sel["inputB"] = {"value": ids["run.b"]}
     run_gt_idx = None
     if add_sprint:
         run_lst = PG.ENTRIES["state"].new_list(gp.first["IdParameterEqualsConstantList"], ids["run.list"], [loco["run_entry_id"], SPRINT_INPUT])
@@ -553,11 +647,14 @@ def _build(gv, gp, types, main, picked, overlay, layer, loco, report):
     main["numGlobalTransitions"] = num + 1
     # rule 5
     walk_sel_id = walk_sel["id"]["value"]
+    run_sel_id = run_sel["id"]["value"]
     merged = []
     for n in gv.wrapped:
         nid = n["value"]["id"]["value"]
         if nid == walk_sel_id:
             merged += [walkrun_a, walkrun_b]
+        if nid == run_sel_id:
+            merged += [run_a, run_b]
         if nid == main["id"]["value"]:
             merged += block
         merged.append(n)
@@ -582,6 +679,14 @@ def _build(gv, gp, types, main, picked, overlay, layer, loco, report):
             added += 1
         elif a in copies or b in copies:
             dropped += 1
+    st = types.get(NODE + "SyncNodesItem_Runtime")
+    sync_blank = Decoder(types).decode(st, b"\0" * st["size"])
+    for a_role, b_role in (("walkrun.a", "run.a"), ("walkrun.b", "run.b")):
+        entry = copy.deepcopy(sync_blank)
+        entry["node1"] = {"value": ids[a_role]}
+        entry["node2"] = {"value": ids[b_role]}
+        gv.value["syncNodes"].append(entry)
+        added += 1
     gender = 0
     for v in order:
         if v["type"] == "SampleAnimationClip" and v["animationGenderAlternative"] != ZERO:
@@ -592,12 +697,12 @@ def _build(gv, gp, types, main, picked, overlay, layer, loco, report):
     report["states"] = [f"{m['debugName']}/{s['debugName']}" for s, m, _ in picked]
     report["styles"] = [k for k, _ in STYLES]
     report["entryIds"] = len(entry_ids)
-    report["nodesAdded"] = len(block) + 2
+    report["nodesAdded"] = len(block) + 4
     report["copies"] = len(order)
     report["usedInputIds"] = len(gv.value["usedInputIds"]["parameterIds"]) - before
     report["syncNodes"] = {"added": added, "dropped": dropped}
     report["genderAlternatives"] = gender
-    return copies, kiln, changed, walk_sel_id, run_gt_idx
+    return copies, kiln, changed, walk_sel_id, run_sel_id, run_gt_idx
 
 
 def entry_ids(villager_merged_raw, types):
