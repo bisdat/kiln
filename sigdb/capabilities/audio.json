@@ -20,11 +20,11 @@
           "via": [
             "audio/VoiceoverUpdate"
           ],
-          "at": "native/services/audio/game.cpp:281"
+          "at": "native/services/audio/game.cpp:284"
         }
       ],
       "evidence": [
-        "native/services/audio/game.cpp:273-292"
+        "native/services/audio/game.cpp:276-295"
       ],
       "confidence": "guess",
       "note": "narration on the lore queue"
@@ -40,12 +40,12 @@
         {
           "symbol": "audio/SoundScenesInit",
           "mode": "steer",
-          "at": "native/services/audio/game.cpp:248"
+          "at": "native/services/audio/game.cpp:251"
         },
         {
           "symbol": "audio/SoundStart",
           "mode": "steer",
-          "at": "native/services/audio/game.cpp:258"
+          "at": "native/services/audio/game.cpp:261"
         }
       ],
       "writes": [
@@ -54,11 +54,11 @@
           "via": [
             "audio/SoundStart"
           ],
-          "at": "native/services/audio/game.cpp:258"
+          "at": "native/services/audio/game.cpp:261"
         }
       ],
       "evidence": [
-        "native/services/audio/game.cpp:238-262"
+        "native/services/audio/game.cpp:241-265"
       ],
       "confidence": "guess",
       "note": "Kiln's sounds started through the game's sound scenes"
@@ -93,7 +93,7 @@
         {
           "symbol": "audio/VoiceoverUpdate",
           "mode": "steer",
-          "at": "native/services/audio/game.cpp:293"
+          "at": "native/services/audio/game.cpp:296"
         }
       ],
       "writes": [
@@ -102,11 +102,11 @@
           "via": [
             "audio/VoiceoverUpdate"
           ],
-          "at": "native/services/audio/game.cpp:293"
+          "at": "native/services/audio/game.cpp:296"
         }
       ],
       "evidence": [
-        "native/services/audio/game.cpp:273-292"
+        "native/services/audio/game.cpp:276-295"
       ],
       "confidence": "guess",
       "note": "voice-overs played on the dialogue channel"
@@ -130,7 +130,7 @@
           "via": [
             "audio/SoundStart"
           ],
-          "at": "native/services/audio/game.cpp:258"
+          "at": "native/services/audio/game.cpp:261"
         }
       ],
       "evidence": [
