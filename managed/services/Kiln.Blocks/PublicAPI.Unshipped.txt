@@ -1,1 +1,7 @@
 #nullable enable
+Kiln.ContainerBlock.AreaDeposit.get -> bool?
+Kiln.ContainerBlock.AreaDeposit.init -> void
+Kiln.ContainerBlock.CraftingStock.get -> bool?
+Kiln.ContainerBlock.CraftingStock.init -> void
+Kiln.ContainerBlock.WindowTitle.get -> string?
+Kiln.ContainerBlock.WindowTitle.init -> void

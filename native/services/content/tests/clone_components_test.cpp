@@ -1560,6 +1560,91 @@ void test_forward_template_refs() {
     check(cleared, "Seq_Seedling warnings cleared after forward reference resolved");
 }
 
+void test_blocks_owner_base_resolution_and_remove_components() {
+    // Register blocks:<mod> and blocks:<mod>:kind:<plan> owners (matching Kiln.Blocks BlockJson / KindApply).
+    fake::owner_labels[20] = "blocks:living-larder";
+    fake::owner_labels[21] = "blocks:living-larder:kind:chest";
+
+    // 1. blocks:<mod> clone with "base": "item:Item_DonorDoor" resolves FrontEndEntry.base to root game template GUID
+    //    and reports mod == "living-larder", what == "a block".
+    const char* g_icebox = "60000000-0000-4000-8000-000000000001";
+    const char* g_child = "60000000-0000-4000-8000-000000000002";
+    std::string rep;
+    const KilnResult rc1 = clones_define(20, KILN_GD_TEMPLATES,
+        kc::gjson({{"guid", g_icebox}, {"name", "living-larder.icebox.prop"}, {"base", "item:Item_DonorDoor"}}).dump(),
+        false, "blocks/icebox.json", &rep);
+    check(rc1 == KILN_OK && kc::gjson::parse(rep, nullptr, false).value("ok", false),
+          "blocks:<mod> template clone with item:<name> base registers cleanly");
+
+    // 2. Kind-plan owner clone chaining off another clone resolves all the way to the root game template GUID.
+    const KilnResult rc2 = clones_define(21, KILN_GD_TEMPLATES,
+        kc::gjson({{"guid", g_child}, {"name", "living-larder.cold-chest.prop"}, {"base", "living-larder.icebox.prop"}}).dump(),
+        false, "blocks/kind.json", &rep);
+    check(rc2 == KILN_OK && kc::gjson::parse(rep, nullptr, false).value("ok", false),
+          "blocks:<mod>:kind:<plan> clone chaining off another clone registers cleanly");
+
+    std::string want_donor = kDonorDoorGuid;
+    for (char& c : want_donor) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const auto entries = kc::clones_front_end_entries();
+    bool saw_icebox = false, saw_child = false;
+    for (const auto& fe : entries) {
+        if (fe.name == "living-larder.icebox.prop") {
+            saw_icebox = fe.mod == "living-larder" && fe.base == want_donor && fe.what == "a block";
+        }
+        if (fe.name == "living-larder.cold-chest.prop") {
+            saw_child = fe.mod == "living-larder" && fe.base == want_donor && fe.what == "a block";
+        }
+    }
+    check(saw_icebox, "clones_front_end_entries exposes blocks:<mod> clone with resolved root game GUID base");
+    check(saw_child, "clones_front_end_entries exposes blocks:<mod>:kind:<plan> chained clone with resolved root game GUID base");
+
+    // 3. removeComponents: valid ECS component absent from base is skipped (no-op), while unknown names & CurrentTransform are still refused.
+    KilnResult rc = KILN_ERR_INVALID_ARGUMENT;
+    const auto rm_absent = define_tmpl({
+        {"guid", "60000000-0000-4000-8000-000000000003"}, {"name", "Clone_RemoveAbsentValid"}, {"base", "Base_Bare"},
+        {"removeComponents", {"Destructible"}},
+    }, &rc);
+    check(rc == KILN_OK && rm_absent.value("ok", false),
+          "removeComponents skips a valid ECS component absent from the base template");
+
+    const auto rm_unknown = define_tmpl({
+        {"guid", "60000000-0000-4000-8000-000000000004"}, {"name", "Clone_RemoveUnknown"}, {"base", "Base_Bare"},
+        {"removeComponents", {"NotARealComponent"}},
+    }, &rc);
+    check(rc != KILN_OK && !rm_unknown.value("ok", false),
+          "removeComponents still refuses an unknown component name");
+
+    const auto rm_ct = define_tmpl({
+        {"guid", "60000000-0000-4000-8000-000000000005"}, {"name", "Clone_RemoveCT"}, {"base", "Base_Bare"},
+        {"removeComponents", {"CurrentTransform"}},
+    }, &rc);
+    check(rc != KILN_OK && rm_ct.value("error", "").find("CurrentTransform") != std::string::npos,
+          "removeComponents still refuses CurrentTransform");
+
+    // 4. addComponents + fields works identically whether the component is absent from the base or already present on the base.
+    const auto add_absent = define_tmpl({
+        {"guid", "60000000-0000-4000-8000-000000000006"}, {"name", "Clone_AddWhenAbsent"}, {"base", "Base_Bare"},
+        {"addComponents", {"Destructible"}},
+        {"fields", {{"Destructible.maxHealth", 56}}},
+    }, &rc);
+    check(rc == KILN_OK && add_absent.value("ok", false), "addComponents + fields works when base lacks the component");
+    if (const GEntry* e = greg(KILN_GD_TEMPLATES).lookup("Clone_AddWhenAbsent")) {
+        uint32_t hp = 0;
+        check(read_field(*e, "Destructible.maxHealth", &hp) && hp == 56, "added component field holds 56");
+    }
+
+    const auto add_present = define_tmpl({
+        {"guid", "60000000-0000-4000-8000-000000000007"}, {"name", "Clone_AddWhenPresent"}, {"base", "Base_WithDestr"},
+        {"addComponents", {"Destructible"}},
+        {"fields", {{"Destructible.maxHealth", 56}}},
+    }, &rc);
+    check(rc == KILN_OK && add_present.value("ok", false), "addComponents + fields works when base already has the component");
+    if (const GEntry* e = greg(KILN_GD_TEMPLATES).lookup("Clone_AddWhenPresent")) {
+        uint32_t hp = 0;
+        check(read_field(*e, "Destructible.maxHealth", &hp) && hp == 56, "existing component field overridden to 56");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1568,6 +1653,7 @@ int main() {
     test_logic_entity_type_clone();
     test_empty_grow_arrays();
     test_forward_template_refs();
+    test_blocks_owner_base_resolution_and_remove_components();
     std::printf("clone-components-test: %d checks passed, %d failed\n", checks - failed, failed);
     return failed ? 1 : 0;
 }
