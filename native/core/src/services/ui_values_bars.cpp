@@ -126,6 +126,9 @@ void run_bar(uint32_t kind, uintptr_t bar, uintptr_t view_addr, uint32_t base_fl
     v.units_per_charge = units_per_charge_in_frame();
     ChainStamp st;
     stamp_now(&v, &st);
+    // kiln#249: the item's server entity for the detail bar providers that asked (run_chain withholds it from the others);
+    // a game with none does not even look it up
+    if ((base_flags & KUI_DETAIL_COPY) && any_wants_server_entity(*providers(kind))) prove_detail_server_entity(&v);
     KilnUiBarValue in{};
     in.size = sizeof in;
     in.kind = kind;

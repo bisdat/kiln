@@ -64,13 +64,13 @@ public sealed unsafe class UiTooltipTests : IDisposable
         return 0;
     }
 
-    private static (int Rc, List<(string Text, uint Flags)> Lines) CallLines(bool styled = true, uint capacity = 16)
+    private static (int Rc, List<(string Text, uint Flags)> Lines) CallLines(bool styled = true, uint capacity = 16, UiValuesNative.ItemView? view = null)
     {
         var fn = (delegate* unmanaged[Cdecl]<UiValuesNative.ProviderContext*, UiValuesNative.ItemView*, UiValuesNative.LineWriter*, void*, int>)FakeUiValues.LinesFn;
         UiValuesNative.ProviderContext c = default;
         c.Size = (uint)sizeof(UiValuesNative.ProviderContext);
         c.Text = FakeUiValues.Ops;
-        UiValuesNative.ItemView v = default;
+        UiValuesNative.ItemView v = view ?? default;
         v.Size = (uint)sizeof(UiValuesNative.ItemView);
         v.Item = 0xAA;
         UiValuesNative.LineWriter w = default;
@@ -84,13 +84,13 @@ public sealed unsafe class UiTooltipTests : IDisposable
         return (rc, Appended.Select(a => (FakeUiValues.Texts[a.Text], a.Flags)).ToList());
     }
 
-    private static (int Rc, float Scale) CallScale(float scale)
+    private static (int Rc, float Scale) CallScale(float scale, UiValuesNative.ItemView? view = null)
     {
         var fn = (delegate* unmanaged[Cdecl]<UiValuesNative.ProviderContext*, UiValuesNative.ItemView*, float*, void*, int>)FakeUiValues.ValuesFn;
         UiValuesNative.ProviderContext c = default;
         c.Size = (uint)sizeof(UiValuesNative.ProviderContext);
         c.Text = FakeUiValues.Ops;
-        UiValuesNative.ItemView v = default;
+        UiValuesNative.ItemView v = view ?? default;
         v.Size = (uint)sizeof(UiValuesNative.ItemView);
         v.Item = 0xAA;
         var rc = fn(&c, &v, &scale, (void*)FakeUiValues.ValuesUser);
@@ -174,5 +174,114 @@ public sealed unsafe class UiTooltipTests : IDisposable
         Assert.False(Ui.Tooltip.InGame);
         FakeUiValues.NativeLinesOn = 1;
         Assert.True(Ui.Tooltip.InGame);
+    }
+
+    // ---- kiln#249: the opt-in for a provider that reads the exact item ----
+
+    private const uint Detail = 8, Slot = 4, Client = 1, Server = 2;
+
+    private static UiValuesNative.ItemView ProvenView() => new()
+    {
+        Flags = Detail | Slot | Client | Server, ClientEntity = 900, ServerEntity = 900, InventoryPage = 0x5000, Item = 0xAA,
+    };
+
+    [Fact]
+    public void AddInstanceLines_asks_native_for_the_server_entity_and_AddLines_does_not()
+    {
+        FakeUiValues.Table->Header.Size = (uint)sizeof(UiValuesNative.TooltipFlagsTable);
+        using var plain = Ui.Tooltip.AddLines((in UiValueContext c, in UiItemView v) => UiTooltipLines.None);
+        Assert.Equal(UiValuesNative.LinesInGameTooltip, FakeUiValues.NativeLinesFlags);
+        using var any = Ui.Tooltip.AddInstanceLines((in UiValueContext c, in UiItemView v) => UiTooltipLines.None);
+        Assert.True(any.Ok);
+        Assert.Equal(UiValuesNative.LinesInGameTooltip | UiValuesNative.LinesServerEntity, FakeUiValues.NativeLinesFlags);
+        using var one = Ui.Tooltip.AddInstanceLines(new ItemId(0xAA), (in UiValueContext c, in UiItemView v) =>
+            UiTooltipLines.With(new TooltipLine("Affix: sharp")), TooltipPlace.AfterStats);
+        Assert.Equal(UiValuesNative.LinesInGameTooltip | UiValuesNative.LinesServerEntity, FakeUiValues.NativeLinesFlags);
+        Assert.Equal([("Affix: sharp", 0x100u)], CallLines().Lines);  // the place and the lines are AddLines' own
+    }
+
+    [Fact]
+    public void AddInstanceValues_registers_through_tooltip_values_flags_and_AddValues_through_tooltip_values()
+    {
+        FakeUiValues.Table->Header.Size = (uint)sizeof(UiValuesNative.TooltipFlagsTable);
+        using var plain = Ui.Tooltip.AddValues((in UiValueContext c, in UiItemView v) => UiTooltipScale.None);
+        Assert.Equal(FakeUiValues.PlainValues, FakeUiValues.ValuesFlags);
+        using var any = Ui.Tooltip.AddInstanceValues((in UiValueContext c, in UiItemView v) => UiTooltipScale.None);
+        Assert.True(any.Ok);
+        Assert.Equal(UiValuesNative.ValuesServerEntity, FakeUiValues.ValuesFlags);
+        using var one = Ui.Tooltip.AddInstanceValues(new ItemId(0xAA), (in UiValueContext c, in UiItemView v) => UiTooltipScale.By(2));
+        Assert.Equal(UiValuesNative.ValuesServerEntity, FakeUiValues.ValuesFlags);
+        Assert.Equal(2f, CallScale(1f).Scale);
+    }
+
+    [Fact]
+    public void On_a_core_without_tooltip_values_flags_an_instance_provider_works_and_asks_for_nothing_more()
+    {
+        // header.size stops before tooltip_values_flags: an older core. The provider is registered as AddLines / AddValues do
+        // (a flag bit that core does not know would be refused); it is told no entity, as everywhere on that core.
+        Assert.Equal((uint)sizeof(UiValuesNative.TooltipTable), FakeUiValues.Table->Header.Size);
+        var scales = new List<EntityId>();
+        using var lines = Ui.Tooltip.AddInstanceLines((in UiValueContext c, in UiItemView v) => UiTooltipLines.With(new TooltipLine("x")));
+        Assert.True(lines.Ok);
+        Assert.Equal(UiValuesNative.LinesInGameTooltip, FakeUiValues.NativeLinesFlags);
+        using var values = Ui.Tooltip.AddInstanceValues((in UiValueContext c, in UiItemView v) =>
+        {
+            scales.Add(v.ServerEntity);
+            return UiTooltipScale.By(1.5f);
+        });
+        Assert.True(values.Ok);
+        Assert.Equal(FakeUiValues.PlainValues, FakeUiValues.ValuesFlags);
+        Assert.Equal(1.5f, CallScale(1f, new UiValuesNative.ItemView { Flags = Detail | Client, ClientEntity = 900 }).Scale);
+        Assert.Equal([EntityId.None], scales);
+    }
+
+    [Fact]
+    public void An_instance_provider_is_told_the_entity_native_proved_and_a_type_only_provider_never()
+    {
+        FakeUiValues.Table->Header.Size = (uint)sizeof(UiValuesNative.TooltipFlagsTable);
+        var asked = new List<(EntityId Server, uint Flags)>();
+        using var instance = Ui.Tooltip.AddInstanceLines((in UiValueContext c, in UiItemView v) =>
+        {
+            asked.Add((v.ServerEntity, v.Flags));
+            return UiTooltipLines.With(new TooltipLine("line"));
+        });
+        Assert.Equal(0, CallLines(view: ProvenView()).Rc);
+        Assert.Equal(0, CallLines(view: new UiValuesNative.ItemView { Flags = Detail | Slot | Client, ClientEntity = 960, Item = 0xAA }).Rc);
+        Assert.Equal([(new EntityId(900), Detail | Slot | Client | Server), (EntityId.None, Detail | Slot | Client)], asked);
+
+        // a core (or a table of a test) that fills the entity for every provider: one that did not ask still sees none
+        var plainSaw = new List<(EntityId Server, uint Flags)>();
+        using var plain = Ui.Tooltip.AddLines((in UiValueContext c, in UiItemView v) =>
+        {
+            plainSaw.Add((v.ServerEntity, v.Flags));
+            return UiTooltipLines.With(new TooltipLine("line"));
+        });
+        Assert.Equal(0, CallLines(view: ProvenView()).Rc);
+        Assert.Equal([(EntityId.None, Detail | Slot | Client)], plainSaw);
+    }
+
+    [Fact]
+    public void A_values_provider_shaped_like_the_gear_keepers_reads_the_entity_it_asked_for()
+    {
+        // Kiln's own GearKeep: an any-item provider that answers by the item's synced value under ServerEntity and passes
+        // for an item without one (a factor of 1)
+        FakeUiValues.Table->Header.Size = (uint)sizeof(UiValuesNative.TooltipFlagsTable);
+        var kept = new Dictionary<EntityId, float> { [new EntityId(900)] = 1.5f };
+        using var reg = Ui.Tooltip.AddInstanceValues((in UiValueContext c, in UiItemView v) =>
+            v.ServerEntity.IsNone || !kept.TryGetValue(v.ServerEntity, out var f) ? UiTooltipScale.None : UiTooltipScale.By(f));
+        Assert.Equal(UiValuesNative.ValuesServerEntity, FakeUiValues.ValuesFlags);
+        Assert.Equal(1.5f, CallScale(1f, ProvenView()).Scale);
+        Assert.Equal(1f, CallScale(1f, new UiValuesNative.ItemView { Flags = Detail | Slot | Client, ClientEntity = 900, Item = 0xAA }).Scale);  // not proven
+        Assert.Equal(1f, CallScale(1f, new UiValuesNative.ItemView { Flags = Detail | Slot | Client | Server, ClientEntity = 960, ServerEntity = 960, Item = 0xAA }).Scale);  // proven, no kept value
+        // a type-only values provider is handed none even by a table that fills it
+        reg.Dispose();
+        var saw = new List<EntityId>();
+        using var plain = Ui.Tooltip.AddValues((in UiValueContext c, in UiItemView v) =>
+        {
+            saw.Add(v.ServerEntity);
+            return UiTooltipScale.None;
+        });
+        CallScale(1f, ProvenView());
+        Assert.Equal([EntityId.None], saw);
     }
 }

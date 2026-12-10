@@ -25,7 +25,17 @@ public sealed partial class KilnHarness
 /// <param name="Flags">Which identity fields are valid: 1 client entity, 4 inventory slot, 8 detail copy, 16 synthetic.</param>
 /// <param name="UnitsPerCharge">The detail view's divisor for fuel (at least 1; default 1).</param>
 public readonly record struct FakeUiItem(uint Item, uint Fuel = 0, uint FuelMax = 0, uint Count = 1, uint InventoryPage = 0,
-    byte SlotIndex = 0, uint ClientEntity = 0, uint Flags = 0, uint UnitsPerCharge = 1);
+    byte SlotIndex = 0, uint ClientEntity = 0, uint Flags = 0, uint UnitsPerCharge = 1)
+{
+    /// <summary>The server's entity of the item (0: none), as the game proves it for the detail view of an item in the local
+    /// player's or the open container's inventory: <see cref="HarnessUiValues.DetailLines"/> gives it to a tooltip provider
+    /// as <c>UiItemView.ServerEntity</c>, with flag 2 set in <c>Flags</c>, and only when the provider was added with
+    /// <c>Ui.Tooltip.AddInstanceLines</c> (a provider added with <c>Ui.Tooltip.AddLines</c> or <c>Ui.Values.TooltipLines</c>
+    /// sees none, as in the game); <see cref="HarnessUiValues.Draw"/> of a detail value (kind 0) gives it the same way to a
+    /// provider added with <c>Ui.Values.InstanceItemBar</c> only. Slot, held and HUD values never have it. The fake does not
+    /// prove it: a test sets it for the item it means to be the player's. New in the next release (kiln#249).</summary>
+    public uint ServerEntity { get; init; }
+}
 
 /// <summary>A drawn value: the fraction, the numbers and the label (null: the game's own).</summary>
 /// <param name="Fraction">How full the bar is, as a fraction.</param>
@@ -51,6 +61,9 @@ public readonly record struct FakeUiDecision(uint Kind, int Result, uint Edit, b
 /// of providers, the accumulated value, the kinds' edit masks (detail: fraction, numbers up to 2,147,483,647 and the label;
 /// slot: fraction and numbers; held and HUD: numbers, maximum above 0), labels through the provider's text, tooltip lines
 /// (16 per detail view; a refused provider adds none).</para>
+/// <para>An item's <see cref="FakeUiItem.ServerEntity"/> reaches only the providers added with
+/// <c>Ui.Tooltip.AddInstanceLines</c> and, for a detail value, <c>Ui.Values.InstanceItemBar</c>, as the game gives it only to
+/// those (Ui.Tooltip.AddInstanceValues needs the <c>ui.tooltip.values</c> row, which the offline fake leaves off).</para>
 /// <para><b>Not modelled.</b> The game's drawing and hooks, fault removal after five, the text budgets, slot frames,
 /// change events and the Item details window (all answer unavailable).</para>
 /// </remarks>
@@ -95,7 +108,9 @@ public sealed unsafe class HarnessUiValues
             acc.LabelIsOverride = 1;
             acc.LabelId = UiValuesFake.TextId(st, l);
         }
-        var view = ViewOf(item);
+        // kiln#249: only a detail value has the item's server entity, and Ui.Values' bridge hands it on to an InstanceItemBar
+        // provider only (ItemBar sees None); slot, held and HUD values never have it
+        var view = ViewOf(kind == 0 ? item : item with { ServerEntity = 0 });
         foreach (var r in regs)
         {
             var ctx = Context(kind, r.Owner);
@@ -172,8 +187,8 @@ public sealed unsafe class HarnessUiValues
 
     private static UiValuesAbi.ItemView ViewOf(FakeUiItem i) => new()
     {
-        Size = (uint)sizeof(UiValuesAbi.ItemView), Flags = i.Flags, Item = i.Item, Fuel = i.Fuel, FuelMax = i.FuelMax, Count = i.Count,
+        Size = (uint)sizeof(UiValuesAbi.ItemView), Flags = (i.Flags & ~2u) | (i.ServerEntity != 0 ? 2u : 0), Item = i.Item, Fuel = i.Fuel, FuelMax = i.FuelMax, Count = i.Count,
         InventoryPage = i.InventoryPage, SlotIndex = i.SlotIndex, ClientEntity = i.ClientEntity, UnitsPerCharge = i.UnitsPerCharge,
-        Session = 1,
+        ServerEntity = i.ServerEntity, Session = 1,
     };
 }

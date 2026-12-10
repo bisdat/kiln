@@ -163,7 +163,7 @@ internal static unsafe class UiTooltipBridge
         return (s.Width, s.Height, s.DpiScale > 0 ? s.DpiScale : 1);
     }
 
-    internal static UiValueRegistration Register(ItemId item, UiTooltipProvider provider)
+    internal static UiValueRegistration Register(ItemId item, UiTooltipProvider provider, bool instance = false)
     {
         ArgumentNullException.ThrowIfNull(provider);
         var row = Ui.Values.TooltipCapability;
@@ -175,7 +175,7 @@ internal static unsafe class UiTooltipBridge
         var reg = new UiValueBridge.Reg
         {
             Id = Interlocked.Increment(ref _next), Kind = UiValueKind.Detail, Item = item, Lines = provider, Mod = mod,
-            ModName = mod?.Info.Id ?? "kiln",
+            ModName = mod?.Info.Id ?? "kiln", Instance = instance,
         };
         Regs[reg.Id] = reg;
         UiValuesNative.Registration r = default;
@@ -418,6 +418,7 @@ internal static unsafe class UiTooltipBridge
         if (!Regs.TryGetValue(id, out var reg) || reg.Mod is { Alive: false } || reg.Lines is null) return UiValuesNative.Ok;
         var ctx = new UiValueContext(UiValueKind.Detail, c->Session, c->Frame, c->ClientStep);
         var view = UiValueBridge.ViewOf(v);
+        if (!reg.Instance) view = UiValueBridge.WithoutServerEntity(in view);  // kiln#249: only AddInstance* providers are given it
         UiTooltipDecision? d;
         var prevMod = ModContext.CurrentMod;
         if (reg.Mod is not null) ModContext.CurrentMod = reg.Mod;

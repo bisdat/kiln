@@ -368,8 +368,13 @@ and `/instances discard <record>`.
 ### Showing a value in the player's game (dev.27)
 (dev.28: to draw such a value in the game's own item detail view, slot bar or held indicator, or to list it in Kiln's
 Item details window, see `Ui.Values` in [../ui.md](../ui.md#values-in-the-games-own-ui-dev28). A synced value is keyed by
-the server's entity; `UiItemView.ServerEntity` is not proven in dev.28, so a provider that needs one item's instance
-passes, and a provider by item type works.)
+the server's entity. `UiItemView.ServerEntity` was `EntityId.None` in dev.28; a provider added with
+`Ui.Tooltip.AddInstanceLines`, `Ui.Tooltip.AddInstanceValues` or `Ui.Values.InstanceItemBar` (GitHub issue 249;
+`AddLines`, `AddValues`, `Ui.Values.TooltipLines`, `ItemBar` and the other bars are told the item's type only) now gets,
+in a **detail view**, the server's entity of an item in the
+local player's or the open container's inventory (`InstanceData.Synced(item.ServerEntity)` is that item's copy), and
+`EntityId.None` for any other holder, an item the last frame did not draw, a plain stack and a synthetic detail, where a
+provider that needs one item's instance passes; see [Identity](../ui.md#values-in-the-games-own-ui-dev28).)
 
 A value stays on the server unless its key says who may see it. `Sync = InstanceSync.Holder` sends it to the player who
 holds the item, `InstanceSync.Nearby` also to every player within `NearbyRadius` metres of the item's holder (another

@@ -341,6 +341,7 @@ float run_values(const DetailCopy& c, float s) {
     v.session = st.session;
     v.frame = st.frame;
     const auto list = providers(kListValues);
+    if (any_wants_server_entity(*list)) prove_detail_server_entity(&v);  // kiln#249: for the providers that asked
     for (const auto& sp : *list) {
         Provider& p = *sp;
         if (!provider_live(p) || (p.item != 0 && p.item != v.item)) continue;
@@ -357,6 +358,7 @@ float run_values(const DetailCopy& c, float s) {
         ctx.text = text_ops();
         ctx.reserved = &cs;
         KilnUiItemView view = v;
+        if (!provider_wants_server_entity(p)) withhold_server_entity(&view);  // kiln#249: it did not ask
         float out = s;
         KilnResult rc = KILN_ERR_INTERNAL;
         bool called;
