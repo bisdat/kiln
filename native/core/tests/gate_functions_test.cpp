@@ -88,6 +88,9 @@ struct MockHost {
     std::vector<std::pair<KilnHandle, uintptr_t>> caller_exchanges;  // (link, value set), in order
     std::map<uintptr_t, size_t> patch_lens;                          // env.patch_len answers (absent: 0)
     std::vector<bool> tap_checked_flags;
+    bool continuation_links = false;  // env.continuation_has_links: other links run behind the entry continuation
+    bool throw_on_resolve = false;    // env.resolve_symbol throws (an allocation failure inside the host)
+    struct ResolveThrow {};
 
     int orig_frame_calls = 0;
     uint64_t orig_frame_ret = 0x5555ull;
@@ -122,6 +125,7 @@ struct MockHost {
         e.resolve_symbol = [](void* c, std::string_view name, uintptr_t* out) -> bool {
             auto* h = static_cast<MockHost*>(c);
             std::lock_guard l(h->mu);
+            if (h->throw_on_resolve) throw ResolveThrow{};
             auto it = h->symbols.find(std::string(name));
             if (it == h->symbols.end() || it->second == 0) return false;
             *out = it->second;
@@ -200,6 +204,11 @@ struct MockHost {
             std::lock_guard l(h->mu);
             auto it = h->link_continuations.find(link);
             return it == h->link_continuations.end() ? 0 : it->second;
+        };
+        e.continuation_has_links = [](void* c, KilnHandle) -> bool {
+            auto* h = static_cast<MockHost*>(c);
+            std::lock_guard l(h->mu);
+            return h->continuation_links;
         };
         e.exchange_caller = [](void* c, KilnHandle link, uintptr_t caller) -> uintptr_t {
             auto* h = static_cast<MockHost*>(c);
@@ -3484,6 +3493,78 @@ void test_ebr_unwind_safety_and_reached_by_cancel_fix() {
     for (KilnOwner o : {4u, 5u, 6u, 7u}) api->revoke_owner(o);
 }
 
+// ---- Test 24c: ObserveOnly / Empty plans: no reclaim while an exception unwinds out of the original ----------------
+void test_ebr_unwind_observe_only_and_empty() {
+    static const FuncDesc kUwFuncs[] = {
+        {"uw.observe", "Uw Observe", "uw/Observe", "", 0x00990210u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64,
+         8u, false, nullptr, 0u},
+        {"uw.empty", "Uw Empty", "uw/Empty", "", 0x00990211u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr,
+         0u},
+        {"uw.other", "Uw Other", "uw/Other", "", 0x00990212u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+    };
+    MockHost host;
+    host.symbols["uw/Observe"] = host.image_base + 0x131000;
+    host.symbols["uw/Empty"] = host.image_base + 0x131100;
+    host.symbols["uw/Other"] = host.image_base + 0x131200;
+    GameFunctionsCore core(host.make_env(true), kUwFuncs, 3);
+    const KilnGateFunctionsApi* api = core.table();
+
+    struct Probe {
+        int destroyed = 0;
+        int destroyed_while_unwinding = 0;
+    };
+    struct UwEx {};
+    struct FakeCtx {
+        const KilnGateFunctionsApi* api = nullptr;
+        KilnHandle victim = 0;  // unsubscribed (its plan retired) inside the guard, then the fake throws
+    };
+    auto destroy = [](void* u) {
+        auto* p = static_cast<Probe*>(u);
+        ++p->destroyed;
+        if (std::uncaught_exceptions() > 0) ++p->destroyed_while_unwinding;
+    };
+    auto run = [&](uint32_t func_id, bool observe_sub, const char* what) {
+        Probe probe;
+        KilnGameFuncSubDesc vd{};
+        vd.size = sizeof(vd);
+        vd.func_id = observe_sub ? func_id : 0x00990212u;
+        vd.phase = observe_sub ? KILN_GF_PHASE_OBSERVE : KILN_GF_PHASE_BEFORE;
+        vd.destroy_user = destroy;
+        FakeCtx fc{api, 0};
+        check(api->subscribe(1, &vd, [](KilnGameFuncCall*, void*) {}, &probe, &fc.victim) == KILN_OK,
+              std::string("ebr-unwind: victim sub for ") + what);
+        KilnHandle fh = 0;
+        check(api->set_fake(func_id, [](KilnCallFrame*, void* u) -> KilnResult {
+            auto* x = static_cast<FakeCtx*>(u);
+            (void)x->api->unsubscribe(x->victim);
+            throw UwEx{};
+        }, &fc, &fh) == KILN_OK, std::string("ebr-unwind: throwing fake for ") + what);
+        KilnCallFrame f{};
+        bool caught = false;
+        try {
+            (void)api->invoke_hook_for_test(func_id, &f, 0);
+        } catch (const UwEx&) {
+            caught = true;
+        }
+        check(caught && probe.destroyed_while_unwinding == 0,
+              std::string("ebr-unwind: ") + what + ": destroy_user never ran inside the unwind");
+        api->clear_fake(fh);
+        KilnGameFuncSubDesc dd{};
+        dd.size = sizeof(dd);
+        dd.func_id = 0x00990212u;
+        dd.phase = KILN_GF_PHASE_BEFORE;
+        KilnHandle hd = 0;
+        if (api->subscribe(2, &dd, [](KilnGameFuncCall*, void*) {}, nullptr, &hd) == KILN_OK) api->unsubscribe(hd);
+        check(probe.destroyed == 1, std::string("ebr-unwind: ") + what + ": reclaimed once the unwind is over");
+    };
+    run(0x00990210u, true, "ObserveOnly");
+    run(0x00990211u, false, "Empty");
+    for (KilnOwner o : {1u, 2u}) api->revoke_owner(o);
+}
+
 // ---- Test 25: address(), tap_address(), prepare_call(), note_call_fault() -------------------------------------------
 void test_address_prepare_call_and_note_fault() {
     static const TapDesc kPrepTaps[] = {
@@ -3601,7 +3682,51 @@ void test_address_prepare_call_and_note_fault() {
     const auto rep = nlohmann::json::parse(core.report_json_string());
     check(rep["counts"]["calls"].get<uint64_t>() == 5 && rep["counts"]["faults"].get<uint64_t>() == 1,
           "prepare_call + note_call_fault: report_json reflects 5 calls and 1 fault");
+
+    // Other links behind the continuation: a direct call of it cannot set caller 0 for them (call_ex's CallerScope),
+    // so prepare_call sends the caller to the slow path; call_ex itself still calls the continuation.
+    host.continuation_links = true;
+    check(api->prepare_call(0, 0x00990300u, 0, KILN_GF_CALL_EX_BYPASS_ALL, &tgt) == KILN_GF_ERR_USE_SLOW_CALL && tgt == 0,
+          "prepare_call: BYPASS_ALL with links behind the continuation returns KILN_GF_ERR_USE_SLOW_CALL");
+    check(api->prepare_call(0, 0x00990300u, 10, KILN_GF_CALL_EX_DOWNSTREAM, &tgt) == KILN_GF_ERR_USE_SLOW_CALL &&
+              tgt == 0,
+          "prepare_call: empty DOWNSTREAM with links behind the continuation returns KILN_GF_ERR_USE_SLOW_CALL");
+    check(api->prepare_call(0, 0x00990300u, 0, 0, &tgt) == KILN_OK && tgt == kOkAddr,
+          "prepare_call: a plain call (the entry, through every link) is unaffected");
+    KilnCallFrame cf{};
+    host.caller_exchanges.clear();
+    check(api->call_ex(0, 0x00990300u, &cf, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_OK && host.last_call_target == kCont &&
+              host.caller_exchanges.size() == 2 && host.caller_exchanges[0].second == 0,
+          "call_ex: the slow path calls the continuation with caller 0 set around it");
+    host.continuation_links = false;
+
+    // address() follows state(): a hooked function keeps its address while its capability is off.
+    host.features["prep.cap"] = false;
+    check(api->state(0x00990300u) == KILN_GF_STATE_HOOKED && api->address(0x00990300u) == kOkAddr,
+          "address: hooked + capability off returns the address, as state() == HOOKED and address_of() do");
+    check(api->tap_address(0x00990300u, 0) == 0 && api->tap_state(0x00990300u, 0) == KILN_GF_STATE_UNAVAILABLE,
+          "tap_address: an unhooked tap with its capability off still returns 0 (state UNAVAILABLE)");
+    host.features["prep.cap"] = true;
     api->unsubscribe(hsub);
+
+    // A throwing env.resolve_symbol (first call after a resolution change) is "unavailable", never an exception.
+    host.throw_on_resolve = true;
+    host.symbols["prep/Unres"] = host.image_base + 0x140300;
+    bool threw = false;
+    KilnResult rc_call = KILN_OK, rc_bypass = KILN_OK;
+    try {
+        KilnCallFrame tf{};
+        rc_call = api->call(0, 0x00990303u, &tf);
+        rc_bypass = api->call_ex(0, 0x00990303u, &tf, 0, KILN_GF_CALL_EX_BYPASS_ALL);
+    } catch (...) {
+        threw = true;
+    }
+    check(!threw && rc_call == KILN_ERR_UNAVAILABLE && rc_bypass == KILN_ERR_UNAVAILABLE,
+          "call / call_ex(BYPASS_ALL): a throwing resolve_symbol returns KILN_ERR_UNAVAILABLE and throws nothing");
+    host.throw_on_resolve = false;
+    KilnCallFrame tf2{};
+    check(api->call(0, 0x00990303u, &tf2) == KILN_OK && host.last_call_target == host.image_base + 0x140300,
+          "call: resolves on the next call once the host stops throwing");
 }
 
 // ---- Test 26: KILN_GF_SUB_TYPED_ISOLATED + BeforeOnly CONTINUE fast path --------------------------------------------
@@ -4006,10 +4131,15 @@ int main() {
     test_epoch_cached_capabilities();
     test_flat_lut_and_sparse_ids();
     test_ebr_unwind_safety_and_reached_by_cancel_fix();
+    test_ebr_unwind_observe_only_and_empty();
     test_address_prepare_call_and_note_fault();
     test_tap_typed_isolated_and_before_only_fast_path();
     test_asymmetric_ebr_mt_hammer();
     test_old_table_prefixes_and_descriptor_sizes();
+    // The seq_cst path (Wine/Proton, TSan, no membarrier) under the same hammer; quiescent here, as the seam requires.
+    GameFunctionsCore::ebr_force_symmetric_for_test();
+    check(!GameFunctionsCore::ebr_asymmetric(), "ebr: forced onto the seq_cst path");
+    test_asymmetric_ebr_mt_hammer();
 
     const int passed = g_pass.load();
     const int failed = g_fail.load();

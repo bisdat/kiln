@@ -241,6 +241,55 @@ int main(int argc, char** argv) {
               "16-thread concurrent adaptive timing is exact and race-free");
     }
 
+    // A sampled call of kFastTicks or more is booked once and turns exact timing back on: never carried forward x31.
+    {
+        Counter m;
+        for (int i = 0; i < 64; ++i) dispatch(m, 100);  // warm-up: sampling engages on the 64th fast call
+        Clock::reads = 0;
+        dispatch(m, 150000);  // call #64 (64 & 31 == 0): sampled, measured, a moderate stall below the old spike limit
+        for (int i = 0; i < 31; ++i) dispatch(m, 100);
+        check(Clock::reads == 64 && m.read().calls == 96 && m.read().ticks == 64 * 100 + 150000 + 31 * 100,
+              "a sampled moderate stall is counted once and the next calls are exact (no 31 x 150000 carried forward)");
+    }
+
+    // force_exact(): after a slow step every call is measured, so an otherwise unsampled stall is attributed.
+    {
+        Counter f;
+        for (int i = 0; i < 65; ++i) dispatch(f, 100);  // 64 warm-up calls + call #64 sampled: still a fast handler
+        Clock::reads = 0;
+        dispatch(f, 100);  // call #65: unsampled
+        check(Clock::reads == 0 && f.read().ticks == 66 * 100, "an unsampled call books the estimate, no clock read");
+        force_exact(2);
+        check(exact_forced(), "force_exact arms the exact window");
+        Clock::reads = 0;
+        dispatch(f, 5000000);  // call #66: would be unsampled; the window measures it
+        check(Clock::reads == 2 && f.read().calls == 67 && f.read().ticks == 66 * 100 + 5000000 &&
+                  f.max_ticks() == 5000000,
+              "inside the exact window an otherwise unsampled stall is measured and attributed");
+        force_exact(1);  // arming never shortens the window
+        step_done();
+        check(exact_forced(), "the window lasts the steps it was armed for");
+        step_done();
+        check(!exact_forced(), "the window closes after its steps");
+        step_done();  // never wraps below zero
+        check(!exact_forced(), "step_done on a closed window is a no-op");
+    }
+
+    // read() / max_ticks() walk only the slots the counter has written (touched), not the pool's high water.
+    {
+        Counter t;
+        t.record(5, 700);
+        t.record(5, 300);
+        check(t.touched.load() == (uint64_t{1} << 5), "the first write to a slot marks it touched");
+        t.slots[9].ticks.store(123456);  // a slot never written through record(): not part of the counter
+        t.slots[9].calls.store(77);
+        t.slots[9].max_ticks.store(999999);
+        check(t.read().calls == 2 && t.read().ticks == 1000 && t.max_ticks() == 700,
+              "read() and max_ticks() sum and scan only touched slots");
+        t.add_overflow(50);
+        check(t.read().calls == 3 && t.read().ticks == 1050, "the overflow slot is always included");
+    }
+
     Counter counters[9];
     auto load = [&](size_t i) { return counters[i].read(); };
     Snapshot start, client;
@@ -441,6 +490,9 @@ int main(int argc, char** argv) {
     const auto acc = body(tick, "void account_worst(");
     check(acc.find("stats::beat(") < acc.find("chain::slow_handlers("),
           "account_worst checks stats::beat before resolving slow_handlers (no work on non-worst slow steps)");
+    check(acc.find("timing::force_exact(") != std::string::npos && acc.find("timing::step_done()") != std::string::npos &&
+              acc.find("timing::force_exact(") < acc.find("stats::beat("),
+          "every slow step (worst or not) arms the exact-timing window; other steps shrink it");
     const auto wl = body(tick, "void write_line(");
     check(wl.find("l.slow_hooks = w.worst.slow_hooks") != std::string::npos &&
               wl.find("hooks::chain::window_handlers(w.window_hook_start)") != std::string::npos,

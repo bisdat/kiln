@@ -121,6 +121,9 @@ uintptr_t exchange_caller(KilnHandle h, uintptr_t caller);
 // Returns a live link's continuation trampoline address (jmp [next cell]), or 0 if invalid, not found, revoked, or a mid link.
 // Lock-free and thread-safe (links and stubs are never freed).
 uintptr_t continuation_of(KilnHandle link);
+// True when a live link's continuation reaches another live link before the original (its next cell is not the
+// target's trampoline). Lock-free; a link installed or revoked meanwhile may be seen either way.
+bool continuation_has_links(KilnHandle link);
 
 // True when `h` is a link handle (revoke() of a patch handle is the caller's business).
 bool is_link_handle(KilnHandle h);

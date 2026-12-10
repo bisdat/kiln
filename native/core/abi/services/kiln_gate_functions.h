@@ -115,7 +115,7 @@ extern "C" {
 #define KILN_GF_ERR_MODE_DENIED 201
 #define KILN_GF_ERR_WRONG_SIDE 202
 #define KILN_GF_ERR_STABILITY_DENIED 203
-#define KILN_GF_ERR_USE_SLOW_CALL 204 /* prepare_call: fake active or live downstream subs; fall back to call/call_ex */
+#define KILN_GF_ERR_USE_SLOW_CALL 204 /* prepare_call: fake, downstream subs or links behind; use call/call_ex */
 
 /* Register bitmask covering KilnRegisters (read_mask / write_mask enforcement). */
 #define KILN_GF_REG_XMM0 ((uint64_t)1u << 0)
@@ -311,9 +311,11 @@ typedef struct KilnGateFunctionsApi {
     uint32_t(KILN_CALL* tap_state)(uint32_t stable_id, uint32_t tap_index);
 
     /* Fast address and direct-call preparation (v1 tail append; check header.size >= offsetof(member) + sizeof(member)):
-     *  - address / tap_address: lock-free live address lookup; returns 0 if unresolved, capability-disabled, or wrong side.
+     *  - address / tap_address: lock-free live address lookup; the address whenever state() / tap_state() is RESOLVED or
+     *    HOOKED (as is_resolved() + address_of()), else 0 (unresolved, wrong side, or capability-disabled and not hooked).
      *  - prepare_call: validates owner, stable_id, KILN_GF_MODE_CALL, side, stability, thread, and capability. Returns
-     *    KILN_GF_ERR_USE_SLOW_CALL when a fake is active or KILN_GF_CALL_EX_DOWNSTREAM has live downstream subscribers.
+     *    KILN_GF_ERR_USE_SLOW_CALL when a fake is active, KILN_GF_CALL_EX_DOWNSTREAM has live downstream subscribers, or
+     *    (BYPASS_ALL / empty DOWNSTREAM) other links run behind the entry continuation (call_ex sets their caller to 0).
      *    Otherwise writes the direct target (or entry continuation for BYPASS_ALL / empty DOWNSTREAM) to *out_target,
      *    increments the function's call count, and returns KILN_OK.
      *  - note_call_fault: records a direct-call fault against stable_id and logs once per target address like call(). */

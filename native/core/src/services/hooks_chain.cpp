@@ -1912,6 +1912,9 @@ extern "C" void kiln_hk_mid_dispatch(void* ctx, void* lp) {
     auto* regs = static_cast<KilnRegisters*>(ctx);
     auto* link = static_cast<Link*>(lp);  // kiln_hk_mid took it from the stub's slot before that became trampoline_rsp
     if (!link->live.load(std::memory_order_acquire)) return;
+    // kiln_hk_mid_gpr does not save xmm6..xmm15 (the tap's masks exclude them; the Win64 ABI preserves them across this
+    // call) and never restores them: their KilnRegisters slots read as zero, not as the stub frame's stale stack.
+    if (link->gpr_only) std::memset(&regs->xmm6, 0, 10 * sizeof(KilnXmm));
     if (Block* b = current_block())  // this thread's own count (no read-modify-write on a shared line)
         b->mid_calls.store(b->mid_calls.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     unsigned long code = 0;
@@ -1980,6 +1983,12 @@ uintptr_t continuation_of(KilnHandle link) {
     Link* l = lookup(link);
     if (!l || !l->live.load(std::memory_order_acquire)) return 0;
     return reinterpret_cast<uintptr_t>(l->cont);
+}
+
+bool continuation_has_links(KilnHandle link) {
+    Link* l = lookup(link);
+    if (!l || !l->live.load(std::memory_order_acquire) || !l->next || !l->target) return false;
+    return l->next->load(std::memory_order_acquire) != l->target->trampoline;  // trampoline: fixed once the target exists
 }
 
 bool is_link_handle(KilnHandle h) { return lookup(h) != nullptr; }

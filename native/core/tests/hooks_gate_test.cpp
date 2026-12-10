@@ -1288,6 +1288,12 @@ void test_game_functions_live() {
     env.entry_continuation = [](void*, KilnHandle link) -> uintptr_t {
         return kiln::hooks::chain::continuation_of(link);
     };
+    env.exchange_caller = [](void*, KilnHandle link, uintptr_t caller) -> uintptr_t {
+        return kiln::hooks::chain::exchange_caller(link, caller);
+    };
+    env.continuation_has_links = [](void*, KilnHandle link) -> bool {
+        return kiln::hooks::chain::continuation_has_links(link);
+    };
     env.call_with_frame = [](void*, uintptr_t target, KilnCallFrame* f, uint32_t nstack) -> bool {
         return kiln::hooks::seh::call_gf_frame(reinterpret_cast<void*>(target), f, nstack);
     };
@@ -1646,6 +1652,29 @@ void test_game_functions_live() {
               "gf-live: prepare_call(BYPASS_ALL) returns live continuation bypassing BEFORE (3*10+4=34)");
         check(api->prepare_call(0, 0x00880003u, 10, KILN_GF_CALL_EX_DOWNSTREAM, &prep_tgt) == KILN_GF_ERR_USE_SLOW_CALL,
               "gf-live: prepare_call(DOWNSTREAM) with live downstream sub returns KILN_GF_ERR_USE_SLOW_CALL");
+        // A raw detour behind the gameFunctions link (priority below its 0): the continuation now runs that link,
+        // which would read this thread's stale caller (call_ex sets 0 around it): prepare_call answers USE_SLOW_CALL.
+        {
+            const KilnOwner back_owner = kiln::reg::owner_create("mod:backRaw");
+            KilnHookOrder back_order{};
+            back_order.size = sizeof(back_order);
+            back_order.priority = -100;
+            back_order.label = KilnStr{"back/raw", 8};
+            KilnHandle h_back = 0;
+            check(H->raw_detour(back_owner, lctx.callex_addr, &back_order,
+                                reinterpret_cast<void*>(&gf_callex_front_detour),
+                                reinterpret_cast<void**>(&g_callex_front_orig), &h_back) == KILN_OK && h_back != 0,
+                  "gf-live: installed a raw detour behind game_functions");
+            check(kiln::hooks::chain::continuation_has_links(h_back) == false,
+                  "gf-live: the last link's continuation reaches the original directly");
+            check(api->prepare_call(0, 0x00880003u, 0, KILN_GF_CALL_EX_BYPASS_ALL, &prep_tgt) ==
+                      KILN_GF_ERR_USE_SLOW_CALL && prep_tgt == 0,
+                  "gf-live: prepare_call(BYPASS_ALL) with a link behind the continuation returns USE_SLOW_CALL");
+            H->revoke(h_back);
+            check(api->prepare_call(0, 0x00880003u, 0, KILN_GF_CALL_EX_BYPASS_ALL, &prep_tgt) == KILN_OK &&
+                      prep_tgt != 0 && prep_tgt != lctx.callex_addr,
+                  "gf-live: with the link behind revoked, prepare_call(BYPASS_ALL) returns the continuation again");
+        }
         api->note_call_fault(0x00880003u, lctx.callex_addr, 0xC0000005ul);
         check(lctx.fault_log_calls == 1 && lctx.fault_log_target == lctx.callex_addr &&
                   lctx.fault_log_code == 0xC0000005ul,
@@ -1660,7 +1689,12 @@ void test_game_functions_live() {
         itd.mode = KILN_GF_TAP_MODIFY;
         itd.flags = KILN_GF_SUB_TYPED_ISOLATED;
         KilnHandle h_iso_t = 0;
+        static bool xmm6_read_zero = false;
         check(api->subscribe_tap(mod_a, &itd, [](KilnRegisters* r, uintptr_t, void*) {
+            // kiln_hk_mid_gpr does not save xmm6..xmm15: kiln_hk_mid_dispatch zeroes their slots (no stale stack).
+            static const KilnXmm zero{};
+            xmm6_read_zero = std::memcmp(&r->xmm6, &zero, sizeof(zero)) == 0 &&
+                             std::memcmp(&r->xmm15, &zero, sizeof(zero)) == 0;
             r->rax += 100;
             // Even if handler scribbles regs->xmm6 on stack, kiln_hk_mid_gpr never restores xmm6..xmm15!
             std::memset(&r->xmm6, 0xAB, sizeof(r->xmm6));
@@ -1676,7 +1710,15 @@ void test_game_functions_live() {
         const int64_t r_xmm = gf_asm_tap_check_xmm6(5, xmm6_out);
         check(r_xmm == 371 && xmm6_out[0] == 0x1122334455667788ull && xmm6_out[1] == 0x99AABBCCDDEEFF00ull,
               "gf-live: kiln_hk_mid_gpr preserved hardware XMM6 sentinel across TYPED_ISOLATED tap (5+100+10+256=371)");
+        check(xmm6_read_zero, "gf-live: a gpr_only tap reads xmm6..xmm15 as zero, not the stub frame's stale stack");
         api->unsubscribe(h_iso_t);
+
+        // 6c'. The EBR mode: never the asymmetric barrier under Wine/Proton (NtFlushProcessWriteBuffers is a stub).
+        const bool under_wine =
+            GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+        check(GameFunctionsCore::ebr_asymmetric() == !under_wine,
+              under_wine ? "gf-live: Wine/Proton: EBR uses the seq_cst path, not FlushProcessWriteBuffers"
+                         : "gf-live: Windows: EBR uses the asymmetric FlushProcessWriteBuffers barrier");
 
         // 6d. Live Wine multi-thread Asymmetric EBR (FlushProcessWriteBuffers) hammer!
         constexpr uint64_t kLiveMagic = 0xCAFEBABE12345678ull;
@@ -1734,7 +1776,7 @@ void test_game_functions_live() {
             api->unsubscribe(h_drain);
         }
         check(bad_reads.load() == 0 && destroys.load() == allocs.load() && allocs.load() == 150,
-              "gf-live: Wine multi-thread Asymmetric EBR (FlushProcessWriteBuffers) hammer cleanly reclaimed all 150 subs");
+              "gf-live: multi-thread EBR hammer (asymmetric on Windows, seq_cst under Wine) reclaimed all 150 subs");
 
         // 6e. Generated game_functions/common.g.h Win64 direct prepare_call + leaf SEH + note_call_fault + fallback
         {
