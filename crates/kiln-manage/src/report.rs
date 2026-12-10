@@ -942,6 +942,71 @@ pub fn redact_json(v: &mut serde_json::Value) {
     }
 }
 
+/// (0.2.0-dev.32.36) JSON inside log lines (launcher.log's MCP lines carry a change tool's arguments as the agent sent
+/// them, only credentials blanked): the string and number value of every `"<secret key>": value` ([`is_secret_key`]:
+/// addresses, hosts, URLs, account names, tokens ...) becomes `"<redacted>"`, as [`redact_json`] does for a JSON file;
+/// the rest of the line stays.
+fn redact_json_fields(text: &str) -> String {
+    let b = text.as_bytes();
+    // the closing quote of the string opened at `open` (escapes skipped), on the same line
+    let close = |open: usize| {
+        let mut j = open + 1;
+        while j < b.len() {
+            match b[j] {
+                b'\\' => j += 2,
+                b'"' => return Some(j),
+                b'\n' => return None,
+                _ => j += 1,
+            }
+        }
+        None
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0; // copied up to here
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        let Some(end) = close(i) else {
+            i += 1;
+            continue;
+        };
+        let mut k = end + 1;
+        while k < b.len() && matches!(b[k], b' ' | b'\t') {
+            k += 1;
+        }
+        if k < b.len() && b[k] == b':' && is_secret_key(&text[i + 1..end]) {
+            k += 1;
+            while k < b.len() && matches!(b[k], b' ' | b'\t') {
+                k += 1;
+            }
+            let value = match b.get(k) {
+                Some(b'"') => close(k).map(|e| e + 1),
+                Some(c) if c.is_ascii_digit() || *c == b'-' => {
+                    let mut e = k + 1;
+                    while e < b.len() && (b[e].is_ascii_digit() || matches!(b[e], b'.' | b'e' | b'E' | b'+' | b'-')) {
+                        e += 1;
+                    }
+                    Some(e)
+                }
+                _ => None,
+            };
+            if let Some(e) = value {
+                out.push_str(&text[at..k]);
+                out.push_str("\"<redacted>\"");
+                at = e;
+                i = e;
+                continue;
+            }
+        }
+        i = end + 1;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 /// For JSON that does not parse (or was cut): every `"<secret key>": value` keeps only its name.
 fn redact_json_lines(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -1183,9 +1248,9 @@ pub struct Report {
     pub unredacted: bool,
 }
 
-/// [`Report::unredacted`]: refused wherever a report would leave this PC or be saved.
-#[cfg(feature = "zip")]
-fn shareable(r: &Report) -> crate::Result<()> {
+/// [`Report::unredacted`]: refused wherever a report would leave this PC or be saved (the zip writers, [`save_zip`] before
+/// it reserves a file name, the launcher's Copy summary before its text reaches the clipboard).
+pub fn shareable(r: &Report) -> crate::Result<()> {
     if r.unredacted {
         return Err(crate::Error::new(crate::ErrorCode::Unsupported,
             "This report was built without redaction for this PC only; it is never saved or sent. Build the support report again."));
@@ -4433,7 +4498,9 @@ fn add_launcher_log(cx: &mut Ctx, input: &ReportInput, dirs: Option<&DataDirs>, 
         match tail(&p, SMALL_LOG_MAX) {
             Ok(Some((t, cut))) => {
                 check_blocked_install(cx, &t, facts);
-                cx.add_log_text("launcher/launcher.log", &t, cut.then_some("... (older lines left out)"));
+                // the MCP server's lines hold a change tool's arguments as JSON: its address, host, URL and account
+                // fields are blanked as in a JSON file (the rest of the text as in every log)
+                cx.add_log_text("launcher/launcher.log", &redact_json_fields(&t), cut.then_some("... (older lines left out)"));
             }
             Ok(None) => {}
             Err(e) => cx.err("launcher.log", format!("could not read: {e}")),
@@ -4632,6 +4699,8 @@ pub fn save_zip(report: &Report, out: &Path, destination: SaveDestination, folde
 /// through to home. All path operations use native Paths, including Windows drive letters and redirected Downloads.
 #[cfg(feature = "zip")]
 fn save_zip_with(report: &Report, out: &Path, destination: SaveDestination, folders: &SaveFolders, log: &mut impl FnMut(String), write: &mut impl FnMut(&Report, &Path) -> crate::Result<u64>) -> crate::Result<(PathBuf, u64)> {
+    // before a file name is reserved: an unredacted report leaves not even an empty file behind
+    shareable(report)?;
     let name = out.file_name().ok_or_else(|| crate::Error::invalid("Choose a report file name."))?;
     let mut paths = match destination {
         SaveDestination::Chosen => vec![out.to_path_buf()],

@@ -1937,6 +1937,16 @@ fn an_unredacted_report_is_never_written_or_sent() {
     let out = f.root.join("unredacted.zip");
     assert!(write_zip(&open, &out).is_err() && !out.exists(), "an unredacted report is never saved");
     assert!(public_json(&open).is_empty(), "nothing of it is posted");
+    // nor saved through save_zip's fallbacks (not even an empty reserved file), nor copied as the summary
+    assert!(shareable(&open).is_err());
+    let places = SaveFolders { owned: f.root.join("state"), downloads: vec![f.root.join("Downloads")], home: Some(f.root.join("home")) };
+    for dest in [SaveDestination::Chosen, SaveDestination::Automatic, SaveDestination::Downloads] {
+        assert!(save_zip(&open, &out, dest, &places, |_| {}).is_err(), "{dest:?}");
+    }
+    for d in [&f.root.join("state"), &f.root.join("Downloads"), &f.root.join("home")] {
+        assert!(!d.exists() || std::fs::read_dir(d).unwrap().next().is_none(), "{} holds a file", d.display());
+    }
+    assert!(!out.exists());
     // the support report itself (the usual redactor): redacted, and saved and sent as before
     let r = build(&f.input());
     assert!(!r.unredacted);
@@ -1945,7 +1955,47 @@ fn an_unredacted_report_is_never_written_or_sent() {
         assert!(!log.contains(private) && !r.summary.contains(private), "{private}: {log}");
     }
     assert!(r.summary.contains("are replaced") && r.summary.contains("Replaced in every file") && !r.summary.contains(UNREDACTED_NOTE));
-    assert!(zip_bytes(&r).is_ok() && !public_json(&r).is_empty());
+    assert!(zip_bytes(&r).is_ok() && !public_json(&r).is_empty() && shareable(&r).is_ok());
+}
+
+/// (0.2.0-dev.32.36) launcher.log's MCP lines are written as they are (a change tool's arguments as the agent sent them,
+/// only credentials blanked): the support report redacts them when it bundles launcher.log, the folders, names, Steam
+/// ids and addresses as in every file and the address, host, URL and account fields as in a JSON file.
+#[test]
+fn the_mcp_lines_of_launcher_log_are_redacted_in_the_report() {
+    let f = Fx::healthy("mcp-audit");
+    let launcher_log = f.root.join("data/logs/launcher.log");
+    std::fs::create_dir_all(launcher_log.parent().unwrap()).unwrap();
+    let args = serde_json::json!({
+        "path": format!("{HOME}/Downloads/pack.kilnpack"), "steamId": "76561198012345678", "note": "from 192.168.1.20 on frost-desk",
+        "url": "https://example.org/private/pack.zip", "host": "lab.example.net", "address": "lab.example.net:15636",
+        "accountName": "frostacct", "port": 15636, "token": "<secret>", "name": "Isles",
+    });
+    let win = serde_json::json!({"dir": r"C:\users\frostling\Saved Games\Enshrouded", "pageUrl": "https://example.org/u/frostacct"});
+    std::fs::write(&launcher_log, format!(
+        "2026-12-10T12:00:00Z mcp: tool package_install {args}: done\n\
+         2026-12-10T12:00:01Z mcp: tool saves_restore {win}: refused or failed: [not_found] no backup in {HOME}/x\n\
+         2026-12-10T12:00:02Z mcp: saves_delete: the player was asked \"Delete the backup in {HOME}/b?\": yes\n")).unwrap();
+    let r = build(&f.input());
+    let log = file(&r, "launcher/launcher.log").unwrap();
+    for private in [HOME, "frostling", "76561198012345678", "192.168.1.20", "frost-desk", "example.org", "lab.example.net", "frostacct"] {
+        assert!(!log.to_lowercase().contains(private), "{private}: {log}");
+    }
+    // the lines stay readable: the tool, the fields that name nothing private, the outcome
+    for kept in ["mcp: tool package_install {", "\"url\":\"<redacted>\"", "\"host\":\"<redacted>\"", "\"accountName\":\"<redacted>\"",
+        "\"name\":\"Isles\"", "\"port\":15636", "\"pageUrl\":\"<redacted>\"", "\"steamId\":\"<redacted>\"", "<home>/Downloads/pack.kilnpack", "from <ip> on <host>", ": done",
+        "refused or failed: [not_found]", "the player was asked \"Delete the backup in <home>/b?\": yes"] {
+        assert!(log.contains(kept), "{kept}: {log}");
+    }
+}
+
+#[test]
+fn json_fields_in_log_lines() {
+    assert_eq!(redact_json_fields(r#"a {"url":"https://x/\"q\"", "n": 1, "ip": -1.5e3, "o": {"host": "h"}, "key":null} "url" b"#),
+        r#"a {"url":"<redacted>", "n": 1, "ip": "<redacted>", "o": {"host": "<redacted>"}, "key":null} "url" b"#);
+    // a quote that never closes on its line, or a quoted text that is no field, stays as it is
+    assert_eq!(redact_json_fields("asked \"Remove the url\": yes\n\"host: x\n"), "asked \"Remove the url\": yes\n\"host: x\n");
+    assert_eq!(redact_json_fields("ü \"address\": \"ß\" é"), "ü \"address\": \"<redacted>\" é");
 }
 
 #[test]

@@ -659,10 +659,24 @@ fn every_read_tool_answers_with_the_real_data() {
     assert!(err && t.contains("not both"), "{t}");
     mcp::stop(None, false);
 
+    // a change call's line in launcher.log, as the MCP server writes it: the arguments as the agent sent them (credentials
+    // blanked only)
+    let sent = json!({"path": format!("{}/Downloads/pack.kilnpack", f.home.display()), "note": format!("{USER} {STEAM_ID} {IP} {MAIL}"),
+        "url": "https://example.org/private/pack.zip", "host": "lab.example.net", "accountName": "frostacct", "password": SECRET});
+    mcp::audit::change("package_install", &sent, &format!("refused or failed: [not_found] {}/Downloads/pack.kilnpack", f.home.display()));
+    assert!(launcher_log(f).contains("https://example.org/private/pack.zip") && launcher_log(f).contains(USER), "{}", launcher_log(f));
+    assert!(!launcher_log(f).contains(SECRET), "credentials are blanked in launcher.log too");
     // the support report itself (Save report, Copy summary, Send to Kiln support): still redacted, and still saved and sent
     let r = kiln_launcher_lib::commands::logs::support_report("0.2.0-dev.32.35", Some(kiln_launcher_lib::commands::logs::LogTarget::Game(g.into())))
         .unwrap();
-    assert!(!r.unredacted);
+    assert!(!r.unredacted && kiln_manage::report::shareable(&r).is_ok());
+    // launcher.log in it: the MCP line redacted (folders, names, Steam ids, addresses, mail; URL, host and account fields)
+    let llog = r.files.iter().find(|(n, _)| n == "launcher/launcher.log").map(|(_, b)| String::from_utf8_lossy(b).to_string())
+        .expect("the report holds launcher.log");
+    assert!(llog.contains("mcp: tool package_install {") && llog.contains("<home>"), "{llog}");
+    for private in ["example.org/private", "lab.example.net", "frostacct"] {
+        assert!(!llog.contains(private), "the support report's launcher.log holds {private:?}:\n{llog}");
+    }
     assert_report_redacted("summary.txt", &r.summary, f);
     assert_report_redacted("short summary", &r.short, f);
     assert!(r.summary.contains("<home>"), "{}", r.summary);

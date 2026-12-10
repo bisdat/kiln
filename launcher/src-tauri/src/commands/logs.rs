@@ -363,7 +363,13 @@ pub async fn report_save(app: tauri::AppHandle, target: Option<LogTarget>, path:
 #[tauri::command]
 pub async fn report_summary(app: tauri::AppHandle, target: Option<LogTarget>) -> Result<String, Error> {
     let snap = report_app_snap(&app);
-    blocking(move || Ok(build_report(snap, target)?.short)).await
+    blocking(move || {
+        let r = build_report(snap, target)?;
+        // what reaches the clipboard is only ever a redacted report's (never the MCP server's unredacted copy)
+        kiln_manage::report::shareable(&r)?;
+        Ok(r.short)
+    })
+    .await
 }
 
 /// The support report as `report_save` builds it, redacted, nothing written: `report_summary`'s. Run it on the blocking
