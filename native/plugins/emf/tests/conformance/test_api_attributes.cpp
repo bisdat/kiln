@@ -447,7 +447,7 @@ TEST_CASE("attribute_get: a player's XP, pending XP, XP for the next level and l
     CHECK(level == 7);
 }
 
-TEST_CASE("attribute_add: XP is given as pending XP (no maximum; the game levels up); XP, required and level are read-only") {
+TEST_CASE("attribute_add: XP is given as pending XP (no maximum; the game levels up); XP, required and level are read-only [differs] (attribute_get, attribute_add (18): XP queued for the next server step)") {
     Fixture f;
     set_player(1, 0, 1200, 3000, 7);
     bool give = false, take = false, xp = false, required = false, level = false;

@@ -158,7 +158,7 @@ KilnResult KILN_CALL ps_buffs(KilnEntity e, KilnPlayerBuff* out, uint32_t cap, u
 }
 
 // ----------------------------------------------------------------------------- kiln.abilities / spawn / world ---
-bool g_abilities_ready = true, g_item_aware = true;
+bool g_abilities_ready = true;
 uint32_t g_item_refused = 0x1234;  // the item the native does not know
 KilnResult KILN_CALL ab_status(KilnAbilitiesStatus* s) {
     s->natives = s->programs = s->instances = g_abilities_ready;
@@ -297,7 +297,7 @@ struct Fixture {
         g_in_game = {1};
         g_list_reads = 0, g_fault_calls = 0;
         g_now = 10000;
-        g_abilities_ready = g_item_aware = true;
+        g_abilities_ready = true;
         g_abilities.buff_apply_item = &ab_buff_item;
         g_worlds[0] = 0x1000, g_worlds[2] = 0x2000;
         g_side = KILN_SIDE_SERVER;
