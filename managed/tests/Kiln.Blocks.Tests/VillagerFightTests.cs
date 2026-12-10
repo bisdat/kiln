@@ -570,6 +570,32 @@ public sealed class VillagerFightTests
     }
 
     [Fact]
+    public void ReorderingOrStandingThenFightingAtTheSameLevelAppliesTheNewHealthFactor()
+    {
+        var (g, f, mod) = Setup();
+        Assert.True(f.Fight(V(Gunther), new VillagerFightOrder.Hold(Home), new VillagerFightOptions { Level = 4, HealthFactor = 2 }, mod).Ok);
+        Assert.Contains("values level 4 health x2 damage x1 SwordAndShield", g.Calls);
+
+        // Same level, new HealthFactor without Stand
+        g.Calls.Clear();
+        Assert.True(f.Fight(V(Gunther), new VillagerFightOrder.Hold(Home), new VillagerFightOptions { Level = 4, HealthFactor = 6.04 }, mod).Ok);
+        Assert.Contains("values level 4 health x6.04 damage x1 SwordAndShield", g.Calls);
+
+        // Same level, HealthFactor returned to 1
+        g.Calls.Clear();
+        Assert.True(f.Fight(V(Gunther), new VillagerFightOrder.Hold(Home), new VillagerFightOptions { Level = 4, HealthFactor = 1 }, mod).Ok);
+        Assert.Contains("values level 4 health x1 damage x1 SwordAndShield", g.Calls);
+
+        // Stand clears layers, then a new Fight at the same level applies the new factor
+        g.Calls.Clear();
+        Assert.True(f.Stand(Gunther, mod).Ok);
+        Assert.Contains("clear", g.Calls);
+        g.Calls.Clear();
+        Assert.True(f.Fight(V(Gunther), new VillagerFightOrder.Hold(Home), new VillagerFightOptions { Level = 4, HealthFactor = 6.04 }, mod).Ok);
+        Assert.Contains("values level 4 health x6.04 damage x1 SwordAndShield", g.Calls);
+    }
+
+    [Fact]
     public void AStyleWhoseMovesCannotPlayIsRefusedBeforeAnythingChanges()
     {
         // VillagerMoves.WhyNot's reason (greatsword and hammer in this build: their hits need a weapon tag): NotCombatReady,

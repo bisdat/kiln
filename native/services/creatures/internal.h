@@ -377,7 +377,8 @@ constexpr uint32_t Faction = ecs_hash("Faction"), Level = ecs_hash("Level"), Sca
                    Movement = ecs_hash("Movement"), Dyn = ecs_hash("DynamicEnemy01BehaviorState"),
                    Tpl = ecs_hash("Enemy01BehaviorState"), NetEnemy = ecs_hash("NetworkEnemy"),
                    Targets = ecs_hash("SelectedTargets"), Actor = ecs_hash("Actor"), Health = ecs_hash("Health"),
-                   Arsenal = ecs_hash("EnemyArsenalReference"), Scaling = ecs_hash("DynamicEnemyScaling");
+                   Arsenal = ecs_hash("EnemyArsenalReference"), EnemyScaling = ecs_hash("EnemyScaling"),
+                   Scaling = ecs_hash("DynamicEnemyScaling");
 }  // namespace H
 
 }  // namespace kcr
