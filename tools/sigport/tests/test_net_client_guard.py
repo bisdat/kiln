@@ -98,9 +98,12 @@ class Definitions(unittest.TestCase):
             self.assertNotIn("{", strategy["pattern"])
 
     def test_kiln_net_hooks_the_game_drop_only_where_it_is_not_the_call(self):
+        # the miss and the call are kiln.gate.functions taps of net.createEntityReader (templateMiss, templateCall); the
+        # miss tap is subscribed only where it is not the call (client 26430625's reader falls into the call on a miss)
         source = NATIVE.read_text(encoding="utf-8")
-        for needle in ('sym("net/CreateTemplateMiss", &miss)', "miss == call", 'cst("net/create.guid", &L.create_guid)',
-                       "&hk_create_game_drop"):
+        for needle in ("const uintptr_t miss = gf::net::createEntityReader::tap_templateMiss::address();",
+                       "miss == call || (s.create_miss = gf::net::createEntityReader::tap_templateMiss::observe(",
+                       'cst("net/create.guid", &L.create_guid)', "&on_create_game_drop"):
             self.assertTrue(needle in source, f"{NATIVE.name} lacks {needle}")
 
 

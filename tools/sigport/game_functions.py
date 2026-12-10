@@ -7,6 +7,7 @@
 """
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -43,6 +44,22 @@ def _load_stable_ids(root):
     for eid, spec in (lr.get("fields") or {}).items():
         if isinstance(spec, dict) and isinstance(spec.get("id"), int):
             out[eid] = (reg_id << 16) | spec["id"]
+    return out
+
+
+def symbols_bound_in(source, root=REPO):
+    """The sigdb symbols a C++ source reaches through the generated kiln::gate::functions bindings: <area>::<fn> (not
+    followed by ::tap_) reaches the entry's symbol, <area>::<fn>::tap_<tap> the tap's. The sigport tests that check a
+    service reads its feature's names accept these beside the quoted names a raw symbol() lookup gives."""
+    out = set()
+    for entry in _load_schema(root).get("entries") or []:
+        area, fn = entry["id"].split(".", 1)
+        base = r"\b" + re.escape(area) + r"::" + re.escape(fn) + r"\b"
+        if re.search(base + r"(?!::tap_)", source):
+            out.add(entry["symbol"])
+        for tap in entry.get("taps") or []:
+            if re.search(base + r"::tap_" + re.escape(tap["name"]) + r"\b", source):
+                out.add(tap["symbol"])
     return out
 
 

@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from peimg import Image
 from sides import merged
 from sigdb_check import Resolver, parse
+from game_functions import symbols_bound_in
 
 ROOT = Path(__file__).resolve().parents[3]
 ENV = "KILN_CLIENT_ITEM_MOVES_EXES"
@@ -71,9 +72,10 @@ class ClientItemMovesDefinitions(unittest.TestCase):
         for name in self.doc["symbols"]:
             self.assertIn(name, feature["symbols"])
         service = SERVICE.read_text()
+        bound = symbols_bound_in(service)  # the command loop and dispatch come through kiln.gate.functions now
         for name in [*self.doc["constants"], "clientitems/UiCommandLoop", "clientitems/UiDispatch",
                      "clientitems/UiTransferCase"]:
-            self.assertIn(f'"{name}"', service, name)
+            self.assertTrue(f'"{name}"' in service or name in bound, name)
         self.assertIn(f'"{FEATURE}"', service)
         self.assertIn(f'"{EVENT}"', service)
 

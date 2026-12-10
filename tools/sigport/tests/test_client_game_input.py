@@ -275,11 +275,17 @@ class StepRegisterDefinitions(unittest.TestCase):
         self.assertNotIn("value", doc["constants"]["client/msg.step_modrm"])
 
     def test_the_service_reads_the_builds_register(self):
+        # the input message copy is a kiln.gate.functions tap (client.inputMessage.copy) whose event carries r8..r15; the
+        # callback picks the build's register (step_from_event, from client/msg.step_modrm), never a fixed one
         source = SERVICE.read_text()
-        body = source[source.index("void KILN_CALL on_message("):]
-        body = body[:body.index("\n}\n")]
-        self.assertNotIn("r->r14", body)
-        self.assertIn("step_of(", body)
+        body = source[source.index("tap_copy::observe("):]
+        body = body[:body.index("kiln.client.game_input/InputMessageCopy")]
+        self.assertNotRegex(body, r"ev\.stepR(8|9|1[0-5])\b")
+        self.assertIn("step_from_event(ev, g_step_reg)", body)
+        pick = source[source.index("uint32_t step_from_event("):]
+        pick = pick[:pick.index("\n}\n")]
+        for n in range(8, 16):
+            self.assertIn(f"case {n}:", pick)
         self.assertIn('"client/msg.step_modrm"', source)
 
 
