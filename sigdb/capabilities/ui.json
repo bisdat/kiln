@@ -581,7 +581,7 @@
       "evidence": [
         "native/core/abi/services/kiln_ui_damagenumbers.h:22",
         "native/core/abi/services/kiln_ui_damagenumbers.h:151-177",
-        "native/core/src/services/ui_values_service.cpp:1049"
+        "native/core/src/services/ui_values_service.cpp:1071"
       ],
       "confidence": "checked",
       "note": "Kiln.Ui's Ui.DamageNumbers calls it; native plugins may call it with their own owner. Client only; hooks install lazily at prepare/set_hidden/subscribe and report ui.damage_numbers."

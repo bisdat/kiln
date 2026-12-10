@@ -23,13 +23,13 @@
             "visuals/ResolveEquipmentVisuals",
             "visuals/ResolveSpawnEntityMid"
           ],
-          "at": "native/services/visuals/visuals.cpp:625"
+          "at": "native/services/visuals/visuals.cpp:684"
         }
       ],
       "evidence": [
-        "native/core/abi/services/kiln_visuals.h:25",
-        "native/services/visuals/visuals.cpp:749",
-        "managed/services/Kiln.Visuals/VisualsNative.cs:9"
+        "native/core/abi/services/kiln_visuals.h:27",
+        "native/services/visuals/visuals.cpp:822",
+        "managed/services/Kiln.Visuals/VisualsNative.cs:10"
       ],
       "confidence": "checked",
       "note": "kiln.visuals v1 C ABI table (equipment and glider transmog overrides)"
@@ -51,7 +51,7 @@
         {
           "symbol": "visuals/ResolveEquipmentVisuals",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:625"
+          "at": "native/services/visuals/visuals.cpp:684"
         }
       ],
       "writes": [
@@ -60,7 +60,7 @@
           "via": [
             "visuals/ResolveEquipmentVisuals"
           ],
-          "at": "native/services/visuals/visuals_core.cpp:419"
+          "at": "native/services/visuals/visuals_core.cpp:588"
         },
         {
           "what": "Server-side held visual entities (MainHand, Shield, rigid headgear) for non-player NPCs lacking Equipment + PlayerState via kiln_visuals_entities command buffer",
@@ -68,7 +68,7 @@
             "items/CommandCreateEntity",
             "items/CmdDestroyEntity"
           ],
-          "at": "native/services/visuals/visuals_core.cpp:667"
+          "at": "native/services/visuals/visuals_core.cpp:834"
         }
       ],
       "api": [
@@ -82,11 +82,11 @@
         "Visuals.ClearAllLocalPreview"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:432",
-        "native/services/visuals/visuals.cpp:374",
-        "native/services/visuals/visuals_core.cpp:419",
-        "native/services/visuals/visuals_core.cpp:667",
-        "managed/services/Kiln.Visuals/Visuals.cs:33"
+        "native/services/visuals/visuals.cpp:468",
+        "native/services/visuals/visuals.cpp:410",
+        "native/services/visuals/visuals_core.cpp:588",
+        "native/services/visuals/visuals_core.cpp:834",
+        "managed/services/Kiln.Visuals/Visuals.cs:38"
       ],
       "confidence": "checked",
       "note": "Detour on ResolveEquipmentVisuals saving original masks, applying overrides/dyes, setting hide bits 22/23 without clearing itemInfo on weapon/shield hide, and recomputing masks across all 24 slots; plus server-only kiln_visuals_entities program spawning/destroying DoNotSave visualEntity attachments (DespawnLink + PlayerInRange) for villagers/NPCs lacking Equipment + PlayerState"
@@ -108,7 +108,7 @@
         {
           "symbol": "visuals/ResolveSpawnEntityMid",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:713"
+          "at": "native/services/visuals/visuals.cpp:772"
         }
       ],
       "writes": [
@@ -117,7 +117,7 @@
           "via": [
             "visuals/ResolveSpawnEntityMid"
           ],
-          "at": "native/services/visuals/visuals_core.cpp:541"
+          "at": "native/services/visuals/visuals_core.cpp:708"
         }
       ],
       "api": [
@@ -125,9 +125,9 @@
         "Visuals.Set"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:438",
-        "native/services/visuals/visuals_core.cpp:541",
-        "managed/services/Kiln.Visuals/Visuals.cs:36"
+        "native/services/visuals/visuals.cpp:474",
+        "native/services/visuals/visuals_core.cpp:708",
+        "managed/services/Kiln.Visuals/Visuals.cs:41"
       ],
       "confidence": "checked",
       "note": "Mid-hook inside ResolveSpawnEntityRequest substituting override glider ItemInfo* when usedItem is EquipmentSlotType::Glider and override placedEntity GUID is non-zero"
@@ -149,7 +149,7 @@
       "writes": [
         {
           "what": "Server-to-client kiln:visuals v1 snapshots, deltas, and ClearEntity messages written into client kiln.visuals under kiln.visuals.sync owner",
-          "at": "managed/services/Kiln.Visuals/VisualsRuntime.cs:1012"
+          "at": "managed/services/Kiln.Visuals/VisualsRuntime.cs:1210"
         }
       ],
       "api": [
@@ -159,9 +159,9 @@
         "Visuals.ClearAll"
       ],
       "evidence": [
-        "managed/services/Kiln.Visuals/VisualsCapabilities.cs:10",
-        "managed/services/Kiln.Visuals/VisualsWire.cs:17",
-        "managed/services/Kiln.Visuals/VisualsRuntime.cs:286"
+        "managed/services/Kiln.Visuals/VisualsCapabilities.cs:11",
+        "managed/services/Kiln.Visuals/VisualsWire.cs:23",
+        "managed/services/Kiln.Visuals/VisualsRuntime.cs:361"
       ],
       "confidence": "checked",
       "note": "Internal kiln:visuals v1 (required: false) replication channel syncing winning server overrides to ready non-host Kiln clients"
