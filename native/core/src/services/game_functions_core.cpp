@@ -116,6 +116,7 @@ struct SavedArgs {
     uint64_t gpr[4];
     uint8_t xmm[4][16];
 };
+// kiln-game-value: not a game value: the size of Kiln's own hot-path record, checked so it stays cache-line packed
 static_assert(sizeof(SavedArgs) == 96 && offsetof(KilnCallFrame, gpr) == 0 && offsetof(KilnCallFrame, xmm) == 32);
 
 inline std::string_view sv(KilnStr s) noexcept {
@@ -269,6 +270,7 @@ struct HotSub {
     void* account = nullptr;
     KilnHandle handle = 0;
 };
+// kiln-game-value: not a game value: the size of Kiln's own hot-path record, checked so it stays cache-line packed
 static_assert(sizeof(HotSub) == 32);
 
 struct SubMeta {
@@ -278,6 +280,7 @@ struct SubMeta {
     int32_t priority = 0;
     uint32_t pad = 0;
 };
+// kiln-game-value: not a game value: the size of Kiln's own hot-path record, checked so it stays cache-line packed
 static_assert(sizeof(SubMeta) == 32);
 
 enum class PlanKind : uint8_t {
@@ -319,6 +322,7 @@ struct HotTapSub {
     uint32_t mode = 0;
     uint32_t flags = 0;  // kHotTapTypedIsolated
 };
+// kiln-game-value: not a game value: the size of Kiln's own hot-path record, checked so it stays cache-line packed
 static_assert(sizeof(HotTapSub) == 32);
 
 struct TapSubMeta {
@@ -707,6 +711,7 @@ struct GameFunctionsCore::Impl {
         uint8_t side_ok = 0;    // precomputed side_matches(env.side, desc.side)
         uint8_t has_cap = 0;    // 1 when capability string is non-empty
     };
+    // kiln-game-value: not a game value: the size of Kiln's own hot-path record, checked so it stays cache-line packed
     static_assert(sizeof(HotFunc) == 64);
 
     struct alignas(64) HotTap {
@@ -723,6 +728,7 @@ struct GameFunctionsCore::Impl {
         uint8_t side_ok = 0;
         uint8_t has_cap = 0;
     };
+    // kiln-game-value: not a game value: the size of Kiln's own hot-path record, checked so it stays cache-line packed
     static_assert(sizeof(HotTap) == 64);
 
     struct ColdTap {
