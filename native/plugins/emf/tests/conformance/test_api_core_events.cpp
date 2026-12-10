@@ -563,6 +563,49 @@ TEST_CASE("api v3: events without a timestamp are not stamped; odd-sized events 
     });
 }
 
+namespace {
+struct FaultResults {
+    void* first = nullptr;
+    void* second = nullptr;
+} g_fault;
+void fault_program(void* ctx, void*) {
+    const EmfApi* api = emf::api();
+    g_fault.first = api->emit_event(ctx, "C_Event", 32);
+    g_fault.second = api->emit_event(ctx, "C_Event", 32);
+}
+}  // namespace
+
+TEST_CASE("api v3: a fault in the game's event buffer switches emit_event off; the refusal names no fake exception code") {
+    in_child("emit fault", [](ChildChecks& ck) {
+        Fixture f;
+        emf::api_ref() = &f.table;
+        f.sized("C_Event", 32);
+        const char* in[] = {nullptr};
+        const char* out[] = {"C_Event", nullptr};
+        EmfProgramDef def{sizeof(EmfProgramDef), "faultprog", EMF_WORLD_SERVER, fault_program, nullptr, in, out, nullptr, nullptr, nullptr};
+        CK(f.table.register_program_def(&def));
+        f.ready();
+        std::vector<uint64_t> iter(8, 0);
+        iter[f.slot("faultprog", KILN_SLOT_EVENT_OUT, "C_Event")] = reinterpret_cast<uint64_t>(&g_job_buffer_obj);
+        g_fault = {};
+        g_lines.clear();
+        // The game's JobEventBuffer faults: the core catches it and the call's status is KILN_GF_ERR_FAULTED.
+        const auto* gfa = kiln::gate::functions::bound();
+        KilnHandle faulting = 0;
+        CK(gfa && gfa->set_fake(kiln::gate::functions::gameplay::jobEventBuffer::kStableId,
+                                +[](KilnCallFrame*, void*) -> KilnResult { return KILN_GF_ERR_FAULTED; }, nullptr,
+                                &faulting) == KILN_OK);
+        f.run("faultprog", iter);
+        if (faulting) gfa->clear_fake(faulting);
+        CK(g_fault.first == nullptr);
+        CK(g_fault.second == nullptr);  // switched off: the second call does not reach the game
+        CK(g_emit.calls == 0);
+        CK(logged("faulted in gameplay.jobEventBuffer"));
+        CK(logged("emit_event is switched off"));
+        CK(!logged("0x000000c8"));
+    });
+}
+
 // ---- v4: on_event ----
 TEST_CASE("api v4: version 4 with on_event") {
     in_child("v4 table", [](ChildChecks& ck) {

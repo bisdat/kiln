@@ -1209,11 +1209,12 @@ int main() {
     {
         static std::atomic<int> sync_calls{0};
         static std::atomic<uint8_t> last_mask{0};
-        set_res_hooks_sync(+[]() {
+        set_res_hooks_sync(+[]() -> bool {
             // Must run outside g_mu: store_status_json() takes g_mu.
             (void)store_status_json();
             last_mask.store(g_res_hook_mask.load(std::memory_order_acquire));
             sync_calls.fetch_add(1);
+            return true;
         });
         const int before_sync = sync_calls.load();
         const Key ov = key("99999999-aaaa-bbbb-cccc-dddddddddddd", other_type);
@@ -1238,6 +1239,43 @@ int main() {
         check(op_resource_remove(92, &ov_k) == KILN_OK, "hook mask: remove override");
         check(sync_calls.load() > before_sync && last_mask.load() == g_res_hook_mask.load(),
               "hook mask: sync callback ran outside g_mu and observed final mask");
+        set_res_hooks_sync(nullptr);
+    }
+
+    // 17. A lazy resource hook that did not install is retried at the next store calls, a bounded number of times.
+    {
+        static std::atomic<int> calls{0};
+        static std::atomic<int> fail_left{0};
+        set_res_hooks_sync(+[]() -> bool {
+            calls.fetch_add(1);
+            if (fail_left.load() > 0) {
+                fail_left.fetch_sub(1);
+                return false;
+            }
+            return true;
+        });
+        const Key nk = key("bbbbbbbb-cccc-dddd-eeee-ffffffffffff", other_type);
+        const KilnAssetKey nk_k = ak(nk);
+        const char nk_bytes[] = "RETRY";
+        fail_left = 1;
+        calls = 0;
+        check(op_resource_put(93, &nk_k, nk_bytes, sizeof nk_bytes - 1, 0) == KILN_OK, "hook retry: new resource put");
+        check(calls.load() >= 1, "hook retry: the mask change synced");
+        (void)store_status_json();  // any store call: no mask change, a failed sync is retried
+        check(calls.load() >= 2 && fail_left.load() == 0, "hook retry: the failed sync was retried at a later store call");
+        const int settled = calls.load();
+        (void)store_status_json();
+        check(calls.load() == settled, "hook retry: a sync that went in is not retried");
+        fail_left = 1000;
+        calls = 0;
+        check(op_resource_remove(93, &nk_k) == KILN_OK, "hook retry: remove (a mask change that fails)");
+        for (int i = 0; i < 20; ++i) (void)store_status_json();
+        check(calls.load() == static_cast<int>(kResHooksRetries), "hook retry: bounded retries while it keeps failing");
+        // No new resource is served now, but synthetic handles were minted: ResourceData stays wanted (EverNew), so a stale
+        // synthetic handle the game still holds is answered "not available" (hooks.cpp on_data_before), not passed on.
+        check((g_res_hook_mask.load() & kResHookNew) == 0 && (g_res_hook_mask.load() & kResHookEverNew) != 0,
+              "hook mask: EverNew stays once the new resources are gone");
+        fail_left = 0;
         set_res_hooks_sync(nullptr);
     }
 

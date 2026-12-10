@@ -99,11 +99,18 @@ namespace {
 std::mutex g_mu;  // guards the item vectors and rebuilds
 std::atomic<ResHooksSyncFn> g_res_hooks_sync{nullptr};
 thread_local bool t_res_hooks_dirty = false;
+std::atomic<uint32_t> g_res_hooks_failed{0};  // failed syncs in a row; while 1..kResHooksRetries-1, every flush retries
 
 void flush_res_hooks_sync() {
-    if (!t_res_hooks_dirty) return;
+    const bool dirty = t_res_hooks_dirty;
+    const uint32_t failed = g_res_hooks_failed.load(std::memory_order_acquire);
+    if (!dirty && (failed == 0 || failed >= kResHooksRetries)) return;
     t_res_hooks_dirty = false;
-    if (auto fn = g_res_hooks_sync.load(std::memory_order_acquire)) fn();
+    auto fn = g_res_hooks_sync.load(std::memory_order_acquire);
+    if (!fn) return;
+    if (fn()) g_res_hooks_failed.store(0, std::memory_order_release);
+    else if (dirty) g_res_hooks_failed.store(1, std::memory_order_release);  // a new mask: its retries start again
+    else g_res_hooks_failed.fetch_add(1, std::memory_order_acq_rel);
 }
 
 struct StoreLock {
@@ -624,7 +631,10 @@ void store_owner_retired(KilnOwner owner) {
     }
 }
 
-void set_res_hooks_sync(ResHooksSyncFn fn) { g_res_hooks_sync.store(fn, std::memory_order_release); }
+void set_res_hooks_sync(ResHooksSyncFn fn) {
+    g_res_hooks_sync.store(fn, std::memory_order_release);
+    g_res_hooks_failed.store(0, std::memory_order_release);
+}
 
 void store_drain_retired() {
     if (!g_retire_due.load()) return;

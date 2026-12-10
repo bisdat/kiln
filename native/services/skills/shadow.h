@@ -19,6 +19,9 @@ void ready();
 // 1 server-side hooks on, 2 also the client's screen hook, 0 off.
 uint32_t level();
 std::string why_off();
+// Before a build that may place shadow nodes: arms the hooks as if it did and keeps them armed until set_tree. True when
+// they are in (level 1, or 2 on a client): only then may the build place nodes past the game's caps.
+bool prepare_tree();
 // The shadow nodes of the tree Kiln serves now (after each build).
 void set_tree(const std::vector<ShadowNode>& nodes);
 // Server world Pre (tick thread): which component addresses belong to which player.
