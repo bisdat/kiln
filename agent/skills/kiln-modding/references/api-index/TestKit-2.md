@@ -1,5 +1,19 @@
 # TestKit (Kiln.TestKit): part 2 of 3
 
+## TestKit.FakeVitals `0.2.17` — The local player's health, stamina and mana and their maxima, as the game has them.
+- `FakeVitals()`
+- `FakeVitals(uint Health, uint HealthMax, uint Stamina = 0, uint StaminaMax = 0, uint Mana = 0, uint ManaMax = 0)`
+- `Deconstruct(out uint Health, out uint HealthMax, out uint Stamina, out uint StaminaMax, out uint Mana, out uint ManaMax) -> void`
+- `Equals(TestKit.FakeVitals other) -> bool`
+- `Health { get; init; } -> uint` — Current health.
+- `HealthMax { get; init; } -> uint` — Maximum health.
+- `Mana { get; init; } -> uint` — Current mana.
+- `ManaMax { get; init; } -> uint` — Maximum mana.
+- `static operator !=(TestKit.FakeVitals left, TestKit.FakeVitals right) -> bool`
+- `static operator ==(TestKit.FakeVitals left, TestKit.FakeVitals right) -> bool`
+- `Stamina { get; init; } -> uint` — Current stamina.
+- `StaminaMax { get; init; } -> uint` — Maximum stamina.
+
 ## TestKit.FakeVoxelAnswer `0.2.3` — What the fake answers a voxel ray: `FakeVoxelAnswer.Clear`, `FakeVoxelAnswer.Hit`, or `FakeVoxelAnswer.Refused` with one of the service's reasons (`NotLoaded`...
 - `static Clear { get; } -> TestKit.FakeVoxelAnswer` — Loaded, and nothing on the segment.
 - `Equals(TestKit.FakeVoxelAnswer other) -> bool`

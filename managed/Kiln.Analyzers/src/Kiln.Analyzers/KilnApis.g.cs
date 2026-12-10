@@ -1234,6 +1234,7 @@ internal static partial class KilnApis
         "P:Kiln.Ui.Crafting.MenuAvailable=kiln.craftmenu", // UiNative.Craft != null: Services.Get("kiln.craftmenu")
         "P:Kiln.Ui.DamageNumbers.Available=ui.damage_numbers", // [CapabilityGuard("ui.damage_numbers")]
         "P:Kiln.Ui.DamageNumbers.LabelsAvailable=ui.damage_numbers", // [CapabilityGuard("ui.damage_numbers")]
+        "P:Kiln.Ui.EnemyBars.Available=ui.enemy_bars", // [CapabilityGuard("ui.enemy_bars")]
         "P:Kiln.Ui.EntityScreenNavAvailable=ui.entity_screens.nav", // [CapabilityGuard("ui.entity_screens.nav")]
         "P:Kiln.Ui.GameCompass.Available=ui.game_compass", // [CapabilityGuard("ui.game_compass")]
         "P:Kiln.Ui.GameHints.Available=ui.game_hints", // [CapabilityGuard("ui.game_hints")]

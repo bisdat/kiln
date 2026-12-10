@@ -6,7 +6,7 @@ runtime only" keeps the SDK of the patch before it. The release notes are in the
 `docs/kiln/release-notes/`; the dated wiki page https://frostdev.io/kiln/wiki/status is the source for what has
 been seen in a game.
 
-**Current:** Kiln 0.2.0-dev.32.33, mod API 0.2.52, MDK packs 0.2.0-dev.32.33.
+**Current:** Kiln 0.2.0-dev.32.34, mod API 0.2.53, MDK packs 0.2.0-dev.32.34.
 The native checks are measured on client builds 27063612 and 27054636 and dedicated-server builds 27054986 and 26430253.
 Availability still depends on the capability row for the API you use.
 
@@ -105,6 +105,7 @@ Availability still depends on the capability row for the API you use.
 | dev.32.31 | 0.2.51 | dev.32.30 | runtime and launcher only (Enshrouded build 1321983 support: dedicated server 27235125 and game client 27234833 verified build records, sigdb definitions, ShroudForge/kiln.engine exact profiles, lab/mirrored regmaps, VFX binding layout, and mod overrides; no API change) |
 | dev.32.32 | 0.2.51 | dev.32.30 | runtime and launcher only (fix: windowed-mode cursor alignment after display switches without WM_SIZE, native Windows raw-mouse fallback gated via RawMotionGate + RIDEV_NOLEGACY so Pointer Speed and acceleration stay intact, ScopedWindowDpi alignment, SetCursor capture masking, and window-thread SetCapture separation; no API change) |
 | dev.32.33 | 0.2.52 | dev.32.33 | Client equip (`ClientItems.Equip`, `ClientItems.EquipAvailable`, `ClientItems.EquipCapability`, `ClientEquip`, `ClientEquipResult`, `ClientItemsStatus.Equips` / `EquipCommand` / `EquipQueued` / `EquipsSent` / `EquipDetail`; native `kiln.items.client` v2 `status2` / `submit_equip` / `equip_status`, sigdb `items.client_equip`; TestKit `HarnessClientItems`); fixes: RTSS High Vulkan entry stubs, `ui.character_preview` stuck `Waiting` (#167) + waiting-gate diagnostics, launcher live status feed + announcement banners, launcher window position persistence, and "Remove replaced versions" install sidecar cleanup |
+| dev.32.34 | 0.2.53 | dev.32.34 | Enemy health bars (`Ui.EnemyBars`: `Hidden`, `Hide`/`Show`/`ClearHidden`/`IsHidden`, `Live`, `CopyLive`, `TryGetAnchor`, `EnemyBarSnapshot`, `EnemyBarKind`; native `kiln.ui.enemybars` v1, sigdb `ui.enemy_bars`; TestKit `KilnHarness.UiEnemyBars`); damage number hit labels (`DamageLabel`, `DamageNumberEvent.HideLabels`/`HideLabel`/`SetLabelText`/`SetLabelColor`/`HasLabel`/`IsSkillShot`/`IsResisted`, `Ui.DamageNumbers.LabelsHidden`/`LabelsAvailable`/`MaxLabelTextBytes`; native `kiln.ui.damagenumbers` v2); fixes: `DamageNumberEvent.ScreenPosition`/`AgeSeconds` no longer stay 0, `ClientItems.Move`/`Equip` work on joined clients |
 | dev.32.10 | 0.2.38 | dev.32.10 | Skill-point rewards for Shroud Roots, Elixir Wells and level-ups, by data pack; `RegistryStage.Knowledge`, `KnowledgeRewardEntry` and `BalanceEntry.SkillPoints` are experimental registry APIs. Also: generator links open a launcher review, spell/ammo hooks on the updated client, and `MapActionRequest.FindGround` returns a real surface crossing. |
 
 Every API bump since dev.27 was additive: no public member was removed or changed.
