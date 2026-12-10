@@ -2399,11 +2399,11 @@
             "upscale/client.tex.image",
             "upscale/client.tex.width"
           ],
-          "at": "native/services/ui/upscale.cpp:1125"
+          "at": "native/services/ui/upscale.cpp:1115"
         }
       ],
       "evidence": [
-        "native/services/ui/upscale.cpp:1120-1130"
+        "native/services/ui/upscale.cpp:1110-1120"
       ],
       "confidence": "checked",
       "note": "Kiln's upscaler swapped into the game's FSR 3 pass (record and dispatch sites)"
@@ -2460,12 +2460,12 @@
         {
           "symbol": "upscale/client.PassRecord",
           "mode": "steer",
-          "at": "native/services/ui/faces_depth.cpp:338"
+          "at": "native/services/ui/faces_depth.cpp:365"
         },
         {
           "symbol": "upscale/client.CmdExecute",
           "mode": "steer",
-          "at": "native/services/ui/faces_depth.cpp:329"
+          "at": "native/services/ui/faces_depth.cpp:352"
         }
       ],
       "writes": [
@@ -2492,7 +2492,7 @@
             "upscale/client.cmd.type_at",
             "upscale/client.cmd.last"
           ],
-          "at": "native/services/ui/faces_depth.cpp:153"
+          "at": "native/services/ui/faces_depth.cpp:155"
         }
       ],
       "api": [
@@ -2502,7 +2502,7 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/world-faces.json:154",
-        "native/services/ui/faces_depth.cpp:204-216",
+        "native/services/ui/faces_depth.cpp:209-223",
         "native/services/ui/faces.cpp:100",
         "managed/services/Kiln.Ui/UiCapabilities.cs:264",
         "tools/sigport/tests/test_world_faces_depth.py:151-181"

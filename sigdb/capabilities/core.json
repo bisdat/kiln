@@ -1685,7 +1685,7 @@
       "writes": [
         {
           "what": "invokes cataloged game functions via SEH frame dispatch and allows subscribers to modify call arguments, return values, or tap registers within declared write_mask",
-          "at": "native/core/src/services/game_functions_service.cpp:303-314"
+          "at": "native/core/src/services/game_functions_service.cpp:307-318"
         }
       ],
       "api": [
@@ -1696,8 +1696,8 @@
       "evidence": [
         "native/core/abi/services/kiln_gate_functions.h:68",
         "native/core/src/services/game_functions_service.cpp:198-256",
-        "native/core/src/services/game_functions_service.cpp:554-586",
-        "native/core/src/services/game_functions_service.cpp:639"
+        "native/core/src/services/game_functions_service.cpp:561-593",
+        "native/core/src/services/game_functions_service.cpp:647"
       ],
       "confidence": "checked",
       "note": "canonical single-hook multiplexer and SEH call gateway for cataloged game functions (schema/registry/gameFunctions.json); each function and tap checks its own sigdb symbol and capability row before resolving or subscribing"
@@ -2677,14 +2677,14 @@
       "class": 3,
       "inputs": {
         "literals": [
-          "native/core/src/tick.cpp:817 storage.kind byte compared with 0 server, 1 prediction, 2 client (KILN_WORLD_*, kiln_api.h:77-80)"
+          "native/core/src/tick.cpp:821 storage.kind byte compared with 0 server, 1 prediction, 2 client (KILN_WORLD_*, kiln_api.h:77-80)"
         ]
       },
       "hooks": [
         {
           "symbol": "SimStep",
           "mode": "steer",
-          "at": "native/core/src/tick.cpp:902"
+          "at": "native/core/src/tick.cpp:906"
         }
       ],
       "writes": [
@@ -2698,15 +2698,15 @@
             "storage.kind",
             "storage.clock"
           ],
-          "at": "native/core/src/tick.cpp:612"
+          "at": "native/core/src/tick.cpp:616"
         }
       ],
       "evidence": [
-        "native/core/src/tick.cpp:881-906",
-        "native/core/src/tick.cpp:815-821",
-        "native/core/src/tick.cpp:740-774",
-        "native/core/src/tick.cpp:612",
-        "native/core/src/tick.cpp:620"
+        "native/core/src/tick.cpp:885-910",
+        "native/core/src/tick.cpp:819-825",
+        "native/core/src/tick.cpp:744-778",
+        "native/core/src/tick.cpp:616",
+        "native/core/src/tick.cpp:624"
       ],
       "confidence": "checked",
       "note": "the detour passes SimStep its own arguments and returns its result, but it inserts every Pre/Post subscriber and the Gate's writes into the step: steer (the subscribers' own writes are their rows). storage.clock is read unguarded; storage.clock_period optional"
@@ -4560,9 +4560,9 @@
       },
       "evidence": [
         "native/core/src/services/caps.cpp:438-447",
-        "native/services/world/wraps.cpp:961-967",
+        "native/services/world/wraps.cpp:972-978",
         "native/core/src/tick_drain.h:32-41",
-        "native/core/src/tick.cpp:930-932"
+        "native/core/src/tick.cpp:934-936"
       ],
       "confidence": "checked",
       "note": "the core's guarantee about the client world's jobs at its STOPPING (tick::stop_drain, through world.lifecycle's WorldDestroy detour)"
@@ -4584,9 +4584,9 @@
       },
       "evidence": [
         "native/core/src/services/caps.cpp:438-447",
-        "native/services/world/wraps.cpp:961-967",
+        "native/services/world/wraps.cpp:972-978",
         "native/core/src/tick_drain.h:32-41",
-        "native/core/src/tick.cpp:930-932"
+        "native/core/src/tick.cpp:934-936"
       ],
       "confidence": "checked",
       "note": "the core's guarantee about the prediction world's jobs at its STOPPING (tick::stop_drain, through world.lifecycle's WorldDestroy detour)"
@@ -4608,9 +4608,9 @@
       },
       "evidence": [
         "native/core/src/services/caps.cpp:438-447",
-        "native/services/world/wraps.cpp:961-967",
+        "native/services/world/wraps.cpp:972-978",
         "native/core/src/tick_drain.h:32-41",
-        "native/core/src/tick.cpp:930-932"
+        "native/core/src/tick.cpp:934-936"
       ],
       "confidence": "checked",
       "note": "the core's guarantee about the server world's jobs at its STOPPING (tick::stop_drain, through world.lifecycle's WorldDestroy detour)"
