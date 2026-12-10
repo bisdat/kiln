@@ -1,9 +1,11 @@
 //! The tool registry and the one way a tool runs ([`call`]): the data folder's gate (as for the Tauri command the tool
 //! wraps), the confirm rules for destructive tools (`confirm: true` from the agent AND the player's Yes in the launcher),
 //! a time limit, the redaction of every answer, a size cap, and launcher.log for every state-changing call. Each tool
-//! calls the same function its Tauri command calls (mcp/read.rs; the change tools come with M2).
+//! calls the same function its Tauri command calls (mcp/read.rs, mcp/change.rs, mcp/destructive.rs, mcp/package.rs).
 
+use super::confirm::Question;
 use super::host::Host;
+use crate::commands::app::Sink;
 use kiln_manage::{Error, ErrorCode};
 use serde_json::{Value, json};
 use std::future::Future;
@@ -27,11 +29,37 @@ pub struct Ctx {
     pub host: Arc<dyn Host>,
 }
 
+impl Ctx {
+    /// Where the commands a tool runs send their events (`kiln://task` ...): the launcher's window, as for its buttons
+    /// (a test's host without a window: its own list).
+    pub fn sink(&self) -> Sink {
+        match self.host.app() {
+            Some(app) => Sink::App(app),
+            None => {
+                let h = self.host.clone();
+                Sink::Fn(Arc::new(move |event, payload| h.emit(event, payload)))
+            }
+        }
+    }
+
+    /// Asks the player in the launcher (a package not built on this PC, a yes a server's mods need): Ok on Yes, refused
+    /// on No or no answer in time.
+    pub async fn ask_player(&self, tool: &str, q: &Question) -> Result<(), Error> {
+        match super::confirm::ask(self.host.as_ref(), tool, q, super::confirm::timeout()).await {
+            super::confirm::Answer::Yes => Ok(()),
+            super::confirm::Answer::No => Err(Error::new(ErrorCode::Refused, "The player said no in the launcher: nothing was done.")),
+            super::confirm::Answer::TimedOut => {
+                Err(Error::new(ErrorCode::Refused, "The player did not answer the launcher's question in time: nothing was done."))
+            }
+        }
+    }
+}
+
 pub type Answer = Pin<Box<dyn Future<Output = Result<Value, Error>> + Send>>;
 pub type Run = fn(Arc<Ctx>, Value) -> Answer;
-/// A destructive tool's question for the player, from its arguments: (title, details). Err: the arguments name nothing
-/// it could act on (the tool's own error).
-pub type Question = fn(&Value) -> Result<(String, Vec<String>), Error>;
+/// A destructive tool's question for the player, from its arguments (it may look things up: a server's name and folder).
+/// Err: the arguments name nothing it could act on (the tool's own error).
+pub type Ask = fn(Value) -> Pin<Box<dyn Future<Output = Result<Question, Error>> + Send>>;
 
 pub struct ToolDef {
     pub name: &'static str,
@@ -46,12 +74,41 @@ pub struct ToolDef {
     pub gate: &'static str,
     pub run: Run,
     /// Destructive tools: what the confirm popup says.
-    pub question: Option<Question>,
+    pub question: Option<Ask>,
 }
 
-/// Every tool the server lists.
+/// Every tool the server lists, in [`ORDER`].
 pub fn all() -> Vec<ToolDef> {
-    super::read::tools()
+    let mut t = super::read::tools();
+    t.extend(super::change::tools());
+    t.extend(super::package::tools());
+    t.extend(super::destructive::tools());
+    t.sort_by_key(|d| ORDER.iter().position(|n| *n == d.name).unwrap_or(usize::MAX));
+    t
+}
+
+/// The argument a destructive tool's run finds what the player was shown in ([`Question::keep`]); an agent's own value
+/// of it is dropped.
+pub const SHOWN: &str = "__shown";
+
+/// What the player was shown, for a destructive tool's run.
+pub fn shown(args: &Value) -> &Value {
+    args.get(SHOWN).unwrap_or(&Value::Null)
+}
+
+/// The order tools/list gives them in: the read-only tools, the change tools, the destructive tools.
+pub const ORDER: &[&str] = &[
+    "status", "profiles_list", "profile_get", "mods_list", "logs_list", "logs_read", "crash_reports", "diagnose", "servers_list",
+    "server_status", "server_mods", "server_backups", "saves_list", "saves_backups", "updates_check", "task_get",
+    "library_add", "profile_set_mods", "profile_activate", "package_inspect", "package_install", "server_create", "server_start",
+    "server_stop", "server_restart", "server_update", "server_mods_add", "server_mods_sync", "server_backup_create",
+    "server_remove", "server_backup_restore", "saves_restore", "saves_delete", "profile_delete", "library_remove", "pack_uninstall",
+    "server_mods_remove",
+];
+
+/// A tool's answer for a long job: the task id to poll with `task_get`.
+pub fn task(id: String) -> Value {
+    json!({"taskId": id, "next": "Poll task_get with this task_id (wait_s up to 60) for its progress and result."})
 }
 
 /// How long a tool may take (a long job returns a task id at once: `task_get`).
@@ -87,7 +144,10 @@ pub async fn call(ctx: Arc<Ctx>, defs: &[ToolDef], name: &str, args: Value) -> O
     let out = run_checked(ctx, def, args.clone()).await;
     if def.kind != Kind::Read {
         let outcome = match &out {
-            Ok(_) => "done".to_string(),
+            Ok(v) => match v.get("taskId").and_then(Value::as_str) {
+                Some(id) => format!("started task {id}"),
+                None => "done".to_string(),
+            },
             Err(e) => format!("refused or failed: [{}] {}", e.code.as_str(), e.message),
         };
         super::audit::change(def.name, &args, &outcome);
@@ -106,10 +166,11 @@ pub async fn call(ctx: Arc<Ctx>, defs: &[ToolDef], name: &str, args: Value) -> O
     })
 }
 
-async fn run_checked(ctx: Arc<Ctx>, def: &ToolDef, args: Value) -> Result<Value, Error> {
-    if !args.is_object() {
+async fn run_checked(ctx: Arc<Ctx>, def: &ToolDef, mut args: Value) -> Result<Value, Error> {
+    let Some(given) = args.as_object_mut() else {
         return Err(Error::invalid("The arguments must be an object."));
-    }
+    };
+    given.remove(SHOWN);
     if let Some(e) = crate::folder::current().command_refusal(def.gate) {
         return Err(e);
     }
@@ -118,17 +179,12 @@ async fn run_checked(ctx: Arc<Ctx>, def: &ToolDef, args: Value) -> Result<Value,
             return Err(Error::new(ErrorCode::ConsentRequired,
                 format!("{} removes or overwrites something: call it again with \"confirm\": true once the player asked for it; the launcher then asks the player too.", def.name)));
         }
-        let (title, details) = match def.question {
-            Some(q) => q(&args)?,
-            None => (format!("Let the AI assistant run {}", def.name), vec![]),
+        let q = match def.question {
+            Some(q) => q(args.clone()).await?,
+            None => Question::new("generic", &[("tool", def.name)]),
         };
-        match super::confirm::ask(ctx.host.as_ref(), def.name, &title, details, super::confirm::TIMEOUT).await {
-            super::confirm::Answer::Yes => {}
-            super::confirm::Answer::No => return Err(Error::new(ErrorCode::Refused, "The player said no in the launcher.")),
-            super::confirm::Answer::TimedOut => {
-                return Err(Error::new(ErrorCode::Refused, "The player did not answer the launcher's question in time: nothing was done."));
-            }
-        }
+        ctx.ask_player(def.name, &q).await?;
+        args[SHOWN] = q.keep;
     }
     match tokio::time::timeout(TIME_LIMIT, (def.run)(ctx, args)).await {
         Ok(r) => r,

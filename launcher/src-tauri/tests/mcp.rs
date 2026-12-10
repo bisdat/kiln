@@ -1,8 +1,10 @@
 //! The launcher's MCP server (crate::mcp, docs/kiln/launcher/mcp.md) end to end, in a process of its own: a scratch data
 //! folder, home, Steam root and config folders (set before anything reads them), a server folder known as a game with
-//! logs full of things a log must never hand out, a library, a profile, a local and a rented server. The server runs on
-//! 127.0.0.1 as the launcher runs it; requests are plain HTTP/1.1 over a socket; `--mcp` runs as the real binary (on
-//! Windows as a GUI-subsystem copy, as the release exe is).
+//! logs full of things a log must never hand out, a game client with saves, a library, a profile, local servers (one
+//! without its exe, one Steam updates, one to remove) and a rented one. The server runs on 127.0.0.1 as the launcher
+//! runs it; requests are plain HTTP/1.1 over a socket; `--mcp` runs as the real binary (on Windows as a GUI-subsystem
+//! copy, as the release exe is). Nothing here starts a game or a server, downloads anything or runs an .exe path on
+//! Linux; the scratch folder goes when the process ends.
 
 use kiln_launcher_lib::mcp::{self, Host};
 use kiln_manage::paths::DataDirs;
@@ -25,6 +27,13 @@ struct Fx {
     data: DataDirs,
     home: PathBuf,
     game_id: String,
+    /// A game client (enshrouded.exe, Kiln's folder, saves in the scratch Steam root).
+    client_id: String,
+    client: PathBuf,
+    /// Its save file.
+    save: PathBuf,
+    /// The local server `lab`'s folder.
+    lab: PathBuf,
 }
 
 fn put(p: &Path, text: &str) {
@@ -45,16 +54,20 @@ fn noisy_log(home: &Path) -> String {
     )
 }
 
-/// The fixture, once per process (the environment is set before anything in the launcher reads it).
+/// The fixture, once per process (the environment is set before anything in the launcher reads it). Its scratch folder
+/// goes when the process ends ([`remove_at_exit`]); one an earlier run left (it was killed) goes now.
 fn fx() -> &'static Fx {
     static FX: OnceLock<Fx> = OnceLock::new();
     FX.get_or_init(|| {
-        let root = std::env::temp_dir().join(format!("kiln-launcher-mcp-{}", std::process::id()));
+        sweep_old_scratch();
+        let root = std::env::temp_dir().join(format!("{SCRATCH}{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        remove_at_exit(&root);
         let home = root.join("home").join(USER);
         let data = DataDirs::at(home.join(".local/share/Kiln"));
         std::fs::create_dir_all(&data.root).unwrap();
-        std::fs::create_dir_all(root.join("steam")).unwrap();
+        // a Steam root (it has steamapps/): the client's saves are in its userdata
+        std::fs::create_dir_all(root.join("steam").join("steamapps")).unwrap();
         // SAFETY: the first thing this test process does, before the launcher or any thread reads these.
         unsafe {
             for (k, v) in [
@@ -89,19 +102,39 @@ fn fx() -> &'static Fx {
         for (name, manifest) in [
             ("glow", r#"{"id": "lantern-glow", "version": "1.9.0", "apiVersion": "0.2", "updates": {"provider": "github", "repository": "example-org/lantern-glow"}}"#),
             ("local", r#"{"id": "local-tweaks", "version": "0.4.0", "apiVersion": "0.2"}"#),
+            ("trash", r#"{"id": "trash-mod", "version": "0.1.0", "apiVersion": "0.2"}"#),
         ] {
             put(&root.join("src").join(name).join("kiln.mod.json"), manifest);
             folders.push(root.join("src").join(name));
         }
         kiln_manage::library::import(&data, &folders, &mut kiln_manage::task::NoProgress).unwrap();
         kiln_manage::profile::create(&data, "Main", None).unwrap();
-        // a local server (the Windows runner's record) and a rented one
+        // a mod folder the Library does not have yet (library_add)
+        put(&root.join("src/extra/kiln.mod.json"), r#"{"id": "extra-lights", "version": "1.0.0", "apiVersion": "0.2"}"#);
+        // a game client with Kiln's folder, and its saves in the scratch Steam root
+        let client = home.join("Games").join("Enshrouded");
+        put(&client.join("enshrouded.exe"), "MZ not a real exe");
+        put(&client.join("kiln/logs/kiln.log"), "client\n");
+        let save = root.join("steam/userdata/12345678/1203620/remote/character0.ksd");
+        put(&save, "save-1");
+        let c = kiln_manage::game::add_with(&data, &client, &[]).unwrap();
+        // local servers (the Windows runner's records): lab, bare (no enshrouded_server.exe: a start stops there), doomed
+        // (server_remove deletes it); steamy (Steam updates it itself); and a rented one
         let srv = home.join("Servers").join("lab");
         put(&srv.join("enshrouded_server.exe"), "MZ");
         put(&srv.join("logs/enshrouded_server.log"), &noisy_log(&home));
         put(&srv.join("kiln/logs/kiln.log"), &noisy_log(&home));
+        put(&srv.join("savegame/3ad85aea"), "world-1");
+        let bare = home.join("Servers").join("bare");
+        put(&bare.join("kiln/logs/kiln.log"), "bare\n");
+        let doomed = home.join("Servers").join("doomed");
+        put(&doomed.join("enshrouded_server.exe"), "MZ");
+        put(&doomed.join("savegame/world"), "doomed");
+        let steamy = home.join("Servers").join("steamy");
+        put(&steamy.join("enshrouded_server.exe"), "MZ");
         use kiln_manage::server::instance::{InstanceKind, ServerInstance, ServerRunner};
-        for (id, runner, dir) in [("lab", ServerRunner::Windows, Some(srv.clone())), ("rented", ServerRunner::Rented, None)] {
+        for (id, runner, dir) in [("lab", ServerRunner::Windows, Some(srv.clone())), ("rented", ServerRunner::Rented, None),
+            ("bare", ServerRunner::Windows, Some(bare)), ("doomed", ServerRunner::Windows, Some(doomed)), ("steamy", ServerRunner::Steam, Some(steamy))] {
             let i = ServerInstance {
                 id: id.into(), name: format!("{id} server"), kind: InstanceKind::Local, dir, port: 15636, query_port: 15637, wine: None,
                 policy: "ask".into(), source: "launcher".into(), remote: None, runner, prefix: None, backup_dir: None, kilnctl: None,
@@ -109,8 +142,45 @@ fn fx() -> &'static Fx {
             };
             put(&data.root.join("servers").join(format!("{id}.json")), &serde_json::to_string(&i).unwrap());
         }
-        Fx { root, data, home, game_id: g.id }
+        Fx { root, data, home, game_id: g.id, client_id: c.id, client, save, lab: srv }
     })
+}
+
+/// The scratch folders' names: `<temp>/kiln-launcher-mcp-<pid>`.
+const SCRATCH: &str = "kiln-launcher-mcp-";
+
+/// Removes `dir` when the process ends: the C runtime's exit handlers run after the last test (libtest ends with
+/// `exit`), on Linux, macOS and Windows alike.
+fn remove_at_exit(dir: &Path) {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    if DIR.set(dir.to_path_buf()).is_err() {
+        return;
+    }
+    unsafe extern "C" {
+        fn atexit(f: extern "C" fn()) -> std::ffi::c_int;
+    }
+    extern "C" fn remove() {
+        if let Some(d) = DIR.get() {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+    // SAFETY: atexit takes a plain function pointer; `remove` touches only the static above.
+    unsafe {
+        atexit(remove);
+    }
+}
+
+/// Scratch folders of earlier runs whose process is gone (one that was killed before its exit handlers ran).
+fn sweep_old_scratch() {
+    for e in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(pid) = name.strip_prefix(SCRATCH).and_then(|p| p.parse::<u32>().ok())
+            && pid != std::process::id()
+            && !kiln_manage::proc::alive(pid)
+        {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 /// The tests share the process's one server: one at a time.
@@ -237,6 +307,73 @@ fn call(port: u16, token: &str, name: &str, args: Value) -> (String, bool) {
     (text, r["result"]["isError"] == true)
 }
 
+/// The next question the launcher asks (a `kiln://mcp-confirm` ask newer than `seen` asks), answered Yes or No by the
+/// player; None: nobody answers (it times out). Returns the question.
+fn answer(host: &Arc<TestHost>, yes: Option<bool>) -> std::thread::JoinHandle<Value> {
+    let h = host.clone();
+    let before = asks(host);
+    std::thread::spawn(move || {
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            let seen: Vec<Value> = h.seen(mcp::confirm::EVENT).into_iter().filter(|a| a["state"] == "ask").collect();
+            if seen.len() > before {
+                let a = seen[before].clone();
+                let id = a["id"].as_str().unwrap().to_string();
+                if let Some(yes) = yes {
+                    // the page's click, once the question is open
+                    while !mcp::confirm::pending().iter().any(|p| p.id == id) {
+                        assert!(Instant::now() < until, "the question was never open");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    mcp::confirm::answer(&id, yes).unwrap();
+                }
+                return a;
+            }
+            assert!(Instant::now() < until, "no question came");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    })
+}
+
+/// How many questions the launcher asked so far.
+fn asks(host: &TestHost) -> usize {
+    host.seen(mcp::confirm::EVENT).iter().filter(|a| a["state"] == "ask").count()
+}
+
+/// The task a tool started (its answer's taskId), waited for until it ended: the task.
+fn finished(port: u16, token: &str, answer: &str) -> Value {
+    let v: Value = serde_json::from_str(answer).unwrap_or_else(|e| panic!("{e}: {answer}"));
+    let id = v["taskId"].as_str().unwrap_or_else(|| panic!("no taskId: {answer}")).to_string();
+    let until = Instant::now() + Duration::from_secs(120);
+    loop {
+        let (t, err) = call(port, token, "task_get", json!({"task_id": id, "wait_s": 30}));
+        assert!(!err, "{t}");
+        let t: Value = serde_json::from_str(&t).unwrap();
+        if t["state"] != "running" && t["state"] != "queued" {
+            return t;
+        }
+        assert!(Instant::now() < until, "task {id} still runs: {t}");
+    }
+}
+
+/// A short question timeout while it lives (the player's 2 minutes again after).
+struct ShortAnswers;
+impl ShortAnswers {
+    fn new(ms: u64) -> ShortAnswers {
+        mcp::confirm::set_timeout_for_tests(Duration::from_millis(ms));
+        ShortAnswers
+    }
+}
+impl Drop for ShortAnswers {
+    fn drop(&mut self) {
+        mcp::confirm::set_timeout_for_tests(mcp::confirm::TIMEOUT);
+    }
+}
+
+fn launcher_log(f: &Fx) -> String {
+    std::fs::read_to_string(f.data.logs().join("launcher.log")).unwrap_or_default()
+}
+
 fn connects(port: u16) -> bool {
     TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(500)).is_ok()
 }
@@ -356,18 +493,24 @@ fn every_request_needs_the_token_the_host_and_no_browser() {
     let v = r.rpc();
     assert_eq!(v["result"]["serverInfo"]["name"], "kiln-launcher", "{v}");
     assert!(v["result"]["instructions"].as_str().unwrap().contains("status"));
-    // the tools: every one read-only in v1, none destructive, none touching the game's launch or accounts
+    // the tools: read-only, change and destructive ones; none touching the game's launch, accounts or raw admin calls
     let list = rpc(port, &token, "tools/list", json!({}));
     let tools = list["result"]["tools"].as_array().unwrap_or_else(|| panic!("{list}"));
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["status", "profiles_list", "profile_get", "mods_list", "logs_list", "logs_read", "crash_reports", "diagnose", "servers_list",
-        "server_status", "server_mods", "server_backups", "saves_list", "updates_check", "task_get"]);
+    assert_eq!(names, READ.iter().chain(CHANGE).chain(DESTRUCTIVE).copied().collect::<Vec<_>>());
     for t in tools {
-        assert_eq!(t["annotations"]["readOnlyHint"], true, "{t}");
-        assert_eq!(t["annotations"]["destructiveHint"], false, "{t}");
+        let name = t["name"].as_str().unwrap();
+        assert_eq!(t["annotations"]["readOnlyHint"], READ.contains(&name), "{t}");
+        assert_eq!(t["annotations"]["destructiveHint"], DESTRUCTIVE.contains(&name), "{t}");
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
+        // a destructive tool takes `confirm`
+        assert_eq!(t["inputSchema"]["properties"]["confirm"].is_object(), DESTRUCTIVE.contains(&name), "{t}");
+        for never in ["admin", "launch", "play", "nexus", "login", "password", "secret"] {
+            assert!(!name.contains(never), "{name}");
+        }
     }
-    assert_eq!(tools.iter().filter(|t| t["annotations"]["openWorldHint"] == true).count(), 1, "only updates_check reaches the internet");
+    let open: Vec<&str> = tools.iter().filter(|t| t["annotations"]["openWorldHint"] == true).map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(open, ["updates_check", "server_create", "server_update"], "what reaches the internet: mod sources, SteamCMD");
     let unknown = rpc(port, &token, "tools/call", json!({"name": "admin_call", "arguments": {}}));
     assert!(unknown["error"].is_object(), "{unknown}");
     // Rotate: the old token is refused at once, the new one (in the file) works
@@ -395,7 +538,7 @@ fn every_read_tool_answers_redacted() {
     };
     let status = ok("status", json!({}));
     let sv: Value = serde_json::from_str(&status).unwrap();
-    assert_eq!(sv["games"][0]["id"], g, "{status}");
+    assert!(sv["games"].as_array().unwrap().iter().any(|x| x["id"] == g), "{status}");
     assert!(status.contains("<home>"), "the paths say <home>: {status}");
     assert_eq!(sv["launcher"]["version"], "0.2.0-dev.32.35");
     assert!(sv["servers"].as_array().unwrap().iter().any(|s| s["id"] == "lab" && s["thisPc"] == true), "{status}");
@@ -453,6 +596,9 @@ fn every_read_tool_answers_redacted() {
     // saves: a server folder has none of the client's slots, but the call answers through the command all the same
     let (saves, _) = call(port, &token, "saves_list", json!({"game_id": g}));
     assert_redacted("saves_list", &saves, f, &token);
+    // the client's slots and its save backups (what saves_restore and saves_delete take)
+    assert!(ok("saves_list", json!({"game_id": f.client_id})).contains("character0"));
+    assert!(ok("saves_backups", json!({"game_id": f.client_id})).starts_with('['));
     // the mod update check, offline: what is remembered, and the launcher's pages hear it
     let u = ok("updates_check", json!({"offline": true}));
     assert!(u.contains("lantern-glow"), "{u}");
@@ -482,7 +628,10 @@ fn a_destructive_tool_needs_confirm_and_the_players_yes() {
             RAN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(json!({"removed": a["what"]}))
         }),
-        question: Some(|a| Ok((format!("Remove {}", a["what"].as_str().unwrap_or("?")), vec![format!("{}/x", std::env::var("HOME").unwrap())]))),
+        question: Some(|a| Box::pin(async move {
+            Ok(mcp::confirm::Question::new("server_remove", &[("server", a["what"].as_str().unwrap_or("?"))])
+                .line("folder", &[("path", &format!("{}/x", std::env::var("HOME").unwrap()))]))
+        })),
     };
     let host = Arc::new(TestHost::default());
     let port = mcp::start_with(host.clone(), &f.data, vec![fake]).unwrap();
@@ -494,32 +643,22 @@ fn a_destructive_tool_needs_confirm_and_the_players_yes() {
     assert!(err && t.contains("consent_required") && t.contains("\"confirm\": true"), "{t}");
     assert!(host.seen(mcp::confirm::EVENT).is_empty());
     // confirm: the launcher asks; the player says no, then yes
-    let answer = |yes: bool| {
-        let h = host.clone();
-        std::thread::spawn(move || {
-            let until = Instant::now() + Duration::from_secs(20);
-            loop {
-                if let Some(a) = h.seen(mcp::confirm::EVENT).iter().rev().find(|a| a["state"] == "ask") {
-                    let id = a["id"].as_str().unwrap().to_string();
-                    if mcp::confirm::pending().iter().any(|p| p.id == id) {
-                        mcp::confirm::answer(&id, yes).unwrap();
-                        return a.clone();
-                    }
-                }
-                assert!(Instant::now() < until, "no question came");
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        })
-    };
-    let no = answer(false);
+    let no = answer(&host, Some(false));
     let (t, err) = call(port, &token, "test_remove", json!({"what": "lab", "confirm": true}));
     let asked = no.join().unwrap();
     assert!(err && t.contains("said no"), "{t}");
-    assert_eq!(asked["title"], "Remove lab");
+    assert_eq!(asked["title"], "Remove the server lab from the launcher?");
     assert_eq!(asked["tool"], "test_remove");
+    // the page's own words: the key and values, the lines, when it stops waiting
+    assert_eq!(asked["key"], "server_remove");
+    assert_eq!(asked["args"]["server"], "lab");
+    assert_eq!(asked["lines"][0]["key"], "folder");
+    assert_eq!(asked["details"][0], format!("Folder: {}/x", std::env::var("HOME").unwrap()));
+    let left = asked["expiresAt"].as_u64().unwrap() as i64 - std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    assert!(left > 100_000 && left <= 120_000, "{left}");
     assert_eq!(RAN.load(std::sync::atomic::Ordering::SeqCst), 0);
     assert!(host.seen(mcp::confirm::EVENT).iter().any(|e| e["state"] == "gone"));
-    let yes = answer(true);
+    let yes = answer(&host, Some(true));
     let (t, err) = call(port, &token, "test_remove", json!({"what": "lab", "confirm": true}));
     yes.join().unwrap();
     assert!(!err && t.contains("\"removed\": \"lab\""), "{t}");
@@ -529,12 +668,13 @@ fn a_destructive_tool_needs_confirm_and_the_players_yes() {
     let log = std::fs::read_to_string(f.data.logs().join("launcher.log")).unwrap();
     assert!(log.contains("tool test_remove {\"confirm\":true,\"what\":\"lab\"}: done"), "{log}");
     assert!(log.contains("tool test_remove {\"what\":\"lab\"}: refused or failed: [consent_required]"), "{log}");
-    assert!(log.contains("test_remove: the player was asked \"Remove lab\": no"), "{log}");
-    assert!(log.contains("test_remove: the player was asked \"Remove lab\": yes"), "{log}");
+    assert!(log.contains("test_remove: the player was asked \"Remove the server lab from the launcher?\": no"), "{log}");
+    assert!(log.contains("test_remove: the player was asked \"Remove the server lab from the launcher?\": yes"), "{log}");
     mcp::stop(None, false);
     // nobody answers: no
     let h = TestHost::default();
-    let a = tauri::async_runtime::block_on(mcp::confirm::ask(&h, "test_remove", "Remove lab", vec![], Duration::from_millis(200)));
+    let q = mcp::confirm::Question::new("server_remove", &[("server", "lab")]);
+    let a = tauri::async_runtime::block_on(mcp::confirm::ask(&h, "test_remove", &q, Duration::from_millis(200)));
     assert_eq!(a, mcp::confirm::Answer::TimedOut);
     assert!(mcp::confirm::pending().is_empty());
 }
@@ -574,7 +714,7 @@ fn the_stdio_bridge_relays_and_says_when_the_launcher_is_off() {
     writeln!(stdin, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
     let list = ask(&mut stdin, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
     assert_eq!(list["id"], 2);
-    assert_eq!(list["result"]["tools"].as_array().map(Vec::len), Some(15), "{list}");
+    assert_eq!(list["result"]["tools"].as_array().map(Vec::len), Some(READ.len() + CHANGE.len() + DESTRUCTIVE.len()), "{list}");
     let st = ask(&mut stdin, json!({"jsonrpc": "2.0", "id": "three", "method": "tools/call", "params": {"name": "status", "arguments": {}}}));
     assert_eq!(st["id"], "three");
     assert!(st["result"]["content"][0]["text"].as_str().unwrap().contains(&f.game_id), "{st}");
@@ -616,4 +756,395 @@ fn bridge_exe(f: &Fx) -> PathBuf {
     let gui = f.root.join("kiln-launcher-gui.exe");
     std::fs::write(&gui, b).unwrap();
     gui
+}
+
+// ---------------------------------------------------------------- M2: the change and destructive tools
+
+/// The tools, as tools/list gives them.
+const READ: &[&str] = &["status", "profiles_list", "profile_get", "mods_list", "logs_list", "logs_read", "crash_reports", "diagnose",
+    "servers_list", "server_status", "server_mods", "server_backups", "saves_list", "saves_backups", "updates_check", "task_get"];
+const CHANGE: &[&str] = &["library_add", "profile_set_mods", "profile_activate", "package_inspect", "package_install", "server_create",
+    "server_start", "server_stop", "server_restart", "server_update", "server_mods_add", "server_mods_sync", "server_backup_create"];
+const DESTRUCTIVE: &[&str] = &["server_remove", "server_backup_restore", "saves_restore", "saves_delete", "profile_delete", "library_remove",
+    "pack_uninstall", "server_mods_remove"];
+
+fn library_has(f: &Fx, id: &str) -> bool {
+    kiln_manage::library::list(&f.data, None).unwrap().iter().any(|e| e.id == id)
+}
+
+fn server_mods(id: &str) -> Vec<kiln_manage::server::ServerMod> {
+    kiln_manage::server::control::mods(&kiln_manage::server::instance::get(id).unwrap()).unwrap()
+}
+
+fn profile_id(f: &Fx, name: &str) -> String {
+    kiln_manage::profile::list(&f.data).unwrap().into_iter().find(|p| p.name == name).unwrap_or_else(|| panic!("no profile {name}")).id
+}
+
+/// A profile named `name` with lantern-glow in it (packs are built from it), made once.
+fn packed_profile(f: &Fx, name: &str) -> String {
+    if let Some(p) = kiln_manage::profile::list(&f.data).unwrap().into_iter().find(|p| p.name == name) {
+        return p.id;
+    }
+    let mut p = kiln_manage::profile::create(&f.data, name, None).unwrap();
+    let e = kiln_manage::library::list(&f.data, None).unwrap().into_iter().find(|e| e.id == "lantern-glow").unwrap();
+    p.mods.kiln.push(kiln_manage::profile::ProfileMod { id: e.id, version: e.versions[0].version.clone(), hash: e.versions[0].hash.clone(), enabled: true });
+    kiln_manage::profile::save(&f.data, &p).unwrap().id
+}
+
+/// Each change tool runs the function its button runs (the effect shows in the fixture, or the refusal comes from inside
+/// that function), long ones as a launcher task (`kiln://task`), and each call is a line in launcher.log.
+#[test]
+fn every_change_tool_runs_the_buttons_code_and_is_logged() {
+    let f = fx();
+    let _s = serial();
+    let (host, port, token) = on(f);
+    let ok = |name: &str, args: Value| -> String {
+        let (text, err) = call(port, &token, name, args.clone());
+        assert!(!err, "{name} {args}: {text}");
+        assert_redacted(name, &text, f, &token);
+        text
+    };
+    let done = |name: &str, args: Value| -> Value {
+        let t = finished(port, &token, &ok(name, args.clone()));
+        assert_eq!(t["state"], "done", "{name} {args}: {t}");
+        t
+    };
+    let failed = |name: &str, args: Value, why: &str| {
+        let t = finished(port, &token, &ok(name, args.clone()));
+        assert_eq!(t["state"], "failed", "{name} {args}: {t}");
+        assert!(t["error"]["message"].as_str().unwrap_or_default().contains(why), "{name}: {t}");
+    };
+    let tasks_before = host.seen("kiln://task").len();
+
+    // library_add: a folder from this PC is not a build Kiln knows: the player says yes in the launcher, then the
+    // simple flow's task imports it
+    let extra = f.root.join("src/extra").display().to_string();
+    let yes = answer(&host, Some(true));
+    let t = ok("library_add", json!({"game_id": f.client_id, "paths": [extra]}));
+    let asked = yes.join().unwrap();
+    assert_eq!(asked["key"], "library_add", "{asked}");
+    assert!(asked["lines"].as_array().unwrap().iter().any(|l| l["key"] == "notBuiltHere"), "{asked}");
+    assert!(asked["lines"].as_array().unwrap().iter().any(|l| l["key"] == "from" && l["args"]["path"] == extra.as_str()), "{asked}");
+    assert_eq!(finished(port, &token, &t)["state"], "done");
+    assert!(library_has(f, "extra-lights"));
+    // a .kilnpack is Crucible's, never a Library import
+    let (t, err) = call(port, &token, "library_add", json!({"game_id": f.client_id, "paths": [f.root.join("x.kilnpack").display().to_string()]}));
+    assert!(err && t.contains("package_install"), "{t}");
+
+    // profile_set_mods: what the profile page's save does (profile_save)
+    let main = profile_id(f, "Main");
+    let p = ok("profile_set_mods", json!({"profile_id": main, "mods": [{"id": "lantern-glow", "enabled": false}, {"id": "local-tweaks"}]}));
+    let saved = kiln_manage::profile::get(&f.data, &main).unwrap();
+    assert!(saved.mods.kiln.iter().any(|m| m.id == "lantern-glow" && !m.enabled), "{p}");
+    assert!(saved.mods.kiln.iter().any(|m| m.id == "local-tweaks" && m.enabled), "{p}");
+    ok("profile_set_mods", json!({"profile_id": main, "mods": [{"id": "lantern-glow", "enabled": true}, {"id": "local-tweaks", "remove": true}]}));
+    let saved = kiln_manage::profile::get(&f.data, &main).unwrap();
+    assert!(saved.mods.kiln.iter().any(|m| m.id == "lantern-glow" && m.enabled));
+    assert!(!saved.mods.kiln.iter().any(|m| m.id == "local-tweaks"));
+    let (t, err) = call(port, &token, "profile_set_mods", json!({"profile_id": main, "mods": [{"id": "no-such-mod"}]}));
+    assert!(err && t.contains("no-such-mod"), "{t}");
+
+    // profile_activate: the game's profile.json is written
+    let a = ok("profile_activate", json!({"profile_id": main, "game_id": f.client_id}));
+    assert!(a.contains("\"generation\""), "{a}");
+    assert_eq!(kiln_manage::profile::read_game_profile(&f.client).unwrap().unwrap().id, main);
+
+    // the server tools: through the server page's commands, each a task; none of these starts a program or downloads
+    failed("server_create", json!({"name": "Made by a test", "dir": f.root.join("made").display().to_string(), "port": 80}), "below 1024");
+    failed("server_start", json!({"server_id": "bare"}), "has no enshrouded_server.exe");
+    done("server_stop", json!({"server_id": "lab"}));
+    failed("server_restart", json!({"server_id": "bare"}), "has no enshrouded_server.exe");
+    failed("server_update", json!({"server_id": "steamy"}), "Steam updates this server itself");
+    for (tool, args) in [("server_start", json!({"server_id": "rented"})), ("server_update", json!({"server_id": "rented"})),
+        ("server_mods_add", json!({"server_id": "rented", "mods": [{"id": "local-tweaks"}]}))] {
+        let (text, err) = call(port, &token, tool, args);
+        assert!(err && text.contains("remote or rented"), "{tool}: {text}");
+    }
+    done("server_mods_add", json!({"server_id": "lab", "mods": [{"id": "local-tweaks"}]}));
+    assert!(server_mods("lab").iter().any(|m| m.id == "local-tweaks"));
+    // sync: lantern-glow only (local-tweaks goes into the launcher's backups)
+    done("server_mods_sync", json!({"server_id": "lab", "mods": [{"id": "lantern-glow"}]}));
+    let mods = server_mods("lab");
+    assert!(mods.iter().any(|m| m.id == "lantern-glow") && !mods.iter().any(|m| m.id == "local-tweaks"), "{mods:?}");
+    let before = kiln_manage::server::backup::list(&kiln_manage::server::instance::get("lab").unwrap()).unwrap().len();
+    done("server_backup_create", json!({"server_id": "lab"}));
+    assert_eq!(kiln_manage::server::backup::list(&kiln_manage::server::instance::get("lab").unwrap()).unwrap().len(), before + 1);
+
+    // the window hears what its buttons would make it hear: the tasks
+    assert!(host.seen("kiln://task").len() >= tasks_before + 10, "{:?}", host.seen("kiln://task").len());
+    // launcher.log: one line per call, a task's id with it
+    let log = launcher_log(f);
+    for tool in ["library_add", "profile_set_mods", "profile_activate", "server_create", "server_start", "server_stop", "server_restart",
+        "server_update", "server_mods_add", "server_mods_sync", "server_backup_create"] {
+        assert!(log.lines().any(|l| l.contains(&format!("mcp: tool {tool} {{")) && (l.contains(": started task ") || l.ends_with(": done"))),
+            "no line for {tool}:\n{log}");
+    }
+    assert!(log.contains("library_add: the player was asked"), "{log}");
+    mcp::stop(None, false);
+}
+
+/// Every destructive tool: refused without `confirm: true` (nothing asked), refused when the player says No or does not
+/// answer in time (nothing changed), and done through its button's function on Yes.
+#[test]
+fn every_destructive_tool_needs_confirm_and_the_players_yes_and_runs_on_yes() {
+    use kiln_manage::server::instance;
+    let f = fx();
+    let _s = serial();
+    let (host, port, token) = on(f);
+    let d = &f.data;
+    let client = kiln_manage::game::known(d).unwrap().into_iter().find(|g| g.id == f.client_id).unwrap();
+    let lab = instance::get("lab").unwrap();
+    fn read(p: &Path) -> String {
+        std::fs::read_to_string(p).unwrap_or_default()
+    }
+
+    // what each one acts on
+    let world = f.lab.join("savegame/3ad85aea");
+    std::fs::write(&world, "world-1").unwrap();
+    let srv_backup = kiln_manage::server::backup::create(&lab, &mut kiln_manage::task::NoProgress).unwrap().name;
+    std::fs::write(&world, "world-2").unwrap();
+    std::fs::write(&f.save, "save-1").unwrap();
+    let restore_id = kiln_manage::saves::backup(d, &client, kiln_manage::saves::BackupReason::Manual, Some("before the test")).unwrap().id;
+    std::fs::write(&f.save, "save-2").unwrap();
+    let delete_id = kiln_manage::saves::backup(d, &client, kiln_manage::saves::BackupReason::Manual, Some("to delete")).unwrap().id;
+    let spare = kiln_manage::profile::create(d, "Spare", None).unwrap().id;
+    let packed = packed_profile(f, "Packed");
+    let built = kiln_manage::modpack::pack::build(d, &serde_json::from_value(json!({"profile": packed, "id": "to-uninstall", "name": "To uninstall", "version": "1.0.0"})).unwrap(),
+        &f.root.join("packs"), &mut kiln_manage::task::NoProgress).unwrap();
+    let request: kiln_manage::modpack::pack::InstallRequest = serde_json::from_value(json!({"source": {"path": built.file}, "consent": true})).unwrap();
+    let pack_pid = kiln_manage::modpack::pack::install(d, None, &request, &mut kiln_manage::task::NoProgress).unwrap().profile.id;
+    let tweaks = kiln_manage::library::list(d, None).unwrap().into_iter().find(|e| e.id == "local-tweaks").unwrap();
+    let r = kiln_manage::library::LibraryRef { kind: tweaks.kind, id: tweaks.id.clone(), version: tweaks.versions[0].version.clone(), hash: tweaks.versions[0].hash.clone() };
+    kiln_manage::server::add::add_with(d, &lab, &[r], Default::default(), &mut kiln_manage::task::NoProgress).unwrap();
+    let folder = server_mods("lab").into_iter().find(|m| m.id == "local-tweaks").unwrap().folder;
+    let doomed = instance::get("doomed").unwrap().dir.unwrap();
+
+    type Check = Box<dyn Fn() -> bool>;
+    let cases: Vec<(&str, Value, &str, Check, Check)> = vec![
+        ("server_remove", json!({"server_id": "doomed", "delete_files": true}), "server_remove_files",
+            Box::new({ let p = doomed.clone(); move || instance::get("doomed").is_ok() && p.is_dir() }),
+            Box::new({ let p = doomed.clone(); move || instance::get("doomed").is_err() && !p.exists() })),
+        ("server_backup_restore", json!({"server_id": "lab", "name": srv_backup}), "server_backup_restore",
+            Box::new({ let w = world.clone(); move || read(&w) == "world-2" }), Box::new({ let w = world.clone(); move || read(&w) == "world-1" })),
+        ("saves_restore", json!({"game_id": f.client_id, "backup_id": restore_id}), "saves_restore",
+            Box::new(|| read(&f.save) == "save-2"), Box::new(|| read(&f.save) == "save-1")),
+        ("saves_delete", json!({"game_id": f.client_id, "backup_id": delete_id}), "saves_delete",
+            Box::new({ let (c, id) = (client.clone(), delete_id.clone()); move || kiln_manage::saves::backups(d, &c).unwrap().iter().any(|b| b.id == id) }),
+            Box::new({ let (c, id) = (client.clone(), delete_id.clone()); move || !kiln_manage::saves::backups(d, &c).unwrap().iter().any(|b| b.id == id) })),
+        ("profile_delete", json!({"profile_id": spare}), "profile_delete",
+            Box::new({ let p = spare.clone(); move || kiln_manage::profile::get(d, &p).is_ok() }),
+            Box::new({ let p = spare.clone(); move || kiln_manage::profile::get(d, &p).is_err() })),
+        ("library_remove", json!({"id": "trash-mod"}), "library_remove", Box::new(|| library_has(f, "trash-mod")), Box::new(|| !library_has(f, "trash-mod"))),
+        ("pack_uninstall", json!({"profile_id": pack_pid}), "pack_uninstall",
+            Box::new({ let p = pack_pid.clone(); move || kiln_manage::profile::get(d, &p).is_ok() }),
+            Box::new({ let p = pack_pid.clone(); move || kiln_manage::profile::get(d, &p).is_err() })),
+        ("server_mods_remove", json!({"server_id": "lab", "mods": [{"folder": folder}]}), "server_mods_remove",
+            Box::new(|| server_mods("lab").iter().any(|m| m.id == "local-tweaks")), Box::new(|| !server_mods("lab").iter().any(|m| m.id == "local-tweaks"))),
+    ];
+    assert_eq!(cases.iter().map(|c| c.0).collect::<Vec<_>>(), DESTRUCTIVE, "every destructive tool has its case");
+    for (tool, args, key, untouched, changed) in &cases {
+        assert!(untouched(), "{tool}: the fixture is not as the case needs");
+        // no confirm: refused, nothing asked
+        let n = asks(&host);
+        let (t, err) = call(port, &token, tool, args.clone());
+        assert!(err && t.contains("consent_required") && t.contains("\"confirm\": true"), "{tool}: {t}");
+        assert_eq!(asks(&host), n, "{tool} asked without confirm");
+        let mut with = args.clone();
+        with["confirm"] = true.into();
+        // No
+        let no = answer(&host, Some(false));
+        let (t, err) = call(port, &token, tool, with.clone());
+        let asked = no.join().unwrap();
+        assert!(err && t.contains("said no"), "{tool}: {t}");
+        assert_eq!(asked["key"], *key, "{tool}: {asked}");
+        assert_eq!(asked["tool"], *tool);
+        assert!(!asked["title"].as_str().unwrap().starts_with("title."), "{tool}: an English title: {asked}");
+        assert!(untouched(), "{tool} ran after No");
+        // no answer in time
+        {
+            let _short = ShortAnswers::new(300);
+            let none = answer(&host, None);
+            let (t, err) = call(port, &token, tool, with.clone());
+            none.join().unwrap();
+            assert!(err && t.contains("did not answer"), "{tool}: {t}");
+        }
+        assert!(untouched(), "{tool} ran without an answer");
+        // Yes
+        let yes = answer(&host, Some(true));
+        let (t, err) = call(port, &token, tool, with.clone());
+        yes.join().unwrap();
+        assert!(!err, "{tool}: {t}");
+        if t.contains("\"taskId\"") {
+            let task = finished(port, &token, &t);
+            assert_eq!(task["state"], "done", "{tool}: {task}");
+        }
+        assert!(changed(), "{tool} did not run on Yes: {t}");
+        assert!(launcher_log(f).contains(&format!("{tool}: the player was asked")), "{tool}");
+    }
+    mcp::stop(None, false);
+}
+
+/// A package not built on this PC always asks the player (also with the agent's consent); one built here (a version Pack
+/// Studio kept) installs on the agent's consent alone. A .kiln has no such record: it always asks.
+#[test]
+fn a_package_from_another_pc_always_asks_and_an_own_build_does_not() {
+    let f = fx();
+    let _s = serial();
+    let (host, port, token) = on(f);
+    let d = &f.data;
+    let main = packed_profile(f, "Packed");
+    // an own build: Pack Studio's source from a profile, built and kept in its versions/ folder
+    let st = kiln_manage::modpack::studio::create(d, &kiln_manage::modpack::studio::NewPack { name: "Own Pack".into(), from: Some(main.clone()), id: None }).unwrap();
+    let built = kiln_manage::modpack::studio::build(d, &st.dir, Some(&f.root.join("studio-out")), &mut kiln_manage::task::NoProgress).unwrap();
+    let kept = kiln_manage::modpack::studio::keep_version(&st.dir, &built).unwrap();
+    let own = st.dir.join("versions").join(kept).display().to_string();
+    // a pack this PC has no record of building ("Save as file" keeps none either)
+    let foreign = kiln_manage::modpack::pack::build(d, &serde_json::from_value(json!({"profile": main, "id": "someone-elses", "name": "Someone else's", "version": "3.0.0"})).unwrap(),
+        &f.root.join("downloads"), &mut kiln_manage::task::NoProgress).unwrap().file.display().to_string();
+    // a .kiln package
+    let kiln_file = f.root.join("downloads/packaged-mod-1.0.0.kiln");
+    {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&kiln_file).unwrap());
+        z.start_file("kiln.mod.json", zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+        z.write_all(br#"{"id": "packaged-mod", "version": "1.0.0", "apiVersion": "0.2"}"#).unwrap();
+        z.finish().unwrap();
+    }
+    let kiln_file = kiln_file.display().to_string();
+
+    // inspect: what it holds and whether it was built here; nothing asked
+    let n = asks(&host);
+    let (i, err) = call(port, &token, "package_inspect", json!({"path": own}));
+    assert!(!err, "{i}");
+    let iv: Value = serde_json::from_str(&i).unwrap();
+    assert_eq!(iv["builtHere"], true, "{i}");
+    assert_eq!(iv["installAsks"], false, "{i}");
+    let (i, err) = call(port, &token, "package_inspect", json!({"path": foreign}));
+    assert!(!err, "{i}");
+    assert_eq!(serde_json::from_str::<Value>(&i).unwrap()["builtHere"], false, "{i}");
+    let (i, err) = call(port, &token, "package_inspect", json!({"path": kiln_file}));
+    assert!(!err && i.contains("packaged-mod"), "{i}");
+    assert_eq!(serde_json::from_str::<Value>(&i).unwrap()["installAsks"], true, "{i}");
+    assert_eq!(asks(&host), n);
+
+    // an own build: the agent's consent is needed, and enough
+    let (t, err) = call(port, &token, "package_install", json!({"path": own}));
+    assert!(err && t.contains("consent_required"), "{t}");
+    let t = call(port, &token, "package_install", json!({"path": own, "consent": true}));
+    assert!(!t.1, "{}", t.0);
+    assert_eq!(finished(port, &token, &t.0)["state"], "done", "{}", t.0);
+    assert_eq!(asks(&host), n, "an own build asked the player");
+
+    // another PC's: the player is asked even with the agent's consent; No installs nothing
+    let installs = || kiln_manage::modpack::pack::instances(d).unwrap().iter().filter(|(_, i)| i.pack == "someone-elses").count();
+    let no = answer(&host, Some(false));
+    let (t, err) = call(port, &token, "package_install", json!({"path": foreign, "consent": true}));
+    let asked = no.join().unwrap();
+    assert!(err && t.contains("said no"), "{t}");
+    assert_eq!(asked["key"], "package_install_pack", "{asked}");
+    assert!(asked["lines"].as_array().unwrap().iter().any(|l| l["key"] == "notBuiltHere"), "{asked}");
+    assert_eq!(installs(), 0);
+    // Yes (no consent from the agent needed: the player's click is the consent)
+    let yes = answer(&host, Some(true));
+    let (t, err) = call(port, &token, "package_install", json!({"path": foreign}));
+    yes.join().unwrap();
+    assert!(!err, "{t}");
+    assert_eq!(finished(port, &token, &t)["state"], "done", "{t}");
+    assert_eq!(installs(), 1);
+
+    // a .kiln: always asked (nothing records the .kiln builds of this PC)
+    let no = answer(&host, Some(false));
+    let (t, err) = call(port, &token, "package_install", json!({"path": kiln_file, "game_id": f.client_id, "consent": true}));
+    assert_eq!(no.join().unwrap()["key"], "package_install_mod");
+    assert!(err && t.contains("said no"), "{t}");
+    assert!(!library_has(f, "packaged-mod"));
+    let yes = answer(&host, Some(true));
+    let (t, err) = call(port, &token, "package_install", json!({"path": kiln_file, "game_id": f.client_id}));
+    yes.join().unwrap();
+    assert!(!err, "{t}");
+    assert_eq!(finished(port, &token, &t)["state"], "done", "{t}");
+    assert!(library_has(f, "packaged-mod"));
+    // what is no package, a file that is not there
+    for path in [f.root.join("src/glow/kiln.mod.json"), f.root.join("missing.kilnpack")] {
+        let (t, err) = call(port, &token, "package_install", json!({"path": path.display().to_string(), "consent": true}));
+        assert!(err, "{t}");
+    }
+    let log = launcher_log(f);
+    assert!(log.contains("package_install: the player was asked \"Install the pack Someone else's 3.0.0?\": yes"), "{log}");
+    mcp::stop(None, false);
+}
+
+/// `profile_activate` keeps the launcher's refusal while the game runs (a process of the game's exe from its folder).
+#[test]
+fn profile_activate_is_refused_while_the_game_runs() {
+    let f = fx();
+    let _s = serial();
+    let (_host, port, token) = on(f);
+    let main = profile_id(f, "Main");
+    let mut game = FakeGame::start(f);
+    let (t, err) = call(port, &token, "profile_activate", json!({"profile_id": main, "game_id": f.client_id}));
+    assert!(err && t.contains("game_running"), "{t}");
+    game.end();
+    let (t, err) = call(port, &token, "profile_activate", json!({"profile_id": main, "game_id": f.client_id}));
+    assert!(!err, "{t}");
+    mcp::stop(None, false);
+}
+
+/// The test binary as the client's game process: on Linux under the name `enshrouded.exe` (argv[0]) from the game's
+/// folder, as Wine runs it (nothing named .exe is executed); on Windows a copy of it as the folder's enshrouded.exe.
+struct FakeGame {
+    child: Option<std::process::Child>,
+    restore: Option<(PathBuf, Vec<u8>)>,
+}
+
+const FAKE_GAME: &str = "KILN_MCP_TEST_FAKE_GAME";
+
+impl FakeGame {
+    fn start(f: &Fx) -> FakeGame {
+        let me = std::env::current_exe().unwrap();
+        let exe = f.client.join("enshrouded.exe");
+        let mut restore = None;
+        let mut cmd = if cfg!(windows) {
+            restore = Some((exe.clone(), std::fs::read(&exe).unwrap()));
+            std::fs::copy(&me, &exe).unwrap();
+            std::process::Command::new(&exe)
+        } else {
+            let mut c = std::process::Command::new(&me);
+            #[cfg(unix)]
+            std::os::unix::process::CommandExt::arg0(&mut c, "enshrouded.exe");
+            c
+        };
+        let child = cmd.args(["--exact", "fake_game_process", "--nocapture", "--test-threads=1"]).env(FAKE_GAME, "1").current_dir(&f.client)
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        let g = kiln_manage::game::known(&f.data).unwrap().into_iter().find(|g| g.id == f.client_id).unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while kiln_manage::proc::find_game(&g).ok().flatten().is_none_or(|p| p.pid != child.id()) {
+            assert!(Instant::now() < until, "the fake game is not seen as the game");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        FakeGame { child: Some(child), restore }
+    }
+
+    fn end(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if let Some((p, bytes)) = self.restore.take() {
+            let _ = std::fs::write(p, bytes);
+        }
+    }
+}
+
+impl Drop for FakeGame {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// Not a test: the fake game's process ([`FakeGame`]) waits here until its stdin closes or it is ended.
+#[test]
+fn fake_game_process() {
+    if std::env::var_os(FAKE_GAME).is_some() {
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    }
 }

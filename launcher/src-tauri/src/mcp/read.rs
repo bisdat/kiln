@@ -22,7 +22,7 @@ fn target_props() -> Value {
 }
 
 pub fn tools() -> Vec<ToolDef> {
-    let mut t = vec![
+    vec![
         read("status", "Kiln Launcher status",
             "Start here. The launcher (version, data folder), each game it knows (id, folder, build, running, Kiln installed and its version, \
              the active profile, a Steam update), the servers on this PC and the launcher's running tasks. With game_id: that game's whole status \
@@ -74,6 +74,10 @@ pub fn tools() -> Vec<ToolDef> {
             |c, a| Box::pin(server_backups(c, a))),
         read("saves_list", "List save slots", "A game's save slots (character and world files) with their times and sizes.",
             obj(json!({"game_id": st("The game's id (status).")}), &["game_id"]), "saves_list", |c, a| Box::pin(saves_list(c, a))),
+        read("saves_backups", "List save backups",
+            "A game's save backups (the launcher's, made before launches, packs and restores, and by hand): id, when, why, note, files, size. \
+             saves_restore and saves_delete take the id.",
+            obj(json!({"game_id": st("The game's id (status).")}), &["game_id"]), "saves_backups", |c, a| Box::pin(saves_backups(c, a))),
         {
             let mut u = read("updates_check", "Check for mod updates",
                 "Looks for newer versions of the installed mods at their sources (GitHub, Nexus Mods), as the launcher's Check for updates: \
@@ -89,16 +93,8 @@ pub fn tools() -> Vec<ToolDef> {
              wait_s: wait up to that many seconds for it to end.",
             obj(json!({"task_id": st("The task id a tool answered with."), "wait_s": int("Wait up to this many seconds (default 0).", 0, 60)}), &["task_id"]),
             "task_get", |c, a| Box::pin(task_get(c, a))),
-    ];
-    t.sort_by_key(|d| ORDER.iter().position(|n| *n == d.name).unwrap_or(usize::MAX));
-    t
+    ]
 }
-
-/// The order tools/list gives them in.
-const ORDER: &[&str] = &[
-    "status", "profiles_list", "profile_get", "mods_list", "logs_list", "logs_read", "crash_reports", "diagnose", "servers_list",
-    "server_status", "server_mods", "server_backups", "saves_list", "updates_check", "task_get",
-];
 
 // ---------------------------------------------------------------- arguments
 
@@ -121,7 +117,7 @@ fn remote(i: &ServerInstance) -> bool {
 }
 
 /// A server on this PC: remote and rented ones are refused (they stay in the launcher's own pages in this version).
-async fn local_server(id: String) -> Result<String, Error> {
+pub(super) async fn local_server(id: String) -> Result<String, Error> {
     let i = server::server_get(id.clone()).await?;
     if remote(&i) {
         return Err(Error::new(ErrorCode::Unsupported, format!("{} is a remote or rented server: the AI tools work with this PC's servers only.", i.name)));
@@ -280,6 +276,10 @@ async fn server_backups(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
 
 async fn saves_list(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
     to_value(saves::saves_list(str_arg(&a, "game_id")?).await?)
+}
+
+async fn saves_backups(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
+    to_value(saves::saves_backups(str_arg(&a, "game_id")?).await?)
 }
 
 async fn updates_check(ctx: Arc<Ctx>, a: Value) -> Result<Value, Error> {

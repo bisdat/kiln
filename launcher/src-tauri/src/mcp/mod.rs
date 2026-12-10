@@ -7,17 +7,21 @@
 //! - The port and token in a file only the user can read ([`endpoint`]); Rotate gives a new token.
 //! - `kiln-launcher --mcp` ([`bridge`]): a stdio MCP server for clients that start a program; it relays to the running
 //!   launcher with the file's token, so a client's setup holds no token.
-//! - The tools ([`tools`], [`read`]): each one calls the function its Tauri command calls; answers redacted
-//!   ([`redact`]); destructive tools need `confirm: true` and the player's Yes in a launcher popup ([`confirm`]);
-//!   state-changing calls and the server's own events go into launcher.log ([`audit`]).
+//! - The tools ([`tools`]; [`read`], [`change`], [`package`], [`destructive`]): each one calls the function its Tauri
+//!   command calls; answers redacted ([`redact`]); destructive tools need `confirm: true` and the player's Yes in a
+//!   launcher popup ([`confirm`]), as does a package not built on this PC; state-changing calls and the server's own
+//!   events go into launcher.log ([`audit`]).
 //! - Never: the raw admin calls, Nexus Mods' account or key, web panel sign-ins, secret settings, launching the game.
 
 pub mod audit;
 pub mod bridge;
+pub mod change;
 pub mod confirm;
+pub mod destructive;
 pub mod endpoint;
 pub mod host;
 pub mod http;
+pub mod package;
 pub mod read;
 pub mod redact;
 pub mod server;
