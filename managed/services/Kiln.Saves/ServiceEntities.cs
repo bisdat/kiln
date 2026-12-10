@@ -77,9 +77,27 @@ internal sealed class ServiceEntities(EntityTable? testTable = null) : ServiceEn
                 r.WaitingReason is not null)).ToList();
     }
 
-    private static void Check(string scope, string key)
+    /// <inheritdoc />
+    public IDisposable? BeginHoldBatch(string? fullScope = null)
+    {
+        if (testTable is null && !SavesRuntime.Ensure()) return null;
+        var root = testTable ?? SavesRuntime.Store.Entities;
+        if (fullScope is null) return root.BeginLookupBatch();
+        CheckScope(fullScope);
+        var counts = new Dictionary<Guid, int>();
+        foreach (var r in Table(fullScope).LiveRecs)
+            if (r.Generation is null && r.Template is { } g) counts[g] = counts.GetValueOrDefault(g) + 1;
+        return root.BeginLookupBatch(counts);
+    }
+
+    private static void CheckScope(string scope)
     {
         if (!ServiceEntityData.IsScope(scope)) throw new ArgumentException("a service scope is kiln:<service>", nameof(scope));
+    }
+
+    private static void Check(string scope, string key)
+    {
+        CheckScope(scope);
         WorldStore.CheckKey(key);
     }
 }

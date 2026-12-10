@@ -103,6 +103,19 @@ public sealed class StrictScaleReplayTests : IDisposable
 
     private static Scale3 replayed, loadedScale;
     private static int writes;
+    private static readonly Dictionary<uint, Scale3> LiveScales = new();
+    private static readonly byte[] TransformBuffer = new byte[56];
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe uint CompHash(NativeStr name) => 0x027ac564u;
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void* CompBytes(uint entity, uint hash, uint* size)
+    {
+        if (!LiveScales.TryGetValue(entity, out var scale)) { *size = 0; return null; }
+        Array.Clear(TransformBuffer);
+        MemoryMarshal.Write(TransformBuffer.AsSpan(40), in scale);
+        *size = 56;
+        return Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(TransformBuffer));
+    }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe uint Caps() => WorldWritesAbi.CapTrackedWrites;
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -159,6 +172,89 @@ public sealed class StrictScaleReplayTests : IDisposable
         }
         finally
         {
+            mod.Retire(); ModsBackend.Current = priorMods; capture.WorldTable = 0;
+            layoutField.SetValue(null, oldLayout);
+            WorldNative.Reset(); WorldWrites.Reset(); WorldCapabilities.Reset(); Capabilities.Reset();
+        }
+    }
+
+    [Fact]
+    public unsafe void Staging_unchanged_loaded_scales_does_not_rescan_the_world()
+    {
+        var priorMods = ModsBackend.Current;
+        var layoutField = typeof(TransformScale).GetField("_layout", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var oldLayout = layoutField.GetValue(null);
+        var native = new WorldWritesTable();
+        native.V1.Header = new ServiceHeader { Size = (uint)sizeof(WorldWritesTable), Version = 3 };
+        native.V1.ComponentHash = &CompHash;
+        native.V1.Component = &CompBytes;
+        native.Capabilities = &Caps; native.WriteStatus = &Status; native.WriteInfo = &Info; native.WriteSubmit = &Submit;
+        var info = new ModInfo("m", "Scale mod", "1.0.0", AppContext.BaseDirectory);
+        var mod = HostAccess.CreateContext(info, 778, AppContext.BaseDirectory);
+        var pinned = GCHandle.Alloc(TransformBuffer, GCHandleType.Pinned);
+        try
+        {
+            _ = World.GetWaitingTransformScales();
+            capture.WorldTable = (nint)(&native);
+            WorldNative.Reset(); WorldWrites.Reset(); WorldCapabilities.Reset(); Capabilities.Reset();
+            TransformScale.Rows.Ensure();
+            ModsBackend.Current = new LoadedMod(info);
+            layoutField.SetValue(null, new TransformScale.Layout(40, "test float3"));
+            Capabilities.Report(TransformScale.Capability, CapabilityState.Available);
+            WorldCapabilities.Refresh();
+            LiveScales.Clear();
+            TransformScaleKeeper.OnWorldChanged();
+            writes = 0; loadedScale = Scale3.One;
+
+            // Reproduce KR-PMSU: 19 loaded props (no SpawnTime) across multiple templates, replayed into Applied.
+            var templates = new Guid[19];
+            var entitiesJson = new List<string>();
+            for (var i = 0; i < 19; i++)
+            {
+                // 10 share Chest, 9 have distinct templates so even per-template caching would not hide O(N) staging scans.
+                var g = i < 10 ? Chest : Guid.Parse($"00000002-0000-0000-0000-{i + 100:000000000000}");
+                templates[i] = g;
+                TestWorld.Templates[g] = new(3, 9, $"Prop{i}");
+                var id = (uint)(3000 + i);
+                var x = 100.0 + i * 5.0;
+                TestWorld.World[id] = new(new EntityId(id), g, null, new(x, 0, 0), 0, null);
+                LiveScales[id] = Scale3.Uniform(2f);
+                entitiesJson.Add($"{{\"template\":\"{g}\",\"pos\":[{x},0,0],\"keys\":{{\"transform-scale\":{{\"mod\":\"m\",\"scale\":{{\"x\":2,\"y\":2,\"z\":2}},\"base\":null}}}}}}");
+            }
+            table.Absorb("kiln:world", JsonNode.Parse("{\"entities\":[" + string.Join(",", entitiesJson) + "]}")!.AsObject());
+
+            TestWorld.FindCalls = 0;
+            table.StartMatching();
+            table.Tick();
+            table.HandOverServiceValues();
+            Assert.Equal(19, writes);
+            Assert.Equal(19, TransformScaleKeeper.Counts.Applied);
+            // MatchLoaded + HandOverServiceValues should not double-scan or rescan repeated templates per record:
+            // 10 templates (1 shared + 9 distinct) across matching and replay handover.
+            Assert.True(TestWorld.FindCalls <= 20, $"match+replay scanned the world {TestWorld.FindCalls} times for 19 loaded scales");
+
+            // Three stagings per autosave (Request, Snapshot, CapturesDone) with unchanged scales must do zero world scans.
+            TestWorld.FindCalls = 0;
+            ServiceEntityData.RaiseStaging();
+            ServiceEntityData.RaiseStaging();
+            ServiceEntityData.RaiseStaging();
+            Assert.Equal(0, TestWorld.FindCalls);
+
+            // External scale change on one prop still checks strict identity and updates the kept record;
+            // an ambiguous neighbour on another externally changed prop refuses to overwrite its record.
+            LiveScales[3000] = Scale3.Uniform(3f);
+            LiveScales[3001] = Scale3.Uniform(4f);
+            TestWorld.World[9999] = new(new EntityId(9999), Chest, null, new(105.2, 0, 0), 0, null);
+            TestWorld.FindCalls = 0;
+            ServiceEntityData.RaiseStaging();
+            Assert.Equal(Scale3.Uniform(3f), TransformScaleKeeper.Parse(ServiceEntityData.Store!.Get(new EntityId(3000), "kiln:world", "transform-scale"))!.Scale);
+            Assert.Contains("two entities", Assert.Single(World.GetWaitingTransformScales()).Reason);
+            Assert.True(TestWorld.FindCalls <= 2, $"staging scanned {TestWorld.FindCalls} times for two changed props of the same template");
+        }
+        finally
+        {
+            pinned.Free();
+            LiveScales.Clear();
             mod.Retire(); ModsBackend.Current = priorMods; capture.WorldTable = 0;
             layoutField.SetValue(null, oldLayout);
             WorldNative.Reset(); WorldWrites.Reset(); WorldCapabilities.Reset(); Capabilities.Reset();

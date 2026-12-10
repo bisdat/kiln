@@ -34,6 +34,11 @@ internal static class ServiceEntityData
 
         /// <summary>Strict replay records, including retained waiting values and their reason. Empty for stores without strict identity support.</summary>
         IReadOnlyList<Replay> Replays(string scope, string key) => [];
+
+        /// <summary>Scopes a synchronous tick-thread pass (staging, replay, periodic check) so strict positional
+        /// uniqueness checks reuse a template's live entity positions within that pass instead of rescanning the
+        /// world per entity. Never spans mutations that add, move, or destroy entities.</summary>
+        IDisposable? BeginHoldBatch(string? fullScope = null) => null;
     }
 
     /// <summary>One retained service value; Entity is None before matching. Reason says why it waits (null: it is on its
@@ -77,8 +82,10 @@ internal static class ServiceEntityData
         if (!IsScope(scope)) throw new ArgumentException("a service scope is kiln:<service>", nameof(scope));
         Consumers[scope] = consumer;
         if (Store is not { } s || consumer.Loaded is not { } loaded) return;
-        foreach (var e in s.Entities(scope))
-            Run(scope, "loaded", () => loaded(e, s.Values(e, scope)));
+        // one pass: a consumer that checks Holds per value (Kiln.World's transform scale) searches each template once
+        using (s.BeginHoldBatch(scope))
+            foreach (var e in s.Entities(scope))
+                Run(scope, "loaded", () => loaded(e, s.Values(e, scope)));
     }
 
     /// <summary>The store, starting Kiln.Saves once if nothing has (a service whose values must be found again at the next

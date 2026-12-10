@@ -597,7 +597,8 @@ internal sealed unsafe class WorldStore
         // the Gate's records (GateRecords.cs): before the entity attachments are serialized, since creatures' keys are
         // attachments of the scope kiln:gate
         var gate = GateRecords.Stage(gen);
-        ServiceEntityData.RaiseStaging();  // Kiln services refresh their values on entities (Kiln.World's transform scale)
+        using (Entities.BeginLookupBatch())
+            ServiceEntityData.RaiseStaging();  // Kiln services refresh their values on entities (Kiln.World's transform scale)
         foreach (var (mod, data) in Entities.Stage(_json)) bundles.Add(("entity/" + mod, data));
         bundles.AddRange(gate);
         // Settled: nothing simulates between this read and the game's snapshot (the snapshot staging, a shutdown save).

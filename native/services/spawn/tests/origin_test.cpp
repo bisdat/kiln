@@ -154,6 +154,10 @@ bool entities(std::vector<EntityRow>& out) {
     out.clear();
     return false;
 }
+bool entities_by_template(const Guid&, std::vector<uint32_t>& out) {
+    out.clear();
+    return false;
+}
 std::string entity_map_stats() { return "fake"; }
 bool can_track_owner() { return false; }
 void attach_owner_registry(kspawn::owner::Registry*) {}

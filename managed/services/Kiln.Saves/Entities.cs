@@ -22,16 +22,130 @@ namespace Kiln;
 /// Loaded entities normally have no SpawnTime; when both values are absent, use also checks template and positional
 /// uniqueness at the recorded place. This is positional identity, not proof of an incarnation. Ambiguity stays waiting
 /// until explicit attachment or ordinary missed-session expiry. Destroyed/replaced live records are dropped.</remarks>
-internal sealed class EntityTable(bool strict = false)
+internal sealed class EntityTable(bool strict = false, EntityTable? parent = null)
 {
+    private const string AmbiguousReason = "two entities of this kind are within reach of the recorded place: Kiln cannot tell which one was scaled; mod must re-apply";
     private readonly Dictionary<string, EntityTable> _strict = new(StringComparer.Ordinal);
+    private EntityTable Root => parent?.Root ?? this;
+    private LookupBatch? _batch;
+    private int _batchDepth;
+
+    /// <summary>Within one synchronous tick-thread pass (matching, handover, staging, or periodic holds checks),
+    /// remembers live positions per template so N records of the same template scan the world once instead of N times.
+    /// Never spans mutations that add, move, or destroy entities. Confined to the thread that opened it (the tick
+    /// thread): any other thread searches the world itself, as without a batch.</summary>
+    private sealed class LookupBatch(Dictionary<Guid, int>? plannedCounts)
+    {
+        public readonly int Thread = Environment.CurrentManagedThreadId;
+        private readonly Dictionary<Guid, IReadOnlyList<(EntityId Entity, WorldPosition Position)>?> _captured = new();
+        private readonly HashSet<Guid> _seenOnce = [];
+        private Dictionary<Guid, int>? _plannedCounts = plannedCounts is { Count: > 0 } ? new Dictionary<Guid, int>(plannedCounts) : null;
+
+        public void AddPlanned(Dictionary<Guid, int> extra)
+        {
+            _plannedCounts ??= new Dictionary<Guid, int>();
+            foreach (var (g, n) in extra) _plannedCounts[g] = Math.Max(_plannedCounts.GetValueOrDefault(g), n);
+        }
+
+        public IReadOnlyList<EntityId> Find(Guid template, WorldPosition near, double radius, int max, bool required)
+        {
+            // kiln.spawn's own answer where the copied positions could not give the same one: no radius (every entity of
+            // the template) or a centre it refuses (KILN_ERR_INVALID_ARGUMENT: not finite, or 1e6 m out)
+            if (!(radius > 0) || !Searchable(near)) return SpawnLink.Find(template, near, radius, max, required);
+            if (_captured.TryGetValue(template, out var snapshot))
+                return snapshot is null
+                    ? SpawnLink.Find(template, near, radius, max, required)
+                    : FilterNearest(snapshot, near, radius, max);
+            var planned = _plannedCounts?.GetValueOrDefault(template) ?? 0;
+            var capture = planned >= 2 || !_seenOnce.Add(template);
+            if (!capture) return SpawnLink.Find(template, near, radius, max, required);
+            if (!required && !SpawnLink.Available) return [];
+            try
+            {
+                snapshot = SpawnLink.CaptureHolders(template);
+            }
+            catch (KilnUnavailableException) when (!required)
+            {
+                return [];
+            }
+            _captured[template] = snapshot;
+            return snapshot is null
+                ? SpawnLink.Find(template, near, radius, max, required)
+                : FilterNearest(snapshot, near, radius, max);
+        }
+
+        private static bool Searchable(WorldPosition p) =>
+            double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z) && Math.Abs(p.X) < 1e6 && Math.Abs(p.Y) < 1e6 && Math.Abs(p.Z) < 1e6;
+
+        private static IReadOnlyList<EntityId> FilterNearest(
+            IReadOnlyList<(EntityId Entity, WorldPosition Position)> snapshot,
+            WorldPosition near, double radius, int max)
+        {
+            var r2 = radius * radius;
+            List<(double D2, uint Id)>? hits = null;
+            for (var i = 0; i < snapshot.Count; i++)
+            {
+                var (entity, pos) = snapshot[i];
+                var dx = pos.X - near.X;
+                var dy = pos.Y - near.Y;
+                var dz = pos.Z - near.Z;
+                var d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 > r2) continue;
+                (hits ??= []).Add((d2, entity.Value));
+            }
+            if (hits is null) return [];
+            hits.Sort(static (a, b) =>
+            {
+                var c = a.D2.CompareTo(b.D2);
+                return c != 0 ? c : a.Id.CompareTo(b.Id);
+            });
+            var n = Math.Min(hits.Count, max);
+            var result = new EntityId[n];
+            for (var i = 0; i < n; i++) result[i] = new EntityId(hits[i].Id);
+            return result;
+        }
+    }
+
+    private sealed class BatchScope(EntityTable root) : IDisposable
+    {
+        private bool _disposed;
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (--root._batchDepth == 0) root._batch = null;
+        }
+    }
+
+    private sealed class NoBatch : IDisposable
+    {
+        public static readonly NoBatch Instance = new();
+        public void Dispose() { }
+    }
+
+    /// <summary>Opens (or joins) the pass's lookup batch; dispose it (using) when the pass ends. Tick thread: on another
+    /// thread while the tick thread holds one, nothing is shared or counted.</summary>
+    internal IDisposable BeginLookupBatch(Dictionary<Guid, int>? plannedCounts = null)
+    {
+        var root = Root;
+        if (root._batch is { } open && open.Thread != Environment.CurrentManagedThreadId) return NoBatch.Instance;
+        if (root._batchDepth++ == 0) root._batch = new LookupBatch(plannedCounts);
+        else if (plannedCounts is { Count: > 0 }) root._batch!.AddPlanned(plannedCounts);
+        return new BatchScope(root);
+    }
+
+    private IReadOnlyList<EntityId> FindBatch(Guid template, WorldPosition near, double radius, int max, bool required = false) =>
+        Root._batch is { } batch && batch.Thread == Environment.CurrentManagedThreadId
+            ? batch.Find(template, near, radius, max, required)
+            : SpawnLink.Find(template, near, radius, max, required);
 
     /// <summary>Opt in one scope without changing other attachments. Late claims are checked at their original saved place.</summary>
     internal EntityTable Strict(string scope)
     {
         if (_strict.TryGetValue(scope, out var table)) return table;
-        table = new EntityTable(true);
+        table = new EntityTable(true, this);
         _strict.Add(scope, table);
+        using (BeginLookupBatch())
         foreach (var r in _live.Values.Concat(_unresolved).ToList())
             if (r.ByMod.Remove(scope, out var keys))
             {
@@ -307,7 +421,7 @@ internal sealed class EntityTable(bool strict = false)
     {
         if (cache.TryGetValue(r, out var list)) return list;
         cache[r] = list = [];
-        foreach (var other in SpawnLink.Find(g, SavedAt(r), RadiusFor(g), 16))
+        foreach (var other in FindBatch(g, SavedAt(r), RadiusFor(g), 16))
             if (!_live.ContainsKey(other.Value) && SpawnLink.Inspect(other) is { } o && o.Template == g) list.Add(o);
         return list;
     }
@@ -490,20 +604,52 @@ internal sealed class EntityTable(bool strict = false)
     {
         var before = _unresolved.Count;
         // Every (record, unclaimed entity) pair within reach, matched nearest first over the whole list (0.2.0-dev.32.3):
-        // matching record by record let an earlier record take the entity whose own record sits exactly on it. One Find
-        // per waiting record as before, an Inspect per unclaimed entity found (at most 16 each), one sort; the claimed
-        // records leave the waiting list in one pass at the end (removing them one by one was quadratic).
-        var pairs = new List<Pair>();
+        // matching record by record let an earlier record take the entity whose own record sits exactly on it. Repeated
+        // templates share one world capture per pass (LookupBatch); strict records check uniqueness in that same lookup
+        // instead of scanning twice, and sticky-ambiguous strict records are skipped without scanning.
+        var counts = new Dictionary<Guid, int>();
         for (var i = 0; i < _unresolved.Count; i++)
         {
             var u = _unresolved[i];
-            if (u.Template is not { } g || !CanPersist(g)) continue;
-            foreach (var cand in SpawnLink.Find(g, SavedAt(u), RadiusFor(g), 16))
+            if (strict && u.WaitingReason is not null) continue;
+            if (u.Template is { } g && CanPersist(g)) counts[g] = counts.GetValueOrDefault(g) + 1;
+        }
+        var pairs = new List<Pair>();
+        using (BeginLookupBatch(counts))
+        {
+            for (var i = 0; i < _unresolved.Count; i++)
             {
-                if (strict && !Unique(u, cand)) break;
-                if (_live.ContainsKey(cand.Value)) continue;
-                if (SpawnLink.Inspect(cand) is { } info && info.Template == g) pairs.Add(PairOf(u, i, info));
-                if (strict) break;  // Unique: the one candidate
+                var u = _unresolved[i];
+                if (strict && u.WaitingReason is not null) continue;
+                if (u.Template is not { } g || !CanPersist(g)) continue;
+                if (strict)
+                {
+                    // As Unique: the nearest entity at the saved place, alone of its template within reach of the original
+                    // place (MatchPosition; the same place unless a lenient claim was opted in late). One lookup when
+                    // the two places are one.
+                    var saved = SavedAt(u);
+                    var at = u.MatchPosition ?? saved;
+                    var candidates = FindBatch(g, saved, RadiusFor(g), 2, required: false);
+                    if (candidates.Count == 0) continue;
+                    var unique = at == saved ? candidates : FindBatch(g, at, RadiusFor(g), 2, required: false);
+                    if (unique.Count > 1)
+                    {
+                        u.WaitingReason = AmbiguousReason;
+                        continue;
+                    }
+                    if (unique.Count == 1 && unique[0] == candidates[0])
+                    {
+                        var cand = candidates[0];
+                        if (!_live.ContainsKey(cand.Value) && SpawnLink.Inspect(cand) is { } info && info.Template == g)
+                            pairs.Add(PairOf(u, i, info));
+                    }
+                    continue;
+                }
+                foreach (var cand in FindBatch(g, SavedAt(u), RadiusFor(g), 16, required: false))
+                {
+                    if (_live.ContainsKey(cand.Value)) continue;
+                    if (SpawnLink.Inspect(cand) is { } info && info.Template == g) pairs.Add(PairOf(u, i, info));
+                }
             }
         }
         pairs.Sort(Compare);
@@ -567,9 +713,9 @@ internal sealed class EntityTable(bool strict = false)
     private bool Unique(Rec r, EntityId e)
     {
         if (r.WaitingReason is not null || r.Template is not { } g) return false;
-        var candidates = SpawnLink.Find(g, r.MatchPosition ?? new WorldPosition(r.X, r.Y, r.Z), RadiusFor(g), 2, required: true);
+        var candidates = FindBatch(g, r.MatchPosition ?? new WorldPosition(r.X, r.Y, r.Z), RadiusFor(g), 2, required: true);
         if (candidates.Count > 1)
-            r.WaitingReason = "two entities of this kind are within reach of the recorded place: Kiln cannot tell which one was scaled; mod must re-apply";
+            r.WaitingReason = AmbiguousReason;
         return candidates.Count == 1 && candidates[0] == e;
     }
 
@@ -606,13 +752,23 @@ internal sealed class EntityTable(bool strict = false)
         if (_serviceClaims.Count == 0) return;
         var claims = _serviceClaims.ToList();
         _serviceClaims.Clear();
-        foreach (var r in claims)
+        Dictionary<Guid, int>? counts = null;
+        if (strict)
         {
-            if (!_live.TryGetValue(r.Entity, out var live) || !ReferenceEquals(live, r)) continue;
-            foreach (var (scope, keys) in r.ByMod.Where(p => ServiceEntityData.IsScope(p.Key)).ToList())
+            counts = new Dictionary<Guid, int>();
+            foreach (var r in claims)
+                if (r.Generation is null && r.Template is { } g) counts[g] = counts.GetValueOrDefault(g) + 1;
+        }
+        using (BeginLookupBatch(counts))
+        {
+            foreach (var r in claims)
             {
-                var values = keys.Where(p => p.Value.Json is not null).ToDictionary(p => p.Key, p => p.Value.Json!, StringComparer.Ordinal);
-                if (values.Count > 0) ServiceEntityData.RaiseLoaded(scope, new EntityId(r.Entity), values);
+                if (!_live.TryGetValue(r.Entity, out var live) || !ReferenceEquals(live, r)) continue;
+                foreach (var (scope, keys) in r.ByMod.Where(p => ServiceEntityData.IsScope(p.Key)).ToList())
+                {
+                    var values = keys.Where(p => p.Value.Json is not null).ToDictionary(p => p.Key, p => p.Value.Json!, StringComparer.Ordinal);
+                    if (values.Count > 0) ServiceEntityData.RaiseLoaded(scope, new EntityId(r.Entity), values);
+                }
             }
         }
     }

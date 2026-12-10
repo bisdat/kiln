@@ -23,7 +23,7 @@
     "native/services/gameplay/gameplay.cpp:541": "if (feat(\"gameplay.emit",
     "native/services/queries/queries.cpp:295": "if (!g_world || !g_transform_hash ||",
     "native/services/saves/saves.cpp:1099-1100": "uintptr_t wait = 0;",
-    "native/services/spawn/spawn.cpp:1755": "if (!api->feature(KilnStr",
+    "native/services/spawn/spawn.cpp:1763": "if (!api->feature(KilnStr",
     "native/services/tools/hooks/presentation.cpp:287-296": "if(!brush_frames.empty",
     "native/services/world/world.cpp:70": "F.entities = feature",
     "sigdb/symbols/client.d/emf-net.json:56": "\"emf.net_client\": {",

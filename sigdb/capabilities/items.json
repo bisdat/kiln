@@ -3906,14 +3906,14 @@
           "via": [
             "spawn/DestroyEntity"
           ],
-          "at": "native/services/spawn/game.cpp:568"
+          "at": "native/services/spawn/game.cpp:553"
         }
       ],
       "api": [
         "Spawn.Destroy"
       ],
       "evidence": [
-        "native/services/spawn/game.cpp:568"
+        "native/services/spawn/game.cpp:553"
       ],
       "confidence": "checked"
     },
@@ -3937,7 +3937,7 @@
         "Spawn.Entities"
       ],
       "evidence": [
-        "native/services/spawn/game.cpp:570-574"
+        "native/services/spawn/game.cpp:555-559"
       ],
       "confidence": "checked",
       "note": "the entity map and records read; entity_cap/records must sit at +0x10/+0x40 from the map (compiled relation)"
@@ -3967,7 +3967,7 @@
             "spawn/template.name",
             "spawn/template.components"
           ],
-          "at": "native/services/spawn/game.cpp:558-565"
+          "at": "native/services/spawn/game.cpp:543-550"
         }
       ],
       "api": [
@@ -3975,7 +3975,7 @@
         "Spawn.Create"
       ],
       "evidence": [
-        "native/services/spawn/game.cpp:557-585"
+        "native/services/spawn/game.cpp:542-570"
       ],
       "confidence": "checked"
     },
