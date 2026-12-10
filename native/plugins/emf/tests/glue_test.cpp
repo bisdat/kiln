@@ -682,6 +682,24 @@ static void test_components(KilnWorldApi &world) {
     step();
     step();
     CHECK(table.offer_active(w, 5000) && !table.offer_active(nullptr, 5000));
+    {
+        // a data_size larger than the mod's buffer is refused (the wrong size) without reading past the buffer;
+        // ASan sees an over-read of these 2 bytes
+        const int refused_before = refusals;
+        auto* small = new uint8_t[2]{1, 2};
+        EmfComponentChange bad{};
+        bad.size = sizeof bad;
+        bad.entity = 5001;
+        bad.op = EMF_COMPONENT_ADD;
+        bad.hash = 0x2A0C9602u;  // ScaleComponent, 4 bytes
+        bad.data = small;
+        bad.data_size = 4096;
+        CHECK(!table.change_component(w, &bad));
+        bad.hash = 0x12345678u;  // not a listed component: refused whatever the size
+        CHECK(!table.change_component(w, &bad));
+        CHECK(refusals == refused_before + 2);
+        delete[] small;
+    }
     // An actual queue consumed by api_events' production event_each, then
     // delivered by events_after_step.
     alignas(8) uint8_t block[256]{};
