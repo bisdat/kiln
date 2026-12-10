@@ -162,7 +162,7 @@ internal static partial class Compiler
         if (v.Tint is { } t)
         {
             if (!IsColour(t)) throw new BlockError(ctx.Block, "visual.tint", $"\"{t}\" is not a colour: #rrggbb");
-            d.Fields["itemColorCombinationSetup.color0"] = (double)(0xff000000u | Convert.ToUInt32(t[1..], 16));
+            d.Fields["itemColorCombinationSetup.color0"] = (double)KeenColour(t);
             d.Fields["itemColorCombinationSetup.isSet"] = true;
         }
     }

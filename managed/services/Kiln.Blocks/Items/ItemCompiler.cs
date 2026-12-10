@@ -235,6 +235,13 @@ internal static partial class Compiler
 
     private static bool IsColour(string t) => t.Length == 7 && t[0] == '#' && t.Skip(1).All(Uri.IsHexDigit);
 
+    /// <summary>"#rrggbb" as the game's keen::Color, opaque: 0xAABBGGRR, red in the low byte (docs/re/client-render.md).</summary>
+    private static uint KeenColour(string t)
+    {
+        var rgb = Convert.ToUInt32(t[1..], 16);
+        return 0xff000000u | (rgb & 0xff) << 16 | (rgb & 0xff00) | rgb >> 16;
+    }
+
     private static void CheckHits(BlockContext ctx, OnHitBlock h)
     {
         if (h.Vfx != null) VfxData.Lower(ctx, h.Vfx, "vfx");
@@ -294,8 +301,7 @@ internal static partial class Compiler
         if (v.Tint is { } t)
         {
             if (!IsColour(t)) throw new BlockError(ctx.Block, $"{path}.tint", $"\"{t}\" is not a colour: #rrggbb");
-            var rgba = 0xff000000u | Convert.ToUInt32(t[1..], 16);
-            d.Fields["itemColorCombinationSetup.color0"] = (double)rgba;
+            d.Fields["itemColorCombinationSetup.color0"] = (double)KeenColour(t);
             d.Fields["itemColorCombinationSetup.isSet"] = true;
         }
         if (v.Animated is { } animated) AnimatedHeld(d, v, animated, $"{path}.animated");
