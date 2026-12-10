@@ -32,7 +32,6 @@ impl Rows {
             Some(Value::Bool(true)) => Rows::All,
             Some(Value::String(s)) => match s.trim().to_ascii_lowercase().replace('-', "_").as_str() {
                 "all" => Rows::All,
-                "none" => Rows::None,
                 "not_ok" => Rows::NotOk,
                 "missing" => Rows::Missing,
                 "failed" => Rows::Failed,
@@ -144,9 +143,13 @@ pub fn with_capabilities(mut status: Value, rows: Rows) -> Value {
     status
 }
 
+/// The tasks whose result is a server's status: Start, Stop, Restart (the launcher's buttons and the AI tools), and the
+/// restart the launcher's supervision starts.
+pub const SERVER_RUN_TASKS: &[&str] = &["server_start", "server_stop", "server_restart", "server_supervise_restart"];
+
 /// A task result that is a server's status (a Start, Stop or Restart's), to be given as [`server`].
 pub fn is_server_status(kind: &str, result: &Value) -> bool {
-    kind.starts_with("server_")
+    SERVER_RUN_TASKS.contains(&kind)
         && result.get("id").is_some_and(Value::is_string)
         && result.get("state").is_some_and(Value::is_string)
         && (result.get("boot").is_some() || result.get("capabilities").is_some())
@@ -198,7 +201,7 @@ pub fn server(status: &Value, mods: Option<&Value>) -> Value {
     };
     out["mods"] = match mods.and_then(Value::as_array) {
         Some(list) => list.iter().map(|m| {
-            let mut v = pick(m, &["id", "name", "version", "kind", "enabled", "state"]);
+            let mut v = pick(m, &["id", "name", "version", "kind", "enabled", "state", "folderConflict"]);
             if m["state"].is_null() {
                 v["state"] = Value::Null;
             }
@@ -263,10 +266,11 @@ mod tests {
     fn a_server_tasks_result_is_a_summary_without_the_rows() {
         let st = status();
         assert!(serde_json::to_string_pretty(&st).unwrap().len() > 200 * 1024);
-        assert!(is_server_status("server_start", &st) && !is_server_status("library_add", &st));
+        assert!(is_server_status("server_start", &st) && is_server_status("server_supervise_restart", &st));
+        assert!(!is_server_status("library_add", &st) && !is_server_status("server_update", &st) && !is_server_status("server_start", &json!({"id": "lab"})));
         let mods = json!([{"id": "night-owl", "name": "Night Owl", "version": "1.0.0", "folder": "night-owl", "enabled": true, "state": "loaded", "kind": "kiln"},
                           {"id": "broken", "version": "0.1.0", "folder": "broken", "enabled": true, "state": "failed"},
-                          {"id": "off", "folder": "off", "enabled": false, "state": null}]);
+                          {"id": "off", "folder": "off", "enabled": false, "state": null, "folderConflict": true}]);
         let s = server(&st, Some(&mods));
         let text = serde_json::to_string_pretty(&s).unwrap();
         assert!(text.len() < 8 * 1024, "{}", text.len());
@@ -277,7 +281,7 @@ mod tests {
         assert_eq!(s["boot"]["plugins"]["notOk"][0]["error"], "bad image");
         assert_eq!(s["boot"]["chain"]["notOk"], json!([]));
         assert_eq!(s["mods"][1], json!({"id": "broken", "version": "0.1.0", "enabled": true, "state": "failed"}));
-        assert_eq!(s["mods"][2]["state"], Value::Null);
+        assert_eq!(s["mods"][2], json!({"id": "off", "enabled": false, "state": null, "folderConflict": true}));
         let c = &s["capabilities"]["counts"];
         assert_eq!((c["total"].as_u64(), c["ok"].as_u64(), c["missing"].as_u64(), c["failed"].as_u64(), c["pending"].as_u64(), c["otherSide"].as_u64()),
                    (Some(870), Some(522), Some(87), Some(87), Some(87), Some(87)));
@@ -310,6 +314,10 @@ mod tests {
         assert_eq!(Rows::from_arg(Some(&json!(false))).unwrap(), Rows::None);
         assert_eq!(Rows::from_arg(Some(&json!("not-ok"))).unwrap(), Rows::NotOk);
         assert_eq!(Rows::from_arg(Some(&json!("Missing"))).unwrap(), Rows::Missing);
-        assert!(Rows::from_arg(Some(&json!("broken"))).is_err() && Rows::from_arg(Some(&json!(3))).is_err());
+        assert_eq!(Rows::from_arg(Some(&Value::Null)).unwrap(), Rows::None);
+        for bad in [json!("broken"), json!("none"), json!(3), json!(["all"]), json!({"all": true})] {
+            let e = Rows::from_arg(Some(&bad)).unwrap_err();
+            assert!(e.code == kiln_manage::ErrorCode::InvalidArgument && e.message.contains("\"capabilities\""), "{bad}: {e:?}");
+        }
     }
 }

@@ -66,9 +66,12 @@ works again as soon as the launcher is open with the switch on.
 
 Every tool calls the same code the launcher's buttons call, behind the same checks (a game that is running, a data folder
 being moved, a profile a game has active ...). Long jobs answer with a task id at once; `task_get` follows them. Each answer
-is at most 200 KiB of JSON: a longer one is shortened as JSON (its longest lists and texts keep their start), so it always
-parses, and says `"truncated": true` with a `truncation` note (what was shortened, as JSON pointers, and the tool or
-argument that gives the whole data). Each tool call takes at most 90 seconds (a long job keeps running as a launcher task). Servers: only the ones
+is at most 200 KiB as it is sent (the whole MCP message, where the answer's quotes, backslashes and line breaks are escaped
+once more). A longer one is shortened as JSON, never cut as text, so it always parses: its biggest lists keep their first
+items and its biggest texts their start (only as much as the cap needs), and it says `"truncated": true` with a
+`truncation` note (each place shortened as a JSON pointer, `"/"` for the answer itself, how many items, keys or bytes it
+had and kept, and the tool or argument that gives the whole data). An error's message and detail fit the same way.
+`logs_read` instead reads fewer bytes, so a tail keeps the newest whole lines. Each tool call takes at most 90 seconds (a long job keeps running as a launcher task). Servers: only the ones
 on this PC; remote and rented servers are listed but stay in the launcher's own pages.
 
 The **Asks you** column says when the launcher shows its popup first (see [Safety](#safety)); "always" means whatever the
@@ -83,16 +86,16 @@ assistant says.
 | `profile_get` | One profile (`profile_id`): its mods in load order, on/off, versions |
 | `mods_list` | The mod library, all kinds or one (`kind`), one short entry per mod: kind, id, name, version, authors, folder, size, where it came from, other versions kept, `enabled` and `profiles` (on in a profile active on a game; `enabled` null: in none) and the remembered update state (`update`: state, latest, `pageUrl`; no request, `updates_check` asks). `full: true`: the library's whole entries instead (every version with its manifest and import record) |
 | `logs_list` | A game's or local server's logs (`game_id` or `server_id`), and launcher.log |
-| `logs_read` | The end of one log as it is on disk: `file` from `logs_list`, `max_bytes` (default 32 KiB, at most 256 KiB), `lines`, `contains` (lines with that text, case ignored), or `offset` to page. A name outside the game's log folders is refused |
+| `logs_read` | The end of one log as it is on disk: `file` from `logs_list`, `max_bytes` (default 32 KiB, at most 256 KiB; fewer whole lines, with `truncated`, when they would pass the size cap), `lines`, `contains` (lines with that text, case ignored), or `offset` to page. A name outside the game's log folders is refused |
 | `crash_reports` | Kiln's crash reports of a game or local server, newest first |
 | `diagnose` | What the support report finds (summary, findings, what to do) for a game, a local server, or the launcher and system; `full` adds the whole summary. With the real paths and names: this copy is built without redaction, for this answer only; it is never written or sent (the support report you save or send stays redacted) |
 | `servers_list` | The servers the launcher knows |
-| `server_status`, `server_mods`, `server_backups` | A server on this PC (`server_id`): its state, its mods, its world backups. `server_status` counts its capability rows (ok, pending, missing, failed, otherSide); `capabilities`: `true`/`"all"`, `"not_ok"`, `"missing"`, `"failed"` or `"pending"` lists them |
+| `server_status`, `server_mods`, `server_backups` | A server on this PC (`server_id`): its state, its mods, its world backups. `server_status` counts its capability rows under `capabilities.counts` (total, ok, pending, missing, failed: faulted, otherSide: the other side's, as expected, other: a state this launcher does not know, byReason); `capabilities`: `true`/`"all"`, `"not_ok"`, `"missing"`, `"failed"` or `"pending"` also lists those rows under `capabilities.rows` (all of them, about 870, can pass the size cap: `"not_ok"` is smaller). A stopped server has no report (`capabilities` is null) |
 | `saves_list` | A game's current save files grouped by where they are (`location`): each Steam account's userdata `remote` folder (`steam-<id>`), the game's local Saved Games folder (`local`; under Proton inside the prefix), Kiln's character records (`kiln-characters`). The game's own rotating copies (`<file>.backup-N`) are only counted (`rotatingBackups`); `include_backups: true` lists them too (`rotatingBackupFiles`) |
 | `saves_backups` | A game's save backups (id, when, why, note, files, bytes): what `saves_restore` and `saves_delete` take. `fingerprint` is the kms1 id of the Kiln mod set the start loaded (launch backups), not a hash of the files (each file's sha256 is in the backup's `backup.json`, which a restore checks); none for a start that loaded no Kiln mod (`withoutMods` says why; backups an earlier launcher made then show none too) |
 | `package_inspect` | What a `.kiln` or `.kilnpack` file on this PC holds, nothing installed: a pack's mods, those with code, what the Library lacks; `builtHere` and `installAsks` |
 | `updates_check` | Newer versions of the installed mods at their sources (GitHub, Nexus Mods), as Check for updates does; nothing is downloaded. `offline`: only what is remembered |
-| `task_get` | A launcher task's progress and result (`task_id`, `wait_s` up to 60). A server Start, Stop or Restart's result is a summary: state, Kiln's version, boot errors, the mods' load states, the capability counts |
+| `task_get` | A launcher task's progress and result (`task_id`, `wait_s` up to 60). A server Start, Stop or Restart's result is a summary: state, Kiln's version, the build check, the boot (errors, profile, plugins and DLL chain counted with the ones that did not load), the mods' load states, the capability counts; `server_status` has the whole status |
 
 ### Changing
 

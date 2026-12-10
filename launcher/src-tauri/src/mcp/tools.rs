@@ -127,7 +127,8 @@ pub fn task(id: String) -> Value {
 
 /// How long a tool may take (a long job returns a task id at once: `task_get`).
 pub const TIME_LIMIT: Duration = Duration::from_secs(90);
-/// The most text one answer carries (super::fit: an answer longer is shortened as JSON, never cut as text).
+/// The most bytes one answer's MCP message carries, its text escaped in it (super::fit: an answer longer is shortened as
+/// JSON, never cut as text; the text itself takes at most super::fit::TEXT_MAX).
 pub const MAX_TEXT: usize = super::fit::MAX_BYTES;
 
 /// The schema helpers the tool lists use.
@@ -168,24 +169,23 @@ pub async fn call(ctx: Arc<Ctx>, defs: &[ToolDef], name: &str, args: Value) -> O
     }
     // the launcher's data as it is (paths, names, Steam ids, addresses, URLs): the player's own assistant on this PC
     // sees what the launcher's pages show; only credential fields are blanked (0.2.0-dev.32.36)
-    // at most MAX_TEXT bytes, shortened as JSON so it always parses (super::fit), with where the whole data is
+    // at most MAX_TEXT bytes as the MCP message carries it, shortened as JSON so it always parses (super::fit), with where
+    // the whole data is; credentials are blanked first, so a shortened answer holds only what the whole one would
+    use super::fit::{TEXT_MAX, fit, fit_with, prefix_within, wire_len};
     let hint = super::fit::hint(def.name);
     Some(match out {
-        Ok(v) => (super::fit::fit(super::redact::secrets(v), MAX_TEXT, hint), false),
+        Ok(v) => (fit(super::redact::secrets(v), TEXT_MAX, hint), false),
         Err(e) => {
+            // the message (at most half the cap), then its detail as JSON in the rest
             let mut t = format!("[{}] {}", e.code.as_str(), e.message);
-            if t.len() > MAX_TEXT / 2 {
-                let mut at = MAX_TEXT / 2;
-                while !t.is_char_boundary(at) {
-                    at -= 1;
-                }
-                t.truncate(at);
+            if wire_len(&t) > TEXT_MAX / 2 {
+                t.truncate(prefix_within(&t, TEXT_MAX / 2 - 8));
                 t.push_str(" ...");
             }
             if let Some(d) = e.detail {
                 t.push('\n');
-                let room = MAX_TEXT - t.len();
-                t.push_str(&super::fit::fit_with(super::redact::secrets(d), room, hint, false));
+                let room = TEXT_MAX - wire_len(&t);
+                t.push_str(&fit_with(super::redact::secrets(d), room, hint, false));
             }
             (t, true)
         }
