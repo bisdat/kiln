@@ -56,6 +56,6 @@ int main(int argc, char** argv) {
             std::printf("PASS %s: ids +4, levels +0x804, snapshot 0x500; production readers agree\n", path.path().stem().c_str());
             ++builds;
         }
-    assert(builds == 7);
-    std::puts("shadow list: 53 checks passed across seven reflected builds");
+    assert(builds == 9);  // every type dump but c5c9fe50: 7 + the 27234833 client and 27235125 server ports
+    std::puts("shadow list: 53 checks passed across nine reflected builds");
 }

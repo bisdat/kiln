@@ -148,6 +148,6 @@ int main(int argc, char** argv) {
             std::printf("PASS %s: all six event layouts equal historical literals; lost craft/time fields have narrow scope\n", path.path().stem().c_str());
             ++builds;
         }
-    assert(builds == 7);
-    std::puts("event layout: every check passed across seven reflected builds (base-class timestamp included)");
+    assert(builds == 9);  // every type dump but c5c9fe50: 7 + the 27234833 client and 27235125 server ports
+    std::puts("event layout: every check passed across nine reflected builds (base-class timestamp included)");
 }

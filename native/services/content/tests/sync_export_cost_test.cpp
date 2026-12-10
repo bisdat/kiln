@@ -40,7 +40,7 @@ constexpr KilnOwner kMod = 4242;
 std::vector<std::string> g_bench_names;
 
 // A world with `items` changed items (4 fields each): every field a code owner's layer, flushed.
-void bench_world(size_t items) {
+void export_bench_world(size_t items) {
     world();
     Registry& I = g_regs[KILN_CONTENT_ITEMS];
     g_bench_names.clear();
@@ -91,7 +91,7 @@ void export_cost_at_mod_sizes() {
     const Size sizes[] = {{"no mods", 0}, {"2 mods", 2200}, {"3 mods", 3300}, {"18 mods", 20000}, {"18 mods, a bigger world", 40000}};
     std::printf("sync-export-cost: native export_changes (items), median of 7 at -O2:\n");
     for (const Size& s : sizes) {
-        bench_world(s.fields / 4);
+        export_bench_world(s.fields / 4);
         uint32_t fields = 0;
         std::string doc;
         const double ms = median_ms(7, [&] { doc = export_changes_json(0, &fields); });
@@ -103,7 +103,7 @@ void export_cost_at_mod_sizes() {
 // once per batch that changed a slot's bytes, and not for a batch that wrote nothing new, which still moves store_generation (a
 // put always marks its slot): so the generation cannot tell the content sync whether its export changed, the revision can.
 void value_revision_moves_for_changes_only() {
-    bench_world(100);
+    export_bench_world(100);
     const auto item_at = [](size_t i) { return kBenchAt + i * 16; };
     const auto put_stack = [&](size_t i, uint32_t v) {
         return store_put(kMod, next_code_seq(), KILN_CONTENT_ITEMS, static_cast<uint32_t>(kBenchId + i), 0, -1, A(item_at(i)), 4,
@@ -127,11 +127,11 @@ void value_revision_moves_for_changes_only() {
     check(store_drop_owner(kMod) > 0, "the mod's layers taken off");
     store_flush(&err);
     check(store_value_revision() == r0 + 3 && at<uint32_t>(item_at(7)) == 20, "the values back to the game's: it moves");
-    bench_world(10);
+    export_bench_world(10);
     const uint64_t r1 = store_value_revision();
     store_reset(false, &err);
     check(store_value_revision() == r1 + 1, "a store reset: it moves");
-    bench_world(1);
+    export_bench_world(1);
     g_value_revision.store(UINT64_MAX, std::memory_order_release);
     put_stack(0, 500);
     store_flush(&err);
