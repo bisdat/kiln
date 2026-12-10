@@ -33,7 +33,9 @@ pub fn tools() -> Vec<ToolDef> {
                 Library lacks, the instance it would update; a mod's id and version. builtHere: Pack Studio on this PC built it (only packs can \
                 be); installAsks: package_install asks the player in the launcher.",
             schema: obj(json!({"path": st("The package file's absolute path.")}), &["path"]),
-            kind: Kind::Change,
+            // it only reads (the file, the Library, Pack Studio's kept versions), under the same path rules as
+            // package_install: a reading tool (the owner's call, 12-10)
+            kind: Kind::Read,
             open_world: false,
             gate: "pack_inspect",
             run: |c, a| Box::pin(package_inspect(c, a)),
@@ -71,8 +73,9 @@ enum Package {
 
 fn package_of(path: &Path) -> Result<Package, Error> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    if !path.is_file() {
-        return Err(Error::invalid(format!("{} is not a file.", path.display())));
+    // the file itself, not where a link points (the question names the path it shows)
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return Err(Error::invalid(format!("{} is not a file (a link is not taken).", path.display())));
     }
     match ext.as_str() {
         e if e == kiln_manage::modpack::pack::EXTENSION => Ok(Package::Pack),

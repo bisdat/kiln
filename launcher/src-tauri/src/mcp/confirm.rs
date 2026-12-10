@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 /// The event: `{state: "ask", ...Ask}` to show a question, `{state: "gone", id}` when it is no longer open.
 pub const EVENT: &str = "kiln://mcp-confirm";
@@ -74,9 +75,11 @@ pub struct Question {
     pub keep: serde_json::Value,
 }
 
-/// A value as the popup shows it: one line (control characters out), at most 300 characters.
-fn clean(v: &str) -> String {
-    let s: String = v.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+/// A value as the popup shows it: one line (control characters out), no direction marks or overrides (a file or server
+/// name cannot turn the rest of the line around: `mod<U+202E>nlik.exe` showing as `modexe.kiln`), at most 300 characters.
+pub fn clean(v: &str) -> String {
+    let bidi = |c: char| matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    let s: String = v.chars().filter(|c| !bidi(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
     let s = s.trim();
     if s.chars().count() > 300 { format!("{}…", s.chars().take(299).collect::<String>()) } else { s.to_string() }
 }
@@ -176,7 +179,15 @@ pub enum Answer {
     No,
     /// Nobody answered in time.
     TimedOut,
+    /// Not asked: [`MAX_OPEN`] questions wait for the player already.
+    Busy,
+    /// The call that asked ended first (the client went away, the server stopped): the question went with it.
+    Gone,
 }
+
+/// At most this many questions wait for the player at once; one more is refused unasked ([`Answer::Busy`]), so an agent
+/// cannot pile up questions until a Yes slips through.
+pub const MAX_OPEN: usize = 3;
 
 type Waiting = HashMap<String, (u64, Ask, oneshot::Sender<bool>)>;
 static PENDING: Mutex<Option<Waiting>> = Mutex::new(None);
@@ -193,6 +204,12 @@ fn now_ms() -> u64 {
 
 /// Asks the player and waits for the answer (at most `timeout`).
 pub async fn ask(host: &dyn Host, tool: &str, q: &Question, timeout: Duration) -> Answer {
+    ask_until(host, tool, q, timeout, &CancellationToken::new()).await
+}
+
+/// [`ask`] for a call that may end first (`cancel`: rmcp's token of the request): the question goes then, from the open
+/// list and from the page, and the answer is [`Answer::Gone`].
+pub async fn ask_until(host: &dyn Host, tool: &str, q: &Question, timeout: Duration, cancel: &CancellationToken) -> Answer {
     let id = match kiln_manage::util::random_bytes::<8>() {
         Ok(b) => format!("ask-{}", kiln_manage::hash::hex(&b)),
         Err(_) => return Answer::No,
@@ -211,24 +228,69 @@ pub async fn ask(host: &dyn Host, tool: &str, q: &Question, timeout: Duration) -
     };
     let (tx, rx) = oneshot::channel();
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    pending_map(|m| m.insert(id.clone(), (seq, ask.clone(), tx)));
+    let open = pending_map(|m| {
+        if m.len() >= MAX_OPEN {
+            return false;
+        }
+        m.insert(id.clone(), (seq, ask.clone(), tx));
+        true
+    });
+    let r = super::redact::redactor();
+    if !open {
+        super::audit::event(&format!("{tool}: not asked \"{}\": {MAX_OPEN} questions wait for the player already (refused)",
+            super::redact::text(&title, &r)));
+        return Answer::Busy;
+    }
+    // the call can end before an answer (the client went away, rmcp cancelled the handler): the question goes with it,
+    // from the open list and from the page
+    let mut open = Open { host, id: &id, tool, done: false };
     let mut shown = serde_json::to_value(&ask).unwrap_or_default();
     shown["state"] = "ask".into();
     host.emit(EVENT, shown);
-    let answer = match tokio::time::timeout(timeout, rx).await {
-        Ok(Ok(true)) => Answer::Yes,
-        Ok(Ok(false)) => Answer::No,
-        Ok(Err(_)) | Err(_) => Answer::TimedOut,
+    let answer = tokio::select! {
+        r = tokio::time::timeout(timeout, rx) => match r {
+            Ok(Ok(true)) => Answer::Yes,
+            Ok(Ok(false)) => Answer::No,
+            Ok(Err(_)) | Err(_) => Answer::TimedOut,
+        },
+        _ = cancel.cancelled() => Answer::Gone,
     };
-    pending_map(|m| m.remove(&id));
-    host.emit(EVENT, serde_json::json!({"state": "gone", "id": id}));
-    let r = super::redact::redactor();
+    open.close();
     super::audit::event(&format!("{tool}: the player was asked \"{}\": {}", super::redact::text(&title, &r), match answer {
         Answer::Yes => "yes",
         Answer::No => "no",
-        Answer::TimedOut => "no answer (refused)",
+        Answer::TimedOut | Answer::Busy => "no answer (refused)",
+        Answer::Gone => "the call ended before the player answered (refused)",
     }));
     answer
+}
+
+/// An open question: closed (out of the open list, `gone` to the page) when it was answered or timed out, and also when
+/// the call that asked it ends first.
+struct Open<'a> {
+    host: &'a dyn Host,
+    id: &'a str,
+    tool: &'a str,
+    done: bool,
+}
+
+impl Open<'_> {
+    fn close(&mut self) {
+        if !self.done {
+            self.done = true;
+            pending_map(|m| m.remove(self.id));
+            self.host.emit(EVENT, serde_json::json!({"state": "gone", "id": self.id}));
+        }
+    }
+}
+
+impl Drop for Open<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            self.close();
+            super::audit::event(&format!("{}: the call ended before the player answered: the question is gone (refused)", self.tool));
+        }
+    }
 }
 
 /// The player's click (`mcp_confirm_answer`).
@@ -247,4 +309,19 @@ pub fn pending() -> Vec<Ask> {
     let mut v: Vec<(u64, Ask)> = pending_map(|m| m.values().map(|(n, a, _)| (*n, a.clone())).collect());
     v.sort_by_key(|(n, _)| *n);
     v.into_iter().map(|(_, a)| a).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_cannot_turn_the_popups_line_around() {
+        // a right-to-left override would show "mod\u{202E}nlik.exe" as "modexe.kiln"
+        assert_eq!(clean("mod\u{202E}nlik.exe"), "modnlik.exe");
+        assert_eq!(clean("a\u{2066}b\u{2069}\u{200F}\nc"), "ab c");
+        let q = Question::new("library_add", &[]).line("from", &[("path", "C:\\mods\\\u{202E}nlik.exe")]);
+        assert_eq!(q.details(), ["From: C:\\mods\\nlik.exe"]);
+        assert_eq!(clean(&"x".repeat(400)).chars().count(), 300);
+    }
 }

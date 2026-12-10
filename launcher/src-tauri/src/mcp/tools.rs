@@ -12,6 +12,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 /// What a tool does to the player's things.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +28,9 @@ pub enum Kind {
 /// What every tool gets.
 pub struct Ctx {
     pub host: Arc<dyn Host>,
+    /// Cancelled when the call ends before its answer (rmcp's token of the request: the client went away, the server
+    /// stops): a question the tool asks goes then ([`Ctx::ask_player`]).
+    pub cancel: CancellationToken,
 }
 
 impl Ctx {
@@ -45,12 +49,16 @@ impl Ctx {
     /// Asks the player in the launcher (a package not built on this PC, a yes a server's mods need): Ok on Yes, refused
     /// on No or no answer in time.
     pub async fn ask_player(&self, tool: &str, q: &Question) -> Result<(), Error> {
-        match super::confirm::ask(self.host.as_ref(), tool, q, super::confirm::timeout()).await {
+        match super::confirm::ask_until(self.host.as_ref(), tool, q, super::confirm::timeout(), &self.cancel).await {
             super::confirm::Answer::Yes => Ok(()),
             super::confirm::Answer::No => Err(Error::new(ErrorCode::Refused, "The player said no in the launcher: nothing was done.")),
             super::confirm::Answer::TimedOut => {
                 Err(Error::new(ErrorCode::Refused, "The player did not answer the launcher's question in time: nothing was done."))
             }
+            super::confirm::Answer::Gone => Err(Error::new(ErrorCode::Refused, "The call ended before the player answered: nothing was done.")),
+            super::confirm::Answer::Busy => Err(Error::new(ErrorCode::Busy, format!(
+                "The player has {} questions from AI assistants waiting in the launcher: nothing was done. Ask again once they are answered.",
+                super::confirm::MAX_OPEN))),
         }
     }
 }
@@ -96,11 +104,15 @@ pub fn shown(args: &Value) -> &Value {
     args.get(SHOWN).unwrap_or(&Value::Null)
 }
 
+/// Change tools that may remove something, and then ask as a destructive tool does (`confirm: true` and the player's
+/// Yes): MCP's destructiveHint is on for them too.
+pub const MAY_REMOVE: &[&str] = &["server_mods_sync"];
+
 /// The order tools/list gives them in: the read-only tools, the change tools, the destructive tools.
 pub const ORDER: &[&str] = &[
     "status", "profiles_list", "profile_get", "mods_list", "logs_list", "logs_read", "crash_reports", "diagnose", "servers_list",
-    "server_status", "server_mods", "server_backups", "saves_list", "saves_backups", "updates_check", "task_get",
-    "library_add", "profile_set_mods", "profile_activate", "package_inspect", "package_install", "server_create", "server_start",
+    "server_status", "server_mods", "server_backups", "saves_list", "saves_backups", "package_inspect", "updates_check", "task_get",
+    "library_add", "profile_set_mods", "profile_activate", "package_install", "server_create", "server_start",
     "server_stop", "server_restart", "server_update", "server_mods_add", "server_mods_sync", "server_backup_create",
     "server_remove", "server_backup_restore", "saves_restore", "saves_delete", "profile_delete", "library_remove", "pack_uninstall",
     "server_mods_remove",

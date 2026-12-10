@@ -117,7 +117,7 @@ pub fn start_with(host: Arc<dyn Host>, dirs: &DataDirs, defs: Vec<tools::ToolDef
     let n = defs.len();
     let token: http::Token = Arc::new(RwLock::new(token));
     let ct = CancellationToken::new();
-    let mcp = server::LauncherMcp { ctx: Arc::new(tools::Ctx { host }), tools: Arc::new(defs) };
+    let mcp = server::LauncherMcp { ctx: Arc::new(tools::Ctx { host, cancel: CancellationToken::new() }), tools: Arc::new(defs) };
     let front = http::Front::new(mcp, port, token.clone(), ct.child_token());
     let (tx, ended) = std::sync::mpsc::channel();
     let serve_ct = ct.clone();

@@ -501,10 +501,11 @@ fn every_request_needs_the_token_the_host_and_no_browser() {
     for t in tools {
         let name = t["name"].as_str().unwrap();
         assert_eq!(t["annotations"]["readOnlyHint"], READ.contains(&name), "{t}");
-        assert_eq!(t["annotations"]["destructiveHint"], DESTRUCTIVE.contains(&name), "{t}");
+        let removes = DESTRUCTIVE.contains(&name) || MAY_REMOVE.contains(&name);
+        assert_eq!(t["annotations"]["destructiveHint"], removes, "{t}");
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
-        // a destructive tool takes `confirm`
-        assert_eq!(t["inputSchema"]["properties"]["confirm"].is_object(), DESTRUCTIVE.contains(&name), "{t}");
+        // a tool that removes takes `confirm`
+        assert_eq!(t["inputSchema"]["properties"]["confirm"].is_object(), removes, "{t}");
         for never in ["admin", "launch", "play", "nexus", "login", "password", "secret"] {
             assert!(!name.contains(never), "{name}");
         }
@@ -564,6 +565,14 @@ fn every_read_tool_answers_redacted() {
     assert_eq!(lv["text"].as_str().unwrap().lines().count(), 1, "{last}");
     let only = ok("logs_read", json!({"game_id": g, "file": "kiln/logs/kiln.log", "contains": "nullreference"}));
     assert!(serde_json::from_str::<Value>(&only).unwrap()["text"].as_str().unwrap().starts_with("2026-12-09T10:00:04Z E"), "{only}");
+    // `contains` looks at the redacted text: a guessed name, Steam id, address or mail finds nothing (else each guess would
+    // tell whether the log holds it); what the redaction put there finds its line
+    for guess in [USER, STEAM_ID, IP, MAIL, "76561198"] {
+        let found = ok("logs_read", json!({"game_id": g, "file": "kiln/logs/kiln.log", "contains": guess}));
+        assert_eq!(serde_json::from_str::<Value>(&found).unwrap()["text"], "", "contains {guess:?} tells that the log holds it: {found}");
+    }
+    let steam = ok("logs_read", json!({"game_id": g, "file": "kiln/logs/kiln.log", "contains": "<steamid>"}));
+    assert!(serde_json::from_str::<Value>(&steam).unwrap()["text"].as_str().unwrap().starts_with("2026-12-09T10:00:01Z I"), "{steam}");
     let small = ok("logs_read", json!({"game_id": g, "file": "logs/enshrouded_server.log", "max_bytes": 100}));
     assert!(serde_json::from_str::<Value>(&small).unwrap()["text"].as_str().unwrap().len() <= 120, "{small}");
     // the launcher's own log, which holds the server's lines
@@ -740,6 +749,138 @@ fn the_stdio_bridge_relays_and_says_when_the_launcher_is_off() {
     }
 }
 
+/// The endpoint file stays when the launcher quits (the owner's call: the next start keeps port and token). Whatever
+/// listens on that port meanwhile (another user's program on a shared PC) never gets the token: the bridge sends it only
+/// while the launcher that wrote the file runs. A file another user could have written, or a token that is no plain word,
+/// is never read.
+#[test]
+fn the_bridge_sends_the_token_only_to_a_running_launcher() {
+    let f = fx();
+    let _s = serial();
+    let squat = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = squat.local_addr().unwrap().port();
+    squat.set_nonblocking(true).unwrap();
+    let file = mcp::endpoint::path(&DataDirs::at(f.root.join("bridge-squat")));
+    let token = format!("kiln-mcp-{}", "ab".repeat(32));
+    // a launcher that has ended: a process of its own, waited for
+    let ended = {
+        let mut c = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "fake_game_process"])
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        let pid = c.id();
+        c.wait().unwrap();
+        pid
+    };
+    let mut ep = mcp::endpoint::Endpoint::new(port, token.clone(), "0.2.0-dev.32.35");
+    ep.pid = ended;
+    mcp::endpoint::write(&file, &ep).unwrap();
+    let line = json!({"jsonrpc": "2.0", "id": 7, "method": "tools/list"}).to_string();
+    let out = mcp::bridge::relay(&file, &line, &Mutex::new(None));
+    assert!(out.len() == 1 && out[0].contains("is not running"), "{out:?}");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(squat.accept().is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock), "the bridge reached the port of a launcher that ended");
+    // the same file from a launcher that runs: the bridge connects and sends the token (the check above bites)
+    ep.pid = std::process::id();
+    mcp::endpoint::write(&file, &ep).unwrap();
+    let relay = { let (file, line) = (file.clone(), line.clone()); std::thread::spawn(move || mcp::bridge::relay(&file, &line, &Mutex::new(None))) };
+    let until = Instant::now() + Duration::from_secs(20);
+    let (mut conn, _) = loop {
+        match squat.accept() {
+            Ok(c) => break c,
+            Err(_) => {
+                assert!(Instant::now() < until, "the bridge never came");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    conn.set_nonblocking(false).unwrap();
+    conn.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut head = Vec::new();
+    let mut b = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") && conn.read(&mut b).unwrap_or(0) == 1 {
+        head.push(b[0]);
+    }
+    assert!(String::from_utf8_lossy(&head).contains(&format!("Authorization: Bearer {token}")), "{}", String::from_utf8_lossy(&head));
+    let reply = json!({"jsonrpc": "2.0", "id": 7, "result": {"tools": []}}).to_string();
+    write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}", reply.len()).unwrap();
+    drop(conn);
+    assert!(relay.join().unwrap()[0].contains("\"tools\""));
+    // never read: a token that is no plain word (it would go into an HTTP header), a file others may read or write
+    let mut bad = ep.clone();
+    bad.token = format!("{token}\r\nX-Injected: 1");
+    mcp::endpoint::write(&file, &bad).unwrap();
+    assert!(mcp::endpoint::read(&file).is_none());
+    mcp::endpoint::write(&file, &ep).unwrap();
+    assert!(mcp::endpoint::read(&file).is_some());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(mcp::endpoint::read(&file).is_none(), "a file others may read is trusted");
+        assert!(mcp::bridge::relay(&file, &line, &Mutex::new(None))[0].contains("is not running"));
+    }
+    let _ = std::fs::remove_file(&file);
+}
+
+/// A destructive test tool that waits for the player (its question names `what`).
+fn waiting_tool() -> mcp::tools::ToolDef {
+    use kiln_launcher_lib::mcp::tools::{Kind, ToolDef, obj};
+    ToolDef {
+        name: "test_wait", title: "A test question", description: "A destructive tool for this test.",
+        schema: obj(json!({"what": {"type": "string"}, "confirm": mcp::tools::confirm_prop()}), &["what"]), kind: Kind::Destructive,
+        open_world: false, gate: "server_remove",
+        run: |_, a| Box::pin(async move { Ok(json!({"ran": a["what"]})) }),
+        question: Some(|a| Box::pin(async move { Ok(mcp::confirm::Question::new("server_remove", &[("server", a["what"].as_str().unwrap_or("?"))])) })),
+    }
+}
+
+/// At most a few questions wait at once (one more is refused unasked: no pile of questions until a Yes slips through),
+/// and a question goes with the call that asked it (the server stopped while it waited: it leaves the open list and the
+/// page, never a question whose Yes does nothing).
+#[test]
+fn questions_are_few_at_once_and_go_with_their_call() {
+    let f = fx();
+    let _s = serial();
+    mcp::stop(None, false);
+    let host = Arc::new(TestHost::default());
+    let port = mcp::start_with(host.clone(), &f.data, vec![waiting_tool()]).unwrap();
+    let token = mcp::endpoint::read(&mcp::endpoint::path(&f.data)).unwrap().token;
+    let wait_open = |n: usize| {
+        let until = Instant::now() + Duration::from_secs(20);
+        while mcp::confirm::pending().len() != n {
+            assert!(Instant::now() < until, "{} questions open, not {n}", mcp::confirm::pending().len());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let callers: Vec<_> = (0..mcp::confirm::MAX_OPEN).map(|i| {
+        let token = token.clone();
+        std::thread::spawn(move || call(port, &token, "test_wait", json!({"what": format!("q{i}"), "confirm": true})))
+    }).collect();
+    wait_open(mcp::confirm::MAX_OPEN);
+    let shown = asks(&host);
+    let (t, err) = call(port, &token, "test_wait", json!({"what": "one more", "confirm": true}));
+    assert!(err && t.contains("[busy]"), "{t}");
+    assert_eq!((asks(&host), mcp::confirm::pending().len()), (shown, mcp::confirm::MAX_OPEN), "one more question was shown");
+    for p in mcp::confirm::pending() {
+        mcp::confirm::answer(&p.id, false).unwrap();
+    }
+    for c in callers {
+        let (t, err) = c.join().unwrap();
+        assert!(err && t.contains("said no"), "{t}");
+    }
+    // a call that ends before the answer (the switch goes off while it waits): its question goes too
+    let caller = { let token = token.clone(); std::thread::spawn(move || {
+        let _ = std::panic::catch_unwind(|| call(port, &token, "test_wait", json!({"what": "left", "confirm": true})));
+    }) };
+    wait_open(1);
+    let id = mcp::confirm::pending()[0].id.clone();
+    mcp::stop(None, false);
+    wait_open(0);
+    assert!(host.seen(mcp::confirm::EVENT).iter().any(|e| e["state"] == "gone" && e["id"] == id.as_str()), "the page was not told");
+    let _ = caller.join();
+    assert!(launcher_log(f).contains("test_wait: the player was asked \"Remove the server left from the launcher?\": the call ended before the player answered (refused)"),
+        "{}", launcher_log(f));
+}
+
 /// The launcher binary `--mcp` runs as: on Windows a copy whose PE header says GUI subsystem (2), as the release build's
 /// `windows_subsystem = "windows"` makes it.
 fn bridge_exe(f: &Fx) -> PathBuf {
@@ -762,9 +903,11 @@ fn bridge_exe(f: &Fx) -> PathBuf {
 
 /// The tools, as tools/list gives them.
 const READ: &[&str] = &["status", "profiles_list", "profile_get", "mods_list", "logs_list", "logs_read", "crash_reports", "diagnose",
-    "servers_list", "server_status", "server_mods", "server_backups", "saves_list", "saves_backups", "updates_check", "task_get"];
-const CHANGE: &[&str] = &["library_add", "profile_set_mods", "profile_activate", "package_inspect", "package_install", "server_create",
+    "servers_list", "server_status", "server_mods", "server_backups", "saves_list", "saves_backups", "package_inspect", "updates_check", "task_get"];
+const CHANGE: &[&str] = &["library_add", "profile_set_mods", "profile_activate", "package_install", "server_create",
     "server_start", "server_stop", "server_restart", "server_update", "server_mods_add", "server_mods_sync", "server_backup_create"];
+/// Change tools that ask as a destructive one when they would remove something (destructiveHint, `confirm`).
+const MAY_REMOVE: &[&str] = &["server_mods_sync"];
 const DESTRUCTIVE: &[&str] = &["server_remove", "server_backup_restore", "saves_restore", "saves_delete", "profile_delete", "library_remove",
     "pack_uninstall", "server_mods_remove"];
 
@@ -862,10 +1005,42 @@ fn every_change_tool_runs_the_buttons_code_and_is_logged() {
     }
     done("server_mods_add", json!({"server_id": "lab", "mods": [{"id": "local-tweaks"}]}));
     assert!(server_mods("lab").iter().any(|m| m.id == "local-tweaks"));
-    // sync: lantern-glow only (local-tweaks goes into the launcher's backups)
-    done("server_mods_sync", json!({"server_id": "lab", "mods": [{"id": "lantern-glow"}]}));
+    // sync to lantern-glow only: it takes local-tweaks off (into the launcher's backups), so it asks as a removal does:
+    // confirm from the agent, then the player's Yes (the owner's call, 12-10)
+    let sync = json!({"server_id": "lab", "mods": [{"id": "lantern-glow"}]});
+    let n = asks(&host);
+    let (t, err) = call(port, &token, "server_mods_sync", sync.clone());
+    assert!(err && t.contains("consent_required") && t.contains("local-tweaks") && t.contains("\"confirm\": true"), "{t}");
+    assert_eq!(asks(&host), n, "server_mods_sync asked without confirm");
+    let mut with = sync.clone();
+    with["confirm"] = true.into();
+    let no = answer(&host, Some(false));
+    let (t, err) = call(port, &token, "server_mods_sync", with.clone());
+    let asked = no.join().unwrap();
+    assert!(err && t.contains("said no"), "{t}");
+    assert_eq!(asked["key"], "server_mods_consent", "{asked}");
+    assert!(asked["lines"].as_array().unwrap().iter().any(|l| l["key"] == "serverMods" && l["args"]["names"].as_str().unwrap_or("").contains("local-tweaks")),
+        "the question names what comes off: {asked}");
+    assert!(server_mods("lab").iter().any(|m| m.id == "local-tweaks"), "server_mods_sync removed after No");
+    let yes = answer(&host, Some(true));
+    let t = ok("server_mods_sync", with);
+    yes.join().unwrap();
+    assert_eq!(finished(port, &token, &t)["state"], "done", "{t}");
     let mods = server_mods("lab");
     assert!(mods.iter().any(|m| m.id == "lantern-glow") && !mods.iter().any(|m| m.id == "local-tweaks"), "{mods:?}");
+    // a sync that only adds is a change: nothing asked
+    let n = asks(&host);
+    done("server_mods_sync", json!({"server_id": "lab", "mods": [{"id": "lantern-glow"}, {"id": "local-tweaks"}]}));
+    assert_eq!(asks(&host), n, "an add-only server_mods_sync asked");
+    assert!(server_mods("lab").iter().any(|m| m.id == "local-tweaks"));
+    // server_create: the wizard's free port (the fixture's servers use 15636 and 15637) and id; an agent's folder is a new
+    // or empty one (the lab server's folder is refused: nothing of it changes); "lab" is taken, so the create stops there
+    let (t, err) = call(port, &token, "server_create", json!({"name": "Lab", "dir": f.lab.display().to_string()}));
+    assert!(err && t.contains("new or empty"), "{t}");
+    let made = ok("server_create", json!({"name": "Lab", "dir": f.root.join("made-2").display().to_string()}));
+    let mv: Value = serde_json::from_str(&made).unwrap();
+    assert_eq!((mv["port"].as_u64(), mv["serverId"].as_str()), (Some(15639), Some("lab")), "{made}");
+    failed("server_create", json!({"name": "Lab", "dir": f.root.join("made-2").display().to_string()}), "exists");
     let before = kiln_manage::server::backup::list(&kiln_manage::server::instance::get("lab").unwrap()).unwrap().len();
     done("server_backup_create", json!({"server_id": "lab"}));
     assert_eq!(kiln_manage::server::backup::list(&kiln_manage::server::instance::get("lab").unwrap()).unwrap().len(), before + 1);
@@ -1063,6 +1238,27 @@ fn a_package_from_another_pc_always_asks_and_an_own_build_does_not() {
     assert!(!err, "{t}");
     assert_eq!(finished(port, &token, &t)["state"], "done", "{t}");
     assert!(library_has(f, "packaged-mod"));
+    // paths: no . or .. steps (the question shows the path used); on Windows no network share, device or \\?\ path,
+    // refused before anything looks at it (a look at a share signs in to that server as the player)
+    let dotted = format!("{}/../downloads/packaged-mod-1.0.0.kiln", f.root.join("src").display());
+    for tool in ["package_inspect", "package_install"] {
+        let (t, err) = call(port, &token, tool, json!({"path": dotted, "game_id": f.client_id}));
+        assert!(err && t.contains("without . or .."), "{tool}: {t}");
+    }
+    #[cfg(windows)]
+    for bad in [r"\\127.0.0.1\c$\kiln-mcp-test\x.kiln", r"\\?\C:\kiln-mcp-test\x.kiln", r"\\.\pipe\kiln-mcp-test.kiln"] {
+        let (t, err) = call(port, &token, "package_inspect", json!({"path": bad}));
+        assert!(err && t.contains("network shares"), "{bad}: {t}");
+    }
+    // a link to a package is not taken (the question would name the link, not the file)
+    #[cfg(unix)]
+    {
+        let link = f.root.join("downloads/link.kiln");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&kiln_file, &link).unwrap();
+        let (t, err) = call(port, &token, "package_inspect", json!({"path": link.display().to_string()}));
+        assert!(err && t.contains("link"), "{t}");
+    }
     // what is no package, a file that is not there
     for path in [f.root.join("src/glow/kiln.mod.json"), f.root.join("missing.kilnpack")] {
         let (t, err) = call(port, &token, "package_install", json!({"path": path.display().to_string(), "consent": true}));

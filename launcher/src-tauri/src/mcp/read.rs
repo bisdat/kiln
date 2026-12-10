@@ -48,7 +48,7 @@ pub fn tools() -> Vec<ToolDef> {
                 p["max_bytes"] = int("Bytes to read (default 32768).", 1, 262_144);
                 p["offset"] = int("Read from this byte instead of the end.", 0, u64::MAX >> 1);
                 p["lines"] = int("Only the last this many lines.", 1, 5000);
-                p["contains"] = st("Only lines containing this text (case ignored).");
+                p["contains"] = st("Only lines containing this text (case ignored), as the redacted text has it (<user>, <steamid> ...).");
                 p
             }, &["file"]), "logs_read", |c, a| Box::pin(logs_read(c, a))),
         read("crash_reports", "List crash reports", "Kiln's crash reports of a game or local server, newest first (read one with logs_read).",
@@ -219,7 +219,9 @@ async fn logs_read(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
     let lines = opt_u64(&a, "lines", 5000)?;
     let contains = opt_str(&a, "contains")?.map(|c| c.to_lowercase());
     let mut chunk = logs::logs_read(t, file, offset, Some(max)).await?;
-    let mut text = std::mem::take(&mut chunk.text);
+    // redacted before the filters: `contains` on the raw text would tell an agent whether a name, a Steam id or an
+    // address it guesses is in the log (one guess at a time), although no answer shows it
+    let mut text = super::redact::log_text(&std::mem::take(&mut chunk.text));
     if let Some(c) = &contains {
         text = text.lines().filter(|l| l.to_lowercase().contains(c.as_str())).map(|l| format!("{l}\n")).collect();
     }
@@ -228,7 +230,7 @@ async fn logs_read(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
         let from = all.len().saturating_sub(n as usize);
         text = all[from..].iter().map(|l| format!("{l}\n")).collect();
     }
-    chunk.text = super::redact::log_text(&text);
+    chunk.text = text;
     to_value(chunk)
 }
 

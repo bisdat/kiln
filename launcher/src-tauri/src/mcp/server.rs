@@ -37,7 +37,7 @@ impl LauncherMcp {
                 Tool::new(t.name, t.description, Arc::new(schema)).with_title(t.title).with_annotations(
                     ToolAnnotations::with_title(t.title)
                         .read_only(read)
-                        .destructive(t.kind == Kind::Destructive)
+                        .destructive(t.kind == Kind::Destructive || tools::MAY_REMOVE.contains(&t.name))
                         .idempotent(read)
                         .open_world(t.open_world),
                 )
@@ -68,9 +68,12 @@ impl ServerHandler for LauncherMcp {
         self.tool_list().into_iter().find(|t| t.name == name)
     }
 
-    async fn call_tool(&self, request: CallToolRequestParams, _context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
+    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
         let args = request.arguments.map(Value::Object).unwrap_or(Value::Object(Default::default()));
-        match tools::call(self.ctx.clone(), &self.tools, &request.name, args).await {
+        // rmcp runs a handler to its end on its own task and only cancels its token (the client went away, the server
+        // stops): the call's questions watch it (a question whose call has ended must not wait for a Yes that does nothing)
+        let ctx = Arc::new(Ctx { host: self.ctx.host.clone(), cancel: context.ct.clone() });
+        match tools::call(ctx, &self.tools, &request.name, args).await {
             None => Err(ErrorData::invalid_params(format!("unknown tool: {}", request.name), None)),
             Some((text, is_error)) => {
                 let content = vec![ContentBlock::text(text)];
