@@ -6,6 +6,7 @@
 #include <new>
 #include <sstream>
 #include <thread>
+#include <vector>
 
 #include "services/kiln_hooks.h"
 #include "../src/services/hooks_timing.h"
@@ -133,9 +134,12 @@ int main(int argc, char** argv) {
 
     Counter concurrent;
     auto work = [&] { for (int i = 0; i < 10000; ++i) dispatch(concurrent, 3); };
-    std::thread t1(work), t2(work);
-    t1.join(); t2.join();
-    check(concurrent.read().ticks == 60000 && concurrent.read().calls == 20000, "relaxed counters retain concurrent handler totals");
+    std::vector<std::thread> workers;  // more threads than Counter::kShards: shards shared and not, read() sums them all
+    for (size_t i = 0; i < Counter::kShards + 4; ++i) workers.emplace_back(work);
+    for (auto& w : workers) w.join();
+    const uint64_t n = Counter::kShards + 4;
+    check(concurrent.read().ticks == n * 30000 && concurrent.read().calls == n * 10000,
+          "relaxed counters retain concurrent handler totals (sharded by thread)");
 
     Counter counters[9];
     auto load = [&](size_t i) { return counters[i].read(); };

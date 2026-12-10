@@ -5,6 +5,7 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -15,14 +16,31 @@ namespace kiln::hooks::timing {
 struct Counts {
     uint64_t ticks = 0, calls = 0;
 };
+// Sharded by thread: the job workers that run one hot handler would otherwise all add to one cache line (one BEFORE on
+// a function 16 threads call: ~300 ns a call on a single line against ~45 sharded, gate_functions_bench). read() sums.
 struct Counter {
-    std::atomic<uint64_t> ticks{0}, calls{0};
+    static constexpr size_t kShards = 8;
+    struct alignas(64) Shard {
+        std::atomic<uint64_t> ticks{0}, calls{0};
+    };
+    Shard shards[kShards];
+    static size_t shard() {
+        static std::atomic<size_t> next{0};
+        static thread_local const size_t mine = next.fetch_add(1, std::memory_order_relaxed) % kShards;
+        return mine;
+    }
     void add(uint64_t elapsed) {
-        ticks.fetch_add(elapsed, std::memory_order_relaxed);
-        calls.fetch_add(1, std::memory_order_relaxed);
+        Shard& s = shards[shard()];
+        s.ticks.fetch_add(elapsed, std::memory_order_relaxed);
+        s.calls.fetch_add(1, std::memory_order_relaxed);
     }
     Counts read() const {
-        return {ticks.load(std::memory_order_relaxed), calls.load(std::memory_order_relaxed)};
+        Counts c;
+        for (const Shard& s : shards) {
+            c.ticks += s.ticks.load(std::memory_order_relaxed);
+            c.calls += s.calls.load(std::memory_order_relaxed);
+        }
+        return c;
     }
 };
 

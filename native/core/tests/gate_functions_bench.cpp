@@ -18,6 +18,9 @@
 #include <vector>
 
 #include "services/game_functions_core.h"
+#include "services/hooks_timing.h"
+
+#include <x86intrin.h>
 
 namespace {
 
@@ -58,6 +61,38 @@ struct Tramp {
     void* user = nullptr;
 };
 Tramp g_tramps[2 * kFuncs];
+
+// Since gf-z (item 5) the service gives each subscriber its own handler-time account (hooks_chain's SubscriberTimer, a
+// timing::Scope over __rdtsc). wire_timed() wires the same Scope into a core that has the env fields; false on older cores.
+struct BenchTsc {
+    static uint64_t now() { return __rdtsc(); }
+};
+Tramp g_timed_tramps[kFuncs];
+kiln::hooks::timing::Counter g_accounts[kFuncs];
+
+template <class Env>
+bool wire_timed(Env& e) {
+    if constexpr (requires { e.subscriber_account; e.timed_invoke_sub; }) {
+        e.install_entry_hook = [](void*, uint32_t idx, uintptr_t, uint32_t, uint32_t, bool, KilnTypedFn tramp, void* user,
+                                  KilnHandle* out) -> KilnResult {
+            if (idx < kFuncs) g_timed_tramps[idx] = Tramp{tramp, user};
+            *out = 6000 + idx;
+            return KILN_OK;
+        };
+        e.subscriber_account = [](void*, KilnHandle link, std::string_view, std::string_view) -> void* {
+            return &g_accounts[(link - 6000) % kFuncs];
+        };
+        e.timed_invoke_sub = [](void*, void* account, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
+                                volatile const bool*) -> bool {
+            kiln::hooks::timing::Scope<BenchTsc> scope(*static_cast<kiln::hooks::timing::Counter*>(account));
+            fn(call, user);
+            return true;
+        };
+        return true;
+    } else {
+        return false;
+    }
+}
 
 GameFunctionsEnv make_env() {
     GameFunctionsEnv e{};
@@ -200,6 +235,21 @@ int main(int argc, char** argv) {
     wire_cached_owner_registry(cenv);
     GameFunctionsCore ccore(cenv, funcs.data(), funcs.size());
     KilnTypedFn volatile direct = &typed_noop;
+    GameFunctionsEnv tenv = make_env();
+    wire_owner_registry(tenv);
+    const bool timed = wire_timed(tenv);
+    GameFunctionsCore tcore(tenv, funcs.data(), funcs.size());
+    for (uint32_t i = 0; timed && i < kFuncs; ++i) {
+        KilnGameFuncSubDesc d{};
+        d.size = sizeof(d);
+        d.func_id = funcs[i].stable_id;
+        d.phase = KILN_GF_PHASE_BEFORE;
+        KilnHandle h = 0;
+        if (tcore.subscribe(0, &d, &before_noop, nullptr, &h) != KILN_OK || !g_timed_tramps[i].fn) {
+            std::printf("timed subscribe failed\n");
+            return 1;
+        }
+    }
 
     std::printf("gate-functions-bench: %llu calls per thread, ns per call (avg over threads)\n",
                 static_cast<unsigned long long>(iters));
@@ -230,6 +280,23 @@ int main(int argc, char** argv) {
         tr.fn(&f, tr.user);
         return f.rax;
     });
+    if (timed) {
+        row("hook, 1 BEFORE, own function, timed (since gf-z)", [&](uint32_t t, uint64_t i) -> uint64_t {
+            KilnCallFrame f{};
+            f.gpr[0] = i;
+            const Tramp& tr = g_timed_tramps[t % kFuncs];
+            tr.fn(&f, tr.user);
+            return f.rax;
+        });
+        row("hook, 1 BEFORE, same function, timed (since gf-z)", [&](uint32_t, uint64_t i) -> uint64_t {
+            KilnCallFrame f{};
+            f.gpr[0] = i;
+            g_timed_tramps[0].fn(&f, g_timed_tramps[0].user);
+            return f.rax;
+        });
+    } else {
+        std::printf("%-52s %8s\n", "hook, 1 BEFORE, timed (since gf-z)", "n/a");
+    }
     row("hook, 0 subscribers, own function", [&](uint32_t t, uint64_t i) -> uint64_t {
         KilnCallFrame f{};
         f.gpr[0] = i;
