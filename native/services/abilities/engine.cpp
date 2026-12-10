@@ -136,7 +136,10 @@ bool register_native(uintptr_t registry, uint32_t hash, NativeFn fn, const char*
     void* fn_ptr = nullptr;
     std::memcpy(&fn_ptr, &fn, sizeof(fn_ptr));
     __try {
-        auto r = gf::abilities::registerNative::call(E.owner, reinterpret_cast<void*>(registry), hash, fn_ptr, &s, argc);
+        // Past Kiln's capture (priority 0) and every link outside it, as the old link's trampoline: Kiln's own natives
+        // are not captured as the game's, and another mod's RegisterNative hook sees the game's registrations only.
+        auto r = gf::abilities::registerNative::call_downstream(E.owner, 0, reinterpret_cast<void*>(registry), hash,
+                                                                fn_ptr, &s, argc);
         return r.ok() && (r.value & 0xff) != 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;

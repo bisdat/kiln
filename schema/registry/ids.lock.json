@@ -16246,8 +16246,40 @@
             "storageScrollSize"
           ]
         },
-        "players.attrRecompute": {
+        "npcai.factionHostileValue": {
           "id": 565,
+          "since": "0.1.8",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "npcai/FactionHostileValue",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "override"
+          ],
+          "taps": []
+        },
+        "npcai.factionFriendValue": {
+          "id": 566,
+          "since": "0.1.8",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "npcai/FactionFriendValue",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "override"
+          ],
+          "taps": []
+        },
+        "players.attrRecompute": {
+          "id": 567,
           "since": "0.1.8",
           "kind": "function",
           "side": "both",
@@ -16259,7 +16291,7 @@
           "taps": []
         },
         "players.skillUiRebuild": {
-          "id": 566,
+          "id": 568,
           "since": "0.1.8",
           "kind": "function",
           "side": "both",
@@ -16271,7 +16303,7 @@
           "taps": []
         },
         "players.skillTreeConnected": {
-          "id": 567,
+          "id": 569,
           "since": "0.1.8",
           "kind": "function",
           "side": "both",
@@ -16283,7 +16315,7 @@
           "taps": []
         },
         "tools.rootIdentity": {
-          "id": 568,
+          "id": 570,
           "since": "0.1.8",
           "kind": "function",
           "side": "client",

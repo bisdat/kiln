@@ -5,11 +5,11 @@
   "anchors": {
     "managed/services/Kiln.Audio/AudioCapabilities.cs:13": "public const string RelayRow",
     "native/core/abi/services/kiln_audio.h:36": "#define KILN_AUDIO_SERVICE",
-    "native/services/audio/game.cpp:238-262": "if (!feat(\"audio.play",
-    "native/services/audio/game.cpp:248": "auto scenes_sub = gf",
-    "native/services/audio/game.cpp:258": "auto probe_sub = gf::",
-    "native/services/audio/game.cpp:273-292": "// Voice-over manager",
-    "native/services/audio/game.cpp:281": "const bool lore = vo",
-    "native/services/audio/game.cpp:293": "auto vo_after = gf::"
+    "native/services/audio/game.cpp:241-265": "if (!feat(\"audio.play",
+    "native/services/audio/game.cpp:251": "auto scenes_sub = gf",
+    "native/services/audio/game.cpp:261": "auto probe_sub = gf::",
+    "native/services/audio/game.cpp:276-295": "// Voice-over manager",
+    "native/services/audio/game.cpp:284": "const bool lore = vo",
+    "native/services/audio/game.cpp:296": "auto vo_after = gf::"
   }
 }

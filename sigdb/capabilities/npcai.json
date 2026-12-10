@@ -14,12 +14,12 @@
         {
           "symbol": "npcai/FactionHostile",
           "mode": "steer",
-          "at": "native/services/npcai/npcai.cpp:349"
+          "at": "native/services/npcai/npcai.cpp:352"
         },
         {
           "symbol": "npcai/FactionFriend",
           "mode": "steer",
-          "at": "native/services/npcai/npcai.cpp:349"
+          "at": "native/services/npcai/npcai.cpp:352"
         }
       ],
       "writes": [
@@ -32,7 +32,7 @@
             "npcai/FactionFriendOpt",
             "npcai/FactionFriendValue"
           ],
-          "at": "native/services/npcai/npcai.cpp:338-351"
+          "at": "native/services/npcai/npcai.cpp:340-353"
         }
       ],
       "api": [
@@ -41,7 +41,7 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_npcai.h:1-10",
-        "native/services/npcai/npcai.cpp:338-351"
+        "native/services/npcai/npcai.cpp:340-353"
       ],
       "confidence": "checked"
     }

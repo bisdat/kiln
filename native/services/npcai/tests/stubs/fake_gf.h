@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -18,6 +19,7 @@ namespace kiln_npcai_test {
 struct GfHost {
     uint32_t side = KILN_SIDE_SERVER;
     std::map<std::string, uintptr_t> symbols;
+    std::set<std::string> features_off;  // capabilities held or unsupported (kiln.gate.functions' feature_on says no)
     std::function<void(uintptr_t)> on_install;
 
     std::atomic<bool> fail_all{false};
@@ -39,7 +41,9 @@ struct GfHost {
         return true;
     }
 
-    static bool feature_cb(void*, std::string_view) { return true; }
+    static bool feature_cb(void* ctx, std::string_view name) {
+        return !static_cast<GfHost*>(ctx)->features_off.count(std::string(name));
+    }
 
     static KilnResult install_entry_cb(void* ctx, uint32_t, uintptr_t target, uint32_t, uint32_t, bool, KilnTypedFn,
                                        void*, KilnHandle* out) {

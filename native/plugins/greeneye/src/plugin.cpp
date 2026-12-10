@@ -25,7 +25,6 @@
 #include "../../compat/compat.h"
 #include "../../compat/game_functions_compat.h"
 #include "../../compat/gate_owner.h"
-#include "game_functions/ui.g.h"
 #include "kiln_hook.hpp"
 #include "bridge.h"
 #include "chain_place.h"
@@ -65,7 +64,6 @@ KilnOwner gate_owner_of(const std::string& id) {
     return it->second;
 }
 const KilnGateFunctionsApi* g_gf = nullptr;
-KilnHandle g_ui_safe_point = 0;
 
 void note_jump(const std::string& id, uintptr_t at, const uint8_t* before, const uint8_t* after, size_t n) {
     static const KilnHooksApi* hooks = kcompat::gate::hooks_with_note(H.api);
@@ -462,17 +460,11 @@ void KILN_CALL on_ready(void*) {
         started += ok;
         Log("%s %s (%s): %s", e.name.c_str(), e.version.c_str(), e.origin.c_str(), line.c_str());
     }
-    bool gf_safe_point = false;
-    if (g_hot && g_side == KILN_SIDE_CLIENT && g_gf && kiln::gate::functions::ui::commandLoop::is_resolved(g_gf)) {
-        auto sub = kiln::gate::functions::ui::commandLoop::before(
-            g_gf, H.owner, [](const auto&) { hot::PollFromKiln(); }, /*priority=*/100, 0, "greeneye:loader");
-        if (sub) {
-            g_ui_safe_point = sub.release();
-            gf_safe_point = true;
-            Log("hot reload: UI frame safe point subscribed via gameFunctions (ui.commandLoop)");
-        }
-    }
-    if (!gf_safe_point) hot::InstallSafePoint();
+    // The loader's UI-frame safe point stays Greeneye's own newest link on UiCommandLoop (tests/chain_test.cpp scenario 6):
+    // it must run before every mod's UiCommandLoop link, with no mod lease held, so a reload of a mod that hooks the UI
+    // frame commits there. A kiln.gate.functions subscriber runs inside Kiln's link, after the mods' links (they hold
+    // their leases while it runs): Poll() would wait and RetireDue() would skip, so it is not used here.
+    hot::InstallSafePoint();
     hot::StartWatcher();
     if (g_hot && g_side == KILN_SIDE_CLIENT) {
         KilnHandle h = 0;
@@ -484,10 +476,6 @@ void KILN_CALL on_ready(void*) {
 }
 
 void KILN_CALL on_unload(void*) {
-    if (g_ui_safe_point && g_gf && g_gf->unsubscribe) {
-        g_gf->unsubscribe(g_ui_safe_point);
-        g_ui_safe_point = 0;
-    }
     hot::Stop();
     write_status();
     std::lock_guard lock(g_file_mu);

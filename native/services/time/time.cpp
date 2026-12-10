@@ -607,13 +607,16 @@ struct BoolGuard {
     BoolGuard& operator=(const BoolGuard&) = delete;
 };
 
+// Kiln's own sets: the original past Kiln's subscribers (priority 0) and every link outside Kiln's, as the old kiln.hooks
+// link's continuation did, so another mod's hook on the setter sees the game's calls only. The guards stay for a
+// subscriber of Kiln's own below priority 0.
 __declspec(noinline) bool g_call_set_scale(uint8_t* d, float scale, int64_t now) {
     BoolGuard guard(t_kiln_set_scale);
-    return static_cast<bool>(gf::time::setTimeScale::call(g_owner, d, scale, now));
+    return static_cast<bool>(gf::time::setTimeScale::call_downstream(g_owner, 0, d, scale, now));
 }
 void g_call_set_tod(uint8_t* d, int64_t tod, int64_t now) {
     BoolGuard guard(t_kiln_set_tod);
-    gf::time::setTimeOfDay::call(g_owner, d, tod, now);
+    gf::time::setTimeOfDay::call_downstream(g_owner, 0, d, tod, now);
 }
 bool g_read_u64(const void* p, uint64_t* out) {
     __try {

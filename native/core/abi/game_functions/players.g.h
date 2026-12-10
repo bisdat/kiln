@@ -966,7 +966,7 @@ struct tap_jumpTypeChosen {
 namespace players::attrRecompute {
 
 inline constexpr const char* kId = "players.attrRecompute";
-inline constexpr uint32_t kStableId = 0x00360235u;
+inline constexpr uint32_t kStableId = 0x00360237u;
 inline constexpr const char* kSymbol = "players/AttrRecompute";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
@@ -1033,7 +1033,7 @@ inline CallResult<void> invoke_for_test(void* component, void* registry, uintptr
 namespace players::skillUiRebuild {
 
 inline constexpr const char* kId = "players.skillUiRebuild";
-inline constexpr uint32_t kStableId = 0x00360236u;
+inline constexpr uint32_t kStableId = 0x00360238u;
 inline constexpr const char* kSymbol = "players/SkillUiRebuild";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
@@ -1103,7 +1103,7 @@ inline CallResult<bool> invoke_for_test(void* ui, void* unlocked, void* tree, ui
 namespace players::skillTreeConnected {
 
 inline constexpr const char* kId = "players.skillTreeConnected";
-inline constexpr uint32_t kStableId = 0x00360237u;
+inline constexpr uint32_t kStableId = 0x00360239u;
 inline constexpr const char* kSymbol = "players/SkillTreeConnected";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;

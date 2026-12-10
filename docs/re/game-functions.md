@@ -370,6 +370,8 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `npcai.factionHostile` | Npcai: Faction Hostile | both | jobWorker | service | call, observe, before, after, cancel, override | `-` | `npcai/FactionHostile` | - |
 | `npcai.factionFriend` | Npcai: Faction Friend | both | jobWorker | service | observe, before, after, cancel, override | `-` | `npcai/FactionFriend` | - |
 | `npcai.factionFriendOpt` | Npcai: Faction Friend Opt | both | jobWorker | service | call, observe, before, after, cancel, override | `-` | `npcai/FactionFriendOpt` | - |
+| `npcai.factionHostileValue` | Npcai: Faction Hostile Value | both | any | service | call, observe, before, after, override | `-` | `npcai/FactionHostileValue` | - |
+| `npcai.factionFriendValue` | Npcai: Faction Friend Value | both | any | service | call, observe, before, after, override | `-` | `npcai/FactionFriendValue` | - |
 | `npcspeech.npcBubble` | Npcspeech: Npc Bubble | client | clientMain | service | observe, before, after, cancel | `-` | `npcspeech/NpcBubble` | - |
 | `npcspeech.bubbleDraw` | Npcspeech: Bubble Draw | client | clientMain | service | observe, before, after | `-` | `npcspeech/BubbleDraw` | - |
 | `npcdialog.dialogUpdate` | Npcdialog: Dialog Update | client | clientMain | service | observe, before, after | `-` | `npcdialog/DialogUpdate` | - |
@@ -4275,6 +4277,26 @@ Game function npcai/FactionFriendOpt.
 - Parameters: factionA: opaquePtr (rcx), factionB: opaquePtr (rdx), options: opaquePtr (r8)
 - Returns: `bool`
 
+### `npcai.factionHostileValue`
+
+Pure faction-table predicate by faction value (true when factionA treats factionB as hostile). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isEnemyFaction.
+
+- Stable id: `0x00360235`
+- Symbol: `npcai/FactionHostileValue` (both, any, win64)
+- Stability: service; capability: `-`
+- Parameters: factionA: u8 (cl), factionB: u8 (dl)
+- Returns: `bool`
+
+### `npcai.factionFriendValue`
+
+Pure faction-table predicate by faction value (true when factionA treats factionB as friendly). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isFriendFaction.
+
+- Stable id: `0x00360236`
+- Symbol: `npcai/FactionFriendValue` (both, any, win64)
+- Stability: service; capability: `-`
+- Parameters: factionA: u8 (cl), factionB: u8 (dl)
+- Returns: `bool`
+
 ### `npcspeech.npcBubble`
 
 Scopes BubbleDraw interception to NPC bubbles (ignores other HUD callers of BubbleDraw).
@@ -6793,7 +6815,7 @@ ChestRightPane UI builder for the right-hand storage chest pane (no parent funct
 
 Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol and feature: holding or losing items.gear leaves the level path and the flame on, as on the base.
 
-- Stable id: `0x00360235`
+- Stable id: `0x00360237`
 - Symbol: `players/AttrRecompute` (both, any, win64)
 - Stability: service; capability: `players.progression`
 - Parameters: component: opaquePtr (rcx), registry: opaquePtr (rdx)
@@ -6803,7 +6825,7 @@ Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progr
 
 Rebuilds a skill-tree UI state from the unlocked nodes, for kiln.progression's skill path. The same game function as skills.uiRebuild, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
 
-- Stable id: `0x00360236`
+- Stable id: `0x00360238`
 - Symbol: `players/SkillUiRebuild` (both, any, win64)
 - Stability: service; capability: `players.skills`
 - Parameters: ui: opaquePtr (rcx), unlocked: opaquePtr (rdx), tree: opaquePtr (r8)
@@ -6813,7 +6835,7 @@ Rebuilds a skill-tree UI state from the unlocked nodes, for kiln.progression's s
 
 Checks that a skill-tree UI state's unlocked nodes are connected, for kiln.progression's skill path. The same game function as skills.treeConnected, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
 
-- Stable id: `0x00360237`
+- Stable id: `0x00360239`
 - Symbol: `players/SkillTreeConnected` (both, any, win64)
 - Stability: service; capability: `players.skills`
 - Parameters: ui: opaquePtr (rcx), tree: opaquePtr (rdx)
@@ -6823,7 +6845,7 @@ Checks that a skill-tree UI state's unlocked nodes are connected, for kiln.progr
 
 Resolves the display identity of an item in client UI, for kiln.tools' family roots (native/services/tools/hooks/presentation.cpp). The same game function as content.itemShown, under tools' own symbol and feature: holding or losing content.shown_self leaves tools' identity on, as on the base.
 
-- Stable id: `0x00360238`
+- Stable id: `0x0036023a`
 - Symbol: `tools/RootIdentity` (client, clientMain, win64)
 - Stability: service; capability: `tools.identity`
 - Parameters: out: sretPtr (rcx), item: constOpaquePtr (rdx)

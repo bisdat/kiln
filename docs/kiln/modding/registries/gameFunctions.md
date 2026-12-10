@@ -8,7 +8,7 @@ Kiln's catalog of the game functions a mod may call or hook, and of the points i
 - C ABI service: `kiln.gate.functions` (`kiln_gate_functions.h`)
 - C++20 typed bindings: `game_functions/<area>.g.h` or `game_functions.g.h` (`namespace kiln::gate::functions`)
 - C#: `Kiln.GameFunctions` (Kiln.Hooks) and `Registries.GameFunctions` (Kiln.Registry)
-- Listed: the service and advanced tiers (307 functions). Internal-tier functions are Kiln's own and are not listed.
+- Listed: the service and advanced tiers (309 functions). Internal-tier functions are Kiln's own and are not listed.
 
 How to read it: **Stages** are the ways a mod may use a function (call it; observe, before, after, cancel or override its entry). **Thread** is the game thread it runs on. **Arguments** give each argument's zero-based position, the accessor that reads it from a hooked call (`ArgInt`, `ArgF32`, `ArgF64`) and its kind. A tap's **write_mask** is the set it may change, as `GameFunctionTapInfo.WriteMask` reports it; 0 means observe only.
 
@@ -212,6 +212,8 @@ How to read it: **Stages** are the ways a mod may use a function (call it; obser
 | `npcai.factionHostile` | Npcai: Faction Hostile | both | jobWorker | service | call, observe, before, after, cancel, override | `-` | - |
 | `npcai.factionFriend` | Npcai: Faction Friend | both | jobWorker | service | observe, before, after, cancel, override | `-` | - |
 | `npcai.factionFriendOpt` | Npcai: Faction Friend Opt | both | jobWorker | service | call, observe, before, after, cancel, override | `-` | - |
+| `npcai.factionHostileValue` | Npcai: Faction Hostile Value | both | any | service | call, observe, before, after, override | `-` | - |
+| `npcai.factionFriendValue` | Npcai: Faction Friend Value | both | any | service | call, observe, before, after, override | `-` | - |
 | `npcspeech.npcBubble` | Npcspeech: Npc Bubble | client | clientMain | service | observe, before, after, cancel | `-` | - |
 | `npcspeech.bubbleDraw` | Npcspeech: Bubble Draw | client | clientMain | service | observe, before, after | `-` | - |
 | `npcdialog.dialogUpdate` | Npcdialog: Dialog Update | client | clientMain | service | observe, before, after | `-` | - |
@@ -2564,6 +2566,28 @@ Game function.
 - Arguments: 0 `factionA`: pointer (ArgInt), 1 `factionB`: pointer (ArgInt), 2 `options`: pointer (ArgInt)
 - Returns: bool
 
+### `npcai.factionHostileValue`
+
+Pure faction-table predicate by faction value (true when factionA treats factionB as hostile). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isEnemyFaction.
+
+- Stable id: `0x00360235`
+- Side and thread: both, any
+- Tier: service; capability: `-`
+- Stages: call, observe, before, after, override
+- Arguments: 0 `factionA`: u8 (ArgInt), 1 `factionB`: u8 (ArgInt)
+- Returns: bool
+
+### `npcai.factionFriendValue`
+
+Pure faction-table predicate by faction value (true when factionA treats factionB as friendly). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isFriendFaction.
+
+- Stable id: `0x00360236`
+- Side and thread: both, any
+- Tier: service; capability: `-`
+- Stages: call, observe, before, after, override
+- Arguments: 0 `factionA`: u8 (ArgInt), 1 `factionB`: u8 (ArgInt)
+- Returns: bool
+
 ### `npcspeech.npcBubble`
 
 Scopes BubbleDraw interception to NPC bubbles (ignores other HUD callers of BubbleDraw).
@@ -3759,7 +3783,7 @@ Samples weather state (WeatherSample, four floats) at a world transform and time
 
 Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol and feature: holding or losing items.gear leaves the level path and the flame on, as on the base.
 
-- Stable id: `0x00360235`
+- Stable id: `0x00360237`
 - Side and thread: both, any
 - Tier: service; capability: `players.progression`
 - Stages: call
@@ -3770,7 +3794,7 @@ Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progr
 
 Rebuilds a skill-tree UI state from the unlocked nodes, for kiln.progression's skill path. The same game function as skills.uiRebuild, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
 
-- Stable id: `0x00360236`
+- Stable id: `0x00360238`
 - Side and thread: both, any
 - Tier: service; capability: `players.skills`
 - Stages: call
@@ -3781,7 +3805,7 @@ Rebuilds a skill-tree UI state from the unlocked nodes, for kiln.progression's s
 
 Checks that a skill-tree UI state's unlocked nodes are connected, for kiln.progression's skill path. The same game function as skills.treeConnected, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
 
-- Stable id: `0x00360237`
+- Stable id: `0x00360239`
 - Side and thread: both, any
 - Tier: service; capability: `players.skills`
 - Stages: call
@@ -3792,7 +3816,7 @@ Checks that a skill-tree UI state's unlocked nodes are connected, for kiln.progr
 
 Resolves the display identity of an item in client UI, for kiln.tools' family roots. The same game function as content.itemShown, under tools' own symbol and feature: holding or losing content.shown_self leaves tools' identity on, as on the base.
 
-- Stable id: `0x00360238`
+- Stable id: `0x0036023a`
 - Side and thread: client, clientMain
 - Tier: service; capability: `tools.identity`
 - Stages: before, after, cancel

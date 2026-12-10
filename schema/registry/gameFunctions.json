@@ -13160,6 +13160,66 @@
       "doc": "Game function npcai/FactionFriendOpt."
     },
     {
+      "id": "npcai.factionHostileValue",
+      "displayName": "Npcai: Faction Hostile Value",
+      "side": "both",
+      "thread": "any",
+      "symbol": "npcai/FactionHostileValue",
+      "callingConvention": "win64",
+      "stability": "service",
+      "modes": [
+        "call",
+        "observe",
+        "before",
+        "after",
+        "override"
+      ],
+      "params": [
+        {
+          "name": "factionA",
+          "type": "u8",
+          "reg": "cl"
+        },
+        {
+          "name": "factionB",
+          "type": "u8",
+          "reg": "dl"
+        }
+      ],
+      "returns": "bool",
+      "doc": "Pure faction-table predicate by faction value (true when factionA treats factionB as hostile). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isEnemyFaction."
+    },
+    {
+      "id": "npcai.factionFriendValue",
+      "displayName": "Npcai: Faction Friend Value",
+      "side": "both",
+      "thread": "any",
+      "symbol": "npcai/FactionFriendValue",
+      "callingConvention": "win64",
+      "stability": "service",
+      "modes": [
+        "call",
+        "observe",
+        "before",
+        "after",
+        "override"
+      ],
+      "params": [
+        {
+          "name": "factionA",
+          "type": "u8",
+          "reg": "cl"
+        },
+        {
+          "name": "factionB",
+          "type": "u8",
+          "reg": "dl"
+        }
+      ],
+      "returns": "bool",
+      "doc": "Pure faction-table predicate by faction value (true when factionA treats factionB as friendly). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isFriendFaction."
+    },
+    {
       "id": "npcspeech.npcBubble",
       "displayName": "Npcspeech: Npc Bubble",
       "side": "client",

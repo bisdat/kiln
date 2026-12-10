@@ -67,7 +67,10 @@ bool feat(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 // ---- SEH helpers (no C++ objects with destructors in these frames) ----
 bool seh_start(void* sys, uint32_t scene, const uint8_t* guid, const PlayParams* p, uint32_t* out) {
     __try {
-        auto r = gf::audio::soundStart::call(g_owner, sys, 0, scene, const_cast<uint8_t*>(guid), const_cast<PlayParams*>(p));
+        // Past Kiln's probe (priority 0) and every link outside it, as the old probe link's continuation: Kiln's own
+        // sounds are not counted as the game's, and another mod's SoundStart hook sees the game's calls only.
+        auto r = gf::audio::soundStart::call_downstream(g_owner, 0, sys, 0, scene, const_cast<uint8_t*>(guid),
+                                                        const_cast<PlayParams*>(p));
         *out = r.ok() ? r.value : 0;
         return r.ok();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
