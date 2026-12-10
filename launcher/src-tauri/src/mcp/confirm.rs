@@ -235,10 +235,8 @@ pub async fn ask_until(host: &dyn Host, tool: &str, q: &Question, timeout: Durat
         m.insert(id.clone(), (seq, ask.clone(), tx));
         true
     });
-    let r = super::redact::redactor();
     if !open {
-        super::audit::event(&format!("{tool}: not asked \"{}\": {MAX_OPEN} questions wait for the player already (refused)",
-            super::redact::text(&title, &r)));
+        super::audit::event(&format!("{tool}: not asked \"{title}\": {MAX_OPEN} questions wait for the player already (refused)"));
         return Answer::Busy;
     }
     // the call can end before an answer (the client went away, rmcp cancelled the handler): the question goes with it,
@@ -256,7 +254,7 @@ pub async fn ask_until(host: &dyn Host, tool: &str, q: &Question, timeout: Durat
         _ = cancel.cancelled() => Answer::Gone,
     };
     open.close();
-    super::audit::event(&format!("{tool}: the player was asked \"{}\": {}", super::redact::text(&title, &r), match answer {
+    super::audit::event(&format!("{tool}: the player was asked \"{title}\": {}", match answer {
         Answer::Yes => "yes",
         Answer::No => "no",
         Answer::TimedOut | Answer::Busy => "no answer (refused)",

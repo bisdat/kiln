@@ -79,15 +79,15 @@ assistant says.
 | `status` | Start here: the launcher (version, data folder), each game (id, folder, build, running, Kiln and its version, the active profile, a Steam update), the servers on this PC, running tasks. With `game_id`: that game's whole status |
 | `profiles_list` | The mod profiles |
 | `profile_get` | One profile (`profile_id`): its mods in load order, on/off, versions |
-| `mods_list` | The mod library, all kinds or one (`kind`) |
+| `mods_list` | The mod library, all kinds or one (`kind`), one short entry per mod: kind, id, name, version, authors, folder, size, where it came from, other versions kept, `enabled` and `profiles` (on in a profile active on a game; `enabled` null: in none) and the remembered update state (`update`: state, latest, `pageUrl`; no request, `updates_check` asks). `full: true`: the library's whole entries instead (every version with its manifest and import record) |
 | `logs_list` | A game's or local server's logs (`game_id` or `server_id`), and launcher.log |
-| `logs_read` | The end of one log, redacted: `file` from `logs_list`, `max_bytes` (default 32 KiB, at most 256 KiB), `lines`, `contains` (matched against the redacted text: `<user>`, `<steamid>` ..., never a real name or id), or `offset` to page |
+| `logs_read` | The end of one log as it is on disk: `file` from `logs_list`, `max_bytes` (default 32 KiB, at most 256 KiB), `lines`, `contains` (lines with that text, case ignored), or `offset` to page. A name outside the game's log folders is refused |
 | `crash_reports` | Kiln's crash reports of a game or local server, newest first |
-| `diagnose` | What the support report finds (summary, findings, what to do) for a game, a local server, or the launcher and system; `full` adds the whole summary. Nothing is written or sent |
+| `diagnose` | What the support report finds (summary, findings, what to do) for a game, a local server, or the launcher and system; `full` adds the whole summary. With the real paths and names: this copy is built without redaction, for this answer only; it is never written or sent (the support report you save or send stays redacted) |
 | `servers_list` | The servers the launcher knows |
 | `server_status`, `server_mods`, `server_backups` | A server on this PC (`server_id`): its state, its mods, its world backups |
-| `saves_list` | A game's save slots |
-| `saves_backups` | A game's save backups (id, when, why, note): what `saves_restore` and `saves_delete` take |
+| `saves_list` | A game's current save files grouped by where they are (`location`): each Steam account's userdata `remote` folder (`steam-<id>`), the game's local Saved Games folder (`local`; under Proton inside the prefix), Kiln's character records (`kiln-characters`). The game's own rotating copies (`<file>.backup-N`) are only counted (`rotatingBackups`); `include_backups: true` lists them too (`rotatingBackupFiles`) |
+| `saves_backups` | A game's save backups (id, when, why, note, files, bytes): what `saves_restore` and `saves_delete` take. `fingerprint` is the kms1 id of the Kiln mod set the start loaded (launch backups), not a hash of the files (each file's sha256 is in the backup's `backup.json`, which a restore checks); none for a start that loaded no Kiln mod (`withoutMods` says why; backups an earlier launcher made then show none too) |
 | `package_inspect` | What a `.kiln` or `.kilnpack` file on this PC holds, nothing installed: a pack's mods, those with code, what the Library lacks; `builtHere` and `installAsks` |
 | `updates_check` | Newer versions of the installed mods at their sources (GitHub, Nexus Mods), as Check for updates does; nothing is downloaded. `offline`: only what is remembered |
 | `task_get` | A launcher task's progress and result (`task_id`, `wait_s` up to 60) |
@@ -159,10 +159,12 @@ asks you in the launcher, whatever the assistant says, because it can run code f
   so the next start uses the same port and token. While the launcher is closed, `--mcp` sends the token nowhere (the
   file names the launcher's process; another program listening on that port meanwhile never sees the token). Moving the data folder (or
   switching to another one) takes it along; a folder where the switch is off keeps none.
-- **Logs are redacted** as the support report redacts them ([support-report.md](support-report.md)): your user name,
-  home folder, computer name, Steam ids, IP and mail addresses, player names and secret values (passwords, tokens, keys)
-  are replaced before an assistant sees them. The same goes for every other answer.
-- **Changes are logged**: every call that changes something is written to launcher.log with its (redacted) arguments and
+- **Nothing is hidden from it but credentials**: the assistant runs on your own PC for you, so it sees what the launcher
+  shows you, as it is: folders and file paths, your user name, Steam ids, IP addresses, links, and logs as they are on
+  disk. Only the values of fields named like passwords, tokens and keys come as `<secret>`. (The support report you save
+  or send from Logs or Community is a separate thing and still hides your name, folders, Steam ids and addresses:
+  [support-report.md](support-report.md). Nothing the assistant reads is put into a report.)
+- **Changes are logged**: every call that changes something is written to launcher.log with its arguments (credentials blanked) and
   outcome; refused connections are logged too, at most once a minute per reason.
 - **Removing or overwriting asks you**: the assistant has to pass `confirm: true`, and then the launcher asks you in a
   popup. If you say no, or nobody answers within 2 minutes, nothing happens. Packages not built on this PC, mods added
@@ -186,7 +188,9 @@ token keeps out other users of the computer and web pages, not programs you run 
 
 The server is `launcher/src-tauri/src/mcp/` (contracts.md section 9 lists its three commands): `http.rs` (Streamable
 HTTP with rmcp, stateless, JSON answers; the token, Host and Origin checks), `endpoint.rs` (the file), `bridge.rs`
-(`--mcp`), `tools.rs` (the tool registry: read-only and destructive annotations, the data folder gate, redaction, the
+(`--mcp`), `tools.rs` (the tool registry: read-only and destructive annotations, the data folder gate, credential fields
+blanked (`redact.rs`: nothing else is redacted since 0.2.0-dev.32.36; `diagnose` builds its report with
+`kiln_manage::report::Redactor::off`, which `write_zip`/`zip_bytes` refuse), the
 audit line, the confirm rule), `read.rs`, `change.rs`, `package.rs` (where a package was built) and `destructive.rs`
 (the tools; each calls its Tauri command's code, the `_to` forms whose events reach the window through a `Sink`),
 `confirm.rs` (the questions: `kiln://mcp-confirm` events with a key, values and lines the page says in the player's
@@ -194,10 +198,11 @@ language, `EN` for launcher.log; answered with `mcp_confirm_answer`), `audit.rs`
 `launcher/src/components/McpConfirmDialog.tsx` with its queue in `launcher/src/shell/mcpConfirm.ts` (and its desktop
 notification, `mcpAskEvent` in `launcher/src/shell/trayNotify.ts`, target `ask`); its words are `mcpConfirm.*` in the
 locales. Tests: `launcher/src-tauri/tests/mcp.rs` (a fixture data folder, removed when the tests
-end; the token, Host and Origin checks, the switch, the file's permissions, every tool's redacted answer, every change
+end; the token, Host and Origin checks, the switch, the file's permissions, every tool's answer with the real data and
+the support report still redacted, links, paths and error text as they are and only credentials left out, every change
 tool's effect and launcher.log line, every destructive tool refused without confirm, on No and on no answer and run on
 Yes, packages from this PC and from elsewhere, `profile_activate` while the game runs, the endpoint file after a data
 folder move, the questions' English against en.json, `--mcp` as the real program, the token only to a running launcher,
-at most 3 questions and a question gone with its call, `contains` on redacted text, paths and links refused, a sync that
+at most 3 questions and a question gone with its call, paths and links refused, a sync that
 removes asks, `server_create`'s port and folder), `launcher/unit/mcp-setting.test.ts` (the Settings group) and
 `launcher/unit/mcp-confirm.test.tsx` (the popup and its notification).

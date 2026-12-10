@@ -1,11 +1,14 @@
 //! The read-only tools. Each calls the function its Tauri command calls (crate::commands::*), so an agent sees what
-//! the launcher's pages see; [`super::tools::call`] redacts every answer. Servers: this PC's only (remote and rented
-//! servers stay in the launcher's own pages).
+//! the launcher's pages see, as it is (paths, names, Steam ids, addresses, URLs; [`super::tools::call`] blanks only
+//! credentials). Servers: this PC's only (remote and rented servers stay in the launcher's own pages).
 
 use super::tools::{Ctx, Kind, ToolDef, boolean, int, obj, opt_bool, opt_str, opt_u64, st, str_arg, to_value};
 use crate::commands::logs::LogTarget;
 use crate::commands::{app, game, library, logs, profile, saves, server, updates};
+use kiln_manage::library::LibraryEntry;
+use kiln_manage::manifest::ModKind;
 use kiln_manage::server::instance::{ServerInstance, ServerRunner};
+use kiln_manage::updates::ModUpdateStatus;
 use kiln_manage::{Error, ErrorCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -34,13 +37,17 @@ pub fn tools() -> Vec<ToolDef> {
         read("profile_get", "Read a mod profile", "One profile: its mods in load order with versions and on/off, its settings.",
             obj(json!({"profile_id": st("The profile's id (profiles_list).")}), &["profile_id"]), "profile_get",
             |c, a| Box::pin(profile_get(c, a))),
-        read("mods_list", "List the mod library", "Every mod in the launcher's library (all kinds, or one): id, name, version, kind, source, size.",
-            obj(json!({"kind": st("Only this kind: kiln, native, plugin, emf, eml, xhl, shroudforge, set, greeneye ...")}), &[]), "library_list",
-            |c, a| Box::pin(mods_list(c, a))),
+        read("mods_list", "List the mod library",
+            "Every mod in the launcher's library (all kinds, or one), one short entry each: kind, id, name, version, authors, folder, size, \
+             where it came from, other versions kept, whether it is on in an active profile (enabled, profiles) and its remembered update \
+             state (no request: updates_check asks the sources). full: the library's whole entries instead (every version with its manifest).",
+            obj(json!({"kind": st("Only this kind: kiln, native, plugin, emf, eml, xhl, shroudforge, set, greeneye ..."),
+                       "full": boolean("The whole library entries (every version, its manifest and import record) instead of the short ones: large.")}), &[]),
+            "library_list", |c, a| Box::pin(mods_list(c, a))),
         read("logs_list", "List log files", "A game's or local server's log files (kiln.log, proxy.log, mod logs, crash reports, the game's own log) and launcher.log, with sizes.",
             obj(target_props(), &[]), "logs_list", |c, a| Box::pin(logs_list(c, a))),
         read("logs_read", "Read a log (tail)",
-            "The end of one log file (a name from logs_list; launcher.log too), redacted: at most max_bytes (default 32 KiB, at most 256 KiB), \
+            "The end of one log file (a name from logs_list; launcher.log too), as it is on disk: at most max_bytes (default 32 KiB, at most 256 KiB), \
              optionally only its last `lines` lines or the lines containing a text. `offset` reads from that byte on instead (paging: `next`).",
             obj({
                 let mut p = target_props();
@@ -48,14 +55,15 @@ pub fn tools() -> Vec<ToolDef> {
                 p["max_bytes"] = int("Bytes to read (default 32768).", 1, 262_144);
                 p["offset"] = int("Read from this byte instead of the end.", 0, u64::MAX >> 1);
                 p["lines"] = int("Only the last this many lines.", 1, 5000);
-                p["contains"] = st("Only lines containing this text (case ignored), as the redacted text has it (<user>, <steamid> ...).");
+                p["contains"] = st("Only lines containing this text (case ignored).");
                 p
             }, &["file"]), "logs_read", |c, a| Box::pin(logs_read(c, a))),
         read("crash_reports", "List crash reports", "Kiln's crash reports of a game or local server, newest first (read one with logs_read).",
             obj(target_props(), &[]), "logs_crash_reports", |c, a| Box::pin(crash_reports(c, a))),
         read("diagnose", "Diagnose (support report)",
-            "What the launcher's support report says, nothing written or sent: its short summary and findings (each with what to do) for a game, \
-             a local server or (neither) the launcher and system. full: also the whole summary.txt and the files a report would hold.",
+            "What the launcher's support report finds, nothing written or sent: its short summary and findings (each with what to do) for a game, \
+             a local server or (neither) the launcher and system, with the real paths and names (the report the player saves or sends is \
+             redacted; this answer is not). full: also the whole summary.txt and the files a report would hold.",
             obj({
                 let mut p = target_props();
                 p["full"] = boolean("Also summary.txt and the report's file list.");
@@ -72,11 +80,18 @@ pub fn tools() -> Vec<ToolDef> {
         read("server_backups", "Server backups", "A local server's world backups: name, when, size.",
             obj(json!({"server_id": st("The server's id (servers_list).")}), &["server_id"]), "server_backups",
             |c, a| Box::pin(server_backups(c, a))),
-        read("saves_list", "List save slots", "A game's save slots (character and world files) with their times and sizes.",
-            obj(json!({"game_id": st("The game's id (status).")}), &["game_id"]), "saves_list", |c, a| Box::pin(saves_list(c, a))),
+        read("saves_list", "List save slots",
+            "A game's current save files (characters, worlds, the game's settings) with their times and sizes, grouped by where they are: \
+             each Steam account's userdata remote folder (steam-<id>, what Steam Cloud syncs), the game's local Saved Games folder (local; \
+             under Proton inside the prefix) and Kiln's character records (kiln-characters). The game's own rotating copies \
+             (<file>.backup-N in a backup folder) are only counted: include_backups lists them too. Save backups the launcher made: saves_backups.",
+            obj(json!({"game_id": st("The game's id (status)."),
+                       "include_backups": boolean("Also list the game's own rotating copies (<file>.backup-0 ... -9) in each location.")}), &["game_id"]),
+            "saves_list", |c, a| Box::pin(saves_list(c, a))),
         read("saves_backups", "List save backups",
-            "A game's save backups (the launcher's, made before launches, packs and restores, and by hand): id, when, why, note, files, size. \
-             saves_restore and saves_delete take the id.",
+            "A game's save backups (the launcher's, made before launches, packs and restores, and by hand; Kiln's before a new game build): \
+             id, when, why (reason; withoutMods: the start ran without Kiln's mods), note, files, bytes. fingerprint: the kms1 id of the Kiln \
+             mod set the start loaded (launch backups), not a hash of the files; null when none. saves_restore and saves_delete take the id.",
             obj(json!({"game_id": st("The game's id (status).")}), &["game_id"]), "saves_backups", |c, a| Box::pin(saves_backups(c, a))),
         {
             let mut u = read("updates_check", "Check for mod updates",
@@ -193,7 +208,73 @@ async fn mods_list(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
         None => None,
         Some(k) => Some(serde_json::from_value(Value::String(k.to_ascii_lowercase())).map_err(|_| Error::invalid(format!("No mod kind \"{k}\".")))?),
     };
-    to_value(library::library_list(kind).await?)
+    let full = opt_bool(&a, "full")?.unwrap_or(false);
+    let list = library::library_list(kind).await?;
+    if full {
+        return to_value(list);
+    }
+    let on = active_profile_mods().await;
+    // what the last checks remember, no request (none while a check runs)
+    let updates = updates::remembered().await.map(|r| r.mods).unwrap_or_default();
+    Ok(list.iter().map(|e| compact_mod(e, &on, &updates)).collect::<Vec<_>>().into())
+}
+
+/// One profile active on a game, and a mod's place in it.
+struct InProfile {
+    profile: String,
+    enabled: bool,
+    version: String,
+}
+
+/// The mods of every profile active on a game, by (kind, id).
+async fn active_profile_mods() -> std::collections::HashMap<(ModKind, String), Vec<InProfile>> {
+    let mut out: std::collections::HashMap<(ModKind, String), Vec<InProfile>> = Default::default();
+    for s in profile::profile_list().await.unwrap_or_default().into_iter().filter(|s| !s.active.is_empty()) {
+        let Ok(p) = profile::profile_get(s.id.clone()).await else { continue };
+        for k in ModKind::ALL {
+            for m in p.mods.list(k) {
+                out.entry((k, m.id.clone())).or_default().push(InProfile { profile: p.name.clone(), enabled: m.enabled, version: m.version.clone() });
+            }
+        }
+    }
+    out
+}
+
+/// A library entry in short: what an assistant needs to talk about a mod, not its manifest (mods_list `full` has it).
+fn compact_mod(e: &LibraryEntry, on: &std::collections::HashMap<(ModKind, String), Vec<InProfile>>, updates: &[ModUpdateStatus]) -> Value {
+    let Some(v) = e.versions.first() else {
+        return json!({"kind": e.kind, "id": e.id, "name": e.name});
+    };
+    let manifest = v.manifest.as_ref();
+    let authors: Vec<String> = match manifest.and_then(|m| m.get("authors")) {
+        Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        _ => manifest.and_then(|m| m.get("author")).and_then(Value::as_str).map(|a| vec![a.to_string()]).unwrap_or_default(),
+    };
+    let mut out = json!({
+        "kind": e.kind, "id": e.id, "name": e.name, "version": v.version, "authors": authors,
+        "description": manifest.and_then(|m| m.get("description")).and_then(Value::as_str),
+        "folder": v.folder, "size": v.size, "side": v.side, "imported": v.imported,
+        "source": v.source.as_ref().map(|s| json!({"type": s.kind, "from": s.from})),
+    });
+    if e.versions.len() > 1 {
+        out["otherVersions"] = e.versions[1..].iter()
+            .map(|o| if o.kept.is_some() { format!("{} (kept for a roll back)", o.version) } else { o.version.clone() })
+            .collect::<Vec<_>>().into();
+    }
+    if v.changed {
+        out["changedOnDisk"] = true.into();
+    }
+    let profiles = on.get(&(e.kind, e.id.clone())).map(Vec::as_slice).unwrap_or_default();
+    // on in an active profile; null: in no active profile
+    out["enabled"] = if profiles.is_empty() { Value::Null } else { profiles.iter().any(|p| p.enabled).into() };
+    out["profiles"] = profiles.iter().map(|p| json!({"profile": p.profile, "enabled": p.enabled, "version": p.version})).collect::<Vec<_>>().into();
+    if let Some(u) = updates.iter().find(|u| u.library_ref.kind == e.kind && u.library_ref.id == e.id && u.installed_version == v.version) {
+        out["update"] = json!({
+            "state": u.state, "latest": u.candidate_version, "pageUrl": u.page_url, "checkedAt": u.checked_at, "stale": u.stale,
+            "source": u.source.as_ref().map(|s| json!({"provider": s.provider, "destination": s.destination})),
+        });
+    }
+    out
 }
 
 async fn logs_list(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
@@ -219,9 +300,8 @@ async fn logs_read(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
     let lines = opt_u64(&a, "lines", 5000)?;
     let contains = opt_str(&a, "contains")?.map(|c| c.to_lowercase());
     let mut chunk = logs::logs_read(t, file, offset, Some(max)).await?;
-    // redacted before the filters: `contains` on the raw text would tell an agent whether a name, a Steam id or an
-    // address it guesses is in the log (one guess at a time), although no answer shows it
-    let mut text = super::redact::log_text(&std::mem::take(&mut chunk.text));
+    // the log as it is on disk (0.2.0-dev.32.36: no redaction for the player's own assistant)
+    let mut text = std::mem::take(&mut chunk.text);
     if let Some(c) = &contains {
         text = text.lines().filter(|l| l.to_lowercase().contains(c.as_str())).map(|l| format!("{l}\n")).collect();
     }
@@ -243,7 +323,9 @@ async fn diagnose(ctx: Arc<Ctx>, a: Value) -> Result<Value, Error> {
     let t = checked_target(&a).await?;
     let full = opt_bool(&a, "full")?.unwrap_or(false);
     let snap = logs::report_app_snap_of(ctx.host.version());
-    let r = crate::state::blocking(move || logs::build_report(snap, t)).await?;
+    // the report's findings with the real paths and names: built without redaction, for this answer only (it is never
+    // saved or sent: commands::logs::build_report_unredacted)
+    let r = crate::state::blocking(move || logs::build_report_unredacted(snap, t)).await?;
     let mut v = json!({"summary": r.short, "findings": r.findings, "errors": r.errors});
     if full {
         let c = kiln_manage::report::contents(&r);
@@ -277,7 +359,47 @@ async fn server_backups(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
 }
 
 async fn saves_list(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
-    to_value(saves::saves_list(str_arg(&a, "game_id")?).await?)
+    let id = str_arg(&a, "game_id")?;
+    let with_backups = opt_bool(&a, "include_backups")?.unwrap_or(false);
+    // the save folders and the listing the Saves page's command uses (commands::saves::saves_list), one folder at a time
+    crate::state::blocking(move || {
+        let g = crate::state::game(&id)?;
+        let mut out = Vec::new();
+        for d in kiln_manage::saves::save_dirs(&g)? {
+            let (copies, current): (Vec<_>, Vec<_>) = kiln_manage::saves::list_in(std::slice::from_ref(&d))?.into_iter()
+                .partition(|s| rotating_copy(&d.path, s));
+            let slot = |s: &kiln_manage::saves::SaveSlot| json!({"kind": s.kind, "file": s.file, "path": s.path, "modified": s.modified, "size": s.size});
+            let mut v = json!({
+                "location": d.label, "what": location_says(&d), "folder": d.path, "steamId": d.steam_id,
+                "slots": current.iter().map(slot).collect::<Vec<_>>(), "rotatingBackups": copies.len(),
+            });
+            if with_backups {
+                v["rotatingBackupFiles"] = copies.iter().map(slot).collect::<Vec<_>>().into();
+            }
+            out.push(v);
+        }
+        Ok(Value::from(out))
+    })
+    .await
+}
+
+/// The game's own rotating copy of a save (`<file>.backup-N`, in a `backup` folder): not a current save slot.
+fn rotating_copy(dir: &std::path::Path, s: &kiln_manage::saves::SaveSlot) -> bool {
+    let p = std::path::Path::new(&s.path);
+    let rel = p.strip_prefix(dir).unwrap_or(p);
+    let in_backup = rel.parent().is_some_and(|f| f.components().any(|c| c.as_os_str().eq_ignore_ascii_case("backup")));
+    let numbered = s.file.to_ascii_lowercase().rsplit_once(".backup-").is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    in_backup || numbered
+}
+
+/// What a save folder is, in words.
+fn location_says(d: &kiln_manage::saves::SaveDir) -> String {
+    match (d.label.as_str(), &d.steam_id) {
+        (_, Some(id)) => format!("Steam userdata of account {id} (remote: what Steam Cloud syncs)"),
+        ("kiln-characters", _) => "Kiln's records of the characters (kiln/data/characters in the game folder)".into(),
+        (l, _) if l.starts_with("local") => "the game's local Saved Games folder (keen games/Enshrouded)".into(),
+        (l, _) => l.to_string(),
+    }
 }
 
 async fn saves_backups(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {

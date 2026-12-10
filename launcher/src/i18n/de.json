@@ -3736,7 +3736,7 @@
       "trayNotify": "Nur wenn Kiln versteckt, minimiert oder hinter dem Spiel ist.",
       "trayNotifyMore": "Für ein Kiln-Update, Mod-Updates, Mods, die nicht gestartet sind, und eine Spielversion, die Kiln noch nicht geprüft hat. Jedes nur einmal. Ein Klick öffnet Kiln an dieser Stelle.",
       "mcp": "Ein KI-Assistent auf diesem Computer, etwa Claude Code oder Claude Desktop, kann Kilns Werkzeuge nutzen, solange der Launcher offen ist.",
-      "mcpMore": "Standardmäßig aus. Nur Programme auf diesem Computer mit dem Zugangstoken können sich verbinden, Websites nicht. Was er aus Logs liest, kommt ohne deinen Namen, deine Ordner und Adressen. Alles, was etwas entfernt, und Mods oder Packs, die nicht auf diesem PC erstellt wurden, fragen dich vorher hier. Er bekommt nie dein Nexus-Mods-Konto, Serverpasswörter oder Admin-Zugänge und startet nie das Spiel.",
+      "mcpMore": "Standardmäßig aus. Nur Programme auf diesem Computer mit dem Zugangstoken können sich verbinden, Websites nicht. Er sieht, was der Launcher dir zeigt, unverändert: Logs, Ordner, dein Benutzername und deine Steam-IDs werden vor ihm nicht verborgen (Supportberichte, die du speicherst oder sendest, verbergen sie weiterhin). Alles, was etwas entfernt, und Mods oder Packs, die nicht auf diesem PC erstellt wurden, fragen dich vorher hier. Er bekommt nie dein Nexus-Mods-Konto, Serverpasswörter oder Admin-Zugänge und startet nie das Spiel.",
       "mcpToken": "In einer Datei, die nur du lesen kannst. Erneuern: Das alte Token gilt sofort nicht mehr.",
       "mcpConnect": "Kopiert die Einrichtung zum Einfügen. Der Assistent startet den Kiln Launcher mit --mcp, der diesen offenen Launcher erreicht."
     },

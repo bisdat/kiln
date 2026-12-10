@@ -1,6 +1,7 @@
 //! What the MCP server writes into launcher.log (area `mcp`): its start, stop and Rotate, every state-changing tool call
-//! with its arguments (redacted) and outcome, every confirm popup's answer, and refused requests (once a minute per
-//! reason, with the count since). Read-only calls are not logged one by one.
+//! with its arguments (credentials blanked) and outcome, every confirm popup's answer, and refused requests (once a
+//! minute per reason, with the count since). Read-only calls are not logged one by one. launcher.log is the player's own
+//! file and is written as it is, like its other lines; a support report redacts it when it is built.
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -14,13 +15,12 @@ pub fn event(line: &str) {
     crate::commands::app::launcher_log(AREA, line);
 }
 
-/// A state-changing call (a change or destructive tool): its name, its arguments as the agent sent them (redacted, at
-/// most 600 characters) and what came of it.
+/// A state-changing call (a change or destructive tool): its name, its arguments as the agent sent them (credential
+/// fields blanked, at most 600 characters) and what came of it.
 pub fn change(tool: &str, args: &Value, outcome: &str) {
-    let r = super::redact::redactor();
-    let args = super::redact::value(args.clone(), &r).to_string();
+    let args = super::redact::secrets(args.clone()).to_string();
     let args: String = args.chars().take(600).collect();
-    let outcome: String = super::redact::text(outcome, &r).chars().filter(|c| !c.is_control()).take(600).collect();
+    let outcome: String = outcome.chars().filter(|c| !c.is_control()).take(600).collect();
     event(&format!("tool {tool} {args}: {outcome}"));
 }
 
