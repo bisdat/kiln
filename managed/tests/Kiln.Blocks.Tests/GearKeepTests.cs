@@ -106,6 +106,29 @@ public sealed class GearKeepTests : IDisposable
     }
 
     [Fact]
+    public void TheTooltipProviderWaitsForAKeptValueOnThisGame()
+    {
+        // kiln#249: a detail-view provider brings in kiln.ui.values' slot capture, which works in every UI frame from then
+        // on. A game that holds no kept value the server synced registers none, so a player whose server keeps no gear
+        // values pays nothing for it; it registers at the first try that finds one, once.
+        var held = false;
+        var adds = 0;
+        bool Add()
+        {
+            adds++;
+            return true;
+        }
+        Assert.False(GearKeepRuntime.TryRegisterTooltip(() => held, Add));
+        Assert.False(GearKeepRuntime.TryRegisterTooltip(() => held, Add));
+        Assert.Equal(0, adds);
+        held = true;
+        Assert.False(GearKeepRuntime.TryRegisterTooltip(() => held, () => false));  // refused now: tried again later
+        Assert.True(GearKeepRuntime.TryRegisterTooltip(() => held, Add));
+        Assert.False(GearKeepRuntime.TryRegisterTooltip(() => held, Add));  // registered: not again
+        Assert.Equal(1, adds);
+    }
+
+    [Fact]
     public void AClientsTooltipFactorIsTheSyncedShownMultiplier()
     {
         Assert.Equal(1.5f, GearKeepRuntime.FactorOf("{\"Power\":1.5,\"Shown\":1.5}"));

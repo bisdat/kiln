@@ -1659,8 +1659,11 @@ await Items.SetDurabilityMax(sword, null);                    // the game's own 
 - **What players see.** Every value acts on the server for everyone. The game's tooltip computes damage and armour from the
   item type on each player's own game, so a vanilla client shows the type's numbers; on Kiln clients with the tooltip values
   on (`ui.tooltip.values`, [ui.md](ui.md)) Kiln shows the item's main number times its multiplier (the value synced to
-  players near the item). The level and the durability bar come from the game's own replicated components: every client
-  should show them; not yet seen in a real game.
+  players near the item) for an item in the player's own inventory or the open container, the items whose server entity a
+  detail view proves (GitHub issue 249); another player's gear shows the type's number. A Kiln client adds that tooltip
+  provider at the first screen change after a kept value reached its game, so a player whose server keeps none pays nothing
+  for it. The level and the durability bar come from the game's own replicated components: every client should show them;
+  not yet seen in a real game.
 - Test kit: the fake kiln.items keeps the multipliers (no damage or armour is computed) and writes levels and max
   durability with kiln.items' rules; the keeping is Kiln.Blocks' (a mod's test registers no keeper unless Kiln.Blocks
   started).

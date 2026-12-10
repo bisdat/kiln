@@ -484,8 +484,8 @@ when `ServerEntity.IsNone`: never guess an instance by its `ItemId` or compare a
 or loot screen's stock); an item the last completed frame did not draw (the first frame of a new screen, an item hovered on
 a screen that draws no slots); a plain stack (no entity, flag 1 off); a synthetic detail (the game builds one for an item id
 alone, e.g. a recipe: flag 16, no slot, count or entity); and for slot, held and HUD values, which are not detail views.
-Registering a detail-view provider also brings in the slot capture (the `ui.slots.inspect` row): with that row off, or its
-game hooks not installable on this build, `ServerEntity` stays `EntityId.None` and the provider works as before.
+Registering a detail-view provider brings in the slot capture (row `ui.slots.inspect`, a little work in every UI frame from
+then on); with that row off or its hooks not installable on this build, `ServerEntity` stays None and the provider works.
 
 Limits: 128 registrations per mod (values, lines, slots and change subscriptions together; one more comes back with
 `Ok` false), 16 tooltip lines per detail view (all providers together). Bad arguments throw `ArgumentException`, a row
