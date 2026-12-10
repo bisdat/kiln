@@ -81,13 +81,14 @@ assistant says.
 | `profile_get` | One profile (`profile_id`): its mods in load order, on/off, versions |
 | `mods_list` | The mod library, all kinds or one (`kind`) |
 | `logs_list` | A game's or local server's logs (`game_id` or `server_id`), and launcher.log |
-| `logs_read` | The end of one log, redacted: `file` from `logs_list`, `max_bytes` (default 32 KiB, at most 256 KiB), `lines`, `contains`, or `offset` to page |
+| `logs_read` | The end of one log, redacted: `file` from `logs_list`, `max_bytes` (default 32 KiB, at most 256 KiB), `lines`, `contains` (matched against the redacted text: `<user>`, `<steamid>` ..., never a real name or id), or `offset` to page |
 | `crash_reports` | Kiln's crash reports of a game or local server, newest first |
 | `diagnose` | What the support report finds (summary, findings, what to do) for a game, a local server, or the launcher and system; `full` adds the whole summary. Nothing is written or sent |
 | `servers_list` | The servers the launcher knows |
 | `server_status`, `server_mods`, `server_backups` | A server on this PC (`server_id`): its state, its mods, its world backups |
 | `saves_list` | A game's save slots |
 | `saves_backups` | A game's save backups (id, when, why, note): what `saves_restore` and `saves_delete` take |
+| `package_inspect` | What a `.kiln` or `.kilnpack` file on this PC holds, nothing installed: a pack's mods, those with code, what the Library lacks; `builtHere` and `installAsks` |
 | `updates_check` | Newer versions of the installed mods at their sources (GitHub, Nexus Mods), as Check for updates does; nothing is downloaded. `offline`: only what is remembered |
 | `task_get` | A launcher task's progress and result (`task_id`, `wait_s` up to 60) |
 
@@ -98,13 +99,12 @@ assistant says.
 | `library_add` | Adds mod folders, zips or `.kiln` files on this PC to the Library and the game's active profile (`game_id`, `paths`), as dropping them on the launcher. A `.kilnpack` goes to `package_install`. A task | always (Kiln keeps no record of which of these were built here) |
 | `profile_set_mods` | Changes a profile's mods (`profile_id`, `mods`: each `{id, kind?, version?, enabled?, remove?}`) as the profile page's Save: on/off, another Library version, added from the Library, taken out | no |
 | `profile_activate` | Makes a profile the game's active one (`profile_id`, `game_id`), as Activate; refused while the game runs | no |
-| `package_inspect` | What a `.kiln` or `.kilnpack` file on this PC holds, nothing installed: a pack's mods, those with code, what the Library lacks; `builtHere` and `installAsks` | no |
 | `package_install` | Installs a `.kilnpack` (a profile of its own, optionally activated for `game_id`) or a `.kiln` mod (Library and `game_id`'s active profile). A task | always, unless it is a pack built on this PC ([Packages](#packages)); such a pack needs `consent: true` |
-| `server_create` | A new server on this PC (`name`, `dir`, `port`, `id`), as the new-server wizard; SteamCMD downloads its files. A task | no |
+| `server_create` | A new server on this PC (`name`, `dir`: a new or empty folder, `port`, `id`), as the new-server wizard: without `port` and `id` the wizard's (the first free port from 15637, an id from the name); SteamCMD downloads its files. A task (its answer names the id and port) | no |
 | `server_start`, `server_stop`, `server_restart` | As the server's buttons. A task | no |
 | `server_update` | The server's game files through SteamCMD, as Update (a server Steam runs updates itself). A task | no |
 | `server_mods_add` | Library mods onto a server (`mods`), as Add from library. A task | when `replace_by_hand` or `changes_characters` is given |
-| `server_mods_sync` | Makes a server's mods exactly a list (`mods`, `keep` for mods put there by hand), as a pack's server step; the rest goes into the launcher's backups. A task | when `skill_costs`, `changes_characters` or `replace_by_hand` is given |
+| `server_mods_sync` | Makes a server's mods exactly a list (`mods`, `keep` for mods put there by hand), as a pack's server step; the rest goes into the launcher's backups. A task | when it takes any mod off the server (then it also needs `confirm: true`, as a removal does), and when `skill_costs`, `changes_characters` or `replace_by_hand` is given |
 | `server_backup_create` | Backs up a server's world, as Back up now. A task | no |
 
 ### Removing or overwriting
@@ -145,14 +145,19 @@ asks you in the launcher, whatever the assistant says, because it can run code f
 ## Safety
 
 - **Off by default**, one switch, and only while the launcher runs.
+- **Files on this PC only.** A path an assistant gives (`library_add`, `package_inspect`, `package_install`,
+  `server_create`) is a plain absolute one: no `.` or `..` steps, and on Windows no network share (`\\server\share`),
+  device or `\\?\` path (looking at a share would sign in to that server as you). A link is not taken as a package.
 - **This computer only.** The server listens on `127.0.0.1`, never on the network. A request whose `Host` header is not
   `127.0.0.1:<port>` or `localhost:<port>` is refused (this blocks DNS rebinding), and so is any request with an
   `Origin` header (a web browser), so a web page cannot reach it.
 - **A token on every request** (`Authorization: Bearer <token>`). Without it, or with an old one, the answer is 401.
 - **The endpoint file**, `state/mcp-endpoint.json` in the launcher's data folder (Windows
   `%LOCALAPPDATA%\Kiln\state\`, Linux `~/.local/share/kiln/state/`), holds the address, port and token. Only your user
-  can read it (on Windows a protected access list with your account alone, on Linux mode 0600). Switching off deletes
-  it; quitting the launcher keeps it, so the next start uses the same port and token. Moving the data folder (or
+  can read it (on Windows a protected access list with your account alone, on Linux mode 0600; on Linux a file that is
+  not yours alone is never read, and a new token replaces it). Switching off deletes it; quitting the launcher keeps it,
+  so the next start uses the same port and token. While the launcher is closed, `--mcp` sends the token nowhere (the
+  file names the launcher's process; another program listening on that port meanwhile never sees the token). Moving the data folder (or
   switching to another one) takes it along; a folder where the switch is off keeps none.
 - **Logs are redacted** as the support report redacts them ([support-report.md](support-report.md)): your user name,
   home folder, computer name, Steam ids, IP and mail addresses, player names and secret values (passwords, tokens, keys)
@@ -161,15 +166,18 @@ asks you in the launcher, whatever the assistant says, because it can run code f
   outcome; refused connections are logged too, at most once a minute per reason.
 - **Removing or overwriting asks you**: the assistant has to pass `confirm: true`, and then the launcher asks you in a
   popup. If you say no, or nobody answers within 2 minutes, nothing happens. Packages not built on this PC, mods added
-  from folders and files, and the server-mod choices that need a player's yes (replacing mods put there by hand, mods
-  that change characters or skill costs) ask you the same way; the assistant's word is enough only for packages built
-  on this PC.
+  from folders and files, a server-mod sync that takes mods off, and the server-mod choices that need a player's yes
+  (replacing mods put there by hand, mods that change characters or skill costs) ask you the same way; the assistant's
+  word is enough only for packages built on this PC. At most 3 questions wait at once: one more is refused without
+  asking (`busy`). A question whose call ends first (the assistant gave up, the switch went off) goes away with it.
 - **The popup** (on the desktop and on the Deck) says in your language what would be removed, overwritten or installed
   and from where, which tool asks, how long it waits, and how many more questions wait after it. **No** has the focus,
   so Enter (or the Deck's A) on a question that just appeared says No; Escape, a click beside it and the Deck's B say No
   too. **Yes** never has the first focus and only works once the question has been on screen for a second. A question
-  open while the launcher's page reloads shows again. A question asked while the launcher is hidden in the tray shows
-  when you open it, if its time is not up yet.
+  open while the launcher's page reloads shows again. A question asked while the launcher is hidden in the tray,
+  minimised or behind the game is also a desktop notification (with Settings' desktop notifications on; a click brings
+  the launcher forward), and the popup shows when you open it, if its time is not up yet. Bidirectional-text control
+  characters are taken out of names and paths, so a file name cannot show its letters in another order.
 
 Anything running as your user on this computer can read the endpoint file, as it can read the rest of your files; the
 token keeps out other users of the computer and web pages, not programs you run yourself.
@@ -183,10 +191,13 @@ audit line, the confirm rule), `read.rs`, `change.rs`, `package.rs` (where a pac
 (the tools; each calls its Tauri command's code, the `_to` forms whose events reach the window through a `Sink`),
 `confirm.rs` (the questions: `kiln://mcp-confirm` events with a key, values and lines the page says in the player's
 language, `EN` for launcher.log; answered with `mcp_confirm_answer`), `audit.rs`. The popup is
-`launcher/src/components/McpConfirmDialog.tsx` with its queue in `launcher/src/shell/mcpConfirm.ts`; its words are
-`mcpConfirm.*` in the locales. Tests: `launcher/src-tauri/tests/mcp.rs` (a fixture data folder, removed when the tests
+`launcher/src/components/McpConfirmDialog.tsx` with its queue in `launcher/src/shell/mcpConfirm.ts` (and its desktop
+notification, `mcpAskEvent` in `launcher/src/shell/trayNotify.ts`, target `ask`); its words are `mcpConfirm.*` in the
+locales. Tests: `launcher/src-tauri/tests/mcp.rs` (a fixture data folder, removed when the tests
 end; the token, Host and Origin checks, the switch, the file's permissions, every tool's redacted answer, every change
 tool's effect and launcher.log line, every destructive tool refused without confirm, on No and on no answer and run on
 Yes, packages from this PC and from elsewhere, `profile_activate` while the game runs, the endpoint file after a data
-folder move, the questions' English against en.json, `--mcp` as the real program), `launcher/unit/mcp-setting.test.ts`
-(the Settings group) and `launcher/unit/mcp-confirm.test.tsx` (the popup).
+folder move, the questions' English against en.json, `--mcp` as the real program, the token only to a running launcher,
+at most 3 questions and a question gone with its call, `contains` on redacted text, paths and links refused, a sync that
+removes asks, `server_create`'s port and folder), `launcher/unit/mcp-setting.test.ts` (the Settings group) and
+`launcher/unit/mcp-confirm.test.tsx` (the popup and its notification).

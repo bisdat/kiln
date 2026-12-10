@@ -1441,8 +1441,9 @@ extension); notifications need `notify-send` or `gdbus`, not a tray.
   the last start (the Play page's strip, its rules); a game version Kiln has not verified, only after the exe's build
   changed from the one the page first saw (the watcher follows the game's exe and sends the status once the exe has
   stayed as it is for 10 s and Steam's app manifest says it is done; a Steam verify of the same exe, or Kiln's own
-  install, is the same build and says nothing). A click (or the button) brings the window forward on Play,
-  with the update's notice open for a Kiln update. Shown with what the system has, as the support replies are: Linux
+  install, is the same build and says nothing); (0.2.0-dev.32.35) a question from the player's AI assistant ([mcp.md](mcp.md):
+  the question itself, once each; a click brings the window forward where it was, the popup is on every page). A click
+  (or the button) brings the window forward on Play, with the update's notice open for a Kiln update. Shown with what the system has, as the support replies are: Linux
   `notify-send` with actions (`--wait`; `default` is a click on the notification, `open` its button), without actions where
   notify-send is older, else `gdbus` and no click; Windows a toast through Windows' own PowerShell (full path,
   `-EncodedCommand`, no console window) under the launcher's AppUserModelID when its Start menu shortcut is there (else
