@@ -164,7 +164,7 @@ look a type up here before you guess its entry.
 | `Terrain` | `Terrain` |
 | `Time` | `Time` |
 | `Tools` | `TerrainToolAction`, `TerrainToolMode`, `ToolMaterials`, `ToolMaterialSnapshot` |
-| `Ui` | `Ui` (`Ui.Menus`, `Ui.Screens`, `Ui.Crafting`, `Ui.Inventory`, `Ui.Tooltip`, `Ui.Values`, `Ui.World`, `Ui.DamageNumbers`), `DamageNumberEvent`, `DamageNumberSnapshot` (dev.32.30), `UiCharacterPreview`, `Hud`, `KeyBindings`, `KeyInput`, `KeyChord`, `UiText`, `UiDraw`, `StatusLines`, `Color`, `SlotMark`, `ToolInput` (dev.32.16); experimental (`KILNX033`): `UiKit`, `ModIcons`, `UiGameArt`, `UiGameLook` |
+| `Ui` | `Ui` (`Ui.Menus`, `Ui.Screens`, `Ui.Crafting`, `Ui.Inventory`, `Ui.Tooltip`, `Ui.Values`, `Ui.World`, `Ui.DamageNumbers`, `Ui.EnemyBars`), `DamageNumberEvent`, `DamageNumberSnapshot` (dev.32.30), `EnemyBarKind`, `EnemyBarSnapshot` (dev.32.34), `UiCharacterPreview`, `Hud`, `KeyBindings`, `KeyInput`, `KeyChord`, `UiText`, `UiDraw`, `StatusLines`, `Color`, `SlotMark`, `ToolInput` (dev.32.16); experimental (`KILNX033`): `UiKit`, `ModIcons`, `UiGameArt`, `UiGameLook` |
 | `Vfx` | `Vfx`, `ScreenEffects` |
 | `Visuals` | `Visuals`, `VisualSlot`, `VisualOverride`, `VisualOverrideFlags` (dev.32.30) |
 | `World` | `World`, `WorldConcurrent`, `ComponentChanges`, `Teleport`, `Nearby` |

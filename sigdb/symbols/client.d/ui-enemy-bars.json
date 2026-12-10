@@ -1,0 +1,300 @@
+{
+  "format": 1,
+  "side": "client",
+  "comment": "kiln.ui.enemybars v1 (GitHub issue #243): Enshrouded client overhead health widgets (health bars, level badges, warning triangles, tamed frames) drawn from HUD_parent -> doCachedEntityHealthWidgets -> DrawCachedHealthWidget across all pinned client builds (26404966, 26430625, 27054636, 27063612, 27093864, 27234833). Note: Top-of-screen boss banner (kind == 2, bossRoot / DrawBossHealthBar, gated by hideBossHealthBar) is skipped from the overhead widget cache and remains separate. For cached overhead widgets, doCachedEntityHealthWidgets runs once per UI frame, iterates the CachedHealthWidget array (count at cache+ui/eb.cache_count), branches on widget kind ({0,4,6} -> ui/eb.setting_friendly hideFriendlyHealthBars; {1,3,7} -> ui/eb.setting_hostile hideHostileHealthBars), and evaluates cmp byte [rax], r12b; sete al at ui/EnemyBarGate before DepthPush + DrawCachedHealthWidget + DepthPop. GameUiFrame passes sys10 (UiSystem + ui/sys.frame_arg) for canvas->screen projection.",
+  "symbols": {
+    "ui/DoCachedHealthWidgets": {
+      "comment": "Per-frame pass doCachedEntityHealthWidgets(cache) called from HUD_parent.",
+      "find": [
+        {
+          "pattern": "40 55 41 54 41 56 41 57 48 81 EC ?? 00 00 00 48 8B 15 ?? ?? ?? ?? 45 33 E4 4C 8B F9 45 8B F4 48 8B 82 D0 00 00 00 4C 8B 00 4D 85 C0 74 04 4D 8B 70 38 0F B6 81 {ui/eb.cache_count:d32}"
+        }
+      ]
+    },
+    "ui/EnemyBarGate": {
+      "comment": "Mid-hook inside ui/DoCachedHealthWidgets at `cmp byte ptr [rax], r12b; sete al` before `test al, al; je loop_next`.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DoCachedHealthWidgets",
+            "size": 1280
+          },
+          "pattern": "4D 85 C0 48 8D 82 {ui/eb.setting_friendly:d32} 48 0F 44 C5 EB 0E 4D 85 C0 48 8D 82 {ui/eb.setting_hostile:d32} 49 0F 44 C5 44 38 20 0F 94 C0 84 C0 74",
+          "offset": 30
+        }
+      ]
+    },
+    "@ui/EbCallDraw": {
+      "comment": "Captures ui/eb.draw_bias (rbx -> entry pointer bias) and ui/DrawCachedHealthWidget inside ui/DoCachedHealthWidgets.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DoCachedHealthWidgets",
+            "size": 1280
+          },
+          "pattern": "BA 80 00 00 00 48 8D 8C 24 ?? 00 00 00 40 2A D7 E8 ?? ?? ?? ?? 48 8D 8B {ui/eb.draw_bias:s32} E8 {ui/DrawCachedHealthWidget:rel32}"
+        }
+      ]
+    },
+    "@ui/EbWidgetMaxHealth": {
+      "comment": "Captures CachedHealthWidget max health offset inside DrawCachedHealthWidget.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawCachedHealthWidget",
+            "size": 1024
+          },
+          "pattern": "41 8B 8D {ui/eb.w_max_health:d32} 48 89 9C 24"
+        }
+      ]
+    },
+    "@ui/EbWidgetHealth": {
+      "comment": "Captures CachedHealthWidget current health offset inside DrawCachedHealthWidget.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawCachedHealthWidget",
+            "size": 1024
+          },
+          "pattern": "66 45 0F 6E 8D {ui/eb.w_health:d32} 66 0F 6E C1"
+        }
+      ]
+    },
+    "@ui/EbWidgetKind": {
+      "comment": "Captures CachedHealthWidget kind, smoothed health fraction, and entity id offsets inside DrawCachedHealthWidget.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawCachedHealthWidget",
+            "size": 1024
+          },
+          "pattern": "45 0F B6 4D {ui/eb.w_kind:d8} F3 41 0F 10 85 {ui/eb.w_smooth_hp:d32} 44 88 55 ?? F3 41 0F 5C C1 45 8B 55 {ui/eb.w_entity:d8}"
+        }
+      ]
+    },
+    "@ui/EbWidgetPos": {
+      "comment": "Captures CachedHealthWidget projected canvas coordinate offsets inside DrawCachedHealthWidget.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawCachedHealthWidget",
+            "size": 1536
+          },
+          "pattern": "41 38 BD {ui/eb.w_use_clamped:d32} B9 {ui/eb.w_canvas_primary:d32} B8 {ui/eb.w_canvas_clamped:d32} 0F 44 C1"
+        }
+      ]
+    },
+    "@ui/EbWidgetLevel": {
+      "comment": "Captures CachedHealthWidget entity level offset inside DrawCachedHealthWidget.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawCachedHealthWidget",
+            "size": 3072
+          },
+          "pattern": "41 0F B7 95 {ui/eb.w_level:d32} 0F B6 8D ?? 05 00 00 66 85 D2"
+        }
+      ]
+    },
+    "@ui/EbCallComputeAlpha": {
+      "comment": "Captures ui/ComputeWidgetAlpha target inside DrawCachedHealthWidget.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawCachedHealthWidget",
+            "size": 5120
+          },
+          "pattern": "49 8B CD E8 {ui/ComputeWidgetAlpha:rel32} 0F 28 F0 40 38 BD"
+        }
+      ]
+    },
+    "@ui/EbAlphaAndHudScale": {
+      "comment": "Captures CachedHealthWidget fade multiplier and GameUiData HUD scale setting offsets inside DrawCachedHealthWidget.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawCachedHealthWidget",
+            "size": 5632
+          },
+          "pattern": "F3 41 0F 59 B5 {ui/eb.w_fade:d32} F3 0F 59 F0 0F 28 C6 0F 28 CE 0F 57 C7 F3 0F 5F C8 F3 0F 10 05 ?? ?? ?? ?? 0F 2F C1 0F 83 ?? ?? 00 00 48 8B 15 ?? ?? ?? ?? 48 8B 82 {ui/eb.ui_game_data:d32} 48 39 B8 {ui/eb.hud_valid:d32} 48 8D 88 {ui/eb.hud_settings:d32} 48 0F 46 CF 48 85 C9 74 0A F3 0F 10 81 {ui/eb.hud_scale:d32}"
+        }
+      ]
+    },
+    "@ui/EbWidgetScale": {
+      "comment": "Captures CachedHealthWidget scale multiplier offset inside DrawCachedHealthWidget.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawCachedHealthWidget",
+            "size": 5632
+          },
+          "pattern": "F3 41 0F 10 8D {ui/eb.w_scale:d32} 48 8D 8D ?? ?? 00 00 41 0F 28 DA"
+        }
+      ]
+    },
+    "@ui/EbComputeAlphaFields": {
+      "comment": "Captures CachedHealthWidget visibility/fade-timing fields inside ui/ComputeWidgetAlpha.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ComputeWidgetAlpha",
+            "size": 512
+          },
+          "pattern": "83 B9 {ui/eb.w_vis_mode:d32} 02 48 8B D9 75 ?? 80 B9 {ui/eb.w_has_status:d32} 00"
+        },
+        {
+          "scope": {
+            "symbol": "ui/ComputeWidgetAlpha",
+            "size": 512
+          },
+          "pattern": "48 8B 8B {ui/eb.w_fade_ts:d32} 49 BA FF FF FF FF FF FF FF 7F"
+        },
+        {
+          "scope": {
+            "symbol": "ui/ComputeWidgetAlpha",
+            "size": 512
+          },
+          "pattern": "80 BB {ui/eb.w_keep_alive:d32} 00 0F 94 C0 22 C8 88 8B {ui/eb.w_expired:d32}"
+        },
+        {
+          "scope": {
+            "symbol": "ui/ComputeWidgetAlpha",
+            "size": 512
+          },
+          "pattern": "80 BB {ui/eb.w_keep_vis:d32} 00 75 ?? 0F 28 C3 0F 28 CB"
+        }
+      ]
+    }
+  },
+  "constants": {
+    "ui/eb.cache_count": {
+      "min_votes": 1
+    },
+    "ui/eb.setting_friendly": {
+      "min_votes": 1
+    },
+    "ui/eb.setting_hostile": {
+      "min_votes": 1
+    },
+    "ui/eb.draw_bias": {
+      "min_votes": 1
+    },
+    "ui/eb.w_entity": {
+      "min_votes": 1
+    },
+    "ui/eb.w_kind": {
+      "min_votes": 1
+    },
+    "ui/eb.w_health": {
+      "min_votes": 1
+    },
+    "ui/eb.w_max_health": {
+      "min_votes": 1
+    },
+    "ui/eb.w_smooth_hp": {
+      "min_votes": 1
+    },
+    "ui/eb.w_level": {
+      "min_votes": 1
+    },
+    "ui/eb.w_vis_mode": {
+      "min_votes": 1
+    },
+    "ui/eb.w_has_status": {
+      "min_votes": 1
+    },
+    "ui/eb.w_fade_ts": {
+      "min_votes": 1
+    },
+    "ui/eb.w_fade": {
+      "min_votes": 1
+    },
+    "ui/eb.w_scale": {
+      "min_votes": 1
+    },
+    "ui/eb.w_canvas_primary": {
+      "min_votes": 1
+    },
+    "ui/eb.w_canvas_clamped": {
+      "min_votes": 1
+    },
+    "ui/eb.w_use_clamped": {
+      "min_votes": 1
+    },
+    "ui/eb.w_keep_vis": {
+      "min_votes": 1
+    },
+    "ui/eb.w_expired": {
+      "min_votes": 1
+    },
+    "ui/eb.w_keep_alive": {
+      "min_votes": 1
+    },
+    "ui/eb.hud_valid": {
+      "min_votes": 1
+    },
+    "ui/eb.ui_game_data": {
+      "min_votes": 1
+    },
+    "ui/eb.hud_settings": {
+      "min_votes": 1
+    },
+    "ui/eb.hud_scale": {
+      "min_votes": 1
+    }
+  },
+  "features": {
+    "ui.enemy_bars": {
+      "symbols": [
+        "ui/DoCachedHealthWidgets",
+        "ui/EnemyBarGate",
+        "ui/DrawCachedHealthWidget",
+        "ui/ComputeWidgetAlpha",
+        "@ui/EbCallDraw",
+        "@ui/EbWidgetMaxHealth",
+        "@ui/EbWidgetHealth",
+        "@ui/EbWidgetKind",
+        "@ui/EbWidgetPos",
+        "@ui/EbWidgetLevel",
+        "@ui/EbCallComputeAlpha",
+        "@ui/EbAlphaAndHudScale",
+        "@ui/EbWidgetScale",
+        "@ui/EbComputeAlphaFields",
+        "ui/GameUiFrame",
+        "ui/UiApp"
+      ],
+      "constants": [
+        "ui/eb.cache_count",
+        "ui/eb.setting_friendly",
+        "ui/eb.setting_hostile",
+        "ui/eb.draw_bias",
+        "ui/eb.w_entity",
+        "ui/eb.w_kind",
+        "ui/eb.w_health",
+        "ui/eb.w_max_health",
+        "ui/eb.w_smooth_hp",
+        "ui/eb.w_level",
+        "ui/eb.w_vis_mode",
+        "ui/eb.w_has_status",
+        "ui/eb.w_fade_ts",
+        "ui/eb.w_fade",
+        "ui/eb.w_scale",
+        "ui/eb.w_canvas_primary",
+        "ui/eb.w_canvas_clamped",
+        "ui/eb.w_use_clamped",
+        "ui/eb.w_keep_vis",
+        "ui/eb.w_expired",
+        "ui/eb.w_keep_alive",
+        "ui/eb.hud_valid",
+        "ui/eb.ui_game_data",
+        "ui/eb.hud_settings",
+        "ui/eb.hud_scale",
+        "ui/sys.frame_arg",
+        "ui/sys.viewport",
+        "ui/sys.px_per_unit",
+        "ui/sys.canvas_w",
+        "ui/sys.canvas_h"
+      ]
+    }
+  }
+}

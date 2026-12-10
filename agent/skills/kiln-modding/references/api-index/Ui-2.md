@@ -1,5 +1,27 @@
 # Ui (Kiln.Ui): part 2 of 3
 
+## RenderCamera — The game's camera: where it is, where it looks, its lens.
+- `RenderCamera()` — A camera for tests and tools.
+- `RenderCamera(WorldPosition position, Quaternion rotation, float fovY, float near = 0.1, float distance = 0)` — A camera for tests and tools.
+- `AgeMs { get; } -> uint` — Milliseconds since the game last wrote the camera.
+- `Aspect { get; } -> float` — The game's own aspect value (projection uses the screen's width / height).
+- `Distance { get; } -> float` — Distance of the third-person camera from what it looks at (the character), metres.
+- `Far { get; } -> float` — The far plane's distance, in metres.
+- `Forward { get; } -> Vector3` — The view direction (unit vector, world space).
+- `FovY { get; } -> float` — Vertical field of view in radians.
+- `Frame { get; } -> ulong` — Camera writes since the game started (one per client frame).
+- `Heading { get; } -> double` — Compass heading of the view in degrees: 0 north (+z), 90 east (+x), 180 south, 270 west.
+- `Near { get; } -> float` — The near plane's distance, in metres.
+- `Pitch { get; } -> double` — Degrees above the horizon (negative: looking down).
+- `Pivot { get; } -> WorldPosition` — What the camera looks at: `RenderCamera.Position` + `RenderCamera.Forward` x `RenderCamera.Distance` (about the...
+- `Position { get; } -> WorldPosition` — Where the camera is, in world metres.
+- `Project(WorldPosition p, float width, float height, out Vector2 screen, out float depth) -> bool` — Pixels of a world point on a `width` x `height` screen.
+- `Right { get; } -> Vector3` — The camera's right direction (unit vector, world space).
+- `Rotation { get; } -> Quaternion` — Turns camera space into world space.
+- `ToCameraSpace(WorldPosition p) -> (double X, double Y, double Z)` — A world point in camera space (x right, y up, z forward; metres).
+- `Up { get; } -> Vector3` — The camera's up direction (unit vector, world space).
+- `Valid { get; } -> bool` — A camera was written in the last half second (in game).
+
 ## RenderCaptureArea `0.2.42` — The part of the game's presented picture a capture copies, in 0..1 of its width and height (top left is 0, 0), stretched over the whole texture.
 - `RenderCaptureArea()`
 - `RenderCaptureArea(float X0, float Y0, float X1, float Y1)`
@@ -292,6 +314,19 @@ enum: End, AfterStats
 - `const MaxTextBytes = 128 -> int` — Maximum UTF-8 bytes of a damage number's text.
 - `static Subscribe(Action<DamageNumberEvent> handler, int order = 0) -> IDisposable` — Registers a per-number handler invoked once on the UI thread when each floating damage number first draws, in...
 - `static UnavailableReason { get; } -> string` — Why `DamageNumbers.Available` is false, or empty string when true.
+
+## Ui.EnemyBars `upcoming` — Suppress Enshrouded's overhead hostile health bars and level badges globally or per enemy, and read each enemy's live projected screen/canvas anchor coordinates (even...
+- `static Available { get; } -> bool` — True when running on a game client whose overhead health-widget hooks resolved cleanly (`EnemyBars.Capability`).
+- `const Capability = "ui.enemy_bars" -> string` — The capability row: `ui.enemy_bars`.
+- `static ClearHidden() -> void` — Releases every per-entity hide hold registered by your mod (does not change `EnemyBars.Hidden`).
+- `static CopyLive(List<EnemyBarSnapshot> destination) -> ulong` — Copies the most recent frame's enemy bar snapshots into `destination` (cleared first) and returns the native UI...
+- `static Hidden { get; set; } -> bool` — Globally hides the game's overhead hostile health bars and level badges for your mod (without touching the player's...
+- `static Hide(EntityId entity) -> void` — Hides the game's overhead bar and level badge for `entity` on behalf of your mod (without changing the player's...
+- `static IsHidden(EntityId entity) -> bool` — True when `entity` currently has an active per-entity hide hold from any mod.
+- `static Live { get; } -> IReadOnlyList<EnemyBarSnapshot>` — All enemy bar snapshots published during the most recent UI frame (convenience allocation; prefer...
+- `static Show(EntityId entity) -> void` — Releases your mod's per-entity hide hold on `entity` (other mods' holds and global `EnemyBars.Hidden` stays in effect).
+- `static TryGetAnchor(EntityId entity, out EnemyBarSnapshot? snapshot) -> bool` — Looks up the latest projected screen/canvas anchor and status snapshot for `entity` without allocating a list.
+- `static UnavailableReason { get; } -> string` — Plain-word reason why `EnemyBars.Available` is false; empty when available.
 
 ## Ui.GameCompass `0.2.41` — A mod's marks on the game's own compass, the strip of bearings at the top of the play HUD (Kiln's own compass strip is another thing: Markers).
 - `static Available { get; } -> bool` — Marks can show here (capability `ui.game_compass`): a game client whose compass Kiln found, with kiln-core's...

@@ -166,11 +166,41 @@ enum: Apply, Update, End
 - `ScreenPosition { get; init; } -> Vector2` — Screen position in swapchain pixels.
 - `Text { get; init; } -> string` — Displayed text (custom text if edited by a handler, otherwise original text).
 
+## TestKit.FakeDrawnEnemyBar `upcoming` — Outcome recorded for one overhead widget evaluated by `HarnessUiEnemyBars.Frame`.
+- `FakeDrawnEnemyBar(EntityId Entity, EnemyBarKind Kind, int Health, int MaxHealth, int Level, Vector2 ScreenPosition, Vector2 CanvasPosition, float Alpha, float Scale, bool Hidden, bool HiddenByMod, bool HiddenByGame, bool IsHostile, bool IsClamped)`
+- `Alpha { get; init; } -> float` — Computed widget alpha in `[0, 1]`.
+- `CanvasPosition { get; init; } -> Vector2` — Canvas anchor coordinates in game UI units.
+- `Entity { get; init; } -> EntityId` — Entity id displayed by the overhead bar.
+- `Health { get; init; } -> int` — Current entity health captured for the frame.
+- `Hidden { get; init; } -> bool` — True when suppressed from drawing by either mod overrides or the game's own visibility logic.
+- `HiddenByGame { get; init; } -> bool` — True when hidden by the player's saved game setting or distance/LOS fade.
+- `HiddenByMod { get; init; } -> bool` — True when suppressed by global `EnemyBars.Hidden` or per-entity `EnemyBars.Hide`.
+- `IsClamped { get; init; } -> bool` — True when Enshrouded clamped the anchor to the viewport edge.
+- `IsHostile { get; init; } -> bool` — True when `FakeDrawnEnemyBar.Kind` belongs to the hostile group (`EnemyBarKind.Hostile`, `EnemyBarKind.Neutral`, or...
+- `Kind { get; init; } -> EnemyBarKind` — Widget classification kind.
+- `Level { get; init; } -> int` — Level number shown on the widget badge.
+- `MaxHealth { get; init; } -> int` — Maximum entity health captured for the frame.
+- `Scale { get; init; } -> float` — Widget scale multiplier.
+- `ScreenPosition { get; init; } -> Vector2` — Screen-pixel anchor coordinates in the swapchain.
+
 ## TestKit.FakeEcall `0.2.4` — One ECALL of a game program: the native it calls and the call-site id.
 - `FakeEcall()`
 - `FakeEcall(string Native, uint Site)`
 - `Native { get; init; } -> string` — The native's node name (`"applyDamage"`) or "0x" and its hash.
 - `Site { get; init; } -> uint` — The ECALL's call-site id.
+
+## TestKit.FakeEnemyBar `upcoming` — One simulated enemy overhead widget fed into `HarnessUiEnemyBars.Frame`.
+- `Alpha { get; init; } -> float` — Widget alpha in `[0, 1]`.
+- `CanvasPosition { get; init; } -> Vector2` — Canvas position in UI units.
+- `Entity { get; init; } -> EntityId` — Entity id displayed by the overhead bar.
+- `Health { get; init; } -> int` — Current entity health.
+- `IsClamped { get; init; } -> bool` — True when Enshrouded clamped the anchor to the viewport edge.
+- `IsHiddenByGame { get; init; } -> bool` — True to simulate the player's own game setting hiding this bar.
+- `Kind { get; init; } -> EnemyBarKind` — Widget kind (`EnemyBarKind.Hostile` by default).
+- `Level { get; init; } -> int` — Entity level shown on the badge.
+- `MaxHealth { get; init; } -> int` — Maximum entity health.
+- `Scale { get; init; } -> float` — Widget scale multiplier.
+- `ScreenPosition { get; init; } -> Vector2` — Screen position in swapchain pixels.
 
 ## TestKit.FakeGameNativeCall `0.2.4` — The call a game native answers in the fake (valid only while its handler runs).
 - `ArgCount { get; } -> int` — The values the ECALL pops.
@@ -540,18 +570,3 @@ enum: Set, SetBatch, ClearSlot, ClearEntity, ClearOwner
 - `static operator ==(TestKit.FakeVitals left, TestKit.FakeVitals right) -> bool`
 - `Stamina { get; init; } -> uint` — Current stamina.
 - `StaminaMax { get; init; } -> uint` — Maximum stamina.
-
-## TestKit.FakeVoxelAnswer `0.2.3` — What the fake answers a voxel ray: `FakeVoxelAnswer.Clear`, `FakeVoxelAnswer.Hit`, or `FakeVoxelAnswer.Refused` with one of the service's reasons (`NotLoaded`...
-- `static Clear { get; } -> TestKit.FakeVoxelAnswer` — Loaded, and nothing on the segment.
-- `Equals(TestKit.FakeVoxelAnswer other) -> bool`
-- `static Hit(WorldPosition at, uint material = 1, ushort voxel = 65281) -> TestKit.FakeVoxelAnswer` — The first voxel surface is at `at`.
-- `static operator !=(TestKit.FakeVoxelAnswer left, TestKit.FakeVoxelAnswer right) -> bool`
-- `static operator ==(TestKit.FakeVoxelAnswer left, TestKit.FakeVoxelAnswer right) -> bool`
-- `static Refused(string reason) -> TestKit.FakeVoxelAnswer` — Nothing is known, for `reason`: `NotLoaded`, `OutOfGrid`.
-
-## TestKit.FakeVoxelRay `0.2.3` — A voxel ray a mod asked for (`Queries.RaycastVoxels`, `GroundBelow`, `VoxelLineOfSight`, a brain's sight).
-- `FakeVoxelRay()`
-- `FakeVoxelRay(WorldPosition From, WorldPosition To, byte Realm)`
-- `From { get; init; } -> WorldPosition` — Where the ray starts.
-- `Realm { get; init; } -> byte` — The realm the ray was cast in (0: the overworld).
-- `To { get; init; } -> WorldPosition` — Where the ray ends.

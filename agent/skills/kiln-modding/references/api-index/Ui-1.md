@@ -179,6 +179,26 @@ enum: Right, Left, Bottom
 ## DockSide `0.2.23` — Which side of the other window a docked window sits on (`UiWindow.DockTo`).
 enum: Left, Right, Top, Bottom
 
+## EnemyBarKind `upcoming` — Category recorded by the game client on a cached overhead entity health widget.
+enum: Friendly, Hostile, Boss, Neutral, Pacified, Tamed, Wildlife
+
+## EnemyBarSnapshot `upcoming` — Read-only double-buffered snapshot of one enemy's overhead widget during the most recent UI frame, captured before any mod hide override skips drawing so mods can...
+- `Alpha { get; } -> float` — Computed widget opacity in `0..1` before mod suppression.
+- `CanvasPosition { get; } -> Vector2` — Anchor position in the game's UI canvas coordinate space.
+- `DisplayName { get; } -> string` — Readable summary for tools and logs.
+- `Entity { get; } -> EntityId` — Client entity id of the enemy (or explicitly hidden entity).
+- `Health { get; } -> int` — Current health rendered on the widget.
+- `IsClamped { get; } -> bool` — True when Enshrouded clamped this anchor to the viewport edge.
+- `IsHiddenByGame { get; } -> bool` — True when the player's own game HUD setting hid this bar.
+- `IsHiddenByMod { get; } -> bool` — True when a Kiln mod hid this widget (globally via `EnemyBars.Hidden` or via `EnemyBars.Hide`).
+- `IsHostile { get; } -> bool` — True when the widget belongs to the hostile health-bar group (`EnemyBarKind.Hostile`, `EnemyBarKind.Neutral`, or...
+- `IsVisible { get; } -> bool` — True when neither the game nor any mod suppressed drawing this frame.
+- `Kind { get; } -> EnemyBarKind` — Widget category reported by Enshrouded.
+- `Level { get; } -> int` — Entity level shown on the level badge (`0` if none).
+- `MaxHealth { get; } -> int` — Maximum health rendered on the widget.
+- `Scale { get; } -> float` — Combined scale multiplier (game HUD scale times per-widget scale).
+- `ScreenPosition { get; } -> Vector2` — Pixel position on the screen window, converted using the active UI frame viewport and PPU scale.
+
 ## EntityScreenKind `0.2.35` — A game screen about an entity that `Ui.OpenEntityScreen` opens for the local player: the screen the game opens itself when the player talks to that NPC or uses that...
 enum: NpcCrafting, StationCrafting, StorageChest `0.2.36`, Factory `0.2.36`, FlameAltar `0.2.36`, AltarUpgrade `0.2.45`, FlameUpgrade `0.2.45`, AltarDeactivate `0.2.45`, AltarReskill `0.2.45`, AltarItemPickup `0.2.45`
 
@@ -590,25 +610,3 @@ enum: None, Up, Down, Left, Right, Start, Back, LeftStick, RightStick, LB, RB, A
 - `static TextureStats { get; } -> RenderTextureStats?` `0.2.42` — Every mod's render textures together, and why they are off; null without kiln.render v6.
 - `const WorldImageCapability = "ui.world_image" -> string` `0.2.42` — Images on planes in the world (`WorldDraw.Image`) and four-cornered image draws (`RenderDraw.ImageQuad`)...
 - `static WorldImagesAvailable { get; } -> bool` `0.2.42` — `Render.WorldImageCapability` is available now.
-
-## RenderCamera — The game's camera: where it is, where it looks, its lens.
-- `RenderCamera()` — A camera for tests and tools.
-- `RenderCamera(WorldPosition position, Quaternion rotation, float fovY, float near = 0.1, float distance = 0)` — A camera for tests and tools.
-- `AgeMs { get; } -> uint` — Milliseconds since the game last wrote the camera.
-- `Aspect { get; } -> float` — The game's own aspect value (projection uses the screen's width / height).
-- `Distance { get; } -> float` — Distance of the third-person camera from what it looks at (the character), metres.
-- `Far { get; } -> float` — The far plane's distance, in metres.
-- `Forward { get; } -> Vector3` — The view direction (unit vector, world space).
-- `FovY { get; } -> float` — Vertical field of view in radians.
-- `Frame { get; } -> ulong` — Camera writes since the game started (one per client frame).
-- `Heading { get; } -> double` — Compass heading of the view in degrees: 0 north (+z), 90 east (+x), 180 south, 270 west.
-- `Near { get; } -> float` — The near plane's distance, in metres.
-- `Pitch { get; } -> double` — Degrees above the horizon (negative: looking down).
-- `Pivot { get; } -> WorldPosition` — What the camera looks at: `RenderCamera.Position` + `RenderCamera.Forward` x `RenderCamera.Distance` (about the...
-- `Position { get; } -> WorldPosition` — Where the camera is, in world metres.
-- `Project(WorldPosition p, float width, float height, out Vector2 screen, out float depth) -> bool` — Pixels of a world point on a `width` x `height` screen.
-- `Right { get; } -> Vector3` — The camera's right direction (unit vector, world space).
-- `Rotation { get; } -> Quaternion` — Turns camera space into world space.
-- `ToCameraSpace(WorldPosition p) -> (double X, double Y, double Z)` — A world point in camera space (x right, y up, z forward; metres).
-- `Up { get; } -> Vector3` — The camera's up direction (unit vector, world space).
-- `Valid { get; } -> bool` — A camera was written in the last half second (in game).

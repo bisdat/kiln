@@ -3039,6 +3039,13 @@ the game's numbers globally (`Ui.DamageNumbers.Hidden`) or per hit (`DamageNumbe
 positions, ages, scale, alpha and hit metadata (`Ui.DamageNumbers.Live` / `CopyLive`). Requires capability
 `ui.damage_numbers` (`kiln.ui.damagenumbers` v1). See [services/damage-numbers.md](services/damage-numbers.md).
 
+## Enemy health bars
+
+Client mods can hide Enshrouded's overhead hostile health bars and level badges globally (`Ui.EnemyBars.Hidden`) or per
+entity (`Ui.EnemyBars.Hide`, `Show`, `ClearHidden`, `IsHidden`) without touching saved HUD settings, and read live
+canvas and screen anchors (`Ui.EnemyBars.Live`, `CopyLive`, `TryGetAnchor`, captured even while hidden by a mod).
+Requires capability `ui.enemy_bars` (`kiln.ui.enemybars` v1). See [services/enemy-bars.md](services/enemy-bars.md).
+
 ## Game-look foundation (experimental)
 
 Since 0.2.0-dev.32.2, experimental (`KILNX033`, opt in with `<NoWarn>$(NoWarn);KILNX033</NoWarn>`). The foundation of

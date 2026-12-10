@@ -106,6 +106,7 @@ pub mod kiln_ui_chest;
 pub mod kiln_ui_chrome;
 pub mod kiln_ui_confirm;
 pub mod kiln_ui_damagenumbers;
+pub mod kiln_ui_enemybars;
 pub mod kiln_ui_entity_check;
 pub mod kiln_ui_entity_screens;
 pub mod kiln_ui_gamehud;
