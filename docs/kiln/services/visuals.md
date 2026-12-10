@@ -124,8 +124,8 @@ if (Visuals.ColorsAvailable && Capabilities.Is("saves.instance_data") && Capabil
 - `Visuals.Effective(entity, slot)` returns the winning override with its `Colors` (null when it has none).
 - Per-item colours are Kiln's own instance data: owner `kiln:visuals`, key `colors` (the three colours as `Color.Rgba`),
   in the same bundles as every mod's item data (`instances/kiln:visuals`, `character-instances/<character>/kiln:visuals`),
-  kept, matched, parked and dropped by the [instance data](saves.md) rules. `InstanceDataChangedEvent` and the restore
-  and loss events name the owner `kiln:visuals` like a mod; a mod that watches every owner sees them.
+  kept, matched, parked and dropped by the [instance data](saves.md) rules. InstanceData's events never name it (as
+  the Gate's `kiln:gate`: a Kiln owner, not a mod's data); `/instances` lists it.
 - On the server tick Kiln finds what each player's slots draw and gives the slots whose item has colours an entry of its
   own (owner `kiln.visuals.items`): right after a change, and every 30 steps for equipment changes, joins and loads. A
   player who swaps a coloured piece in sees its colours within about a second.
@@ -243,7 +243,9 @@ rule about who may colour what. A mod that wants a dye cost, an unlock or a pale
   since 0.2.0-dev.32.35 `Network.Channel("kiln:visuals2", "1", required: false)` beside it.
 - A peer with `kiln:visuals2` gets every frame in format 2 (format 1 with `KEEP` entries and 12 colour bytes after each
   entry that has `COLORS`) on that channel only. A peer with only `kiln:visuals` (Kiln before 0.2.0-dev.32.35) gets format
-  1 frames: `KEEP` entries become "no override", colours are dropped. Each channel's decoder takes only its own format.
+  1 frames: `KEEP` entries become "no override", colours are dropped. A format 1 frame is held to format 1's rules
+  (no `KEEP`, no colours), whichever channel it came on. A new client's join snapshot comes from `kiln:visuals2`'s Ready
+  only.
 - A client whose kiln.visuals has no v2 table (a mismatched native core) applies format 2 frames without the colours.
 - When a Kiln client becomes ready, the server pushes a compact binary full snapshot (chunked when large; a static 4-byte reset frame when empty).
 - Subsequent winning changes broadcast compact binary deltas (or `ClearEntity` when an entity has no active overrides left).

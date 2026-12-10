@@ -30,8 +30,10 @@ internal sealed partial class InstanceStore
         }
     }
 
-    /// <summary>InstanceData's events go to mods only for their own owners' values, never for Kiln's mark.</summary>
-    private static bool Told(string mod) => !string.Equals(mod, GateOwner, StringComparison.Ordinal);
+    /// <summary>InstanceData's events go to mods only for mods' values, never for Kiln's own owners: the Gate's mark
+    /// (kiln:gate) and Kiln.Visuals' item colours (kiln:visuals, since 0.2.0-dev.32.35). Their names have a ':', which no
+    /// mod id has (Manifest.IdPattern).</summary>
+    internal static bool Told(string mod) => !mod.Contains(':');
 
     /// <summary>The instance record id of a live item, its mark made (the Gate stages a record of it); null when it has no
     /// saved identity now: a stale ref, no item instances in this process, an item in no holder a save keeps (the record

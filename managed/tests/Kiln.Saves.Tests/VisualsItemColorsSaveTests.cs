@@ -71,6 +71,36 @@ public sealed class VisualsItemColorsSaveTests : IDisposable
     }
 
     [Fact]
+    public void Mods_hear_no_instance_data_events_about_Kilns_item_colours()
+    {
+        // Kiln's own owners (kiln:gate's marks, kiln:visuals' colours: a ':' in the name, which no mod id has) are not a
+        // mod's data: InstanceData's events never name them. A mod's values beside them are told as always.
+        var changed = new List<InstanceDataChangedEvent>();
+        using var sub = Events.On<InstanceDataChangedEvent>(changed.Add);
+        var w = _h.World;
+        var a = w.Chest(ChestTemplate, A);
+        var cloak = w.Give(a, 2, Cloak);
+        Host.Set(cloak, Teal);
+        _h.Tag(cloak, 7);                       // a mod's value on the same item
+        Host.Set(cloak, Gold);
+        Assert.True(Host.Remove(cloak));
+        Host.Set(cloak, Teal);
+        Assert.Equal("sword-mod", Assert.Single(changed).Mod);
+
+        _h.Save(1);
+        _h.Restart(1, FakeInstanceWorld.Load(w.SaveGame()));
+        w = _h.World;
+        var back = w.At(w.HolderAt(ChestTemplate, A), 2);
+        Assert.Equal(Teal, ColorsOf(back));
+        Assert.Equal("sword-mod", Assert.Single(_h.Of<InstanceDataRestoredEvent>()).Mod);
+
+        w.Destroy(back);
+        _h.Tick();
+        Assert.Equal("sword-mod", Assert.Single(_h.Of<InstanceDataLostEvent>()).Mod);
+        Assert.DoesNotContain(_h.Events, e => e is InstanceDataParkedEvent { Mod: LiveItemColorHost.Owner });
+    }
+
+    [Fact]
     public void A_destroyed_item_takes_its_colours_with_it()
     {
         var w = _h.World;
