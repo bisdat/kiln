@@ -34,32 +34,32 @@
         {
           "symbol": "skills/IsUnlocked",
           "mode": "steer",
-          "at": "native/services/skills/shadow.cpp:770"
+          "at": "native/services/skills/shadow.cpp:816"
         },
         {
           "symbol": "skills/NodeSet",
           "mode": "steer",
-          "at": "native/services/skills/shadow.cpp:774"
+          "at": "native/services/skills/shadow.cpp:820"
         },
         {
           "symbol": "skills/Reachable",
           "mode": "steer",
-          "at": "native/services/skills/shadow.cpp:779"
+          "at": "native/services/skills/shadow.cpp:826"
         },
         {
           "symbol": "skills/PointsSpent",
           "mode": "steer",
-          "at": "native/services/skills/shadow.cpp:785"
+          "at": "native/services/skills/shadow.cpp:832"
         },
         {
           "symbol": "skills/Reset",
           "mode": "observe",
-          "at": "native/services/skills/shadow.cpp:789"
+          "at": "native/services/skills/shadow.cpp:836"
         },
         {
           "symbol": "skills/TreeUi",
           "mode": "observe",
-          "at": "native/services/skills/shadow.cpp:811"
+          "at": "native/services/skills/shadow.cpp:866"
         }
       ],
       "writes": [
@@ -148,7 +148,7 @@
             "skills/ui.rec_low",
             "skills/ui.rec_unlocked"
           ],
-          "at": "native/services/skills/shadow.cpp:704-730"
+          "at": "native/services/skills/shadow.cpp:715-741"
         }
       ],
       "api": [
@@ -160,7 +160,7 @@
       ],
       "evidence": [
         "native/services/skills/skills.cpp:1644-1689",
-        "native/services/skills/shadow.cpp:758-840"
+        "native/services/skills/shadow.cpp:879-961"
       ],
       "confidence": "checked",
       "note": "a service row carries every part: tree expansion, login guard, shadow table hooks and the client screen hook. Several layout fallbacks are compiled in (skills.cpp:117-125) and used when sigdb lacks the constant."
@@ -449,27 +449,27 @@
         {
           "symbol": "skills/IsUnlocked",
           "mode": "steer",
-          "at": "native/services/skills/shadow.cpp:770"
+          "at": "native/services/skills/shadow.cpp:816"
         },
         {
           "symbol": "skills/NodeSet",
           "mode": "steer",
-          "at": "native/services/skills/shadow.cpp:774"
+          "at": "native/services/skills/shadow.cpp:820"
         },
         {
           "symbol": "skills/Reachable",
           "mode": "steer",
-          "at": "native/services/skills/shadow.cpp:779"
+          "at": "native/services/skills/shadow.cpp:826"
         },
         {
           "symbol": "skills/PointsSpent",
           "mode": "steer",
-          "at": "native/services/skills/shadow.cpp:785"
+          "at": "native/services/skills/shadow.cpp:832"
         },
         {
           "symbol": "skills/Reset",
           "mode": "observe",
-          "at": "native/services/skills/shadow.cpp:789"
+          "at": "native/services/skills/shadow.cpp:836"
         }
       ],
       "writes": [
@@ -480,7 +480,7 @@
             "@skills/Unlock.calls",
             "@skills/LoginCheck.calls"
           ],
-          "at": "native/services/skills/shadow.cpp:319-590"
+          "at": "native/services/skills/shadow.cpp:320-591"
         }
       ],
       "api": [
@@ -491,8 +491,8 @@
       ],
       "evidence": [
         "native/services/skills/shadow.cpp:1-16",
-        "native/services/skills/shadow.cpp:758-799",
-        "native/services/skills/shadow.cpp:319-683"
+        "native/services/skills/shadow.cpp:879-920",
+        "native/services/skills/shadow.cpp:320-684"
       ],
       "confidence": "checked",
       "note": "the Reset detour calls the original with its arguments and only clears Kiln's own levels and ledger; no game memory is written by the shadow table on the server."
@@ -513,7 +513,7 @@
         {
           "symbol": "skills/TreeUi",
           "mode": "observe",
-          "at": "native/services/skills/shadow.cpp:811"
+          "at": "native/services/skills/shadow.cpp:866"
         }
       ],
       "writes": [
@@ -535,15 +535,15 @@
             "skills/ui.rec_low",
             "skills/ui.rec_unlocked"
           ],
-          "at": "native/services/skills/shadow.cpp:704-730"
+          "at": "native/services/skills/shadow.cpp:715-741"
         }
       ],
       "api": [
         "GameTree.ShadowLevel"
       ],
       "evidence": [
-        "native/services/skills/shadow.cpp:802-818",
-        "native/services/skills/shadow.cpp:704-749"
+        "native/services/skills/shadow.cpp:899-915",
+        "native/services/skills/shadow.cpp:715-760"
       ],
       "confidence": "checked",
       "note": "The hook itself is unchanged. The post-hook record writer separately resolves only the map and record captures it reads; a missing writer capture leaves all shadow hooks and other skill features as they were."

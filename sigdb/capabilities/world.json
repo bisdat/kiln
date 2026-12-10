@@ -84,7 +84,7 @@
         {
           "symbol": "types/ProgramRunner",
           "mode": "observe",
-          "at": "native/services/world/wraps.cpp:945"
+          "at": "native/services/world/wraps.cpp:1008"
         }
       ],
       "writes": [
@@ -185,7 +185,7 @@
         "Systems.Define"
       ],
       "evidence": [
-        "native/services/world/wraps.cpp:877-885",
+        "native/services/world/wraps.cpp:930-938",
         "native/services/world/world.cpp:456",
         "managed/services/Kiln.Systems/Define.cs:155-180"
       ],
@@ -248,7 +248,7 @@
             "native/services/world/wraps.h:14 kEntryUpdateAt 0x28 (the entry's update pointer)",
             "native/services/world/game_programs.cpp:31 kEntryName 0x10"
           ],
-          "at": "native/services/world/wraps.cpp:705-725"
+          "at": "native/services/world/wraps.cpp:744-764"
         }
       ],
       "api": [
@@ -256,8 +256,8 @@
       ],
       "evidence": [
         "native/services/world/wraps.cpp:7-11",
-        "native/services/world/wraps.cpp:705-725",
-        "native/services/world/wraps.cpp:852-860",
+        "native/services/world/wraps.cpp:744-764",
+        "native/services/world/wraps.cpp:905-913",
         "native/services/world/wraps.h:14"
       ],
       "confidence": "checked",
@@ -290,13 +290,13 @@
             "native/services/world/wraps.h:14 kEntryUpdateAt 0x28 (the entry's update pointer)",
             "native/services/world/game_programs.cpp:31 kEntryName 0x10"
           ],
-          "at": "native/services/world/wraps.cpp:705-725"
+          "at": "native/services/world/wraps.cpp:744-764"
         }
       ],
       "evidence": [
-        "native/services/world/wraps.cpp:493-499",
-        "native/services/world/wraps.cpp:862-874",
-        "native/services/world/wraps.cpp:1206-1213"
+        "native/services/world/wraps.cpp:527-533",
+        "native/services/world/wraps.cpp:915-927",
+        "native/services/world/wraps.cpp:1323-1330"
       ],
       "confidence": "checked",
       "note": "Unavailable (wrong side) on a dedicated server."
@@ -324,17 +324,17 @@
           "literals": [
             "native/services/world/wraps.h:14 kEntryUpdateAt 0x28 (the entry's update pointer)",
             "native/services/world/game_programs.cpp:31 kEntryName 0x10",
-            "native/services/world/wraps.cpp:139 prediction StepPrograms skips engine bits 0x1, 0x10, 0x40"
+            "native/services/world/wraps.cpp:140 prediction StepPrograms skips engine bits 0x1, 0x10, 0x40"
           ],
-          "at": "native/services/world/wraps.cpp:705-725"
+          "at": "native/services/world/wraps.cpp:744-764"
         }
       ],
       "api": [
         "Systems.PredictionCapability"
       ],
       "evidence": [
-        "native/services/world/wraps.cpp:491-499",
-        "native/services/world/wraps.cpp:1181-1187"
+        "native/services/world/wraps.cpp:525-533",
+        "native/services/world/wraps.cpp:1298-1304"
       ],
       "confidence": "checked"
     },
@@ -362,15 +362,15 @@
             "native/services/world/wraps.h:14 kEntryUpdateAt 0x28 (the entry's update pointer)",
             "native/services/world/game_programs.cpp:31 kEntryName 0x10"
           ],
-          "at": "native/services/world/wraps.cpp:705-725"
+          "at": "native/services/world/wraps.cpp:744-764"
         }
       ],
       "api": [
         "Systems.WrapTyped"
       ],
       "evidence": [
-        "native/services/world/wraps.cpp:476",
-        "native/services/world/wraps.cpp:852-860",
+        "native/services/world/wraps.cpp:510",
+        "native/services/world/wraps.cpp:905-913",
         "managed/services/Kiln.Systems/Systems.cs:182-194"
       ],
       "confidence": "checked",
@@ -386,9 +386,9 @@
       "class": 1,
       "evidence": [
         "sigdb/symbols/server.d/world.json:620",
-        "native/services/world/writes.cpp:571-576",
-        "native/services/world/writes.cpp:456-468",
-        "native/services/world/writes.cpp:862"
+        "native/services/world/writes.cpp:574-579",
+        "native/services/world/writes.cpp:459-471",
+        "native/services/world/writes.cpp:865"
       ],
       "confidence": "checked",
       "note": "Reads the registry's saved and replicated bit sets for a component index; only reported back as KILN_WORLD_WROTE_SAVED/REPLICATED flags on a tracked write's result, never used to choose a write."
@@ -818,7 +818,7 @@
         "EcsPrograms.ClientWorldCapability"
       ],
       "evidence": [
-        "native/services/world/programs.cpp:1647-1651",
+        "native/services/world/programs.cpp:1650-1654",
         "native/services/world/programs.cpp:819-829",
         "managed/Kiln.Api/EcsPrograms.cs:63"
       ],
@@ -852,11 +852,11 @@
             "world/record.remove_size"
           ],
           "literals": [
-            "native/services/world/programs.cpp:1309 command kind 3 = add component",
-            "native/services/world/programs.cpp:1322 command kind 4 = remove component",
-            "native/services/world/programs.cpp:1293 kind 0x11 fatal, record size 16..0x8000"
+            "native/services/world/programs.cpp:1308 command kind 3 = add component",
+            "native/services/world/programs.cpp:1321 command kind 4 = remove component",
+            "native/services/world/programs.cpp:1292 kind 0x11 fatal, record size 16..0x8000"
           ],
-          "at": "native/services/world/programs.cpp:1305-1327"
+          "at": "native/services/world/programs.cpp:1304-1326"
         }
       ],
       "api": [
@@ -865,10 +865,10 @@
         "KilnWorldApi.queue_remove"
       ],
       "evidence": [
-        "native/services/world/programs.cpp:1296",
+        "native/services/world/programs.cpp:1295",
         "native/services/world/world.cpp:101-106",
-        "native/services/world/programs.cpp:1291-1327",
-        "native/services/world/programs.cpp:1296"
+        "native/services/world/programs.cpp:1290-1326",
+        "native/services/world/programs.cpp:1295"
       ],
       "confidence": "checked",
       "note": "Record bytes Kiln fills at captured offsets; the command kind numbers are compiled in."
@@ -890,7 +890,7 @@
         "KilnWorldApi.read_other"
       ],
       "evidence": [
-        "native/services/world/programs.cpp:1353-1361",
+        "native/services/world/programs.cpp:1352-1361",
         "native/services/world/world.cpp:103",
         "native/services/world/writes.cpp:94-108"
       ],
@@ -917,7 +917,7 @@
         {
           "symbol": "types/ProgramRunner",
           "mode": "observe",
-          "at": "native/services/world/wraps.cpp:945"
+          "at": "native/services/world/wraps.cpp:1008"
         }
       ],
       "writes": [
@@ -932,14 +932,14 @@
             "world/slice.first",
             "world/slice.end"
           ],
-          "at": "native/services/world/wraps.cpp:189-211"
+          "at": "native/services/world/wraps.cpp:206-228"
         }
       ],
       "evidence": [
         "native/services/world/world.cpp:118-121",
-        "native/services/world/wraps.cpp:837-849",
-        "native/services/world/wraps.cpp:189-211",
-        "native/services/world/wraps.cpp:931-954"
+        "native/services/world/wraps.cpp:887-899",
+        "native/services/world/wraps.cpp:206-228",
+        "native/services/world/wraps.cpp:984-1007"
       ],
       "confidence": "checked",
       "note": "The detour itself only records the slice and calls the original (observe). Its record then chooses whether a mod's Replace stage stands in for the game's update on that slice: a read that picks a steering path, so class 3."
@@ -1161,23 +1161,23 @@
           "via": [
             "world/MarkWritten"
           ],
-          "at": "native/services/world/programs.cpp:1344"
+          "at": "native/services/world/programs.cpp:1342"
         },
         {
           "what": "the same mark from a wrap stage's typed view",
           "via": [
             "world/MarkWritten"
           ],
-          "at": "native/services/world/wraps.cpp:1503"
+          "at": "native/services/world/wraps.cpp:1630"
         }
       ],
       "api": [
         "KilnWorldApi.mark_written"
       ],
       "evidence": [
-        "native/services/world/programs.cpp:1337-1344",
-        "native/services/world/programs.cpp:1330-1345",
-        "native/services/world/wraps.cpp:1496-1505"
+        "native/services/world/programs.cpp:1335-1342",
+        "native/services/world/programs.cpp:1329-1344",
+        "native/services/world/wraps.cpp:1626-1635"
       ],
       "confidence": "checked",
       "note": "Kiln calls the game's change mark; the component bytes themselves are written by the mod's program through its own slot pointer (the mod's layout, not Kiln's), so no layout is named here."
