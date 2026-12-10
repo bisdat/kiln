@@ -40,6 +40,7 @@ const char* kind_name(Kind k);  // "raw" | "structured" | "v1" | "mid" | "typed"
 constexpr size_t kMaxTargets = 512;      // distinct hooked addresses (one caller-table slot each)
 constexpr size_t kMaxLinks = 1u << 16;   // link slots ever taken (stubs are never freed; revivals reuse a slot)
 constexpr size_t kMaxAliases = 32;       // add_alias keys per link
+constexpr size_t kMaxSubscriberAccounts = 1u << 14;  // gameFunctions subscriber accounts (subscriber_account) ever made
 
 struct Order {
     int32_t priority = 0;

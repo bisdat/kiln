@@ -321,6 +321,12 @@ int main(int argc, char** argv) {
               sub_account.find("s.timing_count.store(n + 1, std::memory_order_release)") != std::string::npos &&
               sub_account.find("next->mod = key") != std::string::npos,
           "a gameFunctions subscriber's account is published in the links' table under its owner's name");
+    // Review-Z F2: subscriber accounts once shared kMaxLinks with the links' accounts, and install's link-account append
+    // has no check of its own (one per fresh link): a full table of subscriber accounts let it write past the end.
+    check(chain.find("HandlerAccount* timing_accounts[kMaxLinks + kMaxSubscriberAccounts]") != std::string::npos &&
+              sub_account.find("s.subscriber_accounts_made >= kMaxSubscriberAccounts") <
+                  sub_account.find("s.timing_accounts[n]"),
+          "subscriber accounts have their own room and cap: a link's account always fits");
     check(chain.find("new (&storage_) HandlerTimer(*c)") != std::string::npos,
           "SubscriberTimer is a handler scope: nested under the link's, paused by call_original's continuation");
     const auto win_collector = body(chain, "timing::WindowHooks window_handlers(");

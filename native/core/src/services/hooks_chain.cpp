@@ -189,9 +189,12 @@ struct State {
 
     std::atomic<Link*> links[kMaxLinks];
     // Append-only and published by count's release store, before a handler can enter the new link. Readers of a
-    // numeric snapshot never take mutex. At most one account per non-raw link ever created; no additional limit.
-    HandlerAccount* timing_accounts[kMaxLinks] = {};
+    // numeric snapshot never take mutex. At most one link account per fresh non-raw link (each takes one of kMaxLinks
+    // slots) plus at most kMaxSubscriberAccounts gameFunctions subscriber accounts (their own count, below): the two
+    // never take each other's room, so neither append can pass the end.
+    HandlerAccount* timing_accounts[kMaxLinks + kMaxSubscriberAccounts] = {};
     std::atomic<size_t> timing_count{0};
+    size_t subscriber_accounts_made = 0;  // under mutex
     double handler_ms_per_tick = 0;  // calibrated once before ready, not QPC frequency (QPC and RDTSC have different units)
     std::vector<MapExtension> extensions;
     bool warned_75 = false, warned_full = false;  // link-slot use (one warning each)
@@ -1543,8 +1546,11 @@ timing::Counter* subscriber_account(KilnHandle link, std::string_view owner_name
     Target* t = l->target;
     const std::string key(owner_name);
     if (const auto it = t->subscriber_accounts.find(key); it != t->subscriber_accounts.end()) return &it->second->counter;
+    // Full (an owner name per subscription, never freed): the subscriber's time stays with the link. Its own cap, so the
+    // links' accounts (install's fresh links) always have their room in the table.
+    if (s.subscriber_accounts_made >= kMaxSubscriberAccounts) return nullptr;
     const size_t n = s.timing_count.load(std::memory_order_relaxed);
-    if (n >= kMaxLinks) return nullptr;  // shares the links' table: full, the subscriber's time stays with the link
+    ++s.subscriber_accounts_made;
     auto next = std::make_unique<HandlerAccount>();
     next->target = t;
     next->mod = key;
