@@ -26,6 +26,7 @@ constexpr uint32_t kMaxEngineVisualSlots = 32;                    // defensive c
 struct VisualLayout {
     bool     equipment_valid = false;
     bool     glider_valid = false;
+    bool     entity_visuals_valid = false;
     uint32_t item_registry_param_off = 0;                   // ResolveParams.itemRegistry
     uint32_t spawn_item_registry_off = 0;                   // ResolveSpawnEntity Iter -> ItemRegistry*
     uint32_t slot_count = 0;                                // keen::VisualEquippedItems::Count (24)
@@ -34,7 +35,67 @@ struct VisualLayout {
     uint32_t item_hide_mask_off = 0;                        // keen::ItemInfo.equipment.hideMask
     uint32_t item_blend_shape_mask_off = 0;                 // keen::ItemInfo.equipment.blendShapeMask
     uint32_t item_placed_entity_off = 0;                    // keen::ItemInfo.equipment.placedEntity
+    uint32_t item_visual_entity_off = 0;                    // keen::ItemInfo.equipment.visualEntity
     uint8_t  glider_equip_slot = 0;                         // keen::EquipmentSlotType::Glider
+    uint8_t  invalid_equip_slot = 0;                        // keen::EquipmentSlotType::Invalid
+
+    // Reflected component layout for server-side non-player visual entity management (villagers / NPCs).
+    uint32_t despawn_link_hash = 0;                         // keen::ecs::DespawnLink
+    uint32_t despawn_link_size = 0;                         // sizeof(DespawnLink) (8)
+    uint32_t despawn_link_parent_off = 0;                   // DespawnLink.parentEntityId (0)
+    uint32_t despawn_link_on_death_off = 0;                 // DespawnLink.despawnOnDeath (4)
+    uint32_t player_in_range_hash = 0;                      // keen::ecs::PlayerInRange
+    uint32_t player_in_range_size = 0;                      // sizeof(PlayerInRange) (1)
+
+    bool     hide_valid = false;
+    uint32_t hide_size = 0;                                 // sizeof(Hide) (2)
+    uint32_t hide_is_hidden_off = 0;                        // Hide.isHidden (0)
+
+    bool     slot_selection_valid = false;
+    uint32_t slot_sel_size = 0;                             // sizeof(SlotSelection)
+    uint32_t slot_sel_action_item_id_off = 0;               // SlotSelection.actionItem.itemId
+    uint32_t slot_sel_vanity_off[KILN_VISUAL_FEET + 1]{};   // SlotSelection.equipment.vanity{Head..Feet}
+    uint32_t slot_sel_armour_off[KILN_VISUAL_FEET + 1]{};   // SlotSelection.equipment.armour{Head..Feet}
+    uint32_t slot_sel_shield_off = 0;                       // SlotSelection.equipment.shield
+    uint32_t slot_id_entity_off = 0;                        // InventorySlotId.entityId
+    uint32_t slot_id_index_off = 0;                         // InventorySlotId.slotIndex
+    uint32_t inv_size = 0;                                  // sizeof(Inventory)
+    uint32_t inv_slots_off = 0;                             // Inventory.slots
+    uint32_t inv_slot_stride = 0;                           // sizeof(ItemStack)
+    uint32_t inv_slot_count = 0;                            // 8
+    uint32_t inv_slot_id_off = 0;                           // ItemStack.id
+};
+
+// 16-byte template GUID in engine byte order.
+struct VisualGuid {
+    uint8_t b[16]{};
+
+    bool is_zero() const {
+        for (uint8_t v : b) {
+            if (v != 0) return false;
+        }
+        return true;
+    }
+    bool operator==(const VisualGuid& o) const;
+    bool operator!=(const VisualGuid& o) const { return !(*this == o); }
+};
+
+// Host-testable ECS operations for non-player server-side visual entity synchronization.
+struct EntityVisualOps {
+    bool (*copy_in)(uintptr_t addr, void* dst, size_t n, void* user) = nullptr;
+    bool (*item_registry_find)(uint32_t item_id, const void* registry, const void** out_info, void* user) = nullptr;
+
+    const void* (*read_equipment)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+    const void* (*read_player_state)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+    const void* (*read_ag_slots)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+    const void* (*read_despawn_link)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+    const void* (*read_hide)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+    const void* (*read_slot_selection)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+    const void* (*read_inventory)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+
+    uint32_t (*create_visual_entity)(uint32_t holder_id, const VisualGuid& guid, void* user) = nullptr;
+    bool (*destroy_visual_entity)(uint32_t holder_id, uint32_t visual_entity_id, void* user) = nullptr;
+    void* user = nullptr;
 };
 
 // Engine ResolvedVisualSlot (48 bytes; flat fields avoid ItemInstanceInfo 8-byte tail padding).
@@ -146,6 +207,9 @@ public:
     void apply_glider_spawn(const VisualLayout& layout, const VisualMemOps& mem,
                             uintptr_t rsi_iter, uintptr_t* in_out_rax_item_info) const;
 
+    // Copies all entities with at least one equipment-slot override from the current RCU snapshot.
+    void copy_equipment_entities(std::vector<EntityEffective>* out) const;
+
 private:
     static constexpr uint32_t kHazardSlots = 256;
 
@@ -181,6 +245,58 @@ private:
     bool               equipment_hook_installed_ = false;
     bool               glider_hook_installed_ = false;
     char               detail_[128]{};
+};
+
+// Reconciles server-side visual entities (e.g., MainHand weapons, Shield, rigid headgear) for non-player
+// characters that lack Equipment + PlayerState (such as villagers and NPCs) so vanilla and Kiln clients
+// render held items attached to AnimationGraphSlotComponent via SlotAttachment.
+// Single-threaded: called only from the server world's kiln_visuals_entities SYSTEM program.
+class EntityVisualTracker {
+public:
+    static constexpr uint32_t kMaxSpawnAttempts = 3;
+
+    void reconcile(const Store& store, const VisualLayout& layout, const EntityVisualOps& ops,
+                   const void* item_registry, uint64_t world_session);
+    void reset();
+
+    size_t   tracked_count() const { return tracked_.size(); }
+    uint32_t spawned_entity_for(uint32_t holder_id, uint32_t slot) const;
+
+private:
+    struct TrackedKey {
+        uint32_t holder_id = 0;
+        uint32_t slot = 0;
+
+        bool operator==(const TrackedKey& o) const {
+            return holder_id == o.holder_id && slot == o.slot;
+        }
+    };
+
+    struct TrackedKeyHash {
+        size_t operator()(const TrackedKey& k) const noexcept {
+            return (static_cast<size_t>(k.holder_id) << 4) ^ static_cast<size_t>(k.slot);
+        }
+    };
+
+    struct TrackedVisual {
+        uint32_t   spawned_id = 0;
+        uint32_t   item_id = 0;
+        VisualGuid guid{};
+        uint64_t   created_step = 0;
+        bool       seen_alive = false;
+        bool       failed = false;
+        uint32_t   attempts = 0;
+    };
+
+    struct DesiredVisual {
+        uint32_t   item_id = 0;
+        VisualGuid guid{};
+    };
+
+    std::unordered_map<TrackedKey, TrackedVisual, TrackedKeyHash> tracked_;
+    std::vector<EntityEffective>                                  scratch_entities_;
+    uint64_t                                                      last_session_ = 0;
+    uint64_t                                                      step_ = 0;
 };
 
 } // namespace kvis

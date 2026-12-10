@@ -4,7 +4,7 @@ Since 0.2.0-dev.32.30. `Kiln.Visuals` (`<KilnServices>Visuals</KilnServices>`) l
 
 | Part | Where | What |
 |---|---|---|
-| `kiln.visuals` v1 | `native/core/abi/services/kiln_visuals.h`, `native/services/visuals/` (`kiln-visuals.dll`) | Lock-free RCU snapshot store, `ResolveEquipmentVisuals` detour (armour/shield/main-hand substitution, dye control, mask recomputation, shield/main-hand hide via `hideMask` bits), `ResolveSpawnEntityRequest` mid-hook (glider `placedEntity` substitution), owner-revocation cleanup |
+| `kiln.visuals` v1 | `native/core/abi/services/kiln_visuals.h`, `native/services/visuals/` (`kiln-visuals.dll`) | Lock-free RCU snapshot store, `ResolveEquipmentVisuals` detour (armour/shield/main-hand substitution, dye control, mask recomputation, shield/main-hand hide via `hideMask` bits), `kiln_visuals_entities` server ECS program (replicated held weapon/shield visual entities for villagers and NPCs without `Equipment` + `PlayerState`), `ResolveSpawnEntityRequest` mid-hook (glider `placedEntity` substitution), owner-revocation cleanup |
 | `Kiln.Visuals` | `managed/services/Kiln.Visuals/` | `VisualSlot`, `VisualOverrideFlags`, `VisualOverride`, `Visuals` static API, server priority resolution, `EffectiveChanged`, client local preview tracking, and internal `kiln:visuals` v1 replication |
 | `Kiln.TestKit` | `managed/Kiln.TestKit/Fakes/Visuals/` | Recording fake of `kiln.visuals` v1 (`KilnHarness.Visuals`) for offline `dotnet test` mod suites |
 | Lab test mod | `mods/tests/visuals-test/` (with companion `Peer/`) | Dedicated/hosted lab verification for weapons, shields, shield hide stance preservation, gliders, two-mod priority, and cleanup |
@@ -35,6 +35,25 @@ if (Visuals.Available)
 - **Change notifications**: `Visuals.EffectiveChanged` fires on the server tick thread only when the winning server-authoritative override for `(entity, slot)` actually changes (including on `Set`, `Clear`, `ClearAll`, player departure, entity despawn, and mod unload). Lower-priority edits hidden behind a higher-priority winner fire no event and send no network delta.
 - **Vanilla client compatibility**: `MainHand`, `Shield`, and `Glider` spawn server-replicated entities, so both vanilla and Kiln clients see swapped weapons, swapped or hidden shields, and swapped gliders. Armour overrides render on Kiln clients via `kiln:visuals` v1 while vanilla clients continue to see the real equipped or native vanity armour cleanly.
 - **Shield hide and animation stance**: Hiding `VisualSlot.Shield` sets the shield hide bit in `VisualEquipmentMask` without clearing `resolved[Shield].itemInfo`, preserving `SingleAndShield` idle and block stances.
+
+## Villagers and NPCs
+
+Villagers and other NPCs do not carry the player-only `Equipment` + `PlayerState` components that the game's `equipment_visuals` system queries, so `kiln.visuals` registers a server-only ECS program (`kiln_visuals_entities`) to manage their held `visualEntity` attachments directly:
+
+```csharp
+if (Visuals.Available)
+{
+    Visuals.Set(villager.Entity, [
+        VisualOverride.Show(VisualSlot.MainHand, dragonSword, flags: VisualOverrideFlags.ApplyWhenEmpty),
+        VisualOverride.Show(VisualSlot.Shield, buckler, flags: VisualOverrideFlags.ApplyWhenEmpty),
+    ]);
+}
+```
+
+- **Pass `ApplyWhenEmpty`**: Villagers normally have empty weapon and shield slots (crafters lack `SlotSelection` altogether). Without `VisualOverrideFlags.ApplyWhenEmpty`, an override on an empty slot is ignored just as it is on players.
+- **What renders**: Any equipment item with a non-zero `visualEntity` template (`MainHand` weapons including dual daggers, `Shield` items, and rigid headgear attachments) spawns as a server-replicated child entity attached with `DespawnLink` and `PlayerInRange` to the NPC's `AnimationGraphSlotComponent` bones (`HandR`, `HandL`, `ArmL`, `Head`). Skinned armour slots (`Head`..`Feet` `visualModel`) continue to render via `ResolveEquipmentVisuals` on Kiln clients for townsfolk/assistants that carry `RenderEquipment`.
+- **Vanilla client and savegame safety**: Spawned held visual entities replicate through the game's standard `CreateEntity` / `SlotAttachment` pipeline, so vanilla and Kiln clients both see them without template edits. Items with `EquipmentSlotType::Invalid` (non-equipment world props) are rejected, and all valid equipment `visualEntity` templates carry `DoNotSave`, leaving saves and villager AI untouched.
+- **Automatic cleanup**: Calling `Visuals.Clear` / `Visuals.ClearAll`, setting `VisualOverride.Hide`, hiding the holder (`Hide.isHidden`), unloading the mod, or despawning the villager destroys the spawned visual entity cleanly.
 
 ## Client local try-on preview
 

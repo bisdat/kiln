@@ -15,11 +15,12 @@ namespace Kiln;
 /// <para><b>Stats isolation.</b> Visual overrides alter only the resolved visual models, spawned visual entities,
 /// dyes, and hide/blend masks. Real equipped items, armour stats, weapon perks, gems, damage, hitboxes, durability,
 /// and glider flight physics remain untouched.</para>
-/// <para><b>Replication.</b> Server-authoritative calls (<see cref="Set(EntityId, VisualOverride)"/>,
+/// <para><b>Replication and villagers.</b> Server-authoritative calls (<see cref="Set(EntityId, VisualOverride)"/>,
 /// <see cref="Clear"/>, <see cref="ClearAll"/>) apply immediately to the local server and sync automatically to all
 /// ready Kiln clients over <c>kiln:visuals</c> v1 (<c>required: false</c>). Weapons, shields, and gliders spawn
-/// server-replicated entities and are visible to vanilla clients as well; armour overrides render on Kiln clients and
-/// leave vanilla clients on the underlying equipped or vanity piece.</para>
+/// server-replicated entities and are visible to vanilla clients as well, including on villagers and other NPCs with
+/// animation-graph attachment slots (pass <see cref="VisualOverrideFlags.ApplyWhenEmpty"/> for empty villager slots);
+/// armour overrides render on Kiln clients and leave vanilla clients on the underlying equipped or vanity piece.</para>
 /// <para><b>Priority and lifecycle.</b> Multiple mods may override the same entity and slot; higher
 /// <see cref="VisualOverride.Priority"/> wins (ties break deterministically by owner). Client-only
 /// <see cref="SetLocalPreview(VisualOverride)"/> entries always win locally on this client and are never sent to the
@@ -47,7 +48,7 @@ public static class Visuals
 
     /// <summary>Sets or clears the calling mod's server-authoritative visual override for one slot on
     /// <paramref name="entity"/> and syncs any change in the winning override to ready Kiln clients.</summary>
-    /// <param name="entity">Target entity (typically a player); must not be <see cref="EntityId.None"/>.</param>
+    /// <param name="entity">Target entity (player, villager, or other animated NPC); must not be <see cref="EntityId.None"/>.</param>
     /// <param name="entry">The override to apply (<see cref="VisualOverride.Show"/>, <see cref="VisualOverride.Hide"/>,
     /// or <see cref="VisualOverride.Clear"/>).</param>
     /// <exception cref="ArgumentException"><paramref name="entity"/> is <see cref="EntityId.None"/>, or
@@ -61,7 +62,7 @@ public static class Visuals
 
     /// <summary>Atomically sets or clears a batch of the calling mod's server-authoritative visual overrides on
     /// <paramref name="entity"/> and syncs any winning changes to ready Kiln clients.</summary>
-    /// <param name="entity">Target entity (typically a player); must not be <see cref="EntityId.None"/>.</param>
+    /// <param name="entity">Target entity (player, villager, or other animated NPC); must not be <see cref="EntityId.None"/>.</param>
     /// <param name="entries">Overrides to apply in order; later entries for the same slot overwrite earlier ones for the calling mod.</param>
     /// <exception cref="ArgumentException"><paramref name="entity"/> is <see cref="EntityId.None"/>, or any entry has
     /// an invalid slot, flags, or item id.</exception>

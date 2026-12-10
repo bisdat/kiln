@@ -40,12 +40,13 @@ struct FakeGuid {
 };
 
 struct FakeItemInfo {
-    uint8_t  pad0[32]{};
-    uint32_t item_id = 0;
-    uint8_t  equip_slot = 0;
-    uint32_t blend_shape_mask = 0;
-    uint32_t hide_mask = 0;
-    FakeGuid placed_entity{};
+    uint8_t          pad0[32]{};
+    uint32_t         item_id = 0;
+    uint8_t          equip_slot = 0;
+    uint32_t         blend_shape_mask = 0;
+    uint32_t         hide_mask = 0;
+    FakeGuid         placed_entity{};
+    kvis::VisualGuid visual_entity{};
 };
 
 struct FakeResolveParams {
@@ -116,7 +117,9 @@ kvis::VisualLayout make_test_layout() {
     l.item_hide_mask_off = static_cast<uint32_t>(offsetof(FakeItemInfo, hide_mask));
     l.item_blend_shape_mask_off = static_cast<uint32_t>(offsetof(FakeItemInfo, blend_shape_mask));
     l.item_placed_entity_off = static_cast<uint32_t>(offsetof(FakeItemInfo, placed_entity));
+    l.item_visual_entity_off = static_cast<uint32_t>(offsetof(FakeItemInfo, visual_entity));
     l.glider_equip_slot = 35;
+    l.invalid_equip_slot = 0;
     return l;
 }
 
@@ -536,6 +539,457 @@ void test_glider_spawn_simulation() {
     CHECK_EQ(rax, reinterpret_cast<uintptr_t>(&worn_glider));
 }
 
+struct FakeDespawnLink {
+    uint32_t parent_entity_id = 0;
+    uint8_t  despawn_on_death = 0;
+    uint8_t  pad[3]{};
+};
+
+struct FakeHide {
+    uint8_t is_hidden = 0;
+    uint8_t is_locally_hidden = 0;
+};
+
+struct FakeInvSlotId {
+    uint32_t entity_id = 0;
+    uint8_t  slot_index = 0;
+    uint8_t  pad[3]{};
+};
+
+struct FakeItemStack {
+    uint32_t id = 0;
+    uint32_t data[2]{};
+};
+
+struct FakeInventory {
+    FakeItemStack slots[8]{};
+};
+
+struct FakeSlotSelection {
+    FakeInvSlotId vanity[5]{};
+    FakeInvSlotId armour[5]{};
+    FakeInvSlotId shield{};
+    uint32_t      action_item_id = 0;
+};
+
+struct FakeEntityWorld {
+    struct CreatedRec {
+        uint32_t         id = 0;
+        uint32_t         holder_id = 0;
+        kvis::VisualGuid guid{};
+    };
+    struct DestroyedRec {
+        uint32_t holder_id = 0;
+        uint32_t visual_id = 0;
+    };
+
+    std::unordered_map<uint32_t, const FakeItemInfo*> items;
+    std::unordered_map<uint32_t, uint8_t>             equipment;
+    std::unordered_map<uint32_t, uint8_t>             player_state;
+    std::unordered_map<uint32_t, uint8_t>             ag_slots;
+    std::unordered_map<uint32_t, FakeDespawnLink>     despawn_links;
+    std::unordered_map<uint32_t, FakeHide>            hides;
+    std::unordered_map<uint32_t, FakeSlotSelection>   slot_sels;
+    std::unordered_map<uint32_t, FakeInventory>       inventories;
+
+    // Queued commands applied at commit_step() to mimic the engine's end-of-step command buffer.
+    std::vector<CreatedRec>   pending_creates;
+    std::vector<DestroyedRec> pending_destroys;
+    std::vector<CreatedRec>   created_log;
+    std::vector<DestroyedRec> destroyed_log;
+    uint32_t                  next_id = 5000;
+    bool                      materialize_creates = true;
+    bool                      fail_creates = false;
+
+    void commit_step() {
+        for (const auto& d : pending_destroys) {
+            despawn_links.erase(d.visual_id);
+        }
+        pending_destroys.clear();
+        for (const auto& c : pending_creates) {
+            if (materialize_creates) {
+                despawn_links[c.id] = FakeDespawnLink{c.holder_id, 0, {}};
+            }
+        }
+        pending_creates.clear();
+    }
+};
+
+kvis::VisualLayout make_entity_test_layout() {
+    kvis::VisualLayout l = make_test_layout();
+    l.entity_visuals_valid = true;
+    l.despawn_link_hash = 0x7a10128fu;
+    l.despawn_link_size = static_cast<uint32_t>(sizeof(FakeDespawnLink));
+    l.despawn_link_parent_off = static_cast<uint32_t>(offsetof(FakeDespawnLink, parent_entity_id));
+    l.despawn_link_on_death_off = static_cast<uint32_t>(offsetof(FakeDespawnLink, despawn_on_death));
+    l.player_in_range_hash = 0x721a46f6u;
+    l.player_in_range_size = 1;
+    l.hide_valid = true;
+    l.hide_size = static_cast<uint32_t>(sizeof(FakeHide));
+    l.hide_is_hidden_off = static_cast<uint32_t>(offsetof(FakeHide, is_hidden));
+    l.slot_selection_valid = true;
+    l.slot_sel_size = static_cast<uint32_t>(sizeof(FakeSlotSelection));
+    l.slot_sel_action_item_id_off = static_cast<uint32_t>(offsetof(FakeSlotSelection, action_item_id));
+    for (uint32_t i = 0; i <= KILN_VISUAL_FEET; ++i) {
+        l.slot_sel_vanity_off[i] = static_cast<uint32_t>(offsetof(FakeSlotSelection, vanity) + i * sizeof(FakeInvSlotId));
+        l.slot_sel_armour_off[i] = static_cast<uint32_t>(offsetof(FakeSlotSelection, armour) + i * sizeof(FakeInvSlotId));
+    }
+    l.slot_sel_shield_off = static_cast<uint32_t>(offsetof(FakeSlotSelection, shield));
+    l.slot_id_entity_off = static_cast<uint32_t>(offsetof(FakeInvSlotId, entity_id));
+    l.slot_id_index_off = static_cast<uint32_t>(offsetof(FakeInvSlotId, slot_index));
+    l.inv_size = static_cast<uint32_t>(sizeof(FakeInventory));
+    l.inv_slots_off = static_cast<uint32_t>(offsetof(FakeInventory, slots));
+    l.inv_slot_stride = static_cast<uint32_t>(sizeof(FakeItemStack));
+    l.inv_slot_count = 8;
+    l.inv_slot_id_off = static_cast<uint32_t>(offsetof(FakeItemStack, id));
+    return l;
+}
+
+kvis::VisualGuid make_guid(uint8_t tag) {
+    kvis::VisualGuid g{};
+    for (uint8_t i = 0; i < 16; ++i) g.b[i] = static_cast<uint8_t>(tag + i);
+    return g;
+}
+
+bool ent_copy_in(uintptr_t addr, void* dst, size_t n, void*) {
+    if (!addr) return false;
+    std::memcpy(dst, reinterpret_cast<const void*>(addr), n);
+    return true;
+}
+
+bool ent_item_find(uint32_t item_id, const void* reg, const void** out_info, void* user) {
+    if (!reg || !out_info || !item_id) return false;
+    const auto* w = static_cast<const FakeEntityWorld*>(user);
+    auto it = w->items.find(item_id);
+    *out_info = (it != w->items.end()) ? it->second : nullptr;
+    return true;
+}
+
+template <typename Map>
+const void* ent_read_map(const Map& m, uint32_t entity_id, uint32_t* out_size) {
+    auto it = m.find(entity_id);
+    if (it == m.end()) {
+        if (out_size) *out_size = 0;
+        return nullptr;
+    }
+    if (out_size) *out_size = static_cast<uint32_t>(sizeof(it->second));
+    return &it->second;
+}
+
+const void* ent_read_equipment(uint32_t id, uint32_t* sz, void* u) {
+    return ent_read_map(static_cast<const FakeEntityWorld*>(u)->equipment, id, sz);
+}
+const void* ent_read_player_state(uint32_t id, uint32_t* sz, void* u) {
+    return ent_read_map(static_cast<const FakeEntityWorld*>(u)->player_state, id, sz);
+}
+const void* ent_read_ag_slots(uint32_t id, uint32_t* sz, void* u) {
+    return ent_read_map(static_cast<const FakeEntityWorld*>(u)->ag_slots, id, sz);
+}
+const void* ent_read_despawn_link(uint32_t id, uint32_t* sz, void* u) {
+    return ent_read_map(static_cast<const FakeEntityWorld*>(u)->despawn_links, id, sz);
+}
+const void* ent_read_hide(uint32_t id, uint32_t* sz, void* u) {
+    return ent_read_map(static_cast<const FakeEntityWorld*>(u)->hides, id, sz);
+}
+const void* ent_read_slot_sel(uint32_t id, uint32_t* sz, void* u) {
+    return ent_read_map(static_cast<const FakeEntityWorld*>(u)->slot_sels, id, sz);
+}
+const void* ent_read_inventory(uint32_t id, uint32_t* sz, void* u) {
+    return ent_read_map(static_cast<const FakeEntityWorld*>(u)->inventories, id, sz);
+}
+
+uint32_t ent_create(uint32_t holder_id, const kvis::VisualGuid& guid, void* u) {
+    auto* w = static_cast<FakeEntityWorld*>(u);
+    if (w->fail_creates) return 0;
+    const uint32_t id = w->next_id++;
+    w->pending_creates.push_back({id, holder_id, guid});
+    w->created_log.push_back({id, holder_id, guid});
+    return id;
+}
+
+bool ent_destroy(uint32_t holder_id, uint32_t visual_id, void* u) {
+    auto* w = static_cast<FakeEntityWorld*>(u);
+    w->pending_destroys.push_back({holder_id, visual_id});
+    w->destroyed_log.push_back({holder_id, visual_id});
+    return true;
+}
+
+kvis::EntityVisualOps make_ent_ops(FakeEntityWorld* w) {
+    return kvis::EntityVisualOps{
+        &ent_copy_in,
+        &ent_item_find,
+        &ent_read_equipment,
+        &ent_read_player_state,
+        &ent_read_ag_slots,
+        &ent_read_despawn_link,
+        &ent_read_hide,
+        &ent_read_slot_sel,
+        &ent_read_inventory,
+        &ent_create,
+        &ent_destroy,
+        w,
+    };
+}
+
+void test_non_player_visual_entities() {
+    const kvis::VisualLayout layout = make_entity_test_layout();
+    kvis::Store store;
+    kvis::EntityVisualTracker tracker;
+    FakeEntityWorld w;
+    const kvis::EntityVisualOps ops = make_ent_ops(&w);
+    const int dummy_reg = 1;
+
+    // Item catalog: weapons, shields, rigid headgear, skinned helmet (zero visualEntity), and invalid-slot painting.
+    FakeItemInfo sword_a{}, sword_b{}, sword_a_reskin{}, shield_a{}, crown{}, helm_skinned{}, painting{};
+    sword_a.item_id = 1001;        sword_a.equip_slot = 1;        sword_a.visual_entity = make_guid(0x10);
+    sword_b.item_id = 1002;        sword_b.equip_slot = 1;        sword_b.visual_entity = make_guid(0x20);
+    sword_a_reskin.item_id = 1003; sword_a_reskin.equip_slot = 1; sword_a_reskin.visual_entity = make_guid(0x10);
+    shield_a.item_id = 2001;       shield_a.equip_slot = 6;       shield_a.visual_entity = make_guid(0x30);
+    crown.item_id = 3001;          crown.equip_slot = 10;         crown.visual_entity = make_guid(0x40);
+    helm_skinned.item_id = 3002;   helm_skinned.equip_slot = 10;  // visual_entity is zero
+    painting.item_id = 9001;       painting.equip_slot = 0;       painting.visual_entity = make_guid(0x90); // Invalid!
+
+    for (const FakeItemInfo* p : {&sword_a, &sword_b, &sword_a_reskin, &shield_a, &crown, &helm_skinned, &painting}) {
+        w.items[p->item_id] = p;
+    }
+
+    const uint32_t villager = 2022; // Townsfolk: ServerAnimationGraphSlotComponent + SlotSelection + Inventory + Hide, NO Equipment/PlayerState
+    const uint32_t crafter = 2023;  // Crafter: ServerAnimationGraphSlotComponent only (no SlotSelection)
+    const uint32_t player = 101;    // Player: Equipment + PlayerState + ServerAnimationGraphSlotComponent
+    const uint32_t prop = 3000;     // Static prop: no ServerAnimationGraphSlotComponent
+    const uint32_t inv_ent = 4000;
+
+    w.ag_slots[villager] = 1;
+    w.hides[villager] = FakeHide{0, 0};
+    w.slot_sels[villager] = FakeSlotSelection{};
+    w.inventories[inv_ent] = FakeInventory{};
+
+    w.ag_slots[crafter] = 1;
+
+    w.ag_slots[player] = 1;
+    w.equipment[player] = 1;
+    w.player_state[player] = 1;
+
+    const KilnOwner mod_a = 10;
+    const KilnOwner mod_b = 20;
+
+    auto step = [&](uint64_t session = 1) {
+        tracker.reconcile(store, layout, ops, &dummy_reg, session);
+        w.commit_step();
+    };
+
+    // 1. Without APPLY_WHEN_EMPTY on empty villager & crafter: nothing spawns.
+    auto ov = make_ov(villager, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_a.item_id);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    ov = make_ov(crafter, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_a.item_id);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    step();
+    CHECK_EQ(w.created_log.size(), 0u);
+    CHECK_EQ(tracker.tracked_count(), 0u);
+
+    // 2. Real item in SlotSelection (actionItem / shield -> Inventory) activates non-ApplyWhenEmpty overrides!
+    w.slot_sels[villager].action_item_id = 777;
+    w.slot_sels[villager].shield = FakeInvSlotId{inv_ent, 2, {}};
+    w.inventories[inv_ent].slots[2].id = 888;
+    ov = make_ov(villager, KILN_VISUAL_SHIELD, KILN_VISUAL_ITEM, shield_a.item_id);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    step();
+    CHECK_EQ(w.created_log.size(), 2u);
+    CHECK(tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND) != 0u);
+    CHECK(tracker.spawned_entity_for(villager, KILN_VISUAL_SHIELD) != 0u);
+
+    // Remove real items from SlotSelection: non-ApplyWhenEmpty overrides clean up cleanly.
+    w.slot_sels[villager].action_item_id = 0;
+    w.inventories[inv_ent].slots[2].id = 0;
+    step();
+    CHECK_EQ(w.destroyed_log.size(), 2u);
+    CHECK_EQ(tracker.tracked_count(), 0u);
+
+    // 3. APPLY_WHEN_EMPTY on villager (MainHand + Shield + rigid Head + skinned Head) and crafter,
+    //    plus Player (skipped!), static prop (skipped!), painting (Invalid equip slot skipped!),
+    //    and LOCAL_PREVIEW (ignored on server!).
+    w.created_log.clear();
+    w.destroyed_log.clear();
+    CHECK_EQ(store.clear_owner(mod_a), KILN_OK);
+
+    ov = make_ov(villager, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_a.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    ov = make_ov(villager, KILN_VISUAL_SHIELD, KILN_VISUAL_ITEM, shield_a.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    ov = make_ov(villager, KILN_VISUAL_HEAD, KILN_VISUAL_ITEM, crown.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    ov = make_ov(villager, KILN_VISUAL_UPPER_BODY, KILN_VISUAL_ITEM, helm_skinned.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    ov = make_ov(crafter, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_a.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    ov = make_ov(crafter, KILN_VISUAL_SHIELD, KILN_VISUAL_ITEM, painting.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    ov = make_ov(crafter, KILN_VISUAL_HEAD, KILN_VISUAL_ITEM, crown.item_id, 0,
+                 KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY | KILN_VISUAL_FLAG_LOCAL_PREVIEW);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    ov = make_ov(player, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_a.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    ov = make_ov(prop, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_a.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+
+    step();
+    // Expect exactly 4 spawns: villager MainHand, Shield, Head (crown), crafter MainHand.
+    CHECK_EQ(w.created_log.size(), 4u);
+    CHECK_EQ(tracker.tracked_count(), 4u);
+    const uint32_t v_sword_id = tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND);
+    const uint32_t v_shield_id = tracker.spawned_entity_for(villager, KILN_VISUAL_SHIELD);
+    const uint32_t v_crown_id = tracker.spawned_entity_for(villager, KILN_VISUAL_HEAD);
+    const uint32_t c_sword_id = tracker.spawned_entity_for(crafter, KILN_VISUAL_MAIN_HAND);
+    CHECK(v_sword_id != 0u && v_shield_id != 0u && v_crown_id != 0u && c_sword_id != 0u);
+    CHECK_EQ(tracker.spawned_entity_for(villager, KILN_VISUAL_UPPER_BODY), 0u);
+    CHECK_EQ(tracker.spawned_entity_for(crafter, KILN_VISUAL_SHIELD), 0u);
+    CHECK_EQ(tracker.spawned_entity_for(crafter, KILN_VISUAL_HEAD), 0u);
+    CHECK_EQ(tracker.spawned_entity_for(player, KILN_VISUAL_MAIN_HAND), 0u);
+    CHECK_EQ(tracker.spawned_entity_for(prop, KILN_VISUAL_MAIN_HAND), 0u);
+
+    // Steady-state step: zero additional creates or destroys.
+    step();
+    CHECK_EQ(w.created_log.size(), 4u);
+    CHECK_EQ(w.destroyed_log.size(), 0u);
+
+    // 4. Same visualEntity GUID across two item IDs does not flicker (no destroy/respawn).
+    ov = make_ov(villager, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_a_reskin.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    step();
+    CHECK_EQ(w.created_log.size(), 4u);
+    CHECK_EQ(w.destroyed_log.size(), 0u);
+    CHECK_EQ(tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND), v_sword_id);
+
+    // 5. Higher-priority mod swaps weapon -> destroys old entity and creates new entity.
+    ov = make_ov(villager, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_b.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY, 10);
+    CHECK_EQ(store.set(mod_b, &ov), KILN_OK);
+    step();
+    CHECK_EQ(w.destroyed_log.size(), 1u);
+    CHECK_EQ(w.destroyed_log.back().visual_id, v_sword_id);
+    CHECK_EQ(w.created_log.size(), 5u);
+    const uint32_t v_sword_b_id = tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND);
+    CHECK(v_sword_b_id != 0u && v_sword_b_id != v_sword_id);
+    CHECK(w.created_log.back().guid == sword_b.visual_entity);
+
+    // 6. Mod B sets Hide -> destroys weapon; Mod B retires (unloads) -> falls back to Mod A's sword_a_reskin!
+    ov = make_ov(villager, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_HIDE, 0, 0, 0, 20);
+    CHECK_EQ(store.set(mod_b, &ov), KILN_OK);
+    step();
+    CHECK_EQ(tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND), 0u);
+    CHECK_EQ(w.destroyed_log.size(), 2u);
+    CHECK_EQ(w.destroyed_log.back().visual_id, v_sword_b_id);
+
+    store.retire_owner(mod_b);
+    step();
+    const uint32_t v_sword_fallback = tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND);
+    CHECK(v_sword_fallback != 0u);
+    CHECK(w.created_log.back().guid == sword_a_reskin.visual_entity);
+
+    // 7. Holder Hide.isHidden = 1 destroys all villager visual entities; unhiding respawns them.
+    w.hides[villager].is_hidden = 1;
+    step();
+    CHECK_EQ(tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND), 0u);
+    CHECK_EQ(tracker.spawned_entity_for(villager, KILN_VISUAL_SHIELD), 0u);
+    CHECK_EQ(tracker.spawned_entity_for(villager, KILN_VISUAL_HEAD), 0u);
+    CHECK_EQ(tracker.spawned_entity_for(crafter, KILN_VISUAL_MAIN_HAND), c_sword_id); // unaffected
+    w.hides[villager].is_hidden = 0;
+    step();
+    CHECK(tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND) != 0u);
+    CHECK(tracker.spawned_entity_for(villager, KILN_VISUAL_SHIELD) != 0u);
+    CHECK(tracker.spawned_entity_for(villager, KILN_VISUAL_HEAD) != 0u);
+
+    // 8. Holder despawn (loses ServerAnimationGraphSlotComponent):
+    //    - If engine DespawnLink already removed visual entity -> no redundant destroy.
+    //    - If visual entity still alive -> destroy IS issued.
+    const uint32_t v_mh_before_despawn = tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND);
+    const uint32_t v_sh_before_despawn = tracker.spawned_entity_for(villager, KILN_VISUAL_SHIELD);
+    const uint32_t v_hd_before_despawn = tracker.spawned_entity_for(villager, KILN_VISUAL_HEAD);
+    step(); // let all 3 be seen_alive and move past created_step + 1
+    step();
+    w.destroyed_log.clear();
+    w.ag_slots.erase(villager);
+    w.despawn_links.erase(v_sh_before_despawn); // pretend engine despawn_link already removed shield
+    step();
+    CHECK_EQ(w.destroyed_log.size(), 2u); // only the 2 still-alive visuals destroyed
+    for (const auto& d : w.destroyed_log) {
+        CHECK(d.visual_id == v_mh_before_despawn || d.visual_id == v_hd_before_despawn);
+    }
+    CHECK_EQ(tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND), 0u);
+
+    // 9. 1-tick set-then-clear destroys entity even before materialization/seen_alive.
+    w.ag_slots[villager] = 1;
+    CHECK_EQ(store.clear_owner(mod_a), KILN_OK);
+    step();
+    w.created_log.clear();
+    w.destroyed_log.clear();
+    ov = make_ov(villager, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_a.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    w.materialize_creates = false;
+    step();
+    CHECK_EQ(w.created_log.size(), 1u);
+    const uint32_t quick_id = tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND);
+    CHECK(quick_id != 0u);
+    CHECK_EQ(store.clear_slot(mod_a, villager, KILN_VISUAL_MAIN_HAND, 0), KILN_OK);
+    step();
+    CHECK_EQ(w.destroyed_log.size(), 1u);
+    CHECK_EQ(w.destroyed_log.back().visual_id, quick_id);
+    CHECK_EQ(tracker.tracked_count(), 0u);
+
+    // 10. Never-materializing entity stops retrying after 2 steps; clearing & re-setting retries cleanly.
+    w.created_log.clear();
+    ov = make_ov(villager, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_a.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    step(); // creates (step N)
+    step(); // step N+1: grace wait
+    step(); // step N+2: marked failed, no respawn
+    step(); // stays failed
+    CHECK_EQ(w.created_log.size(), 1u);
+    CHECK_EQ(tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND), 0u);
+
+    // Switching to another GUID resets failure and spawns once materialization works again.
+    w.materialize_creates = true;
+    ov = make_ov(villager, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_b.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    step();
+    CHECK_EQ(w.created_log.size(), 2u);
+    CHECK(tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND) != 0u);
+
+    // 11. External destruction after seen_alive respawns up to kMaxSpawnAttempts, then stops.
+    w.created_log.clear();
+    step(); // seen_alive = true (attempts == 1)
+    uint32_t cur = tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND);
+    w.despawn_links.erase(cur);
+    step(); // respawns (attempts == 2)
+    CHECK_EQ(w.created_log.size(), 1u);
+    step(); // seen_alive = true
+    cur = tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND);
+    w.despawn_links.erase(cur);
+    step(); // respawns (attempts == 3)
+    CHECK_EQ(w.created_log.size(), 2u);
+    step(); // seen_alive = true
+    cur = tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND);
+    w.despawn_links.erase(cur);
+    step(); // hits cap -> failed, no more respawn
+    step();
+    CHECK_EQ(w.created_log.size(), 2u);
+    CHECK_EQ(tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND), 0u);
+
+    // 12. World session transition resets tracked state without destroying stale IDs, then spawns fresh in session 2.
+    CHECK_EQ(store.clear_owner(mod_a), KILN_OK);
+    step(1);
+    ov = make_ov(villager, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_a.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    step(1);
+    const uint32_t s1_id = tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND);
+    CHECK(s1_id != 0u);
+    w.destroyed_log.clear();
+    w.created_log.clear();
+    step(2); // session changed from 1 -> 2
+    CHECK_EQ(w.destroyed_log.size(), 0u); // never destroy session-1 id in session 2!
+    CHECK_EQ(w.created_log.size(), 1u);
+    CHECK(tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND) != s1_id);
+}
+
 void test_concurrent_rcu_reads_and_writes() {
     const kvis::VisualLayout layout = make_test_layout();
     kvis::Store store;
@@ -590,6 +1044,17 @@ void test_concurrent_rcu_reads_and_writes() {
         }
     });
 
+    readers.emplace_back([&]() {
+        std::vector<kvis::EntityEffective> ents;
+        while (!stop.load(std::memory_order_relaxed)) {
+            store.copy_equipment_entities(&ents);
+            for (const auto& e : ents) {
+                assert(e.has_any_equipment);
+                assert(e.entity_id == 1234u);
+            }
+        }
+    });
+
     for (int i = 0; i < 400; ++i) {
         const KilnOwner o = static_cast<KilnOwner>((i % 3) + 1);
         const uint32_t g_item = (i & 1) ? 701u : 702u;
@@ -624,6 +1089,7 @@ int main(int argc, char** argv) {
         test_validation_and_composition();
         test_equipment_visuals_simulation();
         test_glider_spawn_simulation();
+        test_non_player_visual_entities();
     }
     test_concurrent_rcu_reads_and_writes();
     if (g_failures > 0) {

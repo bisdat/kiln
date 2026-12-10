@@ -826,4 +826,73 @@ public sealed class VisualsRuntimeTests : IDisposable
         Assert.Null(Visuals.Effective(p, VisualSlot.Head));
         Assert.Equal(0, clientHost.EntryCount);
     }
+
+    [Fact]
+    public void Villager_main_hand_and_shield_overrides_apply_layer_and_cleanup_on_unload_and_despawn()
+    {
+        var villager = new EntityId(2022);
+        var dragonSword = new ItemId(3101);
+        var axe = new ItemId(3102);
+        var buckler = new ItemId(3201);
+        _host.AliveEntities.Add(villager.Value);
+
+        var events = new List<(EntityId Entity, VisualSlot Slot)>();
+        Action<EntityId, VisualSlot> handler = (e, s) => events.Add((e, s));
+        Visuals.EffectiveChanged += handler;
+        try
+        {
+            // Mod 1 equips a villager with MainHand + Shield using ApplyWhenEmpty (villagers have empty slots).
+            _currentOwner = 100;
+            Visuals.Set(villager, [
+                VisualOverride.Show(VisualSlot.MainHand, dragonSword, flags: VisualOverrideFlags.ApplyWhenEmpty),
+                VisualOverride.Show(VisualSlot.Shield, buckler, flags: VisualOverrideFlags.ApplyWhenEmpty),
+            ]);
+
+            var effMain = Visuals.Effective(villager, VisualSlot.MainHand);
+            var effShield = Visuals.Effective(villager, VisualSlot.Shield);
+            Assert.NotNull(effMain);
+            Assert.Equal(dragonSword, effMain!.Value.Item);
+            Assert.Equal(VisualOverrideFlags.ApplyWhenEmpty, effMain.Value.Flags);
+            Assert.NotNull(effShield);
+            Assert.Equal(buckler, effShield!.Value.Item);
+            Assert.Equal(VisualOverrideFlags.ApplyWhenEmpty, effShield.Value.Flags);
+            Assert.Equal(2, events.Count);
+            Assert.Single(_host.BroadcastMessages);
+            Assert.Equal(VisualsWire.MsgDelta, _host.BroadcastMessages[0].MessageId);
+
+            // Higher-priority Mod 2 swaps the villager's weapon; unloading Mod 2 falls back to Mod 1's sword.
+            _currentOwner = 200;
+            Visuals.Set(villager, VisualOverride.Show(VisualSlot.MainHand, axe,
+                flags: VisualOverrideFlags.ApplyWhenEmpty, priority: 10));
+            Assert.Equal(axe, Visuals.Effective(villager, VisualSlot.MainHand)!.Value.Item);
+
+            VisualsRuntime.OnOwnerUnloaded(200);
+            Assert.Equal(dragonSword, Visuals.Effective(villager, VisualSlot.MainHand)!.Value.Item);
+            Assert.Equal(buckler, Visuals.Effective(villager, VisualSlot.Shield)!.Value.Item);
+
+            // Clearing MainHand leaves Shield intact.
+            _currentOwner = 100;
+            Visuals.Clear(villager, VisualSlot.MainHand);
+            Assert.Null(Visuals.Effective(villager, VisualSlot.MainHand));
+            Assert.Equal(buckler, Visuals.Effective(villager, VisualSlot.Shield)!.Value.Item);
+
+            // Despawning the villager cleans up remaining overrides on the despawn poll interval.
+            _host.BroadcastMessages.Clear();
+            events.Clear();
+            VisualsRuntime.ServerPump(); // marks villager SeenAlive
+            _host.AliveEntities.Remove(villager.Value);
+            for (var i = 0; i < 20; i++)
+                VisualsRuntime.ServerPump();
+
+            Assert.Null(Visuals.Effective(villager, VisualSlot.Shield));
+            Assert.Equal(0, _host.EntryCount);
+            Assert.Single(events);
+            Assert.Equal((villager, VisualSlot.Shield), events[0]);
+            Assert.Contains(_host.BroadcastMessages, m => m.MessageId == VisualsWire.MsgClearEntity);
+        }
+        finally
+        {
+            Visuals.EffectiveChanged -= handler;
+        }
+    }
 }

@@ -580,4 +580,229 @@ void Store::apply_glider_spawn(const VisualLayout& layout, const VisualMemOps& m
     *in_out_rax_item_info = reinterpret_cast<uintptr_t>(sub_info);
 }
 
+void Store::copy_equipment_entities(std::vector<EntityEffective>* out) const {
+    out->clear();
+    ReadGuard rg(this);
+    const Snapshot* snap = rg.get();
+    if (!snap || snap->entities.empty()) return;
+    out->reserve(snap->entities.size());
+    for (const EntityEffective& e : snap->entities) {
+        if (e.has_any_equipment) out->push_back(e);
+    }
+}
+
+bool VisualGuid::operator==(const VisualGuid& o) const {
+    return std::memcmp(b, o.b, sizeof(b)) == 0;
+}
+
+namespace {
+
+bool inv_slot_has_item(const VisualLayout& layout, const EntityVisualOps& ops, uintptr_t inv_slot_addr) {
+    if (!ops.read_inventory || !ops.copy_in || layout.inv_slot_stride == 0 || layout.inv_slot_count == 0) return false;
+    uint32_t inv_entity = 0;
+    uint8_t slot_index = 0;
+    if (!ops.copy_in(inv_slot_addr + layout.slot_id_entity_off, &inv_entity, sizeof(inv_entity), ops.user)) return false;
+    if (!ops.copy_in(inv_slot_addr + layout.slot_id_index_off, &slot_index, sizeof(slot_index), ops.user)) return false;
+    if (inv_entity == 0 || slot_index >= layout.inv_slot_count) return false;
+
+    uint32_t inv_sz = 0;
+    const void* inv = ops.read_inventory(inv_entity, &inv_sz, ops.user);
+    if (!inv || inv_sz < layout.inv_size) return false;
+
+    const uintptr_t stack_addr = reinterpret_cast<uintptr_t>(inv) + layout.inv_slots_off +
+                                 static_cast<uintptr_t>(slot_index) * layout.inv_slot_stride + layout.inv_slot_id_off;
+    uint32_t item_id = 0;
+    if (!ops.copy_in(stack_addr, &item_id, sizeof(item_id), ops.user)) return false;
+    return item_id != 0;
+}
+
+bool holder_has_real_item(const VisualLayout& layout, const EntityVisualOps& ops, uint32_t holder_id, uint32_t slot) {
+    if (!layout.slot_selection_valid || !ops.read_slot_selection || !ops.copy_in) return false;
+    uint32_t sel_sz = 0;
+    const void* sel = ops.read_slot_selection(holder_id, &sel_sz, ops.user);
+    if (!sel || sel_sz < layout.slot_sel_size) return false;
+    const uintptr_t base = reinterpret_cast<uintptr_t>(sel);
+
+    if (slot == KILN_VISUAL_MAIN_HAND) {
+        uint32_t item_id = 0;
+        if (!ops.copy_in(base + layout.slot_sel_action_item_id_off, &item_id, sizeof(item_id), ops.user)) return false;
+        return item_id != 0;
+    }
+    if (slot == KILN_VISUAL_SHIELD) {
+        return inv_slot_has_item(layout, ops, base + layout.slot_sel_shield_off);
+    }
+    if (slot <= KILN_VISUAL_FEET) {
+        return inv_slot_has_item(layout, ops, base + layout.slot_sel_vanity_off[slot]) ||
+               inv_slot_has_item(layout, ops, base + layout.slot_sel_armour_off[slot]);
+    }
+    return false;
+}
+
+bool is_owned_visual_alive(const VisualLayout& layout, const EntityVisualOps& ops, uint32_t visual_id, uint32_t holder_id) {
+    if (visual_id == 0 || !ops.read_despawn_link || !ops.copy_in) return false;
+    uint32_t sz = 0;
+    const void* dl = ops.read_despawn_link(visual_id, &sz, ops.user);
+    if (!dl || sz < layout.despawn_link_parent_off + sizeof(uint32_t)) return false;
+    uint32_t parent = 0;
+    if (!ops.copy_in(reinterpret_cast<uintptr_t>(dl) + layout.despawn_link_parent_off, &parent, sizeof(parent), ops.user)) {
+        return false;
+    }
+    return parent == holder_id;
+}
+
+} // namespace
+
+void EntityVisualTracker::reset() {
+    tracked_.clear();
+    scratch_entities_.clear();
+    last_session_ = 0;
+    step_ = 0;
+}
+
+uint32_t EntityVisualTracker::spawned_entity_for(uint32_t holder_id, uint32_t slot) const {
+    auto it = tracked_.find(TrackedKey{holder_id, slot});
+    return it != tracked_.end() ? it->second.spawned_id : 0u;
+}
+
+void EntityVisualTracker::reconcile(const Store& store, const VisualLayout& layout, const EntityVisualOps& ops,
+                                    const void* item_registry, uint64_t world_session) {
+    if (world_session != last_session_) {
+        tracked_.clear();
+        last_session_ = world_session;
+        step_ = 0;
+    }
+    ++step_;
+
+    if (store.active_count() == 0 && tracked_.empty()) return;
+    if (!layout.entity_visuals_valid || !item_registry || !ops.copy_in || !ops.item_registry_find ||
+        !ops.read_ag_slots || !ops.read_despawn_link || !ops.create_visual_entity || !ops.destroy_visual_entity) {
+        return;
+    }
+
+    store.copy_equipment_entities(&scratch_entities_);
+
+    std::unordered_map<TrackedKey, DesiredVisual, TrackedKeyHash> desired;
+    for (const EntityEffective& e : scratch_entities_) {
+        const uint32_t holder = e.entity_id;
+
+        // Entities carrying both Equipment and PlayerState are handled natively by the game's equipment_visuals.
+        uint32_t eq_sz = 0;
+        uint32_t ps_sz = 0;
+        const bool has_equipment = ops.read_equipment && ops.read_equipment(holder, &eq_sz, ops.user) != nullptr;
+        const bool has_player_state = ops.read_player_state && ops.read_player_state(holder, &ps_sz, ops.user) != nullptr;
+        if (has_equipment && has_player_state) continue;
+
+        // Require ServerAnimationGraphSlotComponent so the entity exists and exposes bone attachment slots.
+        uint32_t ag_sz = 0;
+        if (!ops.read_ag_slots(holder, &ag_sz, ops.user)) continue;
+
+        // Respect Hide.isHidden when present on the holder.
+        if (layout.hide_valid && ops.read_hide) {
+            uint32_t hide_sz = 0;
+            const void* hide_ptr = ops.read_hide(holder, &hide_sz, ops.user);
+            if (hide_ptr && hide_sz >= layout.hide_is_hidden_off + sizeof(uint8_t)) {
+                uint8_t hidden = 0;
+                if (ops.copy_in(reinterpret_cast<uintptr_t>(hide_ptr) + layout.hide_is_hidden_off,
+                                &hidden, sizeof(hidden), ops.user) && hidden != 0) {
+                    continue;
+                }
+            }
+        }
+
+        for (uint32_t s = 0; s < kVisualEqSlotCount; ++s) {
+            if (!e.has_slot[s]) continue;
+            const KilnVisualOverride& ov = e.slots[s];
+            if ((ov.flags & KILN_VISUAL_FLAG_LOCAL_PREVIEW) != 0) continue;
+            if (ov.mode != KILN_VISUAL_ITEM || ov.item_id == 0) continue;
+            if ((ov.flags & KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY) == 0 &&
+                !holder_has_real_item(layout, ops, holder, s)) {
+                continue;
+            }
+
+            const void* item_info = nullptr;
+            if (!ops.item_registry_find(ov.item_id, item_registry, &item_info, ops.user) || !item_info) continue;
+
+            uint8_t equip_slot = 0;
+            if (!ops.copy_in(reinterpret_cast<uintptr_t>(item_info) + layout.item_equip_slot_off,
+                             &equip_slot, sizeof(equip_slot), ops.user)) {
+                continue;
+            }
+            // Reject EquipmentSlotType::Invalid (0) so saveable non-equipment world props are never spawned.
+            if (equip_slot == layout.invalid_equip_slot) continue;
+
+            VisualGuid guid{};
+            if (!ops.copy_in(reinterpret_cast<uintptr_t>(item_info) + layout.item_visual_entity_off,
+                             guid.b, sizeof(guid.b), ops.user)) {
+                continue;
+            }
+            if (guid.is_zero()) continue;
+
+            desired[TrackedKey{holder, s}] = DesiredVisual{ov.item_id, guid};
+        }
+    }
+
+    // Pass 1: clean up removed/replaced visual entities and verify liveness of existing ones.
+    for (auto it = tracked_.begin(); it != tracked_.end();) {
+        const TrackedKey key = it->first;
+        TrackedVisual& rec = it->second;
+        auto dit = desired.find(key);
+        if (dit == desired.end()) {
+            if (rec.spawned_id != 0 &&
+                (step_ <= rec.created_step + 1 || is_owned_visual_alive(layout, ops, rec.spawned_id, key.holder_id))) {
+                (void)ops.destroy_visual_entity(key.holder_id, rec.spawned_id, ops.user);
+            }
+            it = tracked_.erase(it);
+            continue;
+        }
+
+        const DesiredVisual& want = dit->second;
+        if (rec.guid != want.guid) {
+            if (rec.spawned_id != 0 &&
+                (step_ <= rec.created_step + 1 || is_owned_visual_alive(layout, ops, rec.spawned_id, key.holder_id))) {
+                (void)ops.destroy_visual_entity(key.holder_id, rec.spawned_id, ops.user);
+            }
+            rec = TrackedVisual{};
+            rec.item_id = want.item_id;
+            rec.guid = want.guid;
+        } else {
+            rec.item_id = want.item_id;
+            if (!rec.failed && rec.spawned_id != 0 && step_ > rec.created_step) {
+                if (is_owned_visual_alive(layout, ops, rec.spawned_id, key.holder_id)) {
+                    rec.seen_alive = true;
+                } else if (rec.seen_alive) {
+                    rec.spawned_id = 0;
+                    rec.seen_alive = false;
+                    if (rec.attempts >= kMaxSpawnAttempts) rec.failed = true;
+                } else if (step_ >= rec.created_step + 2) {
+                    // Never materialized in the ECS (unknown template or engine refusal): stop retrying.
+                    rec.spawned_id = 0;
+                    rec.failed = true;
+                }
+            }
+        }
+        ++it;
+    }
+
+    // Pass 2: spawn missing visual entities.
+    for (const auto& [key, want] : desired) {
+        TrackedVisual& rec = tracked_[key];
+        if (rec.spawned_id != 0 || rec.failed) continue;
+        if (rec.attempts >= kMaxSpawnAttempts) {
+            rec.failed = true;
+            continue;
+        }
+        ++rec.attempts;
+        rec.item_id = want.item_id;
+        rec.guid = want.guid;
+        const uint32_t new_id = ops.create_visual_entity(key.holder_id, want.guid, ops.user);
+        if (new_id != 0) {
+            rec.spawned_id = new_id;
+            rec.created_step = step_;
+            rec.seen_alive = false;
+        } else if (rec.attempts >= kMaxSpawnAttempts) {
+            rec.failed = true;
+        }
+    }
+}
+
 } // namespace kvis

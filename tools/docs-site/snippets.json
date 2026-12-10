@@ -250,7 +250,8 @@
     "docs/kiln/modding/registries/world.md": { "cover": "all", "fences": { "1": { "wrap": "file" } } },
     "docs/kiln/services/visuals.md": { "cover": "all", "fences": {
       "1": { "wrap": "method", "stubs": ["EntityId player", "ItemId helmItem", "ItemId dyeItem", "ItemId swordItem", "ItemId gliderItem"] },
-      "2": { "wrap": "method", "stubs": ["ItemId chestItem"] }
+      "2": { "wrap": "method", "stubs": ["Villager villager", "ItemId dragonSword", "ItemId buckler"] },
+      "3": { "wrap": "method", "stubs": ["ItemId chestItem"] }
     } }
   }
 }

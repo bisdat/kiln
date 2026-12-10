@@ -43,13 +43,39 @@ namespace DocSnippets.docs_services_visuals_2
     using static DocSnippets.docs_services_visuals_2.Stubs;
     internal static class Stubs
     {
-        public static ItemId chestItem => default!;
+        public static Villager villager => default!;
+        public static ItemId dragonSword => default!;
+        public static ItemId buckler => default!;
     }
     public sealed partial class Snippet : Mod
     {
         public async Task Run()
         {
 #line 44 "docs/kiln/services/visuals.md"
+if (Visuals.Available)
+{
+    Visuals.Set(villager.Entity, [
+        VisualOverride.Show(VisualSlot.MainHand, dragonSword, flags: VisualOverrideFlags.ApplyWhenEmpty),
+        VisualOverride.Show(VisualSlot.Shield, buckler, flags: VisualOverrideFlags.ApplyWhenEmpty),
+    ]);
+}
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_services_visuals_3
+{
+    using static DocSnippets.docs_services_visuals_3.Stubs;
+    internal static class Stubs
+    {
+        public static ItemId chestItem => default!;
+    }
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 63 "docs/kiln/services/visuals.md"
 if (Visuals.Available)
 {
     Visuals.SetLocalPreview(VisualOverride.Show(VisualSlot.UpperBody, chestItem, flags: VisualOverrideFlags.ApplyWhenEmpty));

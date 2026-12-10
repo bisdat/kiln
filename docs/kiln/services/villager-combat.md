@@ -94,6 +94,12 @@ not get the player's combat moves: `anim.villager_states`) is `NotCombatReady` w
 fighter keeps his fight). The villager graph holds every style whenever a body was made, so this build does not check a
 style against the `Styles` of the villager's own block.
 
+`VillagerCombat` styles supply attack moves only and do not spawn a weapon mesh of their own. To draw a held weapon or
+shield in a fighting (or civilian) villager's hand, set a visual override via [`Kiln.Visuals`](visuals.md#villagers-and-npcs)
+with `VisualOverrideFlags.ApplyWhenEmpty` (for example
+`Visuals.Set(villager.Entity, VisualOverride.Show(VisualSlot.MainHand, weaponItem, flags: VisualOverrideFlags.ApplyWhenEmpty))`).
+Held visual entities replicate to both vanilla and Kiln clients and follow the villager's hand bones during swings.
+
 ### Health
 
 `HealthFactor` scales his maximum health at his level. Static evidence (capstone, server 26430253, svn 1287369): the game's
