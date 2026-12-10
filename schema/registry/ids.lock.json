@@ -8646,7 +8646,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.7",
+      "version": "0.1.8",
       "since": "0.1.0",
       "history": [
         {
@@ -8672,6 +8672,9 @@
         },
         {
           "version": "0.1.7"
+        },
+        {
+          "version": "0.1.8"
         }
       ],
       "fields": {
@@ -16242,6 +16245,56 @@
           "taps": [
             "storageScrollSize"
           ]
+        },
+        "players.attrRecompute": {
+          "id": 565,
+          "since": "0.1.8",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "players/AttrRecompute",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "players.skillUiRebuild": {
+          "id": 566,
+          "since": "0.1.8",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "players/SkillUiRebuild",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "players.skillTreeConnected": {
+          "id": 567,
+          "since": "0.1.8",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "players/SkillTreeConnected",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "tools.rootIdentity": {
+          "id": 568,
+          "since": "0.1.8",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "tools/RootIdentity",
+          "modes": [
+            "before",
+            "after",
+            "cancel"
+          ],
+          "taps": []
         }
       },
       "retired": {},

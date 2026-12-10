@@ -3392,6 +3392,27 @@ inline constexpr TapDesc kTaps_Ui_ChestRightPane[] = {
     {"storageScrollSize", "ui/ChestStorageScrollSize", "ui.backpack_scroll", KILN_GF_TAP_OBSERVE, true, KILN_GF_REG_RBP, 0ull},
 };
 
+inline constexpr KilnSigArg kParams_Players_AttrRecompute[] = {
+    {{"component", 9}, KILN_SIG_PTR, 8u},
+    {{"registry", 8}, KILN_SIG_PTR, 8u},
+};
+
+inline constexpr KilnSigArg kParams_Players_SkillUiRebuild[] = {
+    {{"ui", 2}, KILN_SIG_PTR, 8u},
+    {{"unlocked", 8}, KILN_SIG_PTR, 8u},
+    {{"tree", 4}, KILN_SIG_PTR, 8u},
+};
+
+inline constexpr KilnSigArg kParams_Players_SkillTreeConnected[] = {
+    {{"ui", 2}, KILN_SIG_PTR, 8u},
+    {{"tree", 4}, KILN_SIG_PTR, 8u},
+};
+
+inline constexpr KilnSigArg kParams_Tools_RootIdentity[] = {
+    {{"out", 3}, KILN_SIG_PTR, 8u},
+    {{"item", 4}, KILN_SIG_PTR, 8u},
+};
+
 inline constexpr FuncDesc kFunctions[] = {
     {"ui.gameUiFrame", "Game UI Frame", "ui/GameUiFrame", "", 0x00360001u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 2u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_GameUiFrame, 2u},
     {"ui.recordFrame", "Render Frame Recording", "preview/RecordFrame", "", 0x00360002u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_RENDER, KILN_GF_STABILITY_INTERNAL, 0u, 1u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_RecordFrame, 2u},
@@ -3957,6 +3978,10 @@ inline constexpr FuncDesc kFunctions[] = {
     {"ui.chestBackpackPane", "Chest Backpack Pane Builder", "ui/BackpackChestCollectSlots", "ui.backpack_scroll", 0x00360232u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_ChestBackpackPane, 3u},
     {"ui.gridContainerDraw", "Grid Container Draw", "ui/BackpackChestGridDrawCall", "ui.backpack_scroll", 0x00360233u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_GridContainerDraw, 2u},
     {"ui.chestRightPane", "Chest Right Pane Builder", "ui/ChestStorageScrollSize", "ui.backpack_scroll", 0x00360234u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_ChestRightPane, 1u},
+    {"players.attrRecompute", "Players: Attribute Recompute", "players/AttrRecompute", "players.progression", 0x00360235u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 2u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
+    {"players.skillUiRebuild", "Players: Skill Tree UI Rebuild", "players/SkillUiRebuild", "players.skills", 0x00360236u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 3u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
+    {"players.skillTreeConnected", "Players: Skill Tree Connected Check", "players/SkillTreeConnected", "players.skills", 0x00360237u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 2u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
+    {"tools.rootIdentity", "Tools: Root Identity", "tools/RootIdentity", "tools.identity", 0x00360238u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL, 2u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
 };
 
 inline constexpr uint32_t kFunctionCount = static_cast<uint32_t>(sizeof(kFunctions) / sizeof(kFunctions[0]));
@@ -4526,6 +4551,10 @@ inline constexpr KilnSig kSigs[] = {
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 2u, kParams_Players_AttrRecompute, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 3u, kParams_Players_SkillUiRebuild, KILN_SIG_BOOL, 1u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 2u, kParams_Players_SkillTreeConnected, KILN_SIG_BOOL, 1u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 2u, kParams_Tools_RootIdentity, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
 };
 
 static_assert(sizeof(kSigs) / sizeof(kSigs[0]) == kFunctionCount, "kSigs matches kFunctions");

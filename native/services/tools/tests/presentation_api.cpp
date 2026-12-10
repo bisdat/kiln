@@ -27,11 +27,11 @@ static RootIdentity* identity(RootIdentity* out,const uint32_t* item) {
     gf::detail::write_arg<0>(&frame,static_cast<void*>(out));
     gf::detail::write_arg<1>(&frame,static_cast<void*>(const_cast<uint32_t*>(item)));
     KilnGameFuncCall call{};
-    call.size=sizeof call;call.func_id=gf::content::itemShown::kStableId;call.frame=&frame;
-    gf::content::itemShown::BeforeEvent bev(&call);
+    call.size=sizeof call;call.func_id=gf::tools::rootIdentity::kStableId;call.frame=&frame;
+    gf::tools::rootIdentity::BeforeEvent bev(&call);
     on_identity_before(bev);bev.flush_();
     if(!(call.flags & KILN_GF_CALL_CANCELLED)) gf::detail::write_ret<void*>(&frame,vanilla_identity(out,item));
-    gf::content::itemShown::AfterEvent aev(&call);
+    gf::tools::rootIdentity::AfterEvent aev(&call);
     on_identity_after(aev);
     return static_cast<RootIdentity*>(gf::detail::read_ret<void*>(&frame));
 }

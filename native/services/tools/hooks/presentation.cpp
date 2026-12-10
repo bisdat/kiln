@@ -8,7 +8,7 @@
 #include "../brush_trace.h"
 #include "../internal.h"
 #include "../impact_binding.h"
-#include "game_functions/content.g.h"
+// identity: tools' own entry tools.rootIdentity (tools/RootIdentity, tools.identity), never content.itemShown (A2 C1)
 #include "game_functions/tools.g.h"
 #include "game_functions/ui.g.h"
 #include "kiln_hook.hpp"
@@ -287,7 +287,7 @@ struct IdentityStack {
 };
 thread_local IdentityStack identity_frames;
 
-void on_identity_before(gf::content::itemShown::BeforeEvent& ev) {
+void on_identity_before(gf::tools::rootIdentity::BeforeEvent& ev) {
     IdentityFrame* idf=identity_frames.push();
     if(idf) {
         idf->no_impact_policy.emplace(static_cast<const KilnToolPolicyView*>(nullptr));
@@ -308,7 +308,7 @@ void on_identity_before(gf::content::itemShown::BeforeEvent& ev) {
         }
     }
 }
-void on_identity_after(gf::content::itemShown::AfterEvent& ev) {
+void on_identity_after(gf::tools::rootIdentity::AfterEvent& ev) {
     IdentityFrame* idf=identity_frames.top();
     if(idf&&idf->out==ev.out&&idf->item==ev.item)identity_frames.pop();
 }
@@ -548,12 +548,12 @@ void kiln_tools_presentation_install(const KilnApi* value,KilnOwner parent) {
         }
         kiln_tools_report_hook(KILN_TOOL_HOOK_PREVIEW,preview_ok);
 
-        const uintptr_t identity_addr=gf::content::itemShown::address(gf_api);
+        const uintptr_t identity_addr=gf::tools::rootIdentity::address(gf_api);  // own link at content.itemShown's address
         bool identity_ok=false;
         if(identity_addr&&qualify(identity_addr,kIdentityPattern)) {
-            identity_after_sub.assign(gf_api,gf::content::itemShown::after(gf_api,child,&on_identity_after,0,0,"tools/RootIdentity"));
+            identity_after_sub.assign(gf_api,gf::tools::rootIdentity::after(gf_api,child,&on_identity_after,0,0,"tools/RootIdentity"));
             if(identity_after_sub)
-                identity_before_sub.assign(gf_api,gf::content::itemShown::before(gf_api,child,&on_identity_before,0,0,"tools/RootIdentity"));
+                identity_before_sub.assign(gf_api,gf::tools::rootIdentity::before(gf_api,child,&on_identity_before,0,0,"tools/RootIdentity"));
             identity_ok=identity_before_sub&&identity_after_sub;
             if(!identity_ok){identity_before_sub.reset();identity_after_sub.reset();}
         }

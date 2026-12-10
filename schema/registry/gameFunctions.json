@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -21728,6 +21728,122 @@
           "notes": "Checked mid-hook after ScrollLayoutBegin in ChestRightPane: caps overflowing storage chest scroll viewport height via BackpackNodeFixedHeight."
         }
       ]
+    },
+    {
+      "id": "players.attrRecompute",
+      "displayName": "Players: Attribute Recompute",
+      "side": "both",
+      "thread": "any",
+      "symbol": "players/AttrRecompute",
+      "callingConvention": "win64",
+      "stability": "service",
+      "modes": [
+        "call"
+      ],
+      "capability": "players.progression",
+      "doc": "Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol and feature: holding or losing items.gear leaves the level path and the flame on, as on the base.",
+      "params": [
+        {
+          "name": "component",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "registry",
+          "type": "opaquePtr",
+          "reg": "rdx"
+        }
+      ],
+      "returns": "void"
+    },
+    {
+      "id": "players.skillUiRebuild",
+      "displayName": "Players: Skill Tree UI Rebuild",
+      "side": "both",
+      "thread": "any",
+      "symbol": "players/SkillUiRebuild",
+      "callingConvention": "win64",
+      "stability": "service",
+      "modes": [
+        "call"
+      ],
+      "capability": "players.skills",
+      "doc": "Rebuilds a skill-tree UI state from the unlocked nodes, for kiln.progression's skill path. The same game function as skills.uiRebuild, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.",
+      "params": [
+        {
+          "name": "ui",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "unlocked",
+          "type": "opaquePtr",
+          "reg": "rdx"
+        },
+        {
+          "name": "tree",
+          "type": "opaquePtr",
+          "reg": "r8"
+        }
+      ],
+      "returns": "bool"
+    },
+    {
+      "id": "players.skillTreeConnected",
+      "displayName": "Players: Skill Tree Connected Check",
+      "side": "both",
+      "thread": "any",
+      "symbol": "players/SkillTreeConnected",
+      "callingConvention": "win64",
+      "stability": "service",
+      "modes": [
+        "call"
+      ],
+      "capability": "players.skills",
+      "doc": "Checks that a skill-tree UI state's unlocked nodes are connected, for kiln.progression's skill path. The same game function as skills.treeConnected, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.",
+      "params": [
+        {
+          "name": "ui",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "tree",
+          "type": "opaquePtr",
+          "reg": "rdx"
+        }
+      ],
+      "returns": "bool"
+    },
+    {
+      "id": "tools.rootIdentity",
+      "displayName": "Tools: Root Identity",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "tools/RootIdentity",
+      "callingConvention": "win64",
+      "stability": "service",
+      "modes": [
+        "before",
+        "after",
+        "cancel"
+      ],
+      "capability": "tools.identity",
+      "doc": "Resolves the display identity of an item in client UI, for kiln.tools' family roots (native/services/tools/hooks/presentation.cpp). The same game function as content.itemShown, under tools' own symbol and feature: holding or losing content.shown_self leaves tools' identity on, as on the base.",
+      "params": [
+        {
+          "name": "out",
+          "type": "sretPtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "item",
+          "type": "constOpaquePtr",
+          "reg": "rdx"
+        }
+      ],
+      "returns": "opaquePtr",
+      "notes": "sret RootIdentity {item, name tag, description tag, present} in rcx. Its own physical link at content.itemShown's address, as the base's two raw hooks were."
     }
   ]
 }

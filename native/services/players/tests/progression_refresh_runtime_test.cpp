@@ -8,6 +8,7 @@
 #include <vector>
 #include "../progression.cpp"
 #include "../../skills/cost_ledger.h"
+#include "../../../core/src/gate_functions_schema.g.h"
 
 namespace kiln::players {
 bool in_game(KilnEntity) { return true; }
@@ -54,10 +55,19 @@ bool gf_admit = true;
 bool gf_rejected_sub = false;
 bool gf_resolve_knowledge_points = false;
 bool gf_fault_know_index = false;  // players.knowledgeIndex answers KILN_GF_ERR_FAULTED, as call() does for a fault
+// Capabilities held by the Gate (or off on the build): the core reports every entry gated by one UNAVAILABLE
+// (game_functions_core.cpp compute_func_state), so is_resolved() is false. The gate is the catalog's own.
+std::vector<std::string> gf_held;
+bool fake_gf_held(uint32_t id) {
+    for (const auto& f : kiln::gate::functions_schema::kFunctions)
+        if (f.stable_id == id)
+            return f.capability && *f.capability && std::find(gf_held.begin(), gf_held.end(), f.capability) != gf_held.end();
+    return false;
+}
 
 bool fake_gf_has(uint32_t id) {
     if (id == gf::items::attrFind::kStableId) return G.attr_find != nullptr;
-    if (id == gf::items::attrChangedU32::kStableId) return G.recompute != nullptr;
+    if (id == gf::players::attrRecompute::kStableId) return G.recompute != nullptr;
     if (id == gf::items::attrChanged::kStableId) return G.recompute_need != nullptr;
     if (id == gf::players::levelCap::kStableId) return G.level_cap != nullptr;
     if (id == gf::players::skillPointsPerLevel::kStableId) return G.per_level != nullptr;
@@ -67,10 +77,10 @@ bool fake_gf_has(uint32_t id) {
     if (id == gf::players::knowledgeQueuePush::kStableId) return G.know_push != nullptr;
     if (id == gf::players::knowledgePoints::kStableId) return gf_resolve_knowledge_points;
     if (id == gf::skills::nodeById::kStableId) return G.node_by_id != nullptr;
-    if (id == gf::skills::uiRebuild::kStableId) return G.ui_rebuild != nullptr;
+    if (id == gf::players::skillUiRebuild::kStableId) return G.ui_rebuild != nullptr;
     if (id == gf::skills::reachable::kStableId) return G.reachable != nullptr;
     if (id == gf::skills::nodeSet::kStableId) return G.node_set != nullptr;
-    if (id == gf::skills::treeConnected::kStableId) return G.connected != nullptr;
+    if (id == gf::players::skillTreeConnected::kStableId) return G.connected != nullptr;
     if (id == gf::skills::pointsSpent::kStableId) return G.points_spent != nullptr;
     if (id == gf::players::skillPointsTotal::kStableId) return G.points_total != nullptr;
     if (id == gf::respec::freeSkills::kStableId) return G.free_skills != nullptr;
@@ -81,7 +91,9 @@ KilnResult KILN_CALL fake_gf_info(uint32_t id, KilnGameFuncInfo* out) {
     std::memset(out, 0, sizeof *out);
     out->size = sizeof *out;
     out->stable_id = id;
-    if (fake_gf_has(id)) {
+    if (fake_gf_held(id)) {
+        out->state = KILN_GF_STATE_UNAVAILABLE;
+    } else if (fake_gf_has(id)) {
         out->state = KILN_GF_STATE_RESOLVED;
         out->address = 0x1000;
     } else {
@@ -118,7 +130,7 @@ KilnResult KILN_CALL fake_gf_call(KilnOwner, uint32_t id, KilnCallFrame* f) {
         f->rax = reinterpret_cast<uintptr_t>(G.attr_find(ptr(0), u32(1), ptr(2)));
         return KILN_OK;
     }
-    if (id == gf::items::attrChangedU32::kStableId && G.recompute) {
+    if (id == gf::players::attrRecompute::kStableId && G.recompute) {
         G.recompute(ptr(0), ptr(1));
         return KILN_OK;
     }
@@ -155,7 +167,7 @@ KilnResult KILN_CALL fake_gf_call(KilnOwner, uint32_t id, KilnCallFrame* f) {
         f->rax = reinterpret_cast<uintptr_t>(G.node_by_id(u32(0), ptr(1)));
         return KILN_OK;
     }
-    if (id == gf::skills::uiRebuild::kStableId && G.ui_rebuild) {
+    if (id == gf::players::skillUiRebuild::kStableId && G.ui_rebuild) {
         f->rax = G.ui_rebuild(ptr(0), ptr(1), ptr(2)) ? 1u : 0u;
         return KILN_OK;
     }
@@ -167,7 +179,7 @@ KilnResult KILN_CALL fake_gf_call(KilnOwner, uint32_t id, KilnCallFrame* f) {
         f->rax = G.node_set(u32(0), ptr(1), arg(2) != 0, ptr(3)) ? 1u : 0u;
         return KILN_OK;
     }
-    if (id == gf::skills::treeConnected::kStableId && G.connected) {
+    if (id == gf::players::skillTreeConnected::kStableId && G.connected) {
         f->rax = G.connected(ptr(0), ptr(1)) ? 1u : 0u;
         return KILN_OK;
     }
@@ -195,6 +207,7 @@ void init_fake_gf() {
     gf_rejected_sub = false;
     gf_resolve_knowledge_points = false;
     gf_fault_know_index = false;
+    gf_held.clear();
     gf_api = {};
     gf_api.header = {sizeof gf_api, KILN_GATE_FUNCTIONS_VERSION};
     gf_api.info = &fake_gf_info;
@@ -880,7 +893,48 @@ void unlock_with_free_skills_skips_the_cost_check() {
     teardown_plan();
 }
 }  // namespace
+// A2 C1: the level and skill paths are gated by players' own features, as on the base (players.progression with
+// players/AttrRecompute, players.skills with players/SkillUiRebuild and SkillTreeConnected). Another service's
+// capability held or off (items.gear, skills.functions) leaves them on; players' own hold still turns its path off.
+void own_capabilities_gate_level_and_skills() {
+    const auto start = [](std::vector<std::string> held) {
+        reset_runtime();
+        G.node_by_id = +[](uint32_t, void*) -> uint8_t* { return nullptr; };
+        G.ui_rebuild = +[](void*, const void*, void*) { return true; };
+        G.reachable = +[](uint32_t, const void*, void*) { return true; };
+        G.node_set = +[](uint32_t, void*, bool, void*) { return true; };
+        G.connected = +[](const void*, void*) { return true; };
+        G.points_spent = +[](const void*, const void*, void*) { return int32_t{0}; };
+        G.points_total = +[](void* out, void*, void*, uint32_t, uint32_t) { return out; };
+        api.feature = +[](KilnStr name) {
+            const std::string_view n(name.ptr, name.len);
+            return n == "players.progression" || n == "players.skills";
+        };
+        api.constant = +[](KilnStr, int64_t* out) -> KilnResult {
+            *out = 8;
+            return KILN_OK;
+        };
+        api.service = +[](KilnStr name, uint32_t) -> const void* {
+            return std::string_view(name.ptr, name.len) == KILN_GATE_FUNCTIONS_SERVICE ? &gf_api : nullptr;
+        };
+        api.register_service = +[](KilnOwner, KilnStr, const void*) -> KilnResult { return KILN_OK; };
+        gf_held = std::move(held);
+        g_level_ok = g_skills_ok = false;
+        kiln::progression::main(&api, 0);
+    };
+    start({});
+    CHECK(g_level_ok && g_skills_ok);
+    start({"items.gear", "skills.functions"});
+    CHECK(g_level_ok && g_skills_ok);
+    start({"players.progression"});
+    CHECK(!g_level_ok && !g_skills_ok);
+    start({"players.skills"});
+    CHECK(g_level_ok && !g_skills_ok);
+    g_knowledge_hook.reset();
+    gf_held.clear();
+}
 int runtime_tests() {
+    own_capabilities_gate_level_and_skills();
     widening_layout_does_not_need_grant_or_singleton_wrapper();
     external_per_level_change_refreshes_readout();
     wide_sum_reads_effective_resource();
