@@ -619,6 +619,32 @@ fn the_save_backups_lock_folder_never_moves_and_never_keeps_the_old_folder() {
     dfm::acknowledge(&fx.env).unwrap();
 }
 
+#[test]
+fn moving_the_data_folder_preserves_saved_update_sources_and_skips_updates_lock() {
+    let fx = Fixture::build("updates-move");
+    let default = fx.dirs.root.clone();
+    let spec = kiln_manage::manifest::UpdatesSpec::Github {
+        repository: "Example-Org/Saved-Source".into(),
+        tag_pattern: "v{version}".into(),
+        asset: Some("saved-{version}.zip".into()),
+        channel: kiln_manage::manifest::UpdateChannel::Stable,
+    };
+    kiln_manage::updates::receipt::set_manual_source(&fx.dirs, kiln_manage::manifest::ModKind::Eml, "saved-mod", &spec, false, 1_800_000_000).unwrap();
+    assert!(default.join("updates/.lock").is_file(), "updates::lock created updates/.lock");
+
+    let to = fx.base.join("moved-updates");
+    let r = mv(&fx, &to, &linking(), &MoveOptions::default()).unwrap();
+    assert!(!to.join("updates/.lock").exists(), "updates/.lock must not be copied");
+    let moved_dirs = DataDirs::at(&to);
+    let loaded = kiln_manage::updates::receipt::load(&moved_dirs).unwrap();
+    assert_eq!(loaded.manual(kiln_manage::manifest::ModKind::Eml, "saved-mod"), Some(&spec));
+    let c = r.cleanup.unwrap();
+    assert!(c.done, "{c:?}");
+    assert_eq!(c.kept.iter().map(|k| k.path.clone()).collect::<Vec<_>>(), [fx.unknown.clone()], "updates must be cleaned as known, leaving only My Notes: {c:?}");
+    assert!(!default.join("updates").exists(), "old updates folder and lock were removed");
+    dfm::acknowledge(&fx.env).unwrap();
+}
+
 // ------------------------------------------------------------------------------------------------ failures and crashes
 
 #[test]
