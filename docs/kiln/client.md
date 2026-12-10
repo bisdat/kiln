@@ -199,12 +199,15 @@ written to kiln.log; it is lost when the game exits. The scrollback panel is a s
 `"ui": {"chatLinks": false}` (0.2.0-dev.32.11, GitHub #44 phase 3): links in servers' chat lines off: they are not offered
 when a line is clicked. On by default, and each link still asks first (the Open/Copy/Cancel dialog with the full host,
 https only); read by Kiln.Ui when kiln.json changes, shown in the launcher's Settings ("Links in chat").
-`"ui": {"kilnMenuEntry": false}`: Kiln's own **Mods** entry hidden from the game's main menu and pause menu (the player's
-setting "Show Kiln in the game's menus", for players who want Kiln out of the menus once it is set up). On by default, read by
-Kiln.Ui at start and again when kiln.json changes (checked every 2 seconds), shown in the launcher's Settings (Game & Kiln,
-Kiln in the game) and in the game under Settings > Kiln (hiding asks first). Off always hides the entry: a mod's
-`Ui.Menus.KilnEntryVisible = true` does not show it again ([ui.md](ui.md#entries-in-the-main-menu-and-the-pause-menu)). The
-Kiln menu's key (Insert by default) still opens the menu; mods and their own menu entries are not affected.
+`"ui": {"kilnMenusAndNotices": false}`: Kiln quiet in the game (the player's setting "Show Kiln in the game's menus and notices",
+for players who want Kiln out of the way once it is set up): Kiln's own **Mods** entry leaves the game's main menu and pause
+menu, and so do Kiln's line in the main menu's footer and the **What's new** window. What the player has to act on still shows
+(mods that did not start, a server's refusal, the do-not-save warning, a broken install, a game build Kiln has not checked, the
+crash guard's and the overlay's reasons). On by default, read by Kiln.Ui at start and again when kiln.json changes (checked every
+2 seconds), shown in the launcher's Settings (Game & Kiln, Kiln in the game) and in the game under Settings > Kiln (turning it off
+asks first). Off always hides the entry: a mod's `Ui.Menus.KilnEntryVisible = true` does not show it again
+([ui.md](ui.md#entries-in-the-main-menu-and-the-pause-menu)). The Kiln menu's key (Insert by default) still opens the menu; mods
+and their own menu entries are not affected.
 `"ui": {"overlay": "off"}` (0.2.0-dev.29.18): Kiln's overlay drawing off, as `KILN_UI_OVERLAY=0` (which wins where it
 is set); `"auto"` by default; read by kiln.ui at start (top level only), shown in the launcher's Settings
 ([ui.md](ui.md#frame-generation-mods-and-drawing-off)).

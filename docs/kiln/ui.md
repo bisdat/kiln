@@ -45,15 +45,28 @@ e.Visible = false;       // hide for now; e.Text = "…" relabels; e.Dispose() r
 - The entries are drawn **by the game's own menu-entry renderer**, right above the game's Settings entry: the game's
   look, sounds, hover, and its mouse, keyboard and gamepad navigation. Lower `order` first; Kiln's own **Mods** entry
   (opens the Kiln menu) has order 1000 (`Ui.Menus.KilnEntryVisible = false` hides it).
-- **Kiln's own entry is the player's too.** A player can hide it for good (accessibility: fewer things in the game's
-  menus once Kiln is set up): **Show Kiln in the game's menus**, in the game under **Settings > Kiln** and in the Kiln
-  launcher under **Settings > Game & Kiln > Kiln in the game**; both write `"ui": {"kilnMenuEntry": false}` in
-  `kiln/kiln.json` (on by default; read again while the game runs). The entry shows only while the player's setting is
-  on **and** no mod hid it: the player's off always hides it, and `KilnEntryVisible = true` never shows an entry the
-  player hid (it only takes back your own hide, never another mod's; your mod's unload takes its hide back too). Kiln's
-  attention marker (pause menu) is a flag of its own and keeps working. Mods' own entries (`Ui.Menus.Add`) are not
-  touched by it. The Kiln menu's key (Insert unless the player changed it) opens the menu with the entry hidden; there
-  is no controller button for it, so a player on a controller alone gets the entry back in the launcher.
+- **Kiln's own entry, footer line and notices are the player's too.** A player can make Kiln quiet for good (accessibility:
+  fewer things in the game's menus and on screen once Kiln is set up): **Show Kiln in the game's menus and notices**, in the
+  game under **Settings > Kiln** and in the Kiln launcher under **Settings > Game & Kiln > Kiln in the game**; both write
+  `"ui": {"kilnMenusAndNotices": false}` in `kiln/kiln.json` (on by default; read again while the game runs; anything but a JSON
+  `false`, or no key, means on). The key is named for all it covers, not for the entry alone. With it off:
+  - **Quiet** (what only tells the player Kiln is there): Kiln's **Mods** entry in the main menu and the pause menu; Kiln's line
+    in the main menu's footer ("Kiln <version> - N Mods Loaded"; it needs Kiln's own `mainMenuFooter` setting on too); the
+    **What's new** window after mod updates (each update is recorded as seen, as with `modChangelogs` off, so its notes stay on
+    the mod's page in the Kiln menu). `KilnQuiet` and `KilnNotice` in Kiln.Ui decide this in one place: a notice that only
+    tells the player something asks `KilnQuiet.Shown`; one that asks something of them, or says what is broken or off, never does.
+  - **Always shows** (the player must act, or it says what is wrong): the toast for mods that did not start (and a package's
+    refusal); a server's refusal of this client; the do-not-save warning of a kiln-sfi start (the banner, and the line at the
+    bottom of the main menu); the toast that the pause menu's scrolling was turned off after a crash; a ShroudForge mod's refused
+    change in a joined world. The notices of kiln.ui, the native core and the launcher do not read the switch at all: a broken
+    install, the prompt for a game build Kiln has not checked, the crash guard's and the overlay's reasons.
+  - **The entry's precedence.** It shows only while the player's setting is on **and** no mod hid it: the player's off always
+    hides it, and `KilnEntryVisible = true` never shows an entry the player hid (it only takes back your own hide, never another
+    mod's; your mod's unload takes its hide back too). Kiln's attention marker (pause menu) is a flag of its own and keeps
+    working. Mods' own entries (`Ui.Menus.Add`) are not touched by the switch.
+  - **The way back.** The Kiln menu's key (Insert unless the player changed it) opens the menu with the entry hidden, and the
+    switch is on its **Settings > Kiln** page. There is no controller button for the menu, so a player on a controller alone
+    turns it back on in the launcher (no new binding: the launcher toggle is enough).
 - `onClick` runs on the game's UI thread (the main thread) after the frame in which the player chose the entry, as
   the owning mod. Keep it short; open a screen, toggle something, or `Client.Post` work to the client world.
 - Labels follow the game's text language (`UiText`; `GameLanguage.Current` = "de-de", ...): exact key, primary

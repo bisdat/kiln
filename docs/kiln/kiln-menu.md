@@ -11,13 +11,16 @@ Modders: how a mod shows here is in [modding/game-look-ui.md](modding/game-look-
 
 - **Insert** opens and closes it (change the key on the **Keys** page; it is always a keyboard key or a mouse button).
 - **Mods** in the game's main menu and in its pause menu opens it too; with a controller, use the pause menu's entry.
-  - **Hiding that entry.** If you would rather not see Kiln in the game's menus once everything is set up, turn off
-    **Show Kiln in the game's menus** (**Settings > Kiln**, under "Kiln's menus"; it asks first and tells you how to get the
-    entry back). Your mods keep working, and **Insert** (or the key you chose) still opens Kiln's menu. A controller has no
-    button for the menu without the entry, so to get it back: turn the switch on in the Kiln launcher, **Settings > Game &
-    Kiln > Kiln in the game > Show Kiln in the game's menus**, or here with the keyboard. The switch is `"ui": {"kilnMenuEntry":
-    false}` in `kiln/kiln.json`. While it is off, no mod can show the entry again; a mod can hide the entry by itself as
-    well, and then it stays hidden with the switch on until that mod shows it or is turned off. Mods' own entries stay.
+  - **Making Kiln quiet.** If you would rather not see Kiln in the game's menus and notices once everything is set up, turn
+    off **Show Kiln in the game's menus and notices** (**Settings > Kiln**, under "Kiln's menus"; it asks first and tells
+    you how to get it back). Kiln's **Mods** entry leaves the main menu and the pause menu, and so do Kiln's line in the main
+    menu's footer and the **What's new** window. Your mods keep working, and anything you need to act on still shows (a mod that
+    did not start, a broken install, a game build Kiln has not checked, a crash or overlay warning). **Insert** (or the key you
+    chose) still opens Kiln's menu. A controller has no button for the menu without the entry, so to get it all back: turn the
+    switch on in the Kiln launcher, **Settings > Game & Kiln > Kiln in the game > Show Kiln in the game's menus and notices**, or
+    here with the keyboard. The switch is `"ui": {"kilnMenusAndNotices": false}` in `kiln/kiln.json`. While it is off, no mod can
+    show the entry again; a mod can hide the entry by itself as well, and then it stays hidden with the switch on until that mod
+    shows it or is turned off. Mods' own entries stay.
 - **Esc** or **B** closes one thing per press: an open question, list or text being typed first, then the open page (a
   mod's settings back to the list), then the menu. With nothing open, the first press closes the menu, wherever the
   keyboard or controller focus is (since 0.2.0-dev.32.14; before, the first press only moved the focus to the section
@@ -116,7 +119,7 @@ Open one to change its settings:
 | Controller glyphs | the button symbols hints show for a controller: Automatic, Xbox, PlayStation or Nintendo Switch. Automatic shows Xbox buttons for now: with a PlayStation or Switch controller, pick yours |
 | Language | Kiln's own texts: the game's language, or another |
 
-Kiln's other settings follow under their own names, among them **Show Kiln in the game's menus** (on by default; see
+Kiln's other settings follow under their own names, among them **Show Kiln in the game's menus and notices** (on by default; see
 [Opening and closing it](#opening-and-closing-it)) and **Match game UI scale**: on (the default), Kiln's
 windows and mods' windows in the game's look are as large as the game's own menus at any resolution and UI scale;
 off, they are sized by your display's scaling as before 0.2.0-dev.32.2. Where the blur cannot run (an older Kiln part,

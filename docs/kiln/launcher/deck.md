@@ -252,9 +252,9 @@ steps instead:
   settings), world saves and their backups, logs, servers and admin, rollback, "switch from ShroudForge" (typed),
   runtime bundle import, opening a save file by path in the editor. Settings has "Desktop UI" for those.
 - A ShroudForge mod's settings, on a Deck: in the game's own Kiln menu (MODS in the main menu, or the Kiln menu in a
-  world: the mod, then its settings; a player who turned off "Show Kiln in the game's menus" has no MODS entry there,
+  world: the mod, then its settings; a player who turned off "Show Kiln in the game's menus and notices" has no MODS entry there,
   and on a Deck, with no keyboard to press Kiln's menu key on, the launcher's desktop screens bring it back: Settings,
-  Desktop UI, then Settings, Game & Kiln, "Kiln in the game"), or in the launcher's desktop screens (Settings, Desktop
+  Desktop UI, then Settings, Game & Kiln, "Kiln in the game"; no new button was added for it), or in the launcher's desktop screens (Settings, Desktop
   UI, then Mods, the mod, Settings, with the game closed). Both change the copy ShroudForge runs
   (`<game>/mods/<id>/extended.mod.json`), and profile updates keep what you set. A Deck with the game on an SD card is
   often in Copy path mode
