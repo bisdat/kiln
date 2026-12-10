@@ -111,14 +111,14 @@ int main() {
     struct LostProbe { std::vector<std::string> captures; std::set<std::string> held; };
     std::vector<LostProbe> losses{
         {{"stations/tx.bases", "stations/tx.arg4", "stations/setup.bases"},
-         {"stations.craft_sources", "crafting.build_sources", "crafting.respec_sources", "stations.fill", "stations.fill_items"}},
+         {"stations.craft_sources", "crafting.build_sources", "crafting.respec_sources", "crafting.gem_sources", "crafting.altar_sources", "stations.fill", "stations.fill_items"}},
         {{"stations/tx.position", "stations/setup.position"},
-         {"stations.craft_sources", "crafting.build_sources", "crafting.respec_sources", "stations.fill", "stations.fill_items"}},
+         {"stations.craft_sources", "crafting.build_sources", "crafting.respec_sources", "crafting.gem_sources", "crafting.altar_sources", "stations.fill", "stations.fill_items"}},
         {{"stations/tx.mode"},
-         {"stations.craft_sources", "crafting.build_sources", "crafting.respec_sources", "stations.craft_ui"}},
+         {"stations.craft_sources", "crafting.build_sources", "crafting.respec_sources", "crafting.gem_sources", "crafting.altar_sources", "stations.craft_ui"}},
         {{"stations/setup.network_fuel"}, {"stations.fill", "stations.fill_items"}},
         {{"stations/stack.count"},
-         {"stations.craft_sources", "crafting.build_sources", "crafting.respec_sources", "stations.craft_ui", "stations.fill"}},
+         {"stations.craft_sources", "crafting.build_sources", "crafting.respec_sources", "crafting.gem_sources", "crafting.altar_sources", "stations.craft_ui", "stations.fill"}},
     };
     for (const auto& loss : losses) {
         facts = valid;
