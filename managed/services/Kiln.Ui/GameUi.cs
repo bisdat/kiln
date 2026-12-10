@@ -683,19 +683,39 @@ public static class Menus
         (Add(MenuLocation.MainMenu, text, onClick, order), Add(MenuLocation.PauseMenu, text, onClick, order));
 
     /// <summary>Kiln's own "Mods" entry (both menus; opens the Kiln menu).</summary>
-    /// <remarks>Setting it to <c>false</c> hides the entry; <c>true</c> takes back only your own hide. The player has a
-    /// setting of their own for the same entry (Settings &gt; Kiln in the game, or the Kiln launcher: "Show Kiln in the game's
-    /// menus"), and it wins: the entry shows only while the player's setting is on and no mod hid it, so a mod setting this to
-    /// <c>true</c> never shows an entry the player hid. The Kiln menu's key still opens the menu while the entry is hidden.
-    /// Mods' own entries (<see cref="Add"/>) are not affected by either.</remarks>
+    /// <remarks>Setting it to <c>false</c> hides the entry; <c>true</c> takes back only your own hide (another mod's stays), and
+    /// your mod's unload takes it back too. The player has a setting of their own for the same entry (Settings &gt; Kiln in the
+    /// game, or the Kiln launcher: "Show Kiln in the game's menus"), and it wins: the entry shows only while the player's setting
+    /// is on and no mod hid it, so a mod setting this to <c>true</c> never shows an entry the player hid. The Kiln menu's key
+    /// still opens the menu while the entry is hidden. Mods' own entries (<see cref="Add"/>) are not affected by either.</remarks>
     public static bool KilnEntryVisible
     {
-        set => SetKilnEntryFlag(KilnEntryHiddenFlag, !value);
+        set
+        {
+            var mod = UiModCalls.Caller;
+            SetModEntryHidden(mod, !value);
+            if (!value) UiModCalls.Watch(mod);  // its unload takes its hide back (UiEngine.Retire -> RemoveOwnedBy)
+        }
     }
 
     private static readonly object KilnEntryLock = new();
     private static uint _kilnEntryFlags;  // what was asked for, by whom (KilnEntryNativeFlags: what kiln.ui is told)
     private static uint _kilnEntrySent;   // the flags kiln.ui last took for it (0: where it starts)
+    private static readonly HashSet<object> KilnEntryHiders = new(ReferenceEqualityComparer.Instance);  // the mods that hid it
+    private static readonly object KilnEntryHiddenByKiln = new();  // a hide asked for outside any mod's call
+
+    /// <summary>A mod (null: no mod's call) hides Kiln's entry or takes back its own hide: the hidden flag stays while any mod
+    /// hides it, and a mod's unload takes its hide back (<see cref="RemoveOwnedBy"/>). Any thread.</summary>
+    internal static void SetModEntryHidden(ModContext? mod, bool hidden)
+    {
+        lock (KilnEntryLock)
+        {
+            var who = (object?)mod ?? KilnEntryHiddenByKiln;
+            if (hidden) KilnEntryHiders.Add(who);
+            else KilnEntryHiders.Remove(who);
+            SetKilnEntryFlag(KilnEntryHiddenFlag, KilnEntryHiders.Count > 0);
+        }
+    }
 
     /// <summary>KILN_UI_ENTRY_HIDDEN: a mod hid Kiln's entry (<see cref="KilnEntryVisible"/>).</summary>
     internal const uint KilnEntryHiddenFlag = 1u;
@@ -735,7 +755,11 @@ public static class Menus
     /// <summary>Tests: nobody has asked for anything, and kiln.ui has the flags it starts with.</summary>
     internal static void ResetKilnEntryForTests()
     {
-        lock (KilnEntryLock) _kilnEntryFlags = _kilnEntrySent = 0;
+        lock (KilnEntryLock)
+        {
+            _kilnEntryFlags = _kilnEntrySent = 0;
+            KilnEntryHiders.Clear();
+        }
     }
 
     internal static void Push(MenuEntry e)
@@ -754,6 +778,7 @@ public static class Menus
 
     internal static void RemoveOwnedBy(ModContext mod)
     {
+        SetModEntryHidden(mod, false);  // its hide of Kiln's own entry, if it had one
         MenuEntry[] mine;
         lock (Lock) mine = Entries.Values.Where(e => ReferenceEquals(e.Owner, mod)).ToArray();
         foreach (var e in mine) Remove(e);

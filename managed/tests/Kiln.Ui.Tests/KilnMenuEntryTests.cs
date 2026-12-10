@@ -111,6 +111,48 @@ public sealed class KilnMenuEntryTests : KilnMenuEntryFixture
     }
 
     [Fact]
+    public void A_mod_s_true_takes_back_only_its_own_hide_and_its_unload_takes_it_back()
+    {
+        var a = Mod("menu-entry.hider-a");
+        var b = Mod("menu-entry.hider-b");
+        try
+        {
+            As(a, () => KilnMenuEntryShim.Menus.ModVisible(false));
+            Assert.Equal(Hidden, Told());
+            As(b, () => KilnMenuEntryShim.Menus.ModVisible(true));   // b never hid it: a's hide stands
+            Assert.Equal(Hidden, Told());
+            As(b, () => KilnMenuEntryShim.Menus.ModVisible(false));
+            As(a, () => KilnMenuEntryShim.Menus.ModVisible(true));
+            Assert.Equal(Hidden, Told());                              // b's hide stands
+            b.Retire();                                                // b unloads: its hide goes with it
+            Assert.Equal(0u, Told());
+
+            As(a, () => KilnMenuEntryShim.Menus.ModVisible(false));
+            KilnMenuEntryShim.Menus.PlayerVisible(false);
+            a.Retire();
+            Assert.Equal(Hidden, Told());                              // the player's hide is no mod's: it stays
+            KilnMenuEntryShim.Menus.PlayerVisible(true);
+            Assert.Equal(0u, Told());
+        }
+        finally
+        {
+            a.Retire();
+            b.Retire();
+        }
+    }
+
+    private static ModContext Mod(string id) =>
+        HostAccess.CreateContext(new ModInfo(id, id, "1.0.0", Path.GetTempPath()), 0, Path.GetTempPath());
+
+    private static void As(ModContext mod, Action f)
+    {
+        var previous = HostAccess.Current;
+        HostAccess.Current = mod;
+        try { f(); }
+        finally { HostAccess.Current = previous; }
+    }
+
+    [Fact]
     public void The_attention_marker_keeps_its_own_flag_whoever_hid_the_entry()
     {
         KilnMenuEntryShim.Menus.Attention(true);
