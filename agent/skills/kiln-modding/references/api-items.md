@@ -137,6 +137,10 @@ sword.Get(_kills).Count++;                          //   InventorySlot.Ref, give
   (the item now; null while it waits or is set aside). Events `ItemUidRestoredEvent`, `ItemUidParkedEvent`,
   `ItemUidLostEvent`. Key your own data by it (`Dictionary<ItemUid, T>` in `WorldData` writes it as text). Never on two
   items: a copy or a replaced item gets another id; server side only (a joined client gets `KilnUnavailableException`).
+  A mod that keys only by the id (no `InstanceKey`) lists the ids that wait or are set aside with `InstanceData.ParkedUids()`
+  (`ParkedItemUid`), puts one on an item with `InstanceData.ClaimUid(parked, item)` (`ItemUidClaimResult`; refused when the
+  item has an id, a live item carries it, or another record waits with it) and drops one with `InstanceData.DiscardUid(parked)`;
+  the admin's `/instances claim` and `discard` are the same code.
 - Chests proven on a test server; backpack, action bar and worn items wait for the guided client pass. Page:
   `docs/kiln/modding/inventory.md` "Data on one item"; sample `mods/samples/ItemData`.
 

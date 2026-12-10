@@ -99,6 +99,15 @@ private void OnIdLost(ItemUidLostEvent e)
     if (e.Reason != InstanceLossReason.Ambiguous && Capabilities.Is("kiln.saves"))
         WorldData.Get<Upgrades>("upgrades").Levels.Remove(e.Uid);   // gone for good (Ambiguous: set aside, may come back)
 }
+
+// the mod's own data says which item an id belongs to: a set-aside id goes back on that item (this mod declares no InstanceKey)
+void PutBack(ItemInstanceRef item, ItemUid uid)                  // on the server, tick thread
+{
+    if (!Capabilities.Is("saves.instance_data") || !Capabilities.Is("kiln.saves")) return;
+    var parked = InstanceData.ParkedUids().FirstOrDefault(p => p.Uid == uid);   // none: the id is on an item
+    if (parked is not null && !InstanceData.ClaimUid(parked, item).Ok)
+        Log.Info($"{uid} stays parked");                         // the item has an id already, or another item waits with it
+}
 #line default
     }
 }
