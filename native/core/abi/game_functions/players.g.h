@@ -963,6 +963,212 @@ struct tap_jumpTypeChosen {
 
 }  // namespace players::jumpTypeChooser
 
+namespace players::attrRecompute {
+
+inline constexpr const char* kId = "players.attrRecompute";
+inline constexpr uint32_t kStableId = 0x00360235u;
+inline constexpr const char* kSymbol = "players/AttrRecompute";
+inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
+inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
+inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
+
+inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::is_resolved(kStableId, api);
+}
+inline uintptr_t address(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::address_of(kStableId, api);
+}
+
+struct Event {
+    void* const component;
+    void* const registry;
+    uintptr_t caller() const noexcept { return caller_; }
+    bool cancelled() const noexcept { return (flags_ & KILN_GF_CALL_CANCELLED) != 0; }
+    explicit Event(const KilnGameFuncCall* kiln_call_) noexcept
+        : component(detail::read_arg<void*, 0>(kiln_call_->frame)), registry(detail::read_arg<void*, 1>(kiln_call_->frame)), caller_(kiln_call_->caller), flags_(kiln_call_->flags) {}
+
+private:
+    uintptr_t caller_;
+    uint32_t flags_;
+};
+
+inline CallResult<void> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* component, void* registry) noexcept {
+    return detail::call_impl<void, 0>(kiln_api_, kiln_owner_, kStableId, std::index_sequence<0, 1>{}, component, registry);
+}
+inline CallResult<void> call(KilnOwner kiln_owner_, void* component, void* registry) noexcept {
+    return call(bound(), kiln_owner_, component, registry);
+}
+inline CallResult<void> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* component, void* registry) noexcept {
+    return detail::call_ex_impl<void, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1>{}, component, registry);
+}
+inline CallResult<void> call_unhooked(KilnOwner kiln_owner_, void* component, void* registry) noexcept {
+    return call_unhooked(bound(), kiln_owner_, component, registry);
+}
+inline CallResult<void> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* component, void* registry) noexcept {
+    return detail::call_ex_impl<void, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1>{}, component, registry);
+}
+inline CallResult<void> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* component, void* registry) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, component, registry);
+}
+
+template <typename Fn> requires std::invocable<Fn&, void*, void*>
+inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
+    return detail::set_fake_impl<void>(api, kStableId, detail::TypeList<void*, void*>{}, std::index_sequence<0, 1>{}, std::forward<Fn>(fn));
+}
+template <typename Fn> requires std::invocable<Fn&, void*, void*>
+inline ScopedFake set_fake(Fn&& fn) {
+    return set_fake(bound(), std::forward<Fn>(fn));
+}
+
+inline CallResult<void> invoke_for_test(const KilnGateFunctionsApi* kiln_api_, void* component, void* registry, uintptr_t kiln_caller_ = 0) noexcept {
+    return detail::invoke_test_impl<void, 0>(kiln_api_, kStableId, kiln_caller_, std::index_sequence<0, 1>{}, component, registry);
+}
+inline CallResult<void> invoke_for_test(void* component, void* registry, uintptr_t kiln_caller_ = 0) noexcept {
+    return invoke_for_test(bound(), component, registry, kiln_caller_);
+}
+
+}  // namespace players::attrRecompute
+
+namespace players::skillUiRebuild {
+
+inline constexpr const char* kId = "players.skillUiRebuild";
+inline constexpr uint32_t kStableId = 0x00360236u;
+inline constexpr const char* kSymbol = "players/SkillUiRebuild";
+inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
+inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
+inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
+
+inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::is_resolved(kStableId, api);
+}
+inline uintptr_t address(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::address_of(kStableId, api);
+}
+
+struct Event {
+    void* const ui;
+    void* const unlocked;
+    void* const tree;
+    uintptr_t caller() const noexcept { return caller_; }
+    bool cancelled() const noexcept { return (flags_ & KILN_GF_CALL_CANCELLED) != 0; }
+    bool result() const noexcept { return result_; }
+    explicit Event(const KilnGameFuncCall* kiln_call_) noexcept
+        : ui(detail::read_arg<void*, 0>(kiln_call_->frame)), unlocked(detail::read_arg<void*, 1>(kiln_call_->frame)), tree(detail::read_arg<void*, 2>(kiln_call_->frame)), caller_(kiln_call_->caller), flags_(kiln_call_->flags), result_(detail::read_ret<bool>(kiln_call_->frame)) {}
+
+private:
+    uintptr_t caller_;
+    uint32_t flags_;
+    bool result_;
+};
+
+inline CallResult<bool> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* ui, void* unlocked, void* tree) noexcept {
+    return detail::call_impl<bool, 0>(kiln_api_, kiln_owner_, kStableId, std::index_sequence<0, 1, 2>{}, ui, unlocked, tree);
+}
+inline CallResult<bool> call(KilnOwner kiln_owner_, void* ui, void* unlocked, void* tree) noexcept {
+    return call(bound(), kiln_owner_, ui, unlocked, tree);
+}
+inline CallResult<bool> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* ui, void* unlocked, void* tree) noexcept {
+    return detail::call_ex_impl<bool, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1, 2>{}, ui, unlocked, tree);
+}
+inline CallResult<bool> call_unhooked(KilnOwner kiln_owner_, void* ui, void* unlocked, void* tree) noexcept {
+    return call_unhooked(bound(), kiln_owner_, ui, unlocked, tree);
+}
+inline CallResult<bool> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* ui, void* unlocked, void* tree) noexcept {
+    return detail::call_ex_impl<bool, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1, 2>{}, ui, unlocked, tree);
+}
+inline CallResult<bool> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* ui, void* unlocked, void* tree) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, ui, unlocked, tree);
+}
+
+template <typename Fn> requires std::invocable<Fn&, void*, void*, void*>
+inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
+    return detail::set_fake_impl<bool>(api, kStableId, detail::TypeList<void*, void*, void*>{}, std::index_sequence<0, 1, 2>{}, std::forward<Fn>(fn));
+}
+template <typename Fn> requires std::invocable<Fn&, void*, void*, void*>
+inline ScopedFake set_fake(Fn&& fn) {
+    return set_fake(bound(), std::forward<Fn>(fn));
+}
+
+inline CallResult<bool> invoke_for_test(const KilnGateFunctionsApi* kiln_api_, void* ui, void* unlocked, void* tree, uintptr_t kiln_caller_ = 0) noexcept {
+    return detail::invoke_test_impl<bool, 0>(kiln_api_, kStableId, kiln_caller_, std::index_sequence<0, 1, 2>{}, ui, unlocked, tree);
+}
+inline CallResult<bool> invoke_for_test(void* ui, void* unlocked, void* tree, uintptr_t kiln_caller_ = 0) noexcept {
+    return invoke_for_test(bound(), ui, unlocked, tree, kiln_caller_);
+}
+
+}  // namespace players::skillUiRebuild
+
+namespace players::skillTreeConnected {
+
+inline constexpr const char* kId = "players.skillTreeConnected";
+inline constexpr uint32_t kStableId = 0x00360237u;
+inline constexpr const char* kSymbol = "players/SkillTreeConnected";
+inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
+inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
+inline constexpr uint32_t kStability = KILN_GF_STABILITY_SERVICE;
+
+inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::is_resolved(kStableId, api);
+}
+inline uintptr_t address(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::address_of(kStableId, api);
+}
+
+struct Event {
+    void* const ui;
+    void* const tree;
+    uintptr_t caller() const noexcept { return caller_; }
+    bool cancelled() const noexcept { return (flags_ & KILN_GF_CALL_CANCELLED) != 0; }
+    bool result() const noexcept { return result_; }
+    explicit Event(const KilnGameFuncCall* kiln_call_) noexcept
+        : ui(detail::read_arg<void*, 0>(kiln_call_->frame)), tree(detail::read_arg<void*, 1>(kiln_call_->frame)), caller_(kiln_call_->caller), flags_(kiln_call_->flags), result_(detail::read_ret<bool>(kiln_call_->frame)) {}
+
+private:
+    uintptr_t caller_;
+    uint32_t flags_;
+    bool result_;
+};
+
+inline CallResult<bool> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* ui, void* tree) noexcept {
+    return detail::call_impl<bool, 0>(kiln_api_, kiln_owner_, kStableId, std::index_sequence<0, 1>{}, ui, tree);
+}
+inline CallResult<bool> call(KilnOwner kiln_owner_, void* ui, void* tree) noexcept {
+    return call(bound(), kiln_owner_, ui, tree);
+}
+inline CallResult<bool> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* ui, void* tree) noexcept {
+    return detail::call_ex_impl<bool, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1>{}, ui, tree);
+}
+inline CallResult<bool> call_unhooked(KilnOwner kiln_owner_, void* ui, void* tree) noexcept {
+    return call_unhooked(bound(), kiln_owner_, ui, tree);
+}
+inline CallResult<bool> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* ui, void* tree) noexcept {
+    return detail::call_ex_impl<bool, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1>{}, ui, tree);
+}
+inline CallResult<bool> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* ui, void* tree) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, ui, tree);
+}
+
+template <typename Fn> requires std::invocable<Fn&, void*, void*>
+inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
+    return detail::set_fake_impl<bool>(api, kStableId, detail::TypeList<void*, void*>{}, std::index_sequence<0, 1>{}, std::forward<Fn>(fn));
+}
+template <typename Fn> requires std::invocable<Fn&, void*, void*>
+inline ScopedFake set_fake(Fn&& fn) {
+    return set_fake(bound(), std::forward<Fn>(fn));
+}
+
+inline CallResult<bool> invoke_for_test(const KilnGateFunctionsApi* kiln_api_, void* ui, void* tree, uintptr_t kiln_caller_ = 0) noexcept {
+    return detail::invoke_test_impl<bool, 0>(kiln_api_, kStableId, kiln_caller_, std::index_sequence<0, 1>{}, ui, tree);
+}
+inline CallResult<bool> invoke_for_test(void* ui, void* tree, uintptr_t kiln_caller_ = 0) noexcept {
+    return invoke_for_test(bound(), ui, tree, kiln_caller_);
+}
+
+}  // namespace players::skillTreeConnected
+
 }  // namespace kiln::gate::functions
 
 #endif /* KILN_GAME_FUNCTIONS_AREA_PLAYERS_G_H */

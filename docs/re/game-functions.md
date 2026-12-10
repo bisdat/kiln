@@ -6,7 +6,7 @@ Internal: the game's symbols, registers and types behind every entry, for Kiln's
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.7, experimental (KILNX035)
+- Version: 0.1.8, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -578,6 +578,10 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `ui.chestBackpackPane` | Chest Backpack Pane Builder | client | clientMain | internal | taps only | `ui.backpack_scroll` | `ui/BackpackChestCollectSlots` | collectSlots, containerCall, containerReturn |
 | `ui.gridContainerDraw` | Grid Container Draw | client | clientMain | internal | taps only | `ui.backpack_scroll` | `ui/BackpackChestGridDrawCall` | gridDrawCall, gridAfterDraw |
 | `ui.chestRightPane` | Chest Right Pane Builder | client | clientMain | internal | taps only | `ui.backpack_scroll` | `ui/ChestStorageScrollSize` | storageScrollSize |
+| `players.attrRecompute` | Players: Attribute Recompute | both | any | service | call | `players.progression` | `players/AttrRecompute` | - |
+| `players.skillUiRebuild` | Players: Skill Tree UI Rebuild | both | any | service | call | `players.skills` | `players/SkillUiRebuild` | - |
+| `players.skillTreeConnected` | Players: Skill Tree Connected Check | both | any | service | call | `players.skills` | `players/SkillTreeConnected` | - |
+| `tools.rootIdentity` | Tools: Root Identity | client | clientMain | service | before, after, cancel | `tools.identity` | `tools/RootIdentity` | - |
 
 ## Signatures and taps
 
@@ -6784,4 +6788,44 @@ ChestRightPane UI builder for the right-hand storage chest pane (no parent funct
 | Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
 |---|---|---|---|---|---|---|
 | `storageScrollSize` | `ui/ChestStorageScrollSize` | observe | yes | `ui.backpack_scroll` | frameBase:opaquePtr (rbp) | - |
+
+### `players.attrRecompute`
+
+Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol and feature: holding or losing items.gear leaves the level path and the flame on, as on the base.
+
+- Stable id: `0x00360235`
+- Symbol: `players/AttrRecompute` (both, any, win64)
+- Stability: service; capability: `players.progression`
+- Parameters: component: opaquePtr (rcx), registry: opaquePtr (rdx)
+- Returns: `void`
+
+### `players.skillUiRebuild`
+
+Rebuilds a skill-tree UI state from the unlocked nodes, for kiln.progression's skill path. The same game function as skills.uiRebuild, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
+
+- Stable id: `0x00360236`
+- Symbol: `players/SkillUiRebuild` (both, any, win64)
+- Stability: service; capability: `players.skills`
+- Parameters: ui: opaquePtr (rcx), unlocked: opaquePtr (rdx), tree: opaquePtr (r8)
+- Returns: `bool`
+
+### `players.skillTreeConnected`
+
+Checks that a skill-tree UI state's unlocked nodes are connected, for kiln.progression's skill path. The same game function as skills.treeConnected, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
+
+- Stable id: `0x00360237`
+- Symbol: `players/SkillTreeConnected` (both, any, win64)
+- Stability: service; capability: `players.skills`
+- Parameters: ui: opaquePtr (rcx), tree: opaquePtr (rdx)
+- Returns: `bool`
+
+### `tools.rootIdentity`
+
+Resolves the display identity of an item in client UI, for kiln.tools' family roots (native/services/tools/hooks/presentation.cpp). The same game function as content.itemShown, under tools' own symbol and feature: holding or losing content.shown_self leaves tools' identity on, as on the base.
+
+- Stable id: `0x00360238`
+- Symbol: `tools/RootIdentity` (client, clientMain, win64)
+- Stability: service; capability: `tools.identity`
+- Parameters: out: sretPtr (rcx), item: constOpaquePtr (rdx)
+- Returns: `opaquePtr`
 

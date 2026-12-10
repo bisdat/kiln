@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Exercise the production writer and world reset against synthetic attribute storage, without game data or Wine.
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <iostream>
 #include "../flame.cpp"
+#include "../../../core/src/gate_functions_schema.g.h"
 
 namespace kiln::knowledge {
 // no Kiln services here: kiln.internal.worldstate (the Gate's hub) is not found, as on a Kiln without kiln-time.dll
@@ -35,6 +37,9 @@ int main() {
     };
     KilnGateFunctionsApi gf_api{};
     gf_api.header = {sizeof gf_api, KILN_GATE_FUNCTIONS_VERSION};
+    // Capabilities held by the Gate (or off on the build): the core reports every entry its catalog gates by one
+    // UNAVAILABLE (game_functions_core.cpp compute_func_state), so is_resolved() is false.
+    static std::vector<std::string> held;
     gf_api.info = [](uint32_t id, KilnGameFuncInfo* out) -> KilnResult {
         if (!out) return KILN_ERR_INVALID_ARGUMENT;
         std::memset(out, 0, sizeof *out);
@@ -42,6 +47,10 @@ int main() {
         out->stable_id = id;
         out->state = KILN_GF_STATE_RESOLVED;
         out->address = 0x1000;
+        for (const auto& f : kiln::gate::functions_schema::kFunctions)
+            if (f.stable_id == id && f.capability && *f.capability &&
+                std::find(held.begin(), held.end(), f.capability) != held.end())
+                out->state = KILN_GF_STATE_UNAVAILABLE, out->address = 0;
         return KILN_OK;
     };
     gf_api.call = [](KilnOwner, uint32_t id, KilnCallFrame* f) -> KilnResult {
@@ -52,7 +61,7 @@ int main() {
             f->rax = reinterpret_cast<uintptr_t>(out);
             return KILN_OK;
         }
-        if (id == kiln::gate::functions::items::attrChangedU32::kStableId) {
+        if (id == kiln::gate::functions::players::attrRecompute::kStableId) {
             if (recompute_fn) {
                 try {
                     recompute_fn(reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[0])),
@@ -187,5 +196,28 @@ int main() {
     assert(notes.size() == 1 && notes[0] == 5);
     finish_await(true, 1, nullptr);
     g_ws = nullptr;
-    std::cout << "flame host: PASS tracker refusal, marked/clamped write, mirror, world cancellation, verified rollback, explicit rollback failure, serialized queue bound\n";
+
+    // A2 C1: the flame's recompute is gated by players' own feature (players.progression with players/AttrRecompute), as
+    // on the base: items.gear held, or off on a build, leaves the game's attribute functions resolved (the flame then
+    // stops at the layout, which needs kiln.types).
+    static const KilnApi ready_api = [] {
+        KilnApi a{};
+        a.size = sizeof a;
+        a.service = [](KilnStr, uint32_t) -> const void* { return nullptr; };
+        a.feature = [](KilnStr n) {
+            const std::string_view s(n.ptr, n.len);
+            return s == "players.progression" || s == "quests.flame";
+        };
+        a.constant = [](KilnStr, int64_t* out) -> KilnResult { *out = 7; return KILN_OK; };
+        return a;
+    }();
+    const KilnApi* const saved_api = g_api;
+    g_api = &ready_api;
+    held = {"items.gear"};
+    flame_ready();
+    std::cout << "flame host: items.gear held: " << g_reason << "\n";
+    assert(g_reason.find("attribute functions") == std::string::npos && g_reason.find("layout") != std::string::npos);
+    held.clear();
+    g_api = saved_api;
+    std::cout << "flame host: PASS tracker refusal, marked/clamped write, mirror, world cancellation, verified rollback, explicit rollback failure, serialized queue bound, own capability gate\n";
 }

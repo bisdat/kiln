@@ -3,12 +3,12 @@
 // packages and host are recording fakes: no game is launched and no executable memory is patched.
 #include "../tools.cpp"
 #include "component_types_fixture.h"
-#include "game_functions/content.g.h"
 #include "game_functions/tools.g.h"
 #include "game_functions/ui.g.h"
 #include "game_functions/world.g.h"
 #include "services/kiln_client.h"
 #include "services/kiln_world.h"
+#include "../../../core/src/gate_functions_schema.g.h"
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
@@ -76,7 +76,7 @@ const char* func_symbol(uint32_t id) {
     namespace gf = kiln::gate::functions;
     if(id==gf::tools::terrainConfigLookup::kStableId)return "tools/TerrainConfigLookup";
     if(id==gf::tools::materialPreview::kStableId)return "tools/MaterialPreview";
-    if(id==gf::content::itemShown::kStableId)return "tools/RootIdentity";
+    if(id==gf::tools::rootIdentity::kStableId)return "tools/RootIdentity";
     if(id==gf::tools::materialSelector::kStableId)return "tools/MaterialSelector";
     if(id==gf::tools::brushQueryFrame::kStableId)return "tools/BrushQueryFrame";
     if(id==gf::ui::ammoFinalizer::kStableId)return "ui/AmmoFinalizer";
@@ -94,9 +94,19 @@ const char* tap_symbol(uint32_t id,uint32_t tap) {
         return "tools/BrushQueryFrame";
     return nullptr;
 }
+// Another service's capability is held for the whole run (A2 C1): the core reports every entry the catalog gates by a
+// held capability UNAVAILABLE (game_functions_core.cpp compute_func_state). Tools' hooks are gated by tools' own
+// features, as on the base (tools/RootIdentity under qualified/tools.presentation), so content's hold changes nothing here.
+const std::vector<std::string> held={"content.shown_self"};
+bool held_entry(uint32_t id) {
+    for(const auto& f:kiln::gate::functions_schema::kFunctions)
+        if(f.stable_id==id)return f.capability&&*f.capability&&std::find(held.begin(),held.end(),f.capability)!=held.end();
+    return false;
+}
 KilnResult KILN_CALL gf_info(uint32_t id,KilnGameFuncInfo* out) {
     if(!out)return KILN_ERR_INVALID_ARGUMENT;
     std::memset(out,0,sizeof *out);out->size=sizeof *out;out->stable_id=id;
+    if(held_entry(id)){out->state=KILN_GF_STATE_UNAVAILABLE;return KILN_OK;}
     const char* sym=func_symbol(id);
     if(sym) {
         const auto i=addresses.find(sym);

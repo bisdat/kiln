@@ -4,11 +4,11 @@
 
 Kiln's catalog of the game functions a mod may call or hook, and of the points inside them (taps) it may observe or change. Each has a stable Kiln id; Kiln finds the function on every game build, so a mod never names the game's own functions, addresses or types.
 
-- Version: 0.1.7, experimental (KILNX035)
+- Version: 0.1.8, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`kiln_gate_functions.h`)
 - C++20 typed bindings: `game_functions/<area>.g.h` or `game_functions.g.h` (`namespace kiln::gate::functions`)
 - C#: `Kiln.GameFunctions` (Kiln.Hooks) and `Registries.GameFunctions` (Kiln.Registry)
-- Listed: the service and advanced tiers (303 functions). Internal-tier functions are Kiln's own and are not listed.
+- Listed: the service and advanced tiers (307 functions). Internal-tier functions are Kiln's own and are not listed.
 
 How to read it: **Stages** are the ways a mod may use a function (call it; observe, before, after, cancel or override its entry). **Thread** is the game thread it runs on. **Arguments** give each argument's zero-based position, the accessor that reads it from a hooked call (`ArgInt`, `ArgF32`, `ArgF64`) and its kind. A tap's **write_mask** is the set it may change, as `GameFunctionTapInfo.WriteMask` reports it; 0 means observe only.
 
@@ -319,6 +319,10 @@ How to read it: **Stages** are the ways a mod may use a function (call it; obser
 | `content.lootContainerGenerate` | Content: Loot Container Generate | both | jobWorker | service | taps only | `-` | contextBuilt |
 | `items.getItemVolume` | Get Item Volume | both | any | advanced | call, observe, before, after, cancel, override | `items.volume` | - |
 | `weather.sampleAt` | Weather Sample At | both | serverTick | advanced | call, observe, before, after, cancel, override | `weather.sample` | - |
+| `players.attrRecompute` | Players: Attribute Recompute | both | any | service | call | `players.progression` | - |
+| `players.skillUiRebuild` | Players: Skill Tree UI Rebuild | both | any | service | call | `players.skills` | - |
+| `players.skillTreeConnected` | Players: Skill Tree Connected Check | both | any | service | call | `players.skills` | - |
+| `tools.rootIdentity` | Tools: Root Identity | client | clientMain | service | before, after, cancel | `tools.identity` | - |
 
 ## Functions in detail
 
@@ -3749,5 +3753,49 @@ Samples weather state (WeatherSample, four floats) at a world transform and time
 - Tier: advanced; capability: `weather.sample`
 - Stages: call, observe, before, after, cancel, override
 - Arguments: 0 `resultOut`: return buffer (ArgInt), 1 `weather`: read-only pointer (ArgInt), 2 `at`: read-only pointer (ArgInt), 3 `now`: s64 (ArgInt)
+- Returns: pointer
+
+### `players.attrRecompute`
+
+Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol and feature: holding or losing items.gear leaves the level path and the flame on, as on the base.
+
+- Stable id: `0x00360235`
+- Side and thread: both, any
+- Tier: service; capability: `players.progression`
+- Stages: call
+- Arguments: 0 `component`: pointer (ArgInt), 1 `registry`: pointer (ArgInt)
+- Returns: nothing
+
+### `players.skillUiRebuild`
+
+Rebuilds a skill-tree UI state from the unlocked nodes, for kiln.progression's skill path. The same game function as skills.uiRebuild, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
+
+- Stable id: `0x00360236`
+- Side and thread: both, any
+- Tier: service; capability: `players.skills`
+- Stages: call
+- Arguments: 0 `ui`: pointer (ArgInt), 1 `unlocked`: pointer (ArgInt), 2 `tree`: pointer (ArgInt)
+- Returns: bool
+
+### `players.skillTreeConnected`
+
+Checks that a skill-tree UI state's unlocked nodes are connected, for kiln.progression's skill path. The same game function as skills.treeConnected, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
+
+- Stable id: `0x00360237`
+- Side and thread: both, any
+- Tier: service; capability: `players.skills`
+- Stages: call
+- Arguments: 0 `ui`: pointer (ArgInt), 1 `tree`: pointer (ArgInt)
+- Returns: bool
+
+### `tools.rootIdentity`
+
+Resolves the display identity of an item in client UI, for kiln.tools' family roots. The same game function as content.itemShown, under tools' own symbol and feature: holding or losing content.shown_self leaves tools' identity on, as on the base.
+
+- Stable id: `0x00360238`
+- Side and thread: client, clientMain
+- Tier: service; capability: `tools.identity`
+- Stages: before, after, cancel
+- Arguments: 0 `out`: return buffer (ArgInt), 1 `item`: read-only pointer (ArgInt)
 - Returns: pointer
 

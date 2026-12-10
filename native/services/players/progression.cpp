@@ -193,7 +193,7 @@ uint32_t* attr_slot(void* comp, uint32_t id, void* reg) {
 }
 
 bool g_recompute_u32(void* comp, void* reg) {
-    return F.recompute && gf::items::attrChangedU32::call(g_owner, comp, reg).ok();
+    return F.recompute && gf::players::attrRecompute::call(g_owner, comp, reg).ok();
 }
 
 bool g_recompute_need(void* comp, void* reg) {
@@ -237,11 +237,11 @@ int g_node_set(uint32_t id, void* unlocked, bool unlock, void* tree) {
     return r.ok() ? (r.value ? 1 : 0) : -1;
 }
 int g_ui_rebuild(void* ui, const void* unlocked, void* tree) {
-    const auto r = gf::skills::uiRebuild::call(g_owner, ui, const_cast<void*>(unlocked), tree);
+    const auto r = gf::players::skillUiRebuild::call(g_owner, ui, const_cast<void*>(unlocked), tree);
     return r.ok() ? (r.value ? 1 : 0) : -1;
 }
 int g_connected(const void* ui, void* tree) {
-    const auto r = gf::skills::treeConnected::call(g_owner, const_cast<void*>(ui), tree);
+    const auto r = gf::players::skillTreeConnected::call(g_owner, const_cast<void*>(ui), tree);
     return r.ok() ? (r.value ? 1 : 0) : -1;
 }
 // -1 fault, -2 the game answered an error
@@ -402,7 +402,10 @@ void* hk_knowledge_points(KnowledgePointsResult* out, const uint8_t* sys, const 
                 const auto* id = reinterpret_cast<const uint32_t*>(reward);
                 const auto idx_r = gf::players::knowledgeIndex::call(
                     g_owner, const_cast<uint8_t*>(block), const_cast<uint32_t*>(id));
-                if (idx_r.ok() && idx_r.value < cap && static_cast<uint32_t>(values[idx_r.value]))
+                // A lookup that faulted fails the whole sum (error 1, value 0), as it did under this guard before: a
+                // short sum with error 0 would make the join check see fewer points than the character spent.
+                if (!idx_r.ok()) return out;
+                if (idx_r.value < cap && static_cast<uint32_t>(values[idx_r.value]))
                     sum += reward[g_reward_amount];
             }
         }
@@ -2041,15 +2044,15 @@ void main(const KilnApi* api, KilnOwner owner) {
         return true;
     };
     F.attr_find = gf::items::attrFind::is_resolved();
-    F.recompute = gf::items::attrChangedU32::is_resolved();
+    F.recompute = gf::players::attrRecompute::is_resolved();  // players' own entries, not items.gear's/skills.functions
     F.recompute_need = gf::items::attrChanged::is_resolved();
     F.xp_for_level = gf::players::xpForLevel::is_resolved();
     F.level_cap = gf::players::levelCap::is_resolved();
     F.node_by_id = gf::skills::nodeById::is_resolved();
     F.reachable = gf::skills::reachable::is_resolved();
     F.node_set = gf::skills::nodeSet::is_resolved();
-    F.ui_rebuild = gf::skills::uiRebuild::is_resolved();
-    F.connected = gf::skills::treeConnected::is_resolved();
+    F.ui_rebuild = gf::players::skillUiRebuild::is_resolved();
+    F.connected = gf::players::skillTreeConnected::is_resolved();
     F.points_total = gf::players::skillPointsTotal::is_resolved();
     F.points_spent = gf::skills::pointsSpent::is_resolved();
     F.per_level = gf::players::skillPointsPerLevel::is_resolved();

@@ -35,8 +35,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
 #include "game_functions/items.g.h"
+#include "game_functions/players.g.h"
 #include "kiln_game_enum.hpp"
 #include "knowledge_internal.h"
 #include "services/kiln_world.h"
@@ -203,7 +203,7 @@ uint32_t* attr_slot(void* comp, uint32_t id, void* reg, uint32_t* count) {
 uint32_t* max_word(uint32_t* level_word) { return level_word + 1; }
 
 bool run_recompute(void* comp, void* reg) {
-    return gf::items::attrChangedU32::call(g_owner, comp, reg).ok();
+    return gf::players::attrRecompute::call(g_owner, comp, reg).ok();
 }
 
 bool mark(KilnProgramCtx* ctx, const uint64_t* iter, int32_t slot) {
@@ -695,7 +695,7 @@ bool flame_layout(const KilnApi* api, FlameLayout* out, std::string* why) {
 void flame_ready() {
     int64_t level_id = 0;
     if (!g_api->feature(kstr("players.progression")) || !g_api->feature(kstr("quests.flame")) ||
-        !gf::items::attrFind::is_resolved() || !gf::items::attrChangedU32::is_resolved() ||
+        !gf::items::attrFind::is_resolved() || !gf::players::attrRecompute::is_resolved() ||
         g_api->constant(kstr("players/attr.level"), &level_id) != KILN_OK || level_id == 0) {
         set_reason("the game's attribute functions, the Level attribute id or their layout (quests.flame) are not resolved on this build");
         FW("off: %s", g_reason.c_str());
