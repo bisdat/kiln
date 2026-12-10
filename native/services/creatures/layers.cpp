@@ -88,8 +88,8 @@ struct MarkReq {
 std::unordered_map<KilnEntity, MarkReq> g_marks;
 std::atomic<bool> g_marks_pending{false};
 
-// DynamicEnemy01BehaviorState offsets resolved by reflection (home position, guard entity).
-int64_t g_off_home = -1, g_off_guard = -1;
+// DynamicEnemy01BehaviorState offsets resolved by reflection (home position, guard entity, enabled switch).
+int64_t g_off_home = -1, g_off_guard = -1, g_off_enabled = -1;
 bool g_dyn_resolved = false;
 
 // DynamicEnemyScaling offsets resolved by reflection (enemy_scaling cache invalidation).
@@ -121,6 +121,7 @@ void resolve_dyn() {
     if (!type_info("keen::ecs::DynamicEnemy01BehaviorState", &t, &err)) return;
     if (resolve_path(t, "homeZonePosition.x", &f, &err) && f.kind == VKind::Float) g_off_home = f.offset;
     if (resolve_path(t, "guardEntityId", &f, &err)) g_off_guard = f.offset;
+    if (resolve_path(t, "enabled", &f, &err) && f.bytes == 1) g_off_enabled = f.offset;
 }
 
 void resolve_scaling() {
@@ -932,6 +933,24 @@ bool is_private_copy(const void* p) {
     return false;
 }
 
+bool layer_clear_guard_if_ai_off(KilnEntity e, KilnEntity target) {
+    resolve_dyn();
+    const int64_t off_en = g_off_enabled >= 0 ? g_off_enabled : rules_ai_switch_offset();
+    if (g_off_guard < 0 || off_en < 0) return false;
+    uint32_t n = 0;
+    auto* d = static_cast<uint8_t*>(component(e, H::Dyn, &n));
+    uint8_t enabled = 1;
+    if (!d || !rdc(d, n, static_cast<uint32_t>(off_en), &enabled) || enabled != 0) return false;
+    uint32_t cur = 0;
+    if (!rdc(d, n, static_cast<uint32_t>(g_off_guard), &cur)) return false;
+    if (cur != 0 && (target == 0 || cur == target)) {
+        const uint32_t zero = 0;
+        if (!wrc(d, n, static_cast<uint32_t>(g_off_guard), zero)) return false;
+        mark_request(e, MK_AI);
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------------------------------------- owners, Pre ----
 
 uint32_t release_owner_now(KilnOwner owner) {
@@ -948,6 +967,7 @@ uint32_t release_owner_now(KilnOwner owner) {
     ai_release_owner(owner);
     rules_release_owner(owner);
     brains_release_owner(owner);
+    anim_state_release_owner(owner);
     if (n) KC_I("owner %llu released: %u change(s) reverted", static_cast<unsigned long long>(owner), n);
     return n;
 }

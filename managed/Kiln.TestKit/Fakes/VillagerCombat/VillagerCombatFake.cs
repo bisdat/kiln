@@ -54,6 +54,7 @@ internal sealed class VillagerCombatState : IVillagerCombatGame
         public int Health, MaxHealth, Level = 1;
         public bool WorkerSkipped, BrainOn, Targetable;
         public VillagerCombatMode Guard;
+        public VillagerDownedPose Pose;
         public VillagerDownedPolicy Policy = VillagerDownedPolicy.Default;
         public long DownedAtMs = -1;  // the driver's downing (-1: none)
         public EntityId Target;
@@ -225,6 +226,12 @@ internal sealed class VillagerCombatState : IVillagerCombatGame
     public void StopOrders(EntityId v)
     {
         if (Of(v) is { } x) x.Target = EntityId.None;
+    }
+
+    public void DownedPose(EntityId v, VillagerDownedPose pose)
+    {
+        Calls.Add($"{v}: downed pose {pose}");
+        if (Of(v) is { } x) x.Pose = pose;
     }
 
     public void Clear(EntityId v)

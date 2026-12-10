@@ -183,6 +183,22 @@ internal sealed unsafe class GameVillagerCombat : IVillagerCombatGame
         foreach (var path in new[] { GuardTarget, GuardStart, HomeRadius, Aggro }) c.Ai.Reset(path);
     }
 
+    public void DownedPose(EntityId v, VillagerDownedPose pose)
+    {
+        if (pose == VillagerDownedPose.None)
+        {
+            VillagerAnimStateNative.Clear(Owner.Native, v);
+            return;
+        }
+        var (fall, idle) = VillagerDownedPoses.Resolve();
+        var stateId = pose == VillagerDownedPose.Fall
+            ? (fall != 0 ? fall : idle)
+            : (idle != 0 ? idle : fall);
+        if (stateId == 0) return;
+        var retrigger = pose == VillagerDownedPose.Fall && fall != 0;
+        VillagerAnimStateNative.Set(Owner.Native, v, stateId, retrigger);
+    }
+
     public void Clear(EntityId v)
     {
         if (World.Exists(v)) Ref(v).Reset();
@@ -259,6 +275,112 @@ internal static unsafe class VillagerBrainsNative
         var s = new Status { Size = (uint)sizeof(Status) };
         if (t->GetStatus(&s) != CreaturesNative.Ok) return null;
         return (s.State, CreaturesNative.Text(s.Detail, 160));
+    }
+}
+
+/// <summary>Resolves the downed animation state ids from kiln.playeranim's live graph (no hardcoded hashes) and
+/// verifies that the served merged villager graph enters each id.</summary>
+internal static class VillagerDownedPoses
+{
+    private static readonly object Gate = new();
+    private static bool _cached;
+    private static uint _fall, _idle;
+
+    // Seams for tests (mirror VillagerMoves).
+    internal static Func<PlayerAnimGraphState> Graph = () => PlayerAnimStates.VillagerGraph;
+    internal static Func<string, IReadOnlyList<PlayerAnimGameState>> Find = PlayerAnimStates.FindGameStates;
+    internal static Func<uint, bool> Enters = PlayerAnimStates.VillagerEnters;
+
+    internal static (uint Fall, uint Idle) Resolve()
+    {
+        if (Graph() != PlayerAnimGraphState.Merged) return (0, 0);
+        lock (Gate)
+        {
+            if (_cached) return (_fall, _idle);
+            var fall = FirstEntered("SM_Main/Die_FullBody");
+            var idle = FirstEntered("SM_Die_Idle_Fullbody/Death_Loop");
+            if (idle == 0) idle = FirstEntered("SM_Main/Die_Idle_Fullbody");
+            if (fall != 0 || idle != 0)
+            {
+                _fall = fall;
+                _idle = idle;
+                _cached = true;
+            }
+            return (fall, idle);
+        }
+    }
+
+    private static uint FirstEntered(string name)
+    {
+        foreach (var s in Find(name))
+            foreach (var id in s.Ids)
+                if (id != 0 && Enters(id)) return id;
+        return 0;
+    }
+
+    internal static void Reset()
+    {
+        lock (Gate)
+        {
+            _cached = false;
+            _fall = 0;
+            _idle = 0;
+        }
+    }
+}
+
+/// <summary>kiln.creatures' animation state hold members (kiln_creatures.h, appended after calm_ready).</summary>
+internal static unsafe class VillagerAnimStateNative
+{
+    public const uint Retrigger = 1u << 0;  // KILN_ANIM_STATE_RETRIGGER
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Status
+    {
+        public uint Size, State, Held, Reserved;
+        public ulong Slices, Writes, Retriggers;
+        public fixed byte Detail[160];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Table
+    {
+        public CreaturesNative.Table Base;  // 0..319
+        public void* VillagerBrain;         // 320
+        public void* VillagerBrainsStatus;  // 328
+        public void* GateSet;               // 336
+        public void* GateBelow;             // 344
+        public void* NpcMotion;             // 352
+        public void* NpcGoTo;               // 360
+        public void* NpcGoToDrop;           // 368
+        public void* Calm;                  // 376
+        public void* CalmReady;             // 384
+        public delegate* unmanaged[Cdecl]<ulong, uint, uint, uint, int> AnimStateSet;   // 392
+        public delegate* unmanaged[Cdecl]<uint, uint*, int> AnimStateGet;               // 400
+        public delegate* unmanaged[Cdecl]<Status*, int> AnimStateStatus;                // 408
+    }
+
+    private static Table* T
+    {
+        get
+        {
+            var t = (Table*)CreaturesNative.T;
+            return t != null && t->Base.Header.Size >= (uint)sizeof(Table) && t->AnimStateSet != null ? t : null;
+        }
+    }
+
+    public static bool Here => T != null;
+
+    public static bool Set(ulong owner, EntityId entity, uint stateId, bool retrigger)
+    {
+        var t = T;
+        return t != null && t->AnimStateSet(owner, entity.Value, stateId, retrigger ? Retrigger : 0u) == CreaturesNative.Ok;
+    }
+
+    public static bool Clear(ulong owner, EntityId entity)
+    {
+        var t = T;
+        return t != null && t->AnimStateSet(owner, entity.Value, 0u, 0u) == CreaturesNative.Ok;
     }
 }
 

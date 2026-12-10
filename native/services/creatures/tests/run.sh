@@ -51,3 +51,15 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-r
     -I"$here/stubs" -I"$here/../../../core/abi" "$here/scaling_test.cpp" \
     -o "$KILN_OUT/creatures-tests/scaling-test"
 "$KILN_OUT/creatures-tests/scaling-test"
+
+# Animation state holds (After stage on locomotion_animation for downed villager poses)
+g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I"$here/stubs" \
+    -I"$here/../../../core/abi" "$here/anim_state_test.cpp" -o "$KILN_OUT/creatures-tests/anim-state-test"
+"$KILN_OUT/creatures-tests/anim-state-test"
+
+# Guard stop when enemy01 is disabled (clears guardEntityId + MK_AI directly; drops pending CMD_GUARD)
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -fsanitize=address,undefined -fno-sanitize-recover=all -include cstdarg \
+    -I"$here/stubs" -I"$here/../../../core/abi" "$here/guard_stop_test.cpp" "$here/../layers.cpp" \
+    -o "$KILN_OUT/creatures-tests/guard-stop-test"
+"$KILN_OUT/creatures-tests/guard-stop-test"

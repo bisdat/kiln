@@ -319,6 +319,13 @@ KilnResult program_command(const KilnCreatureCommand* c) {
     return KILN_OK;
 }
 
+void program_drop_pending_guard(KilnEntity e, KilnEntity target) {
+    std::lock_guard lock(g_mu);
+    std::erase_if(g_queue, [e, target](const KilnCreatureCommand& c) {
+        return c.kind == KILN_CREATURE_CMD_GUARD && c.entity == e && (target == 0 || c.target == target);
+    });
+}
+
 KilnResult KILN_CALL program_npc_command(const KilnNpcCommand* c) {
     if (!c || c->size < sizeof(KilnNpcCommand) || c->type > KILN_NPC_CMD_GOTO || !c->npc_id) return KILN_ERR_INVALID_ARGUMENT;
     if (!program_commands_active()) return KILN_ERR_UNAVAILABLE;

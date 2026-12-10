@@ -376,6 +376,23 @@ typedef struct KilnCreatureCalmResult {
     KilnStr reason; /* process-lifetime text, empty on success */
 } KilnCreatureCalmResult;
 
+/* Animation state holds (appended: check header.size): per-owner animation graph state overrides for server-world
+ * entities (used by VillagerCombat for downed poses). An After stage on locomotion_animation writes
+ * ServerAnimationGraphInput.animationStateId (and bumps retriggerCount once per requested retrigger) strictly before
+ * server_to_network_animation_graph_input and server_update_animation_graph_2. Offsets come from game reflection. */
+#define KILN_ANIM_STATE_RETRIGGER (1u << 0) /* increment retriggerCount once when applying this state */
+
+typedef struct KilnAnimStateStatus {
+    uint32_t size;        /* in: sizeof(KilnAnimStateStatus) */
+    uint32_t state;       /* KILN_VILLAGER_BRAINS_* (OFF / WAITING / PENDING / ACTIVE / FAILED) */
+    uint32_t held;        /* entities with an active animation state hold */
+    uint32_t reserved;
+    uint64_t slices;      /* locomotion_animation slices the stage saw */
+    uint64_t writes;      /* animationStateId writes by the stage */
+    uint64_t retriggers;  /* retriggerCount bumps by the stage */
+    char detail[160];     /* in words, NUL-terminated */
+} KilnAnimStateStatus;
+
 typedef struct KilnCreaturesApi {
     KilnServiceHeader header; /* { sizeof(KilnCreaturesApi), KILN_CREATURES_VERSION } */
 
@@ -546,10 +563,20 @@ typedef struct KilnCreaturesApi {
     KilnResult(KILN_CALL* calm)(KilnOwner owner, KilnEntity entity, uint32_t scope, KilnCreatureCalmResult* out);
     /* Tick thread: readiness of calm, with a process-lifetime reason. No writes. */
     KilnResult(KILN_CALL* calm_ready)(KilnStr* reason);
+    /* Tick thread. Sets or clears `owner`'s animation state hold for `entity` (state_id 0 drops owner's hold).
+     * flags: KILN_ANIM_STATE_RETRIGGER bumps ServerAnimationGraphInput.retriggerCount once when applied.
+     * Released with `owner`, entity despawn, or server world stop. Check header.size before calling. */
+    KilnResult(KILN_CALL* anim_state_set)(KilnOwner owner, KilnEntity entity, uint32_t state_id, uint32_t flags);
+    /* Tick thread. Effective held animation state id for `entity` (0 when none). */
+    KilnResult(KILN_CALL* anim_state_get)(KilnEntity entity, uint32_t* out_state_id);
+    /* Any thread. Stage state and counters. */
+    KilnResult(KILN_CALL* anim_state_status)(KilnAnimStateStatus* out);
 } KilnCreaturesApi;
 
 #if defined(__cplusplus) && (defined(_WIN64) || defined(__x86_64__) || defined(__aarch64__))
 static_assert(sizeof(KilnVillagerBrainsStatus) == 216, "KilnVillagerBrainsStatus (managed mirror: Kiln.Creatures/GameVillagerCombat.cs, VillagerBrainsNative.Status)");
+static_assert(sizeof(KilnAnimStateStatus) == 200, "KilnAnimStateStatus (managed mirror: Kiln.Creatures/GameVillagerCombat.cs, VillagerAnimStateNative.Status)");
+static_assert(offsetof(KilnCreaturesApi, anim_state_set) == 392, "KilnCreaturesApi.anim_state_set (managed mirror: Kiln.Creatures/GameVillagerCombat.cs, VillagerAnimStateNative.Table)");
 #endif
 
 #ifdef __cplusplus
