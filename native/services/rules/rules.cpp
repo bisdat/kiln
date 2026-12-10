@@ -1086,9 +1086,9 @@ struct DamageCall {
     uint8_t cls;
 };
 thread_local bool t_in_mine_any = false;
-uint8_t* ask_damage(void* c, uint8_t hardness) {
+uint8_t* ask_damage(void* c, uint8_t hardness) {  // the chain below this link, as RawHook::call: never the entry again
     const auto* a = static_cast<const DamageCall*>(c);
-    const auto res = gf::rules::terrainDamage::call(g_owner, a->out, a->settings, a->setup, hardness, a->cls);
+    const auto res = gf::rules::terrainDamage::call_downstream(g_owner, 0, a->out, a->settings, a->setup, hardness, a->cls);
     if (res.status == KILN_GF_ERR_FAULTED) S.faults.fetch_add(1, std::memory_order_relaxed);
     return res.ok() ? static_cast<uint8_t*>(res.value) : nullptr;
 }

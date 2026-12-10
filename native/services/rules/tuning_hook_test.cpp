@@ -6,8 +6,20 @@
 #include "rules.cpp"
 #include "tuning.cpp"
 #include "fake_gf.h"
+#include "game_functions/rules.g.h"
 
+// rules.cpp's terrain damage link (hk_damage_after, MINE_ANY's re-ask) sits in its Windows-only part: test-rules.sh cuts
+// it out into rules_terrain_damage.inc, compiled here with the digging player as rules.cpp keeps it.
+namespace {
+namespace gf = kiln::gate::functions;
+thread_local uint32_t t_digger = 0;
+#include "rules_terrain_damage.inc"
+}  // namespace
+
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -141,7 +153,12 @@ bool KILN_CALL feature(KilnStr n) {
     const std::string s(n.ptr, n.len);
     return (s == "rules.tool_radius" && feature_radius) || (s == "rules.mine_any" && feature_mine);
 }
+constexpr uintptr_t kDamageEntry = 0x5100, kDamageCont = 0x5200;  // rules/TerrainDamage and the link below kiln.rules'
 KilnResult KILN_CALL symbol(KilnStr n, uintptr_t* out) {
+    if (std::string(n.ptr, n.len) == "rules/TerrainDamage") {
+        *out = kDamageEntry;
+        return KILN_OK;
+    }
     if (std::string(n.ptr, n.len) != "gameplay/TerraformImpact") return KILN_ERR_NOT_FOUND;
     *out = reinterpret_cast<uintptr_t>(&fake_impact);
     return KILN_OK;
@@ -474,6 +491,71 @@ int main() {
         asked.clear();
         r = tn::mine_any(ask(nullptr, 0), 0, &ask, nullptr);
         check(asked.size() == 1, "nothing is softer than Soft: no second ask");
+    }
+    {
+        // rules.cpp's MINE_ANY (hk_damage_after) asks the softer categories of the rest of the chain below kiln.rules
+        // (the entry continuation), as the RawHook's call did: never of the hooked entry again, which would run every
+        // link and subscriber above kiln.rules' once more per category asked.
+        namespace gf = kiln::gate::functions;
+        uint32_t damage_idx = UINT32_MAX;
+        for (uint32_t i = 0;; ++i) {
+            KilnGameFuncInfo info{};
+            info.size = sizeof info;
+            if (g_gf.core->at(i, &info) != KILN_OK) break;
+            if (info.stable_id == gf::rules::terrainDamage::kStableId) damage_idx = i;
+        }
+        const Answer saved[6] = {answers[0], answers[1], answers[2], answers[3], answers[4], answers[5]};
+        const Answer tool[6] = {{0, 50}, {0, 40}, {0, 30}, {0, 0}, {0, 0}, {6, 0}};
+        std::copy(std::begin(tool), std::end(tool), std::begin(answers));
+        int entry_calls = 0, cont_calls = 0, outer_after = 0, inner_after = 0;
+        auto game = [](KilnCallFrame* f) {
+            f->rax = reinterpret_cast<uint64_t>(ask(nullptr, static_cast<uint8_t>(f->gpr[3])));
+            return KILN_OK;
+        };
+        g_gf.custom_entry_continuation = [](KilnHandle) -> uintptr_t { return kDamageCont; };
+        g_gf.custom_call_original_frame = game;
+        g_gf.custom_call_with_frame = [&](uintptr_t target, KilnCallFrame* f, uint32_t) -> bool {
+            if (target == kDamageEntry) {  // the hooked entry: the whole chain, as the game's own call
+                ++entry_calls;
+                return g_gf.core->dispatch_entry(damage_idx, f, 0) == KILN_OK;
+            }
+            if (target != kDamageCont) return false;
+            ++cont_calls;
+            game(f);
+            return true;
+        };
+        auto damage_after = gf::rules::terrainDamage::after(0, &hk_damage_after, 0, 0, "rules/TerrainDamage");
+        auto outer = gf::rules::terrainDamage::after(
+            0, [&](const gf::rules::terrainDamage::AfterEvent&) { ++outer_after; }, 10, 0, "outer/TerrainDamage");
+        auto inner = gf::rules::terrainDamage::after(
+            0, [&](const gf::rules::terrainDamage::AfterEvent&) { ++inner_after; }, -10, 0, "inner/TerrainDamage");
+        KilnRulesPlayer r = kDefault;
+        r.flags = KILN_RULES_MINE_ANY;
+        store(g_players[7], &r);
+        t_digger = 7;
+        uint8_t game_out[16]{};
+        uint64_t stack[1] = {0};
+        KilnCallFrame f{};
+        f.gpr[0] = reinterpret_cast<uint64_t>(game_out);
+        f.gpr[3] = 5;  // Unbreakable
+        f.stack = stack;
+        asked.clear();
+        check(damage_idx != UINT32_MAX && damage_after && outer && inner &&
+                  g_gf.core->dispatch_entry(damage_idx, &f, 0) == KILN_OK,
+              "the game's terrain damage call runs kiln.rules' MINE_ANY link");
+        check(asked == std::vector<int>({5, 4, 3, 2}) && damage_of(reinterpret_cast<const uint8_t*>(f.rax)) == 30.0f,
+              "MINE_ANY's answer is the hardest softer category the tool damages");
+        check(entry_calls == 0 && cont_calls == 3 && outer_after == 1 && inner_after == 4,
+              "MINE_ANY re-asks the chain below kiln.rules only: the hooked entry and the links above it run once");
+        t_digger = 0;
+        store(g_players[7], nullptr);
+        inner.reset();
+        outer.reset();
+        damage_after.reset();
+        g_gf.custom_entry_continuation = nullptr;
+        g_gf.custom_call_original_frame = nullptr;
+        g_gf.custom_call_with_frame = nullptr;
+        std::copy(std::begin(saved), std::end(saved), std::begin(answers));
     }
     {
         // install's refusals: each switch holds only what reads it
