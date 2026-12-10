@@ -642,8 +642,9 @@ void sync_visual_hooks(bool force_disarm = false) {
             g_subs.preview_after = gf::preview::appearancePrefix::after(
                 g_owner, &on_appearance_prefix_after, 0, 0, "visuals/AppearancePrefix");
             if (!g_subs.preview_after) {
+                // g_layout stays as install left it (in-flight hook bodies read it without a lock): can_preview off
+                // never arms the preview again; eq_before's stash is cleared on every call and nothing applies it
                 const std::string why = "hook failed (rc=" + std::to_string(g_subs.preview_after.status()) + ")";
-                g_layout.preview_valid = false;
                 g_subs.can_preview = false;
                 report_cap("visuals.colors_preview", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, why.c_str());
                 logf(KILN_LOG_WARN, "visuals: AppearancePrefix hook failed (%s); the preview shows the dye", why.c_str());
@@ -661,9 +662,7 @@ void sync_visual_hooks(bool force_disarm = false) {
             g_subs.eq_before.reset();
             g_subs.eq_after.reset();
             g_subs.preview_after.reset();
-            g_layout.equipment_valid = false;
-            g_layout.preview_valid = false;
-            g_subs.can_eq = false;
+            g_subs.can_eq = false;  // g_layout untouched (read by in-flight bodies): these hooks are never armed again
             if (g_subs.can_preview) {
                 g_subs.can_preview = false;
                 report_cap("visuals.colors_preview", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED,
@@ -683,8 +682,7 @@ void sync_visual_hooks(bool force_disarm = false) {
             g_owner, &on_resolve_spawn_entity_mid, 0, 0, "visuals/ResolveSpawnEntityMid");
         if (!g_subs.glider_mid) {
             const std::string err = "hook failed (rc=" + std::to_string(g_subs.glider_mid.status()) + ")";
-            g_layout.glider_valid = false;
-            g_subs.can_glider = false;
+            g_subs.can_glider = false;  // g_layout untouched (read by in-flight bodies): never armed again
             report_cap("visuals.glider", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, err.c_str());
             logf(KILN_LOG_WARN, "visuals: ResolveSpawnEntityMid hook failed (%s)", err.c_str());
             status_changed = true;

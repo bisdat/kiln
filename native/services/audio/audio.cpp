@@ -409,7 +409,7 @@ void note_thread(bool client_tick) {
 
 void probe_summary(uint64_t now) {
     const uint64_t first = g_probe_first_ms.load(std::memory_order_relaxed);
-    if (!H.probe || !first || now - first < 30000 || g_probe_summary.exchange(true)) return;
+    if (!H.probe || !first || now - first < kProbeWindowMs || g_probe_summary.exchange(true)) return;
     std::string threads;
     for (auto& t : g_probe_threads) {
         const uint32_t id = t.id.load();

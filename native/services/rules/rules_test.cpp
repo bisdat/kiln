@@ -380,6 +380,72 @@ int main() {
         }
         writer.join();
         check(coherent.load(), "concurrent seqlock reads always observe coherent XYZ triples");
+
+        // source 1's throttle runs against its own last sample, never the server world's
+        ps.reset();
+        ps.note(p1, 1, 3000);
+        ps.note(p3, 2, 3010);
+        ps.note(p2, 1, 3020);
+        check(ps.read(got, &src, &age, 3020) && got[0] == 700.0 && src == 2, "a raycast 20 ms after the last raycast stays throttled");
+        ps.note(p2, 1, 3050);
+        check(ps.read(got, &src, &age, 3050) && got[0] == 400.0 && src == 1, "a raycast 50 ms after the last raycast lands");
+        ps.note(p3, 2, 3090);
+        ps.note(p1, 1, 3100);
+        check(ps.read(got, &src, &age, 3100) && got[0] == 100.0 && src == 1,
+              "a raycast 10 ms after a server sample but 50 ms after the last raycast lands (not throttled by the server's)");
+
+        // a read that finds a writer every time says busy (no evidence), an empty sample is not busy
+        bool busy = false;
+        const uint64_t held = ps.seq.load();
+        ps.seq.store(held + 1u);  // a writer in the middle of its stores
+        check(!ps.read(got, &src, &age, 3100, &busy) && busy, "a sample held by a writer: false, busy");
+        ps.seq.store(held);
+        check(ps.read(got, &src, &age, 3100, &busy) && !busy && got[0] == 100.0, "released: the sample reads again, not busy");
+        ps.reset();
+        check(!ps.read(got, &src, &age, 3100, &busy) && !busy, "an empty sample: false, not busy");
+
+        // two raycast writers, a server writer and resets against a reader: every read is one writer's whole sample
+        std::atomic<int> running{4};
+        std::atomic<bool> whole{true};
+        auto ray_writer = [&](uint64_t base) {
+            for (uint64_t i = 0; i < 3000; ++i) {
+                const double v = static_cast<double>((base + i) % 1000);  // [0, 1000): the raycasts'
+                const double pos[3] = {v, v + 1.0, v + 2.0};
+                ps.note(pos, 1, 10000 + i * 60);
+            }
+            running.fetch_sub(1);
+        };
+        std::thread ray_a(ray_writer, 0), ray_b(ray_writer, 500);
+        std::thread server([&] {
+            for (uint64_t i = 0; i < 3000; ++i) {
+                const double v = 2000.0 + static_cast<double>(i % 1000);  // [2000, 3000): the server world's
+                const double pos[3] = {v, v + 1.0, v + 2.0};
+                ps.note(pos, 2, 10000 + i * 60);
+            }
+            running.fetch_sub(1);
+        });
+        std::thread resets([&] {
+            for (int i = 0; i < 300; ++i) {
+                ps.reset();
+                std::this_thread::yield();
+            }
+            running.fetch_sub(1);
+        });
+        while (running.load(std::memory_order_acquire) != 0) {
+            double r[3] = {};
+            int sr = 0;
+            uint64_t a = 0;
+            bool b = false;
+            if (ps.read(r, &sr, &a, 1000000, &b)) {
+                if (r[1] != r[0] + 1.0 || r[2] != r[0] + 2.0 || (r[0] >= 2000.0) != (sr == 2) || (sr != 1 && sr != 2))
+                    whole.store(false, std::memory_order_relaxed);
+            }
+        }
+        ray_a.join();
+        ray_b.join();
+        server.join();
+        resets.join();
+        check(whole.load(), "two raycast writers, a server writer and resets: every read is one whole sample with its source");
     }
 
     std::printf("rules guards: %d failure(s)\n", failures);

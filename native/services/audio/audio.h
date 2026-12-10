@@ -66,6 +66,17 @@ extern ProbeThread g_probe_threads[kProbeThreads];
 extern std::atomic<uint64_t> g_probe_calls, g_probe_off_main;
 extern std::atomic<uint64_t> g_probe_first_ms;
 
+// The probe's window: it counts the game's calls from its first SoundStart for kProbeWindowMs (the summary in kiln.log
+// covers the same window), then leaves SoundStart unhooked by Kiln, unless KILN_AUDIO_PROBE keeps it all session.
+// `first` = g_probe_first_ms (0: no game call yet); `sys_known`: the sound system is known (the probe also learns it).
+constexpr uint64_t kProbeWindowMs = 30000;
+inline bool probe_window_over(bool keep, bool sys_known, uint64_t first, uint64_t now) {
+    return !keep && sys_known && first != 0 && now >= first && now - first >= kProbeWindowMs;
+}
+// KILN_AUDIO_PROBE: unset = the window; "0..." = off; any other value = on all session.
+inline bool probe_env_off(const char* env) { return env && env[0] == '0'; }
+inline bool probe_env_keep(const char* env) { return env && env[0] != '\0' && env[0] != '0'; }
+
 // Resolves symbols and installs hooks. false = audio.play is not usable (the service is not registered).
 bool game_init();
 

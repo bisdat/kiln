@@ -214,10 +214,21 @@ int main() {
     slow.fall_speed = 0.5f;
     set_rule(3, &slow);
     check(gravity(20.0f) == 20.0f, "before its hook is placed the falling gravity stays the game's (the shapes stay whole)");
+    // rules.cpp arms the glider's gravity tap lazily (sync_rule_hooks; the host stub arms it with the rule kind)
+    check(kiln_rules_bridge::fall_gravity_armed(), "a fall-speed rule arms the glider's gravity tap");
+    g_grav_armed.store(false);  // not armed yet (the tick ran first), or its subscription failed (drop_glide)
+    check(fl::tick() == 0 && !fl::active(KILN_RULES_HOOK_FALL_SPEED) && g_gf.attempts.load() == attempts_at_boot + 1,
+          "without the falling gravity armed the top-speed hook is not placed (and not marked tried)");
+    check(top(40.0f) == 40.0f, "without the falling gravity armed the top speed stays the game's");
+    g_grav_armed.store(true);
     check(fl::tick() == 0 && fl::active(KILN_RULES_HOOK_FALL_SPEED) && g_gf.attempts.load() == attempts_at_boot + 2,
           "the first rule set with a fall speed: the next tick places the top-speed hook");
     const uint64_t falls = fl::falls();
     check(top(40.0f) == 20.0f && fl::falls() == falls + 1, "the rule's player falls at half the game's top speed (counted)");
+    g_grav_armed.store(false);  // the glider's gravity tap dropped at runtime (rules.cpp drop_glide)
+    check(top(40.0f) == 40.0f && fl::falls() == falls + 1,
+          "the falling gravity dropped after placement: the placed top-speed hook leaves the game's fall whole");
+    g_grav_armed.store(true);
     check(gravity(20.0f) == 10.0f, "and with half the game's falling gravity");
     velocity[1] = 3.0f;
     check(gravity(20.0f) == 20.0f, "rising: the game's gravity (a jump is as high as before)");

@@ -148,7 +148,7 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
         g_subs.capable = bits;
     }
     kiln_rules_bridge::set_local_rules_hook(&sync);
-    sync();  // park idle subscriptions so vanilla HUD draws take zero dispatch overhead
+    sync();  // park idle subscriptions: the patches stay (placed at boot), an idle tap's trampoline returns at once
     return bits;
 }
 }  // namespace kiln_rules_view_ranges

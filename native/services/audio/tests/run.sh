@@ -9,3 +9,7 @@ mkdir -p "$out"
 g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -I"$here/stubs" -I"$here/../../../core/abi" -I"$here/../../../third_party" "$here/retire_test.cpp" -o "$out/retire_test"
 "$out/retire_test"
+# the SoundStart probe's window and KILN_AUDIO_PROBE (audio.h)
+g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+    -I"$here/stubs" -I"$here/../../../core/abi" -I"$here/../../../third_party" "$here/probe_window_test.cpp" -o "$out/probe_window_test"
+"$out/probe_window_test"

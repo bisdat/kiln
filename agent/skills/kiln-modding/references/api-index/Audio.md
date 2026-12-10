@@ -5,7 +5,7 @@
 - `Available { get; init; } -> bool` — The play feature (`audio.play`) is available.
 - `Failed { get; init; } -> ulong` — The number of Kiln sound starts that failed since boot.
 - `Frames { get; init; } -> bool` — A main-thread drain is running, so queued calls start (a UI frame or a client-world step).
-- `GameStarts { get; init; } -> ulong` — The number of start calls the game made itself (counted only when the start probe is on; diagnostics).
+- `GameStarts { get; init; } -> ulong` — The number of start calls the game made itself (counted by the start probe: the first 30 seconds after the game's first sound, or all session with KILN_AUDIO_PROBE set; diagnostics).
 - `GameStartsOffMainThread { get; init; } -> ulong` — Of `GameStarts`, the calls that were not on the main thread (diagnostics).
 - `GameThreads { get; init; } -> uint` — The number of distinct threads the game's own start calls came from (diagnostics).
 - `Live { get; init; } -> uint` — The number of sounds that are pending or playing.

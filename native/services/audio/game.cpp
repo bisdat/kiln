@@ -7,7 +7,9 @@
 //    reverb id); after it the table holds the u32 scene ids [7] and listener ids [7] (keen::SoundSceneType order).
 //  - SoundStart (probe, pass-through): counts the game's own calls per thread (the one-thread rule: all sound calls
 //    on the main thread), and learns the SoundSystem pointer should the boot hook have missed it. Kiln's own calls go
-//    through the link's continuation and are not counted. KILN_AUDIO_PROBE=0 turns it off.
+//    past it (call_downstream) and are not counted. It counts for a window (audio.h kProbeWindowMs from the game's
+//    first sound, the 30 s summary's), then unsubscribes so later sounds take no probe; KILN_AUDIO_PROBE=0 turns it
+//    off, any other value keeps it all session.
 //  - VoiceoverUpdate (pre + post): the voice-over manager's per-frame update (main thread, in game). Kiln runs its
 //    voice-over and narration requests right before it, with the manager the game passes (never a stored pointer),
 //    and reads the result right after.
@@ -150,7 +152,6 @@ void on_scenes_init_after(const gf::audio::soundScenesInit::AfterEvent& ev) {
         return;
     }
     g_sys.store(reinterpret_cast<uintptr_t>(ev.soundSystem), std::memory_order_release);
-    if (ev.soundSystem && !g_probe_keep) unsub_probe();
     for (int i = 0; i < KILN_AUDIO_SCENES; ++i) {
         g_scenes[i].store(t[i], std::memory_order_relaxed);
         g_listeners[i].store(t[KILN_AUDIO_SCENES + i], std::memory_order_relaxed);
@@ -164,9 +165,10 @@ void on_sound_start_before(gf::audio::soundStart::BeforeEvent& ev) {
     if (t_kiln_sound_start) return;  // Kiln's own calls are not counted as the game's
     const DWORD tid = GetCurrentThreadId();
     g_probe_calls.fetch_add(1, std::memory_order_relaxed);
-    if (g_probe_first_ms.load(std::memory_order_relaxed) == 0) {
-        uint64_t zero = 0;
-        g_probe_first_ms.compare_exchange_strong(zero, now_ms(), std::memory_order_relaxed);
+    uint64_t first = g_probe_first_ms.load(std::memory_order_relaxed);
+    if (first == 0) {
+        const uint64_t now = now_ms();
+        if (g_probe_first_ms.compare_exchange_strong(first, now, std::memory_order_relaxed)) first = now;
     }
     const uint32_t main = g_main_thread.load(std::memory_order_relaxed);
     if (main && tid != main) g_probe_off_main.fetch_add(1, std::memory_order_relaxed);
@@ -194,7 +196,8 @@ void on_sound_start_before(gf::audio::soundStart::BeforeEvent& ev) {
             KA_W("audio: sound system 0x%llx learned from a SoundStart call (the boot hook did not run)",
                  static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(ev.soundSystem)));
     }
-    if (!g_probe_keep && g_sys.load(std::memory_order_acquire) != 0) unsub_probe();
+    // the window is over (and the sound system known): later sounds take no probe (the counters keep the window's)
+    if (probe_window_over(g_probe_keep, g_sys.load(std::memory_order_acquire) != 0, first, now_ms())) unsub_probe();
 }
 
 void on_vo_update_before(gf::audio::voiceoverUpdate::BeforeEvent& ev) {
@@ -245,13 +248,12 @@ bool game_init() {
     H.play = true;
 
     const char* probe_env = std::getenv("KILN_AUDIO_PROBE");
-    g_probe_keep = probe_env && std::strcmp(probe_env, "1") == 0;
-    if (!(probe_env && probe_env[0] == '0') && (g_probe_keep || g_sys.load(std::memory_order_acquire) == 0)) {
+    g_probe_keep = probe_env_keep(probe_env);
+    if (!probe_env_off(probe_env)) {
         auto probe_sub = gf::audio::soundStart::before(g_owner, &on_sound_start_before, 0, 0, "audio/SoundStart");
         if (probe_sub) {
             g_probe_sub.store(probe_sub.release(), std::memory_order_release);
             H.probe = true;
-            if (!g_probe_keep && g_sys.load(std::memory_order_acquire) != 0) unsub_probe();
         } else {
             KA_W("audio: SoundStart probe not installed (the game's thread statistics stay empty)");
         }

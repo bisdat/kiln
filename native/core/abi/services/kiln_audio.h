@@ -140,7 +140,8 @@ enum {
     KILN_AUDIO_SYSTEM = 8u,         /* the sound system and its scenes are captured (boot hook ran) */
     KILN_AUDIO_MANAGER = 16u,       /* the voice-over manager is running (in game) */
     KILN_AUDIO_FRAMES = 32u,        /* a main-thread drain runs (kiln.ui frames or client steps) */
-    KILN_AUDIO_PROBE = 64u,         /* the SoundStart probe (counts the game's own calls per thread) is on */
+    KILN_AUDIO_PROBE = 64u,         /* the SoundStart probe (counts the game's own calls per thread) was installed: it counts
+                                       the first 30 s after the game's first sound, or all session with KILN_AUDIO_PROBE set */
 };
 
 typedef struct KilnAudioStatus {
@@ -158,7 +159,7 @@ typedef struct KilnAudioStatus {
     uint32_t live;                  /* handles PENDING or PLAYING */
     uint32_t game_threads;          /* distinct threads seen calling SoundStart (the game's own calls) */
     uint64_t played, failed;        /* Kiln starts that worked / failed since boot */
-    uint64_t game_starts;           /* the game's own SoundStart calls (probe) */
+    uint64_t game_starts;           /* the game's own SoundStart calls (probe; its window, see KILN_AUDIO_PROBE) */
     uint64_t game_starts_off_main;  /* ... of them not on the main thread */
     uintptr_t system;               /* SoundSystem* (diagnostics) */
 } KilnAudioStatus;

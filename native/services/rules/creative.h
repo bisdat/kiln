@@ -30,6 +30,8 @@ bool actor_gliding(void* actor);  // the Actor is gliding (its HangGliding state
 // Exact live counts, lock-free: some snapshot carries KILN_RULES_NO_GLIDER / a fall_speed other than 1 now.
 bool any_no_glider();
 bool any_fall_speed();
+// The glider's gravity tap is armed (rules.cpp sync_rule_hooks): FallSpeed's top speed waits for its falling gravity.
+bool fall_gravity_armed();
 bool any_tool_radius();  // some snapshot carries a tool radius other than 1 now (tuning.cpp's fast path)
 // The local player's entity id in this game (kiln.client's state), 0 when there is none (a dedicated server, no world).
 uint32_t local_entity();
