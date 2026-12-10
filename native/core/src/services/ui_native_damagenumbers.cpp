@@ -176,9 +176,19 @@ void on_ui_tick(uint64_t, void*) {
     if (g_do_all_ran_this_tick.exchange(false, std::memory_order_acq_rel)) return;
     t_cur.active = false;
     const bool has_live = g_live.committed_count() > 0;
-    if (!has_live && t_decisions.size() == 0) return;
+    bool has_labels = false;
+    {
+        std::lock_guard<std::mutex> lk(g_label_mu);
+        has_labels = g_label_overrides.size() > 0;
+    }
+    if (!has_live && t_decisions.size() == 0 && !has_labels) return;
     const uint64_t frame = g_frame_counter.fetch_add(1, std::memory_order_relaxed) + 1;
-    t_decisions.prune(frame, g_epoch.load(std::memory_order_acquire));
+    const uint64_t epoch = g_epoch.load(std::memory_order_acquire);
+    t_decisions.prune(frame, epoch);
+    if (has_labels) {
+        std::lock_guard<std::mutex> lk(g_label_mu);
+        g_label_overrides.prune(frame, epoch);
+    }
     if (has_live) {
         g_live.begin_frame(frame);
         g_live.commit_frame(frame);
@@ -296,13 +306,25 @@ bool read_at(const uint8_t* buf, size_t buf_sz, uint64_t off, T* out) {
     return true;
 }
 
+template <typename T>
+struct ScopedValue {
+    T& slot;
+    T prev;
+    explicit ScopedValue(T& s, T next) : slot(s), prev(s) { s = next; }
+    ~ScopedValue() { slot = prev; }
+    ScopedValue(const ScopedValue&) = delete;
+    ScopedValue& operator=(const ScopedValue&) = delete;
+};
+
 void KILN_CALL hk_game_ui_frame(void* sys10, void* p2) {
     FrameFn orig = g_orig_game_ui_frame;
     if (!orig) return;
-    const uintptr_t prev_sys10 = t_sys10;
-    t_sys10 = reinterpret_cast<uintptr_t>(sys10);
+    if (g_ready.load(std::memory_order_acquire) != 1) {
+        orig(sys10, p2);
+        return;
+    }
+    const ScopedValue<uintptr_t> sys10_guard(t_sys10, reinterpret_cast<uintptr_t>(sys10));
     orig(sys10, p2);
-    t_sys10 = prev_sys10;
 }
 
 void read_frame_context() {
@@ -364,17 +386,25 @@ void KILN_CALL hk_do_all(void* ui_state) {
         }
     }
 
+    struct DoAllGuard {
+        ~DoAllGuard() {
+            t_in_do_all = false;
+            t_cur.active = false;
+            t_saved_target = SavedTargetLabels{};
+        }
+    };
+
     read_frame_context();
     t_in_do_all = true;
     t_cur.active = false;
     t_saved_target = SavedTargetLabels{};
     g_live.begin_frame(frame);
 
-    orig(ui_state);
+    {
+        const DoAllGuard do_all_guard{};
+        orig(ui_state);
+    }
 
-    t_in_do_all = false;
-    t_cur.active = false;
-    t_saved_target = SavedTargetLabels{};
     const uint64_t epoch = g_epoch.load(std::memory_order_acquire);
     t_decisions.prune(frame, epoch);
     {
@@ -819,8 +849,7 @@ void KILN_CALL hk_draw_labels(const int64_t* timestamps, uint16_t align) {
         return;
     }
 
-    const ActiveLabelCall prev = t_lbl_call;
-    t_lbl_call = ActiveLabelCall{};
+    const ScopedValue<ActiveLabelCall> lbl_guard(t_lbl_call, ActiveLabelCall{});
     const uintptr_t ptr = reinterpret_cast<uintptr_t>(timestamps);
     const uint64_t frame = g_frame_counter.load(std::memory_order_acquire);
     const uint64_t epoch = g_epoch.load(std::memory_order_acquire);
@@ -843,7 +872,6 @@ void KILN_CALL hk_draw_labels(const int64_t* timestamps, uint16_t align) {
     }
 
     orig(timestamps, align);
-    t_lbl_call = prev;
 }
 
 void KILN_CALL on_label_text_call(KilnRegisters* r, void*) {

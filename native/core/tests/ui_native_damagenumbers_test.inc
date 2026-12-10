@@ -934,6 +934,114 @@ void native_damagenumbers_tests() {
     run_draw_labels_hooked(reinterpret_cast<const int64_t*>(target_ui2 + 0x228), 0);
     CHECK(g_frame_results[0].labels[0].drawn && g_frame_results[0].labels[0].text == "Critical",
           "subsequent vanilla crit clears prior custom override cleanly\n");
+
+    // 12. Idle UI ticks prune label overrides even when DoAllDamagePoints stops running
+    T->unsubscribe(h_lbl);
+    KilnHandle h_idle = 0;
+    CHECK(T->subscribe(
+              o1, 0,
+              [](const KilnUiDamageNumberEvent* ev, KilnUiDamageNumberEdit* ed, void*) {
+                  if (ev->game_instance_id != 805 && ev->game_instance_id != 806) return;
+                  ed->label_text_mask |= (1u << KILN_UI_DMG_LABEL_CRITICAL);
+                  ed->label_text_len[KILN_UI_DMG_LABEL_CRITICAL] = 5;
+                  std::memcpy(ed->label_text[KILN_UI_DMG_LABEL_CRITICAL], "IDLE!", 5);
+              },
+              nullptr, &h_idle) == KILN_OK,
+          "subscribe idle-prune + unwind test handler\n");
+    set_now_ns(5300000000LL);
+    DrawSpec d805{};
+    d805.game_instance_id = 805;
+    d805.hit_flags = 0x8u | 0x40u | 0x100u;
+    d805.has_healthbar = true;
+    d805.target_ui = target_ui2;
+    g_frame_draws = {d805};
+    run_one_frame();
+    run_draw_labels_hooked(reinterpret_cast<const int64_t*>(target_ui2 + 0x228), 0);
+    CHECK(g_frame_results[0].labels[0].drawn && g_frame_results[0].labels[0].text == "IDLE!",
+          "pre-idle label override active before DoAllDamagePoints pauses\n");
+    // Advance > kDecisionStaleFrames (240) UI ticks without DoAllDamagePoints
+    for (uint64_t tick = 1; tick <= damagenumbers::kDecisionStaleFrames + 5; ++tick) trigger_ui_tick(tick);
+    run_draw_labels_hooked(reinterpret_cast<const int64_t*>(target_ui2 + 0x228), 0);
+    CHECK(g_frame_results[0].labels[0].drawn && g_frame_results[0].labels[0].text == "Critical",
+          "idle UI ticks expire g_label_overrides cleanly without DoAllDamagePoints\n");
+
+    // 13. Unwind safety: exceptions inside GameUiFrame / DoAllDamagePoints restore t_sys10 and thread-local guards
+    {
+        auto throwing_frame = +[](void*, void*) {
+            auto hk_da = find_do_all_hook();
+            auto throwing_do_all = +[](void*) { throw std::runtime_error("do_all unwind"); };
+            for (auto& r : fake::raws)
+                if (r.target == kSymDoAll && r.original) *r.original = reinterpret_cast<void*>(throwing_do_all);
+            if (hk_da) hk_da(nullptr);
+        };
+        auto hk_frame = find_frame_hook();
+        for (auto& r : fake::raws)
+            if (r.target == kSymGameUiFrame && r.original) *r.original = reinterpret_cast<void*>(+throwing_frame);
+        bool caught = false;
+        try {
+            if (hk_frame) hk_frame(reinterpret_cast<void*>(g_sys10_ptr), nullptr);
+        } catch (const std::runtime_error&) {
+            caught = true;
+        }
+        CHECK(caught, "unwind test caught exception out of GameUiFrame/DoAllDamagePoints\n");
+
+        // Running hk_do_all directly outside GameUiFrame must see cleared t_sys10 (screen pos 0,0) and intact hooks
+        auto hk_da = find_do_all_hook();
+        for (auto& r : fake::raws)
+            if (r.target == kSymDoAll && r.original) *r.original = reinterpret_cast<void*>(&fake_game_do_all);
+        set_now_ns(5400000000LL);
+        DrawSpec d_after_unwind{};
+        d_after_unwind.game_instance_id = 806;
+        d_after_unwind.hit_flags = 0x8u | 0x40u | 0x100u;
+        d_after_unwind.has_healthbar = false;
+        g_frame_draws = {d_after_unwind};
+        if (hk_da) hk_da(nullptr);
+        KilnUiDamageNumberSnapshot snap_after[4]{};
+        for (auto& s : snap_after) s.size = sizeof s;
+        uint32_t snap_cnt = 0;
+        uint64_t snap_frame = 0;
+        CHECK(T->copy_live(snap_after, 4, &snap_cnt, &snap_frame) == KILN_OK && snap_cnt == 1,
+              "live snapshot works after DoAllDamagePoints unwind\n");
+        CHECK(snap_after[0].screen_x == 0.0f && snap_after[0].screen_y == 0.0f,
+              "GameUiFrame unwind clears stale t_sys10 so outside DoAll yields (0,0) screen pos\n");
+
+        // Normal frame afterward restores full screen projection and per-label styling
+        run_one_frame();
+        CHECK(T->copy_live(snap_after, 4, &snap_cnt, &snap_frame) == KILN_OK && snap_cnt == 1 &&
+                  snap_after[0].screen_x > 1.0f && g_frame_results[0].labels[0].text == "IDLE!",
+              "subsequent GameUiFrame works normally after unwind recovery\n");
+    }
+
+    // 14. Independent Hide + label override (number hidden, custom label text/color still applied)
+    T->unsubscribe(h_idle);
+    KilnHandle h_combo = 0;
+    CHECK(T->subscribe(
+              o1, 0,
+              [](const KilnUiDamageNumberEvent* ev, KilnUiDamageNumberEdit* ed, void*) {
+                  if (ev->game_instance_id != 807) return;
+                  ed->edit_flags |= KILN_UI_DMG_EDIT_HIDE;
+                  ed->label_text_mask |= (1u << KILN_UI_DMG_LABEL_CRITICAL);
+                  ed->label_color_mask |= (1u << KILN_UI_DMG_LABEL_CRITICAL);
+                  ed->label_text_len[KILN_UI_DMG_LABEL_CRITICAL] = 6;
+                  std::memcpy(ed->label_text[KILN_UI_DMG_LABEL_CRITICAL], "HIDDEN", 6);
+                  ed->label_rgba[KILN_UI_DMG_LABEL_CRITICAL] = 0x332211FFu;
+              },
+              nullptr, &h_combo) == KILN_OK,
+          "subscribe hide + retext/recolor label combo\n");
+    set_now_ns(5500000000LL);
+    DrawSpec d807{};
+    d807.game_instance_id = 807;
+    d807.hit_flags = 0x8u;
+    d807.has_healthbar = true;
+    d807.target_ui = target_ui2;
+    g_frame_draws = {d807};
+    run_one_frame();
+    run_draw_labels_hooked(reinterpret_cast<const int64_t*>(target_ui2 + 0x228), 0);
+    CHECK(!g_frame_results[0].drew && g_frame_results[0].labels[0].drawn &&
+              g_frame_results[0].labels[0].text == "HIDDEN" &&
+              g_frame_results[0].labels[0].obj_color == 0xFF112233u,
+          "number Hide = true does not suppress healthbar custom label text/color\n");
+    T->unsubscribe(h_combo);
 }
 
 }  // namespace dntest

@@ -121,7 +121,9 @@ inline bool layout_fits(const Layout& l) {
     if (l.obj_bits < 0 || l.obj_bits >= kMaxObjSpan) return false;
     if (l.color_bit == 0 || l.color_flag == 0) return false;
     if (l.sys_frame_arg <= 0 || l.sys_viewport < 0 || l.sys_viewport + 16 > kMaxSysSpan) return false;
-    if (l.sys_ppu < 0 || l.sys_ppu + 4 > kMaxSysSpan || l.sys_canvas_w < 0 || l.sys_canvas_h < 0) return false;
+    if (l.sys_ppu < 0 || l.sys_ppu + 4 > kMaxSysSpan || l.sys_canvas_w < 0 || l.sys_canvas_w + 4 > kMaxSysSpan ||
+        l.sys_canvas_h < 0 || l.sys_canvas_h + 4 > kMaxSysSpan)
+        return false;
     if (l.norm_duration_ns <= 0 || l.imm_duration_ns <= 0) return false;
     if (l.target_labels <= 0 || l.inst_healthbar <= 0) return false;
     if (l.inst_labels_stride != static_cast<int64_t>(sizeof(int64_t))) return false;

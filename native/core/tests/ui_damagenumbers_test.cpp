@@ -102,6 +102,12 @@ int main() {
         bad = l;
         bad.lbl_view = 0x400;
         CHECK(!dn::layout_fits(bad), "layout rejects out-of-range lbl_view");
+        bad = l;
+        bad.sys_canvas_w = dn::kMaxSysSpan - 2;
+        CHECK(!dn::layout_fits(bad), "layout rejects sys_canvas_w overflowing kMaxSysSpan");
+        bad = l;
+        bad.sys_canvas_h = dn::kMaxSysSpan - 2;
+        CHECK(!dn::layout_fits(bad), "layout rejects sys_canvas_h overflowing kMaxSysSpan");
     }
 
     {

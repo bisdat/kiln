@@ -1334,65 +1334,65 @@
           "ui/sys.canvas_h"
         ],
         "literals": [
-          "native/core/src/services/ui_native_damagenumbers.cpp:281 0x400 (HitEvent size bound for queued DamagePoint entry)",
-          "native/core/src/services/ui_native_damagenumbers.cpp:315 8 (Sys10 frame header nanosecond clock offset read inside DoAllDamagePoints)"
+          "native/core/src/services/ui_native_damagenumbers.cpp:291 0x400 (HitEvent size bound for queued DamagePoint entry)",
+          "native/core/src/services/ui_native_damagenumbers.cpp:337 8 (Sys10 frame header nanosecond clock offset read inside DoAllDamagePoints)"
         ]
       },
       "hooks": [
         {
           "symbol": "ui/GameUiFrame",
           "mode": "observe",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:889"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:917"
         },
         {
           "symbol": "ui/DoAllDamagePoints",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:898"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:926"
         },
         {
           "symbol": "ui/DrawDamageLabels",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:906"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:934"
         },
         {
           "symbol": "ui/DmgBeforeLabelStamps",
           "mode": "observe",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:915"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:943"
         },
         {
           "symbol": "ui/DmgNumberAfterAnim",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:917"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:945"
         },
         {
           "symbol": "ui/DmgValAfterFormat",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:918"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:946"
         },
         {
           "symbol": "ui/DmgValAfterTextLine",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:919"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:947"
         },
         {
           "symbol": "ui/DmgImmuneTextCall",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:921"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:949"
         },
         {
           "symbol": "ui/DmgImmuneDrawCall",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:922"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:950"
         },
         {
           "symbol": "ui/DmgLabelTextCall",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:923"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:951"
         },
         {
           "symbol": "ui/DmgLabelDrawCall",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:924"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:952"
         }
       ],
       "writes": [
@@ -1401,7 +1401,7 @@
           "via": [
             "ui/DmgNumberAfterAnim"
           ],
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:708"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:738"
         },
         {
           "what": "writes custom GameText view (UTF-8 ptr, len, FNV) to the formatted number buffer, Immune text view, or hit-label text view, and overrides NativeTextLine colour bits, flags, ABGR fill colour, and outline alpha",
@@ -1422,7 +1422,7 @@
             "ui/dmg.lbl_fnv",
             "ui/dmg.lbl_text_obj"
           ],
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:730"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:760"
         }
       ],
       "api": [
@@ -1441,10 +1441,10 @@
       "evidence": [
         "sigdb/symbols/client.d/ui-damage-numbers.json:1",
         "sigdb/symbols/client.d/sites-ui-core-client.json:1",
-        "native/core/src/services/ui_native_damagenumbers.cpp:193-283",
-        "native/core/src/services/ui_native_damagenumbers.cpp:308-334",
-        "native/core/src/services/ui_native_damagenumbers.cpp:510-867",
-        "native/core/src/services/ui_native_damagenumbers.cpp:889-927",
+        "native/core/src/services/ui_native_damagenumbers.cpp:203-293",
+        "native/core/src/services/ui_native_damagenumbers.cpp:330-356",
+        "native/core/src/services/ui_native_damagenumbers.cpp:540-897",
+        "native/core/src/services/ui_native_damagenumbers.cpp:917-955",
         "native/services/ui/tests/ui_damagenumbers_sigdb_test.py:1-231"
       ],
       "confidence": "guess",
