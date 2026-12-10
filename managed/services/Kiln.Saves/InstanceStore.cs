@@ -920,6 +920,7 @@ internal sealed partial class InstanceStore
         _matching = true;
         _windowCounted = false;
         _windowEnd = 0;
+        _resolveCursor = 0;  // a world load starts the holders' turn order at the first one (never reset within a session)
         foreach (var h in _holders)
         {
             h.MissCounted = h.FindUnavailable = false;
