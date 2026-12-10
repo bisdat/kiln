@@ -356,6 +356,34 @@ void blocks_self_conflict_suppression() {
     check(store_put(MOD_LL, next_code_seq(), 1, 1, 0, -1, LOGS, 4, vfx2, "code"), "put code");
     flush();
     check(!store_conflicts().empty(), "same-mod pack vs code disagreement is STILL reported");
+
+    // 5. Same mod's pack under its own blocks:<mod> rule (a data pack against a data file, no clone definition between them): reported.
+    fresh();
+    set_owner_label(PACK_LL, "pack living-larder");
+    set_owner_label(BLOCKS, "blocks:living-larder");
+    check(store_put(PACK_LL, kPackSeq, 1, 1, 0, -1, LOGS, 4, vfx1, "content/a.json"), "put pack under blocks");
+    check(store_put(BLOCKS, next_code_seq(), 1, 1, 0, -1, LOGS, 4, vfx2, "blocks of living-larder"), "put blocks over pack");
+    flush();
+    check(!store_conflicts().empty(), "same-mod pack vs blocks:<mod> disagreement is STILL reported");
+
+    // 6. A mod's blocks:<mod> rule over ANOTHER mod's clone definition: reported, whichever wins.
+    fresh();
+    set_owner_label(DEFS, "gamedata definitions");
+    set_owner_label(BLOCKS, "blocks:living-larder");
+    set_owner_label(KIND, "blocks:other-mod:kind:icebox");
+    {
+        LayerModScope scope("other-mod");
+        check(store_put(DEFS, next_code_seq(), 1, 1, 0, -1, LOGS, 4, zero, "blocks/crate.json"), "put other mod's def");
+    }
+    check(store_put(BLOCKS, next_code_seq(), 1, 1, 0, -1, LOGS, 4, vfx1, "blocks of living-larder"), "put living-larder rule over it");
+    flush();
+    check(store_conflicts().size() == 1, "blocks:<mod> over another mod's clone definition is a conflict");
+    // and the other mod's own kind plan on top of that: its definition no longer conflicts, living-larder's rule still does
+    check(store_put(KIND, next_code_seq(), 1, 1, 0, -1, LOGS, 4, vfx2, "blocks of other-mod"), "put other mod's kind rule on top");
+    flush();
+    const auto mixed = store_conflicts();
+    check(mixed.size() == 1 && mixed[0].loser.find("living-larder") != std::string::npos,
+          "the winner's own definition is no conflict; the other mod's layer under it is");
 }
 
 // a prepared turn (store_put_prepared_many) puts each layer in its band, the registry's two layers of a slot side by side
