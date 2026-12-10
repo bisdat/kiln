@@ -95,7 +95,12 @@ public sealed class VillagerFightTests
         public EntityId Target(EntityId v) => EntityId.None;
         public int Level(EntityId v) => 1;
         public void WhenRetired(ModContext mod, Action retired) => Retired[mod] = retired;
-        public void Post(KilnEvent e) => Events.Add(e);
+        public Action<KilnEvent>? OnPost;
+        public void Post(KilnEvent e)
+        {
+            Events.Add(e);
+            OnPost?.Invoke(e);
+        }
         public void Warn(string text) => Calls.Add("warn " + text);
 
         public VillagerFights? Fights;
@@ -821,6 +826,99 @@ public sealed class VillagerFightTests
         Assert.Equal(392, (int)System.Runtime.InteropServices.Marshal.OffsetOf<VillagerAnimStateNative.Table>(nameof(VillagerAnimStateNative.Table.AnimStateSet)));
         Assert.Equal(400, (int)System.Runtime.InteropServices.Marshal.OffsetOf<VillagerAnimStateNative.Table>(nameof(VillagerAnimStateNative.Table.AnimStateGet)));
         Assert.Equal(408, (int)System.Runtime.InteropServices.Marshal.OffsetOf<VillagerAnimStateNative.Table>(nameof(VillagerAnimStateNative.Table.AnimStateStatus)));
+    }
+
+    [Fact]
+    public void RecoverCompletesSwitchBeforePostingRecoveredEventAndAllowsReentrantOrderOrStand()
+    {
+        var (g, f, mod) = Setup();
+        var recover = new VillagerFightOptions { Downed = VillagerDownedPolicy.Default with { Duration = TimeSpan.FromSeconds(10), Then = VillagerDownedOutcome.Recover } };
+        Assert.True(f.Fight(V(Gunther), new VillagerFightOrder.Escort(Player), recover, mod).Ok);
+
+        // 1. Escort -> Downed -> Recover: inside VillagerRecoveredEvent, Mode is already Fighting and brain/combat/escort are applied.
+        f.OnDowned(Gunther, Vukah);
+        g.Calls.Clear();
+        var eventsBefore = g.Events.Count;
+        VillagerCombatMode? modeInRecovered = null;
+        bool brainAlreadyOn = false, escortAlreadyApplied = false;
+        g.OnPost = ev =>
+        {
+            if (ev is VillagerRecoveredEvent)
+            {
+                modeInRecovered = f.Get(Gunther)?.Mode;
+                brainAlreadyOn = g.Calls.Contains("brain on");
+                escortAlreadyApplied = g.Calls.Contains($"escort {Player} 4 40");
+            }
+        };
+        f.OnUp(Gunther, VillagerDownedOutcome.Recover);
+        Assert.Equal(VillagerCombatMode.Fighting, modeInRecovered);
+        Assert.True(brainAlreadyOn);
+        Assert.True(escortAlreadyApplied);
+        Assert.True(g.Calls.IndexOf("downed pose None") < g.Calls.IndexOf("brain on"));
+        Assert.True(g.Calls.IndexOf("brain on") < g.Calls.IndexOf($"escort {Player} 4 40"));
+        var emitted = g.Events.Skip(eventsBefore).ToList();
+        Assert.Equal(2, emitted.Count);
+        Assert.IsType<VillagerRecoveredEvent>(emitted[0]);
+        var ch = Assert.IsType<VillagerCombatChangedEvent>(emitted[1]);
+        Assert.Equal((VillagerCombatMode.Downed, VillagerCombatMode.Fighting, VillagerCombatChange.Recovered), (ch.From, ch.To, ch.Reason));
+
+        // 2. Re-entrant Fight (style swap / re-escort) inside VillagerRecoveredEvent succeeds instead of being refused as Downed.
+        f.OnDowned(Gunther, Vukah);
+        VillagerCombatResult? reentrantFight = null;
+        g.OnPost = ev =>
+        {
+            if (ev is VillagerRecoveredEvent)
+                reentrantFight = f.Fight(V(Gunther), new VillagerFightOrder.Escort(Player), recover with { Style = VillagerFightStyle.DualDaggers }, mod);
+        };
+        f.OnUp(Gunther, VillagerDownedOutcome.Recover);
+        Assert.True(reentrantFight?.Ok, reentrantFight?.Reason);
+        Assert.Equal(VillagerFightStyle.DualDaggers, f.Get(Gunther)!.Style);
+        Assert.Equal(VillagerCombatMode.Fighting, f.Get(Gunther)!.Mode);
+
+        // 3. Re-entrant Stand inside VillagerRecoveredEvent cleanly leaves villager Civilian without turning brain back on or posting a stale Recovered change.
+        f.OnDowned(Gunther, Vukah);
+        g.Calls.Clear();
+        eventsBefore = g.Events.Count;
+        g.OnPost = ev =>
+        {
+            if (ev is VillagerRecoveredEvent)
+                Assert.True(f.Stand(Gunther, mod).Ok);
+        };
+        f.OnUp(Gunther, VillagerDownedOutcome.Recover);
+        Assert.Null(f.Get(Gunther));
+        Assert.True(g.Calls.LastIndexOf("brain off") > g.Calls.LastIndexOf("brain on"));
+        Assert.Contains("worker on", g.Calls);
+        emitted = g.Events.Skip(eventsBefore).ToList();
+        Assert.DoesNotContain(emitted.OfType<VillagerCombatChangedEvent>(), c => c.Reason == VillagerCombatChange.Recovered);
+        Assert.Contains(emitted.OfType<VillagerCombatChangedEvent>(), c => c.Reason == VillagerCombatChange.Stand);
+
+        // 4. Stand -> Fight after recovery re-engages brain and escort cleanly.
+        g.OnPost = null;
+        g.Calls.Clear();
+        Assert.True(f.Fight(V(Gunther), new VillagerFightOrder.Escort(Player), recover, mod).Ok);
+        Assert.Equal(VillagerCombatMode.Fighting, f.Get(Gunther)!.Mode);
+        Assert.Contains("brain on", g.Calls);
+        Assert.Contains($"escort {Player} 4 40", g.Calls);
+
+        // 5. GoHome completes Forget before VillagerRecoveredEvent, so re-enlisting inside the handler succeeds.
+        f.OnDowned(Gunther, Vukah);
+        eventsBefore = g.Events.Count;
+        VillagerCombatResult? reEnlist = null;
+        g.OnPost = ev =>
+        {
+            if (ev is VillagerRecoveredEvent r && r.Outcome == VillagerDownedOutcome.GoHome)
+            {
+                Assert.Null(f.Get(Gunther));
+                reEnlist = f.Fight(V(Gunther), new VillagerFightOrder.Escort(Player), recover, mod);
+            }
+        };
+        f.OnUp(Gunther, VillagerDownedOutcome.GoHome);
+        Assert.True(reEnlist?.Ok, reEnlist?.Reason);
+        Assert.Equal(VillagerCombatMode.Fighting, f.Get(Gunther)!.Mode);
+        // no stale Downed -> Civilian change after the handler's new order: the last change says he is fighting
+        var changes = g.Events.Skip(eventsBefore).OfType<VillagerCombatChangedEvent>().ToList();
+        Assert.DoesNotContain(changes, c => c.Reason == VillagerCombatChange.Recovered);
+        Assert.Equal((VillagerCombatMode.Fighting, VillagerCombatChange.Order), (changes[^1].To, changes[^1].Reason));
     }
 }
 
