@@ -1,7 +1,1 @@
 #nullable enable
-Kiln.UiDraw.ColorPicker(string! id, ref Kiln.Color color, System.ReadOnlySpan<Kiln.Color> swatches = default(System.ReadOnlySpan<Kiln.Color>), float size = 0) -> bool
-static Kiln.Ui.Tooltip.AddInstanceLines(Kiln.ItemId item, Kiln.UiTooltipLinesProvider! provider, Kiln.TooltipPlace place = Kiln.TooltipPlace.End) -> Kiln.UiValueRegistration!
-static Kiln.Ui.Tooltip.AddInstanceLines(Kiln.UiTooltipLinesProvider! provider, Kiln.TooltipPlace place = Kiln.TooltipPlace.End) -> Kiln.UiValueRegistration!
-static Kiln.Ui.Tooltip.AddInstanceValues(Kiln.ItemId item, Kiln.UiTooltipValuesProvider! provider) -> Kiln.UiValueRegistration!
-static Kiln.Ui.Tooltip.AddInstanceValues(Kiln.UiTooltipValuesProvider! provider) -> Kiln.UiValueRegistration!
-static Kiln.Ui.Values.InstanceItemBar(Kiln.ItemId item, Kiln.UiBarProvider! provider) -> Kiln.UiValueRegistration!

@@ -780,6 +780,8 @@ Kiln.TestKit.FakeUiItem.InventoryPage.get -> uint
 Kiln.TestKit.FakeUiItem.InventoryPage.init -> void
 Kiln.TestKit.FakeUiItem.Item.get -> uint
 Kiln.TestKit.FakeUiItem.Item.init -> void
+Kiln.TestKit.FakeUiItem.ServerEntity.get -> uint
+Kiln.TestKit.FakeUiItem.ServerEntity.init -> void
 Kiln.TestKit.FakeUiItem.SlotIndex.get -> byte
 Kiln.TestKit.FakeUiItem.SlotIndex.init -> void
 Kiln.TestKit.FakeUiItem.UnitsPerCharge.get -> uint
