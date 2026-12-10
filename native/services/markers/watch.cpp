@@ -30,6 +30,7 @@ Watches::Watches() {
     for (uint32_t i = 0; i < kLeasesTotal; ++i) free_leases_[i] = kLeasesTotal - 1 - i;
     free_lease_count_ = kLeasesTotal;
     for (auto& f : filter_) f.store(0, std::memory_order_relaxed);
+    for (auto& lk : live_kind_) lk.store(0, std::memory_order_relaxed);
     // sized once: inserts made by captures do not rehash
     by_serial_.reserve(kWatchSlots * 2);
     by_entity_.reserve(kWatchSlots * 2);
@@ -44,6 +45,7 @@ void Watches::end_slot(Slot& s) {
     s.live = false;
     s.reason = KILN_MARKER_ANCHOR_ENDED;
     filter_[s.entity & kFilterMask].fetch_sub(1, std::memory_order_seq_cst);
+    live_kind_[s.kind].fetch_sub(1, std::memory_order_seq_cst);
     live_.fetch_sub(1, std::memory_order_seq_cst);
     ended_.fetch_add(1, std::memory_order_relaxed);
 }
@@ -58,6 +60,7 @@ void Watches::maybe_free(uint32_t index) {
     if (!s.serial || s.leases || s.refs) return;
     if (s.live) {
         filter_[s.entity & kFilterMask].fetch_sub(1, std::memory_order_seq_cst);
+        live_kind_[s.kind].fetch_sub(1, std::memory_order_seq_cst);
         live_.fetch_sub(1, std::memory_order_seq_cst);
     }
     by_serial_.erase(s.serial);
@@ -195,6 +198,7 @@ uint32_t Watches::begin(KilnOwner owner, uint32_t kind, uint64_t epoch, uint32_t
     s.live = true;
     // watched from here on, before the read: a structural attempt meanwhile ends it and finish sees that
     filter_[entity & kFilterMask].fetch_add(1, std::memory_order_seq_cst);
+    live_kind_[kind].fetch_add(1, std::memory_order_seq_cst);
     live_.fetch_add(1, std::memory_order_seq_cst);
     by_serial_[s.serial] = index;
     by_entity_[key(epoch, entity)] = index;

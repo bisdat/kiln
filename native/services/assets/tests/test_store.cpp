@@ -1205,6 +1205,42 @@ int main() {
     op_revert_owner(91);
     texture_fixture::types() = saved_types;
 
+    // 16. Lock-free resource hook mask and out-of-lock sync callback (lazy resource hooks).
+    {
+        static std::atomic<int> sync_calls{0};
+        static std::atomic<uint8_t> last_mask{0};
+        set_res_hooks_sync(+[]() {
+            // Must run outside g_mu: store_status_json() takes g_mu.
+            (void)store_status_json();
+            last_mask.store(g_res_hook_mask.load(std::memory_order_acquire));
+            sync_calls.fetch_add(1);
+        });
+        const int before_sync = sync_calls.load();
+        const Key ov = key("99999999-aaaa-bbbb-cccc-dddddddddddd", other_type);
+        g_game[ov] = {777, "GAME-OV"};
+        const KilnAssetKey ov_k = ak(ov);
+        const char ov_bytes[] = "OVERRIDE";
+        check(op_resource_put(92, &ov_k, ov_bytes, sizeof ov_bytes - 1, KILN_ASSET_PUT_OVERRIDE) == KILN_OK,
+              "hook mask: override put succeeds");
+        check((g_res_hook_mask.load() & kResHookHandles) != 0, "hook mask: handles bit set on active override");
+        const Key nw = key("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", other_type);
+        const KilnAssetKey nw_k = ak(nw);
+        const char nw_bytes[] = "NEWRES";
+        check(op_resource_put(92, &nw_k, nw_bytes, sizeof nw_bytes - 1, 0) == KILN_OK,
+              "hook mask: new resource put succeeds");
+        check((g_res_hook_mask.load() & (kResHookNew | kResHookHandles | kResHookEverNew)) ==
+                  (kResHookNew | kResHookHandles | kResHookEverNew),
+              "hook mask: new + handles + ever_new bits set on new resource");
+        check(op_resource_remove(92, &nw_k) == KILN_OK, "hook mask: remove new resource");
+        check((g_res_hook_mask.load() & kResHookNew) == 0 && (g_res_hook_mask.load() & kResHookHandles) != 0 &&
+                  (g_res_hook_mask.load() & kResHookEverNew) != 0,
+              "hook mask: new bit clears when new resource removed while override stays");
+        check(op_resource_remove(92, &ov_k) == KILN_OK, "hook mask: remove override");
+        check(sync_calls.load() > before_sync && last_mask.load() == g_res_hook_mask.load(),
+              "hook mask: sync callback ran outside g_mu and observed final mask");
+        set_res_hooks_sync(nullptr);
+    }
+
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

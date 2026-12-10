@@ -111,6 +111,8 @@
 
 #include "emf/emf.hpp"
 #include "emf_internal.h"
+#include "game_functions/content.g.h"
+#include "game_functions/world.g.h"
 #include "fork_child.h"
 
 // what conformance/host_pe/windows.h and safetyhook.hpp read (this binary has no exe image of its own)
@@ -293,12 +295,44 @@ const void* KILN_CALL k_service(KilnStr name, uint32_t) {
 KilnResult KILN_CALL k_build_info(KilnBuildInfo*) { return KILN_ERR_UNAVAILABLE; }
 
 KilnApi g_kapi{};
+KilnGateFunctionsApi g_gf_api{};
 
 // the game's reflection record of a keen type: its size at the "settings/type.size" offset
 alignas(16) uint8_t g_type_record[0x100];
 uintptr_t type_by_hash(uint32_t hash) { return hash == kHashTemplate ? reinterpret_cast<uintptr_t>(g_type_record) : 0; }
 uint8_t g_tpl_data[32] = {9};
 void* fake_get_template(uintptr_t, uint32_t hash, uint32_t entity) { return hash == kHashTemplate && entity == 42 ? g_tpl_data : nullptr; }
+
+uint32_t KILN_CALL f_gf_state(uint32_t id) {
+    namespace gf = kiln::gate::functions;
+    const char* sym = nullptr;
+    if (id == gf::world::getComponent::kStableId) sym = "GetComponent";
+    else if (id == gf::world::getTemplateComponent::kStableId) sym = "GetTemplateComponent";
+    else if (id == gf::content::typeByHash::kStableId) sym = "settings/TypeByHash";
+    return (sym && g_symbols.count(sym)) ? KILN_GF_STATE_RESOLVED : KILN_GF_STATE_UNRESOLVED;
+}
+KilnResult KILN_CALL f_gf_call(KilnOwner, uint32_t id, KilnCallFrame* f) {
+    namespace gf = kiln::gate::functions;
+    if (f_gf_state(id) != KILN_GF_STATE_RESOLVED) return KILN_ERR_UNAVAILABLE;
+    if (id == gf::world::getComponent::kStableId) {
+        auto* out = reinterpret_cast<Slice*>(static_cast<uintptr_t>(f->gpr[0]));
+        fake_get_component(out, static_cast<uintptr_t>(f->gpr[1]),
+                           static_cast<uint32_t>(f->gpr[2]), static_cast<uint32_t>(f->gpr[3]));
+        f->rax = f->gpr[0];
+        return KILN_OK;
+    }
+    if (id == gf::world::getTemplateComponent::kStableId) {
+        void* r = fake_get_template(static_cast<uintptr_t>(f->gpr[0]),
+                                    static_cast<uint32_t>(f->gpr[1]), static_cast<uint32_t>(f->gpr[2]));
+        f->rax = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(r));
+        return KILN_OK;
+    }
+    if (id == gf::content::typeByHash::kStableId) {
+        f->rax = static_cast<uint64_t>(type_by_hash(static_cast<uint32_t>(f->gpr[0])));
+        return KILN_OK;
+    }
+    return KILN_ERR_UNAVAILABLE;
+}
 
 bool logged(const std::string& needle) {
     for (const auto& l : g_lines)
@@ -344,6 +378,11 @@ struct Fixture {
         g_kapi.service = &k_service;
         g_kapi.build_info = &k_build_info;
         g_api = &g_kapi;
+        g_gf_api = {};
+        g_gf_api.header = {sizeof g_gf_api, KILN_GATE_FUNCTIONS_VERSION};
+        g_gf_api.state = &f_gf_state;
+        g_gf_api.call = &f_gf_call;
+        kiln::gate::functions::bind(&g_gf_api);
         mod.id = "emf_tests";
         mod.owner = 42;
         sample_mod.id = "sample";
@@ -353,7 +392,10 @@ struct Fixture {
         fill_core(&table);
         fill_hooks(&table);
     }
-    ~Fixture() { g_api = nullptr; }
+    ~Fixture() {
+        kiln::gate::functions::bind(nullptr);
+        g_api = nullptr;
+    }
     // a world's storage as the constants say: kind, tick, tick period
     static void plant_clock(uint8_t* world, uint8_t kind, uint32_t tick, int64_t period) {
         put<uint8_t>(world, g_layout.storage + g_layout.kind, kind);

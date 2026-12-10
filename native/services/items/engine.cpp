@@ -1718,11 +1718,8 @@ bool read_fuel(uintptr_t world, void* attributes, KilnEntity entity, int32_t* cu
 }
 
 void abandon_tx(uint8_t* tx) {
-    __try {
-        gf::items::inventoryRollback::call(items_owner(), tx);
-        gf::items::inventoryFreeArrays::call(items_owner(), tx);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
+    (void)gf::items::inventoryRollback::call(items_owner(), tx);
+    (void)gf::items::inventoryFreeArrays::call(items_owner(), tx);
 }
 
 void tx_op_list(const uint8_t* tx, const uint8_t** ops, uint64_t* count) {
@@ -2717,10 +2714,10 @@ static bool give_equip_fault_cleanup(const GiveEquipTxState& state, uint8_t* tx,
                                      unsigned long code) {
     // A preflight fault has no transaction. A commit may have already queued instances: never roll it back.
     if (state.constructed && !state.finalizing) {
-        __try { gf::items::inventoryRollback::call(items_owner(), tx); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        (void)gf::items::inventoryRollback::call(items_owner(), tx);
     }
     if (state.constructed && !state.freeing) {
-        __try { gf::items::inventoryFreeArrays::call(items_owner(), tx); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        (void)gf::items::inventoryFreeArrays::call(items_owner(), tx);
     }
     result->status=KILN_ITEMS_UNAVAILABLE;
     std::snprintf(result->message,sizeof result->message,

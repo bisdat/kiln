@@ -282,8 +282,7 @@ bool create_holder(const Access& a, uint32_t player, uint32_t slots, Holder* out
         return false;
     };
     result.stage = HolderStage::Preconditions;
-    if (!S.structural_gate || !gf::items::createEntity::is_resolved() || !gf::spawn::destroyEntity::is_resolved() ||
-        !S.server_world || !a.storage || !player || !slots || slots > KIS_MAX_SLOTS)
+    if (!S.structural_gate || !S.server_world || !a.storage || !player || !slots || slots > KIS_MAX_SLOTS)
         return failed();
     // items/CreateEntity takes the World and finds the entity storage itself: hand it the live server World that owns
     // this storage, never the storage (#135) and never another world's.
@@ -342,7 +341,7 @@ bool create_holder(const Access& a, uint32_t player, uint32_t slots, Holder* out
     return true;
 }
 static bool destroy_holder_impl(const Access& a, const Holder* h, HolderCleanup* result) {
-    if (!S.structural_gate || !S.structural_gate() || !gf::spawn::destroyEntity::is_resolved())
+    if (!S.structural_gate || !S.structural_gate())
         return false;
     // Cleanup is only for exact native holders, never a player or a player's own Generic pages.
     if (!h || h->entity <= kMaxPlayer || h->entity == UINT32_MAX)
@@ -410,7 +409,7 @@ bool insert_record(const Access& a, const Holder& h, const KilnStorageRecord& in
     if (record.slot != input.slot || record.item != input.item || record.count != input.count)
         return false;
     uint8_t memory[56]{};
-    if (!gf::items::recordRead::is_resolved() || !read_record(input.data, input.length, memory))
+    if (!read_record(input.data, input.length, memory))
         return false;
     if (record.slot >= h.slots || record.slot >= h.pages.size() * 8) {
         *reason = KIS_QUARANTINE_SLOT;
@@ -505,7 +504,7 @@ bool insert_record(const Access& a, const Holder& h, const KilnStorageRecord& in
     return true;
 }
 bool freeze_holder(const Holder& h, void* attrs, void* bindings, EntityRef* ref, Entry* out) {
-    if (!gf::items::recordFromStack::is_resolved() || !gf::items::recordWrite::is_resolved() || !ref || !ref->world)
+    if (!ref || !ref->world)
         return false;
     const uintptr_t world = ref->world; // the game's own reference names the World (characters/CapturesDone)
     out->records.clear();
@@ -551,7 +550,7 @@ bool freeze_holder(const Holder& h, void* attrs, void* bindings, EntityRef* ref,
     return true;
 }
 bool clear_holder_references(uintptr_t world, uint32_t player, const Holder& h) {
-    if (!S.structural_gate || !S.structural_gate() || !gf::items::writeComponentTick::is_resolved())
+    if (!S.structural_gate || !S.structural_gate())
         return false;
     return clear_holder_references_guarded(world, player, h.pages.data(), h.pages.size());
 }

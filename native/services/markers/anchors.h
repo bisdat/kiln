@@ -100,6 +100,10 @@ public:
         uint64_t serials = 0, handles = 0, ended = 0;
     };
     Counts counts() const;
+    uint32_t live_count() const noexcept { return live_.load(std::memory_order_acquire); }
+    uint32_t live_count(uint32_t kind) const noexcept {
+        return kind < KILN_WORLD_KINDS ? live_kind_[kind].load(std::memory_order_acquire) : 0u;
+    }
 
 private:
     struct Slot {
@@ -142,6 +146,7 @@ private:
     uint32_t refs_ = 0;
     // The observers' lock-free test: live slots, and per low 16 bits of an entity id the live slots with such an id.
     std::atomic<uint32_t> live_{0};
+    std::atomic<uint32_t> live_kind_[KILN_WORLD_KINDS];
     std::atomic<uint64_t> ended_{0};
     std::atomic<uint16_t> filter_[65536];
 };

@@ -46,6 +46,27 @@ const char* world_name(uint32_t kind) { return kind == KILN_WORLD_CLIENT ? "clie
 // destructors would have run. Allocated once at load.
 Watches& g_w = *new Watches;
 
+// Subscriptions live on the heap so static destructors never race process teardown.
+struct AnchorSubs {
+    gf::Subscription create_after;
+    gf::Subscription create_before;
+    gf::Subscription destroy_before;
+    gf::Subscription net_create;
+};
+AnchorSubs& subs() {
+    static auto* s = new AnchorSubs;
+    return *s;
+}
+std::mutex g_subs_mu;
+uint32_t g_capture_inflight = 0;
+uint32_t g_client_capture_inflight = 0;
+std::atomic<bool> g_common_armed{false};
+std::atomic<bool> g_net_armed{false};
+
+bool sync_anchor_subs_locked(uint32_t* failed_kind = nullptr, const char** failed_why = nullptr);
+bool sync_anchor_subs(uint32_t* failed_kind = nullptr, const char** failed_why = nullptr);
+void maybe_disarm_anchor_subs();
+
 struct Resolved {
     bool has_get_component = false;
     bool has_create = false;
@@ -144,8 +165,71 @@ void lower(uint32_t kind, const char* why) {
     if (!g_on[kind].exchange(false)) return;
     if (kind == KILN_WORLD_CLIENT && g.sw) g.sw->anchors_client.store(false);
     g_w.end_all(kind);
+    maybe_disarm_anchor_subs();
     report(row_of(kind), KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, why);
     logf(KILN_LOG_WARN, "markers: %s is off: %s; followed markers there show AnchorEnded, fixed markers keep working", row_of(kind), why);
+}
+
+bool sync_anchor_subs_locked(uint32_t* failed_kind, const char** failed_why) {
+    AnchorSubs& s = subs();
+    const bool server_on = g_on[KILN_WORLD_SERVER].load(std::memory_order_acquire);
+    const bool client_on = g_on[KILN_WORLD_CLIENT].load(std::memory_order_acquire);
+    const bool want_common = (server_on || client_on) && (g_lab || g_capture_inflight > 0 || g_w.live_count() > 0);
+    const bool want_net = client_on && (g_lab || g_client_capture_inflight > 0 || g_w.live_count(KILN_WORLD_CLIENT) > 0);
+
+    if (want_common && !s.create_after) {
+        // Subscribe after before before on paired hooks.
+        auto s_ca = gf::spawn::createEntity::after(g.owner, &on_create_after, 0, 0, "spawn/CreateEntity");
+        auto s_cb = s_ca.ok() ? gf::spawn::createEntity::before(g.owner, &on_create_before, 0, 0, "spawn/CreateEntity")
+                              : gf::Subscription{};
+        auto s_db = s_cb.ok() ? gf::spawn::destroyEntity::before(g.owner, &on_destroy_before, 0, 0, "spawn/DestroyEntity")
+                              : gf::Subscription{};
+        if (!s_ca.ok() || !s_cb.ok() || !s_db.ok()) {
+            s_db.reset();
+            s_cb.reset();
+            s_ca.reset();
+            if (failed_kind) *failed_kind = KILN_WORLD_KINDS;  // both worlds
+            if (failed_why) *failed_why = "the create/destroy observers could not be installed (refused)";
+            return false;
+        }
+        s.create_after = std::move(s_ca);
+        s.create_before = std::move(s_cb);
+        s.destroy_before = std::move(s_db);
+        g_common_armed.store(true, std::memory_order_release);
+    } else if (!want_common && (s.create_after || s.create_before || s.destroy_before)) {
+        // Unsubscribe before before after on paired hooks.
+        s.destroy_before.reset();
+        s.create_before.reset();
+        s.create_after.reset();
+        g_common_armed.store(false, std::memory_order_release);
+    }
+
+    if (want_net && !s.net_create) {
+        auto s_net = gf::net::createEntityReader::tap_templateCall::observe(g.owner, &on_net_create, 100, 0, "net/CreateTemplateCall");
+        if (!s_net.ok()) {
+            if (failed_kind) *failed_kind = KILN_WORLD_CLIENT;
+            if (failed_why) *failed_why = "the network create observer could not be installed (refused)";
+            return false;
+        }
+        s.net_create = std::move(s_net);
+        g_net_armed.store(true, std::memory_order_release);
+    } else if (!want_net && s.net_create) {
+        s.net_create.reset();
+        g_net_armed.store(false, std::memory_order_release);
+    }
+    return true;
+}
+
+bool sync_anchor_subs(uint32_t* failed_kind, const char** failed_why) {
+    std::lock_guard lock(g_subs_mu);
+    return sync_anchor_subs_locked(failed_kind, failed_why);
+}
+
+void maybe_disarm_anchor_subs() {
+    if (g_lab) return;
+    const bool drop_common = g_common_armed.load(std::memory_order_acquire) && g_w.live_count() == 0;
+    const bool drop_net = g_net_armed.load(std::memory_order_acquire) && g_w.live_count(KILN_WORLD_CLIENT) == 0;
+    if (drop_common || drop_net) (void)sync_anchor_subs();
 }
 
 bool control_file(const char* leaf) {
@@ -206,7 +290,10 @@ TransformRead capture_read(uint32_t kind, uint32_t entity, void* ctx) {
 uint32_t store_acquire(KilnOwner owner, uint32_t kind, KilnMarkerAnchor lease, uint64_t* serial, char* why, size_t cap, void*) {
     return g_w.retain(owner, kind, lease, serial, why, cap);
 }
-void store_release(uint64_t serial, void*) { g_w.drop(serial); }
+void store_release(uint64_t serial, void*) {
+    g_w.drop(serial);
+    maybe_disarm_anchor_subs();
+}
 
 uint32_t count_threads(uint32_t* other) {
     uint32_t n = 0, o = 0;
@@ -365,38 +452,28 @@ void anchors_ready() {
         why[KILN_WORLD_CLIENT] = "the game's render transform layout is not the checked one: " + w;
     else
         ok[KILN_WORLD_CLIENT] = true;
-    // the observers: one create pair (after before before) and one destroy before-sub serve both worlds; the network create tap serves the client's
-    if (ok[KILN_WORLD_SERVER] || ok[KILN_WORLD_CLIENT]) {
-        auto s_ca = gf::spawn::createEntity::after(g.owner, &on_create_after, 0, 0, "spawn/CreateEntity");
-        auto s_cb = s_ca.ok() ? gf::spawn::createEntity::before(g.owner, &on_create_before, 0, 0, "spawn/CreateEntity")
-                              : gf::Subscription{};
-        auto s_db = s_cb.ok() ? gf::spawn::destroyEntity::before(g.owner, &on_destroy_before, 0, 0, "spawn/DestroyEntity")
-                              : gf::Subscription{};
-        if (!s_ca.ok() || !s_cb.ok() || !s_db.ok()) {
-            const std::string e = "the create/destroy observers could not be installed (refused)";
-            s_db.reset();
-            s_cb.reset();
-            s_ca.reset();
-            for (uint32_t k : {static_cast<uint32_t>(KILN_WORLD_SERVER), static_cast<uint32_t>(KILN_WORLD_CLIENT)})
-                if (ok[k]) ok[k] = false, reason[k] = KILN_CAP_REASON_FAULTED, why[k] = e;
-        } else {
-            (void)s_ca.detach();
-            (void)s_cb.detach();
-            (void)s_db.detach();
-        }
-    }
-    if (ok[KILN_WORLD_CLIENT]) {
-        auto s_net = gf::net::createEntityReader::tap_templateCall::observe(g.owner, &on_net_create, 100, 0, "net/CreateTemplateCall");
-        if (!s_net.ok()) {
-            ok[KILN_WORLD_CLIENT] = false;
-            reason[KILN_WORLD_CLIENT] = KILN_CAP_REASON_FAULTED;
-            why[KILN_WORLD_CLIENT] = "the network create observer could not be installed (refused)";
-        } else {
-            (void)s_net.detach();
-        }
-    }
     g_on[KILN_WORLD_SERVER].store(ok[KILN_WORLD_SERVER]);
     g_on[KILN_WORLD_CLIENT].store(ok[KILN_WORLD_CLIENT]);
+    // Observers are lazily armed on the first active anchor watch (0 -> 1) and disarmed when live watches drop to 0.
+    // On a dedicated lab server (g_lab), arm them up front so lab_stats observes creates/destroys immediately.
+    if (g_lab && (ok[KILN_WORLD_SERVER] || ok[KILN_WORLD_CLIENT])) {
+        uint32_t failed_kind = KILN_WORLD_KINDS;
+        const char* failed_why = nullptr;
+        if (!sync_anchor_subs(&failed_kind, &failed_why)) {
+            const std::string e = failed_why ? failed_why : "the observers could not be installed (refused)";
+            if (failed_kind == KILN_WORLD_CLIENT) {
+                ok[KILN_WORLD_CLIENT] = false;
+                reason[KILN_WORLD_CLIENT] = KILN_CAP_REASON_FAULTED;
+                why[KILN_WORLD_CLIENT] = e;
+            } else {
+                for (uint32_t k : {static_cast<uint32_t>(KILN_WORLD_SERVER), static_cast<uint32_t>(KILN_WORLD_CLIENT)})
+                    if (ok[k]) ok[k] = false, reason[k] = KILN_CAP_REASON_FAULTED, why[k] = e;
+            }
+            g_on[KILN_WORLD_SERVER].store(ok[KILN_WORLD_SERVER]);
+            g_on[KILN_WORLD_CLIENT].store(ok[KILN_WORLD_CLIENT]);
+            (void)sync_anchor_subs();
+        }
+    }
     if (g.sw) g.sw->anchors_client.store(ok[KILN_WORLD_CLIENT]);
     if (g.store) g.store->set_follow(&store_acquire, &store_release, nullptr);
     for (uint32_t k : {static_cast<uint32_t>(KILN_WORLD_SERVER), static_cast<uint32_t>(KILN_WORLD_CLIENT)}) {
@@ -431,6 +508,7 @@ void anchors_world(const KilnWorldEvent& e) {
                  static_cast<unsigned long long>(g_obs.nets.load()), static_cast<unsigned long long>(c.ended), extra);
         }
         g_w.world_stopping(e.kind);  // before its storage can be reused; the records' references go with the store's clear
+        maybe_disarm_anchor_subs();
     }
 }
 
@@ -442,6 +520,7 @@ void anchors_post(uint32_t kind) {
         report(kRowClient, KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, why);
         logf(KILN_LOG_WARN, "markers: markers.anchors.client is off: %s; followed markers show AnchorEnded, fixed markers keep working", why);
     }
+    maybe_disarm_anchor_subs();
     if (g_lab && !g_obs.worker_told.load()) {
         uint32_t other = 0;
         count_threads(&other);
@@ -488,6 +567,41 @@ KilnResult anchors_capture(KilnOwner owner, uint32_t kind, uint64_t expected_epo
     }
     uint64_t current = 0;
     if (g.store) g.store->world_epoch(kind, &current);
+    // Arm observers before capture_into() so any destroy/create racing the transform read is caught.
+    struct CaptureSubGuard {
+        uint32_t kind;
+        bool active = false;
+        ~CaptureSubGuard() {
+            if (!active) return;
+            std::lock_guard lock(g_subs_mu);
+            --g_capture_inflight;
+            if (kind == KILN_WORLD_CLIENT) --g_client_capture_inflight;
+            (void)sync_anchor_subs_locked();
+        }
+    } sub_guard{kind, false};
+    {
+        uint32_t failed_kind = KILN_WORLD_KINDS;
+        const char* failed_why = nullptr;
+        bool armed = false;
+        {
+            std::lock_guard lock(g_subs_mu);
+            ++g_capture_inflight;
+            if (kind == KILN_WORLD_CLIENT) ++g_client_capture_inflight;
+            sub_guard.active = true;
+            armed = sync_anchor_subs_locked(&failed_kind, &failed_why);
+        }
+        if (!armed) {
+            const char* why = failed_why ? failed_why : "the observers could not be installed (refused)";
+            if (failed_kind == KILN_WORLD_CLIENT) {
+                lower(KILN_WORLD_CLIENT, why);
+            } else {
+                lower(KILN_WORLD_SERVER, why);
+                lower(KILN_WORLD_CLIENT, why);
+            }
+            std::snprintf(out->reason, sizeof out->reason, "%s", row_of(kind));
+            return KILN_ERR_UNAVAILABLE;
+        }
+    }
     ReadNote seen;
     capture_into(g_w, owner, kind, expected_epoch, current, entity, &capture_read, &seen, out);
     if (out->status == KILN_MARKER_ACCEPTED) g_obs.captures.fetch_add(1, std::memory_order_relaxed);
@@ -498,11 +612,16 @@ KilnResult anchors_capture(KilnOwner owner, uint32_t kind, uint64_t expected_epo
 
 KilnResult anchors_release(KilnOwner owner, KilnMarkerAnchor anchor) {
     if (!owner || !anchor) return KILN_ERR_INVALID_ARGUMENT;
-    return g_w.release(owner, anchor);
+    const KilnResult rc = g_w.release(owner, anchor);
+    maybe_disarm_anchor_subs();
+    return rc;
 }
 
 void anchors_release_owner(KilnOwner owner) {
-    if (owner) g_w.release_owner(owner);
+    if (owner) {
+        g_w.release_owner(owner);
+        maybe_disarm_anchor_subs();
+    }
 }
 
 bool anchors_follow(uint64_t serial, KilnVec3* position, uint32_t* reason) { return g_w.follow(serial, position, reason); }
@@ -516,6 +635,9 @@ uint32_t anchors_retain(KilnOwner owner, uint32_t world_kind, KilnMarkerAnchor l
     return g_w.retain(owner, world_kind, lease, serial, why, cap);
 }
 
-void anchors_drop(uint64_t serial) { g_w.drop(serial); }
+void anchors_drop(uint64_t serial) {
+    g_w.drop(serial);
+    maybe_disarm_anchor_subs();
+}
 
 }  // namespace kmk

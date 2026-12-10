@@ -121,6 +121,7 @@ Pub<NodesSnap> g_nodes;
 Pub<OwnersSnap> g_owners;
 Pub<LevelsSnap> g_levels;
 std::atomic<bool> g_any{false};  // the tree has shadow nodes
+void sync_shadow_hooks();
 std::vector<std::pair<uintptr_t, uint64_t>> g_server_addrs, g_client_addrs;
 
 std::vector<KilnSkillsShadowChange> g_ring;
@@ -231,7 +232,7 @@ bool cost_edit_locked(uint64_t key, F&& f) {
     if (!(e.factor < 1.0f) && e.ledger.empty()) next->m.erase(key);
     const bool any = !next->m.empty() || g_client_factor.load() < 1.0f || g_client_fixed.load() != 0;
     g_cost.publish(std::move(next));
-    g_cost_any.store(any);
+    g_cost_any.store(any, std::memory_order_release);
     g_cost_seq.fetch_add(1);
     return true;
 }
@@ -522,27 +523,33 @@ void on_set_after(gf::skills::nodeSet::AfterEvent& ev) {
     const NodesSnap* ns = g_nodes.get();
     const int level = ns && ns->m.count(ev.nodeId) ? level_of(key, ev.nodeId)
                                                    : list_level(ev.nodeId, static_cast<const uint8_t*>(ev.unlocked));
-    std::lock_guard lock(g_mu);
-    if (ev.unlock) {
-        uint16_t d = 0;
-        bool noted = false;
-        if (f.p.on && f.p.key == key && f.p.node == ev.nodeId) d = f.p.discount, noted = true;        // the unlock the cost check let through
-        else if (f.g.on && f.g.key == key && f.g.node == ev.nodeId) d = f.g.discount, noted = true;   // the game undoing an unlearn
-        cost_edit_locked(key, [&](CostEntry& e) {
-            // Kiln's own NodeSet (no Reachable before it) pays the game's price: kept as 0 for a node in the record only
-            if (!noted && !e.ledger.has(ev.nodeId)) return false;
-            e.ledger.taken(ev.nodeId, d, level);
-            return true;
-        });
-    } else {
-        uint16_t d = 0;
-        if (cost_edit_locked(key, [&](CostEntry& e) {
-                if (!e.ledger.has(ev.nodeId)) return false;
-                d = e.ledger.given_back(ev.nodeId, level);
+    bool cost_changed = false;
+    {
+        std::lock_guard lock(g_mu);
+        if (ev.unlock) {
+            uint16_t d = 0;
+            bool noted = false;
+            if (f.p.on && f.p.key == key && f.p.node == ev.nodeId) d = f.p.discount, noted = true;        // the unlock the cost check let through
+            else if (f.g.on && f.g.key == key && f.g.node == ev.nodeId) d = f.g.discount, noted = true;   // the game undoing an unlearn
+            cost_changed = cost_edit_locked(key, [&](CostEntry& e) {
+                // Kiln's own NodeSet (no Reachable before it) pays the game's price: kept as 0 for a node in the record only
+                if (!noted && !e.ledger.has(ev.nodeId)) return false;
+                e.ledger.taken(ev.nodeId, d, level);
                 return true;
-            }))
-            t_given_back = GivenBack{true, key, ev.nodeId, d};
+            });
+        } else {
+            uint16_t d = 0;
+            if (cost_edit_locked(key, [&](CostEntry& e) {
+                    if (!e.ledger.has(ev.nodeId)) return false;
+                    d = e.ledger.given_back(ev.nodeId, level);
+                    return true;
+                })) {
+                t_given_back = GivenBack{true, key, ev.nodeId, d};
+                cost_changed = true;
+            }
+        }
     }
+    if (cost_changed) sync_shadow_hooks();
 }
 
 // The record's discounts of the levels a player has taken now (masks and levels: their PlayerSkillsUi); inside the
@@ -687,12 +694,16 @@ void on_reset_after(gf::skills::reset::AfterEvent& ev) {
             }
             if (f.check_cost && changed && key) {
                 // a respec, or the join check's free reset: nothing is taken any more, so nothing was paid either
-                std::lock_guard lock(g_mu);
-                cost_edit_locked(key, [](CostEntry& e) {
-                    if (e.ledger.empty()) return false;
-                    e.ledger.clear();
-                    return true;
-                });
+                bool cost_changed = false;
+                {
+                    std::lock_guard lock(g_mu);
+                    cost_changed = cost_edit_locked(key, [](CostEntry& e) {
+                        if (e.ledger.empty()) return false;
+                        e.ledger.clear();
+                        return true;
+                    });
+                }
+                if (cost_changed) sync_shadow_hooks();
             }
         }
     }
@@ -753,11 +764,128 @@ bool check_sub(const gf::Subscription& s, const char* what) {
     return s.ok();
 }
 
+// Subscriptions live on the heap so static destructors never race process teardown.
+struct ShadowSubs {
+    gf::Subscription is_before;
+    gf::Subscription set_after;
+    gf::Subscription set_before;
+    gf::Subscription reach_after;
+    gf::Subscription reach_before;
+    gf::Subscription spent_after;
+    gf::Subscription reset_after;
+    gf::Subscription reset_before;
+    gf::Subscription ui_after;
+};
+ShadowSubs& subs() {
+    static auto* s = new ShadowSubs;
+    return *s;
+}
+std::mutex g_subs_mu;
+std::atomic<bool> g_lazy_hooks_ready{false};
+
+void disarm_shadow_subs_locked(ShadowSubs& s) {
+    // Unsubscribe before before after on every paired hook.
+    s.ui_after.reset();
+    s.reset_before.reset();
+    s.reset_after.reset();
+    s.spent_after.reset();
+    s.reach_before.reset();
+    s.reach_after.reset();
+    s.set_before.reset();
+    s.set_after.reset();
+    s.is_before.reset();
+}
+
+void sync_shadow_hooks() {
+    if (!g_lazy_hooks_ready.load(std::memory_order_acquire)) return;
+    std::lock_guard lock(g_subs_mu);
+    ShadowSubs& s = subs();
+    const uint32_t lvl = g_level.load(std::memory_order_acquire);
+    const bool want_any = g_any.load(std::memory_order_acquire);
+    const bool want_cost = g_cost_any.load(std::memory_order_acquire);
+    const bool want_core = lvl >= 1 && (want_any || want_cost);
+    const bool want_ui = lvl >= 2 && want_any;
+
+    if (!want_core) {
+        if (s.is_before || s.ui_after) disarm_shadow_subs_locked(s);
+        return;
+    }
+
+    if (!s.is_before) {
+        // Subscribe after before before on every paired hook.
+        gf::Subscription s_is = gf::skills::isUnlocked::before(g_owner, &on_is_before, 0, 0, "skills/IsUnlocked");
+        gf::Subscription s_set_a, s_set_b, s_reach_a, s_reach_b, s_spent, s_reset_a, s_reset_b;
+        bool ok = check_sub(s_is, "IsUnlocked");
+        if (ok) {
+            s_set_a = gf::skills::nodeSet::after(g_owner, &on_set_after, 0, 0, "skills/NodeSet");
+            s_set_b = s_set_a.ok() ? gf::skills::nodeSet::before(g_owner, &on_set_before, 0, 0, "skills/NodeSet")
+                                   : gf::Subscription{};
+            ok = check_sub(s_set_a, "NodeSet") && check_sub(s_set_b, "NodeSet");
+        }
+        if (ok) {
+            s_reach_a = gf::skills::reachable::after(g_owner, &on_reach_after, 0, 0, "skills/Reachable");
+            s_reach_b = s_reach_a.ok() ? gf::skills::reachable::before(g_owner, &on_reach_before, 0, 0, "skills/Reachable")
+                                       : gf::Subscription{};
+            ok = check_sub(s_reach_a, "Reachable") && check_sub(s_reach_b, "Reachable");
+        }
+        if (ok) {
+            s_spent = gf::skills::pointsSpent::after(g_owner, &on_spent_after, 0, 0, "skills/PointsSpent");
+            ok = check_sub(s_spent, "PointsSpent");
+        }
+        if (ok) {
+            s_reset_a = gf::skills::reset::after(g_owner, &on_reset_after, 0, 0, "skills/Reset");
+            s_reset_b = s_reset_a.ok() ? gf::skills::reset::before(g_owner, &on_reset_before, 0, 0, "skills/Reset")
+                                       : gf::Subscription{};
+            ok = check_sub(s_reset_a, "Reset") && check_sub(s_reset_b, "Reset");
+        }
+        if (!ok) {
+            // all or nothing: roll back before before after
+            s_reset_b.reset();
+            s_reset_a.reset();
+            s_spent.reset();
+            s_reach_b.reset();
+            s_reach_a.reset();
+            s_set_b.reset();
+            s_set_a.reset();
+            s_is.reset();
+            g_why = "a shadow hook did not install: nodes past the game's caps are refused";
+            g_level.store(0, std::memory_order_release);
+            return;
+        }
+        s.is_before = std::move(s_is);
+        s.set_after = std::move(s_set_a);
+        s.set_before = std::move(s_set_b);
+        s.reach_after = std::move(s_reach_a);
+        s.reach_before = std::move(s_reach_b);
+        s.spent_after = std::move(s_spent);
+        s.reset_after = std::move(s_reset_a);
+        s.reset_before = std::move(s_reset_b);
+    }
+
+    if (want_ui && !s.ui_after) {
+        s.ui_after = gf::skills::treeUi::after(g_owner, &on_ui_after, 0, 0, "skills/TreeUi");
+        if (!check_sub(s.ui_after, "skill-tree screen")) {
+            disarm_shadow_subs_locked(s);
+            g_why = "the skill-tree screen hook (feature skills.shadow_ui) is off: nodes past the game's caps are hidden on this client";
+            g_level.store(0, std::memory_order_release);
+        }
+    } else if (!want_ui && s.ui_after) {
+        s.ui_after.reset();
+    }
+}
+
 }  // namespace
 
 bool init(const KilnApi* api, KilnOwner owner) {
     g_api = api;
     g_owner = owner;
+    {
+        std::lock_guard lock(g_subs_mu);
+        disarm_shadow_subs_locked(subs());
+    }
+    g_lazy_hooks_ready.store(false, std::memory_order_release);
+    g_level.store(0, std::memory_order_release);
+    g_why.clear();
     int64_t v = 0;
     if (api->constant(kstr("skills/login.unlocked"), &v) == KILN_OK) L_unlocked = v;
     const bool syms = api->feature(kstr("skills.shadow")) && gf::skills::isUnlocked::is_resolved() &&
@@ -767,38 +895,7 @@ bool init(const KilnApi* api, KilnOwner owner) {
         g_why = "feature skills.shadow is off on this build: nodes past the game's caps are refused";
         return false;
     }
-    gf::Subscription s_is = gf::skills::isUnlocked::before(owner, &on_is_before, 0, 0, "skills/IsUnlocked");
-    gf::Subscription s_set_a, s_set_b, s_reach_a, s_reach_b, s_spent, s_reset_a, s_reset_b, s_ui;
-    bool ok = check_sub(s_is, "IsUnlocked");
-    if (ok) {
-        s_set_a = gf::skills::nodeSet::after(owner, &on_set_after, 0, 0, "skills/NodeSet");
-        s_set_b = s_set_a.ok() ? gf::skills::nodeSet::before(owner, &on_set_before, 0, 0, "skills/NodeSet") : gf::Subscription{};
-        ok = check_sub(s_set_a, "NodeSet") && check_sub(s_set_b, "NodeSet");
-    }
-    if (ok) {
-        s_reach_a = gf::skills::reachable::after(owner, &on_reach_after, 0, 0, "skills/Reachable");
-        s_reach_b = s_reach_a.ok() ? gf::skills::reachable::before(owner, &on_reach_before, 0, 0, "skills/Reachable")
-                                   : gf::Subscription{};
-        ok = check_sub(s_reach_a, "Reachable") && check_sub(s_reach_b, "Reachable");
-    }
-    if (ok) {
-        s_spent = gf::skills::pointsSpent::after(owner, &on_spent_after, 0, 0, "skills/PointsSpent");
-        ok = check_sub(s_spent, "PointsSpent");
-    }
-    if (ok) {
-        s_reset_a = gf::skills::reset::after(owner, &on_reset_after, 0, 0, "skills/Reset");
-        s_reset_b = s_reset_a.ok() ? gf::skills::reset::before(owner, &on_reset_before, 0, 0, "skills/Reset")
-                                   : gf::Subscription{};
-        ok = check_sub(s_reset_a, "Reset") && check_sub(s_reset_b, "Reset");
-    }
-    if (!ok) {
-        // all or nothing: a partial set would answer some queries and not others
-        s_reset_b.reset(), s_reset_a.reset(), s_spent.reset(), s_reach_b.reset(), s_reach_a.reset();
-        s_set_b.reset(), s_set_a.reset(), s_is.reset();
-        g_why = "a shadow hook did not install: nodes past the game's caps are refused";
-        return false;
-    }
-    g_level = 1;
+    uint32_t lvl = 1;
     g_has_get_component = gf::world::getComponent::is_resolved();
     if (api->side() == KILN_SIDE_CLIENT) {
         int64_t rec = 0, masks = 0, rs = 0;
@@ -808,28 +905,17 @@ bool init(const KilnApi* api, KilnOwner owner) {
             L_records = rec;
             L_masks = masks;
             if (api->constant(kstr("skills/ui.record_size"), &rs) == KILN_OK && rs > 0x43) L_record = rs;
-            s_ui = gf::skills::treeUi::after(owner, &on_ui_after, 0, 0, "skills/TreeUi");
-            if (check_sub(s_ui, "skill-tree screen")) g_level = 2;
-        }
-        if (g_level < 2) {
+            lvl = 2;
+        } else {
             g_why = "the skill-tree screen hook (feature skills.shadow_ui) is off: nodes past the game's caps are hidden on this client";
-            // a client without the screen part shows nothing past the caps (the first 256 indices stay the server's)
-            s_ui.reset(), s_reset_b.reset(), s_reset_a.reset(), s_spent.reset(), s_reach_b.reset(), s_reach_a.reset();
-            s_set_b.reset(), s_set_a.reset(), s_is.reset();
-            g_level = 0;
             return false;
         }
     }
-    (void)s_is.detach();
-    (void)s_set_a.detach();
-    (void)s_set_b.detach();
-    (void)s_reach_a.detach();
-    (void)s_reach_b.detach();
-    (void)s_spent.detach();
-    (void)s_reset_a.detach();
-    (void)s_reset_b.detach();
-    if (s_ui.ok()) (void)s_ui.detach();
-    return true;
+    g_level.store(lvl, std::memory_order_release);
+    g_lazy_hooks_ready.store(true, std::memory_order_release);
+    // Hooks remain disarmed while g_any == false && g_cost_any == false; sync_shadow_hooks() arms them on demand.
+    sync_shadow_hooks();
+    return g_level.load(std::memory_order_acquire) >= lvl;
 }
 
 void ready() {
@@ -859,9 +945,12 @@ void set_tree(const std::vector<ShadowNode>& nodes) {
         n.to = s.to;
         ns->order.push_back(s.id);
     }
-    std::lock_guard lock(g_mu);
-    g_any.store(!ns->m.empty());
-    g_nodes.publish(std::move(ns));
+    {
+        std::lock_guard lock(g_mu);
+        g_any.store(!ns->m.empty(), std::memory_order_release);
+        g_nodes.publish(std::move(ns));
+    }
+    sync_shadow_hooks();
 }
 
 bool is_shadow(uint32_t node) {
@@ -1182,6 +1271,7 @@ KilnResult t_cost_forget(uint32_t world, KilnEntity e) {
             return true;
         });
     }
+    sync_shadow_hooks();
     std::lock_guard wait(g_wait_mu);
     g_given.erase(key);
     return KILN_OK;
@@ -1191,12 +1281,15 @@ KilnResult t_cost_set(uint32_t world, KilnEntity e, float factor) {
     if (!e || !std::isfinite(factor) || factor < 0.0f || factor > 1.0f) return KILN_ERR_INVALID_ARGUMENT;
     if (!g_level) return KILN_ERR_UNAVAILABLE;
     if (factor < 1.0f) g_cost_wait.store(true);  // records will exist: every later join check waits for its player's
-    std::lock_guard lock(g_mu);
-    cost_edit_locked(key_of(world, e), [&](CostEntry& c) {
-        if (c.factor == factor) return false;
-        c.factor = factor;
-        return true;
-    });
+    {
+        std::lock_guard lock(g_mu);
+        cost_edit_locked(key_of(world, e), [&](CostEntry& c) {
+            if (c.factor == factor) return false;
+            c.factor = factor;
+            return true;
+        });
+    }
+    sync_shadow_hooks();
     return KILN_OK;
 }
 
@@ -1222,6 +1315,7 @@ KilnResult t_cost_paid_set(uint32_t world, KilnEntity e, const KilnSkillsPaid* i
             return true;
         });
     }
+    sync_shadow_hooks();
     // the player's record is in: their join check may judge the tree (login_waits)
     std::lock_guard wait(g_wait_mu);
     g_given.insert(key_of(world, e));
@@ -1247,19 +1341,22 @@ KilnResult t_cost_discount(uint32_t world, KilnEntity e, int32_t* out) {
 
 KilnResult t_cost_client(float factor, int32_t discount) {
     if (!std::isfinite(factor) || factor < 0.0f || factor > 1.0f || discount < 0) return KILN_ERR_INVALID_ARGUMENT;
-    std::lock_guard lock(g_mu);
-    g_client_factor.store(factor);
-    g_client_fixed.store(discount);
-    // the server's count includes what this game predicted: its own record of the local player starts again (a client
-    // world's key only: a hosting game's own player is the server world's, whose record is the server's)
-    const uint64_t ck = g_client_key.load();
-    if (client_side(ck)) cost_edit_locked(ck, [](CostEntry& c) {
-        if (c.ledger.empty()) return false;
-        c.ledger.clear();
-        return true;
-    });
-    const CostSnap* s = g_cost.get();
-    g_cost_any.store((s && !s->m.empty()) || factor < 1.0f || discount != 0);
+    {
+        std::lock_guard lock(g_mu);
+        g_client_factor.store(factor);
+        g_client_fixed.store(discount);
+        // the server's count includes what this game predicted: its own record of the local player starts again (a client
+        // world's key only: a hosting game's own player is the server world's, whose record is the server's)
+        const uint64_t ck = g_client_key.load();
+        if (client_side(ck)) cost_edit_locked(ck, [](CostEntry& c) {
+            if (c.ledger.empty()) return false;
+            c.ledger.clear();
+            return true;
+        });
+        const CostSnap* s = g_cost.get();
+        g_cost_any.store((s && !s->m.empty()) || factor < 1.0f || discount != 0, std::memory_order_release);
+    }
+    sync_shadow_hooks();
     return KILN_OK;
 }
 

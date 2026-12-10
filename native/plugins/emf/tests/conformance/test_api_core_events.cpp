@@ -40,6 +40,7 @@
 
 #include "emf/emf.hpp"
 #include "emf_internal.h"
+#include "game_functions/gameplay.g.h"
 #include "fork_child.h"
 
 namespace kemf {
@@ -239,6 +240,44 @@ KilnResult KILN_CALL k_constant(KilnStr name, int64_t* out) {
 }
 const void* KILN_CALL k_service(KilnStr, uint32_t) { return nullptr; }
 KilnApi g_kapi{};
+KilnGateFunctionsApi g_gf_api{};
+
+uint32_t KILN_CALL f_gf_state(uint32_t id) {
+    namespace gf = kiln::gate::functions;
+    const char* sym = nullptr;
+    if (id == gf::gameplay::emitEvent::kStableId) sym = "gameplay/EmitEvent";
+    else if (id == gf::gameplay::jobProgramId::kStableId) sym = "gameplay/JobProgramId";
+    else if (id == gf::gameplay::jobEventBuffer::kStableId) sym = "gameplay/JobEventBuffer";
+    else if (id == gf::gameplay::programTime::kStableId) sym = "gameplay/ProgramTime";
+    return (sym && g_symbols.count(sym)) ? KILN_GF_STATE_RESOLVED : KILN_GF_STATE_UNRESOLVED;
+}
+KilnResult KILN_CALL f_gf_call(KilnOwner, uint32_t id, KilnCallFrame* f) {
+    namespace gf = kiln::gate::functions;
+    if (f_gf_state(id) != KILN_GF_STATE_RESOLVED) return KILN_ERR_UNAVAILABLE;
+    if (id == gf::gameplay::emitEvent::kStableId) {
+        void* r = fake_emit(reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[0])),
+                            static_cast<uint32_t>(f->gpr[1]), static_cast<uint32_t>(f->gpr[2]),
+                            static_cast<uint16_t>(f->gpr[3]));
+        f->rax = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(r));
+        return KILN_OK;
+    }
+    if (id == gf::gameplay::jobProgramId::kStableId) {
+        f->rax = fake_job_program_id(reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[0])));
+        return KILN_OK;
+    }
+    if (id == gf::gameplay::jobEventBuffer::kStableId) {
+        void* r = fake_job_buffer(reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[0])));
+        f->rax = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(r));
+        return KILN_OK;
+    }
+    if (id == gf::gameplay::programTime::kStableId) {
+        int64_t* r = fake_program_time(reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[0])),
+                                       reinterpret_cast<int64_t*>(static_cast<uintptr_t>(f->gpr[1])));
+        f->rax = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(r));
+        return KILN_OK;
+    }
+    return KILN_ERR_UNAVAILABLE;
+}
 
 bool logged(const std::string& needle) {
     for (const auto& l : g_lines)
@@ -277,6 +316,11 @@ struct Fixture {
         g_kapi.constant = &k_constant;
         g_kapi.service = &k_service;
         g_api = &g_kapi;
+        g_gf_api = {};
+        g_gf_api.header = {sizeof g_gf_api, KILN_GATE_FUNCTIONS_VERSION};
+        g_gf_api.state = &f_gf_state;
+        g_gf_api.call = &f_gf_call;
+        kiln::gate::functions::bind(&g_gf_api);
         g_side = KILN_SIDE_SERVER;
         mod.id = "emf_tests";
         mod.owner = 42;
@@ -285,6 +329,7 @@ struct Fixture {
         fill_events(&table);
     }
     ~Fixture() {
+        kiln::gate::functions::bind(nullptr);
         emf::api_ref() = nullptr;
         g_api = nullptr;
     }

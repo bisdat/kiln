@@ -26,6 +26,7 @@ const KilnApi* g_api = nullptr;
 KilnOwner g_self = 0;
 bool g_client = false;
 std::atomic<const ResView*> g_res{nullptr};
+std::atomic<uint8_t> g_res_hook_mask{0};
 std::atomic<const ContentSnap*> g_content{nullptr};
 std::atomic<uint64_t> g_content_gen{0};
 std::atomic<const IconSnap*> g_icons{nullptr};
@@ -96,6 +97,28 @@ void ResView::new_keys(uint32_t type, std::vector<Key>* out) const {
 namespace {
 
 std::mutex g_mu;  // guards the item vectors and rebuilds
+std::atomic<ResHooksSyncFn> g_res_hooks_sync{nullptr};
+thread_local bool t_res_hooks_dirty = false;
+
+void flush_res_hooks_sync() {
+    if (!t_res_hooks_dirty) return;
+    t_res_hooks_dirty = false;
+    if (auto fn = g_res_hooks_sync.load(std::memory_order_acquire)) fn();
+}
+
+struct StoreLock {
+    std::unique_lock<std::mutex> lock;
+    StoreLock() : lock(g_mu) {}
+    void unlock() {
+        if (lock.owns_lock()) {
+            lock.unlock();
+            flush_res_hooks_sync();
+        }
+    }
+    ~StoreLock() { unlock(); }
+    StoreLock(const StoreLock&) = delete;
+    StoreLock& operator=(const StoreLock&) = delete;
+};
 
 struct ResItem {
     KilnOwner owner;
@@ -342,6 +365,10 @@ void publish_locked(const ResSnap* base, const ResSnap* delta) {
     v->base = base;
     v->delta = delta;
     const ResView* old = g_res.exchange(v, std::memory_order_acq_rel);
+    const uint8_t new_mask = (v->any_new() ? kResHookNew : 0u) | (v->any_handles() ? kResHookHandles : 0u) |
+                             ((!v->base->ever_new.empty() || !v->delta->ever_new.empty()) ? kResHookEverNew : 0u);
+    const uint8_t old_mask = g_res_hook_mask.exchange(new_mask, std::memory_order_acq_rel);
+    if (new_mask != old_mask) t_res_hooks_dirty = true;
     if (!old) return;
     synchronize();
     if (old->base != base) delete old->base;
@@ -551,7 +578,7 @@ void cleanup_worker() {
 #endif
     for (;;) {
         {
-            std::lock_guard lock(g_mu);
+            StoreLock lock;
             drain_retired_locked();
         }
         g_retire_worker.store(false);
@@ -565,7 +592,7 @@ void report_vfx_omissions(const std::vector<ResourceRegistration>& omitted, cons
     if (omitted.empty()) return;
     std::vector<ResourceOmission> reports;
     {
-        std::lock_guard lock(g_mu);
+        StoreLock lock;
         drain_retired_locked();
         for (const ResourceRegistration& r : omitted) {
             const auto at = g_item_at.find(r.key);
@@ -597,16 +624,18 @@ void store_owner_retired(KilnOwner owner) {
     }
 }
 
+void set_res_hooks_sync(ResHooksSyncFn fn) { g_res_hooks_sync.store(fn, std::memory_order_release); }
+
 void store_drain_retired() {
     if (!g_retire_due.load()) return;
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
 }
 
 bool store_cleanup_idle() { return !g_retire_due.load() && !g_retire_worker.load(); }
 
 void vfx_preflight_start(const std::wstring& path, uint32_t capacity) {
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     if (g_vfx_ready_started || g_S.load()) return;
     g_vfx_capacity.store(capacity ? capacity : 2048);
     try {
@@ -624,7 +653,7 @@ uint32_t vfx_capacity() { return g_vfx_capacity.load(); }
 
 KilnResult KILN_CALL op_vfx_budget(KilnAssetsVfxBudget* out) {
     if (!out || out->size < sizeof(KilnAssetsVfxBudget)) return KILN_ERR_INVALID_ARGUMENT;
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
     if (!g_vfx_known) return KILN_ERR_UNAVAILABLE;
     VfxKeys held = vfx_reserved_locked();
@@ -642,7 +671,7 @@ KilnResult KILN_CALL op_vfx_budget(KilnAssetsVfxBudget* out) {
 
 KilnResult KILN_CALL op_vfx_set_capacity(KilnOwner owner, uint32_t capacity) {
     if (!owner || (capacity != 2048 && capacity != 4096)) return KILN_ERR_INVALID_ARGUMENT;
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
     if (retired_locked(owner, "VFX capacity")) return KILN_ERR_REVOKED;
     if (g_S.load() || g_vfx_ready_started) {
@@ -673,7 +702,7 @@ std::string catalog_status_json() {
 }
 
 std::vector<LedgerEntry> blob_ledger(uint64_t* generation) {
-    std::lock_guard lock(g_mu);  // the generation moves only under g_mu for ledger changes: the copy and it agree
+    StoreLock lock;  // the generation moves only under g_mu for ledger changes: the copy and it agree
     drain_retired_locked();      // a revoked owner's registrations are not listed once it is marked
     if (generation) *generation = catalog_generation();
     std::vector<LedgerEntry> out;
@@ -719,7 +748,7 @@ void run_ready_callbacks() {
 
 bool store_note_resource_system(uintptr_t S) {
     if (!S) return false;
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     if (g_S.load()) return false;
     g_vfx_ready_started = true;
     g_S.store(S);
@@ -729,7 +758,7 @@ bool store_note_resource_system(uintptr_t S) {
 void on_resource_system_ready(uintptr_t S) {
     std::vector<ResourceOmission> reports;
     {
-        std::lock_guard lock(g_mu);
+        StoreLock lock;
         g_vfx_ready_started = true;
         drain_retired_locked();
         bind_resources_locked(S, &reports);
@@ -760,7 +789,7 @@ KilnResult op_when_resources_ready(void(KILN_CALL* fn)(void*), void* user) {
 void icons_after_populate(uint64_t gen_used) {
     g_icon_served.store(gen_used);
     // set every icon of that generation (and earlier) to SERVED, unless it failed
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     for (auto& i : g_iconv)
         if (i.ok && i.state->load() == KILN_ICON_PENDING) i.state->store(KILN_ICON_SERVED);
     LOGI("assets: the UI texture cache refilled; %zu icon(s) now served", g_iconv.size());
@@ -779,7 +808,7 @@ static KilnResult resource_put(KilnOwner owner, const KilnAssetKey* key, const v
     // the layer's generation (two stacks): asks the Gate's owner table, so before the store's lock
     const RegCtx* scope = RegScope::current();
     const uint32_t gen = layer_generation(owner, !mod.empty() ? std::string(mod) : scope ? scope->mod : std::string(), scope);
-    std::unique_lock lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
     if (retired_locked(owner, "resource", &k)) return KILN_ERR_REVOKED;
     // Refusals come before anything is added: a pinned key, or the reserved player graph, never gets a second item.
@@ -863,7 +892,7 @@ KilnResult op_resource_remove(KilnOwner owner, const KilnAssetKey* key) {
     std::memcpy(k.g, key->guid, 16);
     k.type = key->type;
     k.part = key->part;
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
     if (const auto p = g_pinned.find(k); p != g_pinned.end()) {
         LOGW("assets: owner %llu resource %s removal refused: key pinned for this process by owner %llu",
@@ -1011,7 +1040,7 @@ KilnResult op_blob_add(KilnOwner owner, const void* data, size_t len, KilnConten
     if (!content_hooks_on()) return KILN_ERR_UNAVAILABLE;
     const RegCtx* scope = RegScope::current();
     const uint32_t gen = layer_generation(owner, scope ? scope->mod : std::string(), scope);  // before the store's lock
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
     if (retired_locked(owner, "blob")) return KILN_ERR_REVOKED;
     HashK h;
@@ -1031,7 +1060,7 @@ KilnResult op_blob_override(KilnOwner owner, const KilnContentHash* hash, const 
     std::memcpy(&h, hash, 16);
     const RegCtx* scope = RegScope::current();
     const uint32_t gen = layer_generation(owner, scope ? scope->mod : std::string(), scope);  // before the store's lock
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
     if (retired_locked(owner, "blob override")) return KILN_ERR_REVOKED;
     KilnResult r = add_blob_locked(owner, data, len, &h, true, nullptr, gen);
@@ -1059,7 +1088,7 @@ KilnResult op_blob_remove(KilnOwner owner, const KilnContentHash* hash) {
     if (!hash) return KILN_ERR_INVALID_ARGUMENT;
     HashK h;
     std::memcpy(&h, hash, 16);
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
     const size_t n = g_blobs.size();
     g_blobs.erase(std::remove_if(g_blobs.begin(), g_blobs.end(),
@@ -1151,7 +1180,7 @@ KilnResult op_icon_register(KilnOwner owner, const uint8_t guid[16], const Rgba&
     std::vector<ResourceOmission> reports;
     const RegCtx* scope = RegScope::current();
     const uint32_t gen = layer_generation(owner, scope ? scope->mod : std::string(), scope);  // before the store's lock
-    std::unique_lock lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
     if (retired_locked(owner, "icon", &k)) return KILN_ERR_REVOKED;
     if (g_pinned.count(k)) {
@@ -1199,7 +1228,7 @@ KilnResult op_icon_remove(KilnOwner owner, const uint8_t guid[16]) {
     std::memcpy(k.g, guid, 16);
     k.type = KILN_ASSET_TYPE_UI_TEXTURE;
     k.part = 0;
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
     for (auto& i : g_iconv)
         if (i.owner == owner && i.guid == g) i.state->store(KILN_ICON_NONE);
@@ -1229,7 +1258,7 @@ int32_t op_icon_state(const uint8_t guid[16]) {
 // Also for an owner the core revoked: whichever of this and the deferred revert comes second finds nothing left.
 void op_revert_owner(KilnOwner owner) {
     catalog_release_owner(owner);  // its catalog handles (the catalog's own lock, not g_mu)
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
     revert_owners_locked({owner});
 }
@@ -1358,7 +1387,7 @@ std::shared_ptr<const reg::Snapshot> snapshot() {
     std::vector<reg::Registration> regs;
     uint64_t at = 0;
     {
-        std::lock_guard lock(g_mu);
+        StoreLock lock;
         drain_retired_locked();
         regs = registrations_locked();
         at = g_reg_gen.load(std::memory_order_acquire);
@@ -1401,7 +1430,7 @@ std::shared_ptr<const reg::Snapshot> store_registry_snapshot_of(const std::strin
         return std::make_shared<reg::Snapshot>();
     std::vector<reg::Registration> regs;
     {
-        std::lock_guard lock(g_mu);
+        StoreLock lock;
         drain_retired_locked();
         regs = registrations_of_locked(*id);
     }
@@ -1419,7 +1448,7 @@ void store_remove_layer(KilnOwner owner, const KilnAssetKey& key, const std::str
     std::string why;
     const auto want = reg::parse_id(asset_id, &why);
     const std::string canon = want ? reg::canonical(*want) : std::string();
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
     const size_t ni = g_items.size(), nb = g_blobs.size();
     if (!g_pinned.count(k))
@@ -1450,7 +1479,7 @@ KilnResult op_ref_declare(KilnOwner owner, KilnStr text) {
     if (x.kind.empty()) x.kind = id->kind;
     if (!x.asset.empty() && !reg::parse_id(x.asset, &why)) return KILN_ERR_INVALID_ARGUMENT;
     x.gen = layer_generation(owner, x.mod, nullptr);  // before the store's lock
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
     if (retired_locked(owner, "reference")) return KILN_ERR_REVOKED;
     x.sequence = ++g_next_ref;
@@ -1470,7 +1499,7 @@ KilnResult op_ref_remove(KilnOwner owner, KilnStr text) {
     const auto id = reg::parse_id(std::string(text.ptr ? text.ptr : "", text.len), &why);
     if (!id || id->form != reg::Id::Ref) return KILN_ERR_INVALID_ARGUMENT;
     const std::string want = reg::canonical(*id).substr(2);
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     drain_retired_locked();
     const size_t n = g_refs.size();
     std::erase_if(g_refs, [&](const RefItem& r) { return r.owner == owner && r.id == want; });
@@ -1479,7 +1508,7 @@ KilnResult op_ref_remove(KilnOwner owner, KilnStr text) {
 }
 
 std::string store_status_json() {
-    std::lock_guard lock(g_mu);
+    StoreLock lock;
     size_t new_res = 0, over_res = 0;
     for (auto& it : g_items) (it.flags & KILN_ASSET_PUT_OVERRIDE ? over_res : new_res)++;
     char b[384];

@@ -55,12 +55,8 @@ bool read_mem(uintptr_t address, void* out, size_t n) {
 
 bool state_index(uint8_t* index, const uint8_t* state, uintptr_t registry_address) {
     std::memset(index, 0, kIndexBytes);  // StateIndex ORs mask bits and leaves absent components alone (§2.7)
-    if (!gf::repl::stateIndex::is_resolved() || !state || !registry_address) return false;
-    __try {
-        return gf::repl::stateIndex::call(g_owner, index, state, reinterpret_cast<void*>(registry_address)).ok();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    if (!state || !registry_address) return false;
+    return gf::repl::stateIndex::call(g_owner, index, state, reinterpret_cast<void*>(registry_address)).ok();
 }
 
 void describe(uintptr_t where, char* out, size_t cap) {

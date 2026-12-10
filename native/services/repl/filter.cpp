@@ -140,11 +140,7 @@ const void* KILN_CALL ctx_read(const KilnReplFilterCtx*, uint32_t entity, uint32
     const uintptr_t world = g_world.load(std::memory_order_relaxed);
     if (!g_has_get_component || !world || !entity || !hash) return nullptr;
     Slice s{};
-    __try {
-        if (!gf::world::getComponent::call(g_owner, &s, reinterpret_cast<void*>(world), hash, entity).ok()) return nullptr;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
+    if (!gf::world::getComponent::call(g_owner, &s, reinterpret_cast<void*>(world), hash, entity).ok()) return nullptr;
     if (!s.ptr) return nullptr;
     if (out_size) *out_size = static_cast<uint32_t>(s.size);
     return s.ptr;

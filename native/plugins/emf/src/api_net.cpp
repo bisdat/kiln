@@ -52,6 +52,8 @@ std::array<bool, KILN_WORLD_KINDS> g_stopping{};
 uint64_t g_serial = 0; // identifies the service/connection generation even if an old call is still entered
 bool g_running = false, g_server_on = false, g_client_on = false, g_enabled = true, g_greet = true;
 KilnHandle g_chat_sub = 0;
+std::mutex g_receive_mu;
+bool g_receive_gate_ok = false;
 KilnHandle g_receive_hook = 0;
 std::atomic<uintptr_t> g_game_server{0};
 int64_t g_server_chat = -1, g_reader_pending = -1, g_reader_stride = -1;
@@ -63,6 +65,46 @@ std::unique_ptr<emf::core::ModsCheck> g_mods_check; // made in net_on_ready, nev
 std::atomic<uint32_t> g_client_session{0};          // +1 per client world: the list is sent and the note shown again
 std::atomic<uint64_t> g_mods_tick_at{0};
 
+// One-shot capture of ev.gameServer: unsubscribes itself right after the first non-null GameServer so steady-state
+// packets pay zero hook overhead, and re-arms on server world stop/restart when g_game_server is cleared.
+bool reader_gate_arm_locked() {
+    if (!g_receive_gate_ok)
+        return false;
+    if (g_receive_hook != 0)
+        return true;
+    namespace gf = kiln::gate::functions;
+    auto sub = gf::net::serverReceive::before(
+        g_owner,
+        [](gf::net::serverReceive::BeforeEvent &ev) {
+            const auto gs = reinterpret_cast<uintptr_t>(ev.gameServer);
+            if (!gs)
+                return;
+            KilnHandle to_unsub = 0;
+            {
+                std::lock_guard lock(g_receive_mu);
+                if (g_game_server.load(std::memory_order_acquire) != 0)
+                    return;
+                g_game_server.store(gs, std::memory_order_release);
+                to_unsub = g_receive_hook;
+                g_receive_hook = 0;
+            }
+            if (to_unsub) {
+                if (const auto *gf = gf::bound(); gf && gf->unsubscribe)
+                    gf->unsubscribe(to_unsub);
+            }
+        },
+        /*priority=*/0, /*flags=*/0, "kiln-emf/net.serverReceive");
+    if (!sub)
+        return false;
+    g_receive_hook = sub.release();
+    return true;
+}
+void reader_gate_rearm() {
+    std::lock_guard lock(g_receive_mu);
+    g_game_server.store(0, std::memory_order_release);
+    if (g_receive_gate_ok && !g_receive_hook)
+        (void)reader_gate_arm_locked();
+}
 bool reader_gate_install() {
     if (!g_api || !g_api->constant)
         return false;
@@ -74,19 +116,16 @@ bool reader_gate_install() {
         g_server_chat > 0x100000 || g_reader_pending < 0 || g_reader_pending > 0x1000 || g_reader_stride < 4 ||
         g_reader_stride > 256)
         return false;
-    auto sub = gf::net::serverReceive::before(
-        g_owner,
-        [](gf::net::serverReceive::BeforeEvent &ev) {
-            g_game_server.store(reinterpret_cast<uintptr_t>(ev.gameServer), std::memory_order_relaxed);
-        },
-        /*priority=*/0, /*flags=*/0, "kiln-emf/net.serverReceive");
-    if (!sub)
+    std::lock_guard lock(g_receive_mu);
+    g_receive_gate_ok = true;
+    if (!reader_gate_arm_locked()) {
+        g_receive_gate_ok = false;
         return false;
-    g_receive_hook = sub.release();
+    }
     return true;
 }
 bool reader_ready(uint32_t reader) {
-    const uintptr_t server = g_game_server.load();
+    const uintptr_t server = g_game_server.load(std::memory_order_acquire);
     uintptr_t sys = 0;
     int32_t pending = -1;
     return server && reader < 32 &&
@@ -591,17 +630,19 @@ void net_world_stopping(uint8_t kind) {
         return;
     std::lock_guard dispatch(g_dispatch);
     net_client_stop(); // drain entered engine calls before the world's chat storage can be destroyed
-    std::lock_guard lock(g_mutex);
-    ++g_epoch[kind];
-    g_stopping[kind] = true;
-    // Both endpoints form one session. A host may stop its worlds in either order.
-    g_pending.clear();
-    g_out.clear();
+    {
+        std::lock_guard lock(g_mutex);
+        ++g_epoch[kind];
+        g_stopping[kind] = true;
+        // Both endpoints form one session. A host may stop its worlds in either order.
+        g_pending.clear();
+        g_out.clear();
+        if (g_running)
+            g_net = make_service();
+        net_client_clear();
+    }
     if (kind == EMF_WORLD_SERVER)
-        g_game_server = 0;
-    if (g_running)
-        g_net = make_service();
-    net_client_clear();
+        reader_gate_rearm();
 }
 void net_world_started(uint8_t kind) {
     if (kind >= g_epoch.size())
@@ -632,12 +673,18 @@ void net_shutdown() {
         g_net.reset();
     }
     net_client_stop();
-    g_game_server = 0;
-    if (g_receive_hook) {
-        if (const auto *gf = kiln::gate::functions::bound(); gf && gf->unsubscribe)
-            gf->unsubscribe(g_receive_hook);
+    KilnHandle to_unsub = 0;
+    {
+        std::lock_guard lock(g_receive_mu);
+        g_receive_gate_ok = false;
+        g_game_server.store(0, std::memory_order_release);
+        to_unsub = g_receive_hook;
+        g_receive_hook = 0;
     }
-    g_receive_hook = 0;
+    if (to_unsub) {
+        if (const auto *gf = kiln::gate::functions::bound(); gf && gf->unsubscribe)
+            gf->unsubscribe(to_unsub);
+    }
     if (g_chat_sub && S.chat && S.chat->unsubscribe)
         S.chat->unsubscribe(g_chat_sub);
     g_chat_sub = 0;

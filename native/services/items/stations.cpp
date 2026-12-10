@@ -171,6 +171,7 @@ struct Game {
             fs_running = 0, fs_running_sel = 0, fs_size = 0;
     int64_t recipe_duration = 0, recipe_water = 0;
     bool registered_ok = false;
+    bool recipe_reads_ok = false;  // cached once at resolve(): ResolveRecipeInputs && RecipeFind
     bool read = false, fill_ok = false, control = false, events = false, outputs_ok = false, craft_ok = false;
     bool fill_items_ok = false;  // stations.fill_items: the per-ingredient transfer (KILN_STATION_FILL_ITEM)
     station_layout::Stock stock_layout;
@@ -424,7 +425,7 @@ void base_at_impl(void* p) {
 }
 // The base (record index) a position is in, by the game's own lookup; -1: none.
 int32_t base_index_at(void* sys, const KilnVec3& pos) {
-    if (!sys || !gf::stations::baseAtPosition::is_resolved()) return -1;
+    if (!sys) return -1;
     HitCall h{sys, {static_cast<float>(pos.x), static_cast<float>(pos.y), static_cast<float>(pos.z)}, {}};
     h.hit.error = 0xff;
     unsigned long code = 0;
@@ -537,13 +538,21 @@ struct RecipeCall {
     void* registry;
     KilnStationRecipe* out;
     bool found;
+    bool unavailable = false;
 };
 void recipe_impl(void* p) {
     auto* c = static_cast<RecipeCall*>(p);
     const auto rr = gf::content::recipeFind::call(g_owner, c->id, c->registry);
-    if (gf_check_fault(rr) || !rr.ok()) return;
+    if (gf_check_fault(rr)) return;
+    if (!rr.ok()) {
+        if (rr.status == KILN_ERR_UNAVAILABLE) c->unavailable = true;
+        return;
+    }
     const auto* r = static_cast<const uint8_t*>(rr.value);
     if (!r) return;
+    const uint32_t size = c->out->size;
+    std::memset(c->out, 0, sizeof *c->out);
+    c->out->size = size;
     c->found = true;
     KilnStationRecipe& o = *c->out;
     o.id = rd<uint32_t>(r, kRecipeId);
@@ -578,14 +587,18 @@ void recipe_impl(void* p) {
 
 KilnResult recipe_info(uint32_t id, KilnStationRecipe* out) {
     void* reg = recipes_registry();
-    if (!reg || !gf::content::recipeFind::is_resolved()) return KILN_ERR_UNAVAILABLE;
-    const uint32_t size = out->size;
-    std::memset(out, 0, sizeof *out);
-    out->size = size;
+    if (!reg) return KILN_ERR_UNAVAILABLE;
     RecipeCall c{id, reg, out, false};
     unsigned long code = 0;
     if (!guard(&recipe_impl, &c, &code)) return KILN_ERR_INTERNAL;
-    return c.found ? KILN_OK : KILN_ERR_NOT_FOUND;
+    if (c.unavailable) return KILN_ERR_UNAVAILABLE;
+    if (!c.found) {
+        const uint32_t size = out->size;
+        std::memset(out, 0, sizeof *out);
+        out->size = size;
+        return KILN_ERR_NOT_FOUND;
+    }
+    return KILN_OK;
 }
 
 // The game's resolution of a recipe's inputs (category choices applied, counts scaled), into plain stacks.
@@ -641,7 +654,7 @@ void find_impl(void* p) {
 const void* find_recipe(uint32_t id, void* reg) {
     FindCall f{id, reg, nullptr};
     unsigned long code = 0;
-    if (!gf::content::recipeFind::is_resolved() || !reg || !guard(&find_impl, &f, &code)) return nullptr;
+    if (!reg || !guard(&find_impl, &f, &code)) return nullptr;
     return f.recipe;
 }
 // Tick thread or inside the program (the function reads the registry only).
@@ -966,7 +979,7 @@ void comp_read_impl(void* p) {
     c->ok = true;
 }
 bool comp_read(uintptr_t world, uint32_t hash, uint32_t entity, uint32_t want, uint8_t* out) {
-    if (!world || !gf::world::getComponent::is_resolved() || !entity || want > sizeof(CompRead::buf)) return false;
+    if (!world || !entity || want > sizeof(CompRead::buf)) return false;
     CompRead c{world, hash, entity, want, {}, false};
     unsigned long code = 0;
     if (!guard(&comp_read_impl, &c, &code) || !c.ok) return false;
@@ -1013,7 +1026,7 @@ struct SourceContainerJob { uint32_t container; bool ok; };
 void source_container_impl(void* p) {
     auto& j=*static_cast<SourceContainerJob*>(p);
     const uintptr_t world=items_server_world();
-    if(!world || !gf::world::getComponent::is_resolved() || !H_FACTORY)return;
+    if(!world || !H_FACTORY)return;
     PtrSize factory{};
     const auto cr = gf::world::getComponent::call(g_owner, &factory, reinterpret_cast<void*>(world), H_FACTORY, j.container);
     if(gf_check_fault(cr) || !cr.ok())return;
@@ -1944,12 +1957,12 @@ void preview_read_impl(void* arg) {
     const auto ctx = rd<void*>(tx, 0);
     const auto job = ctx ? rd<void*>(ctx, 0) : nullptr;
     Access a{};
-    if (job && gf::items::jobStorage::is_resolved()) {
+    if (job) {
         const auto sr = gf::items::jobStorage::call(g_owner, job);
         if (gf_check_fault(sr)) return;
         if (sr.ok()) a.storage = sr.value;
     }
-    if (!a.storage || rd<uint8_t>(a.storage, 8) != 2 || !gf::items::componentMapFind::is_resolved() || !gf::world::readOther::is_resolved()) return;
+    if (!a.storage || rd<uint8_t>(a.storage, 8) != 2) return;
     void* const registry = rd<void*>(a.storage, 0);
     if (!registry) return;
     j.stage = "client-inventory-accessors";
@@ -1976,7 +1989,7 @@ void preview_read_impl(void* arg) {
     j.stage = "preview-cost-lines";
     j.call.costs.costs = static_cast<const uint8_t*>(j.inputs);
     costs_impl(&j.call.costs);
-    if (!j.call.costs.n || !gf::content::itemRegistryFind::is_resolved()) return;
+    if (!j.call.costs.n) return;
     j.stage = "preview-item-identity";
     void* const items = rd<void*>(tx, 8);
     if (!items) return;
@@ -2339,7 +2352,7 @@ void hk_avail(gf::stations::clientUiAvailableCount::AfterEvent& ev) {
             uint64_t have = 0;
             const bool named = avail_altar_snapshot(ev.item, &have);
             uint32_t fixed = 0;
-            if (stock_ui_needs_fixed(site, named, have, game) && (!gf::stations::clientUiFixedSlotsCount::is_resolved() || !fixed_slots(ev.item, ev.view, &fixed))) {
+            if (stock_ui_needs_fixed(site, named, have, game) && !fixed_slots(ev.item, ev.view, &fixed)) {
                 g_avail_faults.fetch_add(1, std::memory_order_relaxed);
                 return;
             }
@@ -2352,7 +2365,7 @@ void hk_avail(gf::stations::clientUiAvailableCount::AfterEvent& ev) {
         uint64_t have = 0;
         const bool named = avail_snapshot(ev.item, &have);
         uint32_t fixed = 0;
-        if (stock_ui_needs_fixed(site, named, have, game) && (!gf::stations::clientUiFixedSlotsCount::is_resolved() || !fixed_slots(ev.item, ev.view, &fixed))) {
+        if (stock_ui_needs_fixed(site, named, have, game) && !fixed_slots(ev.item, ev.view, &fixed)) {
             g_avail_faults.fetch_add(1, std::memory_order_relaxed);
             return;
         }
@@ -3305,12 +3318,15 @@ void run_fill(const Run& run, const Req& q, KilnStationResult* res) {
     if (at.ok) {
         res->crafts_added = at.n;
         res->crafts_after = p.loaded + at.n;
-        if (!dry && gf::stations::factoryInfoInvalidate::is_resolved() && run.factory_info) {
-            if (gf_check_fault(gf::stations::factoryInfoInvalidate::call(g_owner, run.factory_info, r.station))) return;
-            std::sort(lenders_used.begin(), lenders_used.end());
-            lenders_used.erase(std::unique(lenders_used.begin(), lenders_used.end()), lenders_used.end());
-            for (uint32_t e : lenders_used)
-                if (gf_check_fault(gf::stations::factoryInfoInvalidate::call(g_owner, run.factory_info, e))) return;
+        if (!dry && run.factory_info) {
+            const auto inv = gf::stations::factoryInfoInvalidate::call(g_owner, run.factory_info, r.station);
+            if (gf_check_fault(inv)) return;
+            if (inv.ok()) {
+                std::sort(lenders_used.begin(), lenders_used.end());
+                lenders_used.erase(std::unique(lenders_used.begin(), lenders_used.end()), lenders_used.end());
+                for (uint32_t e : lenders_used)
+                    if (gf_check_fault(gf::stations::factoryInfoInvalidate::call(g_owner, run.factory_info, e))) return;
+            }
         }
         if (status == KILN_STATION_DONE) return void(res->status = KILN_STATION_DONE);
         // fewer than wanted: what the plan saw, or the station's room when the game refused more
@@ -3529,7 +3545,7 @@ void run_item_fill(const Run& run, const Req& q, KilnStationResult* res) {
     res->from_linked = f.linked + f.linked_after;
     res->crafts_added = f.math.planned;
     res->crafts_after = static_cast<uint32_t>(std::min<uint64_t>(before_n + f.math.planned, UINT32_MAX));
-    if (!dry && gf::stations::factoryInfoInvalidate::is_resolved() && run.factory_info) {
+    if (!dry && run.factory_info) {
         if (gf_check_fault(gf::stations::factoryInfoInvalidate::call(g_owner, run.factory_info, r.station))) return;
     }
     if (!dry) say_line(item_fill_text(f, r.item, r.crafts, r.station, r.player).c_str());
@@ -3610,7 +3626,7 @@ void run_control(const Run& run, Req& q, KilnStationResult* res, bool* keep_wait
                           ((r.flags & KILN_STATION_KEEP_STOPPED) || !now[G.fs_stopped]);
         if (same) return finish(res, KILN_STATION_UNCHANGED, "the station has this recipe selected already");
     }
-    if (gf::stations::factoryInfoInvalidate::is_resolved() && run.factory_info) {
+    if (run.factory_info) {
         if (gf_check_fault(gf::stations::factoryInfoInvalidate::call(g_owner, run.factory_info, r.station))) return;  // as player_crafting, before the write
     }
     uint8_t* w = write_factory(run, r.station);
@@ -3640,7 +3656,7 @@ struct MaxCall {
 void max_call_impl(void* p) {
     auto* c = static_cast<MaxCall*>(p);
     c->max = 1;
-    if (!gf::content::itemRegistryFind::is_resolved() || !c->items || E.item_max_stack <= 0) return;
+    if (!c->items || E.item_max_stack <= 0) return;
     const auto cr = gf::content::itemRegistryFind::call(g_owner, c->item, c->items);
     if (gf_check_fault(cr) || !cr.ok() || !cr.value) return;
     const auto* info = static_cast<const uint8_t*>(cr.value);
@@ -3663,7 +3679,7 @@ struct TplCall {
 void tpl_call_impl(void* p) {
     auto* c = static_cast<TplCall*>(p);
     c->bytes = nullptr;
-    if (!gf::world::getTemplateComponent::is_resolved() || !c->world || !c->entity) return;
+    if (!c->world || !c->entity) return;
     const auto cr = gf::world::getTemplateComponent::call(g_owner, reinterpret_cast<void*>(c->world), c->hash, c->entity);
     if (gf_check_fault(cr) || !cr.ok()) return;
     c->bytes = static_cast<const uint8_t*>(cr.value);
@@ -3719,7 +3735,7 @@ void copy_move_changes(KilnStationResult* res, const KilnItemsMoveResult& mv) {
 // later chest. A fault switches the service's actions off, as a faulted fill does (kiln_stations.h KilnStationCollect).
 void run_collect(const Run& run, const Req& q, KilnStationResult* res) {
     res->action = KILN_STATION_COLLECT;
-    if (!gf::items::slotTransfer::is_resolved() || !E.move_ok) return finish(res, KILN_STATION_UNAVAILABLE, "items.move is off on this build");
+    if (!E.move_ok) return finish(res, KILN_STATION_UNAVAILABLE, "items.move is off on this build");
     const uint8_t* fsp = other(run, run.acc_factory, q.r.station, static_cast<uint64_t>(G.fs_size));
     if (!fsp) return finish(res, KILN_STATION_NOT_A_STATION, "entity %u has no FactoryStation", q.r.station);
     FsBytes fs{};
@@ -3870,12 +3886,12 @@ struct TickCall {
 void tick_impl(void* p) {
     auto* t = static_cast<TickCall*>(p);
     int64_t v = 0;
-    if (gf::gameplay::programTime::is_resolved()) {
+    {
         const auto cr = gf::gameplay::programTime::call(g_owner, t->ctx, &v);
         if (gf_check_fault(cr)) return;
         if (cr.ok() && cr.value) t->now = *static_cast<const int64_t*>(cr.value);
     }
-    if (gf::stations::factorySpeed::is_resolved() && t->balancing) {
+    if (t->balancing) {
         const auto cr = gf::stations::factorySpeed::call(g_owner, t->balancing);
         if (gf_check_fault(cr)) return;
         if (cr.ok()) t->speed = cr.value;
@@ -4479,7 +4495,7 @@ bool source_recipes(const FsBytes& fs, void* reg, SourceRecipes* out) {
         rec.size = sizeof rec;
         RecipeCall c{ids[k], reg, &rec, false};
         unsigned long code = 0;
-        if (!reg || !gf::content::recipeFind::is_resolved() || !guard(&recipe_impl, &c, &code)) return false;  // unreadable: lends nothing
+        if (!reg || !guard(&recipe_impl, &c, &code) || c.unavailable) return false;  // unreadable: lends nothing
         if (!c.found) continue;
         any = true;
         for (uint32_t i = 0; i < rec.output_count; ++i) out->outputs.push_back(rec.outputs[i].item);
@@ -5104,7 +5120,7 @@ bool lock_snapshot(uint32_t item, uint64_t* held, bool* row) {
 // world, 1 prediction, 2 client; 0xff unreadable.
 uint8_t ctx_world(void* ctx) {
     __try {
-        if (!ctx || !gf::items::jobStorage::is_resolved()) return 0xff;
+        if (!ctx) return 0xff;
         void* const job = *static_cast<void**>(ctx);
         if (!job) return 0xff;
         const auto sr = gf::items::jobStorage::call(g_owner, job);
@@ -5116,7 +5132,7 @@ uint8_t ctx_world(void* ctx) {
 }
 uint32_t ctx_entity(void* ctx) {
     __try {
-        if (!ctx || !gf::world::currentEntityId::is_resolved()) return 0;
+        if (!ctx) return 0;
         uint32_t out = 0;
         const auto cr = gf::world::currentEntityId::call(g_owner, ctx, &out);
         const auto* p = cr.ok() ? static_cast<const uint32_t*>(cr.value) : nullptr;
@@ -5280,7 +5296,7 @@ bool lock_pay_impl(void* tx, uint32_t guest, uint32_t item, uint32_t need, uint3
         return false;
     };
     if (!guest || guest > kMaxPlayerEntity || !item || !left || left > need) return false;
-    if (g_lock_off.load(std::memory_order_relaxed) || !G.registered_ok || !gf::gems::payMaterial::is_resolved()) return stand("locks from linked sources are off here");
+    if (g_lock_off.load(std::memory_order_relaxed) || !G.registered_ok) return stand("locks from linked sources are off here");
     void* const bases = g_srv_bases.load(std::memory_order_acquire);
     Access a{};
     if (!bases || !access_from_tx_reads(tx, &a)) return stand("not the server world's transaction (its accessors did not check out)");
@@ -7263,7 +7279,7 @@ void KILN_CALL client_pre(const KilnTickInfo*, void*) {
             LOGW("stations: the linked crafting preview is unavailable here: %s", why.c_str());
             lower("stations.craft_ui", reason, why.c_str());
             lower("crafting.source_ui", reason, why.c_str());
-        } else if (!gf::stations::resolveRecipeInputs::is_resolved() || !gf::content::recipeFind::is_resolved()) {
+        } else if (!G.recipe_reads_ok) {
             LOGW("stations: the linked crafting preview is unavailable here: the recipe reads did not resolve");
             lower("stations.craft_ui", KILN_CAP_REASON_SYMBOL_MISSING, "stations/ResolveRecipeInputs or content/RecipeFind did not resolve");
             lower("crafting.source_ui", KILN_CAP_REASON_SYMBOL_MISSING, "stations/ResolveRecipeInputs or content/RecipeFind did not resolve");
@@ -7370,8 +7386,9 @@ void stations_resolve() {
     G.fs_running_sel = fs_running_sel;
     G.fs_pause = fs_pause;
     G.fs_missing = fs_missing;
+    G.recipe_reads_ok = gf::stations::resolveRecipeInputs::is_resolved() && gf::content::recipeFind::is_resolved();
     G.read = feat("stations.read") && layout && E.read_ok && gf::stations::baseAtPosition::is_resolved() &&
-             gf::stations::resolveRecipeInputs::is_resolved() && gf::content::recipeFind::is_resolved() &&
+             G.recipe_reads_ok &&
              gf::stations::factorySpeed::is_resolved() && gf::gameplay::programTime::is_resolved() &&
              cst("stations/bases.count", &G.bases_count) && cst("stations/bases.stride", &G.stride) &&
              cst("stations/bases.aabb_y", &G.aabb_y) && cst("stations/bases.zone_mask_rel", &G.zone_mask_rel) &&

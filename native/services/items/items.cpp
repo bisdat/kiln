@@ -2046,8 +2046,7 @@ void selftest_init() {
 }
 
 void selftest_name_chest() {
-    if (!E.names_ok || !kiln::gate::functions::items::setString::is_resolved() ||
-        !kiln::gate::functions::items::addComponent::is_resolved()) {
+    if (!E.names_ok || !E.has_set_string || !E.has_add_component) {
         LOGI("items selftest: SKIP naming (no names / set_string / AddComponent on this build)");
         g_st_phase = 99;
         return;
@@ -2435,6 +2434,8 @@ void resolve() {
         }
         const bool has_set_string = gf::items::setString::is_resolved();
         const bool has_add_component = gf::items::addComponent::is_resolved();
+        E.has_set_string = has_set_string;
+        E.has_add_component = has_add_component;
         int64_t s_cap = 0, s_keys = 0, s_vals = 0, s_cnt = 0;
         E.names_ok = E.read_ok && feat("items.names") && cst("items/strings.bitmap", &E.strings_bitmap) && has_set_string &&
                      cst("items/strings.capacity", &s_cap) && cst("items/strings.keys", &s_keys) &&
@@ -2451,6 +2452,7 @@ void resolve() {
         // (the insert's fixed limit and its record pool, captured from the insert; both offsets must agree with the map)
         {
             const bool has_write_tick = gf::items::writeComponentTick::is_resolved();
+            E.has_write_tick = has_write_tick;
             int64_t used = 0, limit = 0, map = 0, pool_cap = 0, pool_used = 0;
             E.rename_ok = E.names_ok && has_add_component && has_write_tick && feat("items.rename") && cst("items/strings.used", &used) &&
                           cst("items/strings.limit", &limit) && cst("items/strings.map", &map) &&

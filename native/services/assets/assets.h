@@ -237,6 +237,16 @@ struct ContentSnap {
     std::vector<Extent> extents;                             // sorted by offset
 };
 extern std::atomic<const ResView*> g_res;
+// Active resource-hook mask published lock-free by store.cpp:
+//   kResHookNew:     at least one new (synthetic-handle) resource is currently served
+//   kResHookHandles: at least one resource override or new resource is currently served
+//   kResHookEverNew: at least one synthetic handle has ever been minted in this process
+constexpr uint8_t kResHookNew = 1u;
+constexpr uint8_t kResHookHandles = 2u;
+constexpr uint8_t kResHookEverNew = 4u;
+extern std::atomic<uint8_t> g_res_hook_mask;
+using ResHooksSyncFn = void (*)();
+void set_res_hooks_sync(ResHooksSyncFn fn);
 extern std::atomic<const ContentSnap*> g_content;
 extern std::atomic<uint64_t> g_content_gen;
 extern uint16_t g_container_index;  // Kiln's container index (the game's count), 0xFFFF until the IO queue opened it

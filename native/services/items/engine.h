@@ -117,6 +117,9 @@ struct Engine {
     bool transfer_ok = false; // feature items.transfer: the quick-stack / move-all hooks can be installed
     bool names_ok = false;    // feature items.names: container names
     bool rename_ok = false;   // feature items.rename (v9): renaming a container through the game's rename
+    bool has_set_string = false;     // cached once at resolve(): items/set_string resolved
+    bool has_add_component = false;  // cached once at resolve(): items/AddComponent resolved
+    bool has_write_tick = false;     // cached once at resolve(): items/WriteComponentTick resolved
     bool instances_ok = false;  // feature items.instances: stamps, locations, records (v4)
     bool equip_ok = false;      // feature items.equip: the game's equip / unequip resolved (v5; also needs kiln.world)
     bool sets_ok = false;       // feature items.equip_sets: equip plus the commit's guards (v6; also needs kiln.decisions)

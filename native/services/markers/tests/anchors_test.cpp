@@ -827,6 +827,38 @@ void store_follow_limit() {
     kmk_test::end("the local store: at most 128 records follow an entity (Full); fixed markers keep working");
 }
 
+void live_counts_per_kind() {
+    kmk_test::begin();
+    World h;
+    h.w->world_started(KILN_WORLD_SERVER, kServerStorage, 1);
+    h.w->world_started(KILN_WORLD_CLIENT, kClientStorage, 1);
+    CHECK_EQ(h.w->live_count(), 0u);
+    CHECK_EQ(h.w->live_count(KILN_WORLD_SERVER), 0u);
+    CHECK_EQ(h.w->live_count(KILN_WORLD_CLIENT), 0u);
+    h.fw->put(kServerWorld, 42, 1, 2, 3);
+    h.fw->put(kClientWorld, 99, 4, 5, 6);
+    auto s = cap(*h.w, 1, KILN_WORLD_SERVER, 1, 42);
+    CHECK_EQ(s.status, KILN_MARKER_ACCEPTED);
+    CHECK_EQ(h.w->live_count(), 1u);
+    CHECK_EQ(h.w->live_count(KILN_WORLD_SERVER), 1u);
+    CHECK_EQ(h.w->live_count(KILN_WORLD_CLIENT), 0u);
+    auto c = cap(*h.w, 1, KILN_WORLD_CLIENT, 1, 99);
+    CHECK_EQ(c.status, KILN_MARKER_ACCEPTED);
+    CHECK_EQ(h.w->live_count(), 2u);
+    CHECK_EQ(h.w->live_count(KILN_WORLD_SERVER), 1u);
+    CHECK_EQ(h.w->live_count(KILN_WORLD_CLIENT), 1u);
+    h.w->client_create(99);
+    CHECK_EQ(h.w->live_count(), 1u);
+    CHECK_EQ(h.w->live_count(KILN_WORLD_CLIENT), 0u);
+    CHECK_EQ(h.w->release(1, c.anchor), KILN_OK);
+    CHECK_EQ(h.w->live_count(), 1u);
+    CHECK_EQ(h.w->release(1, s.anchor), KILN_OK);
+    CHECK_EQ(h.w->live_count(), 0u);
+    CHECK_EQ(h.w->live_count(KILN_WORLD_SERVER), 0u);
+    CHECK_EQ(h.w->live_count(KILN_WORLD_CLIENT), 0u);
+    kmk_test::end("live_count tracks total and per-world active watches cleanly across capture, structural end, and release");
+}
+
 }  // namespace
 
 int main() {
@@ -845,5 +877,6 @@ int main() {
     reader();
     store_follow();
     store_follow_limit();
+    live_counts_per_kind();
     return kmk_test::finish("anchors_test");
 }

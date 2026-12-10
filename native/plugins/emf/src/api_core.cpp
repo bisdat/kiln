@@ -475,25 +475,6 @@ struct Slice {
     const void* ptr;
     uint64_t size;
 };
-struct GcCall {
-    Slice* out;
-    void* w;
-    uint32_t hash, entity;
-    bool ok;
-};
-void gc_thunk(void* p) {
-    auto* c = static_cast<GcCall*>(p);
-    c->ok = gf::world::getComponent::call(g_owner, c->out, c->w, c->hash, c->entity).ok();
-}
-struct TbhCall {
-    uint32_t hash;
-    uintptr_t out;
-};
-void tbh_thunk(void* p) {
-    auto* c = static_cast<TbhCall*>(p);
-    auto r = gf::content::typeByHash::call(g_owner, c->hash);
-    c->out = r.ok() ? reinterpret_cast<uintptr_t>(r.value) : 0;
-}
 }  // namespace
 
 const void* component_of(EmfWorld* w, uint32_t hash, uint32_t entity, uint64_t* size) {
@@ -510,26 +491,10 @@ const void* component_of(EmfWorld* w, uint32_t hash, uint32_t entity, uint64_t* 
     const Layout& l = layout();
     if (!l.get_component || !on_thread_of(w)) return nullptr;
     Slice s{};
-    GcCall c{&s, w, hash, entity, false};
-    unsigned long code;
-    uintptr_t at;
-    if (!seh_call(&gc_thunk, &c, &code, &at) || !c.ok || !s.ptr) return nullptr;
+    if (!gf::world::getComponent::call(g_owner, &s, w, hash, entity).ok() || !s.ptr) return nullptr;
     if (size) *size = s.size;
     return s.ptr;
 }
-
-namespace {
-struct GtCall {
-    void* w;
-    uint32_t hash, entity;
-    void* out;
-};
-void gt_thunk(void* p) {
-    auto* c = static_cast<GtCall*>(p);
-    auto r = gf::world::getTemplateComponent::call(g_owner, c->w, c->hash, c->entity);
-    c->out = r.ok() ? r.value : nullptr;
-}
-}  // namespace
 
 // The entity's template data (read-only game memory) through the game's GetTemplateComponent; *size = the
 // component type's reflected size (EMF reports the game's own size so mods can compare it with their struct).
@@ -537,23 +502,19 @@ void* template_component_of(EmfWorld* w, uint32_t hash, uint32_t entity, uint64_
     if (size) *size = 0;
     const Layout& l = layout();
     if (!w || !hash || !entity || !l.get_template || !on_thread_of(w)) return nullptr;
-    GtCall c{w, hash, entity, nullptr};
-    unsigned long code;
-    uintptr_t at;
-    if (!seh_call(&gt_thunk, &c, &code, &at) || !c.out) return nullptr;
+    const auto r = gf::world::getTemplateComponent::call(g_owner, w, hash, entity);
+    if (!r.ok() || !r.value) return nullptr;
     if (size) *size = type_size(hash);
-    return c.out;
+    return r.value;
 }
 
 uint32_t type_size(uint32_t qualified_hash) {
     const Layout& l = layout();
     if (!l.type_by_hash) return 0;
-    TbhCall c{qualified_hash, 0};
-    unsigned long code;
-    uintptr_t at;
-    if (!seh_call(&tbh_thunk, &c, &code, &at) || !c.out) return 0;
+    const auto r = gf::content::typeByHash::call(g_owner, qualified_hash);
+    if (!r.ok() || !r.value) return 0;
     uint32_t v = 0;
-    return seh_read_u32(c.out + static_cast<uintptr_t>(l.type_size), &v) ? v : 0;
+    return seh_read_u32(reinterpret_cast<uintptr_t>(r.value) + static_cast<uintptr_t>(l.type_size), &v) ? v : 0;
 }
 
 void core_after_step(EmfWorld* w, uint8_t kind) {

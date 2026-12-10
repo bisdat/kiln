@@ -548,6 +548,84 @@ void nested_higher_priority_cancel_keeps_outer_frame() {
     CHECK(spent(p) == 1);
     t_cost_forget(KILN_WORLD_SERVER, kPlayer);
 }
+
+void lazy_shadow_hooks_arm_and_disarm() {
+    // Run after teardown(): gf_subs is empty and init() owns lazy subscriptions.
+    CHECK(gf_subs.empty());
+    static uint32_t fake_side = KILN_SIDE_SERVER;
+    gf_api.state = +[](uint32_t) -> uint32_t { return KILN_GF_STATE_RESOLVED; };
+    api.side = +[]() -> uint32_t { return fake_side; };
+    api.feature = +[](KilnStr) -> bool { return true; };
+    api.constant = +[](KilnStr, int64_t* out) -> KilnResult {
+        if (out) *out = 0x80;
+        return KILN_OK;
+    };
+
+    auto sub_count = []() -> size_t {
+        std::lock_guard lock(gf_mu);
+        return gf_subs.size();
+    };
+    auto has_ui_sub = []() -> bool {
+        std::lock_guard lock(gf_mu);
+        for (const auto& s : gf_subs)
+            if (s.func_id == gf::skills::treeUi::kStableId) return true;
+        return false;
+    };
+    auto phase_pos = [](uint32_t fid, uint32_t phase) -> int {
+        std::lock_guard lock(gf_mu);
+        for (size_t i = 0; i < gf_subs.size(); ++i)
+            if (gf_subs[i].func_id == fid && gf_subs[i].phase == phase) return static_cast<int>(i);
+        return -1;
+    };
+
+    // Server side: init arms 0 hooks when neither shadow nodes nor cost modifiers exist.
+    fake_side = KILN_SIDE_SERVER;
+    CHECK(init(&api, 1));
+    CHECK(level() == 1);
+    CHECK(sub_count() == 0);
+
+    // Registering a shadow node arms the 8 server hooks with after before before on every paired hook.
+    ShadowNode sn{};
+    sn.id = 0x9001u;
+    sn.cost = 2;
+    sn.max_level = 1;
+    set_tree({sn});
+    CHECK(sub_count() == 8);
+    CHECK(phase_pos(gf::skills::nodeSet::kStableId, KILN_GF_PHASE_AFTER) >= 0);
+    CHECK(phase_pos(gf::skills::nodeSet::kStableId, KILN_GF_PHASE_AFTER) <
+          phase_pos(gf::skills::nodeSet::kStableId, KILN_GF_PHASE_BEFORE));
+    CHECK(phase_pos(gf::skills::reachable::kStableId, KILN_GF_PHASE_AFTER) <
+          phase_pos(gf::skills::reachable::kStableId, KILN_GF_PHASE_BEFORE));
+    CHECK(phase_pos(gf::skills::reset::kStableId, KILN_GF_PHASE_AFTER) <
+          phase_pos(gf::skills::reset::kStableId, KILN_GF_PHASE_BEFORE));
+
+    // Removing all shadow nodes disarms all 8 hooks.
+    set_tree({});
+    CHECK(sub_count() == 0);
+
+    // Registering a cost modifier arms the 8 hooks; forgetting it disarms them.
+    CHECK(t_cost_set(KILN_WORLD_SERVER, kPlayer, 0.5f) == KILN_OK);
+    CHECK(sub_count() == 8);
+    CHECK(t_cost_forget(KILN_WORLD_SERVER, kPlayer) == KILN_OK);
+    CHECK(sub_count() == 0);
+
+    // Client side: init arms 0 hooks; cost modifier alone does not arm treeUi; shadow nodes arm treeUi too.
+    fake_side = KILN_SIDE_CLIENT;
+    CHECK(init(&api, 1));
+    CHECK(level() == 2);
+    CHECK(sub_count() == 0);
+    CHECK(t_cost_client(0.5f, 0) == KILN_OK);
+    CHECK(sub_count() == 8);
+    CHECK(!has_ui_sub());
+    set_tree({sn});
+    CHECK(sub_count() == 9);
+    CHECK(has_ui_sub());
+    set_tree({});
+    CHECK(sub_count() == 8);
+    CHECK(!has_ui_sub());
+    CHECK(t_cost_client(1.0f, 0) == KILN_OK);
+    CHECK(sub_count() == 0);
+}
 }  // namespace
 }  // namespace kiln::skills::shadow
 
@@ -567,6 +645,7 @@ int main() {
     the_game_unlock_is_unchanged();
     nested_higher_priority_cancel_keeps_outer_frame();
     teardown();
+    lazy_shadow_hooks_arm_and_disarm();
     std::printf("test_unlock_cost: %d PASS, %d FAIL\n", pass, fail);
     return fail ? 1 : 0;
 }

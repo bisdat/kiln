@@ -123,19 +123,11 @@ bool valid(uint64_t schema) {
 }
 
 bool seh_decode(void* out, BitCursor* c, const void* s) {
-    __try {
-        const auto r = gf::repl::schemaDecode::call(g_owner, out, c, s);
-        return r.ok() && r.value;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    const auto r = gf::repl::schemaDecode::call(g_owner, out, c, s);
+    return r.ok() && r.value;
 }
 bool seh_encode(BitCursor* c, const void* msg, const void* s) {
-    __try {
-        return gf::repl::schemaEncode::call(g_owner, c, msg, s).ok();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::repl::schemaEncode::call(g_owner, c, msg, s).ok();
 }
 size_t seh_strnlen(const char* p, size_t max) {
     if (!p) return 0;

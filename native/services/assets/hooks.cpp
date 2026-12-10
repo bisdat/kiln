@@ -130,7 +130,7 @@ void on_init_after(gf::assets::resourceInit::AfterEvent& ev) {
 }
 
 void on_by_key_before(gf::assets::resourceByKey::BeforeEvent& ev) {
-    if (tl_bypass_by_key) return;
+    if (tl_bypass_by_key || (g_res_hook_mask.load(std::memory_order_acquire) & kResHookNew) == 0) return;
     if (ev.key32) {
         ReadGuard g;
         if (const ResView* v = g_res.load(std::memory_order_acquire); v && v->any_keys()) {
@@ -147,15 +147,19 @@ void on_by_key_before(gf::assets::resourceByKey::BeforeEvent& ev) {
 
 void on_data_before(gf::assets::resourceData::BeforeEvent& ev) {
     if (tl_bypass_data) return;
+    const uint8_t mask = g_res_hook_mask.load(std::memory_order_acquire);
+    if ((mask & kResHookHandles) == 0 && ev.handle < kSynthBase) return;
     auto* out = static_cast<DataSpan*>(ev.out);
     ReadGuard g;
-    if (const ResView* v = g_res.load(std::memory_order_acquire); v && v->any_handles()) {
-        if (const Served* sv = v->handle(ev.handle)) {
-            out->data = sv->data;  // the bytes are never freed
-            out->size = sv->size;
-            out->flags = 0x100000000ull;
-            ev.cancel(ev.out);
-            return;
+    if (const ResView* v = g_res.load(std::memory_order_acquire)) {
+        if (v->any_handles()) {
+            if (const Served* sv = v->handle(ev.handle)) {
+                out->data = sv->data;  // the bytes are never freed
+                out->size = sv->size;
+                out->flags = 0x100000000ull;
+                ev.cancel(ev.out);
+                return;
+            }
         }
         if (ev.handle >= kSynthBase) {  // a synthetic handle whose resource was taken off: "not available", like the game
             out->data = nullptr, out->size = 0, out->flags = 0;
@@ -166,17 +170,15 @@ void on_data_before(gf::assets::resourceData::BeforeEvent& ev) {
 }
 
 void on_key_of_before(gf::assets::resourceKeyOf::BeforeEvent& ev) {
-    if (tl_bypass_key_of) return;
-    if (ev.handle >= kSynthBase) {
-        ReadGuard g;
-        if (const ResView* v = g_res.load(std::memory_order_acquire)) {
-            auto* out = static_cast<KeyOfResult*>(ev.out);
-            std::memset(out, 0, sizeof *out);
-            if (const Key* k = v->synth(ev.handle)) std::memcpy(out->key, k, sizeof(Key));
-            else out->error = 0x12;
-            ev.cancel(ev.out);
-            return;
-        }
+    if (tl_bypass_key_of || ev.handle < kSynthBase || (g_res_hook_mask.load(std::memory_order_acquire) & kResHookEverNew) == 0) return;
+    ReadGuard g;
+    if (const ResView* v = g_res.load(std::memory_order_acquire)) {
+        auto* out = static_cast<KeyOfResult*>(ev.out);
+        std::memset(out, 0, sizeof *out);
+        if (const Key* k = v->synth(ev.handle)) std::memcpy(out->key, k, sizeof(Key));
+        else out->error = 0x12;
+        ev.cancel(ev.out);
+        return;
     }
 }
 
@@ -254,7 +256,7 @@ void merge_by_type_out(TypeList* out, uint32_t type) {
 }
 
 void on_by_type_after(gf::assets::resourcesByType::AfterEvent& ev) {
-    if (tl_bypass_by_type || ev.cancelled()) return;
+    if (tl_bypass_by_type || ev.cancelled() || (g_res_hook_mask.load(std::memory_order_acquire) & kResHookNew) == 0) return;
     merge_by_type_out(static_cast<TypeList*>(ev.out), ev.typeHash);
     ev.set_result(ev.out);
 }
@@ -713,6 +715,42 @@ bool sub_install(gf::Subscription& dst, gf::Subscription sub, const char* what, 
     return false;
 }
 
+std::mutex g_res_hooks_mu;
+
+void sync_resource_hooks() {
+    if (!g_res_on) return;
+    std::lock_guard lock(g_res_hooks_mu);
+    auto& s = subs();
+    const uint8_t mask = g_res_hook_mask.load(std::memory_order_acquire);
+    const bool want_new = (mask & kResHookNew) != 0;
+    const bool want_data = (mask & (kResHookHandles | kResHookEverNew)) != 0;
+    const bool want_key_of = (mask & kResHookEverNew) != 0;
+    if (want_new && !s.by_key_before) {
+        s.by_key_before = gf::assets::resourceByKey::before(g_self, &on_by_key_before, 0, 0, "assets/ResourceByKey");
+        if (!s.by_key_before) LOGW("assets: lazy hook ResourceByKey failed to install");
+    } else if (!want_new && s.by_key_before) {
+        s.by_key_before.reset();
+    }
+    if (want_data && !s.data_before) {
+        s.data_before = gf::assets::resourceData::before(g_self, &on_data_before, 0, 0, "assets/ResourceData");
+        if (!s.data_before) LOGW("assets: lazy hook ResourceData failed to install");
+    } else if (!want_data && s.data_before) {
+        s.data_before.reset();
+    }
+    if (want_key_of && !s.key_of_before) {
+        s.key_of_before = gf::assets::resourceKeyOf::before(g_self, &on_key_of_before, 0, 0, "assets/ResourceKeyOf");
+        if (!s.key_of_before) LOGW("assets: lazy hook ResourceKeyOf failed to install");
+    } else if (!want_key_of && s.key_of_before) {
+        s.key_of_before.reset();
+    }
+    if (want_new && !s.by_type_after) {
+        s.by_type_after = gf::assets::resourcesByType::after(g_self, &on_by_type_after, 0, 0, "assets/ResourcesByType");
+        if (!s.by_type_after) LOGW("assets: lazy hook ResourcesByType failed to install");
+    } else if (!want_new && s.by_type_after) {
+        s.by_type_after.reset();
+    }
+}
+
 }  // namespace
 
 // ---- calls for assets.cpp -------------------------------------------------------------------------------------------
@@ -887,20 +925,18 @@ bool install_resource_hooks(std::string* why) {
               resolved_fn(gf::assets::resourcesByType::is_resolved(), "assets/ResourcesByType", &w);
     if (ok) {
         auto& s = subs();
-        ok = sub_install(s.by_key_before, gf::assets::resourceByKey::before(g_self, &on_by_key_before, 0, 0, "assets/ResourceByKey"), "ResourceByKey", &w) &&
-             sub_install(s.data_before, gf::assets::resourceData::before(g_self, &on_data_before, 0, 0, "assets/ResourceData"), "ResourceData", &w) &&
-             sub_install(s.key_of_before, gf::assets::resourceKeyOf::before(g_self, &on_key_of_before, 0, 0, "assets/ResourceKeyOf"), "ResourceKeyOf", &w) &&
-             sub_install(s.by_type_after, gf::assets::resourcesByType::after(g_self, &on_by_type_after, 0, 0, "assets/ResourcesByType"), "ResourcesByType", &w) &&
-             sub_install(s.init_after, gf::assets::resourceInit::after(g_self, &on_init_after, 0, 0, "assets/ResourceInit"), "ResourceInit", &w);
+        // Only ResourceInit is armed at boot; ResourceByKey / ResourceData / ResourceKeyOf / ResourcesByType
+        // are lazily subscribed by sync_resource_hooks() once at least one mod asset override/addition is served.
+        ok = sub_install(s.init_after, gf::assets::resourceInit::after(g_self, &on_init_after, 0, 0, "assets/ResourceInit"), "ResourceInit", &w);
         if (!ok) {
-            s.by_key_before.reset();
-            s.data_before.reset();
-            s.key_of_before.reset();
-            s.by_type_after.reset();
             s.init_after.reset();
         }
     }
     g_res_on = ok;
+    if (ok) {
+        set_res_hooks_sync(&sync_resource_hooks);
+        sync_resource_hooks();
+    }
     *why = w;
     return ok;
 }

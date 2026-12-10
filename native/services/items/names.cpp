@@ -182,7 +182,7 @@ struct TextView {
 
 bool set_for_lab_impl(uintptr_t world, KilnEntity entity, const char* text, char* msg, uint32_t cap) {
     const uintptr_t strings = table_for(world);
-    if (!strings || !gf::items::setString::is_resolved() || !gf::items::addComponent::is_resolved()) {
+    if (!strings || !E.has_set_string || !E.has_add_component) {
         std::snprintf(msg, cap, "no string table or no set_string / AddComponent on this build");
         return false;
     }
@@ -213,7 +213,7 @@ bool set_for_lab_impl(uintptr_t world, KilnEntity entity, const char* text, char
         std::snprintf(msg, cap, gr.status == KILN_GF_ERR_FAULTED ? "naming faulted" : "GetComponent is unavailable");
         return false;
     }
-    if (ps.ptr && ps.size >= 8 && gf::items::writeComponentTick::is_resolved()) {
+    if (ps.ptr && ps.size >= 8 && E.has_write_tick) {
         // the handler's tracked write (WriteOther with the world's tracker), so the save and players get it
         const auto wr = gf::items::writeComponentTick::call(items_owner(), &ps, reinterpret_cast<void*>(world),
                                                             kHashCustomPlayerString, entity);

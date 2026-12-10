@@ -111,6 +111,14 @@ static KilnResult constant(KilnStr name, int64_t *p) {
     *p = n == "chat/gs.chat" ? 0x20 : n == "chat/sys.reader_pending" ? 0x14 : 12;
     return KILN_OK;
 }
+static uint32_t server_receive_sub_count() {
+    const auto *gf = kiln::gate::functions::bound();
+    if (!gf || !gf->info) return 0;
+    KilnGameFuncInfo info{};
+    info.size = sizeof info;
+    if (gf->info(kiln::gate::functions::net::serverReceive::kStableId, &info) != KILN_OK) return 0;
+    return info.subscriber_count;
+}
 static void captured_server() {
     kiln::gate::functions::net::serverReceive::invoke_for_test(game_server.data());
 }
@@ -262,7 +270,11 @@ static void init() {
     S.chat = &chat;
     fill_net(&api);
     net_on_ready();
+    CHECK(server_receive_sub_count() == 1);
+    kiln::gate::functions::net::serverReceive::invoke_for_test(nullptr);
+    CHECK(server_receive_sub_count() == 1);
     captured_server();
+    CHECK(server_receive_sub_count() == 0);
 }
 static void loopback() {
     auto up = channel("test/up", EMF_NET_TO_SERVER);
@@ -551,7 +563,9 @@ static void backpressure_is_per_recipient() {
     CHECK((delivered == std::vector<std::string>{"first", "second"}));
     second_person = {};
     net_world_stopping(EMF_WORLD_SERVER);
+    CHECK(server_receive_sub_count() == 1);
     net_world_started(EMF_WORLD_SERVER);
+    CHECK(server_receive_sub_count() == 1);
 }
 // ---------------------------------------------------------------- the mod check on join (EMF 0.6.3, emf/mods) ----
 static void listed(const char *id, const char *version, const char *side, uint32_t status) {
@@ -665,7 +679,11 @@ static void mods_check_as_server() {
     CHECK(answers.size() == 1);
     g_mods.clear();
     net_world_stopping(EMF_WORLD_SERVER);
+    CHECK(server_receive_sub_count() == 1);
     net_world_started(EMF_WORLD_SERVER);
+    CHECK(server_receive_sub_count() == 1);
+    captured_server();
+    CHECK(server_receive_sub_count() == 0);
 }
 // Kiln joined a server that runs EMF 0.6.8: EMF's own NetService stands for it, with the core's emf/mods channel as
 // EMF's core sets it up. Also the greeting that comes while the game does not know its own account yet (EMF 0.6.2).

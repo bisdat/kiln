@@ -509,19 +509,11 @@ uint8_t* seh_decode(uintptr_t registry, const uint8_t* payload, uint32_t len, co
 
 bool seh_ack_receive(uintptr_t world, uint32_t m, const uint8_t* msg, size_t len, uint8_t pred) {
     Slice s{msg, len};
-    __try {
-        return gf::repl::ackReceive::call(g_owner, reinterpret_cast<void*>(world), m, &s, pred).ok();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::repl::ackReceive::call(g_owner, reinterpret_cast<void*>(world), m, &s, pred).ok();
 }
 
 bool seh_reset(uintptr_t world, uint32_t m) {
-    __try {
-        return gf::repl::resetMachine::call(g_owner, reinterpret_cast<void*>(world), m).ok();  // through the hook chain: the harness's link passes it on
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::repl::resetMachine::call(g_owner, reinterpret_cast<void*>(world), m).ok();  // through the hook chain: the harness's link passes it on
 }
 
 // The components of a state that carry data (wire.h), offsets from the game's StateIndex.

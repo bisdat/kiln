@@ -401,30 +401,6 @@ bool has_timestamp(std::string_view name) {
     return true;
 }
 
-struct EmitCall {
-    Emitter* em;
-    void* job;
-    void* ctx;
-    uint32_t hash, size;
-    bool stamp;
-    void* out;
-};
-void emit_thunk(void* p) {
-    auto* c = static_cast<EmitCall*>(p);
-    auto buf = gf::gameplay::jobEventBuffer::call(g_owner, c->job);
-    auto pid = gf::gameplay::jobProgramId::call(g_owner, c->job);
-    if (!buf.ok() || !buf.value || !pid.ok()) {
-        c->out = nullptr;
-        return;
-    }
-    auto emitted = gf::gameplay::emitEvent::call(g_owner, buf.value, c->hash, c->size, pid.value);
-    c->out = emitted.ok() ? emitted.value : nullptr;
-    if (c->out && c->stamp && c->em->has_time) {
-        int64_t now = 0;
-        if (gf::gameplay::programTime::call(g_owner, c->ctx, &now).ok()) std::memcpy(c->out, &now, 8);
-    }
-}
-
 void* api_emit_event(void* ctx, const char* name, uint32_t expected) {
     Mod* m;
     if (!name || !in_program(ctx, "emit_event", &m)) return nullptr;
@@ -432,23 +408,45 @@ void* api_emit_event(void* ctx, const char* name, uint32_t expected) {
     const int32_t slot = S.world->program_slot(t_prog.prog->handle, KILN_SLOT_EVENT_OUT, kstr(name));
     if (slot < 0) return refuse(m, "emit_event", (std::string(name) + " is not declared in events_out").c_str(), true), nullptr;
     const std::string q = "keen::ecs::" + std::string(name);
-    const uint32_t size = type_size(fnv1a(q));
+    const uint32_t hash = fnv1a(q);
+    const uint32_t size = type_size(hash);
     if (!size) return refuse(m, "emit_event", (std::string(name) + ": the game's size is unknown").c_str(), true), nullptr;
     if (expected && expected != size)
         return refuse(m, "emit_event", format("%s: the mod's struct has %u bytes, the game's event %u", name, expected, size).c_str(), true),
                nullptr;
     if (size >= 0x100) return refuse(m, "emit_event", (std::string(name) + ": events of 256 bytes or more cannot be sent").c_str(), true), nullptr;
-    EmitCall c{&EM, reinterpret_cast<void*>(t_prog.iter[slot]), ctx, fnv1a(q), size, has_timestamp(name), nullptr};
-    if (!c.job) return nullptr;
-    unsigned long code;
-    uintptr_t at;
-    if (!seh_call(&emit_thunk, &c, &code, &at)) {
-        refuse(m, "emit_event", format("the game's emitter faulted (0x%08lx): emit_event is switched off", code).c_str());
+    void* const job = reinterpret_cast<void*>(t_prog.iter[slot]);
+    if (!job) return nullptr;
+    auto fault_out = [&]() -> void* {
+        refuse(m, "emit_event",
+               format("the game's emitter faulted (0x%08lx): emit_event is switched off",
+                      static_cast<unsigned long>(KILN_GF_ERR_FAULTED))
+                   .c_str());
         EM.ok = false;
         return nullptr;
+    };
+    const auto buf = gf::gameplay::jobEventBuffer::call(g_owner, job);
+    if (buf.status == KILN_GF_ERR_FAULTED) return fault_out();
+    const auto pid = gf::gameplay::jobProgramId::call(g_owner, job);
+    if (pid.status == KILN_GF_ERR_FAULTED) return fault_out();
+    if (!buf.ok() || !buf.value || !pid.ok()) {
+        refuse(m, "emit_event", "the game's event buffer is full", true);
+        return nullptr;
     }
-    if (!c.out) refuse(m, "emit_event", "the game's event buffer is full", true);
-    return c.out;
+    const auto emitted = gf::gameplay::emitEvent::call(g_owner, buf.value, hash, size, pid.value);
+    if (emitted.status == KILN_GF_ERR_FAULTED) return fault_out();
+    void* const out = emitted.ok() ? emitted.value : nullptr;
+    if (!out) {
+        refuse(m, "emit_event", "the game's event buffer is full", true);
+        return nullptr;
+    }
+    if (has_timestamp(name) && EM.has_time) {
+        int64_t now = 0;
+        const auto tr = gf::gameplay::programTime::call(g_owner, ctx, &now);
+        if (tr.status == KILN_GF_ERR_FAULTED) return fault_out();
+        if (tr.ok() && !seh_copy(out, &now, 8)) return fault_out();
+    }
+    return out;
 }
 
 void* api_program_write_other(void* ctx, const char* component, uint32_t entity, uint32_t expected) {
