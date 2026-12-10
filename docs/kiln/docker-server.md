@@ -95,10 +95,12 @@ Set `KILN_MODPACK_URL` to a `.kilnpack` HTTPS URL, a mounted file path under `/d
 `KILNWARDEN_ENABLED` defaults to `false`. When set to `true`:
 
 1. Downloads and installs the latest (or `KILNWARDEN_VERSION`) server release of `frostdev-ops/kilnwarden`.
-2. Writes `kiln/data/kilnwarden/settings.json` using `KILNWARDEN_PORT` (default `8080`) and `KILNWARDEN_BIND` (default `0.0.0.0`).
+2. Writes `kiln/data/kilnwarden/settings.json` using `KILNWARDEN_PORT` (default `8080`) and `KILNWARDEN_BIND` (default `0.0.0.0`), plus the TLS and reverse proxy variables below.
 3. Provisions the initial `owner` account (`KILNWARDEN_USERNAME`, default `admin`) in `accounts.json` using PBKDF2-SHA256 (`600000` iterations). If `KILNWARDEN_PASSWORD` is not set, a secure random password is generated once and written with `0600` permissions to `/data/state/kilnwarden-password.txt`.
 
 > Expose `8080/tcp` only over `127.0.0.1` (the Compose default), a VPN/WireGuard network, or a TLS reverse proxy when `KILNWARDEN_ENABLED=true`.
+
+**Settings on each start.** The container writes the `KILNWARDEN_*` settings into `settings.json` every time it starts, so a changed variable takes effect after `docker compose up -d` (or a restart). A variable you leave unset does not touch the file: anything you changed by hand in `settings.json` or in the panel stays. When a variable is set, it wins over the file. The bundled `compose.yml` always sets `KILNWARDEN_PORT` (default `8080`) so the panel port matches the port mapping. `KILNWARDEN_ALLOWED_HOSTS` only adds names; it never removes one.
 
 #### Putting Kilnwarden behind a reverse proxy
 
@@ -133,6 +135,17 @@ KILNWARDEN_TLS_MODE=off
 KILNWARDEN_REVERSE_PROXY=true
 KILNWARDEN_TRUSTED_PROXIES=127.0.0.1,::1,172.20.0.0/24
 KILNWARDEN_ALLOWED_HOSTS=panel.example.com
+```
+
+The proxy examples below reach Kilnwarden by its container name (`kiln-enshrouded`), so the proxy and this container must share a Docker network. For example, with a proxy network you created once (`docker network create --subnet 172.20.0.0/24 proxy`), add to `compose.yml`:
+
+```yaml
+services:
+  enshrouded:
+    networks: [default, proxy]
+networks:
+  proxy:
+    external: true
 ```
 
 ##### Caddy (`Caddyfile`)

@@ -230,6 +230,40 @@ class KilnwardenTests(unittest.TestCase):
                 {"enabled": True, "trustedProxies": ["127.0.0.1", "::1", "172.20.0.0/24", "fd00::/8"]},
             )
 
+    def test_settings_hand_edits_kept_unless_env_set(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            data_dir = Path(td)
+            settings_path = data_dir / "settings.json"
+            hand = {
+                "format": 1,
+                "bind": "127.0.0.1",
+                "port": 9090,
+                "remoteSetup": False,
+                "tls": {"mode": "file", "engine": "auto", "certFile": "/c.pem", "keyFile": "/k.pem"},
+                "reverseProxy": {"enabled": True, "trustedProxies": ["10.0.0.0/8"]},
+                "allowedHosts": ["panel.example.com"],
+            }
+            settings_path.write_text(json.dumps(hand))
+
+            # No env vars set: nothing the user edited by hand changes.
+            kilnwarden._configure_settings(data_dir, query_port=15637, env={})
+            self.assertEqual(json.loads(settings_path.read_text()), hand)
+
+            # Set env vars win over the file on the next start.
+            kilnwarden._configure_settings(
+                data_dir,
+                query_port=15637,
+                env={"KILNWARDEN_BIND": "0.0.0.0", "KILNWARDEN_PORT": "8081", "KILNWARDEN_TLS_MODE": "self-signed",
+                     "KILNWARDEN_REVERSE_PROXY": "false"},
+            )
+            doc = json.loads(settings_path.read_text())
+            self.assertEqual(doc["bind"], "0.0.0.0")
+            self.assertEqual(doc["port"], 8081)
+            self.assertEqual(doc["tls"]["mode"], "self-signed")
+            self.assertFalse(doc["reverseProxy"]["enabled"])
+            self.assertEqual(doc["reverseProxy"]["trustedProxies"], ["10.0.0.0/8"])
+            self.assertFalse(doc["remoteSetup"])
+
 
 if __name__ == "__main__":
     unittest.main()
