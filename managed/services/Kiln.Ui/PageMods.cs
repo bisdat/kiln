@@ -216,9 +216,9 @@ internal sealed partial class PageMods : IKilnPage
         if (ctx.Letter('S') || ui.KeyPressed(UiKey.GamepadX)) OpenSettings(ctx, owner);
     }
 
-    // The Settings page's owner of a row's mod (a Kiln mod with a settings form), or null.
-    private string? SettingsOf(ModsRow? row) =>
-        row is { Mod: { Engine: "kiln" } m } && SafeHasSettings(m.Id) ? m.Id : null;
+    // The Settings page's owner of a row's mod (a Kiln mod with a settings form, or an EMF mod with a setting of its own), or null.
+    internal string? SettingsOf(ModsRow? row) =>
+        row is { Mod: { Engine: "kiln" or "emf" } m } && SafeHasSettings(m.Id) ? SettingsOwners.IdOf(m.Id) : null;
 
     private string? _settingsId;
     private bool _settingsAnswer;
