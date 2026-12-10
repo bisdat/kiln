@@ -497,7 +497,9 @@ void on_equipment_after(gf::visuals::resolveEquipmentVisuals::AfterEvent& ev) {
     if (top.out_slots != ev.outSlots || top.params != ev.params || top.caller != ev.caller()) return;
     const kvis::EquipmentPending pending = top.pending;
     t_eq_stack[--t_eq_depth] = EquipmentFrame{};
-    if (!pending.active || ev.cancelled()) return;
+    // Unwinding (the game's resolve threw or faulted): its out slots hold no result to finish (main's single hook never
+    // reached its after-part then either). The frame is popped above, so the stack stays paired.
+    if (!pending.active || ev.cancelled() || ev.unwinding()) return;
     g_store.finish_equipment_visuals(
         g_layout, kLiveMemOps, ev.outSlots, static_cast<uint32_t*>(ev.inOutHideMask),
         static_cast<uint32_t*>(ev.optOutBlendMask), ev.params, pending);
