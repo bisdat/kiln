@@ -8,7 +8,8 @@
 //! - `kiln-launcher --mcp` ([`bridge`]): a stdio MCP server for clients that start a program; it relays to the running
 //!   launcher with the file's token, so a client's setup holds no token.
 //! - The tools ([`tools`]; [`read`], [`change`], [`package`], [`destructive`]): each one calls the function its Tauri
-//!   command calls; answers carry the launcher's data as it is, only credentials blanked ([`redact`]); destructive
+//!   command calls; answers carry the launcher's data as it is, only credentials blanked ([`redact`]), and at most
+//!   200 KiB of it, shortened as JSON ([`fit`]; a server's status: [`summary`]); destructive
 //!   tools need `confirm: true` and the player's Yes in a
 //!   launcher popup ([`confirm`]), as does a package not built on this PC; state-changing calls and the server's own
 //!   events go into launcher.log ([`audit`]).
@@ -20,12 +21,14 @@ pub mod change;
 pub mod confirm;
 pub mod destructive;
 pub mod endpoint;
+pub mod fit;
 pub mod host;
 pub mod http;
 pub mod package;
 pub mod read;
 pub mod redact;
 pub mod server;
+pub mod summary;
 pub mod tools;
 
 pub use host::{AppHost, Host};

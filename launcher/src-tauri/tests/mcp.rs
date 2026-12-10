@@ -622,6 +622,11 @@ fn every_read_tool_answers_with_the_real_data() {
     let servers = ok("servers_list", json!({}));
     assert!(servers.contains("\"lab\"") && servers.contains(&home), "{servers}");
     ok("server_status", json!({"server_id": "lab"}));
+    // the capability rows only when asked (a stopped server has no report: null either way); a bad kind is refused
+    let st: Value = serde_json::from_str(&ok("server_status", json!({"server_id": "lab", "capabilities": "failed"}))).unwrap();
+    assert_eq!(st["id"], "lab", "{st}");
+    let (t, err) = call(port, &token, "server_status", json!({"server_id": "lab", "capabilities": "broken"}));
+    assert!(err && t.contains("\"capabilities\""), "{t}");
     ok("server_mods", json!({"server_id": "lab"}));
     ok("server_backups", json!({"server_id": "lab"}));
     let slog = ok("logs_read", json!({"server_id": "lab", "file": "kiln/logs/kiln.log"}));

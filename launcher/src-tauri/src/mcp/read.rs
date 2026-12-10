@@ -71,8 +71,18 @@ pub fn tools() -> Vec<ToolDef> {
             }, &[]), "report_summary", |c, a| Box::pin(diagnose(c, a))),
         read("servers_list", "List servers", "The dedicated servers the launcher knows: id, name, runner, folder, port. Remote and rented ones are listed but managed in the launcher only.",
             obj(json!({}), &[]), "server_list", |c, a| Box::pin(servers_list(c, a))),
-        read("server_status", "Server status", "A local server's state: running, pid, uptime, players, Kiln's version and boot, capabilities, the game build.",
-            obj(json!({"server_id": st("The server's id (servers_list).")}), &["server_id"]), "server_status",
+        read("server_status", "Server status",
+            "A local server's state: running, pid, uptime, players, Kiln's version and boot, the game build, and its capability report \
+             (what this run of Kiln can do): counts only by default (total, ok, pending, missing, failed, otherSide, other, byReason). \
+             capabilities: true (or \"all\") also lists every row (about 870 on a running server: large), \"not_ok\" every row not \
+             available, \"missing\", \"failed\" (faulted) or \"pending\" only those; each row: name, state, reason, reasonText, source.",
+            obj(json!({"server_id": st("The server's id (servers_list)."),
+                       "capabilities": {
+                           "description": "List the capability rows under capabilities.rows: true or \"all\" every row; \"not_ok\" every row \
+                               not available; \"missing\" (unavailable: symbol, service, policy ...), \"failed\" (faulted) or \"pending\" \
+                               only those. Left out or false: the counts only.",
+                           "anyOf": [{"type": "boolean"}, {"type": "string", "enum": ["all", "not_ok", "missing", "failed", "pending"]}]
+                       }}), &["server_id"]), "server_status",
             |c, a| Box::pin(server_status(c, a))),
         read("server_mods", "Server mods", "The mods in a local server's kiln/mods: id, version, on/off, where each came from.",
             obj(json!({"server_id": st("The server's id (servers_list).")}), &["server_id"]), "server_mods",
@@ -105,7 +115,8 @@ pub fn tools() -> Vec<ToolDef> {
         },
         read("task_get", "A task's progress",
             "A launcher task (a long job another tool started): state (running, done, failed, canceled), progress, message, result or error. \
-             wait_s: wait up to that many seconds for it to end.",
+             wait_s: wait up to that many seconds for it to end. A server's Start, Stop or Restart answers with a summary of the server: \
+             state, Kiln's version, boot errors, its mods' load states and the capability counts (server_status lists the rows).",
             obj(json!({"task_id": st("The task id a tool answered with."), "wait_s": int("Wait up to this many seconds (default 0).", 0, 60)}), &["task_id"]),
             "task_get", |c, a| Box::pin(task_get(c, a))),
     ]
@@ -347,7 +358,9 @@ async fn servers_list(_: Arc<Ctx>, _: Value) -> Result<Value, Error> {
 }
 
 async fn server_status(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
-    to_value(server::server_status(local_server(str_arg(&a, "server_id")?).await?).await?)
+    let rows = super::summary::Rows::from_arg(a.get("capabilities"))?;
+    let status = to_value(server::server_status(local_server(str_arg(&a, "server_id")?).await?).await?)?;
+    Ok(super::summary::with_capabilities(status, rows))
 }
 
 async fn server_mods(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
@@ -426,8 +439,21 @@ async fn task_get(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
         let t = app::task_get(id.clone()).await?;
         let ended = !matches!(t.state, app::TaskState::Queued | app::TaskState::Running);
         if ended || std::time::Instant::now() >= until {
-            return to_value(t);
+            return task_answer(t).await;
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
+}
+
+/// A task as `task_get` gives it: a server's Start, Stop or Restart result is the server's summary (super::summary::server:
+/// counts of its capability rows, not the rows), with its mods' load states (server_mods' list, when it reads).
+async fn task_answer(t: app::Task) -> Result<Value, Error> {
+    let kind = t.kind.clone();
+    let mut v = to_value(t)?;
+    if let Some(result) = v.get("result").filter(|r| super::summary::is_server_status(&kind, r)) {
+        let id = result["id"].as_str().unwrap_or_default().to_string();
+        let mods = server::server_mods(id).await.ok().and_then(|m| to_value(m).ok());
+        v["result"] = super::summary::server(result, mods.as_ref());
+    }
+    Ok(v)
 }

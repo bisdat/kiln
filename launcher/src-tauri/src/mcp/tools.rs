@@ -1,6 +1,7 @@
 //! The tool registry and the one way a tool runs ([`call`]): the data folder's gate (as for the Tauri command the tool
 //! wraps), the confirm rules for destructive tools (`confirm: true` from the agent AND the player's Yes in the launcher),
-//! a time limit, credential fields blanked in every answer (nothing else: [`super::redact::secrets`]), a size cap, and
+//! a time limit, credential fields blanked in every answer (nothing else: [`super::redact::secrets`]), a size cap that
+//! keeps the answer valid JSON ([`super::fit`]), and
 //! launcher.log for every state-changing call. Each tool
 //! calls the same function its Tauri command calls (mcp/read.rs, mcp/change.rs, mcp/destructive.rs, mcp/package.rs).
 
@@ -126,8 +127,8 @@ pub fn task(id: String) -> Value {
 
 /// How long a tool may take (a long job returns a task id at once: `task_get`).
 pub const TIME_LIMIT: Duration = Duration::from_secs(90);
-/// The most text one answer carries.
-pub const MAX_TEXT: usize = 200 * 1024;
+/// The most text one answer carries (super::fit: an answer longer is shortened as JSON, never cut as text).
+pub const MAX_TEXT: usize = super::fit::MAX_BYTES;
 
 /// The schema helpers the tool lists use.
 pub fn obj(props: Value, required: &[&str]) -> Value {
@@ -167,15 +168,26 @@ pub async fn call(ctx: Arc<Ctx>, defs: &[ToolDef], name: &str, args: Value) -> O
     }
     // the launcher's data as it is (paths, names, Steam ids, addresses, URLs): the player's own assistant on this PC
     // sees what the launcher's pages show; only credential fields are blanked (0.2.0-dev.32.36)
+    // at most MAX_TEXT bytes, shortened as JSON so it always parses (super::fit), with where the whole data is
+    let hint = super::fit::hint(def.name);
     Some(match out {
-        Ok(v) => (cap(serde_json::to_string_pretty(&super::redact::secrets(v)).unwrap_or_default()), false),
+        Ok(v) => (super::fit::fit(super::redact::secrets(v), MAX_TEXT, hint), false),
         Err(e) => {
             let mut t = format!("[{}] {}", e.code.as_str(), e.message);
+            if t.len() > MAX_TEXT / 2 {
+                let mut at = MAX_TEXT / 2;
+                while !t.is_char_boundary(at) {
+                    at -= 1;
+                }
+                t.truncate(at);
+                t.push_str(" ...");
+            }
             if let Some(d) = e.detail {
                 t.push('\n');
-                t.push_str(&super::redact::secrets(d).to_string());
+                let room = MAX_TEXT - t.len();
+                t.push_str(&super::fit::fit_with(super::redact::secrets(d), room, hint, false));
             }
-            (cap(t), true)
+            (t, true)
         }
     })
 }
@@ -204,18 +216,6 @@ async fn run_checked(ctx: Arc<Ctx>, def: &ToolDef, mut args: Value) -> Result<Va
         Ok(r) => r,
         Err(_) => Err(Error::new(ErrorCode::Timeout, format!("{} took longer than {} s.", def.name, TIME_LIMIT.as_secs()))),
     }
-}
-
-fn cap(mut s: String) -> String {
-    if s.len() > MAX_TEXT {
-        let mut at = MAX_TEXT;
-        while !s.is_char_boundary(at) {
-            at -= 1;
-        }
-        s.truncate(at);
-        s.push_str("\n... (cut at 200 KiB: ask for less, e.g. fewer log bytes)");
-    }
-    s
 }
 
 // ---------------------------------------------------------------- argument helpers
