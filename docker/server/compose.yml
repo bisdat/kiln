@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 120s
     ports:
-      - "${GAME_PORT:-15636}:${GAME_PORT:-15636}/udp"
+      # Enshrouded uses a single UDP port (queryPort) for both game traffic and server queries
       - "${QUERY_PORT:-15637}:${QUERY_PORT:-15637}/udp"
       # Bound to localhost by default; set KILNWARDEN_BIND_HOST=0.0.0.0 if exposing LAN/reverse proxy
       - "${KILNWARDEN_BIND_HOST:-127.0.0.1}:${KILNWARDEN_PORT:-8080}:${KILNWARDEN_PORT:-8080}/tcp"
@@ -31,7 +31,6 @@ services:
 
       SERVER_NAME: ${SERVER_NAME:-Kiln Enshrouded Server}
       SERVER_SLOT_COUNT: ${SERVER_SLOT_COUNT:-16}
-      GAME_PORT: ${GAME_PORT:-15636}
       QUERY_PORT: ${QUERY_PORT:-15637}
       SERVER_CONFIG_MODE: ${SERVER_CONFIG_MODE:-merge}
 

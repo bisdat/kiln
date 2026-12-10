@@ -26,7 +26,7 @@ On first start, the container:
 2. Checks Kiln's release feed and build packs, then installs Enshrouded (`2278520`) via SteamCMD into `/data/server`.
 3. Deploys Kiln into `/data/server`, initializes the headless Wine prefix in `/data/prefix`, and runs `kilnctl preflight`.
 4. Syncs `/data/config`, `/data/mods`, any configured modpack, and optional Kilnwarden.
-5. Starts the server via `kilnctl run` with UDP ports `15636` (game) and `15637` (query).
+5. Starts the server via `kilnctl run` on UDP port `15637` (`QUERY_PORT`, which Enshrouded uses for both game traffic and server queries).
 
 ## Volume layout
 
@@ -71,9 +71,11 @@ On a brand-new empty `/data` mount with no local `enshrouded_server.exe`, initia
 
 `SERVER_CONFIG_MODE` controls how `/data/server/enshrouded_server.json` is managed:
 
-- `merge` (default): keeps existing settings edited in-game or via Kilnwarden, merges `/data/config/enshrouded_server.json` whenever you edit it, and applies any explicit environment variables (`SERVER_NAME`, `SERVER_SLOT_COUNT`, `QUERY_PORT`, `SERVER_PASSWORD`, `USER_GROUPS`, `GAME_SETTINGS_*`).
+- `merge` (default): keeps existing settings edited in-game or via Kilnwarden, merges `/data/config/enshrouded_server.json` whenever you edit it, and applies any explicit environment variables (`SERVER_NAME`, `SERVER_IP`, `SERVER_SLOT_COUNT`, `QUERY_PORT`, `SERVER_PASSWORD`, `USER_GROUPS`, `GAME_SETTINGS_*`).
 - `env`: regenerates managed keys from environment variables on every start while preserving unmanaged fields.
 - `file`: treats `/data/config/enshrouded_server.json` as authoritative and leaves it completely untouched by environment variables.
+
+Enshrouded dedicated servers use a single UDP port (`queryPort`, default `15637`) for both player connections and Steam/A2S server queries. Set `QUERY_PORT` to change both the Compose UDP port mapping and `queryPort` in `enshrouded_server.json` (there is no separate `GAME_PORT` / `15636` port in Enshrouded or in this image).
 
 ### User groups and game settings via env
 
@@ -98,6 +100,97 @@ Set `KILN_MODPACK_URL` to a `.kilnpack` HTTPS URL, a mounted file path under `/d
 
 > Expose `8080/tcp` only over `127.0.0.1` (the Compose default), a VPN/WireGuard network, or a TLS reverse proxy when `KILNWARDEN_ENABLED=true`.
 
+#### Putting Kilnwarden behind a reverse proxy
+
+Kilnwarden enforces strict proxy and `Host` checks in `kiln/data/kilnwarden/settings.json`. In Docker, three environment variables map directly onto those settings:
+
+- **`KILNWARDEN_REVERSE_PROXY`** (default `false`; writes `reverseProxy.enabled`):
+  - Allows `KILNWARDEN_TLS_MODE=off` on a non-loopback `KILNWARDEN_BIND` (such as `0.0.0.0`, which Docker networking requires). Without `KILNWARDEN_REVERSE_PROXY=true`, `KILNWARDEN_TLS_MODE=off` on a non-loopback bind falls back to listening on `127.0.0.1` only inside the container.
+  - Enables trusting `X-Forwarded-For`, `X-Forwarded-Proto`, and optional `X-Forwarded-Host` headers, **only** when the TCP peer IP matches `KILNWARDEN_TRUSTED_PROXIES`. When disabled or when the TCP peer is not trusted, `X-Forwarded-*` headers are ignored; plain HTTP connections from non-loopback peers are rejected with HTTP `403` (`plain HTTP requires a trusted reverse proxy`).
+  - **Fail-closed header rules:** whenever a trusted proxy connects over plain HTTP from a non-loopback address or forwards any `X-Forwarded-*` header, it must send at most one header of each name (duplicate headers return HTTP `400` `ambiguous proxy headers`), one valid `X-Forwarded-For` IP list (comma-separated IPv4/IPv6 addresses, no `%` zone IDs, max 32 addresses and 1024 chars), and `X-Forwarded-Proto: https` (plain `http` or missing headers return HTTP `400`). Kilnwarden walks `X-Forwarded-For` right-to-left and takes the rightmost address not listed in `KILNWARDEN_TRUSTED_PROXIES` as the real client IP (used for rate limits, audit logs, and `ipAllowlist`). `X-Forwarded-Host` is optional; if omitted, Kilnwarden uses the forwarded `Host` header.
+  - On hosted-access relay streams (`*.kiln.nexus`), Kilnwarden never trusts `X-Forwarded-*` headers even from a listed proxy IP.
+- **`KILNWARDEN_TRUSTED_PROXIES`** (default `127.0.0.1,::1`; writes `reverseProxy.trustedProxies`):
+  - **Comma-separated** list (`,`, whitespace trimmed; not semicolon-separated). Applied by the container **only when `KILNWARDEN_REVERSE_PROXY` is set** (non-empty), and **replaces** the full `reverseProxy.trustedProxies` list in `settings.json` (include `127.0.0.1,::1` if you also want loopback trusted).
+  - Supports **exact IPv4** (`172.20.0.2`), **exact IPv6** (`::1`, `fd00::1`), and **IPv4 or IPv6 CIDR ranges** (`172.20.0.0/24`, `172.18.0.0/16`, `10.0.0.0/8`, `192.168.1.0/24`, `fd00::/8`). IPv4-mapped IPv6 peers match their IPv4 ranges.
+  - Does **not** accept hostnames (such as `caddy` or `nginx`), ports, or IPv6 zone IDs (`%eth0`). Any invalid entry causes Kilnwarden to reject the whole `settings.json` (`'<value>' is not an address or CIDR range` in `kiln.log`) and fall back to its last good config or loopback defaults.
+  - **Docker networking note:** requests from another container on a Docker bridge network (or from a reverse proxy on the host reaching a published port) arrive from a Docker bridge IP (such as `172.18.0.x` or `172.17.0.1`), not `127.0.0.1`. Leaving `KILNWARDEN_TRUSTED_PROXIES` at `127.0.0.1,::1` with `KILNWARDEN_TLS_MODE=off` returns HTTP `403`. Keep the range narrow (your proxy's static IP or dedicated Docker bridge subnet rather than `0.0.0.0/0`), because trusted proxies are allowed to assert `X-Forwarded-For` and `X-Forwarded-Proto`.
+- **`KILNWARDEN_ALLOWED_HOSTS`** (unset / empty by default; merged into `allowedHosts`):
+  - Enforces Kilnwarden's DNS-rebinding `Host` check on both loopback and public binds. `localhost` and IPv4/IPv6 literals (with or without `:port`) are always allowed, plus any names in `settings.json` `tls.hostnames`. Every other DNS hostname not listed returns HTTP `421` (`unknown_host`: `this panel does not answer to that host name (settings: allowedHosts)`).
+  - **Comma-separated** list (`,`, whitespace trimmed, lowercased; not semicolon-separated). Merged additively into `settings.json` `allowedHosts` without duplicates (to remove an old hostname later, edit `/data/server/kiln/data/kilnwarden/settings.json`).
+  - Accepts **bare DNS hostnames only** (exact case-insensitive match): **no** `https://` scheme, **no** `:port`, **no** path, and **no** wildcards (`*.example.com` is not supported). Kilnwarden strips `:port` from the incoming `Host` or `X-Forwarded-Host` header before lookup, so `panel.example.com` matches `panel.example.com`, `panel.example.com:443`, and `panel.example.com:8443`, while putting `panel.example.com:8443` in `KILNWARDEN_ALLOWED_HOSTS` will fail with HTTP `421`.
+
+**Origin, WebSocket, and HTTP/1.1 requirements:** Kilnwarden validates that every state-changing request (`POST`, `PUT`, `PATCH`, `DELETE`) and every WebSocket upgrade (`/api/core/ws`) sends a browser `Origin` matching `https://<resolved-host>` (including `:port` on non-443 ports). Use HTTP/1.1 upstream, pass WebSocket `Upgrade` and `Connection` headers, and preserve the browser's `Host` (including non-standard ports) or send `X-Forwarded-Host`. Kilnwarden also rejects chunked request bodies (`Transfer-Encoding: chunked`, HTTP `501`); standard buffered reverse-proxy defaults work cleanly.
+
+##### Example `.env` behind a Docker reverse proxy
+
+When the reverse proxy runs on a shared Docker network (for example, a dedicated `proxy` bridge with subnet `172.20.0.0/24`), you can omit publishing `8080/tcp` on the host entirely and set:
+
+```dotenv
+KILNWARDEN_ENABLED=true
+KILNWARDEN_PORT=8080
+KILNWARDEN_BIND=0.0.0.0
+KILNWARDEN_TLS_MODE=off
+KILNWARDEN_REVERSE_PROXY=true
+KILNWARDEN_TRUSTED_PROXIES=127.0.0.1,::1,172.20.0.0/24
+KILNWARDEN_ALLOWED_HOSTS=panel.example.com
+```
+
+##### Caddy (`Caddyfile`)
+
+Caddy automatically sends `X-Forwarded-For`, `X-Forwarded-Proto: https`, `X-Forwarded-Host`, preserves `Host`, and upgrades WebSockets over HTTP/1.1:
+
+```text
+panel.example.com {
+    reverse_proxy kiln-enshrouded:8080
+}
+```
+
+##### Nginx
+
+Use HTTP/1.1, forward WebSocket headers, pass `$http_host` (so non-443 ports preserve `Origin`), and send `X-Forwarded-For` and `X-Forwarded-Proto: https`:
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 443 ssl;
+    server_name panel.example.com;
+
+    # ssl_certificate / ssl_certificate_key ...
+
+    location / {
+        proxy_pass http://kiln-enshrouded:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+```
+
+If Nginx is directly internet-facing with no trusted proxy in front of it, you can also use `$remote_addr` instead of `$proxy_add_x_forwarded_for` so malformed client-supplied `X-Forwarded-For` headers never trigger HTTP `400`.
+
+##### Traefik (Docker Compose labels)
+
+With Traefik on the same Docker network terminating TLS on `websecure` (port 443), Traefik automatically sets `X-Forwarded-For`, `X-Forwarded-Proto: https`, `X-Forwarded-Host`, and WebSocket headers:
+
+```yaml
+services:
+  enshrouded:
+    # ...
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.kilnwarden.rule=Host(`panel.example.com`)"
+      - "traefik.http.routers.kilnwarden.entrypoints=websecure"
+      - "traefik.http.routers.kilnwarden.tls=true"
+      - "traefik.http.services.kilnwarden.loadbalancer.server.port=8080"
+```
+
 ## Atomic backups and restore
 
 Backups archive both `savegame/` (from `saveDirectory` in `enshrouded_server.json`) and `kiln/data/` together using `tar` + `zstd` (default) or `gzip`, accompanied by a `.manifest.json` recording `timestamp`, `reason`, `gameBuild`, `kilnVersion`, `archiveSha256`, and included roots.
@@ -121,7 +214,7 @@ If you already run `mornedhels/enshrouded-server` with an existing data volume:
 
 1. Stop and back up your existing container and save folder.
 2. Copy or move your server directory (`enshrouded_server.exe`, `savegame/`, `enshrouded_server.json`) into `./data/server/`, or place your custom `enshrouded_server.json` into `./data/config/enshrouded_server.json`.
-3. Keep your existing `PUID`, `PGID`, `GAME_PORT`, `QUERY_PORT`, `SERVER_NAME`, `SERVER_SLOT_COUNT`, `SERVER_PASSWORD`, and `BACKUP_CRON` environment variables. If you mount an existing `enshrouded_server.json`, `SERVER_CONFIG_MODE=merge` preserves all existing `gameSettings` and `userGroups`.
+3. Keep your existing `PUID`, `PGID`, `QUERY_PORT`, `SERVER_NAME`, `SERVER_SLOT_COUNT`, `SERVER_PASSWORD`, and `BACKUP_CRON` environment variables (Enshrouded uses a single UDP port via `QUERY_PORT`, default `15637`, so legacy `GAME_PORT` / `15636` is no longer needed or read). If you mount an existing `enshrouded_server.json`, `SERVER_CONFIG_MODE=merge` preserves all existing `gameSettings` and `userGroups`.
 4. Start the container with `docker compose up -d`. Kiln automatically deploys onto the existing server directory without wiping `savegame/` or `enshrouded_server.json`.
 
 ## Kernel `ntsync` performance boost (Linux 6.14+)
@@ -143,9 +236,32 @@ All wrappers drop privileges to `PUID:PGID` cleanly when invoked via `docker exe
 | `docker exec kiln-enshrouded kiln-backup` | Run an immediate atomic backup |
 | `docker exec kiln-enshrouded kiln-healthcheck` | Run the container health check (`kilnctl status` + UDP `A2S_INFO`) |
 
+## Process supervision and external orchestrators
+
+By default, the container's Python supervisor (`kiln_docker.manager`) restarts `kilnctl run` inside the container:
+
+- **`AUTO_RESTART=true`** (default): unexpected non-zero exits (other than `1`, `2`, `3`, and `75`) restart in-container with exponential backoff (`5s`, `10s`, `20s`, `40s`, capped at `60s`) until `MAX_CRASH_RESTARTS` (default `10`; `0` means unlimited) is exceeded, at which point the container exits with that non-zero code.
+- **`RESTART_ON_EXIT=true`** (default): clean exits with code `0` (such as `kiln-cmd stop`) re-sync and restart the server inside the container.
+- **Explicit admin restarts (exit `75`):** Kilnwarden restart requests always re-sync and restart cleanly inside the container without tearing it down.
+- **Kiln startup policy refusals (exit `1`, `2`, or `3`):** always halt and exit the container immediately with that exit code so you can fix the mod list instead of loop-restarting.
+
+If you want an external orchestrator (Docker `restart: unless-stopped` or `on-failure`, Kubernetes, Pterodactyl, Nomad, or systemd) to own container restarts, crash counters, backoff, and alerts instead of the in-container supervisor, disable both in-container restart loops:
+
+```dotenv
+AUTO_RESTART=false
+RESTART_ON_EXIT=false
+```
+
+With both set to `false`:
+
+- A clean server exit (`0`) exits the container cleanly with status `0`.
+- An unexpected crash exits the container immediately with its non-zero exit code so the orchestrator observes the failure directly.
+- Admin restart requests (exit `75`) still re-sync and restart in-container, and Kiln policy refusals (`1`, `2`, `3`) still exit with that code.
+- Note that `BACKUP_ON_STOP=true` runs on container `SIGTERM`/`SIGINT` (`docker stop`), not when the server process exits on its own under `AUTO_RESTART=false` or `RESTART_ON_EXIT=false`.
+
 ## Multi-server scaling
 
-Run multiple independent modded servers on the same host by copying the Compose folder (or defining multiple services) with separate `/data` directories and distinct host ports (`15636`/`15637`, `15638`/`15639`, and `8080`, `8081` for Kilnwarden). You can also split `/data/mods` or `/data/backups` per service while sharing the same `registry.frostdev.io/kiln/server` image.
+Run multiple independent modded servers on the same host by copying the Compose folder (or defining multiple services) with separate `/data` directories and distinct host ports (`15637`, `15638` UDP for `QUERY_PORT`, and `8080`, `8081` TCP for Kilnwarden). You can also split `/data/mods` or `/data/backups` per service while sharing the same `registry.frostdev.io/kiln/server` image.
 
 ## All environment variables
 
@@ -163,16 +279,18 @@ Run multiple independent modded servers on the same host by copying the Compose 
 | `REQUIRE_NTSYNC` | `auto` | `auto` (use `/dev/ntsync` if RW), `true`, or `false` |
 | `WINEDEBUG`, `STOP_TIMEOUT` | `-all`, `90` | Wine debug flags and graceful stop timeout in seconds |
 | `SERVER_CONFIG_MODE` | `merge` | `merge`, `env`, or `file` |
-| `SERVER_NAME`, `SERVER_SLOT_COUNT`, `GAME_PORT`, `QUERY_PORT` | `Kiln Enshrouded Server`, `16`, `15636`, `15637` | Core server metadata and UDP ports |
+| `SERVER_NAME`, `SERVER_IP`, `SERVER_SLOT_COUNT`, `QUERY_PORT` | `Kiln Enshrouded Server`, `0.0.0.0`, `16`, `15637` | Core server metadata, bind IP, slots (`MAX_PLAYERS`/`SERVER_SLOTS` aliases), and single UDP game/query port |
 | `SERVER_PASSWORD`, `USER_GROUPS`, `GAME_SETTINGS_*` | unset | Password (`Friend` group), custom JSON `userGroups`, and game rule overrides |
 | `KILN_MODPACK_URL`, `KILN_MODPACK_SYNC` | unset, `on_start` | Crucible / `.kilnpack` URL or path and sync mode (`on_start`, `always`, `off`) |
 | `KILN_MODPACK_OPTIONAL`, `KILN_MODPACK_APPLY_SETTINGS`, `KILN_MODPACK_ALLOW_HTTP` | unset, `true`, `false` | Optional mod switches, pack settings toggle, and plaintext HTTP opt-in |
 | `KILNWARDEN_ENABLED`, `KILNWARDEN_VERSION`, `KILNWARDEN_EDITION` | `false`, `latest`, `github` | Enable/pin Kilnwarden web admin mod (`github` or `nexus`) |
-| `KILNWARDEN_PORT`, `KILNWARDEN_BIND`, `KILNWARDEN_USERNAME`, `KILNWARDEN_PASSWORD` | `8080`, `0.0.0.0`, `admin`, auto | Kilnwarden bind settings and owner account credentials |
+| `KILNWARDEN_PORT`, `KILNWARDEN_BIND`, `KILNWARDEN_BIND_HOST`, `KILNWARDEN_USERNAME`, `KILNWARDEN_PASSWORD` | `8080`, `0.0.0.0`, `127.0.0.1`, `admin`, auto | Kilnwarden listener, Compose host bind IP, and owner account credentials (`KILNWARDEN_ADMIN_USER` alias) |
+| `KILNWARDEN_TLS_MODE`, `KILNWARDEN_TLS_CERT`, `KILNWARDEN_TLS_KEY` | `self-signed`, unset, unset | Kilnwarden TLS mode (`self-signed`, `file`, `off`, `acme`) and PEM paths for `file` mode |
+| `KILNWARDEN_REVERSE_PROXY`, `KILNWARDEN_TRUSTED_PROXIES`, `KILNWARDEN_ALLOWED_HOSTS` | `false`, `127.0.0.1,::1`, unset | Reverse-proxy mode, comma-separated trusted proxy IPs/CIDRs (applied when `KILNWARDEN_REVERSE_PROXY` is set), and comma-separated bare DNS hostnames |
 | `BACKUP_ENABLED`, `BACKUP_CRON`, `BACKUP_COMPRESSION`, `BACKUP_KEEP` | `true`, `0 */4 * * *`, `zstd`, `20` | Scheduled backups of `savegame/` + `kiln/data/`, compression (`zstd`/`gzip`), retention count |
 | `BACKUP_ON_START`, `BACKUP_BEFORE_UPDATE`, `BACKUP_ON_STOP` | `false`, `true`, `true` | Lifecycle backup triggers |
-| `HEALTHCHECK_QUERY`, `HEALTHCHECK_TIMEOUT`, `PREFLIGHT_ON_START` | `true`, `3`, `true` | Toggle UDP `A2S_INFO` health query and startup `kilnctl preflight` |
-| `AUTO_RESTART`, `RESTART_ON_EXIT`, `MAX_CRASH_RESTARTS` | `true`, `true`, `10` | Process supervision backoff and restart limits |
+| `HEALTHCHECK_QUERY`, `HEALTHCHECK_TIMEOUT`, `HEALTHCHECK_QUERY_HOST`, `PREFLIGHT_ON_START` | `true`, `3`, unset, `true` | Toggle UDP `A2S_INFO` health query and startup `kilnctl preflight` |
+| `AUTO_RESTART`, `RESTART_ON_EXIT`, `MAX_CRASH_RESTARTS` | `true`, `true`, `10` | In-container restart policy; set `AUTO_RESTART=false` and `RESTART_ON_EXIT=false` for external orchestrators |
 
 ## Building from source or release artifacts
 
