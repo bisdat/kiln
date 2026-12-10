@@ -67,9 +67,9 @@ internal sealed record ConfirmQuestion(string Title, string Body, string Safe, s
 
     /// <summary>Settings &gt; Kiln: hiding Kiln's own "Mods" entry in the game's menus. Says what still opens Kiln's menu
     /// (<paramref name="menuKey"/>, as the player's keyboard names it) and where the entry comes back.</summary>
-    public static ConfirmQuestion HideKilnEntry(string menuKey) => new(
-        KilnText.T("shell.confirm.hide_entry.title"), KilnText.T("shell.confirm.hide_entry.body", ("key", menuKey)),
-        KilnText.T("shell.confirm.hide_entry.safe"), KilnText.T("shell.confirm.hide_entry.act"), ConfirmTone.Main);
+    public static ConfirmQuestion HideKiln(string menuKey) => new(
+        KilnText.T("shell.confirm.hide_kiln.title"), KilnText.T("shell.confirm.hide_kiln.body", ("key", menuKey)),
+        KilnText.T("shell.confirm.hide_kiln.safe"), KilnText.T("shell.confirm.hide_kiln.act"), ConfirmTone.Main);
 
     /// <summary>A mod's question from Ui.Confirm: <paramref name="yes"/> is the action, <paramref name="no"/> the safe choice;
     /// the caption names the mod when it has a display name.</summary>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// The player's setting to hide Kiln's own "Mods" entry in the game's menus (accessibility; kiln.json "ui": {"kilnMenuEntry":
-// false}, Settings > Kiln "Show Kiln in the game's menus", the launcher's Settings > Game & Kiln > Kiln in the game):
+// The player's setting to hide Kiln's own "Mods" entry in the game's menus (accessibility; kiln.json "ui": {"kilnMenusAndNotices":
+// false}, Settings > Kiln "Show Kiln in the game's menus and notices", the launcher's Settings > Game & Kiln > Kiln in the game;
+// the same switch also quiets the footer line and What's new: KilnQuietTests):
 // it hides the entry through the same flag a mod's Ui.Menus.KilnEntryVisible = false does, a mod cannot show it again
 // (player off always hides), the attention marker keeps its own flag, kiln.json is read and written like the rest of the
 // "ui" section, and a kiln.json that says off hides the entry at start. The switch in the game's Settings:
@@ -194,21 +195,21 @@ public sealed class KilnMenuEntryTests : KilnMenuEntryFixture
         lock (Sets) Assert.Equal(n, Sets.Count);
     }
 
-    // ---- the saved setting: kiln.json "ui": {"kilnMenuEntry": false}
+    // ---- the saved setting: kiln.json "ui": {"kilnMenusAndNotices": false}
 
     [Fact]
     public void Kilnjson_reads_the_setting_as_the_launcher_writes_it()
     {
-        Assert.True(LookSettings.Default.KilnEntry);
-        Assert.True(PlayerLook.Parse("{}").KilnEntry);
-        Assert.True(PlayerLook.Parse("""{ "ui": { "kilnMenuEntry": true } }""").KilnEntry);
-        Assert.False(PlayerLook.Parse("""{ "ui": { "kilnMenuEntry": false } }""").KilnEntry);
+        Assert.True(LookSettings.Default.KilnMenusAndNotices);
+        Assert.True(PlayerLook.Parse("{}").KilnMenusAndNotices);
+        Assert.True(PlayerLook.Parse("""{ "ui": { "kilnMenusAndNotices": true } }""").KilnMenusAndNotices);
+        Assert.False(PlayerLook.Parse("""{ "ui": { "kilnMenusAndNotices": false } }""").KilnMenusAndNotices);
         Assert.False(PlayerLook.Parse("""
             // the launcher edited this
-            { "ui": { "look": "kiln", "kilnMenuEntry": false, }, }
-            """).KilnEntry);
-        Assert.True(PlayerLook.Parse("""{ "ui": { "kilnMenuEntry": "no" } }""").KilnEntry);   // not a boolean: shown
-        Assert.True(PlayerLook.Parse("""{ "kilnMenuEntry": false }""").KilnEntry);            // not in "ui": shown
+            { "ui": { "look": "kiln", "kilnMenusAndNotices": false, }, }
+            """).KilnMenusAndNotices);
+        Assert.True(PlayerLook.Parse("""{ "ui": { "kilnMenusAndNotices": "no" } }""").KilnMenusAndNotices);   // not a boolean: shown
+        Assert.True(PlayerLook.Parse("""{ "kilnMenusAndNotices": false }""").KilnMenusAndNotices);            // not in "ui": shown
     }
 
     [Fact]
@@ -221,24 +222,24 @@ public sealed class KilnMenuEntryTests : KilnMenuEntryFixture
             }
             """;
         Assert.Equal(file, PlayerLook.Splice(file, LookSettings.Default));   // on is the default: the file as it was
-        var off = PlayerLook.Splice(file, LookSettings.Default with { KilnEntry = false });
-        Assert.Contains("\"kilnMenuEntry\": false", off);
+        var off = PlayerLook.Splice(file, LookSettings.Default with { KilnMenusAndNotices = false });
+        Assert.Contains("\"kilnMenusAndNotices\": false", off);
         Assert.Contains("// Kiln", off);
-        Assert.False(PlayerLook.Parse(off).KilnEntry);
-        Assert.Equal(off, PlayerLook.Splice(off, LookSettings.Default with { KilnEntry = false }));
+        Assert.False(PlayerLook.Parse(off).KilnMenusAndNotices);
+        Assert.Equal(off, PlayerLook.Splice(off, LookSettings.Default with { KilnMenusAndNotices = false }));
         var on = PlayerLook.Splice(off, LookSettings.Default);                // turned back on: the file says so
-        Assert.Contains("\"kilnMenuEntry\": true", on);
-        Assert.True(PlayerLook.Parse(on).KilnEntry);
-        Assert.False(PlayerLook.Parse(PlayerLook.Splice("", LookSettings.Default with { KilnEntry = false })).KilnEntry);
-        Assert.False(PlayerLook.Parse(PlayerLook.Splice("{ \"policy\": \"any\" }", LookSettings.Default with { KilnEntry = false })).KilnEntry);
+        Assert.Contains("\"kilnMenusAndNotices\": true", on);
+        Assert.True(PlayerLook.Parse(on).KilnMenusAndNotices);
+        Assert.False(PlayerLook.Parse(PlayerLook.Splice("", LookSettings.Default with { KilnMenusAndNotices = false })).KilnMenusAndNotices);
+        Assert.False(PlayerLook.Parse(PlayerLook.Splice("{ \"policy\": \"any\" }", LookSettings.Default with { KilnMenusAndNotices = false })).KilnMenusAndNotices);
     }
 
     [Fact]
     public void A_kilnjson_that_says_off_hides_the_entry_at_start_and_a_mod_cannot_show_it()
     {
-        File.WriteAllText(PlayerLook.KilnJson, """{ "ui": { "kilnMenuEntry": false } }""");
+        File.WriteAllText(PlayerLook.KilnJson, """{ "ui": { "kilnMenusAndNotices": false } }""");
         PlayerLook.Start();
-        Assert.False(PlayerLook.Current.KilnEntry);
+        Assert.False(PlayerLook.Current.KilnMenusAndNotices);
         Assert.Equal(Hidden, Told());
         KilnMenuEntryShim.Menus.ModVisible(true);
         Assert.Equal(Hidden, Told());
@@ -247,17 +248,17 @@ public sealed class KilnMenuEntryTests : KilnMenuEntryFixture
     [Fact]
     public void The_look_in_use_decides_the_player_s_side_and_a_change_is_saved_to_kilnjson()
     {
-        PlayerLook.Use(LookSettings.Default with { KilnEntry = false });
+        PlayerLook.Use(LookSettings.Default with { KilnMenusAndNotices = false });
         Assert.Equal(Hidden, Told());
-        PlayerLook.Change(PlayerLook.Current with { KilnEntry = true });
+        PlayerLook.Change(PlayerLook.Current with { KilnMenusAndNotices = true });
         Assert.Equal(0u, Told());
-        PlayerLook.Change(PlayerLook.Current with { KilnEntry = false });
+        PlayerLook.Change(PlayerLook.Current with { KilnMenusAndNotices = false });
         PlayerLook.FlushSave();
-        Assert.False(PlayerLook.Read(PlayerLook.KilnJson).KilnEntry);
-        Assert.Contains("\"kilnMenuEntry\": false", File.ReadAllText(PlayerLook.KilnJson));
-        PlayerLook.Change(PlayerLook.Current with { KilnEntry = true });
+        Assert.False(PlayerLook.Read(PlayerLook.KilnJson).KilnMenusAndNotices);
+        Assert.Contains("\"kilnMenusAndNotices\": false", File.ReadAllText(PlayerLook.KilnJson));
+        PlayerLook.Change(PlayerLook.Current with { KilnMenusAndNotices = true });
         PlayerLook.FlushSave();
-        Assert.True(PlayerLook.Read(PlayerLook.KilnJson).KilnEntry);
+        Assert.True(PlayerLook.Read(PlayerLook.KilnJson).KilnMenusAndNotices);
     }
 
     [Fact]
@@ -265,10 +266,10 @@ public sealed class KilnMenuEntryTests : KilnMenuEntryFixture
     {
         // launcher/src/data/kiln-json.snapshot.json holds the switch the launcher shows: same key, on by default, no restart
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "launcher", "src", "data", "kiln-json.snapshot.json")));
-        var e = doc.RootElement.GetProperty("entries").EnumerateArray().Single(x => x.GetProperty("path").GetString() == "ui.kilnMenuEntry");
+        var e = doc.RootElement.GetProperty("entries").EnumerateArray().Single(x => x.GetProperty("path").GetString() == "ui.kilnMenusAndNotices");
         Assert.Equal("bool", e.GetProperty("type").GetString());
-        Assert.Equal(LookSettings.Default.KilnEntry, e.GetProperty("default").GetBoolean());
-        Assert.True(LookSettings.Default.KilnEntry);
+        Assert.Equal(LookSettings.Default.KilnMenusAndNotices, e.GetProperty("default").GetBoolean());
+        Assert.True(LookSettings.Default.KilnMenusAndNotices);
         Assert.False(e.GetProperty("requiresRestart").GetBoolean());  // Kiln.Ui reads kiln.json again while the game runs
     }
 

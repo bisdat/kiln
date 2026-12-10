@@ -479,13 +479,17 @@ internal sealed class ModChangelogNotice
     {
         Store = ModChangelogSeen.Shared,
         Mods = () => [.. Kiln.Mods.All.Select(m => ModChangelogInput.Of(m.Id, m.Name, m.State, m.Error, m.Info)).OfType<ModChangelogInput>()],
-        GlobalOn = () => GameMenuEntries.ChangelogsShown,
+        GlobalOn = Wanted,
         ModsLoaded = () => Lifecycle.ModsLoaded,
         Surface = new ModChangelogSurface(() => Ui.Screens.Available, () => Ui.Screens.Current.Kind, () => Ui.MenuOpen,
             () => UiEngine.OpenScreens().Count, () => UiNative.DrawingOffReason),
         Window = ModChangelogScreen.Create,
         AddTick = Throttled,
     }));
+
+    /// <summary>Is "What's new" wanted now: Kiln's setting <c>modChangelogs</c> is on and the player has not made Kiln quiet (KilnQuiet).
+    /// While it is not, the plan reads each update without a window, as it does for the setting: the notes stay on the mod's page.</summary>
+    internal static bool Wanted() => GameMenuEntries.ChangelogsShown && KilnQuiet.Shown(KilnNotice.WhatsNew);
 
     private const long CheckEveryMs = 500;
 

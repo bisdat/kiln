@@ -685,7 +685,7 @@ public static class Menus
     /// <summary>Kiln's own "Mods" entry (both menus; opens the Kiln menu).</summary>
     /// <remarks>Setting it to <c>false</c> hides the entry; <c>true</c> takes back only your own hide (another mod's stays), and
     /// your mod's unload takes it back too. The player has a setting of their own for the same entry (Settings &gt; Kiln in the
-    /// game, or the Kiln launcher: "Show Kiln in the game's menus"), and it wins: the entry shows only while the player's setting
+    /// game, or the Kiln launcher: "Show Kiln in the game's menus and notices"), and it wins: the entry shows only while the player's setting
     /// is on and no mod hid it, so a mod setting this to <c>true</c> never shows an entry the player hid. The Kiln menu's key
     /// still opens the menu while the entry is hidden. Mods' own entries (<see cref="Add"/>) are not affected by either.</remarks>
     public static bool KilnEntryVisible
@@ -723,7 +723,7 @@ public static class Menus
     /// <summary>KILN_UI_ENTRY_ATTENTION: the game's attention marker (GameMenuEntries.SafetyAttention).</summary>
     internal const uint KilnEntryAttentionFlag = 2u;
 
-    /// <summary>The player hid Kiln's entry (kiln.json <c>ui.kilnMenuEntry</c>). Not a native flag: it asks for the hidden one,
+    /// <summary>The player hid Kiln's entry (kiln.json <c>ui.kilnMenusAndNotices</c>). Not a native flag: it asks for the hidden one,
     /// and a mod's <see cref="KilnEntryVisible"/> cannot take it back.</summary>
     internal const uint PlayerHiddenFlag = 0x100u;
 
@@ -732,8 +732,8 @@ public static class Menus
     internal static uint KilnEntryNativeFlags(uint asked) =>
         ((asked & (KilnEntryHiddenFlag | PlayerHiddenFlag)) != 0 ? KilnEntryHiddenFlag : 0u) | (asked & KilnEntryAttentionFlag);
 
-    /// <summary>The player's setting "Show Kiln in the game's menus" (Settings &gt; Kiln, the launcher; kiln.json
-    /// <c>ui.kilnMenuEntry</c>). Off always hides the entry, whatever a mod sets. Any thread.</summary>
+    /// <summary>The player's setting "Show Kiln in the game's menus and notices" (Settings &gt; Kiln, the launcher; kiln.json
+    /// <c>ui.kilnMenusAndNotices</c>). Off always hides the entry, whatever a mod sets. Any thread.</summary>
     internal static void SetPlayerEntryVisible(bool visible) => SetKilnEntryFlag(PlayerHiddenFlag, !visible);
 
     /// <summary>Sets or clears one flag of Kiln's own entry (a mod's hide, the player's hide, the attention marker) and sends
