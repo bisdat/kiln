@@ -55,18 +55,18 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : resultOut(detail::read_arg<void*, 0>(kiln_call_->frame)), weather(detail::read_arg<const void*, 1>(kiln_call_->frame)), at(detail::read_arg<const void*, 2>(kiln_call_->frame)), now(detail::read_arg<int64_t, 3>(kiln_call_->frame)), call_(kiln_call_), orig_resultOut_(resultOut), orig_weather_(weather), orig_at_(at), orig_now_(now) {}
     void flush_() const noexcept {
-        if (detail::value_changed(resultOut, orig_resultOut_)) detail::write_arg<0>(call_->frame, resultOut);
-        if (detail::value_changed(weather, orig_weather_)) detail::write_arg<1>(call_->frame, weather);
-        if (detail::value_changed(at, orig_at_)) detail::write_arg<2>(call_->frame, at);
-        if (detail::value_changed(now, orig_now_)) detail::write_arg<3>(call_->frame, now);
+        if (detail::value_changed(resultOut, orig_resultOut_)) { detail::write_arg<0>(call_->frame, resultOut); orig_resultOut_ = resultOut; }
+        if (detail::value_changed(weather, orig_weather_)) { detail::write_arg<1>(call_->frame, weather); orig_weather_ = weather; }
+        if (detail::value_changed(at, orig_at_)) { detail::write_arg<2>(call_->frame, at); orig_at_ = at; }
+        if (detail::value_changed(now, orig_now_)) { detail::write_arg<3>(call_->frame, now); orig_now_ = now; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_resultOut_;
-    const void* orig_weather_;
-    const void* orig_at_;
-    int64_t orig_now_;
+    mutable void* orig_resultOut_;
+    mutable const void* orig_weather_;
+    mutable const void* orig_at_;
+    mutable int64_t orig_now_;
 };
 
 struct AfterEvent {
@@ -102,19 +102,19 @@ struct OverrideEvent {
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
         : resultOut(detail::read_arg<void*, 0>(kiln_call_->frame)), weather(detail::read_arg<const void*, 1>(kiln_call_->frame)), at(detail::read_arg<const void*, 2>(kiln_call_->frame)), now(detail::read_arg<int64_t, 3>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_resultOut_(resultOut), orig_weather_(weather), orig_at_(at), orig_now_(now) {}
     void flush_() const noexcept {
-        if (detail::value_changed(resultOut, orig_resultOut_)) detail::write_arg<0>(call_->frame, resultOut);
-        if (detail::value_changed(weather, orig_weather_)) detail::write_arg<1>(call_->frame, weather);
-        if (detail::value_changed(at, orig_at_)) detail::write_arg<2>(call_->frame, at);
-        if (detail::value_changed(now, orig_now_)) detail::write_arg<3>(call_->frame, now);
+        if (detail::value_changed(resultOut, orig_resultOut_)) { detail::write_arg<0>(call_->frame, resultOut); orig_resultOut_ = resultOut; }
+        if (detail::value_changed(weather, orig_weather_)) { detail::write_arg<1>(call_->frame, weather); orig_weather_ = weather; }
+        if (detail::value_changed(at, orig_at_)) { detail::write_arg<2>(call_->frame, at); orig_at_ = at; }
+        if (detail::value_changed(now, orig_now_)) { detail::write_arg<3>(call_->frame, now); orig_now_ = now; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
-    void* orig_resultOut_;
-    const void* orig_weather_;
-    const void* orig_at_;
-    int64_t orig_now_;
+    mutable void* orig_resultOut_;
+    mutable const void* orig_weather_;
+    mutable const void* orig_at_;
+    mutable int64_t orig_now_;
 };
 
 inline CallResult<void*> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* resultOut, const void* weather, const void* at, int64_t now) noexcept {

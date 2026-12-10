@@ -51,18 +51,18 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : npcLayerEntry(detail::read_arg<void*, 0>(kiln_call_->frame)), layer(detail::read_arg<void*, 1>(kiln_call_->frame)), slots(detail::read_arg<void*, 2>(kiln_call_->frame)), pos(detail::read_arg<void*, 3>(kiln_call_->frame)), call_(kiln_call_), orig_npcLayerEntry_(npcLayerEntry), orig_layer_(layer), orig_slots_(slots), orig_pos_(pos) {}
     void flush_() const noexcept {
-        if (detail::value_changed(npcLayerEntry, orig_npcLayerEntry_)) detail::write_arg<0>(call_->frame, npcLayerEntry);
-        if (detail::value_changed(layer, orig_layer_)) detail::write_arg<1>(call_->frame, layer);
-        if (detail::value_changed(slots, orig_slots_)) detail::write_arg<2>(call_->frame, slots);
-        if (detail::value_changed(pos, orig_pos_)) detail::write_arg<3>(call_->frame, pos);
+        if (detail::value_changed(npcLayerEntry, orig_npcLayerEntry_)) { detail::write_arg<0>(call_->frame, npcLayerEntry); orig_npcLayerEntry_ = npcLayerEntry; }
+        if (detail::value_changed(layer, orig_layer_)) { detail::write_arg<1>(call_->frame, layer); orig_layer_ = layer; }
+        if (detail::value_changed(slots, orig_slots_)) { detail::write_arg<2>(call_->frame, slots); orig_slots_ = slots; }
+        if (detail::value_changed(pos, orig_pos_)) { detail::write_arg<3>(call_->frame, pos); orig_pos_ = pos; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_npcLayerEntry_;
-    void* orig_layer_;
-    void* orig_slots_;
-    void* orig_pos_;
+    mutable void* orig_npcLayerEntry_;
+    mutable void* orig_layer_;
+    mutable void* orig_slots_;
+    mutable void* orig_pos_;
 };
 
 struct AfterEvent {
@@ -160,12 +160,12 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : bubbleParams(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_), orig_bubbleParams_(bubbleParams) {}
     void flush_() const noexcept {
-        if (detail::value_changed(bubbleParams, orig_bubbleParams_)) detail::write_arg<0>(call_->frame, bubbleParams);
+        if (detail::value_changed(bubbleParams, orig_bubbleParams_)) { detail::write_arg<0>(call_->frame, bubbleParams); orig_bubbleParams_ = bubbleParams; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_bubbleParams_;
+    mutable void* orig_bubbleParams_;
 };
 
 struct AfterEvent {

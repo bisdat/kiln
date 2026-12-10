@@ -46,12 +46,12 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : dialogWindow(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_), orig_dialogWindow_(dialogWindow) {}
     void flush_() const noexcept {
-        if (detail::value_changed(dialogWindow, orig_dialogWindow_)) detail::write_arg<0>(call_->frame, dialogWindow);
+        if (detail::value_changed(dialogWindow, orig_dialogWindow_)) { detail::write_arg<0>(call_->frame, dialogWindow); orig_dialogWindow_ = dialogWindow; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_dialogWindow_;
+    mutable void* orig_dialogWindow_;
 };
 
 struct AfterEvent {
@@ -215,12 +215,12 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : dialogWindow(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_), orig_dialogWindow_(dialogWindow) {}
     void flush_() const noexcept {
-        if (detail::value_changed(dialogWindow, orig_dialogWindow_)) detail::write_arg<0>(call_->frame, dialogWindow);
+        if (detail::value_changed(dialogWindow, orig_dialogWindow_)) { detail::write_arg<0>(call_->frame, dialogWindow); orig_dialogWindow_ = dialogWindow; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_dialogWindow_;
+    mutable void* orig_dialogWindow_;
 };
 
 struct AfterEvent {
@@ -318,14 +318,14 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : dialogWindow(detail::read_arg<void*, 0>(kiln_call_->frame)), lineEntry(detail::read_arg<void*, 1>(kiln_call_->frame)), call_(kiln_call_), orig_dialogWindow_(dialogWindow), orig_lineEntry_(lineEntry) {}
     void flush_() const noexcept {
-        if (detail::value_changed(dialogWindow, orig_dialogWindow_)) detail::write_arg<0>(call_->frame, dialogWindow);
-        if (detail::value_changed(lineEntry, orig_lineEntry_)) detail::write_arg<1>(call_->frame, lineEntry);
+        if (detail::value_changed(dialogWindow, orig_dialogWindow_)) { detail::write_arg<0>(call_->frame, dialogWindow); orig_dialogWindow_ = dialogWindow; }
+        if (detail::value_changed(lineEntry, orig_lineEntry_)) { detail::write_arg<1>(call_->frame, lineEntry); orig_lineEntry_ = lineEntry; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_dialogWindow_;
-    void* orig_lineEntry_;
+    mutable void* orig_dialogWindow_;
+    mutable void* orig_lineEntry_;
 };
 
 struct AfterEvent {
@@ -426,12 +426,12 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : dialogWindow(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_), orig_dialogWindow_(dialogWindow) {}
     void flush_() const noexcept {
-        if (detail::value_changed(dialogWindow, orig_dialogWindow_)) detail::write_arg<0>(call_->frame, dialogWindow);
+        if (detail::value_changed(dialogWindow, orig_dialogWindow_)) { detail::write_arg<0>(call_->frame, dialogWindow); orig_dialogWindow_ = dialogWindow; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_dialogWindow_;
+    mutable void* orig_dialogWindow_;
 };
 
 struct AfterEvent {
@@ -461,13 +461,13 @@ struct OverrideEvent {
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
         : dialogWindow(detail::read_arg<void*, 0>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_dialogWindow_(dialogWindow) {}
     void flush_() const noexcept {
-        if (detail::value_changed(dialogWindow, orig_dialogWindow_)) detail::write_arg<0>(call_->frame, dialogWindow);
+        if (detail::value_changed(dialogWindow, orig_dialogWindow_)) { detail::write_arg<0>(call_->frame, dialogWindow); orig_dialogWindow_ = dialogWindow; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
-    void* orig_dialogWindow_;
+    mutable void* orig_dialogWindow_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>

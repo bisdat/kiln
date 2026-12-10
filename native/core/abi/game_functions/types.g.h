@@ -51,18 +51,18 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : storage(detail::read_arg<void*, 0>(kiln_call_->frame)), slice(detail::read_arg<void*, 1>(kiln_call_->frame)), index(detail::read_arg<uint64_t, 2>(kiln_call_->frame)), worker(detail::read_arg<uint64_t, 3>(kiln_call_->frame)), call_(kiln_call_), orig_storage_(storage), orig_slice_(slice), orig_index_(index), orig_worker_(worker) {}
     void flush_() const noexcept {
-        if (detail::value_changed(storage, orig_storage_)) detail::write_arg<0>(call_->frame, storage);
-        if (detail::value_changed(slice, orig_slice_)) detail::write_arg<1>(call_->frame, slice);
-        if (detail::value_changed(index, orig_index_)) detail::write_arg<2>(call_->frame, index);
-        if (detail::value_changed(worker, orig_worker_)) detail::write_arg<3>(call_->frame, worker);
+        if (detail::value_changed(storage, orig_storage_)) { detail::write_arg<0>(call_->frame, storage); orig_storage_ = storage; }
+        if (detail::value_changed(slice, orig_slice_)) { detail::write_arg<1>(call_->frame, slice); orig_slice_ = slice; }
+        if (detail::value_changed(index, orig_index_)) { detail::write_arg<2>(call_->frame, index); orig_index_ = index; }
+        if (detail::value_changed(worker, orig_worker_)) { detail::write_arg<3>(call_->frame, worker); orig_worker_ = worker; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_storage_;
-    void* orig_slice_;
-    uint64_t orig_index_;
-    uint64_t orig_worker_;
+    mutable void* orig_storage_;
+    mutable void* orig_slice_;
+    mutable uint64_t orig_index_;
+    mutable uint64_t orig_worker_;
 };
 
 struct AfterEvent {

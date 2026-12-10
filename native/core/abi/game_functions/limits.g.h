@@ -48,14 +48,14 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : balancing(detail::read_arg<void*, 0>(kiln_call_->frame)), flameLevel(detail::read_arg<uint32_t, 1>(kiln_call_->frame)), call_(kiln_call_), orig_balancing_(balancing), orig_flameLevel_(flameLevel) {}
     void flush_() const noexcept {
-        if (detail::value_changed(balancing, orig_balancing_)) detail::write_arg<0>(call_->frame, balancing);
-        if (detail::value_changed(flameLevel, orig_flameLevel_)) detail::write_arg<1>(call_->frame, flameLevel);
+        if (detail::value_changed(balancing, orig_balancing_)) { detail::write_arg<0>(call_->frame, balancing); orig_balancing_ = balancing; }
+        if (detail::value_changed(flameLevel, orig_flameLevel_)) { detail::write_arg<1>(call_->frame, flameLevel); orig_flameLevel_ = flameLevel; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_balancing_;
-    uint32_t orig_flameLevel_;
+    mutable void* orig_balancing_;
+    mutable uint32_t orig_flameLevel_;
 };
 
 struct AfterEvent {
@@ -87,15 +87,15 @@ struct OverrideEvent {
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
         : balancing(detail::read_arg<void*, 0>(kiln_call_->frame)), flameLevel(detail::read_arg<uint32_t, 1>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_balancing_(balancing), orig_flameLevel_(flameLevel) {}
     void flush_() const noexcept {
-        if (detail::value_changed(balancing, orig_balancing_)) detail::write_arg<0>(call_->frame, balancing);
-        if (detail::value_changed(flameLevel, orig_flameLevel_)) detail::write_arg<1>(call_->frame, flameLevel);
+        if (detail::value_changed(balancing, orig_balancing_)) { detail::write_arg<0>(call_->frame, balancing); orig_balancing_ = balancing; }
+        if (detail::value_changed(flameLevel, orig_flameLevel_)) { detail::write_arg<1>(call_->frame, flameLevel); orig_flameLevel_ = flameLevel; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
-    void* orig_balancing_;
-    uint32_t orig_flameLevel_;
+    mutable void* orig_balancing_;
+    mutable uint32_t orig_flameLevel_;
 };
 
 inline CallResult<uint32_t> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* balancing, uint32_t flameLevel) noexcept {

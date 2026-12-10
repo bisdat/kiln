@@ -51,18 +51,18 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : outSlots(detail::read_arg<void*, 0>(kiln_call_->frame)), inOutHideMask(detail::read_arg<void*, 1>(kiln_call_->frame)), optOutBlendMask(detail::read_arg<void*, 2>(kiln_call_->frame)), params(detail::read_arg<void*, 3>(kiln_call_->frame)), call_(kiln_call_), orig_outSlots_(outSlots), orig_inOutHideMask_(inOutHideMask), orig_optOutBlendMask_(optOutBlendMask), orig_params_(params) {}
     void flush_() const noexcept {
-        if (detail::value_changed(outSlots, orig_outSlots_)) detail::write_arg<0>(call_->frame, outSlots);
-        if (detail::value_changed(inOutHideMask, orig_inOutHideMask_)) detail::write_arg<1>(call_->frame, inOutHideMask);
-        if (detail::value_changed(optOutBlendMask, orig_optOutBlendMask_)) detail::write_arg<2>(call_->frame, optOutBlendMask);
-        if (detail::value_changed(params, orig_params_)) detail::write_arg<3>(call_->frame, params);
+        if (detail::value_changed(outSlots, orig_outSlots_)) { detail::write_arg<0>(call_->frame, outSlots); orig_outSlots_ = outSlots; }
+        if (detail::value_changed(inOutHideMask, orig_inOutHideMask_)) { detail::write_arg<1>(call_->frame, inOutHideMask); orig_inOutHideMask_ = inOutHideMask; }
+        if (detail::value_changed(optOutBlendMask, orig_optOutBlendMask_)) { detail::write_arg<2>(call_->frame, optOutBlendMask); orig_optOutBlendMask_ = optOutBlendMask; }
+        if (detail::value_changed(params, orig_params_)) { detail::write_arg<3>(call_->frame, params); orig_params_ = params; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_outSlots_;
-    void* orig_inOutHideMask_;
-    void* orig_optOutBlendMask_;
-    void* orig_params_;
+    mutable void* orig_outSlots_;
+    mutable void* orig_inOutHideMask_;
+    mutable void* orig_optOutBlendMask_;
+    mutable void* orig_params_;
 };
 
 struct AfterEvent {

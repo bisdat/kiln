@@ -955,16 +955,16 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : resultOut(detail::read_arg<void*, 0>(kiln_call_->frame)), list(detail::read_arg<void*, 1>(kiln_call_->frame)), zones(detail::read_arg<void*, 2>(kiln_call_->frame)), call_(kiln_call_), orig_resultOut_(resultOut), orig_list_(list), orig_zones_(zones) {}
     void flush_() const noexcept {
-        if (detail::value_changed(resultOut, orig_resultOut_)) detail::write_arg<0>(call_->frame, resultOut);
-        if (detail::value_changed(list, orig_list_)) detail::write_arg<1>(call_->frame, list);
-        if (detail::value_changed(zones, orig_zones_)) detail::write_arg<2>(call_->frame, zones);
+        if (detail::value_changed(resultOut, orig_resultOut_)) { detail::write_arg<0>(call_->frame, resultOut); orig_resultOut_ = resultOut; }
+        if (detail::value_changed(list, orig_list_)) { detail::write_arg<1>(call_->frame, list); orig_list_ = list; }
+        if (detail::value_changed(zones, orig_zones_)) { detail::write_arg<2>(call_->frame, zones); orig_zones_ = zones; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_resultOut_;
-    void* orig_list_;
-    void* orig_zones_;
+    mutable void* orig_resultOut_;
+    mutable void* orig_list_;
+    mutable void* orig_zones_;
 };
 
 struct AfterEvent {
@@ -1071,18 +1071,18 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : blob(detail::read_arg<void*, 0>(kiln_call_->frame)), stat(detail::read_arg<void*, 1>(kiln_call_->frame)), box(detail::read_arg<const void*, 2>(kiln_call_->frame)), sim(detail::read_arg<void*, 3>(kiln_call_->frame)), call_(kiln_call_), orig_blob_(blob), orig_stat_(stat), orig_box_(box), orig_sim_(sim) {}
     void flush_() const noexcept {
-        if (detail::value_changed(blob, orig_blob_)) detail::write_arg<0>(call_->frame, blob);
-        if (detail::value_changed(stat, orig_stat_)) detail::write_arg<1>(call_->frame, stat);
-        if (detail::value_changed(box, orig_box_)) detail::write_arg<2>(call_->frame, box);
-        if (detail::value_changed(sim, orig_sim_)) detail::write_arg<3>(call_->frame, sim);
+        if (detail::value_changed(blob, orig_blob_)) { detail::write_arg<0>(call_->frame, blob); orig_blob_ = blob; }
+        if (detail::value_changed(stat, orig_stat_)) { detail::write_arg<1>(call_->frame, stat); orig_stat_ = stat; }
+        if (detail::value_changed(box, orig_box_)) { detail::write_arg<2>(call_->frame, box); orig_box_ = box; }
+        if (detail::value_changed(sim, orig_sim_)) { detail::write_arg<3>(call_->frame, sim); orig_sim_ = sim; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_blob_;
-    void* orig_stat_;
-    const void* orig_box_;
-    void* orig_sim_;
+    mutable void* orig_blob_;
+    mutable void* orig_stat_;
+    mutable const void* orig_box_;
+    mutable void* orig_sim_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>

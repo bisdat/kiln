@@ -466,16 +466,16 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : out(detail::read_arg<void*, 0>(kiln_call_->frame)), knowledgeSystem(detail::read_arg<void*, 1>(kiln_call_->frame)), entityPtr(detail::read_arg<void*, 2>(kiln_call_->frame)), call_(kiln_call_), orig_out_(out), orig_knowledgeSystem_(knowledgeSystem), orig_entityPtr_(entityPtr) {}
     void flush_() const noexcept {
-        if (detail::value_changed(out, orig_out_)) detail::write_arg<0>(call_->frame, out);
-        if (detail::value_changed(knowledgeSystem, orig_knowledgeSystem_)) detail::write_arg<1>(call_->frame, knowledgeSystem);
-        if (detail::value_changed(entityPtr, orig_entityPtr_)) detail::write_arg<2>(call_->frame, entityPtr);
+        if (detail::value_changed(out, orig_out_)) { detail::write_arg<0>(call_->frame, out); orig_out_ = out; }
+        if (detail::value_changed(knowledgeSystem, orig_knowledgeSystem_)) { detail::write_arg<1>(call_->frame, knowledgeSystem); orig_knowledgeSystem_ = knowledgeSystem; }
+        if (detail::value_changed(entityPtr, orig_entityPtr_)) { detail::write_arg<2>(call_->frame, entityPtr); orig_entityPtr_ = entityPtr; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_out_;
-    void* orig_knowledgeSystem_;
-    void* orig_entityPtr_;
+    mutable void* orig_out_;
+    mutable void* orig_knowledgeSystem_;
+    mutable void* orig_entityPtr_;
 };
 
 struct AfterEvent {
@@ -509,17 +509,17 @@ struct OverrideEvent {
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
         : out(detail::read_arg<void*, 0>(kiln_call_->frame)), knowledgeSystem(detail::read_arg<void*, 1>(kiln_call_->frame)), entityPtr(detail::read_arg<void*, 2>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_out_(out), orig_knowledgeSystem_(knowledgeSystem), orig_entityPtr_(entityPtr) {}
     void flush_() const noexcept {
-        if (detail::value_changed(out, orig_out_)) detail::write_arg<0>(call_->frame, out);
-        if (detail::value_changed(knowledgeSystem, orig_knowledgeSystem_)) detail::write_arg<1>(call_->frame, knowledgeSystem);
-        if (detail::value_changed(entityPtr, orig_entityPtr_)) detail::write_arg<2>(call_->frame, entityPtr);
+        if (detail::value_changed(out, orig_out_)) { detail::write_arg<0>(call_->frame, out); orig_out_ = out; }
+        if (detail::value_changed(knowledgeSystem, orig_knowledgeSystem_)) { detail::write_arg<1>(call_->frame, knowledgeSystem); orig_knowledgeSystem_ = knowledgeSystem; }
+        if (detail::value_changed(entityPtr, orig_entityPtr_)) { detail::write_arg<2>(call_->frame, entityPtr); orig_entityPtr_ = entityPtr; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
-    void* orig_out_;
-    void* orig_knowledgeSystem_;
-    void* orig_entityPtr_;
+    mutable void* orig_out_;
+    mutable void* orig_knowledgeSystem_;
+    mutable void* orig_entityPtr_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>
@@ -818,12 +818,12 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : ctx(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_), orig_ctx_(ctx) {}
     void flush_() const noexcept {
-        if (detail::value_changed(ctx, orig_ctx_)) detail::write_arg<0>(call_->frame, ctx);
+        if (detail::value_changed(ctx, orig_ctx_)) { detail::write_arg<0>(call_->frame, ctx); orig_ctx_ = ctx; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_ctx_;
+    mutable void* orig_ctx_;
 };
 
 struct AfterEvent {

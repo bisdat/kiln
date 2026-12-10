@@ -46,14 +46,14 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : session(detail::read_arg<void*, 0>(kiln_call_->frame)), buffer(detail::read_arg<void*, 1>(kiln_call_->frame)), call_(kiln_call_), orig_session_(session), orig_buffer_(buffer) {}
     void flush_() const noexcept {
-        if (detail::value_changed(session, orig_session_)) detail::write_arg<0>(call_->frame, session);
-        if (detail::value_changed(buffer, orig_buffer_)) detail::write_arg<1>(call_->frame, buffer);
+        if (detail::value_changed(session, orig_session_)) { detail::write_arg<0>(call_->frame, session); orig_session_ = session; }
+        if (detail::value_changed(buffer, orig_buffer_)) { detail::write_arg<1>(call_->frame, buffer); orig_buffer_ = buffer; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_session_;
-    void* orig_buffer_;
+    mutable void* orig_session_;
+    mutable void* orig_buffer_;
 };
 
 struct AfterEvent {

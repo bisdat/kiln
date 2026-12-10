@@ -65,28 +65,28 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : resultOut(detail::read_arg<void*, 0>(kiln_call_->frame)), chatSystem(detail::read_arg<void*, 1>(kiln_call_->frame)), type(detail::read_arg<uint8_t, 2>(kiln_call_->frame)), text(detail::read_arg<const void*, 3>(kiln_call_->frame)), tag1(detail::read_arg<uint32_t, 4>(kiln_call_->frame)), tag2(detail::read_arg<uint32_t, 5>(kiln_call_->frame)), connection(detail::read_arg<uint32_t, 6>(kiln_call_->frame)), account(detail::read_arg<uint64_t, 7>(kiln_call_->frame)), time(detail::read_arg<const void*, 8>(kiln_call_->frame)), call_(kiln_call_), orig_resultOut_(resultOut), orig_chatSystem_(chatSystem), orig_type_(type), orig_text_(text), orig_tag1_(tag1), orig_tag2_(tag2), orig_connection_(connection), orig_account_(account), orig_time_(time) {}
     void flush_() const noexcept {
-        if (detail::value_changed(resultOut, orig_resultOut_)) detail::write_arg<0>(call_->frame, resultOut);
-        if (detail::value_changed(chatSystem, orig_chatSystem_)) detail::write_arg<1>(call_->frame, chatSystem);
-        if (detail::value_changed(type, orig_type_)) detail::write_arg<2>(call_->frame, type);
-        if (detail::value_changed(text, orig_text_)) detail::write_arg<3>(call_->frame, text);
-        if (detail::value_changed(tag1, orig_tag1_)) detail::write_arg<4>(call_->frame, tag1);
-        if (detail::value_changed(tag2, orig_tag2_)) detail::write_arg<5>(call_->frame, tag2);
-        if (detail::value_changed(connection, orig_connection_)) detail::write_arg<6>(call_->frame, connection);
-        if (detail::value_changed(account, orig_account_)) detail::write_arg<7>(call_->frame, account);
-        if (detail::value_changed(time, orig_time_)) detail::write_arg<8>(call_->frame, time);
+        if (detail::value_changed(resultOut, orig_resultOut_)) { detail::write_arg<0>(call_->frame, resultOut); orig_resultOut_ = resultOut; }
+        if (detail::value_changed(chatSystem, orig_chatSystem_)) { detail::write_arg<1>(call_->frame, chatSystem); orig_chatSystem_ = chatSystem; }
+        if (detail::value_changed(type, orig_type_)) { detail::write_arg<2>(call_->frame, type); orig_type_ = type; }
+        if (detail::value_changed(text, orig_text_)) { detail::write_arg<3>(call_->frame, text); orig_text_ = text; }
+        if (detail::value_changed(tag1, orig_tag1_)) { detail::write_arg<4>(call_->frame, tag1); orig_tag1_ = tag1; }
+        if (detail::value_changed(tag2, orig_tag2_)) { detail::write_arg<5>(call_->frame, tag2); orig_tag2_ = tag2; }
+        if (detail::value_changed(connection, orig_connection_)) { detail::write_arg<6>(call_->frame, connection); orig_connection_ = connection; }
+        if (detail::value_changed(account, orig_account_)) { detail::write_arg<7>(call_->frame, account); orig_account_ = account; }
+        if (detail::value_changed(time, orig_time_)) { detail::write_arg<8>(call_->frame, time); orig_time_ = time; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_resultOut_;
-    void* orig_chatSystem_;
-    uint8_t orig_type_;
-    const void* orig_text_;
-    uint32_t orig_tag1_;
-    uint32_t orig_tag2_;
-    uint32_t orig_connection_;
-    uint64_t orig_account_;
-    const void* orig_time_;
+    mutable void* orig_resultOut_;
+    mutable void* orig_chatSystem_;
+    mutable uint8_t orig_type_;
+    mutable const void* orig_text_;
+    mutable uint32_t orig_tag1_;
+    mutable uint32_t orig_tag2_;
+    mutable uint32_t orig_connection_;
+    mutable uint64_t orig_account_;
+    mutable const void* orig_time_;
 };
 
 struct AfterEvent {
@@ -132,29 +132,29 @@ struct OverrideEvent {
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
         : resultOut(detail::read_arg<void*, 0>(kiln_call_->frame)), chatSystem(detail::read_arg<void*, 1>(kiln_call_->frame)), type(detail::read_arg<uint8_t, 2>(kiln_call_->frame)), text(detail::read_arg<const void*, 3>(kiln_call_->frame)), tag1(detail::read_arg<uint32_t, 4>(kiln_call_->frame)), tag2(detail::read_arg<uint32_t, 5>(kiln_call_->frame)), connection(detail::read_arg<uint32_t, 6>(kiln_call_->frame)), account(detail::read_arg<uint64_t, 7>(kiln_call_->frame)), time(detail::read_arg<const void*, 8>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_resultOut_(resultOut), orig_chatSystem_(chatSystem), orig_type_(type), orig_text_(text), orig_tag1_(tag1), orig_tag2_(tag2), orig_connection_(connection), orig_account_(account), orig_time_(time) {}
     void flush_() const noexcept {
-        if (detail::value_changed(resultOut, orig_resultOut_)) detail::write_arg<0>(call_->frame, resultOut);
-        if (detail::value_changed(chatSystem, orig_chatSystem_)) detail::write_arg<1>(call_->frame, chatSystem);
-        if (detail::value_changed(type, orig_type_)) detail::write_arg<2>(call_->frame, type);
-        if (detail::value_changed(text, orig_text_)) detail::write_arg<3>(call_->frame, text);
-        if (detail::value_changed(tag1, orig_tag1_)) detail::write_arg<4>(call_->frame, tag1);
-        if (detail::value_changed(tag2, orig_tag2_)) detail::write_arg<5>(call_->frame, tag2);
-        if (detail::value_changed(connection, orig_connection_)) detail::write_arg<6>(call_->frame, connection);
-        if (detail::value_changed(account, orig_account_)) detail::write_arg<7>(call_->frame, account);
-        if (detail::value_changed(time, orig_time_)) detail::write_arg<8>(call_->frame, time);
+        if (detail::value_changed(resultOut, orig_resultOut_)) { detail::write_arg<0>(call_->frame, resultOut); orig_resultOut_ = resultOut; }
+        if (detail::value_changed(chatSystem, orig_chatSystem_)) { detail::write_arg<1>(call_->frame, chatSystem); orig_chatSystem_ = chatSystem; }
+        if (detail::value_changed(type, orig_type_)) { detail::write_arg<2>(call_->frame, type); orig_type_ = type; }
+        if (detail::value_changed(text, orig_text_)) { detail::write_arg<3>(call_->frame, text); orig_text_ = text; }
+        if (detail::value_changed(tag1, orig_tag1_)) { detail::write_arg<4>(call_->frame, tag1); orig_tag1_ = tag1; }
+        if (detail::value_changed(tag2, orig_tag2_)) { detail::write_arg<5>(call_->frame, tag2); orig_tag2_ = tag2; }
+        if (detail::value_changed(connection, orig_connection_)) { detail::write_arg<6>(call_->frame, connection); orig_connection_ = connection; }
+        if (detail::value_changed(account, orig_account_)) { detail::write_arg<7>(call_->frame, account); orig_account_ = account; }
+        if (detail::value_changed(time, orig_time_)) { detail::write_arg<8>(call_->frame, time); orig_time_ = time; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
-    void* orig_resultOut_;
-    void* orig_chatSystem_;
-    uint8_t orig_type_;
-    const void* orig_text_;
-    uint32_t orig_tag1_;
-    uint32_t orig_tag2_;
-    uint32_t orig_connection_;
-    uint64_t orig_account_;
-    const void* orig_time_;
+    mutable void* orig_resultOut_;
+    mutable void* orig_chatSystem_;
+    mutable uint8_t orig_type_;
+    mutable const void* orig_text_;
+    mutable uint32_t orig_tag1_;
+    mutable uint32_t orig_tag2_;
+    mutable uint32_t orig_connection_;
+    mutable uint64_t orig_account_;
+    mutable const void* orig_time_;
 };
 
 inline CallResult<void*> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* resultOut, void* chatSystem, uint8_t type, const void* text, uint32_t tag1, uint32_t tag2, uint32_t connection, uint64_t account, const void* time) noexcept {
@@ -274,18 +274,18 @@ struct BeforeEvent {
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
         : widget(detail::read_arg<void*, 0>(kiln_call_->frame)), resultOut(detail::read_arg<void*, 1>(kiln_call_->frame)), label(detail::read_arg<const void*, 2>(kiln_call_->frame)), mode(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), call_(kiln_call_), orig_widget_(widget), orig_resultOut_(resultOut), orig_label_(label), orig_mode_(mode) {}
     void flush_() const noexcept {
-        if (detail::value_changed(widget, orig_widget_)) detail::write_arg<0>(call_->frame, widget);
-        if (detail::value_changed(resultOut, orig_resultOut_)) detail::write_arg<1>(call_->frame, resultOut);
-        if (detail::value_changed(label, orig_label_)) detail::write_arg<2>(call_->frame, label);
-        if (detail::value_changed(mode, orig_mode_)) detail::write_arg<3>(call_->frame, mode);
+        if (detail::value_changed(widget, orig_widget_)) { detail::write_arg<0>(call_->frame, widget); orig_widget_ = widget; }
+        if (detail::value_changed(resultOut, orig_resultOut_)) { detail::write_arg<1>(call_->frame, resultOut); orig_resultOut_ = resultOut; }
+        if (detail::value_changed(label, orig_label_)) { detail::write_arg<2>(call_->frame, label); orig_label_ = label; }
+        if (detail::value_changed(mode, orig_mode_)) { detail::write_arg<3>(call_->frame, mode); orig_mode_ = mode; }
     }
 
 private:
     KilnGameFuncCall* call_;
-    void* orig_widget_;
-    void* orig_resultOut_;
-    const void* orig_label_;
-    uint32_t orig_mode_;
+    mutable void* orig_widget_;
+    mutable void* orig_resultOut_;
+    mutable const void* orig_label_;
+    mutable uint32_t orig_mode_;
 };
 
 struct AfterEvent {

@@ -4379,7 +4379,9 @@ def _render_gate_functions_area_abi(area, items, reflected):
                     out.append(f"    void set_result({ret_cpp} value) noexcept {{ detail::write_ret(call_->frame, value); }}")
                     out.append(f"    void cancel({ret_cpp} value) noexcept {{ set_result(value); cancel(); }}")
             # flush_ writes back only what the subscriber changed (as a tap's ModifyEvent): an untouched argument keeps
-            # its slot as the game passed it (a narrow one's upper bits, a float's other xmm lanes)
+            # its slot as the game passed it (a narrow one's upper bits, a float's other xmm lanes). orig_<name>_ is what
+            # the frame holds, so it follows each write (an OVERRIDE that changes an argument for call_original and puts it
+            # back before returning restores the frame).
             binit = [f"{n}(detail::read_arg<{t}, {pos}>(kiln_call_->frame))" for n, t, pos, _ in pinfo] + ["call_(kiln_call_)"]
             binit += [f"orig_{n}_({n})" for n, _, _, mut in pinfo if mut]
             out += [
@@ -4389,9 +4391,9 @@ def _render_gate_functions_area_abi(area, items, reflected):
             ]
             for n, _, pos, mut in pinfo:
                 if mut:
-                    out.append(f"        if (detail::value_changed({n}, orig_{n}_)) detail::write_arg<{pos}>(call_->frame, {n});")
+                    out.append(f"        if (detail::value_changed({n}, orig_{n}_)) {{ detail::write_arg<{pos}>(call_->frame, {n}); orig_{n}_ = {n}; }}")
             out += ["    }", "", "private:", "    KilnGameFuncCall* call_;"]
-            out += [f"    {t} orig_{n}_;" for n, t, _, mut in pinfo if mut]
+            out += [f"    mutable {t} orig_{n}_;" for n, t, _, mut in pinfo if mut]
             out += ["};", ""]
 
         # AfterEvent struct
@@ -4448,9 +4450,9 @@ def _render_gate_functions_area_abi(area, items, reflected):
             ]
             for n, _, pos, mut in pinfo:
                 if mut:
-                    out.append(f"        if (detail::value_changed({n}, orig_{n}_)) detail::write_arg<{pos}>(call_->frame, {n});")
+                    out.append(f"        if (detail::value_changed({n}, orig_{n}_)) {{ detail::write_arg<{pos}>(call_->frame, {n}); orig_{n}_ = {n}; }}")
             out += ["    }", "", "private:", "    const KilnGateFunctionsApi* api_;", "    KilnGameFuncCall* call_;"]
-            out += [f"    {t} orig_{n}_;" for n, t, _, mut in pinfo if mut]
+            out += [f"    mutable {t} orig_{n}_;" for n, t, _, mut in pinfo if mut]
             out += ["};", ""]
 
         # call(), call_unhooked(), and call_downstream() when "call" in modes
