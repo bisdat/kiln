@@ -6,6 +6,7 @@
 //   tests/client_items_logic_test.sh
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 #include "../client_items_logic.h"
@@ -389,6 +390,96 @@ static void queue() {
     CHECK(skew.take(5100, 12, &e) && e.id == sid2);
 }
 
+void client_world_validation() {
+    constexpr uintptr_t kWorld = 0x10002000;
+    constexpr uintptr_t kOtherWorld = 0x10009000;
+    constexpr uintptr_t kClient = 0x20001000;
+    constexpr uintptr_t kInputObj = 0x30004000;
+
+    // Missing client/world or detached input object drops cleanly without latching off.
+    for (const ClientWorldPtrs p : {
+             ClientWorldPtrs{0, kWorld, kInputObj, kWorld},
+             ClientWorldPtrs{kClient, 0, kInputObj, kWorld},
+         }) {
+        const auto m = validate_client_world(p, kWorld, false, false);
+        CHECK(m.result == WorldCheck::NoClientWorld && !m.should_latch);
+        const auto eq = validate_client_world(p, kWorld, true, true);
+        CHECK(eq.result == WorldCheck::NoClientWorld && !eq.should_latch);
+    }
+    for (const ClientWorldPtrs p : {
+             ClientWorldPtrs{kClient, kWorld, 0, 0},
+             ClientWorldPtrs{kClient, kWorld, kInputObj, 0},
+         }) {
+        const auto w = validate_client_world(p, kWorld, false, true);
+        CHECK(w.result == WorldCheck::NoInputWorld && !w.should_latch);
+    }
+
+    // Regression: when client.world previously pointed to InputObject* instead of World*,
+    // first mismatch before verification latches off loudly with a diagnostic naming client.world.
+    {
+        const ClientWorldPtrs gorelash{kClient, kInputObj, kInputObj, kWorld};
+        const auto w = validate_client_world(gorelash, kWorld, false, true);
+        CHECK(w.result == WorldCheck::Mismatch && w.should_latch);
+        CHECK(std::strstr(w.detail, "client.world") != nullptr);
+    }
+    {
+        const ClientWorldPtrs bad_input{kClient, kWorld, kInputObj, kOtherWorld};
+        const auto w = validate_client_world(bad_input, kWorld, false, false);
+        CHECK(w.result == WorldCheck::Mismatch && w.should_latch);
+        CHECK(std::strstr(w.detail, "input.world") != nullptr);
+    }
+    {
+        const ClientWorldPtrs both_wrong{kClient, kOtherWorld, kInputObj, kOtherWorld};
+        const auto w = validate_client_world(both_wrong, kWorld, false, true);
+        CHECK(w.result == WorldCheck::Mismatch && w.should_latch);
+    }
+
+    // Valid joined client state: direct world and input world both match Kiln's client world,
+    // and both Move and Equip encode cleanly for UiDispatch.
+    {
+        const ClientWorldPtrs ok{kClient, kWorld, kInputObj, kWorld};
+        const auto w_move = validate_client_world(ok, kWorld, false, false);
+        const auto w_equip = validate_client_world(ok, kWorld, true, true);
+        CHECK(w_move.result == WorldCheck::Ok && !w_move.should_latch && w_move.detail[0] == '\0');
+        CHECK(w_equip.result == WorldCheck::Ok && !w_equip.should_latch && w_equip.detail[0] == '\0');
+
+        Queue q;
+        KilnItemsClientMove m{};
+        m.size = sizeof m;
+        m.source = 100;
+        m.target = 200;
+        m.amount = KILN_ITEMS_CLIENT_AMOUNT_ALL;
+        KilnItemsClientEquip eq = equip_req();
+        uint32_t mid = 0, eid = 0;
+        CHECK(q.add(1, 42, m, 1000, &mid) == KILN_OK);
+        CHECK(q.add_equip(1, 42, eq, 1000, &eid) == KILN_OK);
+        Entry took;
+        uint8_t buf[kBuffer];
+        const CommandLayout ml = qd_layout();
+        GameValues mv;
+        mv.amount[KILN_ITEMS_CLIENT_AMOUNT_ALL] = 2;
+        CHECK(q.take(1000, 10, &took) && took.id == mid);
+        CHECK(encode(ml, 0x30, mv, took.move, buf) && buf[0] == 0x30);
+        q.finish(took, KILN_ITEMS_CLIENT_MOVE_SENT, 10, 1000);
+
+        EquipCommandLayout el{0x04, 0x0C};
+        EquipGameValues ev;
+        ev.slots[KILN_ITEMS_CLIENT_EQUIP_SPELL] = 15;
+        const uint64_t next_ms = 1000 + KILN_ITEMS_CLIENT_GAP_MS;
+        const uint64_t next_step = 10 + KILN_ITEMS_CLIENT_GAP_STEPS;
+        CHECK(q.take(next_ms, next_step, &took) && took.id == eid);
+        CHECK(encode(el, 0x33, ev, took.equip, buf) && buf[0] == 0x33);
+        q.finish(took, KILN_ITEMS_CLIENT_MOVE_SENT, next_step, next_ms);
+    }
+
+    // Transient mismatch after already verified refuses dispatch cleanly without permanently latching off.
+    {
+        const ClientWorldPtrs race{kClient, kOtherWorld, kInputObj, kOtherWorld};
+        const auto w = validate_client_world(race, kWorld, true, true);
+        CHECK(w.result == WorldCheck::Mismatch && !w.should_latch);
+    }
+}
+
 int main() {
     abi();
     layouts();
@@ -396,6 +487,7 @@ int main() {
     rules();
     commands();
     queue();
+    client_world_validation();
     std::printf("client_items_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

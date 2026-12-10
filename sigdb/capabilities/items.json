@@ -4829,7 +4829,7 @@
         {
           "symbol": "clientitems/UiCommandLoop",
           "mode": "steer",
-          "at": "native/services/items/client_items.cpp:293"
+          "at": "native/services/items/client_items.cpp:300"
         }
       ],
       "writes": [
@@ -4839,12 +4839,15 @@
             "clientitems/UiCommandLoop",
             "clientitems/UiHostCommand",
             "clientitems/UiDispatch",
+            "clientitems/GetInputWorld",
             "clientitems/UiTransferCase"
           ],
           "constants": [
             "clientitems/app.client_host",
             "clientitems/host.client",
             "clientitems/client.world",
+            "clientitems/client.input",
+            "clientitems/input.world",
             "clientitems/command.last",
             "clientitems/command.index_table",
             "clientitems/command.case_table",
@@ -4892,7 +4895,7 @@
           "literals": [
             "native/services/items/client_items_logic.h:20 kBuffer 64 (Kiln's own zeroed command buffer; layout_ok keeps every captured field inside it)"
           ],
-          "at": "native/services/items/client_items.cpp:422-468"
+          "at": "native/services/items/client_items.cpp:429-475"
         }
       ],
       "api": [
@@ -4905,8 +4908,8 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/client-item-moves.json:1",
-        "native/services/items/client_items.cpp:323-364",
-        "native/services/items/client_items.cpp:422-473",
+        "native/services/items/client_items.cpp:330-371",
+        "native/services/items/client_items.cpp:429-480",
         "native/services/items/client_items_logic.h:120-139",
         "managed/services/Kiln.Items/ClientItems.cs:478"
       ],
@@ -4960,7 +4963,7 @@
         {
           "symbol": "clientitems/UiCommandLoop",
           "mode": "steer",
-          "at": "native/services/items/client_items.cpp:293"
+          "at": "native/services/items/client_items.cpp:300"
         }
       ],
       "writes": [
@@ -4970,6 +4973,7 @@
             "clientitems/UiCommandLoop",
             "clientitems/UiHostCommand",
             "clientitems/UiDispatch",
+            "clientitems/GetInputWorld",
             "clientitems/UiEquipCase",
             "clientitems/UiUnequipCase",
             "clientitems/AllocChangeEquipEvent",
@@ -4979,6 +4983,8 @@
             "clientitems/app.client_host",
             "clientitems/host.client",
             "clientitems/client.world",
+            "clientitems/client.input",
+            "clientitems/input.world",
             "clientitems/command.last",
             "clientitems/command.index_table",
             "clientitems/command.case_table",
@@ -5023,7 +5029,7 @@
           "literals": [
             "native/services/items/client_items_logic.h:20 kBuffer 64 (Kiln's own zeroed command buffer; equip_layout_ok keeps every captured field inside it)"
           ],
-          "at": "native/services/items/client_items.cpp:422-492"
+          "at": "native/services/items/client_items.cpp:429-499"
         }
       ],
       "api": [
@@ -5036,7 +5042,7 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/client-item-equip.json:2",
-        "native/services/items/client_items.cpp:367-492",
+        "native/services/items/client_items.cpp:374-499",
         "native/services/items/client_items_logic.h:142-155",
         "managed/services/Kiln.Items/ClientItems.cs:527"
       ],
@@ -5068,8 +5074,8 @@
         "Kiln.ClientItems.ReadsAvailable"
       ],
       "evidence": [
-        "native/services/items/client_items.cpp:562-573",
-        "native/services/items/client_items.cpp:819-832",
+        "native/services/items/client_items.cpp:577-588",
+        "native/services/items/client_items.cpp:835-848",
         "managed/services/Kiln.Items/ClientItems.cs:213"
       ],
       "confidence": "checked",
@@ -5093,7 +5099,7 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_items_client.h:198",
-        "native/services/items/client_items.cpp:842-857",
+        "native/services/items/client_items.cpp:858-873",
         "managed/services/Kiln.Items/ClientItems.cs:116"
       ],
       "confidence": "checked",

@@ -314,4 +314,55 @@ private:
     uint64_t last_ms_ = 0, last_step_ = 0;
 };
 
+// Client pointers read by client_of(): host.client -> direct world, input object, input.world.
+struct ClientWorldPtrs {
+    uintptr_t client = 0;
+    uintptr_t world = 0;
+    uintptr_t input = 0;
+    uintptr_t input_world = 0;
+};
+
+enum class WorldCheck : uint8_t {
+    Ok = 0,
+    NoClientWorld,  // client == 0 || world == 0: not ready / tearing down (drop without latching off)
+    NoInputWorld,   // input == 0 || input_world == 0: input object detached / tearing down (drop without latching off)
+    Mismatch,       // both worlds non-zero, but at least one differs from Kiln's client world
+};
+
+struct WorldValidation {
+    WorldCheck result = WorldCheck::Ok;
+    bool should_latch = false;
+    const char* detail = "";
+};
+
+// Validates [client + client.world] and [[client + client.input] + input.world] against kiln_world before dispatching.
+// A mismatch before any valid match latches moves/equips off (wrong sigdb offset); once verified on this process,
+// a mismatch (such as a world transition race) drops only the affected entry without permanently latching off.
+inline WorldValidation validate_client_world(const ClientWorldPtrs& p, uintptr_t kiln_world, bool world_verified,
+                                             bool is_equip) {
+    if (!p.client || !p.world) {
+        return {WorldCheck::NoClientWorld, false,
+                is_equip ? "an equip was dropped: the game client had no world when it was due"
+                         : "a move was dropped: the game client had no world when it was due"};
+    }
+    if (!p.input || !p.input_world) {
+        return {WorldCheck::NoInputWorld, false,
+                is_equip ? "an equip was dropped: the game client had no input world when it was due"
+                         : "a move was dropped: the game client had no input world when it was due"};
+    }
+    if (p.world != kiln_world && p.input_world != kiln_world) {
+        return {WorldCheck::Mismatch, !world_verified,
+                "the game client's world (clientitems/app.client_host, host.client, client.world, client.input, input.world) is not Kiln's client world"};
+    }
+    if (p.world != kiln_world) {
+        return {WorldCheck::Mismatch, !world_verified,
+                "the game client's direct world (clientitems/client.world) is not Kiln's client world"};
+    }
+    if (p.input_world != kiln_world) {
+        return {WorldCheck::Mismatch, !world_verified,
+                "the game client's input world (clientitems/client.input, input.world) is not Kiln's client world"};
+    }
+    return {WorldCheck::Ok, false, ""};
+}
+
 }  // namespace kitems::client_moves

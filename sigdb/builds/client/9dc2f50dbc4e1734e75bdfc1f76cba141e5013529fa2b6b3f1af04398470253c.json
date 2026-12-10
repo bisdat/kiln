@@ -18,9 +18,9 @@
     }
   },
   "declared": {
-    "symbols": 2005,
-    "constants": 2096,
-    "features": 440
+    "symbols": 2013,
+    "constants": 2105,
+    "features": 441
   },
   "features": {
     "abilities.attributes": true,
@@ -170,6 +170,7 @@
     "impact.end": true,
     "impact.pool": true,
     "items.catalog": true,
+    "items.client_equip": true,
     "items.client_moves": true,
     "items.equip": true,
     "items.equip_sets": true,
@@ -626,10 +627,15 @@
     "client/SkillActionStamp": "0x9c40d0",
     "client/WorldStepOf": "0x9c40d0",
     "client/WorldTimeOf": "0x9c40e0",
+    "clientitems/AllocChangeEquipEvent": "0x834e30",
+    "clientitems/ChangeEquipEventHash": "0x155c0c4",
+    "clientitems/GetInputWorld": "0x3af290",
     "clientitems/UiCommandLoop": "0x856aa0",
     "clientitems/UiDispatch": "0x862c40",
+    "clientitems/UiEquipCase": "0x862ee6",
     "clientitems/UiHostCommand": "0x864ca0",
     "clientitems/UiTransferCase": "0x862d6f",
+    "clientitems/UiUnequipCase": "0x862f2f",
     "combat/ActorStateTest": "0x220960",
     "combat/AllocPendingHit": "0x12640f0",
     "combat/AlreadyHit": "0x126cd40",
@@ -2009,7 +2015,8 @@
     "client/verdict.merge_occupied": "0x8",
     "client/world.period": "0xe19a80",
     "clientitems/app.client_host": "0x358e0",
-    "clientitems/client.world": "0x480af0",
+    "clientitems/client.input": "0x480af0",
+    "clientitems/client.world": "0x1d0",
     "clientitems/cmd.amount": "0x26",
     "clientitems/cmd.flag_index": "0x4",
     "clientitems/cmd.flag_on": "0x8",
@@ -2021,6 +2028,13 @@
     "clientitems/command.case_table": "0x864a8c",
     "clientitems/command.index_table": "0x864bf8",
     "clientitems/command.last": "0x9c",
+    "clientitems/equip_cmd.eq_slot": "0xc",
+    "clientitems/equip_cmd.slot": "0x4",
+    "clientitems/equip_event.eq_slot": "0x14",
+    "clientitems/equip_event.player": "0x8",
+    "clientitems/equip_event.size": "0x18",
+    "clientitems/equip_event.slot": "0xc",
+    "clientitems/equip_event.type": "0x15",
     "clientitems/event.amount": "0x26",
     "clientitems/event.flags": "0x25",
     "clientitems/event.player": "0x8",
@@ -2031,6 +2045,7 @@
     "clientitems/event.target_slot": "0x10",
     "clientitems/event.type": "0x24",
     "clientitems/host.client": "0x1b8",
+    "clientitems/input.world": "0x8",
     "combat/actor.state": "0xbf8",
     "combat/actor.state_flags": "0x1b1",
     "combat/actor.state_off": "0xbd8",
@@ -4853,12 +4868,39 @@
         "client.input_observation": "static"
       }
     },
+    "client-item-equip": {
+      "level": "static",
+      "date": "2026-12-09",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@clientitems/AllocChangeEquipEvent.layout": "static",
+        "clientitems/AllocChangeEquipEvent": "static",
+        "clientitems/ChangeEquipEventHash": "static",
+        "clientitems/GetInputWorld": "static",
+        "clientitems/UiEquipCase": "static",
+        "clientitems/UiUnequipCase": "static"
+      },
+      "constants": {
+        "clientitems/equip_cmd.eq_slot": "static",
+        "clientitems/equip_cmd.slot": "static",
+        "clientitems/equip_event.eq_slot": "static",
+        "clientitems/equip_event.player": "static",
+        "clientitems/equip_event.size": "static",
+        "clientitems/equip_event.slot": "static",
+        "clientitems/equip_event.type": "static"
+      },
+      "features": {
+        "items.client_equip": "static"
+      }
+    },
     "client-item-moves": {
       "level": "static",
       "date": "2026-12-02",
       "evidence": "resolved offline (tools/sigport/build_record.py)",
       "symbols": {
+        "@clientitems/GetInputWorld.body": "static",
         "@clientitems/UiCommandLoop.forward": "static",
+        "@clientitems/UiDispatch.world": "static",
         "@clientitems/UiHostCommand.forward": "static",
         "clientitems/UiCommandLoop": "static",
         "clientitems/UiDispatch": "static",
@@ -4867,6 +4909,7 @@
       },
       "constants": {
         "clientitems/app.client_host": "static",
+        "clientitems/client.input": "static",
         "clientitems/client.world": "static",
         "clientitems/cmd.amount": "static",
         "clientitems/cmd.flag_index": "static",
@@ -4888,7 +4931,8 @@
         "clientitems/event.target": "static",
         "clientitems/event.target_slot": "static",
         "clientitems/event.type": "static",
-        "clientitems/host.client": "static"
+        "clientitems/host.client": "static",
+        "clientitems/input.world": "static"
       },
       "features": {
         "items.client_moves": "static"

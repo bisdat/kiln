@@ -19,8 +19,8 @@
     }
   },
   "declared": {
-    "symbols": 2022,
-    "constants": 2108,
+    "symbols": 2025,
+    "constants": 2110,
     "features": 441
   },
   "features": {
@@ -630,6 +630,7 @@
     "client/WorldTimeOf": "0x9c46f0",
     "clientitems/AllocChangeEquipEvent": "0x8355e0",
     "clientitems/ChangeEquipEventHash": "0x155d0d8",
+    "clientitems/GetInputWorld": "0x3af520",
     "clientitems/UiCommandLoop": "0x857230",
     "clientitems/UiDispatch": "0x8630f0",
     "clientitems/UiEquipCase": "0x863396",
@@ -2025,7 +2026,8 @@
     "client/verdict.merge_occupied": "0x8",
     "client/world.period": "0xe19a80",
     "clientitems/app.client_host": "0x358e0",
-    "clientitems/client.world": "0x480af0",
+    "clientitems/client.input": "0x480af0",
+    "clientitems/client.world": "0x1d0",
     "clientitems/cmd.amount": "0x26",
     "clientitems/cmd.flag_index": "0x4",
     "clientitems/cmd.flag_on": "0x8",
@@ -2054,6 +2056,7 @@
     "clientitems/event.target_slot": "0x10",
     "clientitems/event.type": "0x24",
     "clientitems/host.client": "0x1b8",
+    "clientitems/input.world": "0x8",
     "combat/actor.state": "0xbf8",
     "combat/actor.state_flags": "0x1b1",
     "combat/actor.state_off": "0xbd8",
@@ -4909,6 +4912,7 @@
         "@clientitems/AllocChangeEquipEvent.layout": "static",
         "clientitems/AllocChangeEquipEvent": "static",
         "clientitems/ChangeEquipEventHash": "static",
+        "clientitems/GetInputWorld": "static",
         "clientitems/UiEquipCase": "static",
         "clientitems/UiUnequipCase": "static"
       },
@@ -4930,7 +4934,9 @@
       "date": "2026-12-09",
       "evidence": "resolved offline (tools/sigport/build_record.py)",
       "symbols": {
+        "@clientitems/GetInputWorld.body": "static",
         "@clientitems/UiCommandLoop.forward": "static",
+        "@clientitems/UiDispatch.world": "static",
         "@clientitems/UiHostCommand.forward": "static",
         "clientitems/UiCommandLoop": "static",
         "clientitems/UiDispatch": "static",
@@ -4939,6 +4945,7 @@
       },
       "constants": {
         "clientitems/app.client_host": "static",
+        "clientitems/client.input": "static",
         "clientitems/client.world": "static",
         "clientitems/cmd.amount": "static",
         "clientitems/cmd.flag_index": "static",
@@ -4960,7 +4967,8 @@
         "clientitems/event.target": "static",
         "clientitems/event.target_slot": "static",
         "clientitems/event.type": "static",
-        "clientitems/host.client": "static"
+        "clientitems/host.client": "static",
+        "clientitems/input.world": "static"
       },
       "features": {
         "items.client_moves": "static"
