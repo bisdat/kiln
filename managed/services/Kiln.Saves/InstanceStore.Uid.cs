@@ -194,6 +194,21 @@ internal sealed partial class InstanceStore
         return null;
     }
 
+    /// <summary>The records and items being decided that hold an id, and the id: what <see cref="InstanceData.ParkedUids"/>
+    /// lists. A record whose stored id does not read as one is not listed (an admin's claim says so).</summary>
+    internal IEnumerable<(HolderEntry? Holder, SavedRecord? Record, LiveItem? Pending, Guid Id)> ParkedUidsOf()
+    {
+        foreach (var h in _holders)
+            foreach (var r in h.Records)
+                if (UidIn(r.Values) is { } id) yield return (h, r, null, id);
+        foreach (var p in _pending)
+            if (UidIn(p.Item.Values) is { } id) yield return (null, null, p.Item, id);
+    }
+
+    /// <summary>Whether the record still waits in its holder and still holds <paramref name="id"/> (not claimed, discarded,
+    /// matched or dropped since it was listed).</summary>
+    internal bool IsUidParked(HolderEntry h, SavedRecord r, Guid id) => IsParked(h, r, UidOwner) && UidIn(r.Values) == id;
+
     private void PostUidRestored(Guid id, ItemInstanceRef item, InstanceMatch match, string detail)
     {
         if (Events.HasSubscribers<ItemUidRestoredEvent>()) Post(new ItemUidRestoredEvent(new ItemUid(id), item, match, detail));

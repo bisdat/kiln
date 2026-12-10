@@ -562,7 +562,9 @@ internal sealed partial class InstanceStore
         _holders.Contains(h) && h.Records.Contains(r) && (mod is null ? !r.Values.IsEmpty : r.Values.ByMod.TryGetValue(mod, out var k) && k.Count > 0);
 
     /// <summary>Moves the values of <paramref name="mod"/> (null: every mod) from a parked record onto an item. Nothing moves
-    /// when the item already has a value of one of those keys. The record goes once it holds nothing.</summary>
+    /// when the item already has a value of one of those keys. The record goes once it holds nothing. With
+    /// <paramref name="mod"/> = <see cref="UidOwner"/> only the record's item id moves (InstanceData.ClaimUid; the admin's
+    /// claim of a record that holds only an id takes the same path), by the rules of <see cref="UidRefusal"/>.</summary>
     /// <exception cref="ArgumentException">The record is not parked any more, or the item is none, stamp-less, stale or of a
     /// type <paramref name="info"/> does not allow.</exception>
     internal InstanceClaimResult ClaimRecord(HolderEntry h, SavedRecord r, string? mod, ItemInstanceRef item, InstanceKeyInfo? info, string by)
@@ -586,7 +588,7 @@ internal sealed partial class InstanceStore
                 _live.Remove(live.Ref.Entity.Id.Value);  // made for this claim only
                 Unfollow(live);
             }
-            return new InstanceClaimResult(live.Ref, r.Id, mod ?? "", [$"{UidOwner}:{UidKeyName}"], false, refusal);
+            return new InstanceClaimResult(live.Ref, r.Id, mod ?? "", [mod is null ? $"{UidOwner}:{UidKeyName}" : UidKeyName], false, refusal);
         }
         if (taken.Count > 0)
         {
@@ -606,7 +608,7 @@ internal sealed partial class InstanceStore
             r.Values.ByMod.Remove(m);
         }
         var detail = $"claimed by {by}: record {r.Id} of {h.Describe} slot {r.Slot} ({(r.Aside ? "set aside" : "waiting")})";
-        if (MoveUid(r, live, detail) && mod is null) names.Add($"{UidOwner}:{UidKeyName}");
+        if (MoveUid(r, live, detail) && (mod is null || mod == UidOwner)) names.Add(mod is null ? $"{UidOwner}:{UidKeyName}" : UidKeyName);
         if (r.Values.IsEmpty) h.Records.Remove(r);
         if (!r.Values.ByMod.ContainsKey(GateOwner)) Returned(r.Id, live.Values, live.Ref);  // Kiln's mark moved with it
         SavesRuntime.Log(LogLevel.Info, $"Kiln.Saves: instance data {string.Join(", ", names)} {detail} onto {live.Ref}");

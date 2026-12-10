@@ -10,7 +10,7 @@ using static Kiln.InstanceHarness;
 namespace Kiln;
 
 [Collection("instance data")]
-public sealed class ItemUidTests : IDisposable
+public sealed partial class ItemUidTests : IDisposable
 {
     private readonly InstanceHarness _h = new("item-uids");
     private readonly List<KilnEvent> _uids = [];
