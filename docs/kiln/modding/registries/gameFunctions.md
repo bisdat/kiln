@@ -4,7 +4,7 @@
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.6, experimental (KILNX035)
+- Version: 0.1.7, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -22,7 +22,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `world.getTemplateComponent` | Get Template Component | both | any | advanced | call | `-` | `GetTemplateComponent` | - |
 | `world.getEntityTransform` | Get Entity Transform | both | any | advanced | call | `-` | `GetEntityTransform` | - |
 | `ui.scrollLayoutBegin` | Scroll Layout Begin | client | clientMain | internal | call | `-` | `ui/ScrollLayoutBegin` | - |
-| `ui.scrollLayoutEnd` | Scroll Layout End | client | clientMain | internal | call | `-` | `ui/ScrollLayoutEnd` | - |
+| `ui.scrollLayoutEnd` | Scroll Layout End | client | clientMain | internal | call | `-` | `ui/ScrollLayoutEnd` | inputTarget, wheelTarget |
 | `ui.scrollLayoutSpeed` | Scroll Layout Speed | client | clientMain | internal | call | `-` | `ui/ScrollLayoutSpeed` | - |
 | `ui.scrollLayoutSetSpeed` | Scroll Layout Set Speed | client | clientMain | internal | call | `-` | `ui/ScrollLayoutSetSpeed` | - |
 | `ui.scrollParamsInit` | Scroll Params Init | client | clientMain | internal | call | `-` | `ui/ScrollParamsInit` | - |
@@ -96,7 +96,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `ui.drawImageSubUv` | UI Draw Image Sub-UV | client | clientMain | internal | call | `map.layers` | `ui/DrawImageSubUv` | - |
 | `rules.fogDiscover` | Map Fog Discover | client | clientMain | service | call, observe, before, after | `-` | `rules/client.FogDiscover` | - |
 | `ui.mapRebuildMarkers` | Map Rebuild Markers | client | clientMain | internal | before | `map.markers.refresh` | `ui/MapRebuildMarkers` | - |
-| `ui.chestWindow` | Chest Window Draw | client | clientMain | internal | before, after | `ui.chest.buttons` | `ui/ChestWindow` | - |
+| `ui.chestWindow` | Chest Window Draw | client | clientMain | internal | before, after | `ui.chest.buttons` | `ui/ChestWindow` | factoryCollectSlots, storageCollectSlots |
 | `ui.chestFooter` | Chest Footer Draw | client | clientMain | internal | before, after | `ui.chest.buttons` | `ui/ChestFooter` | - |
 | `ui.confirmRenderer` | Confirm Dialog Renderer | client | clientMain | service | call, before | `ui.confirm` | `ui/ConfirmRenderer` | - |
 | `ui.doAllDamagePoints` | Draw All Damage Numbers | client | clientMain | service | before, after | `ui.damage_numbers` | `ui/DoAllDamagePoints` | - |
@@ -481,8 +481,8 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `ui.actionHint` | Single Action Hint Draw | client | clientMain | internal | taps only | `ui.game_hints` | `ui/ActionHint` | entry, copied |
 | `ui.registryDestroy` | UI Image Registry Destroy | client | clientMain | internal | taps only | `ui.native_images` | `ui/UiRegistryDestroy` | entry |
 | `ui.mapHoverCard` | Map Hover Card Draw | client | clientMain | internal | taps only | `map.hover` | `ui/MapHoverRead` | entry |
-| `ui.drawDamageNumber` | Draw Single Damage Number | client | clientMain | internal | taps only | `ui.damage_numbers` | `ui/DrawDamageNumber` | afterAnim, immuneTextCall, immuneDrawCall |
-| `ui.drawDamageNumberValue` | Draw Damage Number Numeric Value | client | clientMain | internal | taps only | `ui.damage_numbers` | `ui/DrawDamageNumberValue` | afterFormat, afterTextLine |
+| `ui.drawDamageNumber` | Draw Single Damage Number | client | clientMain | internal | taps only | `ui.damage_numbers` | `ui/DrawDamageNumber` | afterAnim, immuneTextCall, immuneDrawCall, beforeLabelStamps |
+| `ui.drawDamageNumberValue` | Draw Damage Number Numeric Value | client | clientMain | internal | before, cancel | `ui.damage_numbers` | `ui/DrawDamageNumberValue` | afterFormat, afterTextLine |
 | `ui.lootLogWindow` | Loot Log Window | client | clientMain | internal | taps only | `-` | `ui/LootLogWindow` | xpUpdateCall, xpDrawCall |
 | `ui.entityAltarUi` | Flame Altar Screen UI | client | clientMain | internal | taps only | `-` | `ui/EntityAltarUi` | flameAltarValuesBefore, flameAltarValuesAfter, flameAltarActionsBefore, flameAltarActionsAfter, altarUpgradeActionsAfter |
 | `ui.gemForgeMenu` | Gem Forge Menu | client | clientMain | internal | taps only | `-` | `ui/GemForgeMenu` | selectResolve, end |
@@ -570,6 +570,12 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `visuals.resolveSpawnEntity` | Visuals: Resolve Spawn Entity | both | jobWorker | internal | taps only | `visuals.glider` | `visuals/ResolveSpawnEntity` | resolveMid |
 | `items.getItemVolume` | Get Item Volume | both | any | advanced | call, observe, before, after, cancel, override | `items.volume` | `items/GetItemVolume` | - |
 | `weather.sampleAt` | Weather Sample At | both | serverTick | advanced | call, observe, before, after, cancel, override | `weather.sample` | `weather/SampleAt` | - |
+| `ui.doCachedHealthWidgets` | Do Cached Health Widgets | client | clientMain | internal | before, after | `ui.enemy_bars` | `ui/DoCachedHealthWidgets` | enemyBarGate |
+| `ui.computeWidgetAlpha` | Compute Health Widget Alpha | client | clientMain | internal | call | `ui.enemy_bars` | `ui/ComputeWidgetAlpha` | - |
+| `ui.drawDamageLabels` | Draw Damage Hit Labels | client | clientMain | internal | before, after | `ui.damage_numbers` | `ui/DrawDamageLabels` | textCall, drawCall |
+| `ui.chestBackpackPane` | Chest Backpack Pane Builder | client | clientMain | internal | taps only | `ui.backpack_scroll` | `ui/BackpackChestCollectSlots` | collectSlots, containerCall, containerReturn |
+| `ui.gridContainerDraw` | Grid Container Draw | client | clientMain | internal | taps only | `ui.backpack_scroll` | `ui/BackpackChestGridDrawCall` | gridDrawCall, gridAfterDraw |
+| `ui.chestRightPane` | Chest Right Pane Builder | client | clientMain | internal | taps only | `ui.backpack_scroll` | `ui/ChestStorageScrollSize` | storageScrollSize |
 
 ## Signatures and taps
 
@@ -701,6 +707,11 @@ Closes an open native UI scroll-view layout scope.
 - Stability: internal; capability: `-`
 - Parameters: layout: opaquePtr (rcx)
 - Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `inputTarget` | `ui/ScrollLayoutInputTarget` | modify | yes | `ui.backpack_scroll` | layout:opaquePtr (rdi), inputFrame:opaquePtr (rbx) | inputFrame:opaquePtr (rbx) |
+| `wheelTarget` | `ui/ScrollLayoutWheelTarget` | modify | yes | `ui.backpack_scroll` | layout:opaquePtr (rdi), wheelNode:opaquePtr (rdx) | wheelNode:opaquePtr (rdx) |
 
 ### `ui.scrollLayoutSpeed`
 
@@ -1450,6 +1461,11 @@ Draws the storage chest / container transfer screen.
 - Stability: internal; capability: `ui.chest.buttons`
 - Parameters: mode: u8 (cl)
 - Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `factoryCollectSlots` | `ui/EntityChestFactoryCollectSlots` | observe (mutates memory) | yes | `ui.backpack_scroll` | model:constOpaquePtr (rcx), stackVec:opaquePtr (rdx) | - |
+| `storageCollectSlots` | `ui/EntityChestStorageCollectSlots` | observe (mutates memory) | yes | `ui.backpack_scroll` | model:constOpaquePtr (rcx), stackVec:opaquePtr (rdx) | - |
 
 ### `ui.chestFooter`
 
@@ -5423,9 +5439,10 @@ Draws one floating damage number entry; tapped after animation evaluation and ar
 
 | Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
 |---|---|---|---|---|---|---|
-| `afterAnim` | `ui/DmgNumberAfterAnim` | modify | no | `ui.damage_numbers` | visible:u8 (al), entry:constOpaquePtr (r14), frameBase:opaquePtr (rbp), stackPtr:opaquePtr (rsp), immuneTextXmm:xmm128 (xmm7) | visible:u8 (al) |
+| `afterAnim` | `ui/DmgNumberAfterAnim` | modify | no | `ui.damage_numbers` | visible:u8 (al), entry:constOpaquePtr (r14), frameBase:opaquePtr (rbp), stackPtr:opaquePtr (rsp), immuneTextXmm:xmm128 (xmm7), instance:opaquePtr (rbx), targetUiInfo:opaquePtr (r15) | visible:u8 (al) |
 | `immuneTextCall` | `ui/DmgImmuneTextCall` | observe (mutates memory) | no | `ui.damage_numbers` | stackPtr:opaquePtr (rsp) | - |
 | `immuneDrawCall` | `ui/DmgImmuneDrawCall` | observe (mutates memory) | no | `ui.damage_numbers` | frameBase:opaquePtr (rbp) | - |
+| `beforeLabelStamps` | `ui/DmgBeforeLabelStamps` | observe | no | `ui.damage_numbers` | targetUiInfo:constOpaquePtr (r15), frameBase:opaquePtr (rbp) | - |
 
 ### `ui.drawDamageNumberValue`
 
@@ -5434,7 +5451,7 @@ Formats and draws the numeric text portion of a floating damage number.
 - Stable id: `0x003601d7`
 - Symbol: `ui/DrawDamageNumberValue` (client, clientMain, win64)
 - Stability: internal; capability: `ui.damage_numbers`
-- Parameters: none
+- Parameters: animCtx: opaquePtr (rcx), styleParams: opaquePtr (rdx)
 - Returns: `void`
 
 | Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
@@ -6681,4 +6698,88 @@ Samples weather state (WeatherSample, four floats) at a world transform and time
 - Stability: advanced; capability: `weather.sample`
 - Parameters: resultOut: sretPtr (rcx), weather: constOpaquePtr (rdx), at: constPtr:keen::WorldTransform (r8), now: s64 (r9)
 - Returns: `opaquePtr`
+
+### `ui.doCachedHealthWidgets`
+
+Per-frame client HUD pass iterating cached overhead health widgets (health bars, level badges, warning triangles, tamed frames) and calling DrawCachedHealthWidget.
+
+- Stable id: `0x0036022f`
+- Symbol: `ui/DoCachedHealthWidgets` (client, clientMain, win64)
+- Stability: internal; capability: `ui.enemy_bars`
+- Parameters: cache: opaquePtr (rcx)
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `enemyBarGate` | `ui/EnemyBarGate` | modify | no | `ui.enemy_bars` | entryBiased:constOpaquePtr (rbx), settingPtr:constOpaquePtr (rax) | settingPtr:constOpaquePtr (rax) |
+
+### `ui.computeWidgetAlpha`
+
+Computes the base visibility/fade alpha for a CachedHealthWidget entry.
+
+- Stable id: `0x00360230`
+- Symbol: `ui/ComputeWidgetAlpha` (client, clientMain, win64)
+- Stability: internal; capability: `ui.enemy_bars`
+- Parameters: entry: constOpaquePtr (rcx)
+- Returns: `f32`
+
+### `ui.drawDamageLabels`
+
+Draws floating hit-label text lines (Crit!, Weakspot, etc.) from a 5-slot timestamp array.
+
+- Stable id: `0x00360231`
+- Symbol: `ui/DrawDamageLabels` (client, clientMain, win64)
+- Stability: internal; capability: `ui.damage_numbers`
+- Parameters: timestamps: constOpaquePtr (rcx), align: u16 (dx)
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `textCall` | `ui/DmgLabelTextCall` | observe (mutates memory) | no | `ui.damage_numbers` | slotIndex:u64 (rsi), stackPtr:opaquePtr (rsp), frameBase:opaquePtr (rbp) | - |
+| `drawCall` | `ui/DmgLabelDrawCall` | observe (mutates memory) | no | `ui.damage_numbers` | slotIndex:u64 (rsi), frameBase:opaquePtr (rbp) | - |
+
+### `ui.chestBackpackPane`
+
+ChestBackpackPane UI builder for the left player-backpack pane in chest and factory transfer screens (no parent function entry symbol in sigdb; anchored on ui/BackpackChestCollectSlots).
+
+- Stable id: `0x00360232`
+- Symbol: `ui/BackpackChestCollectSlots` (client, clientMain, win64)
+- Stability: internal; capability: `ui.backpack_scroll`
+- Parameters: none
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `collectSlots` | `ui/BackpackChestCollectSlots` | observe (mutates memory) | yes | `ui.backpack_scroll` | model:constOpaquePtr (rcx), stackVec:opaquePtr (rdx) | - |
+| `containerCall` | `ui/BackpackChestContainerCall` | observe | yes | `ui.backpack_scroll` | frameBase:opaquePtr (rbp) | - |
+| `containerReturn` | `ui/BackpackChestContainerReturn` | observe | yes | `ui.backpack_scroll` | - | - |
+
+### `ui.gridContainerDraw`
+
+GridContainerDraw UI helper called by ChestBackpackPane to render its backpack slot grid (no parent function entry symbol in sigdb; anchored on ui/BackpackChestGridDrawCall).
+
+- Stable id: `0x00360233`
+- Symbol: `ui/BackpackChestGridDrawCall` (client, clientMain, win64)
+- Stability: internal; capability: `ui.backpack_scroll`
+- Parameters: none
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `gridDrawCall` | `ui/BackpackChestGridDrawCall` | observe | yes | `ui.backpack_scroll` | stackPtr:opaquePtr (rsp), groupDesc:constOpaquePtr (rdi) | - |
+| `gridAfterDraw` | `ui/BackpackChestGridAfterDraw` | observe | yes | `ui.backpack_scroll` | - | - |
+
+### `ui.chestRightPane`
+
+ChestRightPane UI builder for the right-hand storage chest pane (no parent function entry symbol in sigdb; anchored on ui/ChestStorageScrollSize).
+
+- Stable id: `0x00360234`
+- Symbol: `ui/ChestStorageScrollSize` (client, clientMain, win64)
+- Stability: internal; capability: `ui.backpack_scroll`
+- Parameters: none
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `storageScrollSize` | `ui/ChestStorageScrollSize` | observe | yes | `ui.backpack_scroll` | frameBase:opaquePtr (rbp) | - |
 

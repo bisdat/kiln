@@ -51,14 +51,14 @@
 #include "../../../core/src/services/ui_map_native.cpp"
 #include "../../../core/src/services/ui_map_layers_core.cpp"
 #include "../../../core/src/services/ui_map_layers.cpp"
+#include "../../../core/src/services/ui_native_damagenumbers.cpp"
+#include "../../../core/src/services/ui_native_enemybars.cpp"
 
 // Unused sibling owner_retired hooks (those services are not part of this pilot test).
 namespace kiln::uivalues {
 void entity_screens_owner_retired(KilnOwner) {}
 void entity_nav_owner_retired(KilnOwner) {}
 void screenrows_owner_retired(KilnOwner) {}
-void damagenumbers_owner_retired(KilnOwner) {}
-void enemybars_owner_retired(KilnOwner) {}
 }  // namespace kiln::uivalues
 
 // Trace log for observing exact execution order across all 4 real consumers.
@@ -175,6 +175,7 @@ struct HookInstallLog {
     std::vector<EntryInstall> entry_installs;
     std::vector<TapInstall> tap_installs;
     KilnHandle next_hook = 500;
+    uintptr_t fail_target = 0;
     KilnResult (*original_handler)(KilnCallFrame* frame) = nullptr;
 
     size_t entry_count_for(uintptr_t target) const {
@@ -232,6 +233,7 @@ kiln::gate::GameFunctionsEnv make_gf_env(HookInstallLog* log) {
     e.install_entry_hook = [](void* ctx, uint32_t func_idx, uintptr_t target, uint32_t, uint32_t, bool,
                               KilnTypedFn trampoline, void* user, KilnHandle* out) -> KilnResult {
         auto* l = static_cast<HookInstallLog*>(ctx);
+        if (l->fail_target && target == l->fail_target) return KILN_ERR_INTERNAL;
         const KilnHandle h = l->next_hook++;
         l->entry_installs.push_back({func_idx, target, trampoline, user, h});
         if (out) *out = h;
@@ -240,6 +242,7 @@ kiln::gate::GameFunctionsEnv make_gf_env(HookInstallLog* log) {
     e.install_tap_hook = [](void* ctx, uint32_t func_idx, uint32_t tap_idx, uintptr_t target, bool,
                             KilnMidFn trampoline, void* user, KilnHandle* out) -> KilnResult {
         auto* l = static_cast<HookInstallLog*>(ctx);
+        if (l->fail_target && target == l->fail_target) return KILN_ERR_INTERNAL;
         const KilnHandle h = l->next_hook++;
         l->tap_installs.push_back({func_idx, tap_idx, target, trampoline, user, h});
         if (out) *out = h;
@@ -1332,12 +1335,838 @@ void test_preview_taps_and_isolation() {
     rec_hook.reset();
 }
 
+// =====================================================================================================================
+// Test 4: ui_native_enemybars + ui_native_damagenumbers migrated 100% onto GameFunctionsCore (zero legacy raw/mid hooks)
+// =====================================================================================================================
+void test_enemybars_and_damagenumbers_gf() {
+    auto fn_subs = [](const KilnGateFunctionsApi* api, uint32_t stable_id) -> uint32_t {
+        KilnGameFuncInfo info{};
+        info.size = sizeof(info);
+        return api->info(stable_id, &info) == KILN_OK ? info.subscriber_count : 999u;
+    };
+    auto tap_subs = [](const KilnGateFunctionsApi* api, uint32_t stable_id, uint32_t tap_idx) -> uint32_t {
+        KilnGameFuncTapInfo info{};
+        info.size = sizeof(info);
+        return api->tap_info(stable_id, tap_idx, &info) == KILN_OK ? info.subscriber_count : 999u;
+    };
+
+    // ---- 4a. EnemyBars through real GameFunctionsCore (env().hook_raw == nullptr, env().hook_mid == nullptr) ----
+    {
+        static std::map<std::string, uintptr_t> s_syms;
+        static std::map<std::string, int64_t> s_csts;
+        alignas(16) static uint8_t s_ui_sys[0x120]{};
+        alignas(16) static uint8_t s_frame_ctx[0x200]{};
+        alignas(16) static uint8_t s_game_data[0x400]{};
+        static uint64_t s_frame_ctx_ptr = 0;
+        static const KilnGateFunctionsApi* s_eb_api = nullptr;
+        static HookInstallLog* s_eb_log = nullptr;
+        static uint8_t s_hostile_hide = 0;
+        static uint8_t s_friendly_hide = 0;
+        static bool s_nested_frame_done = false;
+        static bool s_hostile_suppressed = false;
+        static bool s_friendly_suppressed = false;
+        alignas(16) static uint8_t s_w_hostile[0x400]{};
+        alignas(16) static uint8_t s_w_friendly[0x400]{};
+
+        constexpr uintptr_t kEbFrame = 0x140d01000ull;
+        constexpr uintptr_t kEbWidgets = 0x140d02000ull;
+        constexpr uintptr_t kEbGate = 0x140d02300ull;
+        constexpr uintptr_t kEbDraw = 0x140d03000ull;
+        constexpr uintptr_t kEbAlpha = 0x140d04000ull;
+
+        s_syms = {
+            {"ui/GameUiFrame", kEbFrame},
+            {"ui/DoCachedHealthWidgets", kEbWidgets},
+            {"ui/EnemyBarGate", kEbGate},
+            {"ui/DrawCachedHealthWidget", kEbDraw},
+            {"ui/ComputeWidgetAlpha", kEbAlpha},
+            {"ui/UiApp", reinterpret_cast<uintptr_t>(&s_frame_ctx_ptr)},
+        };
+        s_csts = {
+            {"ui/sys.frame_arg", 0x10},
+            {"ui/sys.viewport", 0x40},
+            {"ui/sys.px_per_unit", 0x50},
+            {"ui/sys.canvas_w", 0x54},
+            {"ui/sys.canvas_h", 0x58},
+            {"ui/eb.cache_count", 0x10},
+            {"ui/eb.setting_friendly", 0x3398b},
+            {"ui/eb.setting_hostile", 0x33989},
+            {"ui/eb.draw_bias", static_cast<int64_t>(static_cast<uint32_t>(static_cast<int32_t>(-0x200)))},
+            {"ui/eb.w_entity", 0x00},
+            {"ui/eb.w_kind", 0x08},
+            {"ui/eb.w_health", 0x0c},
+            {"ui/eb.w_max_health", 0x10},
+            {"ui/eb.w_smooth_hp", 0x14},
+            {"ui/eb.w_level", 0x18},
+            {"ui/eb.w_vis_mode", 0x20},
+            {"ui/eb.w_has_status", 0x24},
+            {"ui/eb.w_fade_ts", 0x28},
+            {"ui/eb.w_fade", 0x30},
+            {"ui/eb.w_scale", 0x34},
+            {"ui/eb.w_canvas_primary", 0x40},
+            {"ui/eb.w_canvas_clamped", 0x48},
+            {"ui/eb.w_use_clamped", 0x50},
+            {"ui/eb.w_keep_vis", 0x54},
+            {"ui/eb.w_expired", 0x58},
+            {"ui/eb.w_keep_alive", 0x5c},
+            {"ui/eb.ui_game_data", 0xd0},
+            {"ui/eb.hud_valid", 0x38},
+            {"ui/eb.hud_settings", 0x120},
+            {"ui/eb.hud_scale", 0x24},
+        };
+
+        std::memset(s_ui_sys, 0, sizeof s_ui_sys);
+        std::memset(s_frame_ctx, 0, sizeof s_frame_ctx);
+        std::memset(s_game_data, 0, sizeof s_game_data);
+        const uintptr_t sys10 = reinterpret_cast<uintptr_t>(s_ui_sys + 0x10);
+        const int64_t now_ns = 2500000000LL;
+        std::memcpy(s_ui_sys + 0x18, &now_ns, 8);
+        const float vp[4] = {20.0f, 10.0f, 1920.0f, 1080.0f};
+        std::memcpy(s_ui_sys + 0x40, vp, sizeof vp);
+        const float ppu = 1.5f, cw = 1280.0f, ch = 720.0f;
+        std::memcpy(s_ui_sys + 0x50, &ppu, 4);
+        std::memcpy(s_ui_sys + 0x54, &cw, 4);
+        std::memcpy(s_ui_sys + 0x58, &ch, 4);
+        s_frame_ctx_ptr = reinterpret_cast<uintptr_t>(s_frame_ctx);
+        std::memcpy(s_frame_ctx + 0x10, &sys10, 8);
+        const uintptr_t gd_ptr = reinterpret_cast<uintptr_t>(s_game_data);
+        std::memcpy(s_frame_ctx + 0xd0, &gd_ptr, 8);
+        const int64_t valid = 1;
+        std::memcpy(s_game_data + 0x38, &valid, 8);
+        const float hud_scale = 1.25f;
+        std::memcpy(s_game_data + 0x120 + 0x24, &hud_scale, 4);
+
+        auto init_w = [](uint8_t* mem, uint32_t entity, uint8_t kind, int32_t hp, int32_t max_hp, uint16_t level,
+                         float cx, float cy, float fade_mul) {
+            std::memset(mem, 0, 0x400);
+            std::memcpy(mem + 0x00, &entity, 4);
+            mem[0x08] = kind;
+            std::memcpy(mem + 0x0c, &hp, 4);
+            std::memcpy(mem + 0x10, &max_hp, 4);
+            std::memcpy(mem + 0x18, &level, 2);
+            const int64_t fts = 2000000000LL;
+            std::memcpy(mem + 0x28, &fts, 8);
+            std::memcpy(mem + 0x30, &fade_mul, 4);
+            const float sc = 1.0f;
+            std::memcpy(mem + 0x34, &sc, 4);
+            std::memcpy(mem + 0x40, &cx, 4);
+            std::memcpy(mem + 0x44, &cy, 4);
+            mem[0x5c] = 1;
+        };
+        init_w(s_w_hostile, 901, KILN_UI_ENEMYBAR_KIND_HOSTILE, 75, 100, 12, 400.0f, 300.0f, 0.8f);
+        init_w(s_w_friendly, 902, KILN_UI_ENEMYBAR_KIND_FRIENDLY, 90, 90, 5, 100.0f, 120.0f, 1.0f);
+
+        HookInstallLog log;
+        log.symbols = s_syms;
+        log.features.insert("ui.enemy_bars");
+        s_eb_log = &log;
+
+        kiln::gate::GameFunctionsCore core(make_gf_env(&log));
+        const KilnGateFunctionsApi* api = core.table();
+        s_eb_api = api;
+        gf::bind(api);
+
+        auto alpha_fake = gf::ui::computeWidgetAlpha::set_fake(api, [](const void*) -> float { return 0.75f; });
+
+        enemybars_reset_for_tests();
+        kiln::uivalues::env() = kiln::uivalues::Env{};
+        kiln::uivalues::env().client_side = [] { return true; };
+        kiln::uivalues::env().owner_alive = [](KilnOwner) { return true; };
+        kiln::uivalues::env().feature_open = [](const char* n) { return n && std::strcmp(n, "ui.enemy_bars") == 0; };
+        kiln::uivalues::env().symbol = [](const char* n, uintptr_t* out) {
+            auto it = s_syms.find(n);
+            if (it == s_syms.end()) return false;
+            *out = it->second;
+            return true;
+        };
+        kiln::uivalues::env().constant = [](const char* n, int64_t* out) {
+            auto it = s_csts.find(n);
+            if (it == s_csts.end()) return false;
+            *out = it->second;
+            return true;
+        };
+        kiln::uivalues::env().read = [](void* dst, uintptr_t src, size_t n) {
+            if (!src) return false;
+            std::memcpy(dst, reinterpret_cast<const void*>(src), n);
+            return true;
+        };
+        kiln::uivalues::env().call_enemy_bar_alpha = [](uintptr_t, uintptr_t entry, float* out) {
+            const auto r = gf::ui::computeWidgetAlpha::call(s_eb_api, 0, reinterpret_cast<const void*>(entry));
+            if (!r) return false;
+            *out = r.value;
+            return true;
+        };
+        // Explicitly null out legacy hook_raw / hook_mid so any fallback fails!
+        kiln::uivalues::env().hook_raw = nullptr;
+        kiln::uivalues::env().hook_mid = nullptr;
+
+        const auto* eb_tbl = enemybars_table();
+        KilnUiEnemyBarsStatus st{};
+        st.size = sizeof st;
+        CHECK(eb_tbl->prepare(&st) == KILN_OK && st.ready == 1,
+              "enemybars prepares 100%% through GameFunctionsCore with null legacy hooks (why=%s)", st.reason);
+        CHECK(fn_subs(api, gf::ui::gameUiFrame::kStableId) == 2 &&
+                  fn_subs(api, gf::ui::doCachedHealthWidgets::kStableId) == 2 &&
+                  tap_subs(api, gf::ui::doCachedHealthWidgets::kStableId,
+                           gf::ui::doCachedHealthWidgets::tap_enemyBarGate::kTapIndex) == 1,
+              "enemybars installs 2+2+1 subscriptions via GameFunctionsCore");
+
+        CHECK(eb_tbl->set_hidden(501, 1) == KILN_OK, "enemybars global hidden set");
+
+        s_hostile_hide = 0;
+        s_friendly_hide = 0;
+        s_nested_frame_done = false;
+        s_hostile_suppressed = false;
+        s_friendly_suppressed = false;
+
+        log.original_handler = [](KilnCallFrame* f) -> KilnResult {
+            // Distinguish GameUiFrame (gpr[0] == sys10) vs DoCachedHealthWidgets (gpr[0] == 0x1234).
+            if (f->gpr[0] == reinterpret_cast<uintptr_t>(s_ui_sys + 0x10)) {
+                if (!s_nested_frame_done) {
+                    s_nested_frame_done = true;
+                    // Re-entrant nested GameUiFrame must not clear outer sys10!
+                    const auto* fr = s_eb_log->entry_for(0x140d01000ull);
+                    KilnCallFrame inner{};
+                    inner.gpr[0] = f->gpr[0];
+                    fr->trampoline(&inner, fr->user);
+                }
+                const auto* w = s_eb_log->entry_for(0x140d02000ull);
+                if (w && w->trampoline) {
+                    KilnCallFrame wf{};
+                    wf.gpr[0] = 0x1234ull;
+                    w->trampoline(&wf, w->user);
+                }
+            } else if (f->gpr[0] == 0x1234ull) {
+                const auto* gate = s_eb_log->tap_for(0x140d02300ull);
+                if (gate && gate->trampoline) {
+                    KilnRegisters rh{};
+                    rh.rbx = reinterpret_cast<uintptr_t>(s_w_hostile) + 0x200;
+                    rh.rax = reinterpret_cast<uintptr_t>(&s_hostile_hide);
+                    gate->trampoline(&rh, gate->user);
+                    s_hostile_suppressed = (*reinterpret_cast<const uint8_t*>(rh.rax) != 0);
+
+                    KilnRegisters rf{};
+                    rf.rbx = reinterpret_cast<uintptr_t>(s_w_friendly) + 0x200;
+                    rf.rax = reinterpret_cast<uintptr_t>(&s_friendly_hide);
+                    gate->trampoline(&rf, gate->user);
+                    s_friendly_suppressed = (*reinterpret_cast<const uint8_t*>(rf.rax) != 0);
+                }
+            }
+            return KILN_OK;
+        };
+
+        const auto* fr = log.entry_for(kEbFrame);
+        CHECK(fr && fr->trampoline, "enemybars GameUiFrame trampoline installed");
+        if (fr && fr->trampoline) {
+            KilnCallFrame frame{};
+            frame.gpr[0] = sys10;
+            fr->trampoline(&frame, fr->user);
+        }
+
+        CHECK(s_hostile_hide == 0 && s_friendly_hide == 0, "enemybars GF never mutates saved game settings");
+        CHECK(s_hostile_suppressed && !s_friendly_suppressed,
+              "enemybars GF enemyBarGate suppresses hostile and preserves friendly");
+        KilnUiEnemyBarSnapshot snaps[4]{};
+        uint32_t snap_count = 0;
+        uint64_t frame_num = 0;
+        CHECK(eb_tbl->copy_live(snaps, 4, &snap_count, &frame_num) == KILN_OK && snap_count == 1 &&
+                  snaps[0].entity == 901 && (snaps[0].snapshot_flags & KILN_UI_ENEMYBAR_SNAP_HIDDEN_BY_MOD) != 0 &&
+                  std::fabs(snaps[0].screen_x - (20.0f + 400.0f * 1.5f)) < 1e-2f &&
+                  std::fabs(snaps[0].alpha - (0.75f * 0.8f)) < 1e-3f &&
+                  std::fabs(snaps[0].scale - 1.25f) < 1e-3f,
+              "enemybars GF records live snapshot with screen pos, ComputeWidgetAlpha fake, and HUD scale");
+
+        // Unwind safety: if DoCachedHealthWidgets throws mid-pass, AfterGuard cleans up TLS state without committing partial staged bars.
+        {
+            const uint64_t prev_frame_num = frame_num;
+            static bool s_eb_throw = true;
+            s_eb_throw = true;
+            auto prev_orig = log.original_handler;
+            log.original_handler = [](KilnCallFrame* f) -> KilnResult {
+                if (f->gpr[0] == 0x1234ull && s_eb_throw) {
+                    s_eb_throw = false;
+                    throw TestOriginalThrow{};
+                }
+                return KILN_OK;
+            };
+            bool caught_eb = false;
+            try {
+                const auto* w = log.entry_for(kEbWidgets);
+                KilnCallFrame wf{};
+                wf.gpr[0] = 0x1234ull;
+                w->trampoline(&wf, w->user);
+            } catch (const TestOriginalThrow&) {
+                caught_eb = true;
+            }
+            log.original_handler = prev_orig;
+            uint32_t post_cnt = 99;
+            uint64_t post_frame = 0;
+            CHECK(caught_eb && eb_tbl->copy_live(snaps, 4, &post_cnt, &post_frame) == KILN_OK &&
+                      post_cnt == 1 && post_frame == prev_frame_num,
+                  "enemybars GF unwind skips partial commit and keeps previous committed frame");
+            // Subsequent normal frame still works cleanly (TLS depth/in_widgets were reset).
+            if (fr && fr->trampoline) {
+                KilnCallFrame frame{};
+                frame.gpr[0] = sys10;
+                fr->trampoline(&frame, fr->user);
+            }
+            CHECK(eb_tbl->copy_live(snaps, 4, &post_cnt, &post_frame) == KILN_OK &&
+                      post_cnt == 1 && post_frame == prev_frame_num + 1,
+                  "enemybars GF recovers cleanly on the next frame after an unwind");
+        }
+
+        // Partial-install failure rollback: fail on ui/EnemyBarGate -> all 4 earlier entry subs rolled back!
+        enemybars_reset_for_tests();
+        HookInstallLog fail_log;
+        fail_log.symbols = s_syms;
+        fail_log.features.insert("ui.enemy_bars");
+        fail_log.fail_target = kEbGate;
+        kiln::gate::GameFunctionsCore fail_core(make_gf_env(&fail_log));
+        gf::bind(fail_core.table());
+        KilnUiEnemyBarsStatus fst{};
+        fst.size = sizeof fst;
+        CHECK(eb_tbl->prepare(&fst) == KILN_ERR_UNAVAILABLE && fst.ready == 0,
+              "enemybars fails closed when EnemyBarGate tap install fails");
+        CHECK(fn_subs(fail_core.table(), gf::ui::gameUiFrame::kStableId) == 0 &&
+                  fn_subs(fail_core.table(), gf::ui::doCachedHealthWidgets::kStableId) == 0 &&
+                  tap_subs(fail_core.table(), gf::ui::doCachedHealthWidgets::kStableId,
+                           gf::ui::doCachedHealthWidgets::tap_enemyBarGate::kTapIndex) == 0,
+              "enemybars rolls back all subscriptions on partial install failure");
+
+        enemybars_reset_for_tests();
+        alpha_fake.reset();
+        gf::bind(nullptr);
+    }
+
+    // ---- 4b. DamageNumbers all 12 sites through real GameFunctionsCore (zero legacy hook_raw/hook_mid) ----
+    {
+        static std::map<std::string, uintptr_t> s_syms;
+        static std::map<std::string, int64_t> s_csts;
+        static std::map<std::string, std::pair<uint64_t, uint32_t>> s_flds;
+        alignas(16) static uint8_t s_ui_sys[0x120]{};
+        static HookInstallLog* s_dn_log = nullptr;
+        static int s_draw_value_orig_calls = 0;
+        static int s_draw_labels_orig_calls = 0;
+        static int64_t s_last_labels_ts[5]{};
+        static bool s_last_labels_had_ptr = false;
+        alignas(16) static uint8_t s_lbl_stack[0x400]{};
+        static std::string s_drawn_lbl_text;
+        static uint32_t s_drawn_lbl_color = 0;
+
+        constexpr uintptr_t kDnFrame = 0x140e01000ull;
+        constexpr uintptr_t kDnDoAll = 0x140e02000ull;
+        constexpr uintptr_t kDnDrawVal = 0x140e03000ull;
+        constexpr uintptr_t kDnAfterAnim = 0x140e04100ull;
+        constexpr uintptr_t kDnValFmt = 0x140e03100ull;
+        constexpr uintptr_t kDnValLine = 0x140e03200ull;
+        constexpr uintptr_t kDnImmText = 0x140e04200ull;
+        constexpr uintptr_t kDnImmDraw = 0x140e04300ull;
+        constexpr uintptr_t kDnDrawLbls = 0x140e05000ull;
+        constexpr uintptr_t kDnBeforeStamps = 0x140e04050ull;
+        constexpr uintptr_t kDnLblText = 0x140e05100ull;
+        constexpr uintptr_t kDnLblDraw = 0x140e05200ull;
+
+        s_syms = {
+            {"ui/GameUiFrame", kDnFrame},
+            {"ui/DoAllDamagePoints", kDnDoAll},
+            {"ui/DrawDamageNumberValue", kDnDrawVal},
+            {"ui/DmgNumberAfterAnim", kDnAfterAnim},
+            {"ui/DmgValAfterFormat", kDnValFmt},
+            {"ui/DmgValAfterTextLine", kDnValLine},
+            {"ui/DmgImmuneTextCall", kDnImmText},
+            {"ui/DmgImmuneDrawCall", kDnImmDraw},
+            {"ui/DrawDamageLabels", kDnDrawLbls},
+            {"ui/DmgBeforeLabelStamps", kDnBeforeStamps},
+            {"ui/DmgLabelTextCall", kDnLblText},
+            {"ui/DmgLabelDrawCall", kDnLblDraw},
+        };
+        s_csts = {
+            {"ui/dmg.setting_show", 0x2b8},
+            {"ui/dmg.setting_labels", 0x2bc},
+            {"ui/dmg.entry_id", 0xf8},
+            {"ui/dmg.parent_pos", 0x38},
+            {"ui/dmg.anim_state", 0xb0},
+            {"ui/dmg.spread_x", 0x28},
+            {"ui/dmg.anim_x", 0xc8},
+            {"ui/dmg.anim_y", 0xcc},
+            {"ui/dmg.anim_immune", 0xd0},
+            {"ui/dmg.anim_scale", 0x04},
+            {"ui/dmg.anim_alpha", 0x0c},
+            {"ui/dmg.anim_alpha_imm_rbp", 0xc0},
+            {"ui/dmg.draw_params", 0x90},
+            {"ui/dmgval.text_buf", 0x90},
+            {"ui/dmgval.text_obj", 0x80},
+            {"ui/dmg.imm_view", 0x70},
+            {"ui/dmg.imm_text_obj", 0xe0},
+            {"ui/dmg.target_labels", 0x228},
+            {"ui/dmg.inst_healthbar", 0x54},
+            {"ui/dmg.inst_labels_slot1", 0x08},
+            {"ui/dmg.lbl_text_obj", 0x10},
+            {"ui/dmg.lbl_view", 0x70},
+            {"ui/dmg.lbl_fnv", 0x80},
+            {"ui/dmg.imm_p1_ns", 150000000LL},
+            {"ui/dmg.imm_p2_ns", 350000000LL},
+            {"ui/dmg.norm_p1_ns", 300000000LL},
+            {"ui/dmg.norm_p2_ns", 550000000LL},
+            {"ui/dmg.norm_p3_ns", 250000000LL},
+            {"ui/footer.text", 0x10},
+            {"ui/footer.text_color", 0xc0},
+            {"ui/footer.text_color2", 0xc8},
+            {"ui/footer.text_flags", 0xa0},
+            {"ui/footer.text_flags2", 0xa2},
+            {"ui/footer.text_bits", 0xe4},
+            {"chatui/textobj.color_bit", 1},
+            {"chatui/textobj.color_flag", 0x40},
+            {"ui/sys.frame_arg", 0x10},
+            {"ui/sys.viewport", 0x40},
+            {"ui/sys.px_per_unit", 0x50},
+            {"ui/sys.canvas_w", 0x54},
+            {"ui/sys.canvas_h", 0x58},
+        };
+        s_flds = {
+            {"keen::ecs::BaseHitEvent.position", {108, 12}},
+            {"keen::ecs::BaseHitEvent.rootSourceId", {144, 4}},
+            {"keen::ecs::BaseHitEvent.targetId", {148, 4}},
+            {"keen::ecs::BaseHitEvent.flags", {152, 4}},
+            {"keen::ecs::HitEvent.rootTargetId", {160, 4}},
+            {"keen::ecs::HitEvent.sourceId", {164, 4}},
+            {"keen::ecs::HitEvent.healthChange", {188, 4}},
+            {"keen::ecs::HitEvent.impactId", {212, 4}},
+            {"keen::ecs::HitEvent.weaponCategory", {216, 4}},
+            {"keen::ecs::HitEvent.damageTypes", {220, 2}},
+            {"keen::ecs::HitEvent.attackCategory", {223, 1}},
+            {"keen::ecs::HitEvent.hitReaction", {224, 2}},
+        };
+
+        std::memset(s_ui_sys, 0, sizeof s_ui_sys);
+        const uintptr_t sys10 = reinterpret_cast<uintptr_t>(s_ui_sys + 0x10);
+        const int64_t now_ns = 2000000000LL;
+        std::memcpy(s_ui_sys + 0x18, &now_ns, 8);
+        const float vp[4] = {20.0f, 10.0f, 1920.0f, 1080.0f};
+        std::memcpy(s_ui_sys + 0x40, vp, sizeof vp);
+        const float ppu = 1.5f, cw = 1280.0f, ch = 720.0f;
+        std::memcpy(s_ui_sys + 0x50, &ppu, 4);
+        std::memcpy(s_ui_sys + 0x54, &cw, 4);
+        std::memcpy(s_ui_sys + 0x58, &ch, 4);
+
+        HookInstallLog log;
+        log.symbols = s_syms;
+        log.features.insert("ui.damage_numbers");
+        s_dn_log = &log;
+
+        kiln::gate::GameFunctionsCore core(make_gf_env(&log));
+        const KilnGateFunctionsApi* api = core.table();
+        gf::bind(api);
+
+        damagenumbers_reset_for_tests();
+        kiln::uivalues::env() = kiln::uivalues::Env{};
+        kiln::uivalues::env().client_side = [] { return true; };
+        kiln::uivalues::env().layout_supported = [] { return true; };
+        kiln::uivalues::env().owner_alive = [](KilnOwner) { return true; };
+        kiln::uivalues::env().feature_open = [](const char* n) {
+            return n && std::strcmp(n, "ui.damage_numbers") == 0;
+        };
+        kiln::uivalues::env().symbol = [](const char* n, uintptr_t* out) {
+            auto it = s_syms.find(n);
+            if (it == s_syms.end()) return false;
+            *out = it->second;
+            return true;
+        };
+        kiln::uivalues::env().constant = [](const char* n, int64_t* out) {
+            auto it = s_csts.find(n);
+            if (it == s_csts.end()) return false;
+            *out = it->second;
+            return true;
+        };
+        kiln::uivalues::env().type_field = [](const char* t, const char* f, uint64_t* off, uint32_t* sz) {
+            auto it = s_flds.find(std::string(t) + "." + f);
+            if (it == s_flds.end()) return false;
+            *off = it->second.first;
+            *sz = it->second.second;
+            return true;
+        };
+        kiln::uivalues::env().read = [](void* dst, uintptr_t src, size_t n) {
+            if (!src) return false;
+            std::memcpy(dst, reinterpret_cast<const void*>(src), n);
+            return true;
+        };
+        kiln::uivalues::env().write = [](uintptr_t dst, const void* src, size_t n) {
+            if (!dst) return false;
+            std::memcpy(reinterpret_cast<void*>(dst), src, n);
+            return true;
+        };
+        kiln::uivalues::env().call_damage_handler = [](KilnUiDamageNumberFn fn, const KilnUiDamageNumberEvent* ev,
+                                                       KilnUiDamageNumberEdit* edit, void* user) {
+            fn(ev, edit, user);
+            return true;
+        };
+        // Explicitly null out legacy hook_raw / hook_mid so any fallback fails!
+        kiln::uivalues::env().hook_raw = nullptr;
+        kiln::uivalues::env().hook_mid = nullptr;
+
+        const auto* dn_tbl = damagenumbers_table();
+        KilnUiDamageNumbersStatus st{};
+        st.size = sizeof st;
+        CHECK(dn_tbl->prepare(&st) == KILN_OK && st.ready == 1,
+              "damagenumbers prepares all 12 sites through GameFunctionsCore with null legacy hooks (why=%s)",
+              st.reason);
+        CHECK(fn_subs(api, gf::ui::gameUiFrame::kStableId) == 2 &&
+                  fn_subs(api, gf::ui::doAllDamagePoints::kStableId) == 2 &&
+                  fn_subs(api, gf::ui::drawDamageNumberValue::kStableId) == 1 &&
+                  fn_subs(api, gf::ui::drawDamageLabels::kStableId) == 2 &&
+                  tap_subs(api, gf::ui::drawDamageNumberValue::kStableId,
+                           gf::ui::drawDamageNumberValue::tap_afterFormat::kTapIndex) == 1 &&
+                  tap_subs(api, gf::ui::drawDamageNumberValue::kStableId,
+                           gf::ui::drawDamageNumberValue::tap_afterTextLine::kTapIndex) == 1 &&
+                  tap_subs(api, gf::ui::drawDamageNumber::kStableId,
+                           gf::ui::drawDamageNumber::tap_immuneTextCall::kTapIndex) == 1 &&
+                  tap_subs(api, gf::ui::drawDamageNumber::kStableId,
+                           gf::ui::drawDamageNumber::tap_immuneDrawCall::kTapIndex) == 1 &&
+                  tap_subs(api, gf::ui::drawDamageNumber::kStableId,
+                           gf::ui::drawDamageNumber::tap_beforeLabelStamps::kTapIndex) == 1 &&
+                  tap_subs(api, gf::ui::drawDamageNumber::kStableId,
+                           gf::ui::drawDamageNumber::tap_afterAnim::kTapIndex) == 1 &&
+                  tap_subs(api, gf::ui::drawDamageLabels::kStableId,
+                           gf::ui::drawDamageLabels::tap_textCall::kTapIndex) == 1 &&
+                  tap_subs(api, gf::ui::drawDamageLabels::kStableId,
+                           gf::ui::drawDamageLabels::tap_drawCall::kTapIndex) == 1,
+              "damagenumbers has all 15 subscriptions active across all 12 GameFunctionsCore sites");
+
+        // Subscribe a handler: hide the number itself, customize inline label slot 0 ("CRIT!" + color).
+        KilnHandle sub_h = 0;
+        CHECK(dn_tbl->subscribe(
+                  601, 0,
+                  [](const KilnUiDamageNumberEvent*, KilnUiDamageNumberEdit* edit, void*) {
+                      edit->edit_flags |= KILN_UI_DMG_EDIT_HIDE;
+                      edit->label_text_mask = 1u;
+                      std::memcpy(edit->label_text[0], "CRIT!", 5);
+                      edit->label_text_len[0] = 5;
+                      edit->label_color_mask = 1u;
+                      edit->label_rgba[0] = 0x112233FFu;
+                  },
+                  nullptr, &sub_h) == KILN_OK,
+              "damagenumbers mod handler subscribes");
+
+        alignas(16) static uint8_t s_hit[0x120]{};
+        alignas(16) static uint8_t s_inst[0x80]{};
+        alignas(16) static uint8_t s_stack[0x400]{};
+        alignas(16) static uint8_t s_target_ui[0x280]{};
+        static uint64_t s_after_anim_rax = 0;
+        static int s_phase = 0;  // 0 = hide-value + custom inline label, 1 = full hide dirty-bit check
+
+        std::memset(s_hit, 0, sizeof s_hit);
+        const int64_t show_at = 1500000000LL;
+        std::memcpy(s_hit, &show_at, 8);
+        const uint64_t inst_id = 777;
+        std::memcpy(s_hit + 0xf8, &inst_id, 8);
+        const int32_t hc = -142;
+        std::memcpy(s_hit + 188, &hc, 4);
+        const uint32_t tgt = 42;
+        std::memcpy(s_hit + 148, &tgt, 4);
+
+        std::memset(s_inst, 0, sizeof s_inst);
+        const int64_t lbl_ts0 = 2000000000LL;
+        std::memcpy(s_inst, &lbl_ts0, 8);
+        s_inst[0x54] = 0;  // no healthbar -> inline labels
+
+        std::memset(s_stack, 0, sizeof s_stack);
+        uint8_t* rsp = s_stack + 0x80;
+        uint8_t* rbp = rsp + 0x100;
+        const float ppos[2] = {400.0f, 300.0f};
+        std::memcpy(rsp + 0x38, ppos, sizeof ppos);
+        const float one = 1.0f;
+        std::memcpy(rbp - 0x50 + 0x04, &one, 4);
+        std::memcpy(rbp - 0x50 + 0x0c, &one, 4);
+        const uint32_t amt = 142;
+        std::memcpy(rbp - 0x70, &amt, 4);
+
+        s_draw_value_orig_calls = 0;
+        s_draw_labels_orig_calls = 0;
+        s_drawn_lbl_text.clear();
+        s_drawn_lbl_color = 0;
+        s_phase = 0;
+
+        log.original_handler = [](KilnCallFrame* f) -> KilnResult {
+            if (f->gpr[0] == reinterpret_cast<uintptr_t>(s_ui_sys + 0x10)) {
+                const auto* da = s_dn_log->entry_for(0x140e02000ull);
+                KilnCallFrame daf{};
+                daf.gpr[0] = 0x2222ull;
+                da->trampoline(&daf, da->user);
+            } else if (f->gpr[0] == 0x2222ull) {
+                uint8_t* rsp_p = s_stack + 0x80;
+                uint8_t* rbp_p = rsp_p + 0x100;
+                // beforeLabelStamps
+                const auto* bs = s_dn_log->tap_for(0x140e04050ull);
+                KilnRegisters rbs{};
+                rbs.r15 = reinterpret_cast<uintptr_t>(s_target_ui);
+                rbs.rbp = reinterpret_cast<uintptr_t>(rbp_p);
+                bs->trampoline(&rbs, bs->user);
+                // afterAnim
+                const auto* aa = s_dn_log->tap_for(0x140e04100ull);
+                KilnRegisters raa{};
+                raa.rax = 0xCAFEBABE00000001ull;
+                raa.r14 = reinterpret_cast<uintptr_t>(s_hit);
+                raa.rbp = reinterpret_cast<uintptr_t>(rbp_p);
+                raa.rsp = reinterpret_cast<uintptr_t>(rsp_p);
+                raa.rbx = reinterpret_cast<uintptr_t>(s_inst);
+                raa.r15 = reinterpret_cast<uintptr_t>(s_target_ui);
+                aa->trampoline(&raa, aa->user);
+                s_after_anim_rax = raa.rax;
+                if (s_phase == 0 && (raa.rax & 0xFFu) != 0) {
+                    // DrawDamageNumberValue (should be cancelled because hide_value_only!)
+                    const auto* dv = s_dn_log->entry_for(0x140e03000ull);
+                    KilnCallFrame dvf{};
+                    dvf.gpr[0] = 0x3333ull;
+                    dvf.gpr[1] = 0x4444ull;
+                    dv->trampoline(&dvf, dv->user);
+                    // DrawDamageLabels (should run and apply textCall + drawCall!)
+                    const auto* dl = s_dn_log->entry_for(0x140e05000ull);
+                    KilnCallFrame dlf{};
+                    dlf.gpr[0] = reinterpret_cast<uintptr_t>(s_inst);
+                    dlf.gpr[1] = 0x0202u;
+                    dl->trampoline(&dlf, dl->user);
+                }
+            } else if (f->gpr[0] == 0x3333ull) {
+                ++s_draw_value_orig_calls;
+            } else {
+                ++s_draw_labels_orig_calls;
+                s_last_labels_had_ptr = (f->gpr[0] != 0);
+                if (f->gpr[0]) std::memcpy(s_last_labels_ts, reinterpret_cast<const void*>(f->gpr[0]), sizeof s_last_labels_ts);
+                if (s_last_labels_ts[0] != 0) {
+                    std::memset(s_lbl_stack, 0, sizeof s_lbl_stack);
+                    uint8_t* lrsp = s_lbl_stack + 0x80;
+                    uint8_t* lrbp = lrsp + 0x100;
+                    const char* orig_lbl = "Crit!";
+                    struct {
+                        const char* p;
+                        uint64_t n;
+                    } pl{orig_lbl, 5};
+                    std::memcpy(lrsp + 0x70, &pl, sizeof pl);
+                    KilnRegisters rlt{};
+                    rlt.rsi = 0;
+                    rlt.rsp = reinterpret_cast<uintptr_t>(lrsp);
+                    rlt.rbp = reinterpret_cast<uintptr_t>(lrbp);
+                    s_dn_log->tap_for(0x140e05100ull)->trampoline(&rlt, s_dn_log->tap_for(0x140e05100ull)->user);
+                    std::memcpy(&pl, lrsp + 0x70, sizeof pl);
+                    if (pl.p && pl.n) s_drawn_lbl_text.assign(pl.p, pl.n);
+                    s_dn_log->tap_for(0x140e05200ull)->trampoline(&rlt, s_dn_log->tap_for(0x140e05200ull)->user);
+                    // obj = lrbp + 0x10, color = obj + (0xc0 - 0x10) = lrbp + 0xc0
+                    std::memcpy(&s_drawn_lbl_color, lrbp + 0xc0, 4);
+                }
+            }
+            return KILN_OK;
+        };
+
+        const auto* fr = log.entry_for(kDnFrame);
+        CHECK(fr && fr->trampoline, "damagenumbers GameUiFrame trampoline installed");
+        KilnCallFrame frame{};
+        frame.gpr[0] = sys10;
+        if (fr && fr->trampoline) fr->trampoline(&frame, fr->user);
+
+        CHECK((s_after_anim_rax & 0xFFu) == 1u, "afterAnim preserves al=1 when hiding value only with visible inline label");
+        CHECK(s_draw_value_orig_calls == 0, "drawDamageNumberValue before+cancel skips original when hide_value_only");
+        CHECK(s_draw_labels_orig_calls == 1 && s_drawn_lbl_text == "CRIT!" && s_drawn_lbl_color != 0,
+              "drawDamageLabels + textCall + drawCall apply custom label text and colour through GF");
+
+        // Global LabelsHidden rewrites ev.timestamps to all-zero 5-slot array!
+        CHECK(dn_tbl->set_labels_hidden(601, 1) == KILN_OK, "damagenumbers global labels_hidden set");
+        s_draw_labels_orig_calls = 0;
+        std::memset(s_last_labels_ts, 0x55, sizeof s_last_labels_ts);
+        {
+            const auto* dl = log.entry_for(kDnDrawLbls);
+            CHECK(dl && dl->trampoline, "damagenumbers DrawDamageLabels trampoline installed");
+            KilnCallFrame dlf{};
+            dlf.gpr[0] = reinterpret_cast<uintptr_t>(s_inst);
+            dlf.gpr[1] = 0x0202u;
+            if (dl && dl->trampoline) dl->trampoline(&dlf, dl->user);
+        }
+        CHECK(s_draw_labels_orig_calls == 1 && s_last_labels_had_ptr && s_last_labels_ts[0] == 0 &&
+                  s_last_labels_ts[1] == 0 && s_last_labels_ts[2] == 0 && s_last_labels_ts[3] == 0 &&
+                  s_last_labels_ts[4] == 0,
+              "drawDamageLabels before rewrites ev.timestamps to static zero_ts when LabelsHidden is active");
+
+        // Full hide via afterAnim zeroes ONLY al (dirty-bit writeback preserves upper 56 bits of rax).
+        s_phase = 1;
+        s_after_anim_rax = 0;
+        if (fr && fr->trampoline) fr->trampoline(&frame, fr->user);
+        CHECK((s_after_anim_rax & 0xFFu) == 0u && (s_after_anim_rax >> 8) == 0xCAFEBABE000000ull,
+              "afterAnim zeroes al while preserving upper 56 bits of rax (got 0x%llx)",
+              static_cast<unsigned long long>(s_after_anim_rax));
+
+        // Unwind safety for DoAllDamagePoints: throwing mid-frame cleans TLS without committing an empty partial frame.
+        {
+            KilnUiDamageNumberSnapshot pre_snaps[4]{};
+            uint32_t pre_cnt = 0;
+            uint64_t pre_frame = 0;
+            CHECK(dn_tbl->copy_live(pre_snaps, 4, &pre_cnt, &pre_frame) == KILN_OK && pre_cnt == 1,
+                  "damagenumbers has committed snapshot before unwind test");
+            auto prev_orig = log.original_handler;
+            log.original_handler = [](KilnCallFrame* f) -> KilnResult {
+                if (f->gpr[0] == 0x2222ull) throw TestOriginalThrow{};
+                return KILN_OK;
+            };
+            bool caught_da = false;
+            try {
+                const auto* da = log.entry_for(kDnDoAll);
+                KilnCallFrame daf{};
+                daf.gpr[0] = 0x2222ull;
+                da->trampoline(&daf, da->user);
+            } catch (const TestOriginalThrow&) {
+                caught_da = true;
+            }
+            log.original_handler = prev_orig;
+            uint32_t post_cnt = 99;
+            uint64_t post_frame = 0;
+            CHECK(caught_da && dn_tbl->copy_live(pre_snaps, 4, &post_cnt, &post_frame) == KILN_OK &&
+                      post_cnt == 1 && post_frame == pre_frame,
+                  "damagenumbers DoAllDamagePoints unwind skips partial commit and cleans TLS");
+        }
+
+        // Nested DrawDamageLabels isolation & unwind safety: inner null-timestamp early-return must NOT inherit outer
+        // label overrides, and inner unwind must restore outer label overrides cleanly.
+        {
+            CHECK(dn_tbl->set_labels_hidden(601, 0) == KILN_OK, "damagenumbers clear global labels_hidden");
+            static int s_nested_dl_stage = 0;
+            static bool s_inner_saw_override = false;
+            static bool s_outer_after_inner_saw_override = false;
+            s_nested_dl_stage = 0;
+            s_inner_saw_override = false;
+            s_outer_after_inner_saw_override = false;
+            auto prev_orig = log.original_handler;
+            log.original_handler = [](KilnCallFrame* f) -> KilnResult {
+                const auto* dl = s_dn_log->entry_for(0x140e05000ull);
+                const auto* lt = s_dn_log->tap_for(0x140e05100ull);
+                if (s_nested_dl_stage == 0) {
+                    s_nested_dl_stage = 1;
+                    // 1) Nested call with nullptr timestamps: early return must still push/clear t_lbl_call!
+                    KilnCallFrame inner1{};
+                    inner1.gpr[0] = 0;
+                    inner1.gpr[1] = 0x0202u;
+                    dl->trampoline(&inner1, dl->user);
+                    // 2) Nested call that throws: AfterGuard must restore outer t_lbl_call!
+                    s_nested_dl_stage = 2;
+                    try {
+                        KilnCallFrame inner2{};
+                        inner2.gpr[0] = reinterpret_cast<uintptr_t>(s_inst);
+                        inner2.gpr[1] = 0x0202u;
+                        dl->trampoline(&inner2, dl->user);
+                    } catch (const TestOriginalThrow&) {
+                    }
+                    // 3) Outer call still sees its own "CRIT!" override!
+                    std::memset(s_lbl_stack, 0, sizeof s_lbl_stack);
+                    uint8_t* lrsp = s_lbl_stack + 0x80;
+                    uint8_t* lrbp = lrsp + 0x100;
+                    const char* orig_lbl = "Crit!";
+                    struct {
+                        const char* p;
+                        uint64_t n;
+                    } pl{orig_lbl, 5};
+                    std::memcpy(lrsp + 0x70, &pl, sizeof pl);
+                    KilnRegisters rlt{};
+                    rlt.rsi = 0;
+                    rlt.rsp = reinterpret_cast<uintptr_t>(lrsp);
+                    rlt.rbp = reinterpret_cast<uintptr_t>(lrbp);
+                    lt->trampoline(&rlt, lt->user);
+                    std::memcpy(&pl, lrsp + 0x70, sizeof pl);
+                    s_outer_after_inner_saw_override =
+                        pl.p && pl.n == 5 && std::memcmp(pl.p, "CRIT!", 5) == 0;
+                } else if (s_nested_dl_stage == 1) {
+                    // Inner null-timestamps call: firing textCall must NOT see outer's "CRIT!" override.
+                    std::memset(s_lbl_stack, 0, sizeof s_lbl_stack);
+                    uint8_t* lrsp = s_lbl_stack + 0x80;
+                    uint8_t* lrbp = lrsp + 0x100;
+                    const char* orig_lbl = "Crit!";
+                    struct {
+                        const char* p;
+                        uint64_t n;
+                    } pl{orig_lbl, 5};
+                    std::memcpy(lrsp + 0x70, &pl, sizeof pl);
+                    KilnRegisters rlt{};
+                    rlt.rsi = 0;
+                    rlt.rsp = reinterpret_cast<uintptr_t>(lrsp);
+                    rlt.rbp = reinterpret_cast<uintptr_t>(lrbp);
+                    lt->trampoline(&rlt, lt->user);
+                    std::memcpy(&pl, lrsp + 0x70, sizeof pl);
+                    s_inner_saw_override = pl.p && pl.n == 5 && std::memcmp(pl.p, "CRIT!", 5) == 0;
+                } else if (s_nested_dl_stage == 2) {
+                    throw TestOriginalThrow{};
+                }
+                (void)f;
+                return KILN_OK;
+            };
+            const auto* dl = log.entry_for(kDnDrawLbls);
+            KilnCallFrame dlf{};
+            dlf.gpr[0] = reinterpret_cast<uintptr_t>(s_inst);
+            dlf.gpr[1] = 0x0202u;
+            dl->trampoline(&dlf, dl->user);
+            log.original_handler = prev_orig;
+            // After outer returns, t_lbl_call must be cleared (no leak into a stray textCall).
+            std::memset(s_lbl_stack, 0, sizeof s_lbl_stack);
+            uint8_t* lrsp = s_lbl_stack + 0x80;
+            uint8_t* lrbp = lrsp + 0x100;
+            const char* orig_lbl = "Crit!";
+            struct {
+                const char* p;
+                uint64_t n;
+            } pl{orig_lbl, 5};
+            std::memcpy(lrsp + 0x70, &pl, sizeof pl);
+            KilnRegisters rlt{};
+            rlt.rsi = 0;
+            rlt.rsp = reinterpret_cast<uintptr_t>(lrsp);
+            rlt.rbp = reinterpret_cast<uintptr_t>(lrbp);
+            log.tap_for(kDnLblText)->trampoline(&rlt, log.tap_for(kDnLblText)->user);
+            std::memcpy(&pl, lrsp + 0x70, sizeof pl);
+            const bool leaked_after_outer = pl.p && pl.n == 5 && std::memcmp(pl.p, "CRIT!", 5) == 0;
+            CHECK(!s_inner_saw_override && s_outer_after_inner_saw_override && !leaked_after_outer,
+                  "drawDamageLabels isolates nested early-return/unwind calls and never leaks t_lbl_call");
+        }
+
+        // Partial-install failure rollback: fail on 12th/last site (ui/DmgLabelDrawCall) -> all 14 earlier subs rolled back!
+        damagenumbers_reset_for_tests();
+        HookInstallLog fail_log;
+        fail_log.symbols = s_syms;
+        fail_log.features.insert("ui.damage_numbers");
+        fail_log.fail_target = kDnLblDraw;
+        kiln::gate::GameFunctionsCore fail_core(make_gf_env(&fail_log));
+        gf::bind(fail_core.table());
+        KilnUiDamageNumbersStatus fst{};
+        fst.size = sizeof fst;
+        CHECK(dn_tbl->prepare(&fst) == KILN_OK && fst.ready == 0,
+              "damagenumbers fails closed when 12th site (DmgLabelDrawCall) fails to install");
+        CHECK(fn_subs(fail_core.table(), gf::ui::gameUiFrame::kStableId) == 0 &&
+                  fn_subs(fail_core.table(), gf::ui::doAllDamagePoints::kStableId) == 0 &&
+                  fn_subs(fail_core.table(), gf::ui::drawDamageNumberValue::kStableId) == 0 &&
+                  fn_subs(fail_core.table(), gf::ui::drawDamageLabels::kStableId) == 0 &&
+                  tap_subs(fail_core.table(), gf::ui::drawDamageNumberValue::kStableId,
+                           gf::ui::drawDamageNumberValue::tap_afterFormat::kTapIndex) == 0 &&
+                  tap_subs(fail_core.table(), gf::ui::drawDamageNumberValue::kStableId,
+                           gf::ui::drawDamageNumberValue::tap_afterTextLine::kTapIndex) == 0 &&
+                  tap_subs(fail_core.table(), gf::ui::drawDamageNumber::kStableId,
+                           gf::ui::drawDamageNumber::tap_immuneTextCall::kTapIndex) == 0 &&
+                  tap_subs(fail_core.table(), gf::ui::drawDamageNumber::kStableId,
+                           gf::ui::drawDamageNumber::tap_immuneDrawCall::kTapIndex) == 0 &&
+                  tap_subs(fail_core.table(), gf::ui::drawDamageNumber::kStableId,
+                           gf::ui::drawDamageNumber::tap_beforeLabelStamps::kTapIndex) == 0 &&
+                  tap_subs(fail_core.table(), gf::ui::drawDamageNumber::kStableId,
+                           gf::ui::drawDamageNumber::tap_afterAnim::kTapIndex) == 0 &&
+                  tap_subs(fail_core.table(), gf::ui::drawDamageLabels::kStableId,
+                           gf::ui::drawDamageLabels::tap_textCall::kTapIndex) == 0 &&
+                  tap_subs(fail_core.table(), gf::ui::drawDamageLabels::kStableId,
+                           gf::ui::drawDamageLabels::tap_drawCall::kTapIndex) == 0,
+              "damagenumbers rolls back all 14 earlier subscriptions on partial install failure");
+
+        damagenumbers_reset_for_tests();
+        gf::bind(nullptr);
+    }
+}
+
 }  // namespace
 
 int main() {
     test_exact_4_consumer_order_and_revocation();
     real_e2e::run();
     test_preview_taps_and_isolation();
+    test_enemybars_and_damagenumbers_gf();
     std::printf("game_functions_pilot_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

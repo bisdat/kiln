@@ -115,6 +115,11 @@ inline constexpr KilnSigArg kParams_Ui_ScrollLayoutBegin[] = {
     {{"params", 6}, KILN_SIG_PTR, 8u},
 };
 
+inline constexpr TapDesc kTaps_Ui_ScrollLayoutEnd[] = {
+    {"inputTarget", "ui/ScrollLayoutInputTarget", "ui.backpack_scroll", KILN_GF_TAP_MODIFY, true, KILN_GF_REG_RDI | KILN_GF_REG_RBX, KILN_GF_REG_RBX},
+    {"wheelTarget", "ui/ScrollLayoutWheelTarget", "ui.backpack_scroll", KILN_GF_TAP_MODIFY, true, KILN_GF_REG_RDI | KILN_GF_REG_RDX, KILN_GF_REG_RDX},
+};
+
 inline constexpr KilnSigArg kParams_Ui_ScrollLayoutEnd[] = {
     {{"layout", 6}, KILN_SIG_PTR, 8u},
 };
@@ -520,6 +525,11 @@ inline constexpr KilnSigArg kParams_Rules_FogDiscover[] = {
 
 inline constexpr KilnSigArg kParams_Ui_MapRebuildMarkers[] = {
     {{"state", 5}, KILN_SIG_PTR, 8u},
+};
+
+inline constexpr TapDesc kTaps_Ui_ChestWindow[] = {
+    {"factoryCollectSlots", "ui/EntityChestFactoryCollectSlots", "ui.backpack_scroll", KILN_GF_TAP_OBSERVE, true, KILN_GF_REG_RCX | KILN_GF_REG_RDX, 0ull},
+    {"storageCollectSlots", "ui/EntityChestStorageCollectSlots", "ui.backpack_scroll", KILN_GF_TAP_OBSERVE, true, KILN_GF_REG_RCX | KILN_GF_REG_RDX, 0ull},
 };
 
 inline constexpr KilnSigArg kParams_Ui_ChestWindow[] = {
@@ -2947,14 +2957,20 @@ inline constexpr KilnSigArg kParams_Ui_MapHoverCard[] = {
 };
 
 inline constexpr TapDesc kTaps_Ui_DrawDamageNumber[] = {
-    {"afterAnim", "ui/DmgNumberAfterAnim", "ui.damage_numbers", KILN_GF_TAP_MODIFY, false, KILN_GF_REG_RAX | KILN_GF_REG_R14 | KILN_GF_REG_RBP | KILN_GF_REG_RSP | KILN_GF_REG_XMM7, KILN_GF_REG_RAX},
+    {"afterAnim", "ui/DmgNumberAfterAnim", "ui.damage_numbers", KILN_GF_TAP_MODIFY, false, KILN_GF_REG_RAX | KILN_GF_REG_R14 | KILN_GF_REG_RBP | KILN_GF_REG_RSP | KILN_GF_REG_XMM7 | KILN_GF_REG_RBX | KILN_GF_REG_R15, KILN_GF_REG_RAX},
     {"immuneTextCall", "ui/DmgImmuneTextCall", "ui.damage_numbers", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RSP, 0ull},
     {"immuneDrawCall", "ui/DmgImmuneDrawCall", "ui.damage_numbers", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RBP, 0ull},
+    {"beforeLabelStamps", "ui/DmgBeforeLabelStamps", "ui.damage_numbers", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_R15 | KILN_GF_REG_RBP, 0ull},
 };
 
 inline constexpr TapDesc kTaps_Ui_DrawDamageNumberValue[] = {
     {"afterFormat", "ui/DmgValAfterFormat", "ui.damage_numbers", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RBP, 0ull},
     {"afterTextLine", "ui/DmgValAfterTextLine", "ui.damage_numbers", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RBP, 0ull},
+};
+
+inline constexpr KilnSigArg kParams_Ui_DrawDamageNumberValue[] = {
+    {{"animCtx", 7}, KILN_SIG_PTR, 8u},
+    {{"styleParams", 11}, KILN_SIG_PTR, 8u},
 };
 
 inline constexpr TapDesc kTaps_Ui_LootLogWindow[] = {
@@ -3339,6 +3355,43 @@ inline constexpr KilnSigArg kParams_Weather_SampleAt[] = {
     {{"now", 3}, KILN_SIG_S64, 8u},
 };
 
+inline constexpr TapDesc kTaps_Ui_DoCachedHealthWidgets[] = {
+    {"enemyBarGate", "ui/EnemyBarGate", "ui.enemy_bars", KILN_GF_TAP_MODIFY, false, KILN_GF_REG_RBX | KILN_GF_REG_RAX, KILN_GF_REG_RAX},
+};
+
+inline constexpr KilnSigArg kParams_Ui_DoCachedHealthWidgets[] = {
+    {{"cache", 5}, KILN_SIG_PTR, 8u},
+};
+
+inline constexpr KilnSigArg kParams_Ui_ComputeWidgetAlpha[] = {
+    {{"entry", 5}, KILN_SIG_PTR, 8u},
+};
+
+inline constexpr TapDesc kTaps_Ui_DrawDamageLabels[] = {
+    {"textCall", "ui/DmgLabelTextCall", "ui.damage_numbers", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RSI | KILN_GF_REG_RSP | KILN_GF_REG_RBP, 0ull},
+    {"drawCall", "ui/DmgLabelDrawCall", "ui.damage_numbers", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RSI | KILN_GF_REG_RBP, 0ull},
+};
+
+inline constexpr KilnSigArg kParams_Ui_DrawDamageLabels[] = {
+    {{"timestamps", 10}, KILN_SIG_PTR, 8u},
+    {{"align", 5}, KILN_SIG_U16, 2u},
+};
+
+inline constexpr TapDesc kTaps_Ui_ChestBackpackPane[] = {
+    {"collectSlots", "ui/BackpackChestCollectSlots", "ui.backpack_scroll", KILN_GF_TAP_OBSERVE, true, KILN_GF_REG_RCX | KILN_GF_REG_RDX, 0ull},
+    {"containerCall", "ui/BackpackChestContainerCall", "ui.backpack_scroll", KILN_GF_TAP_OBSERVE, true, KILN_GF_REG_RBP, 0ull},
+    {"containerReturn", "ui/BackpackChestContainerReturn", "ui.backpack_scroll", KILN_GF_TAP_OBSERVE, true, 0ull, 0ull},
+};
+
+inline constexpr TapDesc kTaps_Ui_GridContainerDraw[] = {
+    {"gridDrawCall", "ui/BackpackChestGridDrawCall", "ui.backpack_scroll", KILN_GF_TAP_OBSERVE, true, KILN_GF_REG_RSP | KILN_GF_REG_RDI, 0ull},
+    {"gridAfterDraw", "ui/BackpackChestGridAfterDraw", "ui.backpack_scroll", KILN_GF_TAP_OBSERVE, true, 0ull, 0ull},
+};
+
+inline constexpr TapDesc kTaps_Ui_ChestRightPane[] = {
+    {"storageScrollSize", "ui/ChestStorageScrollSize", "ui.backpack_scroll", KILN_GF_TAP_OBSERVE, true, KILN_GF_REG_RBP, 0ull},
+};
+
 inline constexpr FuncDesc kFunctions[] = {
     {"ui.gameUiFrame", "Game UI Frame", "ui/GameUiFrame", "", 0x00360001u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 2u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_GameUiFrame, 2u},
     {"ui.recordFrame", "Render Frame Recording", "preview/RecordFrame", "", 0x00360002u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_RENDER, KILN_GF_STABILITY_INTERNAL, 0u, 1u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_RecordFrame, 2u},
@@ -3350,7 +3403,7 @@ inline constexpr FuncDesc kFunctions[] = {
     {"world.getTemplateComponent", "Get Template Component", "GetTemplateComponent", "", 0x00360008u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_ADVANCED, KILN_GF_MODE_CALL, 3u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
     {"world.getEntityTransform", "Get Entity Transform", "GetEntityTransform", "", 0x00360009u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_ADVANCED, KILN_GF_MODE_CALL, 2u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
     {"ui.scrollLayoutBegin", "Scroll Layout Begin", "ui/ScrollLayoutBegin", "", 0x0036000au, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 5u, 1u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
-    {"ui.scrollLayoutEnd", "Scroll Layout End", "ui/ScrollLayoutEnd", "", 0x0036000bu, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
+    {"ui.scrollLayoutEnd", "Scroll Layout End", "ui/ScrollLayoutEnd", "", 0x0036000bu, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_ScrollLayoutEnd, 2u},
     {"ui.scrollLayoutSpeed", "Scroll Layout Speed", "ui/ScrollLayoutSpeed", "", 0x0036000cu, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_F32, 4u, false, nullptr, 0u},
     {"ui.scrollLayoutSetSpeed", "Scroll Layout Set Speed", "ui/ScrollLayoutSetSpeed", "", 0x0036000du, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 2u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"ui.scrollParamsInit", "Scroll Params Init", "ui/ScrollParamsInit", "", 0x0036000eu, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
@@ -3424,7 +3477,7 @@ inline constexpr FuncDesc kFunctions[] = {
     {"ui.drawImageSubUv", "UI Draw Image Sub-UV", "ui/DrawImageSubUv", "map.layers", 0x00360052u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 6u, 2u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"rules.fogDiscover", "Map Fog Discover", "rules/client.FogDiscover", "", 0x00360053u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 3u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"ui.mapRebuildMarkers", "Map Rebuild Markers", "ui/MapRebuildMarkers", "map.markers.refresh", 0x00360054u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
-    {"ui.chestWindow", "Chest Window Draw", "ui/ChestWindow", "ui.chest.buttons", 0x00360055u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
+    {"ui.chestWindow", "Chest Window Draw", "ui/ChestWindow", "ui.chest.buttons", 0x00360055u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_ChestWindow, 2u},
     {"ui.chestFooter", "Chest Footer Draw", "ui/ChestFooter", "ui.chest.buttons", 0x00360056u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 5u, 1u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"ui.confirmRenderer", "Confirm Dialog Renderer", "ui/ConfirmRenderer", "ui.confirm", 0x00360057u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_BEFORE, 5u, 1u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
     {"ui.doAllDamagePoints", "Draw All Damage Numbers", "ui/DoAllDamagePoints", "ui.damage_numbers", 0x00360058u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
@@ -3809,8 +3862,8 @@ inline constexpr FuncDesc kFunctions[] = {
     {"ui.actionHint", "Single Action Hint Draw", "ui/ActionHint", "ui.game_hints", 0x003601d3u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 2u, 0u, KILN_SIG_U64, 8u, false, kTaps_Ui_ActionHint, 2u},
     {"ui.registryDestroy", "UI Image Registry Destroy", "ui/UiRegistryDestroy", "ui.native_images", 0x003601d4u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 1u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_RegistryDestroy, 1u},
     {"ui.mapHoverCard", "Map Hover Card Draw", "ui/MapHoverRead", "map.hover", 0x003601d5u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 1u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_MapHoverCard, 1u},
-    {"ui.drawDamageNumber", "Draw Single Damage Number", "ui/DrawDamageNumber", "ui.damage_numbers", 0x003601d6u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_DrawDamageNumber, 3u},
-    {"ui.drawDamageNumberValue", "Draw Damage Number Numeric Value", "ui/DrawDamageNumberValue", "ui.damage_numbers", 0x003601d7u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_DrawDamageNumberValue, 2u},
+    {"ui.drawDamageNumber", "Draw Single Damage Number", "ui/DrawDamageNumber", "ui.damage_numbers", 0x003601d6u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_DrawDamageNumber, 4u},
+    {"ui.drawDamageNumberValue", "Draw Damage Number Numeric Value", "ui/DrawDamageNumberValue", "ui.damage_numbers", 0x003601d7u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_BEFORE | KILN_GF_MODE_CANCEL, 2u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_DrawDamageNumberValue, 2u},
     {"ui.lootLogWindow", "Loot Log Window", "ui/LootLogWindow", "", 0x003601d8u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_LootLogWindow, 2u},
     {"ui.entityAltarUi", "Flame Altar Screen UI", "ui/EntityAltarUi", "", 0x003601d9u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_EntityAltarUi, 5u},
     {"ui.gemForgeMenu", "Gem Forge Menu", "ui/GemForgeMenu", "", 0x003601dau, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_GemForgeMenu, 2u},
@@ -3898,6 +3951,12 @@ inline constexpr FuncDesc kFunctions[] = {
     {"visuals.resolveSpawnEntity", "Visuals: Resolve Spawn Entity", "visuals/ResolveSpawnEntity", "visuals.glider", 0x0036022cu, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Visuals_ResolveSpawnEntity, 1u},
     {"items.getItemVolume", "Get Item Volume", "items/GetItemVolume", "items.volume", 0x0036022du, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_ADVANCED, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE, 2u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
     {"weather.sampleAt", "Weather Sample At", "weather/SampleAt", "weather.sample", 0x0036022eu, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_SERVER_TICK, KILN_GF_STABILITY_ADVANCED, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE, 4u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
+    {"ui.doCachedHealthWidgets", "Do Cached Health Widgets", "ui/DoCachedHealthWidgets", "ui.enemy_bars", 0x0036022fu, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_DoCachedHealthWidgets, 1u},
+    {"ui.computeWidgetAlpha", "Compute Health Widget Alpha", "ui/ComputeWidgetAlpha", "ui.enemy_bars", 0x00360230u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_F32, 4u, false, nullptr, 0u},
+    {"ui.drawDamageLabels", "Draw Damage Hit Labels", "ui/DrawDamageLabels", "ui.damage_numbers", 0x00360231u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 2u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_DrawDamageLabels, 2u},
+    {"ui.chestBackpackPane", "Chest Backpack Pane Builder", "ui/BackpackChestCollectSlots", "ui.backpack_scroll", 0x00360232u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_ChestBackpackPane, 3u},
+    {"ui.gridContainerDraw", "Grid Container Draw", "ui/BackpackChestGridDrawCall", "ui.backpack_scroll", 0x00360233u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_GridContainerDraw, 2u},
+    {"ui.chestRightPane", "Chest Right Pane Builder", "ui/ChestStorageScrollSize", "ui.backpack_scroll", 0x00360234u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_ChestRightPane, 1u},
 };
 
 inline constexpr uint32_t kFunctionCount = static_cast<uint32_t>(sizeof(kFunctions) / sizeof(kFunctions[0]));
@@ -4373,7 +4432,7 @@ inline constexpr KilnSig kSigs[] = {
     {sizeof(KilnSig), 1u, kParams_Ui_RegistryDestroy, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 1u, kParams_Ui_MapHoverCard, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
-    {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 2u, kParams_Ui_DrawDamageNumberValue, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
@@ -4461,6 +4520,12 @@ inline constexpr KilnSig kSigs[] = {
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 2u, kParams_Items_GetItemVolume, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 4u, kParams_Weather_SampleAt, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 1u, kParams_Ui_DoCachedHealthWidgets, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 1u, kParams_Ui_ComputeWidgetAlpha, KILN_SIG_F32, 4u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 2u, kParams_Ui_DrawDamageLabels, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
 };
 
 static_assert(sizeof(kSigs) / sizeof(kSigs[0]) == kFunctionCount, "kSigs matches kFunctions");

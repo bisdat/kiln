@@ -472,5 +472,64 @@ int main() {
         CHECK(gf::bound()->call_ex(g_owner, gf::gems::payMaterial::kStableId, &bad_frame, 0,
                                    KILN_GF_CALL_EX_BYPASS_ALL | KILN_GF_CALL_EX_DOWNSTREAM) == KILN_ERR_INVALID_ARGUMENT);
     }
+    // Regression: nested PayMaterial with same tx cancelled by a higher-priority before must NOT pop the outer frame;
+    // depth > 8 overflow must NOT attribute 9th-level fetches to frames[7] or leak t_preview_fetch.
+    {
+        bool cancel_inner_now = false;
+        KilnGameFuncSubDesc cancel_desc{};
+        cancel_desc.size = sizeof(cancel_desc);
+        cancel_desc.func_id = gf::gems::payMaterial::kStableId;
+        cancel_desc.phase = KILN_GF_PHASE_BEFORE;
+        cancel_desc.priority = 10;
+        KilnHandle cancel_h = 0;
+        auto cancel_cb = +[](KilnGameFuncCall* call, void* user) {
+            auto* flag = static_cast<bool*>(user);
+            if (*flag) {
+                *flag = false;
+                call->flags |= KILN_GF_CALL_CANCELLED;
+                call->frame->rax = call->frame->gpr[0];
+            }
+        };
+        CHECK(gf::bound()->subscribe(g_owner, &cancel_desc, cancel_cb, &cancel_inner_now, &cancel_h) == KILN_OK);
+        auto nested_take_fake = gf::gems::payMaterial::set_fake(
+            [&](void* o, void* t, uint32_t e, uint32_t it, uint32_t c) -> void* {
+                if (e == 1) {
+                    // Inner cancelled PayMaterial on the SAME tx with a distinct PayOut* must not pop outer frame!
+                    PayOut inner_out{};
+                    cancel_inner_now = true;
+                    gf::gems::payMaterial::invoke_for_test(&inner_out, t, 999, it, 1, fixture::take_ret);
+                    CHECK(t_preview_take_stack.depth == 1 && t_preview_fetch != nullptr);
+                }
+                return take(static_cast<PayOut*>(o), t, e, it, c);
+            });
+        CHECK(run() == 0 && t_preview_take_stack.depth == 0 && t_preview_take_stack.overflow == 0 && !t_preview_fetch);
+        gf::bound()->unsubscribe(cancel_h);
+        nested_take_fake.reset();
+
+        // Depth > 8 overflow isolation: 9th nested PayMaterial fetches a bad page; frames[7] must remain clean.
+        int nest_level = 0;
+        std::function<void*(void*, void*, uint32_t, uint32_t, uint32_t)> recurse_take;
+        recurse_take = [&](void* o, void* t, uint32_t e, uint32_t it, uint32_t c) -> void* {
+            ++nest_level;
+            if (nest_level < 9) {
+                PayOut inner_out{};
+                gf::gems::payMaterial::invoke_for_test(&inner_out, t, e, it, c, fixture::take_ret);
+            } else if (nest_level == 9) {
+                // Overflowed 9th level: t_preview_fetch must be nullptr so this bad fetch cannot poison frames[7].
+                CHECK(t_preview_take_stack.overflow == 1 && !t_preview_fetch);
+                uint8_t bad_page[56]{};
+                gf::items::inventoryPageFetch::invoke_for_test(bad_page, t, 2400, 0x7777);
+            }
+            --nest_level;
+            return take(static_cast<PayOut*>(o), t, e, it, c);
+        };
+        auto ov_take_fake = gf::gems::payMaterial::set_fake(
+            [&](void* o, void* t, uint32_t e, uint32_t it, uint32_t c) -> void* { return recurse_take(o, t, e, it, c); });
+        CHECK(run() == 0 && t_preview_take_stack.depth == 0 && t_preview_take_stack.overflow == 0 &&
+              !t_preview_fetch && !t_preview_take_stack.overflow_saved_fetch);
+        ov_take_fake.reset();
+        fk_take = gf::gems::payMaterial::set_fake(
+            [](void* o, void* t, uint32_t e, uint32_t it, uint32_t c) -> void* { return take(static_cast<PayOut*>(o), t, e, it, c); });
+    }
     std::printf("craft preview: %d checks, %d failed\n",checks,failed);return failed?1:0;
 }

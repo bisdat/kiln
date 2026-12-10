@@ -15,11 +15,13 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <mutex>
 #include <string>
 #include <vector>
 
 #include "../../abi/kiln_api.h"
+#include "game_functions/ui.g.h"
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -61,9 +63,31 @@ eb::Layout g_l{};
 GameUiFrameFn g_orig_game_ui_frame = nullptr;
 DoCachedWidgetsFn g_orig_do_cached = nullptr;
 
+struct EbGfSubs {
+    gf::Subscription game_ui_frame_after;
+    gf::Subscription game_ui_frame_before;
+    gf::Subscription do_cached_after;
+    gf::Subscription do_cached_before;
+    gf::Subscription enemy_bar_gate;
+
+    // Tear down in reverse install order: inner mid-tap first, then before, then after last
+    // so an in-flight DoCachedHealthWidgets / GameUiFrame call still runs its after hook to close TLS state.
+    void reset() noexcept {
+        enemy_bar_gate.reset();
+        do_cached_before.reset();
+        do_cached_after.reset();
+        game_ui_frame_before.reset();
+        game_ui_frame_after.reset();
+    }
+};
+EbGfSubs* g_gf_subs = new EbGfSubs;
+
 eb::HideRegistry g_hides;
 eb::LiveBuffer g_live;
 
+thread_local int t_frame_depth = 0;
+thread_local int t_widgets_depth = 0;
+thread_local bool t_loaded_fallback_metrics = false;
 thread_local uintptr_t t_sys10 = 0;
 thread_local int64_t t_now_ns = 0;
 thread_local eb::FrameMetrics t_metrics{};
@@ -203,6 +227,27 @@ float read_hud_scale() {
     return scale;
 }
 
+void game_ui_frame_before(void* sys10) {
+    if (g_ready.load(std::memory_order_acquire) != 1) return;
+    if (t_frame_depth > 0) {
+        ++t_frame_depth;
+        return;
+    }
+    if (t_sys10 != 0) return;
+    read_frame_metrics(reinterpret_cast<uintptr_t>(sys10));
+    t_frame_depth = 1;
+}
+
+void game_ui_frame_after() {
+    if (t_frame_depth <= 0) return;
+    --t_frame_depth;
+    if (t_frame_depth == 0) {
+        t_sys10 = 0;
+        t_now_ns = 0;
+        t_metrics = eb::FrameMetrics{};
+    }
+}
+
 void KILN_EB_FASTCALL hk_game_ui_frame(void* sys10, void* p2) {
     GameUiFrameFn orig = g_orig_game_ui_frame;
     if (!orig) return;
@@ -217,6 +262,54 @@ void KILN_EB_FASTCALL hk_game_ui_frame(void* sys10, void* p2) {
     });
     read_frame_metrics(reinterpret_cast<uintptr_t>(sys10));
     orig(sys10, p2);
+}
+
+void do_cached_widgets_before() {
+    if (g_ready.load(std::memory_order_acquire) != 1) return;
+    if (t_widgets_depth > 0) {
+        ++t_widgets_depth;
+        return;
+    }
+    if (t_in_widgets) return;
+
+    // Fallback in case UiApp holds FrameCtx and GameUiFrame hook was bypassed in a synthetic test.
+    // FrameCtx+0x10 holds sys10 (verified in ui/GameUiDataGet: mov rax, [rcx+0x10]).
+    // kiln-game-value: sigdb ui/GameUiDataGet (pins FrameCtx+0x10 -> sys10 via 48 8B 41 10)
+    constexpr uintptr_t kFrameCtxSys10Offset = 0x10;
+    t_loaded_fallback_metrics = false;
+    if (t_sys10 == 0 && g_sites.ui_app) {
+        uintptr_t frame_ctx = 0;
+        uintptr_t sys10 = 0;
+        if (read_game(g_sites.ui_app, &frame_ctx) && frame_ctx &&
+            read_game(frame_ctx + kFrameCtxSys10Offset, &sys10) && sys10) {
+            read_frame_metrics(sys10);
+            t_loaded_fallback_metrics = true;
+        }
+    }
+
+    t_hud_scale = read_hud_scale();
+    t_staged.clear();
+    g_hides.snapshot_for_frame(&t_filter);
+    t_in_widgets = true;
+    t_widgets_depth = 1;
+}
+
+void do_cached_widgets_after() {
+    if (t_widgets_depth <= 0) return;
+    --t_widgets_depth;
+    if (t_widgets_depth > 0) return;
+    if (t_in_widgets && std::uncaught_exceptions() == 0) {
+        g_live.commit(t_staged);
+    }
+    t_in_widgets = false;
+    t_hud_scale = 1.0f;
+    t_staged.clear();
+    if (t_loaded_fallback_metrics) {
+        t_loaded_fallback_metrics = false;
+        t_sys10 = 0;
+        t_now_ns = 0;
+        t_metrics = eb::FrameMetrics{};
+    }
 }
 
 void KILN_EB_FASTCALL hk_do_cached_widgets(void* cache) {
@@ -261,11 +354,12 @@ void KILN_EB_FASTCALL hk_do_cached_widgets(void* cache) {
     g_live.commit(t_staged);
 }
 
-void KILN_CALL on_enemy_bar_gate(KilnRegisters* regs, void*) {
-    if (!t_in_widgets || !regs || g_ready.load(std::memory_order_acquire) != 1) return;
-    if (!regs->rbx || !regs->rax) return;
+void handle_enemy_bar_gate(uintptr_t rbx, uintptr_t rax, bool* force_hide) {
+    *force_hide = false;
+    if (!t_in_widgets || g_ready.load(std::memory_order_acquire) != 1) return;
+    if (!rbx || !rax) return;
 
-    const int64_t entry_signed = static_cast<int64_t>(regs->rbx) + g_l.draw_bias;
+    const int64_t entry_signed = static_cast<int64_t>(rbx) + g_l.draw_bias;
     if (entry_signed <= 0) return;
     const uintptr_t entry = static_cast<uintptr_t>(entry_signed);
 
@@ -302,7 +396,7 @@ void KILN_CALL on_enemy_bar_gate(KilnRegisters* regs, void*) {
     }
 
     uint8_t game_flag = 0;
-    if (!read_game(static_cast<uintptr_t>(regs->rax), &game_flag)) return;
+    if (!read_game(rax, &game_flag)) return;
     const bool game_hidden = game_flag != 0;
     const bool hostile = eb::is_hostile_kind(kind);
     const bool explicit_hide = t_filter.is_entity_hidden(entity);
@@ -310,7 +404,7 @@ void KILN_CALL on_enemy_bar_gate(KilnRegisters* regs, void*) {
 
     // Suppress drawing without touching player settings by pointing cmp [rax], r12b at kForceHideByte (1).
     if (mod_hides && !game_hidden) {
-        regs->rax = reinterpret_cast<uint64_t>(&kForceHideByte);
+        *force_hide = true;
     }
 
     // Only publish hostile enemy bars (and any entity explicitly hidden by a mod) to Live.
@@ -366,6 +460,15 @@ void KILN_CALL on_enemy_bar_gate(KilnRegisters* regs, void*) {
     t_staged.push_back(snap);
 }
 
+void KILN_CALL on_enemy_bar_gate(KilnRegisters* regs, void*) {
+    if (!regs) return;
+    bool force_hide = false;
+    handle_enemy_bar_gate(static_cast<uintptr_t>(regs->rbx), static_cast<uintptr_t>(regs->rax), &force_hide);
+    if (force_hide) {
+        regs->rax = reinterpret_cast<uint64_t>(&kForceHideByte);
+    }
+}
+
 bool ensure_ready(std::string* why) {
     const int state = g_ready.load(std::memory_order_acquire);
     if (state == 1) {
@@ -396,20 +499,79 @@ bool ensure_ready(std::string* why) {
         if (why) *why = g_why;
         return false;
     }
-    if (!env().hook_raw || !env().hook_mid) {
+    const KilnGateFunctionsApi* api = gf_api();
+    const bool use_frame_gf = gf_use_or_prod(api, api && gf::ui::gameUiFrame::is_resolved(api));
+    const bool use_widgets_gf = gf_use_or_prod(api, api && gf::ui::doCachedHealthWidgets::is_resolved(api));
+    const bool use_gate_gf =
+        gf_use_or_prod(api, api && gf::ui::doCachedHealthWidgets::tap_enemyBarGate::is_resolved(api));
+    if (((!use_frame_gf || !use_widgets_gf) && !env().hook_raw) || (!use_gate_gf && !env().hook_mid)) {
         g_why = "kiln.hooks is unavailable";
         g_ready.store(-1, std::memory_order_release);
         if (why) *why = g_why;
         return false;
     }
 
-    if (env().hook_raw(g_sites.game_ui_frame, "ui.enemybars/GameUiFrame", 80,
-                       reinterpret_cast<void*>(&hk_game_ui_frame),
-                       reinterpret_cast<void**>(&g_orig_game_ui_frame)) != KILN_OK ||
-        env().hook_raw(g_sites.do_cached_widgets, "ui.enemybars/DoCachedHealthWidgets", 0,
-                       reinterpret_cast<void*>(&hk_do_cached_widgets),
-                       reinterpret_cast<void**>(&g_orig_do_cached)) != KILN_OK ||
-        env().hook_mid(g_sites.enemy_bar_gate, "ui.enemybars/EnemyBarGate", &on_enemy_bar_gate) != KILN_OK) {
+    bool ok = true;
+    if (use_frame_gf) {
+        // Subscribe AFTER before BEFORE so every active frame closes cleanly.
+        g_gf_subs->game_ui_frame_after = gf::ui::gameUiFrame::after(
+            api, 0, [](const gf::ui::gameUiFrame::AfterEvent&) { game_ui_frame_after(); },
+            80, 0, "ui.enemybars/GameUiFrame");
+        if (g_gf_subs->game_ui_frame_after.ok()) {
+            g_gf_subs->game_ui_frame_before = gf::ui::gameUiFrame::before(
+                api, 0, [](const gf::ui::gameUiFrame::BeforeEvent& ev) { game_ui_frame_before(ev.uiSystem); },
+                80, 0, "ui.enemybars/GameUiFrame");
+        }
+        ok = g_gf_subs->game_ui_frame_after.ok() && g_gf_subs->game_ui_frame_before.ok();
+    } else {
+        ok = env().hook_raw(g_sites.game_ui_frame, "ui.enemybars/GameUiFrame", 80,
+                            reinterpret_cast<void*>(&hk_game_ui_frame),
+                            reinterpret_cast<void**>(&g_orig_game_ui_frame)) == KILN_OK &&
+             g_orig_game_ui_frame != nullptr;
+    }
+
+    if (ok) {
+        if (use_widgets_gf) {
+            g_gf_subs->do_cached_after = gf::ui::doCachedHealthWidgets::after(
+                api, 0, [](const gf::ui::doCachedHealthWidgets::AfterEvent&) { do_cached_widgets_after(); },
+                0, 0, "ui.enemybars/DoCachedHealthWidgets");
+            if (g_gf_subs->do_cached_after.ok()) {
+                g_gf_subs->do_cached_before = gf::ui::doCachedHealthWidgets::before(
+                    api, 0, [](const gf::ui::doCachedHealthWidgets::BeforeEvent&) { do_cached_widgets_before(); },
+                    0, 0, "ui.enemybars/DoCachedHealthWidgets");
+            }
+            ok = g_gf_subs->do_cached_after.ok() && g_gf_subs->do_cached_before.ok();
+        } else {
+            ok = env().hook_raw(g_sites.do_cached_widgets, "ui.enemybars/DoCachedHealthWidgets", 0,
+                                reinterpret_cast<void*>(&hk_do_cached_widgets),
+                                reinterpret_cast<void**>(&g_orig_do_cached)) == KILN_OK &&
+                 g_orig_do_cached != nullptr;
+        }
+    }
+
+    if (ok) {
+        if (use_gate_gf) {
+            g_gf_subs->enemy_bar_gate = gf::ui::doCachedHealthWidgets::tap_enemyBarGate::modify(
+                api, 0,
+                [](gf::ui::doCachedHealthWidgets::tap_enemyBarGate::ModifyEvent& ev) {
+                    bool force_hide = false;
+                    handle_enemy_bar_gate(reinterpret_cast<uintptr_t>(ev.entryBiased),
+                                          reinterpret_cast<uintptr_t>(ev.settingPtr), &force_hide);
+                    if (force_hide) {
+                        ev.settingPtr = &kForceHideByte;
+                    }
+                },
+                0, 0, "ui.enemybars/EnemyBarGate");
+            ok = g_gf_subs->enemy_bar_gate.ok();
+        } else {
+            ok = env().hook_mid(g_sites.enemy_bar_gate, "ui.enemybars/EnemyBarGate", &on_enemy_bar_gate) == KILN_OK;
+        }
+    }
+
+    if (!ok) {
+        g_gf_subs->reset();
+        g_orig_game_ui_frame = nullptr;
+        g_orig_do_cached = nullptr;
         g_why = "installing ui.enemy_bars hooks failed";
         g_ready.store(-1, std::memory_order_release);
         if (why) *why = g_why;
@@ -526,6 +688,7 @@ void KILN_CALL enemybars_world_event(const KilnWorldEvent* event, void*) {
 
 void enemybars_reset_for_tests() {
     std::lock_guard lk(eb_impl::g_init_mu);
+    eb_impl::g_gf_subs->reset();
     eb_impl::g_ready.store(0, std::memory_order_release);
     eb_impl::g_compute_alpha_faulted.store(false, std::memory_order_release);
     eb_impl::g_why.clear();
@@ -535,6 +698,9 @@ void enemybars_reset_for_tests() {
     eb_impl::g_orig_do_cached = nullptr;
     eb_impl::g_hides.reset_all();
     eb_impl::g_live.reset();
+    eb_impl::t_frame_depth = 0;
+    eb_impl::t_widgets_depth = 0;
+    eb_impl::t_loaded_fallback_metrics = false;
     eb_impl::t_sys10 = 0;
     eb_impl::t_now_ns = 0;
     eb_impl::t_metrics = eb::FrameMetrics{};

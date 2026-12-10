@@ -8646,7 +8646,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.6",
+      "version": "0.1.7",
       "since": "0.1.0",
       "history": [
         {
@@ -8669,6 +8669,9 @@
         },
         {
           "version": "0.1.6"
+        },
+        {
+          "version": "0.1.7"
         }
       ],
       "fields": {
@@ -8825,7 +8828,10 @@
           "modes": [
             "call"
           ],
-          "taps": []
+          "taps": [
+            "inputTarget",
+            "wheelTarget"
+          ]
         },
         "ui.scrollLayoutSpeed": {
           "id": 12,
@@ -9737,7 +9743,10 @@
             "before",
             "after"
           ],
-          "taps": []
+          "taps": [
+            "factoryCollectSlots",
+            "storageCollectSlots"
+          ]
         },
         "ui.chestFooter": {
           "id": 86,
@@ -15048,7 +15057,8 @@
           "taps": [
             "afterAnim",
             "immuneTextCall",
-            "immuneDrawCall"
+            "immuneDrawCall",
+            "beforeLabelStamps"
           ]
         },
         "ui.drawDamageNumberValue": {
@@ -15058,7 +15068,10 @@
           "side": "client",
           "stability": "internal",
           "symbol": "ui/DrawDamageNumberValue",
-          "modes": [],
+          "modes": [
+            "before",
+            "cancel"
+          ],
           "taps": [
             "afterFormat",
             "afterTextLine"
@@ -16147,6 +16160,88 @@
             "override"
           ],
           "taps": []
+        },
+        "ui.doCachedHealthWidgets": {
+          "id": 559,
+          "since": "0.1.7",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/DoCachedHealthWidgets",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": [
+            "enemyBarGate"
+          ]
+        },
+        "ui.computeWidgetAlpha": {
+          "id": 560,
+          "since": "0.1.7",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ComputeWidgetAlpha",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "ui.drawDamageLabels": {
+          "id": 561,
+          "since": "0.1.7",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/DrawDamageLabels",
+          "modes": [
+            "before",
+            "after"
+          ],
+          "taps": [
+            "textCall",
+            "drawCall"
+          ]
+        },
+        "ui.chestBackpackPane": {
+          "id": 562,
+          "since": "0.1.7",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/BackpackChestCollectSlots",
+          "modes": [],
+          "taps": [
+            "collectSlots",
+            "containerCall",
+            "containerReturn"
+          ]
+        },
+        "ui.gridContainerDraw": {
+          "id": 563,
+          "since": "0.1.7",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/BackpackChestGridDrawCall",
+          "modes": [],
+          "taps": [
+            "gridDrawCall",
+            "gridAfterDraw"
+          ]
+        },
+        "ui.chestRightPane": {
+          "id": 564,
+          "since": "0.1.7",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ChestStorageScrollSize",
+          "modes": [],
+          "taps": [
+            "storageScrollSize"
+          ]
         }
       },
       "retired": {},

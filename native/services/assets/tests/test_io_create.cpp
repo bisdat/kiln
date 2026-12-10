@@ -70,6 +70,7 @@ int main() {
         int reentries = 0;
         bool fail_with_kiln_container = false;
         bool fail_all = false;
+        bool fault_initial_with_stale_rax = false;
         void* ok_queue = reinterpret_cast<void*>(0x123400);
         void* fallback_queue = reinterpret_cast<void*>(0x567800);
         std::vector<std::vector<std::string>> seen_paths;
@@ -110,6 +111,11 @@ int main() {
     env.entry_continuation = [](void*, KilnHandle h) -> uintptr_t { return h == 77 ? kContAddr : 0; };
     env.call_original_frame = [](void* c, KilnCallFrame* f) -> KilnResult {
         auto* g = static_cast<FakeGame*>(c);
+        if (g->fault_initial_with_stale_rax) {
+            ++g->orig_calls;
+            f->rax = 0xDEADBEEFull;
+            return KILN_GF_ERR_FAULTED;
+        }
         void* r = g->run(reinterpret_cast<void*>(f->gpr[0]), reinterpret_cast<ka::IoCfg*>(f->gpr[1]));
         f->rax = reinterpret_cast<uintptr_t>(r);
         return KILN_OK;
@@ -219,6 +225,44 @@ int main() {
                   cfg.paths == p && cfg.count == 1 && ka::g_container_index == 0xFFFF,
               "io_create.double_fail: returns nullptr cleanly with cfg restored");
         game.fail_all = false;
+    }
+
+    // 6. Non-OK status from call_original with stale non-null rax: ignores stale rax, restores cfg, resets index,
+    //    retries unhooked, and sets frame->rax cleanly (matching live entry_trampoline which returns frame->rax).
+    {
+        g_logs.clear();
+        game.orig_calls = game.cont_calls = game.reentries = 0;
+        game.seen_paths.clear();
+        game.fault_initial_with_stale_rax = true;
+        game.fail_with_kiln_container = true;
+        ka::g_container_index = 0xFFFF;
+        ka::IoPath p[1] = {{"enshrouded_000.dat", 18}};
+        ka::IoCfg cfg{p, 1};
+        KilnCallFrame f{};
+        f.gpr[0] = 1;
+        f.gpr[1] = reinterpret_cast<uintptr_t>(&cfg);
+        (void)core.dispatch_entry(game.func_idx, &f, 0);
+        void* q = reinterpret_cast<void*>(f.rax);
+        game.fault_initial_with_stale_rax = false;
+        game.fail_with_kiln_container = false;
+        check(q == game.fallback_queue && game.orig_calls == 2 && game.cont_calls == 1 && game.reentries == 0 &&
+                  cfg.paths == p && cfg.count == 1 && ka::g_container_index == 0xFFFF &&
+                  game.seen_paths.size() == 1 && game.seen_paths[0].size() == 1,
+              "io_create.orig_fault_retry: ignores stale rax, restores cfg, retries unhooked, returns fallback queue");
+    }
+
+    // 7. Malformed null path entry passes through safely without UB.
+    {
+        g_logs.clear();
+        game.orig_calls = game.cont_calls = game.reentries = 0;
+        game.seen_paths.clear();
+        ka::g_container_index = 0xFFFF;
+        ka::IoPath p[1] = {{nullptr, 0}};
+        ka::IoCfg cfg{p, 1};
+        void* q = invoke_live(reinterpret_cast<void*>(1), &cfg);
+        check(q == game.ok_queue && game.orig_calls == 1 && cfg.paths == p && cfg.count == 1 &&
+                  ka::g_container_index == 0xFFFF,
+              "io_create.null_path_ptr: passes through safely without UB");
     }
 
     sub.reset();

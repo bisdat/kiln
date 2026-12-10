@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -545,7 +545,63 @@
           "reg": "rcx"
         }
       ],
-      "returns": "void"
+      "returns": "void",
+      "taps": [
+        {
+          "name": "inputTarget",
+          "symbol": "ui/ScrollLayoutInputTarget",
+          "mode": "modify",
+          "checked": true,
+          "capability": "ui.backpack_scroll",
+          "reads": [
+            {
+              "name": "layout",
+              "reg": "rdi",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "inputFrame",
+              "reg": "rbx",
+              "type": "opaquePtr"
+            }
+          ],
+          "writes": [
+            {
+              "name": "inputFrame",
+              "reg": "rbx",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Checked mid-hook in ScrollLayoutEnd after global-focus target selection: redirects RBX to the active chest backpack scroll layout in RDI so gamepad Right-Stick input stays isolated to the Backpack pane."
+        },
+        {
+          "name": "wheelTarget",
+          "symbol": "ui/ScrollLayoutWheelTarget",
+          "mode": "modify",
+          "checked": true,
+          "capability": "ui.backpack_scroll",
+          "reads": [
+            {
+              "name": "layout",
+              "reg": "rdi",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "wheelNode",
+              "reg": "rdx",
+              "type": "opaquePtr"
+            }
+          ],
+          "writes": [
+            {
+              "name": "wheelNode",
+              "reg": "rdx",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Checked mid-hook in ScrollLayoutEnd before mouse-wheel hit-testing: narrows RDX from the shared layer root node to the scroll layout's own outer node so dual-pane transfer windows scroll independently."
+        }
+      ]
     },
     {
       "id": "ui.scrollLayoutSpeed",
@@ -2770,6 +2826,50 @@
         }
       ],
       "returns": "void",
+      "taps": [
+        {
+          "name": "factoryCollectSlots",
+          "symbol": "ui/EntityChestFactoryCollectSlots",
+          "mode": "observe",
+          "checked": true,
+          "mutatesMemory": true,
+          "capability": "ui.backpack_scroll",
+          "reads": [
+            {
+              "name": "model",
+              "reg": "rcx",
+              "type": "constOpaquePtr"
+            },
+            {
+              "name": "stackVec",
+              "reg": "rdx",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Checked mid-hook in ChestWindow factory mode before BackpackSlotCollector: equips the 128-item stack vector (RDX) with Kiln's bounded tagged allocator when the model (RCX) has >128 slots."
+        },
+        {
+          "name": "storageCollectSlots",
+          "symbol": "ui/EntityChestStorageCollectSlots",
+          "mode": "observe",
+          "checked": true,
+          "mutatesMemory": true,
+          "capability": "ui.backpack_scroll",
+          "reads": [
+            {
+              "name": "model",
+              "reg": "rcx",
+              "type": "constOpaquePtr"
+            },
+            {
+              "name": "stackVec",
+              "reg": "rdx",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Checked mid-hook in ChestWindow storage mode before BackpackSlotCollector: equips the 128-item stack vector (RDX) with Kiln's bounded tagged allocator when the model (RCX) has >128 slots."
+        }
+      ],
       "notes": "Also cross-verified by ui_native_entity_screens.cpp under twin anchors ui/EntityChestWindow and ui/EntityChestCasesCallee (same RVA 0xba8430)."
     },
     {
@@ -17036,6 +17136,16 @@
               "name": "immuneTextXmm",
               "reg": "xmm7",
               "type": "xmm128"
+            },
+            {
+              "name": "instance",
+              "reg": "rbx",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "targetUiInfo",
+              "reg": "r15",
+              "type": "opaquePtr"
             }
           ],
           "writes": [
@@ -17045,7 +17155,7 @@
               "type": "u8"
             }
           ],
-          "notes": "At DrawDamageNumber+0xb95: reads hit event from R14, anim state via RBP, parent pos via RSP, and a 16-byte {ptr, len} string view from FULL 128-bit XMM7 (KilnXmm; schema currently lacks a u128/xmm128 typeRef). Zeroes AL/RAX to suppress drawing a filtered damage number."
+          "notes": "At DrawDamageNumber+0xb95: reads hit event from R14, anim state via RBP, parent pos via RSP, 16-byte {ptr, len} string view from XMM7, DamageUiInstance from RBX, and targetUiInfo from R15. Zeroes AL to suppress drawing a filtered damage number."
         },
         {
           "name": "immuneTextCall",
@@ -17076,6 +17186,25 @@
           ],
           "notes": "At DrawDamageNumber+0xcac: applies colour/scale edits to the constructed text object via RBP before NativeTextDraw.",
           "mutatesMemory": true
+        },
+        {
+          "name": "beforeLabelStamps",
+          "symbol": "ui/DmgBeforeLabelStamps",
+          "mode": "observe",
+          "checked": false,
+          "reads": [
+            {
+              "name": "targetUiInfo",
+              "reg": "r15",
+              "type": "constOpaquePtr"
+            },
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Inside DrawDamageNumber before hit-label timestamps are stamped onto RBX and [R15+target_labels]: snapshots pre-stamp target healthbar label timestamps."
         }
       ]
     },
@@ -17087,10 +17216,24 @@
       "symbol": "ui/DrawDamageNumberValue",
       "callingConvention": "win64",
       "stability": "internal",
-      "modes": [],
+      "modes": [
+        "before",
+        "cancel"
+      ],
       "capability": "ui.damage_numbers",
       "doc": "Formats and draws the numeric text portion of a floating damage number.",
-      "params": [],
+      "params": [
+        {
+          "name": "animCtx",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "styleParams",
+          "type": "opaquePtr",
+          "reg": "rdx"
+        }
+      ],
       "returns": "void",
       "taps": [
         {
@@ -21306,6 +21449,285 @@
       ],
       "returns": "opaquePtr",
       "returnSize": 16
+    },
+    {
+      "id": "ui.doCachedHealthWidgets",
+      "displayName": "Do Cached Health Widgets",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "ui/DoCachedHealthWidgets",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "before",
+        "after"
+      ],
+      "capability": "ui.enemy_bars",
+      "doc": "Per-frame client HUD pass iterating cached overhead health widgets (health bars, level badges, warning triangles, tamed frames) and calling DrawCachedHealthWidget.",
+      "params": [
+        {
+          "name": "cache",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        }
+      ],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "enemyBarGate",
+          "symbol": "ui/EnemyBarGate",
+          "mode": "modify",
+          "checked": false,
+          "reads": [
+            {
+              "name": "entryBiased",
+              "reg": "rbx",
+              "type": "constOpaquePtr"
+            },
+            {
+              "name": "settingPtr",
+              "reg": "rax",
+              "type": "constOpaquePtr"
+            }
+          ],
+          "writes": [
+            {
+              "name": "settingPtr",
+              "reg": "rax",
+              "type": "constOpaquePtr"
+            }
+          ],
+          "notes": "Inside DoCachedHealthWidgets at `cmp byte ptr [rax], r12b; sete al`: reads biased CachedHealthWidget pointer (RBX) and hide-setting byte pointer (RAX), redirecting RAX to a static nonzero byte to hide without mutating saved game settings."
+        }
+      ]
+    },
+    {
+      "id": "ui.computeWidgetAlpha",
+      "displayName": "Compute Health Widget Alpha",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "ui/ComputeWidgetAlpha",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "call"
+      ],
+      "capability": "ui.enemy_bars",
+      "doc": "Computes the base visibility/fade alpha for a CachedHealthWidget entry.",
+      "params": [
+        {
+          "name": "entry",
+          "type": "constOpaquePtr",
+          "reg": "rcx"
+        }
+      ],
+      "returns": "f32"
+    },
+    {
+      "id": "ui.drawDamageLabels",
+      "displayName": "Draw Damage Hit Labels",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "ui/DrawDamageLabels",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "before",
+        "after"
+      ],
+      "capability": "ui.damage_numbers",
+      "doc": "Draws floating hit-label text lines (Crit!, Weakspot, etc.) from a 5-slot timestamp array.",
+      "params": [
+        {
+          "name": "timestamps",
+          "type": "constOpaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "align",
+          "type": "u16",
+          "reg": "dx"
+        }
+      ],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "textCall",
+          "symbol": "ui/DmgLabelTextCall",
+          "mode": "observe",
+          "checked": false,
+          "mutatesMemory": true,
+          "reads": [
+            {
+              "name": "slotIndex",
+              "reg": "rsi",
+              "type": "u64"
+            },
+            {
+              "name": "stackPtr",
+              "reg": "rsp",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "At call NativeTextLine inside DrawDamageLabels: swaps GameText ptr/len at [rsp+lbl_view] and FNV hash at [rbp+lbl_fnv] for loop slot RSI (0..4)."
+        },
+        {
+          "name": "drawCall",
+          "symbol": "ui/DmgLabelDrawCall",
+          "mode": "observe",
+          "checked": false,
+          "mutatesMemory": true,
+          "reads": [
+            {
+              "name": "slotIndex",
+              "reg": "rsi",
+              "type": "u64"
+            },
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "At call NativeTextDraw inside DrawDamageLabels: applies colour override to text object at [rbp+lbl_text_obj] for loop slot RSI (0..4)."
+        }
+      ]
+    },
+    {
+      "id": "ui.chestBackpackPane",
+      "displayName": "Chest Backpack Pane Builder",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "ui/BackpackChestCollectSlots",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [],
+      "capability": "ui.backpack_scroll",
+      "doc": "ChestBackpackPane UI builder for the left player-backpack pane in chest and factory transfer screens (no parent function entry symbol in sigdb; anchored on ui/BackpackChestCollectSlots).",
+      "params": [],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "collectSlots",
+          "symbol": "ui/BackpackChestCollectSlots",
+          "mode": "observe",
+          "checked": true,
+          "mutatesMemory": true,
+          "reads": [
+            {
+              "name": "model",
+              "reg": "rcx",
+              "type": "constOpaquePtr"
+            },
+            {
+              "name": "stackVec",
+              "reg": "rdx",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Checked mid-hook before BackpackSlotCollector in ChestBackpackPane: equips the 128-item stack vector (RDX) with Kiln's bounded tagged allocator when the model (RCX) has >128 slots."
+        },
+        {
+          "name": "containerCall",
+          "symbol": "ui/BackpackChestContainerCall",
+          "mode": "observe",
+          "checked": true,
+          "reads": [
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Checked mid-hook before ChestBackpackPane calls GridContainerDraw: captures the backpack pane root node from [rbp+chest_root_node]."
+        },
+        {
+          "name": "containerReturn",
+          "symbol": "ui/BackpackChestContainerReturn",
+          "mode": "observe",
+          "checked": true,
+          "reads": [],
+          "notes": "Checked mid-hook after ChestBackpackPane's GridContainerDraw returns: clears the active backpack container root node so ChestRightPane is never wrapped."
+        }
+      ]
+    },
+    {
+      "id": "ui.gridContainerDraw",
+      "displayName": "Grid Container Draw",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "ui/BackpackChestGridDrawCall",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [],
+      "capability": "ui.backpack_scroll",
+      "doc": "GridContainerDraw UI helper called by ChestBackpackPane to render its backpack slot grid (no parent function entry symbol in sigdb; anchored on ui/BackpackChestGridDrawCall).",
+      "params": [],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "gridDrawCall",
+          "symbol": "ui/BackpackChestGridDrawCall",
+          "mode": "observe",
+          "checked": true,
+          "reads": [
+            {
+              "name": "stackPtr",
+              "reg": "rsp",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "groupDesc",
+              "reg": "rdi",
+              "type": "constOpaquePtr"
+            }
+          ],
+          "notes": "Checked mid-hook right before the BackpackGridDraw call inside GridContainerDraw: opens a native scroll view wrapper for the left backpack grid."
+        },
+        {
+          "name": "gridAfterDraw",
+          "symbol": "ui/BackpackChestGridAfterDraw",
+          "mode": "observe",
+          "checked": true,
+          "reads": [],
+          "notes": "Checked mid-hook immediately after the BackpackGridDraw call inside GridContainerDraw: closes the scroll view wrapper opened at gridDrawCall."
+        }
+      ]
+    },
+    {
+      "id": "ui.chestRightPane",
+      "displayName": "Chest Right Pane Builder",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "ui/ChestStorageScrollSize",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [],
+      "capability": "ui.backpack_scroll",
+      "doc": "ChestRightPane UI builder for the right-hand storage chest pane (no parent function entry symbol in sigdb; anchored on ui/ChestStorageScrollSize).",
+      "params": [],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "storageScrollSize",
+          "symbol": "ui/ChestStorageScrollSize",
+          "mode": "observe",
+          "checked": true,
+          "reads": [
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "Checked mid-hook after ScrollLayoutBegin in ChestRightPane: caps overflowing storage chest scroll viewport height via BackpackNodeFixedHeight."
+        }
+      ]
     }
   ]
 }

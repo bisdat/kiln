@@ -204,6 +204,7 @@ KilnResult KILN_CALL fake_build_info(KilnBuildInfo* b) {
 std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf_core;
 std::vector<kiln::gate::functions::ScopedFake> g_gf_fakes;
 int g_gf_installs = 0;
+bool g_gf_all_checked = true;
 uintptr_t g_gf_fail_target = 0;
 void (*g_gf_on_install)(uintptr_t) = nullptr;
 
@@ -230,7 +231,9 @@ void rebuild_gf() {
     backpack_scroll_test_reset();
     g_gf_fakes.clear();
     g_gf_core.reset();
+    kiln::gate::functions::bind(nullptr);
     g_gf_installs = 0;
+    g_gf_all_checked = true;
     kiln::gate::GameFunctionsEnv env{};
     env.side = KILN_SIDE_CLIENT;
     env.resolve_symbol = [](void*, std::string_view name, uintptr_t* out) -> bool {
@@ -246,9 +249,10 @@ void rebuild_gf() {
     env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
     env.owner_name = [](void*, KilnOwner) -> std::string { return "kiln.ui"; };
     env.owner_is_advanced_mod = [](void*, KilnOwner) -> bool { return false; };
-    env.install_tap_hook = [](void*, uint32_t, uint32_t, uintptr_t target, bool, KilnMidFn, void*,
+    env.install_tap_hook = [](void*, uint32_t, uint32_t, uintptr_t target, bool checked, KilnMidFn, void*,
                               KilnHandle* out) -> KilnResult {
         if (g_gf_fail_target && target == g_gf_fail_target) return KILN_ERR_INTERNAL;
+        if (!checked) g_gf_all_checked = false;
         ++g_gf_installs;
         if (g_gf_on_install) g_gf_on_install(target);
         if (out) *out = static_cast<KilnHandle>(500 + g_gf_installs);
@@ -415,10 +419,6 @@ void reset_all() {
     init_symbols_and_constants();
     g_gf_fail_target = 0;
     g_gf_on_install = nullptr;
-    kiln::test::fail_target = 0;
-    kiln::test::fail_all = false;
-    kiln::test::installs = kiln::test::revokes = kiln::test::attempts = 0;
-    kiln::test::on_install = nullptr;
     fake_disk::files.clear();
     fake_disk::deletes = fake_disk::writes = fake_disk::fail_deletes = 0;
     fake_disk::fail_writes = false;
@@ -532,11 +532,59 @@ void trigger_local_model(KilnRegisters& r) {
 void trigger_collect(KilnRegisters& r) {
     kiln::gate::functions::ui::backpackScreen::tap_collectSlots::trigger_for_test(g_gf_core->table(), r);
 }
+void trigger_chest_collect(KilnRegisters& r) {
+    kiln::gate::functions::ui::chestBackpackPane::tap_collectSlots::trigger_for_test(g_gf_core->table(), r);
+}
+void trigger_factory_collect(KilnRegisters& r) {
+    kiln::gate::functions::ui::chestWindow::tap_factoryCollectSlots::trigger_for_test(g_gf_core->table(), r);
+}
+void trigger_storage_collect(KilnRegisters& r) {
+    kiln::gate::functions::ui::chestWindow::tap_storageCollectSlots::trigger_for_test(g_gf_core->table(), r);
+}
 void trigger_grid_begin(KilnRegisters& r) {
     kiln::gate::functions::ui::backpackScreen::tap_gridDrawCall::trigger_for_test(g_gf_core->table(), r);
 }
 void trigger_grid_after(KilnRegisters& r) {
     kiln::gate::functions::ui::backpackScreen::tap_gridAfterDraw::trigger_for_test(g_gf_core->table(), r);
+}
+void trigger_chest_container_call(KilnRegisters& r) {
+    kiln::gate::functions::ui::chestBackpackPane::tap_containerCall::trigger_for_test(g_gf_core->table(), r);
+}
+void trigger_chest_container_return(KilnRegisters& r) {
+    kiln::gate::functions::ui::chestBackpackPane::tap_containerReturn::trigger_for_test(g_gf_core->table(), r);
+}
+void trigger_chest_grid_begin(KilnRegisters& r) {
+    kiln::gate::functions::ui::gridContainerDraw::tap_gridDrawCall::trigger_for_test(g_gf_core->table(), r);
+}
+void trigger_chest_grid_after(KilnRegisters& r) {
+    kiln::gate::functions::ui::gridContainerDraw::tap_gridAfterDraw::trigger_for_test(g_gf_core->table(), r);
+}
+void trigger_scroll_input_target(KilnRegisters& r) {
+    kiln::gate::functions::ui::scrollLayoutEnd::tap_inputTarget::trigger_for_test(g_gf_core->table(), r);
+}
+void trigger_scroll_wheel_target(KilnRegisters& r) {
+    kiln::gate::functions::ui::scrollLayoutEnd::tap_wheelTarget::trigger_for_test(g_gf_core->table(), r);
+}
+void trigger_storage_scroll_size(KilnRegisters& r) {
+    kiln::gate::functions::ui::chestRightPane::tap_storageScrollSize::trigger_for_test(g_gf_core->table(), r);
+}
+
+void check_all_taps_unsubscribed() {
+    namespace gf = kiln::gate::functions;
+    CHECK(tap_sub_count(gf::ui::backpackScreen::kStableId, gf::ui::backpackScreen::tap_gridAfterDraw::kTapIndex) == 0);
+    CHECK(tap_sub_count(gf::ui::backpackScreen::kStableId, gf::ui::backpackScreen::tap_gridDrawCall::kTapIndex) == 0);
+    CHECK(tap_sub_count(gf::ui::gridContainerDraw::kStableId, gf::ui::gridContainerDraw::tap_gridAfterDraw::kTapIndex) == 0);
+    CHECK(tap_sub_count(gf::ui::gridContainerDraw::kStableId, gf::ui::gridContainerDraw::tap_gridDrawCall::kTapIndex) == 0);
+    CHECK(tap_sub_count(gf::ui::chestBackpackPane::kStableId, gf::ui::chestBackpackPane::tap_containerReturn::kTapIndex) == 0);
+    CHECK(tap_sub_count(gf::ui::chestBackpackPane::kStableId, gf::ui::chestBackpackPane::tap_containerCall::kTapIndex) == 0);
+    CHECK(tap_sub_count(gf::ui::scrollLayoutEnd::kStableId, gf::ui::scrollLayoutEnd::tap_wheelTarget::kTapIndex) == 0);
+    CHECK(tap_sub_count(gf::ui::scrollLayoutEnd::kStableId, gf::ui::scrollLayoutEnd::tap_inputTarget::kTapIndex) == 0);
+    CHECK(tap_sub_count(gf::ui::backpackScreen::kStableId, gf::ui::backpackScreen::tap_collectSlots::kTapIndex) == 0);
+    CHECK(tap_sub_count(gf::ui::chestBackpackPane::kStableId, gf::ui::chestBackpackPane::tap_collectSlots::kTapIndex) == 0);
+    CHECK(tap_sub_count(gf::ui::chestWindow::kStableId, gf::ui::chestWindow::tap_factoryCollectSlots::kTapIndex) == 0);
+    CHECK(tap_sub_count(gf::ui::chestWindow::kStableId, gf::ui::chestWindow::tap_storageCollectSlots::kTapIndex) == 0);
+    CHECK(tap_sub_count(gf::ui::chestRightPane::kStableId, gf::ui::chestRightPane::tap_storageScrollSize::kTapIndex) == 0);
+    CHECK(tap_sub_count(gf::ui::playerUiUpdate::kStableId, gf::ui::playerUiUpdate::tap_backpackLocalModelFill::kTapIndex) == 0);
 }
 
 void run_wrapped_frame(FakeFrameAndGroup& fg, uint64_t slots = 152, uint8_t group_kind = 0) {
@@ -554,15 +602,15 @@ void run_chest_frame(FakeFrameAndGroup& fg, uint64_t slots = 152, uint8_t group_
     fg.init(slots, group_kind, 8);
     KilnRegisters rc{};
     rc.rbp = reinterpret_cast<uintptr_t>(fg.chest_bp_frame);
-    before_chest_container(rc);
+    trigger_chest_container_call(rc);
 
     KilnRegisters rg{};
     rg.rsp = reinterpret_cast<uintptr_t>(fg.chest_grid_frame);
     rg.rdi = reinterpret_cast<uintptr_t>(fg.group);
-    on_chest_backpack_grid(rg);
-    after_backpack_grid(rg);
+    trigger_chest_grid_begin(rg);
+    trigger_chest_grid_after(rg);
 
-    after_chest_container(rc);
+    trigger_chest_container_return(rc);
 
     if (with_right_pane) {
         // Simulates ChestRightPane calling GridContainerDraw after after_chest_container:
@@ -570,8 +618,8 @@ void run_chest_frame(FakeFrameAndGroup& fg, uint64_t slots = 152, uint8_t group_
         KilnRegisters rright{};
         rright.rsp = reinterpret_cast<uintptr_t>(fg.chest_grid_frame);
         rright.rdi = reinterpret_cast<uintptr_t>(fg.chest_right_group);
-        on_chest_backpack_grid(rright);
-        after_backpack_grid(rright);
+        trigger_chest_grid_begin(rright);
+        trigger_chest_grid_after(rright);
     }
 
     backpack_scroll_after_frame();
@@ -603,7 +651,7 @@ int main() {
     g_test_json_opt = false;
     g_test_env_switch = 1;
     CHECK(backpack_scroll_install());
-    CHECK(g_gf_installs == 4 && kiln::test::installs == 10);
+    CHECK(g_gf_installs == 14 && g_gf_all_checked);
     CHECK(g_last_cap_state == KILN_CAP_AVAILABLE);
 
     // Feature missing / layout check / overlapping hook distance / missing state dir refuse cleanly.
@@ -620,61 +668,66 @@ int main() {
 
     reset_all();
     g_syms["ui/BackpackChestGridAfterDraw"] = g_syms["ui/BackpackChestGridDrawCall"] + 13;  // < 14 bytes
+    rebuild_gf();
     CHECK(!backpack_scroll_install());
-    CHECK(g_gf_installs == 0 && kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+    CHECK(g_gf_installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
 
     reset_all();
     g_syms["ui/BackpackChestContainerReturn"] = g_syms["ui/BackpackChestContainerCall"] + 13;  // < 14 bytes
+    rebuild_gf();
     CHECK(!backpack_scroll_install());
-    CHECK(g_gf_installs == 0 && kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+    CHECK(g_gf_installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
 
     reset_all();
     g_syms["ui/ScrollLayoutWheelTarget"] = g_syms["ui/ScrollLayoutInputTarget"] + 13;  // < 14 bytes
+    rebuild_gf();
     CHECK(!backpack_scroll_install());
-    CHECK(g_gf_installs == 0 && kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+    CHECK(g_gf_installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
 
     reset_all();
     g_consts.erase("ui/bp.inline_cap");
     CHECK(!backpack_scroll_install());
-    CHECK(g_gf_installs == 0 && kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+    CHECK(g_gf_installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
 
     reset_all();
     g_consts.erase("ui/bp.chest_root_node");
     CHECK(!backpack_scroll_install());
-    CHECK(g_gf_installs == 0 && kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+    CHECK(g_gf_installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
 
     reset_all();
     g_fail_state_path = true;
     CHECK(!backpack_scroll_install());
-    CHECK(g_gf_installs == 0 && kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_FAULTED);
+    CHECK(g_gf_installs == 0 && g_last_cap_reason == KILN_CAP_REASON_FAULTED);
 
     // 2. Partial hook failure revokes already-installed subscriptions cleanly and leaves trying empty.
     reset_all();
     g_gf_fail_target = 0x1000;  // 14th/last hook fails
     CHECK(!backpack_scroll_install());
-    CHECK(g_gf_installs == 3 && kiln::test::installs == 10 && kiln::test::revokes == 10);
-    CHECK(tap_sub_count(kiln::gate::functions::ui::backpackScreen::kStableId,
-                        kiln::gate::functions::ui::backpackScreen::tap_gridAfterDraw::kTapIndex) == 0);
-    CHECK(tap_sub_count(kiln::gate::functions::ui::backpackScreen::kStableId,
-                        kiln::gate::functions::ui::backpackScreen::tap_gridDrawCall::kTapIndex) == 0);
-    CHECK(tap_sub_count(kiln::gate::functions::ui::backpackScreen::kStableId,
-                        kiln::gate::functions::ui::backpackScreen::tap_collectSlots::kTapIndex) == 0);
-    CHECK(tap_sub_count(kiln::gate::functions::ui::playerUiUpdate::kStableId,
-                        kiln::gate::functions::ui::playerUiUpdate::tap_backpackLocalModelFill::kTapIndex) == 0);
+    CHECK(g_gf_installs == 13);
+    check_all_taps_unsubscribed();
     CHECK(g_bp.trying.empty());
     CHECK(g_last_cap_state == KILN_CAP_UNAVAILABLE && g_last_cap_reason == KILN_CAP_REASON_FAULTED);
 
-    // 3. Normal install installs every close/downstream hook BEFORE its open/upstream hook, all 14 hooks in.
+    // Partial hook failure midway (7th hook, ScrollLayoutWheelTarget) also rolls back all 6 prior subscriptions cleanly.
+    reset_all();
+    g_gf_fail_target = 0x901b;
+    CHECK(!backpack_scroll_install());
+    CHECK(g_gf_installs == 6);
+    check_all_taps_unsubscribed();
+    CHECK(g_bp.trying.empty());
+
+    // 3. Normal install installs every close/downstream hook BEFORE its open/upstream hook, all 14 hooks in via GF.
     reset_all();
     std::vector<uintptr_t> order;
     static std::vector<uintptr_t>* g_order = &order;
     g_gf_on_install = [](uintptr_t target) { g_order->push_back(target); };
-    kiln::test::on_install = [](uintptr_t target) { g_order->push_back(target); };
     CHECK(backpack_scroll_install());
-    CHECK(g_gf_installs == 4 && kiln::test::installs == 10);
-    CHECK(order.size() == 14 && order[0] == 0x300e && order[1] == 0x3000 && order[2] == 0x800e &&
-          order[3] == 0x8000 && order[4] == 0x701b && order[5] == 0x7000 && order[6] == 0x901b &&
-          order[7] == 0x9000);
+    CHECK(g_gf_installs == 14 && g_gf_all_checked);
+    const std::vector<uintptr_t> expected_order = {
+        0x300e, 0x3000, 0x800e, 0x8000, 0x701b, 0x7000, 0x901b,
+        0x9000, 0x2000, 0x4000, 0x5000, 0x6000, 0xa000, 0x1000,
+    };
+    CHECK(order == expected_order);
     CHECK(g_last_cap_state == KILN_CAP_AVAILABLE);
 
     // 4. Vector growth hooks: vanilla (<=128) vs expanded (>128), allocate + free through vtable with 0 leaks.
@@ -697,11 +750,19 @@ int main() {
         uintptr_t filt_alloc = 0;
         std::memcpy(&filt_alloc, fg.filtered + 0x20, 8);
         CHECK(filt_alloc == 0);
-        for (uint8_t* vec : {fg.chest_filtered, fg.factory_filtered, fg.storage_filtered}) {
-            r.rdx = reinterpret_cast<uintptr_t>(vec);
-            before_backpack_collection(r);
+        const struct {
+            uint8_t* vec;
+            void (*trigger)(KilnRegisters&);
+        } extra_collectors[] = {
+            {fg.chest_filtered, &trigger_chest_collect},
+            {fg.factory_filtered, &trigger_factory_collect},
+            {fg.storage_filtered, &trigger_storage_collect},
+        };
+        for (const auto& ec : extra_collectors) {
+            r.rdx = reinterpret_cast<uintptr_t>(ec.vec);
+            ec.trigger(r);
             uintptr_t vec_alloc = 0;
-            std::memcpy(&vec_alloc, vec + 0x20, 8);
+            std::memcpy(&vec_alloc, ec.vec + 0x20, 8);
             CHECK(vec_alloc == 0);
         }
 
@@ -720,11 +781,11 @@ int main() {
         std::memcpy(&filt_alloc, fg.filtered + 0x20, 8);
         std::memcpy(&model_grow_after, fg.model + 0x20, 8);
         CHECK(filt_alloc == idx_alloc && model_grow_after == model_grow_before);
-        for (uint8_t* vec : {fg.chest_filtered, fg.factory_filtered, fg.storage_filtered}) {
-            r.rdx = reinterpret_cast<uintptr_t>(vec);
-            before_backpack_collection(r);
+        for (const auto& ec : extra_collectors) {
+            r.rdx = reinterpret_cast<uintptr_t>(ec.vec);
+            ec.trigger(r);
             uintptr_t vec_alloc = 0;
-            std::memcpy(&vec_alloc, vec + 0x20, 8);
+            std::memcpy(&vec_alloc, ec.vec + 0x20, 8);
             CHECK(vec_alloc == idx_alloc);
         }
 
@@ -831,8 +892,8 @@ int main() {
             KilnRegisters r_no_container{};
             r_no_container.rsp = reinterpret_cast<uintptr_t>(fg.chest_grid_frame);
             r_no_container.rdi = reinterpret_cast<uintptr_t>(fg.group);
-            on_chest_backpack_grid(r_no_container);  // no before_chest_container -> chest_root_node null
-            after_backpack_grid(r_no_container);
+            trigger_chest_grid_begin(r_no_container);  // no before_chest_container -> chest_root_node null
+            trigger_chest_grid_after(r_no_container);
         }
         g_test_screen.ui_state = KILN_UI_STATE_PLAY;
         g_test_screen.hud_screen = 9;
@@ -984,7 +1045,7 @@ int main() {
     CHECK(!backpack_scroll_install());
     g_build_sha = "build-2";
     CHECK(backpack_scroll_install());
-    CHECK(!off_exists() && g_gf_installs == 4 && kiln::test::installs == 10);
+    CHECK(!off_exists() && g_gf_installs == 14 && g_gf_all_checked);
 
     // 12. Failed deletion at trial end is cleared cleanly by backpack_scroll_exit() on orderly unload.
     reset_all();
@@ -1053,12 +1114,12 @@ int main() {
         std::memcpy(fg.storage_frame + 0x820 + 0x08, &sn, sizeof sn);
         KilnRegisters rs{};
         rs.rbp = reinterpret_cast<uintptr_t>(fg.storage_frame);
-        on_storage_scroll_size(rs);
+        trigger_storage_scroll_size(rs);
         CHECK(storage_outer.fixed_h == -1.0f && !g_bp.storage_capped_frame);  // 64-slot chest untouched
 
         fg.init(56, 1, 8, 128, 64.0f);
         std::memcpy(fg.storage_frame + 0x820 + 0x08, &sn, sizeof sn);
-        on_storage_scroll_size(rs);
+        trigger_storage_scroll_size(rs);
         CHECK(storage_outer.fixed_h == 704.0f && g_bp.storage_capped_frame);  // 128-slot chest capped cleanly
         // Even with <=56 vanilla backpack, storage_capped_frame enables dual-pane wheel isolation on StorageChest!
         alignas(16) uint8_t right_layout[0x100]{};
@@ -1067,7 +1128,7 @@ int main() {
         KilnRegisters rw{};
         rw.rdi = reinterpret_cast<uintptr_t>(right_layout);
         rw.rdx = reinterpret_cast<uintptr_t>(&layer_node);
-        on_scroll_wheel_target(rw);
+        trigger_scroll_wheel_target(rw);
         CHECK(rw.rdx == reinterpret_cast<uintptr_t>(&storage_outer));
         backpack_scroll_after_frame();
         CHECK(!g_bp.storage_capped_frame);
@@ -1101,9 +1162,9 @@ int main() {
             rs.rdi = reinterpret_cast<uintptr_t>(layout);
             rs.rbx = reinterpret_cast<uintptr_t>(s_layer_root_frame);
             rs.rdx = reinterpret_cast<uintptr_t>(&s_layer_root_node);
-            on_scroll_input_target(rs);
+            trigger_scroll_input_target(rs);
             CHECK(rs.rbx == reinterpret_cast<uintptr_t>(layout));  // Right-Stick & keys use Backpack outer frame
-            on_scroll_wheel_target(rs);
+            trigger_scroll_wheel_target(rs);
             CHECK(rs.rdx == reinterpret_cast<uintptr_t>(&g_view_node));  // Wheel uses Backpack outer node
             s_left_end_checked = true;
         };
@@ -1112,13 +1173,13 @@ int main() {
         fg.init(152, 1, 8);
         KilnRegisters rc{};
         rc.rbp = reinterpret_cast<uintptr_t>(fg.chest_bp_frame);
-        before_chest_container(rc);
+        trigger_chest_container_call(rc);
         KilnRegisters rg{};
         rg.rsp = reinterpret_cast<uintptr_t>(fg.chest_grid_frame);
         rg.rdi = reinterpret_cast<uintptr_t>(fg.group);
-        on_chest_backpack_grid(rg);
-        after_backpack_grid(rg);
-        after_chest_container(rc);
+        trigger_chest_grid_begin(rg);
+        trigger_chest_grid_after(rg);
+        trigger_chest_container_return(rc);
         CHECK(s_left_end_checked);
         CHECK(g_bp.active_chest_layout == 0);
         CHECK(g_bp.chest_wrapped_frame);
@@ -1129,7 +1190,7 @@ int main() {
         g_bp.active_chest_layout = reinterpret_cast<uintptr_t>(null_layout);
         r_bad.rdi = g_bp.active_chest_layout;
         r_bad.rbx = reinterpret_cast<uintptr_t>(s_layer_root_frame);
-        on_scroll_input_target(r_bad);
+        trigger_scroll_input_target(r_bad);
         CHECK(r_bad.rbx == reinterpret_cast<uintptr_t>(s_layer_root_frame));
         g_bp.active_chest_layout = 0;
 
@@ -1141,9 +1202,9 @@ int main() {
         rr.rdi = reinterpret_cast<uintptr_t>(right_layout);
         rr.rbx = reinterpret_cast<uintptr_t>(s_layer_root_frame);
         rr.rdx = reinterpret_cast<uintptr_t>(&s_layer_root_node);
-        on_scroll_input_target(rr);
+        trigger_scroll_input_target(rr);
         CHECK(rr.rbx == reinterpret_cast<uintptr_t>(s_layer_root_frame));
-        on_scroll_wheel_target(rr);
+        trigger_scroll_wheel_target(rr);
         CHECK(rr.rdx == reinterpret_cast<uintptr_t>(&s_right_outer_node));
 
         // Hovered-pane hit-testing between left Backpack and right Chest panes is strictly disjoint:
@@ -1174,7 +1235,7 @@ int main() {
         KilnRegisters rv{};
         rv.rdi = reinterpret_cast<uintptr_t>(right_layout);
         rv.rdx = reinterpret_cast<uintptr_t>(&s_layer_root_node);
-        on_scroll_wheel_target(rv);
+        trigger_scroll_wheel_target(rv);
         CHECK(rv.rdx == reinterpret_cast<uintptr_t>(&s_layer_root_node));
     }
 
@@ -1203,6 +1264,7 @@ int main() {
     backpack_scroll_test_reset();
     g_gf_fakes.clear();
     g_gf_core.reset();
+    kiln::gate::functions::bind(nullptr);
 
     std::printf("backpack_scroll_host_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

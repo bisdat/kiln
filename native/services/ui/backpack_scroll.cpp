@@ -49,7 +49,6 @@
 #include "chat_setting.h"
 #include "game_functions/ui.g.h"
 #include "kiln_game_enum.hpp"
-#include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
 #include "theme.h"
 #include "ui.h"
@@ -83,18 +82,47 @@ static_assert(std::is_trivially_destructible_v<AllocatorRuntime>);
 struct BackpackSubs {
     kiln::gate::functions::Subscription close;
     kiln::gate::functions::Subscription open;
+    kiln::gate::functions::Subscription chest_close;
+    kiln::gate::functions::Subscription chest_open;
+    kiln::gate::functions::Subscription chest_container_return;
+    kiln::gate::functions::Subscription chest_container_call;
+    kiln::gate::functions::Subscription scroll_wheel_target;
+    kiln::gate::functions::Subscription scroll_input_target;
     kiln::gate::functions::Subscription collect;
+    kiln::gate::functions::Subscription chest_collect;
+    kiln::gate::functions::Subscription factory_collect;
+    kiln::gate::functions::Subscription storage_collect;
+    kiln::gate::functions::Subscription storage_size;
     kiln::gate::functions::Subscription model;
+
+    // Tear down in exact reverse install order (upstream/open hooks first, close/downstream hooks last).
+    void reset() noexcept {
+        model.reset();
+        storage_size.reset();
+        storage_collect.reset();
+        factory_collect.reset();
+        chest_collect.reset();
+        collect.reset();
+        scroll_input_target.reset();
+        scroll_wheel_target.reset();
+        chest_container_call.reset();
+        chest_container_return.reset();
+        chest_open.reset();
+        chest_close.reset();
+        open.reset();
+        close.reset();
+    }
 };
 BackpackSubs& bp_subs() {
     static auto* s = new BackpackSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
     return *s;
 }
 const KilnGateFunctionsApi* bp_gf_api() noexcept {
+    if (const auto* t = kiln::gate::functions::bound()) return t;
     if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
-        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+        return kiln::gate::functions::bind_from(g_api);
     }
-    return kiln::gate::functions::bound();
+    return nullptr;
 }
 
 struct BackpackState {
@@ -108,11 +136,6 @@ struct BackpackState {
     backpack_scroll::BackpackScreens screens{};
     std::atomic<bool> screens_read{false};
 
-    // New origin/main mid hooks (pending migration onto gameFunctions in follow-up commit).
-    kiln::MidHook2 chest_collect_hook, factory_collect_hook, storage_collect_hook;
-    kiln::MidHook2 chest_container_call_hook, chest_container_return_hook;
-    kiln::MidHook2 chest_open_hook, chest_close_hook;
-    kiln::MidHook2 scroll_input_target_hook, scroll_wheel_target_hook, storage_size_hook;
     std::atomic<bool> on{false};
     bool broken = false;
     menu_scroll::Pair pair{};
@@ -613,16 +636,11 @@ void before_local_inventory_model(const kiln::gate::functions::ui::playerUiUpdat
     seh_arm_model_vectors(model);
 }
 
-void before_backpack_collection_gf(const kiln::gate::functions::ui::backpackScreen::tap_collectSlots::Event& ev) {
-    const uintptr_t model_ptr = reinterpret_cast<uintptr_t>(ev.model);
-    const uintptr_t out_vec_ptr = reinterpret_cast<uintptr_t>(ev.stackVec);
+void before_backpack_collection_impl(const void* model, void* stack_vec) {
+    const uintptr_t model_ptr = reinterpret_cast<uintptr_t>(model);
+    const uintptr_t out_vec_ptr = reinterpret_cast<uintptr_t>(stack_vec);
     if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !model_ptr || !out_vec_ptr) return;
     seh_arm_collection_vector(model_ptr, out_vec_ptr);
-}
-
-void before_backpack_collection(KilnRegisters& r) {
-    if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !r.rcx || !r.rdx) return;
-    seh_arm_collection_vector(r.rcx, r.rdx);
 }
 
 void on_backpack_grid(const kiln::gate::functions::ui::backpackScreen::tap_gridDrawCall::Event& ev) {
@@ -638,7 +656,7 @@ void on_backpack_grid(const kiln::gate::functions::ui::backpackScreen::tap_gridD
     wrap_grid_scroll(in, false);
 }
 
-void before_chest_container(KilnRegisters& r) {
+void before_chest_container(const kiln::gate::functions::ui::chestBackpackPane::tap_containerCall::Event& ev) {
     g_bp.chest_root_node = nullptr;
     if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !g_bp.screens_read.load(std::memory_order_acquire))
         return;
@@ -648,33 +666,37 @@ void before_chest_container(KilnRegisters& r) {
         !backpack_scroll::is_chest_screen(g_bp.screens, screen.hud_screen))
         return;
     void* root = nullptr;
-    if (seh_read_ptr(r.rbp, g_bp.layout.chest_root_node, &root) && reinterpret_cast<uintptr_t>(root) >= kMinUserAddr)
+    if (seh_read_ptr(reinterpret_cast<uintptr_t>(ev.frameBase), g_bp.layout.chest_root_node, &root) &&
+        reinterpret_cast<uintptr_t>(root) >= kMinUserAddr)
         g_bp.chest_root_node = root;
 }
 
-void after_chest_container(KilnRegisters&) {
+void after_chest_container(const kiln::gate::functions::ui::chestBackpackPane::tap_containerReturn::Event&) {
     g_bp.chest_root_node = nullptr;
     g_bp.active_chest_layout = 0;
 }
 
-void on_chest_backpack_grid(KilnRegisters& r) {
-    if (!g_bp.chest_root_node || !ready_for_grid_wrap(true) || !r.rsp || !r.rdi) return;
+void on_chest_backpack_grid(const kiln::gate::functions::ui::gridContainerDraw::tap_gridDrawCall::Event& ev) {
+    const uintptr_t rsp = reinterpret_cast<uintptr_t>(ev.stackPtr);
+    const uintptr_t rdi = reinterpret_cast<uintptr_t>(ev.groupDesc);
+    if (!g_bp.chest_root_node || !ready_for_grid_wrap(true) || !rsp || !rdi) return;
     GridInputs in{};
-    if (!seh_read_grid_inputs(0, 0, g_bp.chest_root_node, r.rsp, g_bp.layout.chest_grid_node, r.rdi, 0, false, &in))
+    if (!seh_read_grid_inputs(0, 0, g_bp.chest_root_node, rsp, g_bp.layout.chest_grid_node, rdi, 0, false, &in))
         return;
     wrap_grid_scroll(in, true);
 }
 
-void on_scroll_input_target(KilnRegisters& r) {
+void on_scroll_input_target(kiln::gate::functions::ui::scrollLayoutEnd::tap_inputTarget::ModifyEvent& ev) {
     if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken) return;
-    if (!g_bp.active_chest_layout || r.rdi != g_bp.active_chest_layout) return;
+    const uintptr_t layout = reinterpret_cast<uintptr_t>(ev.layout);
+    if (!g_bp.active_chest_layout || layout != g_bp.active_chest_layout) return;
     if (g_bp.frame.node != sizeof(void*)) return;
     void* outer = nullptr;
-    if (seh_read_ptr(r.rdi, g_bp.frame.node, &outer) && reinterpret_cast<uintptr_t>(outer) >= kMinUserAddr)
-        r.rbx = r.rdi;
+    if (seh_read_ptr(layout, g_bp.frame.node, &outer) && reinterpret_cast<uintptr_t>(outer) >= kMinUserAddr)
+        ev.inputFrame = ev.layout;
 }
 
-void on_scroll_wheel_target(KilnRegisters& r) {
+void on_scroll_wheel_target(kiln::gate::functions::ui::scrollLayoutEnd::tap_wheelTarget::ModifyEvent& ev) {
     if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !g_bp.screens_read.load(std::memory_order_acquire))
         return;
     KilnUiScreen screen{};
@@ -684,11 +706,12 @@ void on_scroll_wheel_target(KilnRegisters& r) {
                                                 g_bp.chest_wrapped_frame || g_bp.storage_capped_frame))
         return;
     void* outer = nullptr;
-    if (seh_read_ptr(r.rdi, g_bp.frame.node, &outer) && reinterpret_cast<uintptr_t>(outer) >= kMinUserAddr)
-        r.rdx = reinterpret_cast<uintptr_t>(outer);
+    if (seh_read_ptr(reinterpret_cast<uintptr_t>(ev.layout), g_bp.frame.node, &outer) &&
+        reinterpret_cast<uintptr_t>(outer) >= kMinUserAddr)
+        ev.wheelNode = outer;
 }
 
-void on_storage_scroll_size(KilnRegisters& r) {
+void on_storage_scroll_size(const kiln::gate::functions::ui::chestRightPane::tap_storageScrollSize::Event& ev) {
     if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !g_bp.screens_read.load(std::memory_order_acquire))
         return;
     KilnUiScreen screen{};
@@ -698,7 +721,7 @@ void on_storage_scroll_size(KilnRegisters& r) {
         return;
     GridInputs in{};
     void* node = nullptr;
-    if (!seh_read_storage_pane(r.rbp, &in, &node) || !node) return;
+    if (!seh_read_storage_pane(reinterpret_cast<uintptr_t>(ev.frameBase), &in, &node) || !node) return;
     const float canvas_h = scale_now(0.0f, 0.0f, 1.0f).canvas_height;
     const backpack_scroll::Viewport vp =
         backpack_scroll::compute_chest_viewport(g_bp.layout, in.group_kind, in.slots, in.columns, in.cell_size,
@@ -730,12 +753,6 @@ void after_backpack_grid_impl() {
     }
 }
 
-void after_backpack_grid_gf(const kiln::gate::functions::ui::backpackScreen::tap_gridAfterDraw::Event&) {
-    after_backpack_grid_impl();
-}
-
-void after_backpack_grid(KilnRegisters&) { after_backpack_grid_impl(); }
-
 void KILN_CALL on_world(const KilnWorldEvent* e, void*) {
     if (!e || e->size < offsetof(KilnWorldEvent, event) + sizeof(e->event) || e->event != KILN_WORLD_STOPPING) return;
     std::lock_guard lk(g_bp.guard_mu);
@@ -757,21 +774,7 @@ std::string state_dir() {
 #ifndef _WIN32
 // Host-test helper: resets module state between isolated test cases (never compiled into Windows DLLs).
 void backpack_scroll_test_reset() {
-    auto& subs = bp_subs();
-    subs.model.reset();
-    g_bp.storage_size_hook = {};
-    g_bp.storage_collect_hook = {};
-    g_bp.factory_collect_hook = {};
-    g_bp.chest_collect_hook = {};
-    subs.collect.reset();
-    g_bp.scroll_input_target_hook = {};
-    g_bp.scroll_wheel_target_hook = {};
-    g_bp.chest_container_call_hook = {};
-    g_bp.chest_container_return_hook = {};
-    g_bp.chest_open_hook = {};
-    g_bp.chest_close_hook = {};
-    subs.open.reset();
-    subs.close.reset();
+    bp_subs().reset();
     g_bp.on.store(false);
     g_bp.broken = false;
     g_bp.pair = {};
@@ -828,27 +831,27 @@ bool backpack_scroll_install() {
     const KilnGateFunctionsApi* gf_api = bp_gf_api();
     const uintptr_t begin = gf::ui::backpackScreen::tap_gridDrawCall::address(gf_api);
     const uintptr_t end = gf::ui::backpackScreen::tap_gridAfterDraw::address(gf_api);
+    const uintptr_t cont_call = gf::ui::chestBackpackPane::tap_containerCall::address(gf_api);
+    const uintptr_t cont_ret = gf::ui::chestBackpackPane::tap_containerReturn::address(gf_api);
+    const uintptr_t chest_begin = gf::ui::gridContainerDraw::tap_gridDrawCall::address(gf_api);
+    const uintptr_t chest_end = gf::ui::gridContainerDraw::tap_gridAfterDraw::address(gf_api);
+    const uintptr_t scroll_input = gf::ui::scrollLayoutEnd::tap_inputTarget::address(gf_api);
+    const uintptr_t scroll_wheel = gf::ui::scrollLayoutEnd::tap_wheelTarget::address(gf_api);
     const uintptr_t state_nop_addr = gf::ui::stateNop::address(gf_api);
     g_bp.state_nop = reinterpret_cast<void*>(state_nop_addr);
-    uintptr_t chest_collect = 0, factory_collect = 0, storage_collect = 0;
-    uintptr_t cont_call = 0, cont_ret = 0, chest_begin = 0, chest_end = 0;
-    uintptr_t scroll_input = 0, scroll_wheel = 0, storage_size = 0;
     const bool syms_ok = begin != 0 && end != 0 && end >= begin + 14 && end - begin <= 32 &&
                          gf::ui::playerUiUpdate::tap_backpackLocalModelFill::is_resolved(gf_api) &&
                          gf::ui::backpackScreen::tap_collectSlots::is_resolved(gf_api) &&
-                         sym("ui/BackpackChestCollectSlots", &chest_collect) &&
-                         sym("ui/EntityChestFactoryCollectSlots", &factory_collect) &&
-                         sym("ui/EntityChestStorageCollectSlots", &storage_collect) &&
-                         sym("ui/BackpackChestContainerCall", &cont_call) &&
-                         sym("ui/BackpackChestContainerReturn", &cont_ret) &&
+                         gf::ui::chestBackpackPane::tap_collectSlots::is_resolved(gf_api) &&
+                         gf::ui::chestWindow::tap_factoryCollectSlots::is_resolved(gf_api) &&
+                         gf::ui::chestWindow::tap_storageCollectSlots::is_resolved(gf_api) &&
+                         cont_call != 0 && cont_ret != 0 &&
                          cont_ret >= cont_call + 14 && cont_ret - cont_call <= 64 &&
-                         sym("ui/BackpackChestGridDrawCall", &chest_begin) &&
-                         sym("ui/BackpackChestGridAfterDraw", &chest_end) &&
+                         chest_begin != 0 && chest_end != 0 &&
                          chest_end >= chest_begin + 14 && chest_end - chest_begin <= 32 &&
-                         sym("ui/ScrollLayoutInputTarget", &scroll_input) &&
-                         sym("ui/ScrollLayoutWheelTarget", &scroll_wheel) &&
+                         scroll_input != 0 && scroll_wheel != 0 &&
                          scroll_wheel >= scroll_input + 14 && scroll_wheel - scroll_input <= 64 &&
-                         sym("ui/ChestStorageScrollSize", &storage_size) &&
+                         gf::ui::chestRightPane::tap_storageScrollSize::is_resolved(gf_api) &&
                          gf::ui::nodeFixedHeight::is_resolved(gf_api) &&
                          gf::ui::scrollLayoutBegin::is_resolved(gf_api) && gf::ui::scrollLayoutEnd::is_resolved(gf_api) &&
                          gf::ui::scrollLayoutSpeed::is_resolved(gf_api) && gf::ui::scrollLayoutSetSpeed::is_resolved(gf_api) &&
@@ -930,76 +933,116 @@ bool backpack_scroll_install() {
     g_bp.tagged_allocator = reinterpret_cast<uintptr_t>(&g_alloc.obj) | g_bp.layout.alloc_tag;
 
     // Install close/downstream hooks before open/upstream hooks so no mid-hook patch ever overlaps a downstream target.
-    auto close_sub = gf::ui::backpackScreen::tap_gridAfterDraw::observe(
-        gf_api, g_owner, &after_backpack_grid_gf, 0, KILN_GF_SUB_CHECKED, "ui/BackpackGridAfterDraw");
-    gf::Subscription open_sub, collect_sub, model_sub;
-    bool hooks_ok = static_cast<bool>(close_sub);
+    BackpackSubs staged{};
+    staged.close = gf::ui::backpackScreen::tap_gridAfterDraw::observe(
+        gf_api, g_owner, [](const gf::ui::backpackScreen::tap_gridAfterDraw::Event&) { after_backpack_grid_impl(); },
+        0, KILN_GF_SUB_CHECKED, "ui/BackpackGridAfterDraw");
+    bool hooks_ok = static_cast<bool>(staged.close);
     if (hooks_ok) {
-        open_sub = gf::ui::backpackScreen::tap_gridDrawCall::observe(
+        staged.open = gf::ui::backpackScreen::tap_gridDrawCall::observe(
             gf_api, g_owner, &on_backpack_grid, 0, KILN_GF_SUB_CHECKED, "ui/BackpackGridDrawCall");
-        hooks_ok = static_cast<bool>(open_sub);
+        hooks_ok = static_cast<bool>(staged.open);
     }
     if (hooks_ok) {
-        hooks_ok =
-            g_bp.chest_close_hook.install_checked(g_api, g_owner, chest_end, &after_backpack_grid,
-                                                  "ui/BackpackChestGridAfterDraw") &&
-            g_bp.chest_open_hook.install_checked(g_api, g_owner, chest_begin, &on_chest_backpack_grid,
-                                                 "ui/BackpackChestGridDrawCall") &&
-            g_bp.chest_container_return_hook.install_checked(g_api, g_owner, cont_ret, &after_chest_container,
-                                                             "ui/BackpackChestContainerReturn") &&
-            g_bp.chest_container_call_hook.install_checked(g_api, g_owner, cont_call, &before_chest_container,
-                                                           "ui/BackpackChestContainerCall") &&
-            g_bp.scroll_wheel_target_hook.install_checked(g_api, g_owner, scroll_wheel, &on_scroll_wheel_target,
-                                                          "ui/ScrollLayoutWheelTarget") &&
-            g_bp.scroll_input_target_hook.install_checked(g_api, g_owner, scroll_input, &on_scroll_input_target,
-                                                          "ui/ScrollLayoutInputTarget");
+        staged.chest_close = gf::ui::gridContainerDraw::tap_gridAfterDraw::observe(
+            gf_api, g_owner,
+            [](const gf::ui::gridContainerDraw::tap_gridAfterDraw::Event&) { after_backpack_grid_impl(); },
+            0, KILN_GF_SUB_CHECKED, "ui/BackpackChestGridAfterDraw");
+        hooks_ok = static_cast<bool>(staged.chest_close);
     }
     if (hooks_ok) {
-        collect_sub = gf::ui::backpackScreen::tap_collectSlots::observe(
-            gf_api, g_owner, &before_backpack_collection_gf, 0, KILN_GF_SUB_CHECKED, "ui/BackpackCollectSlots");
-        hooks_ok = static_cast<bool>(collect_sub);
+        staged.chest_open = gf::ui::gridContainerDraw::tap_gridDrawCall::observe(
+            gf_api, g_owner, &on_chest_backpack_grid, 0, KILN_GF_SUB_CHECKED, "ui/BackpackChestGridDrawCall");
+        hooks_ok = static_cast<bool>(staged.chest_open);
     }
     if (hooks_ok) {
-        hooks_ok =
-            g_bp.chest_collect_hook.install_checked(g_api, g_owner, chest_collect, &before_backpack_collection,
-                                                    "ui/BackpackChestCollectSlots") &&
-            g_bp.factory_collect_hook.install_checked(g_api, g_owner, factory_collect, &before_backpack_collection,
-                                                      "ui/EntityChestFactoryCollectSlots") &&
-            g_bp.storage_collect_hook.install_checked(g_api, g_owner, storage_collect, &before_backpack_collection,
-                                                      "ui/EntityChestStorageCollectSlots") &&
-            g_bp.storage_size_hook.install_checked(g_api, g_owner, storage_size, &on_storage_scroll_size,
-                                                   "ui/ChestStorageScrollSize");
+        staged.chest_container_return = gf::ui::chestBackpackPane::tap_containerReturn::observe(
+            gf_api, g_owner, &after_chest_container, 0, KILN_GF_SUB_CHECKED, "ui/BackpackChestContainerReturn");
+        hooks_ok = static_cast<bool>(staged.chest_container_return);
     }
     if (hooks_ok) {
-        model_sub = gf::ui::playerUiUpdate::tap_backpackLocalModelFill::observe(
+        staged.chest_container_call = gf::ui::chestBackpackPane::tap_containerCall::observe(
+            gf_api, g_owner, &before_chest_container, 0, KILN_GF_SUB_CHECKED, "ui/BackpackChestContainerCall");
+        hooks_ok = static_cast<bool>(staged.chest_container_call);
+    }
+    if (hooks_ok) {
+        staged.scroll_wheel_target = gf::ui::scrollLayoutEnd::tap_wheelTarget::modify(
+            gf_api, g_owner, &on_scroll_wheel_target, 0, KILN_GF_SUB_CHECKED, "ui/ScrollLayoutWheelTarget");
+        hooks_ok = static_cast<bool>(staged.scroll_wheel_target);
+    }
+    if (hooks_ok) {
+        staged.scroll_input_target = gf::ui::scrollLayoutEnd::tap_inputTarget::modify(
+            gf_api, g_owner, &on_scroll_input_target, 0, KILN_GF_SUB_CHECKED, "ui/ScrollLayoutInputTarget");
+        hooks_ok = static_cast<bool>(staged.scroll_input_target);
+    }
+    if (hooks_ok) {
+        staged.collect = gf::ui::backpackScreen::tap_collectSlots::observe(
+            gf_api, g_owner,
+            [](const gf::ui::backpackScreen::tap_collectSlots::Event& ev) {
+                before_backpack_collection_impl(ev.model, ev.stackVec);
+            },
+            0, KILN_GF_SUB_CHECKED, "ui/BackpackCollectSlots");
+        hooks_ok = static_cast<bool>(staged.collect);
+    }
+    if (hooks_ok) {
+        staged.chest_collect = gf::ui::chestBackpackPane::tap_collectSlots::observe(
+            gf_api, g_owner,
+            [](const gf::ui::chestBackpackPane::tap_collectSlots::Event& ev) {
+                before_backpack_collection_impl(ev.model, ev.stackVec);
+            },
+            0, KILN_GF_SUB_CHECKED, "ui/BackpackChestCollectSlots");
+        hooks_ok = static_cast<bool>(staged.chest_collect);
+    }
+    if (hooks_ok) {
+        staged.factory_collect = gf::ui::chestWindow::tap_factoryCollectSlots::observe(
+            gf_api, g_owner,
+            [](const gf::ui::chestWindow::tap_factoryCollectSlots::Event& ev) {
+                before_backpack_collection_impl(ev.model, ev.stackVec);
+            },
+            0, KILN_GF_SUB_CHECKED, "ui/EntityChestFactoryCollectSlots");
+        hooks_ok = static_cast<bool>(staged.factory_collect);
+    }
+    if (hooks_ok) {
+        staged.storage_collect = gf::ui::chestWindow::tap_storageCollectSlots::observe(
+            gf_api, g_owner,
+            [](const gf::ui::chestWindow::tap_storageCollectSlots::Event& ev) {
+                before_backpack_collection_impl(ev.model, ev.stackVec);
+            },
+            0, KILN_GF_SUB_CHECKED, "ui/EntityChestStorageCollectSlots");
+        hooks_ok = static_cast<bool>(staged.storage_collect);
+    }
+    if (hooks_ok) {
+        staged.storage_size = gf::ui::chestRightPane::tap_storageScrollSize::observe(
+            gf_api, g_owner, &on_storage_scroll_size, 0, KILN_GF_SUB_CHECKED, "ui/ChestStorageScrollSize");
+        hooks_ok = static_cast<bool>(staged.storage_size);
+    }
+    if (hooks_ok) {
+        staged.model = gf::ui::playerUiUpdate::tap_backpackLocalModelFill::observe(
             gf_api, g_owner, &before_local_inventory_model, 0, KILN_GF_SUB_CHECKED, "ui/BackpackLocalModelFill");
-        hooks_ok = static_cast<bool>(model_sub);
+        hooks_ok = static_cast<bool>(staged.model);
     }
     if (!hooks_ok) {
-        model_sub.reset();
-        g_bp.storage_size_hook = {};
-        g_bp.storage_collect_hook = {};
-        g_bp.factory_collect_hook = {};
-        g_bp.chest_collect_hook = {};
-        collect_sub.reset();
-        g_bp.scroll_input_target_hook = {};
-        g_bp.scroll_wheel_target_hook = {};
-        g_bp.chest_container_call_hook = {};
-        g_bp.chest_container_return_hook = {};
-        g_bp.chest_open_hook = {};
-        g_bp.chest_close_hook = {};
-        open_sub.reset();
-        close_sub.reset();
+        staged.reset();
         g_bp.trying.clear();
         logf(KILN_LOG_WARN, "ui: native backpack scrolling could not install its hooks");
         report(KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, "its hooks could not be installed");
         return false;
     }
     auto& subs = bp_subs();
-    subs.close = std::move(close_sub);
-    subs.open = std::move(open_sub);
-    subs.collect = std::move(collect_sub);
-    subs.model = std::move(model_sub);
+    subs.close = std::move(staged.close);
+    subs.open = std::move(staged.open);
+    subs.chest_close = std::move(staged.chest_close);
+    subs.chest_open = std::move(staged.chest_open);
+    subs.chest_container_return = std::move(staged.chest_container_return);
+    subs.chest_container_call = std::move(staged.chest_container_call);
+    subs.scroll_wheel_target = std::move(staged.scroll_wheel_target);
+    subs.scroll_input_target = std::move(staged.scroll_input_target);
+    subs.collect = std::move(staged.collect);
+    subs.chest_collect = std::move(staged.chest_collect);
+    subs.factory_collect = std::move(staged.factory_collect);
+    subs.storage_collect = std::move(staged.storage_collect);
+    subs.storage_size = std::move(staged.storage_size);
+    subs.model = std::move(staged.model);
 
     KilnHandle world_sub = 0;
     if (g_api->subscribe_world(g_owner, &on_world, nullptr, &world_sub) != KILN_OK)

@@ -435,7 +435,7 @@ void on_io_create_override(gf::assets::asyncIoCreate::OverrideEvent& ev) {
     auto* cfg = static_cast<IoCfg*>(ev.cfg);
     // Only the resource service's queue lists the kfc containers (paths ending in _000.dat ...).
     bool kfc = false;
-    if (cfg && cfg->paths && cfg->count > 0 && cfg->count < 4096 && !g_container_utf8.empty()) {
+    if (cfg && cfg->paths && cfg->count > 0 && cfg->count < 4096 && !g_container_utf8.empty() && cfg->paths[0].ptr) {
         std::string first(cfg->paths[0].ptr, cfg->paths[0].len);
         kfc = first.size() > 8 && first.compare(first.size() - 8, 8, "_000.dat") == 0;
     }
@@ -444,7 +444,10 @@ void on_io_create_override(gf::assets::asyncIoCreate::OverrideEvent& ev) {
         return;
     }
     g_game_containers.clear();
-    for (uint64_t i = 0; i < cfg->count; ++i) g_game_containers.emplace_back(cfg->paths[i].ptr, cfg->paths[i].len);
+    for (uint64_t i = 0; i < cfg->count; ++i) {
+        if (cfg->paths[i].ptr) g_game_containers.emplace_back(cfg->paths[i].ptr, cfg->paths[i].len);
+        else g_game_containers.emplace_back();
+    }
     std::vector<IoPath> paths(cfg->paths, cfg->paths + cfg->count);
     paths.push_back({g_container_utf8.c_str(), g_container_utf8.size()});
     IoPath* const old_paths = cfg->paths;

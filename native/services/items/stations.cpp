@@ -1822,6 +1822,7 @@ struct PreviewFetchRead {
 };
 struct PreviewTakeFrame {
     void* tx = nullptr;
+    void* result_out = nullptr;
     PreviewFetchRead read{};
     PreviewFetchRead* saved_fetch = nullptr;
 };
@@ -1829,6 +1830,7 @@ struct PreviewTakeStack {
     PreviewTakeFrame frames[8]{};
     uint32_t depth = 0;
     uint32_t overflow = 0;
+    PreviewFetchRead* overflow_saved_fetch = nullptr;
 };
 thread_local PreviewFetchRead* t_preview_fetch = nullptr;
 thread_local PreviewTakeStack t_preview_take_stack;
@@ -1855,11 +1857,16 @@ void hk_preview_fetch(gf::items::inventoryPageFetch::AfterEvent& ev) {
 void hk_preview_take_before(gf::gems::payMaterial::BeforeEvent& ev) {
     if (ev.cancelled()) return;
     if (t_preview_take_stack.overflow > 0 || t_preview_take_stack.depth >= 8) {
+        if (t_preview_take_stack.overflow == 0) {
+            t_preview_take_stack.overflow_saved_fetch = t_preview_fetch;
+            t_preview_fetch = nullptr;
+        }
         ++t_preview_take_stack.overflow;
         return;
     }
     PreviewTakeFrame* const f = &t_preview_take_stack.frames[t_preview_take_stack.depth++];
     f->tx = ev.tx;
+    f->result_out = ev.resultOut;
     f->read = PreviewFetchRead{ev.tx, 0, nullptr, ev.tx != nullptr && t_preview.tx == ev.tx};
     f->saved_fetch = t_preview_fetch;
     t_preview_fetch = f->read.active ? &f->read : nullptr;
@@ -1869,10 +1876,15 @@ void hk_preview_take_before(gf::gems::payMaterial::BeforeEvent& ev) {
 void hk_preview_take_after(gf::gems::payMaterial::AfterEvent& ev) {
     if (t_preview_take_stack.overflow > 0) {
         --t_preview_take_stack.overflow;
+        if (t_preview_take_stack.overflow == 0) {
+            t_preview_fetch = t_preview_take_stack.overflow_saved_fetch;
+            t_preview_take_stack.overflow_saved_fetch = nullptr;
+        }
         return;
     }
     if (t_preview_take_stack.depth == 0) return;
-    if (t_preview_take_stack.frames[t_preview_take_stack.depth - 1].tx != ev.tx) return;
+    const PreviewTakeFrame& top = t_preview_take_stack.frames[t_preview_take_stack.depth - 1];
+    if (top.tx != ev.tx || top.result_out != ev.resultOut) return;
     --t_preview_take_stack.depth;
     const PreviewTakeFrame f = t_preview_take_stack.frames[t_preview_take_stack.depth];
     t_preview_fetch = f.saved_fetch;

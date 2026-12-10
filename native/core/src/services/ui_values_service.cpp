@@ -249,6 +249,14 @@ using EnemyBarComputeAlphaFn = float(__fastcall*)(const void* entry);
 
 bool call_enemy_bar_alpha(uintptr_t fn, uintptr_t entry, float* out_alpha) {
     if (!fn || !entry || !out_alpha) return false;
+    if (const KilnGateFunctionsApi* api = gate::game_functions::table();
+        api && fn == gf::ui::computeWidgetAlpha::address(api)) {
+        const auto r = gf::ui::computeWidgetAlpha::call(api, 0, reinterpret_cast<const void*>(entry));
+        if (!r) return false;
+        const float a = r.value;
+        *out_alpha = (a == a && (a - a) == 0.0f) ? a : 0.0f;
+        return true;
+    }
     crash::Capture cap{};
     unsigned long code = 0;
     __try {
