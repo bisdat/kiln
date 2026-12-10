@@ -48,6 +48,7 @@ namespace {
 constexpr char kBodyRow[] = "villagers.combat.body";  // kiln.content's: this start made villager combat bodies
 constexpr char kProgram[] = "enemy01";
 constexpr char kBrain[] = "DynamicEnemy01BehaviorState";
+constexpr char kPathWalker[] = "DynamicPathWalker";
 constexpr uint64_t kScanStepsFailed = 25, kScanStepsActive = 250;  // waiting or pending: every Pre
 constexpr int32_t kPriority = 1000000;  // first among the Befores: the switch is set before any other stage reads it
 constexpr char kNoView[] = "no slot view";  // kiln.world's ACTIVE-stage detail when the program has none (since 0.2.0-dev.32.3)
@@ -76,7 +77,10 @@ int g_armed = -1;  // this world: -1 not decided yet, 0 no bodies, 1 bodies
 uint64_t g_last_scan = 0;
 bool g_scanned = false;
 KilnHandle g_wrap = 0;
-int32_t g_list = -1, g_slot = -1;  // DynamicEnemy01BehaviorState in enemy01's descriptor
+int32_t g_list = -1, g_slot = -1;               // DynamicEnemy01BehaviorState in enemy01's descriptor
+int32_t g_walker_list = -1, g_walker_slot = -1; // DynamicPathWalker in enemy01's descriptor (optional)
+bool g_walker_tried = false;
+int64_t g_off_walking = -1;                     // DynamicPathWalker.isWalkingActive (1 byte)
 std::string g_detail = "no villager combat bodies in this start";
 std::mutex g_detail_mu;  // status() reads the detail on any thread
 
@@ -132,6 +136,30 @@ bool brain_on(KilnEntity e) {
     return it != g_on.end() && wanted(it->second) && !rules_ai_off(e);
 }
 
+int64_t resolve_walker_offset() {
+    if (g_walker_tried) return g_off_walking;
+    g_walker_tried = true;
+    TypeInfo t;
+    std::string err;
+    uint32_t off = 0, sz = 0;
+    if (type_info("keen::ecs::DynamicPathWalker", &t, &err) && field_layout(t, "isWalkingActive", &off, &sz) && sz == 1)
+        g_off_walking = static_cast<int64_t>(off);
+    return g_off_walking;
+}
+
+// When enemy01 switches from on to off (downed or standing down), enemy01 skips its update and never clears
+// DynamicPathWalker.isWalkingActive; path_walking would keep walking the villager along the old path unless cleared.
+void stop_walker(KilnEntity e) {
+    const int64_t off = resolve_walker_offset();
+    if (off < 0) return;
+    uint32_t n = 0;
+    auto* pw = static_cast<uint8_t*>(component(e, H::PathWalker, &n));
+    uint8_t active = 0;
+    const uint8_t zero = 0;
+    if (pw && static_cast<uint64_t>(off) < n && seh_read(pw + off, &active, 1) && active != 0)
+        seh_write(pw + off, &zero, 1);
+}
+
 // The switch now, written when it differs (tick: no slice runs). True when it wrote.
 bool write_switch(KilnEntity e, bool on) {
     const int64_t off = rules_ai_switch_offset();
@@ -142,7 +170,9 @@ bool write_switch(KilnEntity e, bool on) {
     uint8_t v = 0;
     const uint8_t want = on ? 1 : 0;
     if (!seh_read(d + off, &v, 1) || v == want) return false;
-    return seh_write(d + off, &want, 1);
+    if (!seh_write(d + off, &want, 1)) return false;
+    if (!on) stop_walker(e);
+    return true;
 }
 
 // Tick, no slice running: the stage's list from g_on and g_bodies (swapped only when it changed).
@@ -177,6 +207,7 @@ struct SliceCtx {
     const List* list;
     bool villagers;  // the slice's archetype has DynamicActiveNpcState
     int64_t off;
+    int64_t off_walking;
 };
 
 uint32_t KILN_CALL each(uint64_t* iter, uint32_t, KilnEntity e, void* user) {
@@ -194,13 +225,22 @@ uint32_t KILN_CALL each(uint64_t* iter, uint32_t, KilnEntity e, void* user) {
     W->game_slice_mark(c.slice, iter, g_list, g_slot);
     d[c.off] = want;
     s_stage_writes.fetch_add(1, std::memory_order_relaxed);
+    if (want == 0 && g_walker_list >= 0 && c.off_walking >= 0) {
+        uint32_t wn = 0;
+        uint8_t ww = 0;
+        auto* pw = static_cast<uint8_t*>(W->game_slice_slot(c.slice, iter, g_walker_list, g_walker_slot, &wn, &ww));
+        if (pw && ww && (!wn || static_cast<uint64_t>(c.off_walking) < wn) && pw[c.off_walking] != 0) {
+            W->game_slice_mark(c.slice, iter, g_walker_list, g_walker_slot);
+            pw[c.off_walking] = 0;
+        }
+    }
     return 0;
 }
 
 void KILN_CALL stage(KilnGameSlice* slice, void*) {
     if (!slice || slice->world_kind != KILN_WORLD_SERVER || !slice->count) return;
     s_slices.fetch_add(1, std::memory_order_relaxed);
-    SliceCtx c{slice, g_live.load(std::memory_order_acquire), false, rules_ai_switch_offset()};
+    SliceCtx c{slice, g_live.load(std::memory_order_acquire), false, rules_ai_switch_offset(), g_off_walking};
     if (c.off < 0) return;
     uintptr_t layout = 0;
     if (W->game_slice_archetype(slice, &layout) == KILN_OK) {
@@ -223,17 +263,24 @@ bool wraps_api() {
 }
 
 bool find_slot(int32_t index) {
+    bool found_brain = false;
+    g_walker_list = -1;
+    g_walker_slot = -1;
     for (int32_t l : {int32_t(KILN_GAME_LIST_WRITE), int32_t(KILN_GAME_LIST_WRITE_OPT)}) {
         KilnStr names[64]{};
         const int32_t n = W->game_program_list(KILN_WORLD_SERVER, index, l, names, 64);
-        for (int32_t i = 0; i < n && i < 64; ++i)
-            if (sv(names[i]) == kBrain || sv(names[i]) == "keen::ecs::DynamicEnemy01BehaviorState") {
+        for (int32_t i = 0; i < n && i < 64; ++i) {
+            if (!found_brain && (sv(names[i]) == kBrain || sv(names[i]) == "keen::ecs::DynamicEnemy01BehaviorState")) {
                 g_list = l;
                 g_slot = i;
-                return true;
+                found_brain = true;
+            } else if (g_walker_list < 0 && (sv(names[i]) == kPathWalker || sv(names[i]) == "keen::ecs::DynamicPathWalker")) {
+                g_walker_list = l;
+                g_walker_slot = i;
             }
+        }
     }
-    return false;
+    return found_brain;
 }
 
 void ask_for_stage() {
@@ -250,6 +297,7 @@ void ask_for_stage() {
         set_state(KILN_VILLAGER_BRAINS_FAILED, "enemy01 does not write DynamicEnemy01BehaviorState on this build: Pre writes only");
         return;
     }
+    resolve_walker_offset();
     const KilnResult rc = W->game_program_wrap(g_owner, KILN_WORLD_SERVER, index, KILN_WRAP_BEFORE, kPriority, &stage, nullptr, &g_wrap);
     if (rc != KILN_OK || !g_wrap) {
         g_wrap = 0;

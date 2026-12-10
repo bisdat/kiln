@@ -137,23 +137,41 @@ internal static unsafe class Guarding
     }
     private static readonly Dictionary<EntityId, PendingStop> Stops = [];
 
-    internal static void StopSent(EntityId guard, EntityId target)
+    internal static void StopSent(EntityId guard, EntityId target) => StopSentAt(guard, target, Clock.ElapsedMilliseconds);
+
+    internal static void StopSentAt(EntityId guard, EntityId target, long nowMs)
     {
-        if (!target.IsNone) Stops[guard] = new PendingStop(guard, target) { SentMs = Clock.ElapsedMilliseconds, Tries = 1 };
+        if (!target.IsNone) Stops[guard] = new PendingStop(guard, target) { SentMs = nowMs, Tries = 1 };
     }
+
+    internal static void ResetStopsForTests() => Stops.Clear();
+    internal static int PendingStopCount => Stops.Count;
 
     private static void PumpStops(long now)
     {
         var t = CreaturesNative.T;
         if (t == null) return;
+        PumpStopsCore(
+            now,
+            guard =>
+            {
+                var info = new CreaturesNative.Info { Size = (uint)sizeof(CreaturesNative.Info) };
+                return t->Inspect(guard.Value, &info) == CreaturesNative.Ok ? info.Guard : null;
+            },
+            static (guard, target) => Send(CreaturesNative.CmdStopGuard, guard, target),
+            Log);
+    }
+
+    internal static void PumpStopsCore(long now, Func<EntityId, uint?> inspectGuard, Action<EntityId, EntityId> sendStop, Action<string> log)
+    {
         foreach (var p in Stops.Values.ToList())
         {
             if (Orders.TryGetValue(p.Guard, out var o) && o.Target.Equals(p.Target)) { Stops.Remove(p.Guard); continue; }  // guarding again
-            var info = new CreaturesNative.Info { Size = (uint)sizeof(CreaturesNative.Info) };
-            if (t->Inspect(p.Guard.Value, &info) != CreaturesNative.Ok || info.Guard != p.Target.Value) { Stops.Remove(p.Guard); continue; }
+            var currentGuard = inspectGuard(p.Guard);
+            if (currentGuard is null || currentGuard.Value != p.Target.Value) { Stops.Remove(p.Guard); continue; }
             if (now - p.SentMs < 1000) continue;
-            if (p.Tries >= 4) { Stops.Remove(p.Guard); Log($"guard {p.Guard}: StopGuardingEvent sent {p.Tries}x, the game still guards {p.Target}"); continue; }
-            Send(CreaturesNative.CmdStopGuard, p.Guard, p.Target);
+            if (p.Tries >= 4) { Stops.Remove(p.Guard); log($"guard {p.Guard}: StopGuardingEvent sent {p.Tries}x, the game still guards {p.Target}"); continue; }
+            sendStop(p.Guard, p.Target);
             p.SentMs = now;
             p.Tries++;
         }

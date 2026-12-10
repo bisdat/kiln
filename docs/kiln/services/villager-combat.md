@@ -147,7 +147,7 @@ Kiln lets exactly one move him on a step:
 |---|---|---|---|
 | Civilian (no order, or a calm Watch) | runs | off (from his first step) | `Civilian`: no hit lands, no one targets him |
 | Fighting | skipped altogether | on, with the `Combat` feature, his order applied | `Fighting` (targetable or not) |
-| Downed | skipped (he lies where he fell) | off | `Downed` |
+| Downed | skipped (he lies where he fell, playing `SM_Main/Die_FullBody` then looping `SM_Die_Idle_Fullbody/Death_Loop` on the merged villager graph) | off (active path walker stopped) | `Downed` |
 
 - **The enemy brain gate (kiln.creatures).** A villager's enemy brain is off unless an order turned it on, from his first
   enemy01 update: kiln.creatures puts a Before stage on the game's `enemy01` program in the server world (kiln.world's
@@ -232,9 +232,9 @@ While it is off, `Fight` and `Order` answer `Unavailable` and every villager wit
   villager again sets the hold's flags; `hold_flags()` (any thread) says which flags this kiln.routines takes. Counter
   `skipped workers` in its `counters` log line.
 - **kiln.creatures** (since 0.2.0-dev.31.33): `villager_brain(owner, entity, on)` (tick; a layer of `owner`, released with
-  it; an on counts from the next Pre, an off at once; `UNAVAILABLE` for an entity without `DynamicActiveNpcState` and `DynamicEnemy01BehaviorState`, or a start without
+  it; an on counts from the next Pre, an off at once and stops any active `DynamicPathWalker` walk; `UNAVAILABLE` for an entity without `DynamicActiveNpcState` and `DynamicEnemy01BehaviorState`, or a start without
   bodies), `villager_brains_status(&status)` (any thread; `KilnVillagerBrainsStatus`, 216 bytes: `state` `OFF`, `WAITING`,
-  `PENDING`, `ACTIVE`, `FAILED`, the villagers found, the brains on, the slices seen and the switches written).
+  `PENDING`, `ACTIVE`, `FAILED`, the villagers found, the brains on, the slices seen and the switches written), and `anim_state_set(owner, entity, state_id, flags)` / `anim_state_get` / `anim_state_status` (`After` stage on `locomotion_animation` overriding `ServerAnimationGraphInput.animationStateId` and one-shot `retriggerCount` for downed villager poses).
 - kiln.log (since 0.2.0-dev.32.3): every line starts `villagers.combat:`, so `grep "villagers.combat:" kiln.log` says why
   villagers do not fight. Each line comes once when its state or reason changes, never again while it stays:
   - `villagers.combat: on (<side>): ...` or `villagers.combat: off (<side>; <reason> at the <check>): <why>`: the row

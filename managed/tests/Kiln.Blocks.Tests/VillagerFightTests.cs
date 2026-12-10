@@ -84,6 +84,7 @@ public sealed class VillagerFightTests
         public void Post(EntityId v, WorldPosition post, double radius, double leash) => Calls.Add($"post {post} {radius} {leash}");
         public void Attack(EntityId v, EntityId target) => Calls.Add($"attack {target}");
         public void StopOrders(EntityId v) => Calls.Add("stop orders");
+        public void DownedPose(EntityId v, VillagerDownedPose pose) => Calls.Add($"downed pose {pose}");
         public void Clear(EntityId v) => Calls.Add("clear");
         public (int Current, int Max)? Health(EntityId v) => Healths.TryGetValue(v, out var h) ? h : null;
         public void SetHealth(EntityId v, int value)
@@ -523,6 +524,7 @@ public sealed class VillagerFightTests
         public void Post(EntityId v, WorldPosition post, double radius, double leash) => inner.Post(v, post, radius, leash);
         public void Attack(EntityId v, EntityId target) => inner.Attack(v, target);
         public void StopOrders(EntityId v) => inner.StopOrders(v);
+        public void DownedPose(EntityId v, VillagerDownedPose pose) => inner.DownedPose(v, pose);
         public void Clear(EntityId v) => inner.Clear(v);
         public (int Current, int Max)? Health(EntityId v) => inner.Health(v);
         public void SetHealth(EntityId v, int value) => inner.SetHealth(v, value);
@@ -693,6 +695,107 @@ public sealed class VillagerFightTests
         old.Retain(e, npc, VillagerHolds.ForFight);
         Assert.False(old.SkipsWorker(e));
     }
+
+    [Fact]
+    public void DownedPlaysFallThenIdleAndClearsOnEveryExit()
+    {
+        var (g, f, mod) = Setup();
+        Assert.True(f.Fight(V(Gunther), new VillagerFightOrder.Escort(Player),
+            new VillagerFightOptions { Downed = new VillagerDownedPolicy { Duration = TimeSpan.FromSeconds(10), Then = VillagerDownedOutcome.Recover } }, mod).Ok);
+        g.Calls.Clear();
+
+        // Entering Downed plays Fall right after stopping brain/orders
+        g.DownedInDriver = true;
+        f.OnDowned(Gunther, Vukah);
+        Assert.Contains("downed pose Fall", g.Calls);
+        Assert.True(g.Calls.IndexOf("brain off") < g.Calls.IndexOf("downed pose Fall"));
+        Assert.DoesNotContain("downed pose Idle", g.Calls);
+
+        // Before DownedIdleAfterMs (2.4 s), stays on Fall
+        g.Now += VillagerFights.DownedIdleAfterMs - 100;
+        f.Pump();
+        Assert.DoesNotContain("downed pose Idle", g.Calls);
+
+        // At/after DownedIdleAfterMs, switches once to looping Idle
+        g.Now += VillagerFights.PumpMs;
+        f.Pump();
+        Assert.Equal(1, g.Calls.Count(c => c == "downed pose Idle"));
+        g.Now += VillagerFights.PumpMs;
+        f.Pump();
+        Assert.Equal(1, g.Calls.Count(c => c == "downed pose Idle"));
+
+        // Recovering clears the downed pose before resuming fight
+        g.DownedInDriver = false;
+        f.OnUp(Gunther, VillagerDownedOutcome.Recover);
+        Assert.Contains("downed pose None", g.Calls);
+        Assert.True(g.Calls.LastIndexOf("downed pose None") < g.Calls.LastIndexOf("brain on"));
+
+        // Second downing plays Fall again; Stand clears it cleanly
+        g.Calls.Clear();
+        g.DownedInDriver = true;
+        f.OnDowned(Gunther, Vukah);
+        Assert.Contains("downed pose Fall", g.Calls);
+        Assert.True(f.Stand(Gunther, mod).Ok);
+        Assert.Contains("downed pose None", g.Calls);
+    }
+
+    [Fact]
+    public void DownedPoseClearsOnStayDownFightGoHomeModUnloadAndDespawn()
+    {
+        // StayDown -> Fight clears pose
+        var (g, f, mod) = Setup();
+        var stay = new VillagerFightOptions { Downed = new VillagerDownedPolicy { Then = VillagerDownedOutcome.StayDown } };
+        Assert.True(f.Fight(V(Gunther), new VillagerFightOrder.Hold(Home), stay, mod).Ok);
+        g.Calls.Clear();
+        g.DownedInDriver = true;
+        f.OnDowned(Gunther, Vukah);
+        Assert.Contains("downed pose Fall", g.Calls);
+        Assert.True(f.Fight(V(Gunther), new VillagerFightOrder.Hold(Home), stay, mod).Ok);
+        Assert.Contains("downed pose None", g.Calls);
+
+        // Mod unload while downed clears pose
+        g.Calls.Clear();
+        g.DownedInDriver = true;
+        f.OnDowned(Gunther, Vukah);
+        g.Retired[mod]();
+        Assert.Contains("downed pose None", g.Calls);
+
+        // Short OwnThen recovery (< DownedIdleAfterMs) clears pose without switching to Idle
+        var (g2, _, mod2) = Setup();
+        var pg = new PickingGame(g2, VillagerDownedOutcome.GoHome);
+        var f2 = new VillagerFights(pg);
+        pg.Fights = f2;
+        Assert.True(f2.Fight(V(Gunther), new VillagerFightOrder.Hold(Home),
+            new VillagerFightOptions { Downed = new VillagerDownedPolicy { Duration = TimeSpan.FromSeconds(1), Then = VillagerDownedOutcome.StayDown } }, mod2).Ok);
+        g2.Calls.Clear();
+        g2.DownedInDriver = true;
+        f2.OnDowned(Gunther, Vukah);
+        Assert.Contains("downed pose Fall", g2.Calls);
+        g2.Now += 1_100;
+        f2.Pump();
+        Assert.Contains("downed pose None", g2.Calls);
+        Assert.DoesNotContain("downed pose Idle", g2.Calls);
+
+        // Despawn while downed clears pose
+        Assert.True(f.Fight(V(Gunther), new VillagerFightOrder.Hold(Home), stay, mod).Ok);
+        g.Calls.Clear();
+        f.OnDowned(Gunther, Vukah);
+        g.Positions.Remove(Gunther);
+        g.Now += VillagerFights.PumpMs;
+        f.Pump();
+        Assert.Contains("downed pose None", g.Calls);
+    }
+
+    [Fact]
+    public unsafe void AnimStateNativeLayoutMatchesHeader()
+    {
+        // Mirrors static_asserts in native/core/abi/services/kiln_creatures.h
+        Assert.Equal(200, sizeof(VillagerAnimStateNative.Status));
+        Assert.Equal(416, sizeof(VillagerAnimStateNative.Table));
+        Assert.Equal(392, (int)System.Runtime.InteropServices.Marshal.OffsetOf<VillagerAnimStateNative.Table>(nameof(VillagerAnimStateNative.Table.AnimStateSet)));
+        Assert.Equal(400, (int)System.Runtime.InteropServices.Marshal.OffsetOf<VillagerAnimStateNative.Table>(nameof(VillagerAnimStateNative.Table.AnimStateGet)));
+        Assert.Equal(408, (int)System.Runtime.InteropServices.Marshal.OffsetOf<VillagerAnimStateNative.Table>(nameof(VillagerAnimStateNative.Table.AnimStateStatus)));
+    }
 }
 
 /// <summary>VillagerCombat's style hooks are lane vc-anim's VillagerMoves (docs/kiln/services/villager-moves.md, "The internal
@@ -754,5 +857,49 @@ public sealed class VillagerCombatStyleTests : IDisposable
         VillagerMoves.Graph = () => PlayerAnimGraphState.Merged;
         VillagerMoves.Write = (_, _, _) => throw new ArgumentException("arsenal villager-dualDaggers: no such sequence");
         Assert.Equal("arsenal villager-dualDaggers: no such sequence", game.Moves(VillagerFightStyle.DualDaggers, out _));
+    }
+
+    [Fact]
+    public void DownedPosesResolveFromLiveGraphAndVerifyVillagerEntry()
+    {
+        var origGraph = VillagerDownedPoses.Graph;
+        var origFind = VillagerDownedPoses.Find;
+        var origEnters = VillagerDownedPoses.Enters;
+        try
+        {
+            VillagerDownedPoses.Reset();
+            VillagerDownedPoses.Graph = () => PlayerAnimGraphState.Untouched;
+            VillagerDownedPoses.Find = _ => [new PlayerAnimGameState("SM_Main", "Die_FullBody", PlayerAnimStateKind.State, [0x5e840c07u])];
+            VillagerDownedPoses.Enters = _ => true;
+            Assert.Equal((0u, 0u), VillagerDownedPoses.Resolve());
+
+            VillagerDownedPoses.Reset();
+            VillagerDownedPoses.Graph = () => PlayerAnimGraphState.Merged;
+            VillagerDownedPoses.Find = name => name switch
+            {
+                "SM_Main/Die_FullBody" => [new PlayerAnimGameState("SM_Main", "Die_FullBody", PlayerAnimStateKind.State, [0x5e840c07u])],
+                "SM_Die_Idle_Fullbody/Death_Loop" => [new PlayerAnimGameState("SM_Die_Idle_Fullbody", "Death_Loop", PlayerAnimStateKind.State, [0x7af03811u])],
+                _ => [],
+            };
+            VillagerDownedPoses.Enters = id => id is 0x5e840c07u or 0x7af03811u;
+            Assert.Equal((0x5e840c07u, 0x7af03811u), VillagerDownedPoses.Resolve());
+
+            // Fallback to SM_Main/Die_Idle_Fullbody when Death_Loop is absent
+            VillagerDownedPoses.Reset();
+            VillagerDownedPoses.Find = name => name switch
+            {
+                "SM_Main/Die_FullBody" => [new PlayerAnimGameState("SM_Main", "Die_FullBody", PlayerAnimStateKind.State, [0x5e840c07u])],
+                "SM_Main/Die_Idle_Fullbody" => [new PlayerAnimGameState("SM_Main", "Die_Idle_Fullbody", PlayerAnimStateKind.State, [0x7af03811u, 0x0ec76e67u])],
+                _ => [],
+            };
+            Assert.Equal((0x5e840c07u, 0x7af03811u), VillagerDownedPoses.Resolve());
+        }
+        finally
+        {
+            VillagerDownedPoses.Graph = origGraph;
+            VillagerDownedPoses.Find = origFind;
+            VillagerDownedPoses.Enters = origEnters;
+            VillagerDownedPoses.Reset();
+        }
     }
 }
