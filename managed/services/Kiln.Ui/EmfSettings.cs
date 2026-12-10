@@ -241,6 +241,9 @@ internal static class EmfSettingRules
         if (d.Min is { } min && x < min - 1e-9 * Math.Max(1, Math.Abs(min))) return Refuse(out why, "why_min", ("min", Format(min, d.Whole)));
         if (d.Max is { } max && x > max + 1e-9 * Math.Max(1, Math.Abs(max))) return Refuse(out why, "why_max", ("max", Format(max, d.Whole)));
         if (Math.Abs(x) > 999999999999999.0) return Refuse(out why, "why_range");
+        // a value within the slack is the bound itself (settings.cpp refuses -1e-11 for a minimum of 0; it never gets "-1E-11")
+        if (d.Min is { } lower && x < lower) x = lower;
+        if (d.Max is { } upper && x > upper) x = upper;
         stored = Format(x, d.Whole);
         why = "";
         return true;
@@ -306,7 +309,6 @@ internal static class EmfSettingFields
                 SettingControl.Slider => field with
                 {
                     Min = d.Min!.Value, Max = d.Max!.Value, Step = d.Step ?? (d.Whole ? 1 : 0), Digits = Digits(d),
-                    Active = d.RequiresRestart ? field.Value : null,
                 },
                 SettingControl.Choice => field with { Choices = d.Pickable },
                 SettingControl.Text => field with { Hint = HintOf(d) },
@@ -323,9 +325,14 @@ internal static class EmfSettingFields
     private static int Digits(EmfSettingDef d)
     {
         if (d.Whole) return 0;
-        if (d.Step is > 0 and var step) return SettingsText.DigitsOf(step);
+        // a slider stands on its minimum plus whole steps, so the minimum's decimals count with the step's; the maximum and the
+        // default are shown as they are written
+        var digits = 0;
+        foreach (var x in new[] { d.Step, d.Min, d.Max, EmfSettingRules.Number(d.Default) })
+            if (x is { } v && double.IsFinite(v)) digits = Math.Max(digits, SettingsText.DigitsOf(Math.Abs(v)));
+        if (d.Step is > 0) return digits;
         var span = d.Max!.Value - d.Min!.Value;
-        return span >= 100 ? 0 : span >= 10 ? 1 : 2;
+        return Math.Max(digits, span >= 100 ? 0 : span >= 10 ? 1 : 2);
     }
 
     private static string? HintOf(EmfSettingDef d) => d.EmfType switch
@@ -514,6 +521,8 @@ internal static class EmfSettingsStore
     internal static Func<bool> Hosting = HostingNow;
     internal static Func<long> Clock = static () => Environment.TickCount64;
     internal static IEmfSettingsChannel Channel = new EmfCommandFile(static () => GameDir());
+    /// <summary>Runs the read a page's ask starts (a worker; a test holds it to run it, or not, where it says).</summary>
+    internal static Action<Action> Background = static work => _ = Task.Run(work);
 
     private sealed class Entry
     {
@@ -531,6 +540,7 @@ internal static class EmfSettingsStore
     private static readonly Dictionary<string, string> Errors = new(StringComparer.OrdinalIgnoreCase);
     private static (long Version, ModRef[] Refs) _refs = (-1, []);
     private static bool _waiting;  // the channel's last answer: a command still waits to be taken (a page opened again asks before the read is done)
+    private static long _sent;  // counts the sends that set _waiting: a read that began before the last one has an older answer
 
     // the catalog's EMF mods that have a config folder (kiln-emf's emf.json) and that kiln-emf loaded in this session; the last
     // list is kept per snapshot
@@ -572,7 +582,9 @@ internal static class EmfSettingsStore
             Errors.Clear();
             _refs = (-1, []);
             _waiting = false;
+            _sent = 0;
         }
+        Background = static work => _ = Task.Run(work);
         EmfCommandFile.Open = static path => new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
         Mods = CatalogMods;
         GameDir = static () => KilnPaths.Server;
@@ -607,7 +619,7 @@ internal static class EmfSettingsStore
             if (!Entries.TryGetValue(r0.Id, out e!)) Entries[r0.Id] = e = new Entry();
             if (!e.Reading && (!e.Seen || Clock() - e.ReadAtMs > ReadEveryMs)) start = e.Reading = true;
         }
-        if (start) Task.Run(() => Read(r0));
+        if (start) Background(() => Read(r0));
         lock (Lock) return e.Current;
     }
 
@@ -631,10 +643,14 @@ internal static class EmfSettingsStore
     internal static void Read(ModRef mod)
     {
         Entry e;
+        long started, sentThen;
         lock (Lock)
         {
             if (!Entries.TryGetValue(mod.Id, out e!)) Entries[mod.Id] = e = new Entry();
             e.Reading = true;
+            // taken before the files are read: a change made while they are read is newer than this read, whatever it shows
+            started = Clock();
+            sentThen = _sent;
         }
         EmfSchema? schema = null;
         Dictionary<string, string>? values = null;
@@ -656,13 +672,14 @@ internal static class EmfSettingsStore
             lock (Lock)
             {
                 // a command kiln-emf has not taken yet is no refusal: what was sent keeps showing until it is taken
-                _waiting = waiting;
+                // a send since this read began knows better (its command waits): the older answer does not replace it
+                if (_sent == sentThen) _waiting = waiting;
                 if (waiting)
                     foreach (var k in Pending.Keys.ToArray())
                         Pending[k] = Pending[k] with { UntilMs = Clock() + PendingMs };
                 e.Schema = schema;
                 if (values is not null) e.Values = values;
-                e.ReadAtMs = Clock();
+                e.ReadAtMs = started;
                 e.Seen = true;
                 e.Reading = false;
                 e.Current = schema is { Defs.Count: > 0 } ? new EmfModSettings(mod.Id, schema.Name == mod.Id && mod.Name.Length > 0 ? mod.Name : schema.Name, schema.Defs, e.Values, e.ReadAtMs) : null;
@@ -801,7 +818,12 @@ internal static class EmfSettingsStore
                 var waiting = false;
                 try { waiting = Channel.Waiting(); }
                 catch (Exception) { }
-                lock (Lock) _waiting = waiting;
+                lock (Lock)
+                {
+                    _waiting = waiting;
+                    _sent++;
+                    Errors.Remove(k);  // an older write of the key that failed leaves no refusal after this newer one went through
+                }
                 return;
             }
         }

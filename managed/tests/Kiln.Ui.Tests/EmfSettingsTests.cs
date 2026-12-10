@@ -635,7 +635,7 @@ public sealed class EmfSettingsTests : IDisposable
         var gate = new ManualResetEventSlim(false);
         EmfSettingsStore.Channel = new Slow(gate, new EmfCommandFile(() => Game));
         Assert.True(s.Set("count", 3.0));
-        Task.Run(() => { Thread.Sleep(300); gate.Set(); });
+        Task.Run(() => { Thread.Sleep(300); gate.Set(); }, TestContext.Current.CancellationToken);
         EmfSettingsStore.Flush();
         Assert.Equal("set kill_counter count 3\n", Sent());  // not before the send is done, however long it takes
     }
@@ -682,13 +682,109 @@ public sealed class EmfSettingsTests : IDisposable
         Assert.True(s.Set("scale", 1.5));
         Load();  // the page's last read: the command waits (the world is paused)
         _now += 10 * EmfSettingsStore.PendingMs;  // the page was closed far longer than the time
+        var reads = HoldReads();  // the worker's read does not run until the test says
         // opened again: the owner is asked before the new read is done
         var m = EmfSettingsStore.Get(Id)!;
+        Assert.Single(reads);
         Assert.Equal("1.5", EmfSettingsStore.Shown(m)["scale"]);
         Assert.Equal(1.5, s.Owner().Fields.Single(f => f.Key == "scale").Value);
         File.Delete(Commands);  // the world steps and takes it, refusing it
         Load();
         Assert.Equal("1", EmfSettingsStore.Shown(EmfSettingsStore.Get(Id)!)["scale"]);
+    }
+
+    // the reads a page's ask starts, kept for the test to run (or not) where it chooses: no worker, no timing
+    private static List<Action> HoldReads()
+    {
+        var held = new List<Action>();
+        EmfSettingsStore.Background = held.Add;
+        return held;
+    }
+
+    // a channel the test steps in: DuringWait runs once, in the first Waiting() asked, after the answer is known
+    private sealed class Hooked(IEmfSettingsChannel inner) : IEmfSettingsChannel
+    {
+        public Action? DuringWait;
+        public bool Submit(string mod, string key, string value, out string why) => inner.Submit(mod, key, value, out why);
+
+        public bool Waiting()
+        {
+            var answer = inner.Waiting();
+            var hook = DuringWait;
+            DuringWait = null;
+            hook?.Invoke();
+            return answer;
+        }
+    }
+
+    // the first send fails once the gate opens, the next goes through
+    private sealed class FirstFails(ManualResetEventSlim gate) : IEmfSettingsChannel
+    {
+        private int _calls;
+        public int Calls => Volatile.Read(ref _calls);
+
+        public bool Submit(string mod, string key, string value, out string why)
+        {
+            if (Interlocked.Increment(ref _calls) == 1)
+            {
+                gate.Wait(5000);
+                why = "disk full";
+                return false;
+            }
+            why = "";
+            return true;
+        }
+    }
+
+    [Fact]
+    public void A_read_is_stamped_with_the_time_it_began()
+    {
+        WriteIni("[kill_counter]\nscale=1\n");
+        var s = Source();
+        var hooked = new Hooked(new EmfCommandFile(() => Game));
+        EmfSettingsStore.Channel = hooked;
+        HoldReads();
+        _now = 2000;
+        hooked.DuringWait = () =>  // the player changes the value while the files are read
+        {
+            _now = 3000;
+            Assert.True(s.Set("scale", 1.5));
+            _now = 3500;
+        };
+        Load();
+        // the read began before the change: it must not count as a read after it
+        Assert.Equal(2000, EmfSettingsStore.Get(Id)!.ReadAtMs);
+    }
+
+    [Fact]
+    public void An_older_read_does_not_take_back_that_a_command_waits()
+    {
+        WriteIni("[kill_counter]\nscale=1\n");
+        var s = Source();
+        var hooked = new Hooked(new EmfCommandFile(() => Game));
+        EmfSettingsStore.Channel = hooked;
+        HoldReads();
+        hooked.DuringWait = () => Assert.True(s.Set("scale", 1.5));  // sent while this read is under way, after it found nothing waiting
+        Load();
+        Assert.True(File.Exists(Commands));
+        _now += 10 * EmfSettingsStore.PendingMs;
+        Assert.Equal("1.5", EmfSettingsStore.Shown(EmfSettingsStore.Get(Id)!)["scale"]);  // the command still waits
+    }
+
+    [Fact]
+    public void A_refusal_of_an_older_write_goes_when_a_newer_one_is_sent()
+    {
+        EmfSettingsStore.SubmitInline = false;
+        var s = Source();
+        var gate = new ManualResetEventSlim(false);
+        var channel = new FirstFails(gate);
+        EmfSettingsStore.Channel = channel;
+        Assert.True(s.Set("scale", 1.5));  // the writer holds this one
+        Assert.True(s.Set("scale", 2.0));
+        gate.Set();  // it fails, the newer goes through
+        EmfSettingsStore.Flush();
+        Assert.Equal(2, channel.Calls);
+        Assert.Null(Field("scale").Error);
     }
 
     [Fact]
@@ -699,7 +795,40 @@ public sealed class EmfSettingsTests : IDisposable
         Load();  // the last read: nothing waits yet
         Assert.True(s.Set("scale", 1.5));  // sent; the page closes before it reads again
         _now += 10 * EmfSettingsStore.PendingMs;
+        var reads = HoldReads();
         Assert.Equal("1.5", EmfSettingsStore.Shown(EmfSettingsStore.Get(Id)!)["scale"]);
+        foreach (var read in reads) read();  // the page's read, run here and now: the command still waits
+        Assert.Equal("1.5", EmfSettingsStore.Shown(EmfSettingsStore.Get(Id)!)["scale"]);
+    }
+
+    private const string Loose = """
+        {
+          "format": 1, "source": "emf", "id": "kill_counter", "mod": "kill_counter", "name": "Kill Counter",
+          "entries": [
+            { "path": "kill_counter.gain", "type": "float", "emfType": "slider", "label": "Gain", "default": 0.5, "min": 0, "max": 1 },
+            { "path": "kill_counter.offset", "type": "float", "emfType": "slider", "label": "Offset", "default": 1.5, "min": 0.5, "max": 4.5, "step": 1 }
+          ]
+        }
+        """;
+
+    [Fact]
+    public void A_value_within_the_slack_past_a_bound_is_sent_as_the_bound()
+    {
+        WriteSchema(Loose);
+        var s = Source();
+        Assert.True(s.Set("gain", -1e-11));  // settings.cpp refuses "-1E-11" for a minimum of 0
+        Assert.Equal("set kill_counter gain 0\n", Sent());
+        Assert.True(s.Set("gain", 1 + 1e-11));
+        Assert.EndsWith("set kill_counter gain 1\n", Sent());
+        Assert.False(s.Set("gain", -0.001));
+    }
+
+    [Fact]
+    public void A_slider_shows_the_decimals_of_its_minimum_as_well_as_of_its_step()
+    {
+        WriteSchema(Loose);
+        Assert.Equal(1, Field("offset").Digits);  // 0.5, 1.5, 2.5 ... with a step of 1
+        Assert.Equal(2, Field("gain").Digits);  // no step: the span's rule
     }
 
     // ---- where no server world steps ----
