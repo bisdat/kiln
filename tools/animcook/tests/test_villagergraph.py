@@ -57,16 +57,18 @@ def decode(raw):
 
 
 class Villager:
-    """A villager-like graph: Main (no parent) with Idle, Walk and a nested emote machine entered on a BoolOrMultiple, every pose a
+    """A villager-like graph: Main (no parent) with Idle, Walk, Run and a nested emote machine entered on a BoolOrMultiple, every pose a
     SelectPoseByBool over a male and a female clip on a negated bool; the root an additive layer of a lean blend space over Main.
     `fill`: how many more plain states Main has."""
 
-    def __init__(self, fill=0, extra_ids=(), skeleton=SKELETON):
+    def __init__(self, fill=0, extra_ids=(), skeleton=SKELETON, with_sprint=False):
         n = self.n = A.Nodes("villager")
-        female = n._add("BoolParameter", "b.female", parameterHash={"value": FEMALE})
-        self.male = n._add("BoolNegate", "b.male", input={"value": female})
-        names = ["Idle", "Walk"] + [f"Fill{i:02d}" for i in range(fill)] + list(extra_ids)
-        states = {nm: n.state(f"s.{nm}", nm, n.pose(f"p.{nm}", self.gender(nm)), "main", retrigger=0.3) for nm in names}
+        self.female = n._add("BoolParameter", "b.female", parameterHash={"value": FEMALE})
+        self.male = n._add("BoolNegate", "b.male", input={"value": self.female})
+        names = ["Idle", "Walk", "Run"] + [f"Fill{i:02d}" for i in range(fill)] + list(extra_ids)
+        if with_sprint:
+            names.append("Sprint")
+        states = {nm: n.state(f"s.{nm}", nm, n.pose(f"p.{nm}", self.gender(nm, dur=0.75 if nm == "Run" else 1.0)), "main", retrigger=0.3) for nm in names}
         e1 = n.state("s.e1", "Emote_Greet_01", n.pose("p.e1", self.gender("e1")), "emotes")
         e2 = n.state("s.e2", "Emote_Greet_02", n.pose("p.e2", self.gender("e2")), "emotes")
         c1, c2 = n.id_equals("c.e1", SI, sid("Emote_Greet_01")), n.id_equals("c.e2", SI, sid("Emote_Greet_02"))
@@ -74,7 +76,7 @@ class Villager:
         s_em = n.state("s.emotes", "Emotes_Greed", n.pose("p.emotes", emotes), "main", restart=False)
         any_emote = n._add("BoolOrMultiple", "c.any.emote", entries=[{"value": n.id_equals("c.any.e1", SI, sid("Emote_Greet_01"))},
                                                                      {"value": n.id_equals("c.any.e2", SI, sid("Emote_Greet_02"))}])
-        gts = [(states[nm], 0.3, n.id_equals(f"c.{nm}", SI, sid(nm))) for nm in names] + [(s_em, 0.3, any_emote)]
+        gts = [(states[nm], 0.3, n.id_equals(f"c.{nm}", SI, VG.SPRINT_INPUT if nm == "Sprint" else sid(nm))) for nm in names] + [(s_em, 0.3, any_emote)]
         self.main = n.machine("main", "Main", [states["Idle"]] + list(states.values()) + [s_em], states["Idle"], global_transitions=gts)
         lean = n.blend("lean", LEAN, [(-90.0, cg("lean.l"), 0.15, False), (90.0, cg("lean.r"), 0.15, False)])
         root = n.pose("root", n.layer("layer", self.main, lean))
@@ -83,11 +85,14 @@ class Villager:
         blank_unused(self.value)
         G.check_fields(TYPES, self.value)
 
-    def gender(self, name):
+    def gender(self, name, dur=2.0):
         n = self.n
-        return n._add("SelectPoseByBool", f"sel.{name}", inputA={"value": n.clip(f"clip.{name}.m", cg(name + ".m"), 2.0)},
-                      inputB={"value": n.clip(f"clip.{name}.f", cg(name + ".f"), 2.0)}, selectA={"value": self.male}, blendTimeA=0.3,
+        return n._add("SelectPoseByBool", f"sel.{name}", inputA={"value": n.clip(f"clip.{name}.m", cg(name + ".m"), dur)},
+                      inputB={"value": n.clip(f"clip.{name}.f", cg(name + ".f"), dur)}, selectA={"value": self.male}, blendTimeA=0.3,
                       blendTimeB=0.3, syncInputs=True, keepInputValueFixed=False, blendCurve="Linear", blendProfile=ZERO)
+
+    def value_of(self, nid):
+        return next(x["value"] for x in self.n.nodes if x["value"]["id"]["value"] == nid)
 
     def raw(self):
         return encode(self.value)
@@ -257,21 +262,71 @@ class Rules(Base):
         mine = [n for n in m["nodeDefinitions"] if n["value"]["id"]["value"] not in added and n["value"]["id"]["value"] not in theirs]
         self.assertEqual(len(mine), len(self.vpristine["nodeDefinitions"]))
         main_id = self.v.main
+        walk_sel_id = self.v.n.nid("sel.Walk")
         for a, b in zip(self.vpristine["nodeDefinitions"], mine):
-            if a["value"]["id"]["value"] != main_id:
+            nid = a["value"]["id"]["value"]
+            if nid not in (main_id, walk_sel_id):
                 self.assertEqual(a, b)
+        ws_before = self.by_id(self.vpristine)[walk_sel_id]
+        ws_after = self.by_id(m)[walk_sel_id]
+        self.assertEqual({k: x for k, x in ws_before.items() if k not in ("inputA", "inputB")},
+                         {k: x for k, x in ws_after.items() if k not in ("inputA", "inputB")})
+        self.assertEqual((ws_after["inputA"]["value"], ws_after["inputB"]["value"]), (VG.node_id("walkrun.a"), VG.node_id("walkrun.b")))
         main = self.by_id(m)[main_id]
         before = self.by_id(self.vpristine)[main_id]
         self.assertEqual(main["states"][:-1], before["states"])
         self.assertEqual(main["states"][-1], {"value": VG.node_id("wrapper")})
         self.assertEqual(main["numGlobalTransitions"], before["numGlobalTransitions"] + 1)
         n = before["numGlobalTransitions"]
-        self.assertEqual(main["globalTransitions"][:n], before["globalTransitions"][:n])
+        run_sid = self.v.n.nid("s.Run")
+        for k in range(n):
+            if before["globalTransitions"][k]["toState"]["value"] == run_sid:
+                self.assertEqual({f: x for f, x in before["globalTransitions"][k].items() if f != "conditionNode"},
+                                 {f: x for f, x in main["globalTransitions"][k].items() if f != "conditionNode"})
+                self.assertEqual(main["globalTransitions"][k]["conditionNode"], {"value": VG.node_id("run.list")})
+            else:
+                self.assertEqual(main["globalTransitions"][k], before["globalTransitions"][k])
         gt = main["globalTransitions"][n]
         self.assertEqual((gt["toState"]["value"], gt["conditionNode"]["value"]), (VG.node_id("wrapper"), VG.node_id("list")))
         self.assertAlmostEqual(gt["duration"], 0.1, places=6)  # the melee entry's
         self.assertEqual(rep["machine"], "Main")
         self.assertEqual(rep["styles"], [k for k, _ in VG.STYLES])
+
+    def test_walk_run_blend_and_sprint(self):
+        m, rep, out = self.merged()
+        nodes = [n["value"] for n in m["nodeDefinitions"]]
+        pos = {v["id"]["value"]: i for i, v in enumerate(nodes)}
+        b = self.by_id(m)
+        ws_at = pos[self.v.n.nid("sel.Walk")]
+        for role, suffix in (("walkrun.a", ".m"), ("walkrun.b", ".f")):
+            nid = VG.node_id(role)
+            self.assertLess(pos[nid], ws_at)
+            bs = b[nid]
+            self.assertEqual(bs["type"], "BlendSpace_1D")
+            self.assertEqual(bs["parameterHash"], {"value": VG.SPEED_INPUT})
+            self.assertFalse(bs["useParameterInputPin"])
+            self.assertEqual((bs["loop"], bs["loopMode"], bs["additiveType"], bs["animationContentAdditive"]), (True, "Auto", "None", False))
+            self.assertEqual(bs["interpolationSpeed"], VG.WALK_RUN_INTERP)
+            self.assertEqual(len(bs["items"]), 2)
+            self.assertEqual((bs["items"][0]["mode"], bs["items"][0]["parameterValue"], bs["items"][0]["animation"], bs["items"][0]["animationDuration"], bs["items"][0]["inputId"]),
+                             ("Regular", VG.WALK_SPEED, cg("Walk" + suffix), 1.0, {"value": 0}))
+            self.assertEqual((bs["items"][1]["mode"], bs["items"][1]["parameterValue"], bs["items"][1]["animation"], bs["items"][1]["animationDuration"], bs["items"][1]["inputId"]),
+                             ("Regular", VG.RUN_SPEED, cg("Run" + suffix), 0.75, {"value": 0}))
+        rl = b[VG.node_id("run.list")]
+        self.assertLess(pos[VG.node_id("run.list")], pos[self.v.main])
+        self.assertEqual((rl["parameterHash"]["value"], rl["ignoreForAnimationSequences"]), (SI, False))
+        self.assertEqual([x["value"] for x in rl["values"]], [sid("Run"), VG.SPRINT_INPUT])
+        eids = set(VG.entry_ids(out, TYPES))
+        self.assertTrue({sid("Walk"), sid("Run"), VG.SPRINT_INPUT}.issubset(eids))
+        # When the villager graph already handles Sprint natively, run.list is skipped and Main/Run's GT stays untouched.
+        vs = Villager(with_sprint=True)
+        ms, reps, _ = self.merged(vraw=vs.raw())
+        bs = self.by_id(ms)
+        self.assertNotIn(VG.node_id("run.list"), bs)
+        self.assertIn(VG.node_id("walkrun.a"), bs)
+        self.assertEqual(reps["nodesAdded"], reps["copies"] + len(VG.ROLES) - 2)
+        run_gt = next(e for e in bs[vs.main]["globalTransitions"] if e["toState"]["value"] == vs.n.nid("s.Run"))
+        self.assertEqual(run_gt["conditionNode"], {"value": vs.n.nid("c.Run")})
 
     def test_copies_keep_ids_and_fields_and_come_before_main(self):
         m, rep, _ = self.merged()
@@ -335,10 +390,10 @@ class Rules(Base):
 
     def test_inputs_used_ids_and_sync(self):
         m, rep, _ = self.merged()
-        self.assertEqual([x["value"] for x in m["floatParameters"]["parameterIds"]], [LEAN, 0x28BB2FF6, AIM])
+        self.assertEqual([x["value"] for x in m["floatParameters"]["parameterIds"]], [LEAN, 0x28BB2FF6, AIM, VG.SPEED_INPUT])
         self.assertEqual([x["value"] for x in m["boolParameters"]["parameterIds"]], [FEMALE, 0x845B986E])
         self.assertEqual([x["value"] for x in m["idParameters"]["parameterIds"]], [SI, FAMILY])
-        self.assertEqual(rep["inputs"], {"floatParameters": 2, "uintParameters": 0, "intParameters": 0, "boolParameters": 1, "idParameters": 1})
+        self.assertEqual(rep["inputs"], {"floatParameters": 3, "uintParameters": 0, "intParameters": 0, "boolParameters": 1, "idParameters": 1})
         used = [x["value"] for x in m["usedInputIds"]["parameterIds"]]
         self.assertEqual(used, VG.used_rule([n["value"] for n in m["nodeDefinitions"]]))
         before = [x["value"] for x in self.vpristine["usedInputIds"]["parameterIds"]]
@@ -358,9 +413,9 @@ class Rules(Base):
         self.assertEqual(rep["bytes"], {"before": len(self.vraw), "after": len(out)})
 
     def test_room_left_in_main(self):
-        v = Villager(fill=A.MAX_GLOBAL - 4)  # Idle, Walk, fills, emotes: 33 global transitions, one left
+        v = Villager(fill=A.MAX_GLOBAL - 5)  # Idle, Walk, Run, fills, emotes: 33 global transitions, one left
         self.merged(vraw=v.raw())
-        full = Villager(fill=A.MAX_GLOBAL - 3)
+        full = Villager(fill=A.MAX_GLOBAL - 4)
         self.off(vraw=full.raw(), word="no room for a global transition")
 
 
@@ -416,6 +471,26 @@ class Off(Base):
         out, rep = VG.merge(self.vraw, None, TYPES)
         self.assertEqual((out, rep["graph"], rep["bytes"]["before"]), (None, "off", len(self.vraw)))
 
+    def test_missing_run_state(self):
+        v = Villager()
+        v.value_of(v.n.nid("s.Run"))["debugName"] = "Run_Gone"
+        self.off(vraw=v.raw(), word="Main/Run: not found")
+
+    def test_walk_run_gender_mismatch(self):
+        v = Villager()
+        v.value_of(v.n.nid("sel.Run"))["selectA"] = {"value": v.female}
+        self.off(vraw=v.raw(), word="select gender differently")
+
+    def test_walk_selector_shared(self):
+        v = Villager()
+        v.value_of(v.n.nid("p.Idle"))["input"] = {"value": v.n.nid("sel.Walk")}
+        self.off(vraw=v.raw(), word="is shared")
+
+    def test_run_entry_not_state_input(self):
+        v = Villager()
+        v.value_of(v.n.nid("c.Run"))["parameterHash"] = {"value": FAMILY}
+        self.off(vraw=v.raw(), word="not a compare of the state input")
+
     def test_not_a_graph(self):
         self.off(vraw=b"\x01\x02", word="")
 
@@ -429,8 +504,16 @@ class Game(unittest.TestCase):
         out, rep = VG.merge(Path(os.environ["KILN_VILLAGER_GRAPH"]).read_bytes(), Path(os.environ["KILN_PLAYER_GRAPH"]).read_bytes(), types)
         self.assertEqual(rep["graph"], "merged", rep)
         ids = set(VG.entry_ids(out, types))
-        for x in (0x4FC657A1, 0xBBE845A5, 0x97792874, 0x9F7A0B07, 0xCA3C2E97, 0x42756D9D, 0x5D8FED2B, 0x5E840C07, 0x1490BED7):
+        for x in (0x4FC657A1, 0xBBE845A5, 0x97792874, 0x9F7A0B07, 0xCA3C2E97, 0x42756D9D, 0x5D8FED2B, 0x5E840C07, 0x1490BED7, 0x1A8DBBBB, 0x28689701, VG.SPRINT_INPUT):
             self.assertIn(x, ids, hex(x))
+        val = Decoder(types, max_array=1 << 26).decode(types.get(GRAPH), out)
+        by = {n["value"]["id"]["value"]: n["value"] for n in val["nodeDefinitions"]}
+        self.assertIn(VG.SPEED_INPUT, [x["value"] for x in val["floatParameters"]["parameterIds"]])
+        wa, wb = by[VG.node_id("walkrun.a")], by[VG.node_id("walkrun.b")]
+        self.assertEqual((wa["parameterHash"]["value"], wb["parameterHash"]["value"]), (VG.SPEED_INPUT, VG.SPEED_INPUT))
+        self.assertEqual([it["parameterValue"] for it in wa["items"]], [VG.WALK_SPEED, VG.RUN_SPEED])
+        self.assertEqual([it["parameterValue"] for it in wb["items"]], [VG.WALK_SPEED, VG.RUN_SPEED])
+        self.assertEqual([x["value"] for x in by[VG.node_id("run.list")]["values"]], [0x28689701, VG.SPRINT_INPUT])
 
 
 if __name__ == "__main__":

@@ -2,8 +2,9 @@
 // See villager.h. The port of tools/animcook/anicook/villagergraph.py: the functions below carry the Python's names and follow its
 // statements in order, including the order in which it raises, so that the same input gives the same bytes, the same report and the
 // same reason. In short: the player's states of kTransplant (and the overlay machine) are copied with every node they reach, keeping
-// their ids, into one nested machine under the villager's Main, entered on one list of their ids; the graph's inputs, usedInputIds
-// and syncNodes follow; the villager's own nodes stay byte for byte but Main, whose states and global transitions only grow.
+// their ids, into one nested machine under the villager's Main, entered on one list of their ids; Walk's SelectPoseByBool gets
+// speed-driven Walk-to-Run BlendSpace_1D inputs (on 0x251ea4f4) and Main/Run accepts Sprint too when absent; the graph's inputs,
+// usedInputIds and syncNodes follow; the villager's own nodes stay byte for byte except Walk's selector and Main.
 #include "villager.h"
 
 #include <algorithm>
@@ -33,15 +34,22 @@ uint32_t villager_node_id(std::string_view role) { return fnv1a("kiln.villager."
 namespace {
 
 constexpr const char* kMain = "Main";
+constexpr const char* kWalk = "Walk";
+constexpr const char* kRun = "Run";
 constexpr const char* kOverlay = "SM_Overlay";
 constexpr const char* kMeleeMachine = "SM_Melee_Attack_FullBody";
 constexpr const char* kName = "kiln.villager.Combat";
+constexpr uint64_t kSpeedInput = 0x251EA4F4u;
+constexpr uint64_t kSprintInput = 0x25369C6Du;
+constexpr double kWalkSpeed = 2.75;
+constexpr double kRunSpeed = 5.0;
+constexpr double kWalkRunInterp = 0.125;
 constexpr const char* const kTransplant[][2] = {{"SM_Idle_FullBody", "Idle_Combat_FullBody"}, {"SM_Main", "Melee_Attack_FullBody"},
                                                 {"SM_Main", "Block_FullBody"},          {"SM_Main", "Hit_FullBody"},
                                                 {"SM_Main", "Stun_FullBody"},           {"SM_Main", "Die_FullBody"},
                                                 {"SM_Main", "Die_Idle_Fullbody"}};
 constexpr size_t kWrapperFrom = 1;
-constexpr const char* const kRoles[] = {"machine", "global", "layer", "pose", "wrapper", "list"};
+constexpr const char* const kRoles[] = {"machine", "global", "layer", "pose", "wrapper", "list", "walkrun.a", "walkrun.b", "run.list"};
 constexpr const char* const kParams[] = {"floatParameters", "uintParameters", "intParameters", "boolParameters", "idParameters"};
 
 std::string h(uint64_t x) { return hex8(x); }
@@ -52,6 +60,19 @@ void check_uses_villager(const TypeDb& types, const std::string& missing_field) 
     static const std::vector<std::pair<std::string, std::vector<const char*>>> u = {
         {kGraphType, {"hierarchy", "floatParameters", "uintParameters", "intParameters", "boolParameters", "idParameters"}},
         {KPA_NODE "BoolOrMultipleNodeDefinition", {"id", "type", "entries"}},
+        {KPA_NODE "BoolNegateNodeDefinition", {"id", "type", "input"}},
+        {KPA_NODE "BoolParameterNodeDefinition", {"id", "type", "parameterHash"}},
+        {KPA_NODE "SelectPoseByBoolNodeDefinition", {"id", "type", "inputA", "inputB", "selectA"}},
+        {KPA_NODE "SampleAnimationClipNodeDefinition",
+         {"animationDuration", "animation", "animationGenderAlternative", "animationHash", "animationGenderAlternativeHash", "hasSequences", "speedController"}},
+        {KPA_NODE "BlendSpace_1DNodeDefinition",
+         {"id", "type", "items", "useParameterInputPin", "parameterHash", "parameterPinInputHash", "loopMode", "additiveType",
+          "additiveReferenceAnimation", "additiveReferenceAnimationGenderAlternative", "additiveReferenceAnimationHash",
+          "additiveReferenceAnimationGenderAlternativeHash", "additiveReferenceFrame", "speedController", "eventBehaviour", "interpolationSpeed",
+          "keepInputValueFixed", "circularInputValue", "allowDirectBlending", "loop", "animationContentAdditive", "preventFromRest"}},
+        {KPA_NODE "BlendSpace_1DItemRuntime",
+         {"mode", "parameterValue", "applySpeedMultiplier", "animationDuration", "animation", "animationGenderAlternative", "animationHash",
+          "animationGenderAlternativeHash", "hasSequences", "inputId"}},
     };
     for (const auto& [tname, fields] : u) {
         const Type* t = types.get(tname);
@@ -147,12 +168,65 @@ struct Picked {
     Value* machine;
     const Value* entry;
 };
+struct BoolKey {
+    bool negated = false;
+    uint64_t param = 0;
+    bool operator==(const BoolKey&) const = default;
+};
+struct GenderPose {
+    Value* state;
+    Value* pose;
+    Value* sel;
+    Value* ca;
+    Value* cb;
+    BoolKey key;
+};
+struct Loco {
+    const Value* proto_bs;
+    Value* walk_sel;
+    const Value* walk_a;
+    const Value* walk_b;
+    const Value* run_a;
+    const Value* run_b;
+    size_t run_gt_idx;
+    uint64_t run_entry_id;
+};
 struct Found {
     Value* main;
     std::vector<Picked> picked;
     Value* overlay;
     Value* layer;
+    Loco loco;
 };
+
+std::optional<BoolKey> bool_key(const Graph& g, Id nid) {
+    const Value* v = g.node(nid);
+    if (!v) return std::nullopt;
+    if (type_is(*v, "BoolParameter")) return BoolKey{false, v->at("parameterHash").id()};
+    if (type_is(*v, "BoolNegate")) {
+        const Value* inner = g.node(v->at("input").id());
+        if (inner && type_is(*inner, "BoolParameter")) return BoolKey{true, inner->at("parameterHash").id()};
+    }
+    return std::nullopt;
+}
+
+GenderPose gender_pose(const Graph& gv, const char* sname) {
+    const std::string mname = kMain;
+    const std::string where = std::string("the villager's state ") + kMain + "/" + sname;
+    const auto [state, machine] = one(gv.states_named(sname, &mname), where);
+    (void)machine;
+    Value* pose = gv.node(state->at("poseResult").id());
+    if (!pose || !type_is(*pose, "PoseResult")) off(where + ": its poseResult is not a PoseResult");
+    Value* sel = gv.node(pose->at("input").id());
+    if (!sel || !type_is(*sel, "SelectPoseByBool")) off(where + ": its pose is not a SelectPoseByBool");
+    Value* ca = gv.node(sel->at("inputA").id());
+    Value* cb = gv.node(sel->at("inputB").id());
+    if (!ca || !type_is(*ca, "SampleAnimationClip") || !cb || !type_is(*cb, "SampleAnimationClip"))
+        off(where + ": its SelectPoseByBool does not hold two SampleAnimationClips");
+    const auto key = bool_key(gv, sel->at("selectA").id());
+    if (!key) off(where + ": its SelectPoseByBool condition is not a bool parameter");
+    return {state, pose, sel, ca, cb, *key};
+}
 
 // Rule 1.
 Found find(Graph& gv, Graph& gp) {
@@ -209,6 +283,30 @@ Found find(Graph& gv, Graph& gp) {
     }
     if (!gp.first.count("IdParameterEqualsConstantList") || !gp.first.count("PoseResult"))
         off("the player's graph has no IdParameterEqualsConstantList or PoseResult to copy");
+    const auto bs_it = gv.first.find("BlendSpace_1D");
+    if (bs_it == gv.first.end() || list_of(wrapped_value(*bs_it->second).at("items")).items.empty())
+        off("the villager's graph has no BlendSpace_1D to copy");
+    const GenderPose walk = gender_pose(gv, kWalk);
+    const GenderPose run = gender_pose(gv, kRun);
+    if (walk.key != run.key) off(std::string("the villager's ") + kMain + "/" + kWalk + " and " + kMain + "/" + kRun + " select gender differently");
+    const Id wsid = id_of(*walk.sel), wpid = id_of(*walk.pose);
+    for (const Value* v : gv.nodes) {
+        if (id_of(*v) == wpid) continue;
+        const std::vector<Id> rs = refs(*v);
+        if (std::find(rs.begin(), rs.end(), wsid) != rs.end())
+            off(std::string("the villager's ") + kMain + "/" + kWalk + " pose selector " + h(wsid) + " is shared");
+    }
+    const Id rsid = id_of(*run.state);
+    const Value& mgl = list_of(f.main->at("globalTransitions"));
+    const size_t mn = static_cast<size_t>(std::max<int64_t>(0, sint_of(f.main->at("numGlobalTransitions"))));
+    std::vector<std::pair<size_t, const Value*>> run_gts;
+    for (size_t i = 0; i < mn && i < mgl.items.size(); ++i)
+        if (mgl.items[i].at("toState").id() == rsid) run_gts.emplace_back(i, &mgl.items[i]);
+    const auto [run_gt_idx, run_gt] = one(run_gts, std::string("the villager's global transition to ") + kMain + "/" + kRun);
+    const Value* run_cond = gv.node(run_gt->at("conditionNode").id());
+    if (!run_cond || !type_is(*run_cond, "IdParameterEqualsConstant") || run_cond->at("parameterHash").id() != kStateInput)
+        off(std::string("the villager's ") + kMain + "/" + kRun + ": its entry is not a compare of the state input");
+    f.loco = {&wrapped_value(*bs_it->second), walk.sel, walk.ca, walk.cb, run.ca, run.cb, run_gt_idx, run_cond->at("value").id()};
     return f;
 }
 
@@ -241,8 +339,52 @@ Value copy_of(std::string_view kind, const Value& node, std::initializer_list<st
     return wrap(kind, std::move(v));
 }
 
+Value make_walkrun(const Value& proto_bs, Id nid, const Value& walk_clip, const Value& run_clip) {
+    const Value& proto_item = list_of(proto_bs.at("items")).items.at(0);
+    auto item = [&](const Value& clip, double speed) {
+        Value it = proto_item;
+        it.set("mode", Value::text("Regular"));
+        it.set("parameterValue", Value::real(speed));
+        it.set("applySpeedMultiplier", Value::boolean(true));
+        it.set("animationDuration", clip.at("animationDuration"));
+        it.set("animation", clip.at("animation"));
+        it.set("animationGenderAlternative", clip.at("animationGenderAlternative"));
+        it.set("animationHash", clip.at("animationHash"));
+        it.set("animationGenderAlternativeHash", clip.at("animationGenderAlternativeHash"));
+        it.set("hasSequences", clip.at("hasSequences"));
+        it.set("inputId", Value::hk(0));
+        return it;
+    };
+    Value items = Value::list();
+    items.items.push_back(item(walk_clip, kWalkSpeed));
+    items.items.push_back(item(run_clip, kRunSpeed));
+    return copy_of("BlendSpace_1D", proto_bs,
+                   {{"id", Value::hk(nid)},
+                    {"items", std::move(items)},
+                    {"useParameterInputPin", Value::boolean(false)},
+                    {"parameterHash", Value::hk(kSpeedInput)},
+                    {"parameterPinInputHash", Value::hk(0)},
+                    {"loopMode", Value::text("Auto")},
+                    {"additiveType", Value::text("None")},
+                    {"additiveReferenceAnimation", Value::guid(Guid{})},
+                    {"additiveReferenceAnimationGenderAlternative", Value::guid(Guid{})},
+                    {"additiveReferenceAnimationHash", Value::hk(0)},
+                    {"additiveReferenceAnimationGenderAlternativeHash", Value::hk(0)},
+                    {"additiveReferenceFrame", Value::integer(0)},
+                    {"speedController", walk_clip.at("speedController")},
+                    {"eventBehaviour", Value::text("SendHigherPriorityEvents")},
+                    {"interpolationSpeed", Value::real(kWalkRunInterp)},
+                    {"keepInputValueFixed", Value::boolean(false)},
+                    {"circularInputValue", Value::boolean(false)},
+                    {"allowDirectBlending", Value::boolean(false)},
+                    {"loop", Value::boolean(true)},
+                    {"animationContentAdditive", Value::boolean(false)},
+                    {"preventFromRest", Value::boolean(false)}});
+}
+
 void validate_villager(const TypeDb& types, const Value& pristine, const Value& player, const Value& merged, const std::unordered_set<Id>& copies,
-                       const std::unordered_set<Id>& kiln, Id main_id, const std::unordered_map<Id, std::string>& changed_parents) {
+                       const std::unordered_set<Id>& kiln, Id main_id, const std::unordered_map<Id, std::string>& changed_parents, Id walk_sel_id,
+                       std::optional<size_t> run_gt_idx) {
     const std::vector<Value>& wrapped = list_of(merged.at("nodeDefinitions")).items;
     std::vector<const Value*> nodes;
     for (const Value& w : wrapped) nodes.push_back(&wrapped_value(w));
@@ -296,7 +438,7 @@ void validate_villager(const TypeDb& types, const Value& pristine, const Value& 
         for (size_t i = lim; i < g.items.size() && !bad; ++i) bad = !equal(g.items[i], blank);
         if (bad) off("machine " + py_str(v->at("debugName")) + ": numGlobalTransitions " + std::to_string(n) + " does not match its entries");
     }
-    // the villager's nodes: all there, in order, equal but Main, whose states and global transitions only grow
+    // the villager's nodes: all there, in order, equal except Walk's SelectPoseByBool (inputA/inputB) and Main (states/globalTransitions)
     const std::vector<Value>& before = list_of(pristine.at("nodeDefinitions")).items;
     std::vector<const Value*> by_pos;
     for (const Value& w : wrapped) {
@@ -311,6 +453,17 @@ void validate_villager(const TypeDb& types, const Value& pristine, const Value& 
         const Id nid = id_of(va);
         if (wrapped_type(a) != wrapped_type(b) || nid != id_of(vb)) off("node " + h(nid) + " moved or changed its type");
         if (equal(va, vb)) continue;
+        if (nid == walk_sel_id) {
+            for (size_t f = 0; f < va.names().size(); ++f) {
+                const std::string_view name = va.names()[f];
+                if (name == "inputA" || name == "inputB") continue;
+                if (!equal(va.items[f], vb.at(name)))
+                    off(std::string("the villager's ") + kMain + "/" + kWalk + ": " + std::string(name) + " changed");
+            }
+            if (!equal(vb.at("inputA"), Value::hk(villager_node_id("walkrun.a"))) || !equal(vb.at("inputB"), Value::hk(villager_node_id("walkrun.b"))))
+                off(std::string("the villager's ") + kMain + "/" + kWalk + ": its BlendSpace_1D inputs do not match Kiln's");
+            continue;
+        }
         if (nid != main_id) off("the villager's " + type_text(va) + " " + h(nid) + " changed");
         for (size_t f = 0; f < va.names().size(); ++f) {
             const std::string_view name = va.names()[f];
@@ -325,7 +478,19 @@ void validate_villager(const TypeDb& types, const Value& pristine, const Value& 
         const size_t lim = static_cast<size_t>(std::max<int64_t>(n, 0));
         const size_t la = std::min(lim, ga.items.size()), lb = std::min(lim, gb.items.size());
         same = same && la == lb;
-        for (size_t k = 0; same && k < la; ++k) same = equal(ga.items[k], gb.items[k]);
+        for (size_t k = 0; same && k < la; ++k) {
+            if (run_gt_idx && k == *run_gt_idx) {
+                const Value &ea = ga.items[k], &eb = gb.items[k];
+                for (size_t f = 0; same && f < ea.names().size(); ++f) {
+                    const std::string_view name = ea.names()[f];
+                    if (name == "conditionNode") continue;
+                    same = equal(ea.items[f], eb.at(name));
+                }
+                same = same && equal(eb.at("conditionNode"), Value::hk(villager_node_id("run.list")));
+            } else {
+                same = equal(ga.items[k], gb.items[k]);
+            }
+        }
         if (!same || sint_of(vb.at("numGlobalTransitions")) < n) off(std::string("the villager's ") + kMain + ": its own states or global transitions changed");
     }
     // the copies: the player's nodes, equal but the parent links set
@@ -366,7 +531,7 @@ void validate_villager(const TypeDb& types, const Value& pristine, const Value& 
     for (const Value& w : wrapped) {
         const Value& v = wrapped_value(w);
         const Id nid = id_of(v);
-        if (kiln.count(nid) || nid == main_id) check_shape(types, types.get(wrapped_type(w)), v, type_text(v) + " " + h(nid));
+        if (kiln.count(nid) || nid == main_id || nid == walk_sel_id) check_shape(types, types.get(wrapped_type(w)), v, type_text(v) + " " + h(nid));
     }
     std::vector<const char*> lists = {"usedInputIds"};
     lists.insert(lists.end(), std::begin(kParams), std::end(kParams));
@@ -406,10 +571,12 @@ public:
                 off("the villager's usedInputIds do not follow the game's rule (every id compare, node by node)");
             Found f = find(gv, gp);
             const Id main_id = id_of(*f.main);
+            const Id walk_sel_id = id_of(*f.loco.walk_sel);
             std::unordered_set<Id> copies, kiln;
             std::unordered_map<Id, std::string> changed;
-            build(gv, gp, f, &copies, &kiln, &changed);
-            validate_villager(types_, pristine, player, value, copies, kiln, main_id, changed);
+            std::optional<size_t> run_gt_idx;
+            build(gv, gp, f, &copies, &kiln, &changed, &run_gt_idx);
+            validate_villager(types_, pristine, player, value, copies, kiln, main_id, changed, walk_sel_id, run_gt_idx);
             Bytes merged = enc.encode(gt, value, kGraphType);
             const Value back = dec.decode(gt, merged.data(), merged.size(), 0, kGraphType);
             if (!equal(back, value) || enc.encode(gt, back, kGraphType) != merged) off("the merged graph does not decode to itself");
@@ -441,11 +608,18 @@ private:
     }
 
     // Rules 2 to 6 on gv's value.
-    void build(Graph& gv, Graph& gp, Found& f, std::unordered_set<Id>* copies, std::unordered_set<Id>* kiln, std::unordered_map<Id, std::string>* changed) {
+    void build(Graph& gv, Graph& gp, Found& f, std::unordered_set<Id>* copies, std::unordered_set<Id>* kiln, std::unordered_map<Id, std::string>* changed,
+               std::optional<size_t>* run_gt_idx) {
         std::map<std::string, Id> ids;
-        for (const char* r : kRoles) ids[r] = villager_node_id(r);
-        for (const auto& [r, x] : ids) kiln->insert(x);
-        if (kiln->size() != std::size(kRoles)) off("Kiln's node ids collide");
+        std::unordered_set<Id> all_kiln;
+        for (const char* r : kRoles) {
+            ids[r] = villager_node_id(r);
+            all_kiln.insert(ids[r]);
+        }
+        if (all_kiln.size() != std::size(kRoles)) off("Kiln's node ids collide");
+        const bool add_sprint = !gv.compared.count(kSprintInput);
+        for (const char* r : kRoles)
+            if (std::string_view(r) != "run.list" || add_sprint) kiln->insert(ids[r]);
         // rule 2
         std::vector<Id> roots;
         for (const Picked& p : f.picked) {
@@ -462,10 +636,10 @@ private:
         const std::unordered_set<Id>& taken = gv.ids;
         for (const Value* v : order) {
             const Id nid = id_of(*v);
-            if (taken.count(nid) || kiln->count(nid)) off("the player's " + type_text(*v) + " " + h(nid) + " has an id the villager's graph or Kiln's nodes use");
+            if (taken.count(nid) || all_kiln.count(nid)) off("the player's " + type_text(*v) + " " + h(nid) + " has an id the villager's graph or Kiln's nodes use");
             if (type_is(*v, "StateMachine")) {
                 const Id x = v->at("globalTransitionNodeId").id();
-                if (taken.count(x) || kiln->count(x) || copies->count(x))
+                if (taken.count(x) || all_kiln.count(x) || copies->count(x))
                     off("the player's machine " + py_str(v->at("debugName")) + ": its globalTransitionNodeId " + h(x) + " is taken");
             }
         }
@@ -482,7 +656,7 @@ private:
         for (uint64_t x : entry_ids)
             if (gv.compared.count(x)) off("the villager's graph already enters a state on " + h(x));
         std::vector<Value> block;
-        block.reserve(order.size() + 5);
+        block.reserve(order.size() + 6);
         for (size_t i : order_pos) block.push_back((*gp.wrapped)[i]);
         std::unordered_map<Id, Value*> mine;
         for (Value& w : block) mine[id_of(wrapped_value(w))] = &wrapped_value(w);
@@ -534,22 +708,35 @@ private:
                                  {"parentStateMachineId", Value::hk(id_of(*f.main))},
                                  {"retriggerBlendDuration", wgt.at("duration")},
                                  {"restartOnRetrigger", Value::boolean(false)}});
-        Value lst = *gp.first.at("IdParameterEqualsConstantList");  // playergraph.StateEntry.new_list
-        {
+        auto make_list = [&](Id nid, const std::vector<uint64_t>& vals) {
+            Value lst = *gp.first.at("IdParameterEqualsConstantList");  // playergraph.StateEntry.new_list
             Value& c = wrapped_value(lst);
-            c.set("id", Value::hk(ids["list"]));
+            c.set("id", Value::hk(nid));
             c.set("parameterHash", Value::hk(kStateInput));
             c.set("parameterId", Value::hk(kStateInput));
             Value values = Value::list();
-            for (uint64_t x : entry_ids) values.items.push_back(Value::hk(x));
+            for (uint64_t x : vals) values.items.push_back(Value::hk(x));
             c.set("values", std::move(values));
             c.set("ignoreForAnimationSequences", Value::boolean(false));
-        }
+            return lst;
+        };
+        Value lst = make_list(ids["list"], entry_ids);
         block.push_back(std::move(machine));
         block.push_back(std::move(lb));
         block.push_back(std::move(pose));
         block.push_back(std::move(wrapper));
         block.push_back(std::move(lst));
+        Value walkrun_a = make_walkrun(*f.loco.proto_bs, ids["walkrun.a"], *f.loco.walk_a, *f.loco.run_a);
+        Value walkrun_b = make_walkrun(*f.loco.proto_bs, ids["walkrun.b"], *f.loco.walk_b, *f.loco.run_b);
+        f.loco.walk_sel->set("inputA", Value::hk(ids["walkrun.a"]));
+        f.loco.walk_sel->set("inputB", Value::hk(ids["walkrun.b"]));
+        run_gt_idx->reset();
+        if (add_sprint) {
+            Value run_lst = make_list(ids["run.list"], {f.loco.run_entry_id, kSprintInput});
+            block.push_back(std::move(run_lst));
+            *run_gt_idx = f.loco.run_gt_idx;
+            list_of(f.main->at("globalTransitions")).items.at(f.loco.run_gt_idx).set("conditionNode", Value::hk(ids["run.list"]));
+        }
         // rule 4
         const int64_t num = sint_of(f.main->at("numGlobalTransitions"));
         if (num + 1 > static_cast<int64_t>(kMaxGlobal))
@@ -559,11 +746,17 @@ private:
         f.main->set("numGlobalTransitions", Value::integer(static_cast<uint64_t>(num + 1)));
         // rule 5
         const Id main_id = id_of(*f.main);
+        const Id walk_sel_id = id_of(*f.loco.walk_sel);
         const size_t nblock = block.size();
         std::vector<Value> merged;
-        merged.reserve(gv.wrapped->size() + nblock);
+        merged.reserve(gv.wrapped->size() + nblock + 2);
         for (Value& n : *gv.wrapped) {
-            if (id_of(wrapped_value(n)) == main_id)
+            const Id nid = id_of(wrapped_value(n));
+            if (nid == walk_sel_id) {
+                merged.push_back(std::move(walkrun_a));
+                merged.push_back(std::move(walkrun_b));
+            }
+            if (nid == main_id)
                 for (Value& x : block) merged.push_back(std::move(x));
             merged.push_back(std::move(n));
         }
@@ -579,6 +772,16 @@ private:
                 if (!have.count(x.id())) add.push_back(x);
             report_["inputs"][p] = add.size();
             for (Value& x : add) list_of(root.at(p).at("parameterIds")).items.push_back(std::move(x));
+        }
+        {
+            Value& floats = list_of(root.at("floatParameters").at("parameterIds"));
+            bool have_speed = false;
+            for (const Value& x : floats.items)
+                if (x.id() == kSpeedInput) have_speed = true;
+            if (!have_speed) {
+                floats.items.push_back(Value::hk(kSpeedInput));
+                report_["inputs"]["floatParameters"] = report_["inputs"]["floatParameters"].get<uint64_t>() + 1;
+            }
         }
         const size_t used_before = list_of(root.at("usedInputIds").at("parameterIds")).items.size();
         std::vector<const Value*> now;
@@ -614,7 +817,7 @@ private:
         for (const VillagerStyle& s : kVillagerStyles) sty.push_back(s.key);
         report_["styles"] = std::move(sty);
         report_["entryIds"] = entry_ids.size();
-        report_["nodesAdded"] = nblock;
+        report_["nodesAdded"] = nblock + 2;
         report_["copies"] = order.size();
         report_["usedInputIds"] = used_after - used_before;
         report_["syncNodes"] = {{"added", added}, {"dropped", dropped}};

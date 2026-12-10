@@ -253,6 +253,7 @@ inline nlohmann::json patch(const Body& b, const Villager& v) {
         {"Enemy01BehaviorState.guardSetup.canGuardPlayer", false},
         {"Enemy01BehaviorState.dodgingSetup.isEnabled", false},
         {"Enemy01BehaviorState.flankingSetup.isEnabled", false},
+        {"ClientLocomotion.runSpeed", 4.5},
     };
     if (brain->leash > 0) set["Enemy01BehaviorState.homeZoneSetup.radius"] = brain->leash;
     nlohmann::json flags = nlohmann::json::array();
