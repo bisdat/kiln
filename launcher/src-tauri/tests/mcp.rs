@@ -1148,3 +1148,38 @@ fn fake_game_process() {
         let _ = std::io::stdin().read_to_end(&mut Vec::new());
     }
 }
+
+/// The data folder moved (or the launcher switched to another one) while the server runs: its endpoint file follows,
+/// readable by the user alone, with the same port and token; Rotate and the switch going off act on the new one.
+#[test]
+fn moving_the_data_folder_moves_the_endpoint_file() {
+    let f = fx();
+    let _s = serial();
+    let (_host, port, token) = on(f);
+    let old = mcp::endpoint::path(&f.data);
+    let new_root = f.root.join("moved-data");
+    // the move copied the folder, settings.json with it (the switch on there too)
+    std::fs::create_dir_all(new_root.join("state")).unwrap();
+    std::fs::write(DataDirs::at(new_root.clone()).settings(), r#"{"mcpEnabled": true}"#).unwrap();
+    std::fs::copy(&old, new_root.join("state").join(mcp::endpoint::FILE)).unwrap();
+    mcp::moved(&new_root);
+    let new_file = mcp::endpoint::path(&DataDirs::at(new_root.clone()));
+    let e = mcp::endpoint::read(&new_file).expect("the endpoint file in the new folder");
+    assert_eq!((e.port, e.token.as_str()), (port, token.as_str()));
+    assert_user_only(&new_file);
+    assert!(!old.exists(), "the old folder's endpoint file stays");
+    // Rotate writes the new folder's file
+    let st = mcp::rotate(&f.data).unwrap();
+    assert_eq!(mcp::endpoint::read(&new_file).unwrap().token, st.token.unwrap());
+    assert!(!old.exists());
+    // then to a folder whose switch is off: the server stops and no folder keeps an endpoint file (the restart follows
+    // that folder's switch)
+    let other = f.root.join("other-data");
+    std::fs::create_dir_all(other.join("state")).unwrap();
+    std::fs::write(other.join("state").join(mcp::endpoint::FILE), "{}").unwrap();
+    mcp::moved(&other);
+    assert_eq!(mcp::port(), None);
+    assert!(!connects(port));
+    assert!(!other.join("state").join(mcp::endpoint::FILE).exists());
+    assert!(!new_file.exists() && !old.exists());
+}

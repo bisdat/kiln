@@ -205,3 +205,41 @@ pub fn status(dirs: &DataDirs, enabled: bool) -> McpStatus {
 pub fn port() -> Option<u16> {
     running().as_ref().map(|r| r.port)
 }
+
+/// The data folder moved, or the launcher switched to another one (data_folder.rs, once the pointer names the new
+/// place). Until the restart the server keeps listening (every tool answers that the launcher needs the restart), and
+/// its endpoint file follows to the new folder, where `--mcp` and the next start look: the same port and token, readable
+/// by the user alone, and the old folder's file goes. The new folder's switch off: the server stops and neither folder
+/// keeps an endpoint file (the restart follows that folder's switch).
+pub fn moved(new_root: &std::path::Path) {
+    let dirs = DataDirs::at(new_root);
+    let new_file = endpoint::path(&dirs);
+    let on = kiln_manage::util::read_json::<crate::commands::app::LauncherSettings>(&dirs.settings()).ok().flatten().is_some_and(|s| s.mcp_enabled);
+    if !on {
+        if running().is_some() {
+            audit::event(&format!("AI assistants' server: the data folder is now {}, where the switch is off", new_root.display()));
+        }
+        stop(None, true);
+        endpoint::remove(&new_file);
+        return;
+    }
+    let mut g = running();
+    let Some(r) = g.as_mut() else { return };
+    if r.file == new_file {
+        return;
+    }
+    let token = r.token.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let version = endpoint::read(&r.file).map(|e| e.version).unwrap_or_default();
+    match endpoint::write(&new_file, &endpoint::Endpoint::new(r.port, token, &version)) {
+        Ok(()) => {
+            endpoint::remove(&r.file);
+            r.file = new_file;
+            drop(g);
+            audit::event(&format!("AI assistants' server: its endpoint file moved with the data folder to {}", new_root.display()));
+        }
+        Err(e) => {
+            drop(g);
+            audit::event(&format!("AI assistants' server: its endpoint file could not follow the data folder: {}", e.message));
+        }
+    }
+}

@@ -613,9 +613,11 @@ pub(crate) fn after_snapshot(app: &tauri::AppHandle) {
     tray::start(app);
     // live status feed: after 5 s, then every 60-180 s (jittered, conditional ETag) and on focus/wake (status_feed.rs)
     status_feed::start(app.clone());
-    // "Let AI assistants manage Kiln" on: the MCP server listens while the launcher runs (crate::mcp)
-    if state::read_settings().is_ok_and(|s| s.mcp_enabled) && let Ok(d) = state::dirs() {
-        mcp::apply(std::sync::Arc::new(mcp::AppHost(app.clone())), &d, true);
+    // "Let AI assistants manage Kiln" on: the MCP server listens while the launcher runs; off: an endpoint file left in
+    // this data folder (one copied from another folder, a crash while the switch went off) goes (crate::mcp)
+    if let Ok(d) = state::dirs() {
+        let on = state::read_settings().is_ok_and(|s| s.mcp_enabled);
+        mcp::apply(std::sync::Arc::new(mcp::AppHost(app.clone())), &d, on);
     }
 
     // self-update: the state for this start, then a check after 8 s and every 6 hours (crate::selfupdate)
