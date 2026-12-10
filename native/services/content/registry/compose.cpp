@@ -248,8 +248,8 @@ struct EntryState {
     std::string removed_by, removed_in;
     bool added = false;  // a mod's entry: its raw members are its like entry's
     // G6: an older front-end's definition adopted as an entry (registry_entries.h, its batch's source "front-end:..."): reached by
-    // exact id or targeted glob with literal text, never by a bare catch-all wildcard ("*"), so an older mod's catch-all edit keeps
-    // the numbers it gave before the entry was adopted
+    // its exact id or a glob that names its namespace ("<mod>:*"), never by one that names none ("*", "*icebox*" is game:*icebox*),
+    // so an older mod's wildcard edit keeps the numbers it gave before the entry was adopted
     bool adopted = false;
     std::string like;
     bool retired = false;  // the ids ledger retired this id: never added again, never edited
@@ -526,12 +526,11 @@ bool select(const View& v, const Schema& schema, const State& s, const std::stri
             if (k.find('[') != std::string::npos) return *why = "where: \"" + k + "\" is a field of a list's elements; where takes the entry's own fields", false;
             if (!schema.registry(reg)->field(k)) return *why = "where: " + reg + " has no field \"" + k + "\"", false;
         }
-    // D3: the old debug-name forms keep working: "Material_T1_Wood_Logs" names "game:material_t1_wood_logs".
-    // Leading wildcards ("*", "*icebox*") match across namespaces, so they do not prepend "game:".
+    // D3: the old debug-name forms keep working: "Material_T1_Wood_Logs" names "game:material_t1_wood_logs", and a glob without a
+    // namespace is one of game names too ("*_Sword*" is "game:*_sword*"); only the bare "*" spans every namespace.
     // Kiln ids are lower case: an exact id selects without case, as a glob does.
     const bool upper = std::any_of(sel.id.begin(), sel.id.end(), [](char ch) { return ch >= 'A' && ch <= 'Z'; });
-    const bool leading_wild = !sel.id.empty() && (sel.id[0] == '*' || sel.id[0] == '?');
-    const std::string id = sel.id.find(':') == std::string::npos && !leading_wild ? "game:" + lower(sel.id) : upper ? lower(sel.id) : sel.id;
+    const std::string id = sel.id.find(':') == std::string::npos && sel.id != "*" ? "game:" + lower(sel.id) : upper ? lower(sel.id) : sel.id;
     auto keep = [&](const std::string& e) {
         if (sel.except.count(e)) return false;
         if (sel.where.is_object())
@@ -557,10 +556,10 @@ bool select(const View& v, const Schema& schema, const State& s, const std::stri
         return true;
     }
     // a glob: only the entries whose id starts with its literal part (ids are lower case), then in the registry's order.
-    // A bare catch-all wildcard ("*") keeps older mods' numbers on the game's entries and skips adopted front-end clones;
-    // a targeted glob with literal text (e.g. "*icebox*", "living-larder:*") reaches adopted entries too.
+    // G6 (#245): an adopted front-end entry is reached by a glob whose literal part names its namespace ("living-larder:*",
+    // "living-larder:*icebox*"); a glob that names none ("*", "*:*") keeps the numbers an older mod's wildcard edit gave.
     const std::string prefix = id.substr(0, id.find_first_of("*?"));
-    const bool catch_all = id.find_first_not_of("*?") == std::string::npos;
+    const bool catch_all = prefix.find(':') == std::string::npos;
     const State* root = s.root();
     std::vector<std::pair<size_t, const std::string*>> hits;
     for (auto it = root->at.lower_bound(EntryKey{reg, prefix}); it != root->at.end() && it->first.registry == reg && it->first.id.compare(0, prefix.size(), prefix) == 0; ++it)

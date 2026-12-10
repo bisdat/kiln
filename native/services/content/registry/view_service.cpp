@@ -798,7 +798,7 @@ KilnResult Service::select(const std::string& view, const std::string& selector,
         // the old debug-name forms name game entries, as in a registry edit (D3): "Material_T1_Wood_Logs" is
         // game:material_t1_wood_logs, "Material_*" game:material_*; Kiln ids are lower case
         std::string sel = selector;
-        if (!sel.empty() && sel[0] != '*' && sel[0] != '?' && sel.find(':') == std::string::npos) sel = "game:" + sel;
+        if (sel != "*" && sel.find(':') == std::string::npos) sel = "game:" + sel;
         for (char& c : sel) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         const KilnResult rc = env_.registry_select(view, json(sel).dump(), out);
         if (rc != KILN_OK) *out = view + ": the registry cannot select now";

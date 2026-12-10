@@ -3,8 +3,9 @@
 A container's id is its template's: `game:prop_decoration_t1_storage_24` (an ordinary chest), `game:prop_decoration_t1_storage_24_magic`
 (a Magic chest). Container blocks (`ContainerBlock`) and `kiln.gamedata` template clones based on a storage template are adopted
 automatically under `<mod id>:<template name>` (for example `living-larder:icebox.prop`) and inherit their base's traits. Select
-by exact id, targeted glob (such as `"*icebox*"` or `"living-larder:*"`; a bare `"*"` sweeps game entries only), or trait
-(`"has": ["container"]`; `station` for the production stations). A `ContainerBlock` can also set `CraftingStock` and `AreaDeposit`
+by id, glob or trait (`"has": ["container"]`; `station` for the production stations). An adopted container is reached by its
+exact id or by a glob that names its mod (`"living-larder:*"`, `"living-larder:*icebox*"`): a glob without a namespace names game
+entries (`"*icebox*"` is `game:*icebox*`), and a bare `"*"` leaves adopted entries out. A `ContainerBlock` can also set `CraftingStock` and `AreaDeposit`
 directly on the block itself ([world-blocks.md](../world-blocks.md)) so its template carries `InventoryCraftingStock` (including
 the area deposit switch) from placement without a separate registry pack.
 

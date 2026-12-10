@@ -378,16 +378,21 @@ void adopting() {
 }
 
 // GitHub #245: storage template clones (ContainerBlock / kiln.gamedata) adopt into the "storage" registry,
-// are matched by targeted globs ("*icebox*", "living-larder:*") with "has": ["container"] (while bare "*"
-// keeps older mods' catch-all edits on game entries only), support partial_base + late front_end_gen adoption
-// in registry_live_publish(), and strip prior front-end batches on install_live_base without duplicate adds.
+// are matched by exact id or a glob that names their namespace ("living-larder:*icebox*", "living-larder:*") with
+// "has": ["container"] (a glob without a namespace, "*icebox*", stays a game-name glob and bare "*" keeps older mods'
+// catch-all edits off adopted entries), support partial_base + late front_end_gen adoption in registry_live_publish(),
+// and strip prior front-end batches on install_live_base without duplicate adds.
 void storage_adoption() {
     RegistryLive in = g6_live();
     in.mods = {g6_mod(in, "packmod", {
-        {{"registry", "storage"}, {"select", {{"id", "*icebox*"}, {"has", json::array({"container"})}}}, {"field", "craftingStock"}, {"op", true}},
-        {{"registry", "storage"}, {"select", {{"id", "*icebox*"}, {"has", json::array({"container"})}}}, {"field", "areaDeposit"}, {"op", true}},
+        {{"registry", "storage"}, {"select", {{"id", "living-larder:*icebox*"}, {"has", json::array({"container"})}}}, {"field", "craftingStock"}, {"op", true}},
+        {{"registry", "storage"}, {"select", {{"id", "living-larder:*icebox*"}, {"has", json::array({"container"})}}}, {"field", "areaDeposit"}, {"op", true}},
         {{"registry", "storage"}, {"select", {{"id", "living-larder:*"}, {"has", json::array({"container"})}}}, {"field", "craftingStock"}, {"op", true}},
         {{"registry", "storage"}, {"select", "*"}, {"field", "craftingStock"}, {"op", false}},
+    }, "alter"), g6_mod(in, "oldmod", {
+        // an older mod's game-name globs (D3: no namespace is game:...): never another mod's adopted entries
+        {{"registry", "storage"}, {"select", "*icebox*"}, {"field", "areaDeposit"}, {"op", false}},
+        {{"registry", "storage"}, {"select", "*storage_24*"}, {"field", "craftingStock"}, {"op", true}},
     }, "alter")};
     compose_into(in);
     g6(!in.result.fields.count({"storage", "living-larder:icebox.prop", "craftingStock"}), "before adoption the icebox is not in storage");
@@ -395,10 +400,11 @@ void storage_adoption() {
     std::vector<FrontEndEntry> defs = {
         {true, KILN_GD_TEMPLATES, "cccccccc-0000-4000-8000-000000000001", "living-larder.icebox.prop", G6_CHEST, "living-larder", "a block"},
         {true, KILN_GD_TEMPLATES, "cccccccc-0000-4000-8000-000000000002", "living-larder.crate.prop", G6_CHEST, "living-larder", "a block"},
+        {true, KILN_GD_TEMPLATES, "cccccccc-0000-4000-8000-000000000003", "living-larder.storage_24_copy.prop", G6_CHEST, "living-larder", "a block"},
     };
     std::vector<std::string> notes;
     const size_t n = registry_entries_adopt(&in, defs, &notes);
-    g6(n == 2, "two container templates adopted into storage (" + std::to_string(n) + ")");
+    g6(n == 3, "three container templates adopted into storage (" + std::to_string(n) + ")");
 
     const auto icebox = in.result.definitions.find({"storage", "living-larder:icebox.prop"});
     g6(icebox != in.result.definitions.end() && icebox->second.like == "game:prop_decoration_t1_storage_24" &&
@@ -413,15 +419,27 @@ void storage_adoption() {
     const auto crate_dep = in.result.fields.find({"storage", "living-larder:crate.prop", "areaDeposit"});
     const auto magic_stock = in.result.fields.find({"storage", "game:prop_decoration_t1_storage_24_magic", "craftingStock"});
     g6(ice_stock != in.result.fields.end() && ice_stock->second.result.kind == registry::Value::Bool && ice_stock->second.result.b,
-       "select { id: \"*icebox*\", has: [\"container\"] } sets craftingStock=true on adopted container");
+       "select { id: \"living-larder:*icebox*\", has: [\"container\"] } sets craftingStock=true on adopted container");
     g6(ice_dep != in.result.fields.end() && ice_dep->second.result.kind == registry::Value::Bool && ice_dep->second.result.b,
-       "select { id: \"*icebox*\", has: [\"container\"] } sets areaDeposit=true on adopted container");
+       "select { id: \"living-larder:*icebox*\", has: [\"container\"] } sets areaDeposit=true on adopted container");
     g6(crate_stock != in.result.fields.end() && crate_stock->second.result.kind == registry::Value::Bool && crate_stock->second.result.b,
        "select { id: \"living-larder:*\", has: [\"container\"] } matches adopted container");
     g6(crate_dep == in.result.fields.end(),
-       "\"*icebox*\" does not match living-larder:crate.prop");
-    g6(magic_stock != in.result.fields.end() && magic_stock->second.result.kind == registry::Value::Bool && !magic_stock->second.result.b,
-       "bare \"*\" still hits game entries (prop_decoration_t1_storage_24_magic -> false) without sweeping adopted clones");
+       "\"living-larder:*icebox*\" does not match living-larder:crate.prop");
+    // a glob without a namespace is a game-name glob (D3): "*icebox*" and "*storage_24*" reach no adopted entry
+    auto rows_of = [&](const char* id, const char* field, const char* mod) -> long {
+        const auto f = in.result.fields.find({"storage", id, field});
+        return f == in.result.fields.end() ? 0 : std::count_if(f->second.chain.begin(), f->second.chain.end(), [&](const auto& c) { return c.mod == mod; });
+    };
+    g6(magic_stock != in.result.fields.end() && rows_of("game:prop_decoration_t1_storage_24_magic", "craftingStock", "packmod") == 1 &&
+           rows_of("game:prop_decoration_t1_storage_24_magic", "craftingStock", "oldmod") == 1,
+       "bare \"*\" and the game-name glob \"*storage_24*\" still hit game entries");
+    g6(rows_of("living-larder:icebox.prop", "areaDeposit", "oldmod") == 0 && ice_dep != in.result.fields.end() && ice_dep->second.result.b,
+       "a game-name glob (\"*icebox*\") does not reach the adopted living-larder:icebox.prop");
+    g6(rows_of("living-larder:storage_24_copy.prop", "craftingStock", "oldmod") == 0 && rows_of("living-larder:storage_24_copy.prop", "craftingStock", "packmod") == 1,
+       "\"*storage_24*\" (game names) skips the adopted living-larder:storage_24_copy.prop; \"living-larder:*\" reaches it");
+    g6(rows_of("game:prop_decoration_t1_storage_24", "craftingStock", "oldmod") == 1,
+       "\"*storage_24*\" still selects the game's game:prop_decoration_t1_storage_24");
 
     // Live back-end: partial_base adoption + late front_end_gen adoption in registry_live_publish + install_live_base re-adopt.
     world();
@@ -433,7 +451,7 @@ void storage_adoption() {
     live.partial_base = true;
     live.decoded = {"storage.craftingStock", "storage.areaDeposit"};
     live.mods = {g6_mod(live, "packmod", {
-        {{"registry", "storage"}, {"select", {{"id", "*icebox*"}, {"has", json::array({"container"})}}}, {"field", "craftingStock"}, {"op", true}},
+        {{"registry", "storage"}, {"select", {{"id", "living-larder:*icebox*"}, {"has", json::array({"container"})}}}, {"field", "craftingStock"}, {"op", true}},
     }, "alter")};
     live.on_world_thread = [](uint32_t) { return true; };
     live.adopt = [&](RegistryLive* target) {
