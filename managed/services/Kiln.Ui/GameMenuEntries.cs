@@ -38,8 +38,8 @@ internal sealed class MenuSettings
     public bool MainMenuFooter { get; set; } = true;
 
     [Comment("What's new after mod updates: when a mod you have updates and its manifest has notes for the new version, the " +
-             "main menu shows them once. Off: never shown (each mod's notes stay on its Mods page). Also off while " +
-             "\"Show Kiln in the game's menus and notices\" (Settings > Kiln) is off.")]
+             "main menu shows them once. Off: never shown (each mod's notes stay on its Mods page). Also hidden while " +
+             "\"Show Kiln in the game's menus and notices\" (Settings > Kiln) is off; those updates wait for the first start with it on.")]
     public bool ModChangelogs { get; set; } = true;
 }
 
@@ -70,8 +70,8 @@ internal static unsafe class GameMenuEntries
     /// switch (<see cref="MainMenuFooter.FlagsFor"/>).</summary>
     internal static bool FooterShown => _config?.Value.MainMenuFooter ?? true;
 
-    /// <summary>Kiln's setting <c>modChangelogs</c> (on until the config is registered); "What's new" also needs the player's switch
-    /// (<see cref="ModChangelogNotice.Wanted"/>), read when the notice is armed and again just before its window opens
+    /// <summary>Kiln's setting <c>modChangelogs</c> (on until the config is registered); "What's new" also waits while the player's switch
+    /// is off (<see cref="ModChangelogNotice.Quieted"/>), both read when the notice is armed and again just before its window opens
     /// (ModChangelog.cs).</summary>
     internal static bool ChangelogsShown => _config?.Value.ModChangelogs ?? true;
 

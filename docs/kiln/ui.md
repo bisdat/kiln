@@ -52,8 +52,9 @@ e.Visible = false;       // hide for now; e.Text = "…" relabels; e.Dispose() r
   `false`, or no key, means on). The key is named for all it covers, not for the entry alone. With it off:
   - **Quiet** (what only tells the player Kiln is there): Kiln's **Mods** entry in the main menu and the pause menu; Kiln's line
     in the main menu's footer ("Kiln <version> - N Mods Loaded"; it needs Kiln's own `mainMenuFooter` setting on too); the
-    **What's new** window after mod updates (each update is recorded as seen, as with `modChangelogs` off, so its notes stay on
-    the mod's page in the Kiln menu). `KilnQuiet` and `KilnNotice` in Kiln.Ui decide this in one place: a notice that only
+    **What's new** window after mod updates (hidden, not read: unlike `modChangelogs` off, the updates stay unseen while the switch
+    is off and their notes show at the first start with it back on; they are on each mod's page in the Kiln menu meanwhile).
+    `KilnQuiet` and `KilnNotice` in Kiln.Ui decide this in one place: a notice that only
     tells the player something asks `KilnQuiet.Shown`; one that asks something of them, or says what is broken or off, never does.
   - **Always shows** (the player must act, or it says what is wrong): the toast for mods that did not start (and a package's
     refusal); a server's refusal of this client; the do-not-save warning of a kiln-sfi start (the banner, and the line at the

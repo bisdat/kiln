@@ -14,9 +14,10 @@ Modders: how a mod shows here is in [modding/game-look-ui.md](modding/game-look-
   - **Making Kiln quiet.** If you would rather not see Kiln in the game's menus and notices once everything is set up, turn
     off **Show Kiln in the game's menus and notices** (**Settings > Kiln**, under "Kiln's menus"; it asks first and tells
     you how to get it back). Kiln's **Mods** entry leaves the main menu and the pause menu, and so do Kiln's line in the main
-    menu's footer and the **What's new** window. Your mods keep working, and anything you need to act on still shows (a mod that
-    did not start, a broken install, a game build Kiln has not checked, a crash or overlay warning). **Insert** (or the key you
-    chose) still opens Kiln's menu. A controller has no button for the menu without the entry, so to get it all back: turn the
+    menu's footer and the **What's new** window (updates made meanwhile wait: their notes show at the first game start after
+    you turn it back on, and each mod's page has them all along). Your mods keep working, and anything you need to act on still
+    shows (a mod that did not start, a broken install, a game build Kiln has not checked, a crash or overlay warning). **Insert**
+    (or the key you chose) still opens Kiln's menu. A controller has no button for the menu without the entry, so to get it all back: turn the
     switch on in the Kiln launcher, **Settings > Game & Kiln > Kiln in the game > Show Kiln in the game's menus and notices**, or
     here with the keyboard. The switch is `"ui": {"kilnMenusAndNotices": false}` in `kiln/kiln.json`. While it is off, no mod can
     show the entry again; a mod can hide the entry by itself as well, and then it stays hidden with the switch on until that mod

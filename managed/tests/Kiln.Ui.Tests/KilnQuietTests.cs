@@ -100,13 +100,13 @@ public sealed unsafe class KilnQuietTests : KilnMenuEntryFixture
     }
 
     [Fact]
-    public void What_s_new_is_wanted_only_while_the_switch_is_on()
+    public void What_s_new_waits_only_while_the_switch_is_off()
     {
-        Assert.True(ModChangelogNotice.Wanted());
+        Assert.False(ModChangelogNotice.Quieted());
         PlayerLook.Use(LookSettings.Default with { KilnMenusAndNotices = false });
-        Assert.False(ModChangelogNotice.Wanted());
+        Assert.True(ModChangelogNotice.Quieted());
         PlayerLook.Use(LookSettings.Default);
-        Assert.True(ModChangelogNotice.Wanted());
+        Assert.False(ModChangelogNotice.Quieted());
     }
 
     [Fact]
