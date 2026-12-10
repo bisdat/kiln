@@ -254,13 +254,14 @@ internal sealed class VillagerFights
             f.Options = options;
             _game.Values(v.Entity, LevelFor(f), options.HealthFactor, options.DamageFactor, options.Style, arsenal);
             if (order is VillagerFightOrder.Watch && f.Mode != VillagerCombatMode.Fighting) Civilian(f);
-            else if (!Engage(f, out var why)) return fresh ? Undo(f, why) : Dropped(f, from, why, StoodUp(f, from));
+            else if (!Engage(f, out var why))
+                return fresh ? Undo(f, why) : Dropped(f, from, why, StoodUpRecovery(f, from));
         }
         catch (Exception ex) when (Refusal(ex))
         {
             // a native refusal (Creatures.Check throws): nothing of the order stays half done
             var why = $"the game refused a part of the order ({ex.Message})";
-            return fresh ? Undo(f, why) : Dropped(f, from, why, StoodUp(f, from));
+            return fresh ? Undo(f, why) : Dropped(f, from, why, StoodUpRecovery(f, from));
         }
         if (from == VillagerCombatMode.Downed)  // his mod ordered him up
             _game.Post(new VillagerRecoveredEvent(f.V, VillagerDownedOutcome.StayDown, _game.Health(v.Entity)?.Current ?? 0, f.Mod?.Info));
@@ -406,33 +407,40 @@ internal sealed class VillagerFights
 
     // An order Kiln had taken is refused afterwards (Living Legends #39): undone as Undo, and his mod hears it (a Refused
     // change back to civilian, the order gone). Undo alone is for a first order, whose refusal the Fight's result says.
-    // stoodUp: a new order got a villager who stayed down up first (GetUp, his recover health): he is up all the same, so
-    // the Recovered (StayDown) comes first, as for an order that is taken.
-    private VillagerCombatResult Dropped(Entry f, VillagerCombatMode from, string why, bool stoodUp = false)
+    // recovered: the villager stood up first (GetUp or a timed recovery): he is up all the same, so the Recovered comes
+    // first (after Undo/Civilian finishes the state change), then the Refused change.
+    private VillagerCombatResult Dropped(Entry f, VillagerCombatMode from, string why,
+        (VillagerDownedOutcome Outcome, int Health)? recovered = null)
     {
         var r = Undo(f, why);
-        if (stoodUp)
-            _game.Post(new VillagerRecoveredEvent(f.V, VillagerDownedOutcome.StayDown, _game.Health(f.V.Entity)?.Current ?? 0, f.Mod?.Info));
+        if (recovered is { } up)
+            _game.Post(new VillagerRecoveredEvent(f.V, up.Outcome, up.Health, f.Mod?.Info));
         _game.Post(new VillagerCombatChangedEvent(f.V, from, VillagerCombatMode.Civilian, null, VillagerCombatChange.Refused,
             f.Mod?.Info, r.Refusal, r.Reason));
         return r;
     }
 
     // Fight's GetUp ran for a villager who was down (it leaves him out of the Downed mode; a GetUp that threw does not)
-    private static bool StoodUp(Entry f, VillagerCombatMode from) => from == VillagerCombatMode.Downed && f.Mode != VillagerCombatMode.Downed;
+    private (VillagerDownedOutcome Outcome, int Health)? StoodUpRecovery(Entry f, VillagerCombatMode from) =>
+        from == VillagerCombatMode.Downed && f.Mode != VillagerCombatMode.Downed
+            ? (VillagerDownedOutcome.StayDown, _game.Health(f.V.Entity)?.Current ?? 0)
+            : null;
 
     // A switch refused after the order was taken, on a later step (a sleeper got up, a recovery): a Watch stays his and he
     // keeps watching as a civilian (as when the alarm's own switch is refused); any other order is dropped. Either way a
     // Refused change says it.
-    private void Refused(Entry f, VillagerCombatMode from, string why)
+    private void Refused(Entry f, VillagerCombatMode from, string why,
+        (VillagerDownedOutcome Outcome, int Health)? recovered = null)
     {
         if (f.Order is not VillagerFightOrder.Watch)
         {
-            Dropped(f, from, why);
+            Dropped(f, from, why, recovered);
             return;
         }
         _game.Warn($"villager {f.V.Entity}: {why}; he stays a civilian and keeps watching");
         Civilian(f);
+        if (recovered is { } up)
+            _game.Post(new VillagerRecoveredEvent(f.V, up.Outcome, up.Health, f.Mod?.Info));
         _game.Post(new VillagerCombatChangedEvent(f.V, from, VillagerCombatMode.Civilian, f.Order, VillagerCombatChange.Refused,
             f.Mod?.Info, VillagerCombatRefusal.Unavailable, why));
     }
@@ -546,20 +554,22 @@ internal sealed class VillagerFights
     {
         f.OwnThen = null;
         ClearDownedPose(f);
-        _game.Post(new VillagerRecoveredEvent(f.V, outcome, health, f.Mod?.Info));
         if (outcome == VillagerDownedOutcome.Recover)
         {
             f.Mode = VillagerCombatMode.Fighting;
             if (!Switch(f, out var why))  // his worker never ran meanwhile; his brain comes back on
             {
-                Refused(f, VillagerCombatMode.Downed, why);
+                Refused(f, VillagerCombatMode.Downed, why, (outcome, health));
                 return;
             }
-            Changed(f, VillagerCombatMode.Downed, VillagerCombatChange.Recovered);
+            _game.Post(new VillagerRecoveredEvent(f.V, outcome, health, f.Mod?.Info));
+            if (_all.TryGetValue(f.V.Entity, out var cur) && ReferenceEquals(cur, f))
+                Changed(f, VillagerCombatMode.Downed, VillagerCombatChange.Recovered);
         }
         else
         {
             Forget(f);
+            _game.Post(new VillagerRecoveredEvent(f.V, outcome, health, f.Mod?.Info));
             _game.Post(new VillagerCombatChangedEvent(f.V, VillagerCombatMode.Downed, VillagerCombatMode.Civilian, null,
                 VillagerCombatChange.Recovered, f.Mod?.Info));
         }

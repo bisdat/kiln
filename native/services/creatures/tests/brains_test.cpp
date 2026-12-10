@@ -52,6 +52,8 @@ int failures = 0, checks = 0;
 
 constexpr uint32_t kNpcHash = 0xA11CE;  // the fake world's hash of DynamicActiveNpcState
 constexpr int64_t kEnabled = 0x498;     // DynamicEnemy01BehaviorState.enabled
+constexpr uint32_t kTargetPos = 0xb0;   // DynamicPathWalker.targetPosition (float3, 12 bytes)
+constexpr uint32_t kLookAt = 0xbc;      // DynamicPathWalker.lookAtTarget (float3, 12 bytes)
 constexpr uint32_t kWalkingActive = 0x124;  // DynamicPathWalker.isWalkingActive
 constexpr uintptr_t kVillagerArchetype = 1, kEnemyArchetype = 2;
 
@@ -62,6 +64,16 @@ struct Entity {
     uint8_t walker[456] = {};
     uint8_t& enabled() { return dyn[kEnabled]; }
     uint8_t& walking() { return walker[kWalkingActive]; }
+    void set_target(float x, float y, float z) {
+        const float v[3] = {x, y, z};
+        std::memcpy(walker + kTargetPos, v, 12);
+    }
+    void set_look(float x, float y, float z) {
+        const float v[3] = {x, y, z};
+        std::memcpy(walker + kLookAt, v, 12);
+    }
+    bool target_zero() const { return !kcr::is_nonzero(walker + kTargetPos, 12); }
+    bool look_zero() const { return !kcr::is_nonzero(walker + kLookAt, 12); }
 };
 
 struct Fake {
@@ -114,10 +126,23 @@ bool type_info(std::string_view qname, TypeInfo* out, std::string*) {
     return true;
 }
 bool field_layout(const TypeInfo& t, std::string_view name, uint32_t* offset, uint32_t* size) {
-    if (t.qname != "keen::ecs::DynamicPathWalker" || name != "isWalkingActive") return false;
-    *offset = kWalkingActive;
-    *size = 1;
-    return true;
+    if (t.qname != "keen::ecs::DynamicPathWalker") return false;
+    if (name == "isWalkingActive") {
+        *offset = kWalkingActive;
+        *size = 1;
+        return true;
+    }
+    if (name == "targetPosition") {
+        *offset = kTargetPos;
+        *size = 12;
+        return true;
+    }
+    if (name == "lookAtTarget") {
+        *offset = kLookAt;
+        *size = 12;
+        return true;
+    }
+    return false;
 }
 }  // namespace kcr
 
@@ -295,6 +320,10 @@ void fresh(Fake f = Fake{}) {
     kcr::g_last_scan = 0;
     kcr::g_detail = "no villager combat bodies in this start";
     kcr::g_logs.clear();
+    kcr::g_walker_tried = false;
+    kcr::g_off_walking = -1;
+    kcr::g_off_target = -1;
+    kcr::g_off_look = -1;
     g_side = KILN_SIDE_SERVER;
     for (auto* c : {&kcr::s_slices, &kcr::s_villager_slices, &kcr::s_unknown, &kcr::s_stage_writes, &kcr::s_pre_writes, &kcr::s_slot_misses})
         c->store(0);
@@ -722,32 +751,140 @@ void test_brain_off_stops_active_path_walker() {
     g.wrap_state = KILN_WRAP_ACTIVE;
     pre();
 
-    // Civilian villager walking with enemy brain already off: stage must not touch isWalkingActive.
+    // Civilian villager walking with enemy brain already off: stage must not touch DynamicPathWalker.
     g.ents[10].walking() = 1;
+    g.ents[10].set_target(10.0f, 20.0f, 30.0f);
+    g.ents[10].set_look(1.0f, 0.0f, 0.0f);
     g.walker_marks.clear();
     slice({10}, kVillagerArchetype);
     CHECK(g.ents[10].enabled() == 0);
     CHECK(g.ents[10].walking() == 1);
+    CHECK(!g.ents[10].target_zero());
+    CHECK(!g.ents[10].look_zero());
     CHECK(g.walker_marks.empty());
 
-    // Turn enemy brain on, then off (downed / standing down) while mid-walk: write_switch stops the walker.
+    // Turn enemy brain on, then off (downed / Stand) while mid-walk: write_switch zeroes targetPosition and
+    // lookAtTarget so path_walking shuts down cleanly, while preserving isWalkingActive == 1.
     CHECK(villager_brain_api(42, 10, 1) == KILN_OK);
     pre();
     slice({10}, kVillagerArchetype);
     CHECK(g.ents[10].enabled() == 1);
     g.ents[10].walking() = 1;
+    g.ents[10].set_target(100.0f, 50.0f, 200.0f);
+    g.ents[10].set_look(101.0f, 50.0f, 200.0f);
     CHECK(villager_brain_api(42, 10, 0) == KILN_OK);
     CHECK(g.ents[10].enabled() == 0);
-    CHECK(g.ents[10].walking() == 0);
+    CHECK(g.ents[10].target_zero());
+    CHECK(g.ents[10].look_zero());
+    CHECK(g.ents[10].walking() == 1);
 
-    // Stage transition 1 -> 0 (e.g. newly loaded or AI-off villager) also clears and marks DynamicPathWalker.
+    // Stage transition 1 -> 0 (newly loaded or ai_switch off) also zeroes targetPosition/lookAtTarget, marks
+    // DynamicPathWalker once, and preserves isWalkingActive.
     g.ents[10].enabled() = 1;
     g.ents[10].walking() = 1;
+    g.ents[10].set_target(12.0f, 34.0f, 56.0f);
+    g.ents[10].set_look(1.0f, 2.0f, 3.0f);
     g.walker_marks.clear();
     slice({10}, kVillagerArchetype);
     CHECK(g.ents[10].enabled() == 0);
-    CHECK(g.ents[10].walking() == 0);
+    CHECK(g.ents[10].target_zero());
+    CHECK(g.ents[10].look_zero());
+    CHECK(g.ents[10].walking() == 1);
     CHECK(g.walker_marks.size() == 1 && g.walker_marks[0] == 10);
+
+    // Stage 1 -> 0 when targetPosition and lookAtTarget are already zero does not spuriously mark DynamicPathWalker.
+    g.ents[10].enabled() = 1;
+    g.walker_marks.clear();
+    slice({10}, kVillagerArchetype);
+    CHECK(g.ents[10].enabled() == 0);
+    CHECK(g.walker_marks.empty());
+    stop_world();
+}
+
+void test_escort_downed_recover_and_stand_fight_keep_walker_active() {
+    fresh();
+    g.directory = true;
+    villager(10, /*enabled=*/0);
+    // Simulate a dormant civilian whose npc_active_behavior cleared isWalkingActive to 0 (>= 150 m away).
+    g.ents[10].walking() = 0;
+    pre();
+    g.wrap_state = KILN_WRAP_ACTIVE;
+    pre();
+
+    // 1. Fight (Escort): 0 -> 1 restores isWalkingActive = 1 and marks DynamicPathWalker.
+    CHECK(villager_brain_api(42, 10, 1) == KILN_OK);
+    pre();
+    g.walker_marks.clear();
+    slice({10}, kVillagerArchetype);
+    CHECK(g.ents[10].enabled() == 1);
+    CHECK(g.ents[10].walking() == 1);
+    CHECK(g.walker_marks.size() == 1 && g.walker_marks[0] == 10);
+
+    // Steady fighting (want == 1, enabled == 1, isWalkingActive == 1): no redundant walker marks.
+    g.walker_marks.clear();
+    slice({10}, kVillagerArchetype);
+    CHECK(g.ents[10].enabled() == 1);
+    CHECK(g.ents[10].walking() == 1);
+    CHECK(g.walker_marks.empty());
+
+    // 2. Downed mid-walk: brain off stops walker target/look without breaking isWalkingActive.
+    g.ents[10].set_target(3320.0f, 914.0f, 3657.0f);
+    g.ents[10].set_look(3321.0f, 914.0f, 3657.0f);
+    CHECK(villager_brain_api(42, 10, 0) == KILN_OK);
+    CHECK(g.ents[10].enabled() == 0);
+    CHECK(g.ents[10].target_zero());
+    CHECK(g.ents[10].look_zero());
+    CHECK(g.ents[10].walking() == 1);
+    slice({10}, kVillagerArchetype);
+    CHECK(g.ents[10].enabled() == 0);
+    CHECK(g.ents[10].walking() == 1);
+
+    // 3. Recover: brain back on (0 -> 1). Even if something cleared isWalkingActive while downed, stage restores it.
+    g.ents[10].walking() = 0;
+    CHECK(villager_brain_api(42, 10, 1) == KILN_OK);
+    pre();
+    g.walker_marks.clear();
+    slice({10}, kVillagerArchetype);
+    CHECK(g.ents[10].enabled() == 1);
+    CHECK(g.ents[10].walking() == 1);
+    CHECK(g.walker_marks.size() == 1 && g.walker_marks[0] == 10);
+
+    // Already enabled (1 == 1) with isWalkingActive == 0: stage self-heals isWalkingActive to 1.
+    g.ents[10].walking() = 0;
+    g.walker_marks.clear();
+    slice({10}, kVillagerArchetype);
+    CHECK(g.ents[10].enabled() == 1);
+    CHECK(g.ents[10].walking() == 1);
+    CHECK(g.walker_marks.size() == 1 && g.walker_marks[0] == 10);
+
+    // 4. Stand -> Fight: 1 -> 0 -> 1 leaves walker ready to move immediately.
+    g.ents[10].set_target(10.0f, 20.0f, 30.0f);
+    CHECK(villager_brain_api(42, 10, 0) == KILN_OK);
+    CHECK(g.ents[10].enabled() == 0);
+    CHECK(g.ents[10].target_zero());
+    CHECK(g.ents[10].walking() == 1);
+    CHECK(villager_brain_api(42, 10, 1) == KILN_OK);
+    pre();
+    slice({10}, kVillagerArchetype);
+    CHECK(g.ents[10].enabled() == 1);
+    CHECK(g.ents[10].walking() == 1);
+    stop_world();
+
+    // 5. Pre-write fallback (before stage is active): write_switch(e, true) also restores isWalkingActive = 1.
+    fresh();
+    villager(10, /*enabled=*/0);
+    g.ents[10].walking() = 0;
+    pre();
+    CHECK(villager_brain_api(42, 10, 1) == KILN_OK);
+    pre();
+    CHECK(g.ents[10].enabled() == 1);
+    CHECK(g.ents[10].walking() == 1);
+    // Already enabled in Pre-write mode with isWalkingActive == 0: restored without inflating s_pre_writes.
+    const uint64_t writes_before = status().pre_writes;
+    g.ents[10].walking() = 0;
+    pre();
+    CHECK(g.ents[10].walking() == 1);
+    CHECK(status().pre_writes == writes_before);
     stop_world();
 }
 
@@ -769,6 +906,7 @@ int main() {
     test_the_gate_says_why_once_per_change();
     test_a_start_without_bodies_says_so_once();
     test_brain_off_stops_active_path_walker();
+    test_escort_downed_recover_and_stand_fight_keep_walker_active();
     std::printf("kiln.creatures brains: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

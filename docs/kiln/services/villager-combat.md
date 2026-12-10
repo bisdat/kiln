@@ -243,7 +243,7 @@ While it is off, `Fight` and `Order` answer `Unavailable` and every villager wit
   villager again sets the hold's flags; `hold_flags()` (any thread) says which flags this kiln.routines takes. Counter
   `skipped workers` in its `counters` log line.
 - **kiln.creatures** (since 0.2.0-dev.31.33): `villager_brain(owner, entity, on)` (tick; a layer of `owner`, released with
-  it; an on counts from the next Pre, an off at once and stops any active `DynamicPathWalker` walk; `UNAVAILABLE` for an entity without `DynamicActiveNpcState` and `DynamicEnemy01BehaviorState`, or a start without
+  it; an on counts from the next Pre and ensures `DynamicPathWalker.isWalkingActive` is 1 for `enemy01`, an off at once and zeroes `DynamicPathWalker.targetPosition` / `lookAtTarget` so `path_walking` stops cleanly; `UNAVAILABLE` for an entity without `DynamicActiveNpcState` and `DynamicEnemy01BehaviorState`, or a start without
   bodies), `villager_brains_status(&status)` (any thread; `KilnVillagerBrainsStatus`, 216 bytes: `state` `OFF`, `WAITING`,
   `PENDING`, `ACTIVE`, `FAILED`, the villagers found, the brains on, the slices seen and the switches written), and `anim_state_set(owner, entity, state_id, flags)` / `anim_state_get` / `anim_state_status` (`After` stage on `locomotion_animation` overriding `ServerAnimationGraphInput.animationStateId` and one-shot `retriggerCount` for downed villager poses).
 - kiln.log (since 0.2.0-dev.32.3): every line starts `villagers.combat:`, so `grep "villagers.combat:" kiln.log` says why
