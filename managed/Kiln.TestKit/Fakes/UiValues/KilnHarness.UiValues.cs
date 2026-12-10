@@ -31,8 +31,9 @@ public readonly record struct FakeUiItem(uint Item, uint Fuel = 0, uint FuelMax 
     /// player's or the open container's inventory: <see cref="HarnessUiValues.DetailLines"/> gives it to a tooltip provider
     /// as <c>UiItemView.ServerEntity</c>, with flag 2 set in <c>Flags</c>, and only when the provider was added with
     /// <c>Ui.Tooltip.AddInstanceLines</c> (a provider added with <c>Ui.Tooltip.AddLines</c> or <c>Ui.Values.TooltipLines</c>
-    /// sees none, as in the game). The fake does not prove it: a test sets it for the item it means to be the player's.
-    /// Bars (<see cref="HarnessUiValues.Draw"/>) never see it. New in the next release (kiln#249).</summary>
+    /// sees none, as in the game); <see cref="HarnessUiValues.Draw"/> of a detail value (kind 0) gives it the same way to a
+    /// provider added with <c>Ui.Values.InstanceItemBar</c> only. Slot, held and HUD values never have it. The fake does not
+    /// prove it: a test sets it for the item it means to be the player's. New in the next release (kiln#249).</summary>
     public uint ServerEntity { get; init; }
 }
 
@@ -60,9 +61,9 @@ public readonly record struct FakeUiDecision(uint Kind, int Result, uint Edit, b
 /// of providers, the accumulated value, the kinds' edit masks (detail: fraction, numbers up to 2,147,483,647 and the label;
 /// slot: fraction and numbers; held and HUD: numbers, maximum above 0), labels through the provider's text, tooltip lines
 /// (16 per detail view; a refused provider adds none).</para>
-/// <para>An item's <see cref="FakeUiItem.ServerEntity"/> reaches only the tooltip providers added with
-/// <c>Ui.Tooltip.AddInstanceLines</c>, as the game gives it only to those (Ui.Tooltip.AddInstanceValues needs the
-/// <c>ui.tooltip.values</c> row, which the offline fake leaves off).</para>
+/// <para>An item's <see cref="FakeUiItem.ServerEntity"/> reaches only the providers added with
+/// <c>Ui.Tooltip.AddInstanceLines</c> and, for a detail value, <c>Ui.Values.InstanceItemBar</c>, as the game gives it only to
+/// those (Ui.Tooltip.AddInstanceValues needs the <c>ui.tooltip.values</c> row, which the offline fake leaves off).</para>
 /// <para><b>Not modelled.</b> The game's drawing and hooks, fault removal after five, the text budgets, slot frames,
 /// change events and the Item details window (all answer unavailable).</para>
 /// </remarks>
@@ -107,7 +108,9 @@ public sealed unsafe class HarnessUiValues
             acc.LabelIsOverride = 1;
             acc.LabelId = UiValuesFake.TextId(st, l);
         }
-        var view = ViewOf(item with { ServerEntity = 0 });  // a bar provider is never given the item's server entity (kiln#249)
+        // kiln#249: only a detail value has the item's server entity, and Ui.Values' bridge hands it on to an InstanceItemBar
+        // provider only (ItemBar sees None); slot, held and HUD values never have it
+        var view = ViewOf(kind == 0 ? item : item with { ServerEntity = 0 });
         foreach (var r in regs)
         {
             var ctx = Context(kind, r.Owner);

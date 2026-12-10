@@ -159,22 +159,31 @@ public sealed unsafe class UiValuesFakeTests
     }
 
     [Fact]
-    public void ABarProviderIsNeverGivenTheServerEntity()
+    public void OnlyAnInstanceItemBarIsGivenTheServerEntity()
     {
+        // kiln#249: a detail bar added with Ui.Values.InstanceItemBar is told the item (with flag 2); ItemBar and SlotBar
+        // know its type only, as in the game
         using var kiln = new KilnHarness();
         kiln.Boot();
-        UiItemView seen = default;
+        var seen = new Dictionary<string, UiItemView>();
+        UiBarProvider Look(string name) => (in UiValueContext c, in UiItemView v, UiBarValue a) =>
+        {
+            seen[name] = v;
+            return UiProviderDecision.Pass;
+        };
         kiln.Run(() =>
         {
-            Ui.Values.ItemBar(new ItemId(0xAA), (in UiValueContext c, in UiItemView v, UiBarValue a) =>
-            {
-                seen = v;
-                return UiProviderDecision.Pass;
-            });
+            Assert.True(Ui.Values.ItemBar(new ItemId(0xAA), Look("plain")).Ok);
+            Assert.True(Ui.Values.InstanceItemBar(new ItemId(0xAA), Look("instance")).Ok);
+            Assert.True(Ui.Values.SlotBar(new ItemId(0xAA), Look("slot")).Ok);
             return 0;
         });
-        kiln.UiValues.Draw(0, new FakeUiItem(0xAA, Flags: 1 | 2 | 4 | 8) { ServerEntity = 900 }, new FakeUiBar(1, 10, 100));
-        Assert.Equal((EntityId.None, 1u | 4 | 8), (seen.ServerEntity, seen.Flags));
+        var held = new FakeUiItem(0xAA, ClientEntity: 900, Flags: 1 | 2 | 4 | 8) { ServerEntity = 900 };
+        kiln.UiValues.Draw(0, held, new FakeUiBar(1, 10, 100));
+        Assert.Equal((new EntityId(900), 1u | 2 | 4 | 8), (seen["instance"].ServerEntity, seen["instance"].Flags));
+        Assert.Equal((EntityId.None, 1u | 4 | 8), (seen["plain"].ServerEntity, seen["plain"].Flags));
+        kiln.UiValues.Draw(1, held, new FakeUiBar(1, 10, 100));
+        Assert.Equal((EntityId.None, 1u | 4 | 8), (seen["slot"].ServerEntity, seen["slot"].Flags));
     }
 
     [Fact]
