@@ -342,9 +342,13 @@ public sealed unsafe class ItemCostsDurableTests : IDisposable
         Restart(ItemCosts.Durable.Stage(settled: true), exact: false);
         // the next save of that world pairs with its own world file, and a restart loads it exactly
         Restart(ItemCosts.Durable.Stage(settled: true));
-        var c = ItemCosts.Take(FromChest(ChestLater, SlotLater), 3, id).Result;
+        var take = ItemCosts.Take(FromChest(ChestLater, SlotLater), 3, id);
+        Assert.True(take.IsCompleted);  // the restored receipt, never a new debit
+        var c = take.Result;
         Assert.True(c.Committed);
-        var o = ItemCosts.Refund(c, Guid.NewGuid(), ChestLater).Result;
+        var refund = ItemCosts.Refund(c, Guid.NewGuid(), ChestLater);
+        Assert.True(refund.IsCompleted, "a refund Kiln cannot prove is answered at once, never submitted");
+        var o = refund.Result;
         Assert.Equal(CostRefusal.NothingToRefund, o.Refusal);
         Assert.Contains("older", o.Reason);
         Assert.Empty(_table.Submitted);

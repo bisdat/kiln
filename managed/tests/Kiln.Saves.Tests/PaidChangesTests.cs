@@ -345,6 +345,7 @@ public sealed unsafe class PaidChangesTests : IDisposable
         _h.Save(1);  // the cost waits at the game's snapshot: in that world file it never ran
         _table.Settle(id, ItemCostsNative.Committed, taken: 2);
         ItemCosts.Runtime.Pump();
+        Assert.True(task.IsCompleted);
         Assert.Equal(PaidChangeState.Applied, task.Result.State);  // in the world that ran on
         Assert.Equal(7, _h.Count(sword));
 
@@ -369,6 +370,7 @@ public sealed unsafe class PaidChangesTests : IDisposable
         Assert.NotEqual(PaidChangeState.Recovered, PaidChanges.Find(id)!.State);
         _table.Settle(id, ItemCostsNative.Committed, taken: 2);  // the receipt of the world that was, read after the load
         ItemCosts.Runtime.Pump();
+        Assert.True(task.IsCompleted);
         var r = task.Result;
         Assert.Equal(PaidChangeState.PaidNotApplied, r.State);
         Assert.True(r.Cost!.Committed);
