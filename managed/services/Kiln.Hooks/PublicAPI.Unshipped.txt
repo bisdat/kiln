@@ -121,6 +121,7 @@
 [KILNX035]Kiln.GameFunctionTapInfo.Checked.get -> bool
 [KILNX035]Kiln.GameFunctionTapInfo.Checked.init -> void
 [KILNX035]Kiln.GameFunctionTapInfo.Deconstruct(out uint FunctionId, out int TapIndex, out string! Name, out string! Symbol, out string! Capability, out Kiln.GameFunctionTapMode Mode, out bool Checked, out Kiln.GameFunctionState State, out int SubscriberCount, out ulong ReadMask, out ulong WriteMask, out bool Resolved) -> void
+[KILNX035]Kiln.GameFunctionTapInfo.DisplayName.get -> string!
 [KILNX035]Kiln.GameFunctionTapInfo.Equals(Kiln.GameFunctionTapInfo? other) -> bool
 [KILNX035]Kiln.GameFunctionTapInfo.FunctionId.get -> uint
 [KILNX035]Kiln.GameFunctionTapInfo.FunctionId.init -> void

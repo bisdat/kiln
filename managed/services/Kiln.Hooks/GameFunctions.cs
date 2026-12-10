@@ -172,7 +172,12 @@ public sealed record GameFunctionTapInfo(
     int SubscriberCount,
     ulong ReadMask,
     ulong WriteMask,
-    bool Resolved);
+    bool Resolved)
+{
+    /// <summary>The tap's readable name, made from <see cref="Name"/> (<c>"damageFinal"</c> reads "Damage Final"); never
+    /// null or empty.</summary>
+    public string DisplayName => DisplayNames.FromKilnName(Name);
+}
 
 /// <summary>An active override conflict reported by <c>kiln.gate.functions</c>.</summary>
 /// <param name="FunctionId">Canonical function id with competing overrides.</param>

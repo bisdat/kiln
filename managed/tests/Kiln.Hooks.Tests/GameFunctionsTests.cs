@@ -752,6 +752,7 @@ public sealed unsafe class GameFunctionsTests : IDisposable
         Assert.Equal(0x001A0001u, tap.FunctionId);
         Assert.Equal(0, tap.TapIndex);
         Assert.Equal("damageFinal", tap.Name);
+        Assert.Equal("Damage Final", tap.DisplayName);  // every API type names its game thing (never null or empty)
         Assert.Equal(GameFunctionTapMode.Modify, tap.Mode);
         Assert.True(tap.Checked);
         Assert.Equal(1UL << 16, tap.WriteMask);
