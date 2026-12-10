@@ -2659,7 +2659,7 @@ Per-entity collision sweep step of resolve_actor_collider (server world and clie
 
 ### `rules.quatRotate`
 
-Rotates a float3 vector by a unit quaternion and writes the result to resultOut (also listed in dev28-06b-typed-hooks.json with invoke=any).
+Rotates a float3 vector by a unit quaternion and writes the result to resultOut (also listed in server.d/hooks.json with invoke=any).
 
 - Stable id: `0x003600c9`
 - Symbol: `rules/QuatRotate` (both, any, win64)
@@ -3931,7 +3931,7 @@ Reserves capacity on the session frame array when injecting synthetic labbot fra
 
 ### `abilities.registerNative`
 
-Has legacy sigdb sig in server.d/dev28-06b-typed-hooks.json (ret bool/u64 in rax). Service hooks it to capture vanilla natives and calls it directly to register Kiln native thunks (guarded by t_kiln_registering).
+Has legacy sigdb sig in server.d/hooks.json (ret bool/u64 in rax). Service hooks it to capture vanilla natives and calls it directly to register Kiln native thunks (guarded by t_kiln_registering).
 
 - Stable id: `0x00360144`
 - Symbol: `abilities/RegisterNative` (both, any, win64)
@@ -4501,7 +4501,7 @@ Game function players/SkillUiRebuild.
 
 ### `players.updatePlayerLevelStats`
 
-Named in dev32-knowledge-share.json for shared-progression mods (ECS program update function).
+Named in server.d/progression.json for shared-progression mods (ECS program update function).
 
 - Stable id: `0x0036017c`
 - Symbol: `players/UpdatePlayerLevelStats` (both, jobWorker, win64)
@@ -4645,7 +4645,7 @@ Game function quests/NpcFind.
 
 ### `routines.villagerWorker`
 
-Has legacy sigdb sig in dev28-16g-villager-routines.json; same game function as emf/NpcWorker.
+Has legacy sigdb sig in routines.json; same game function as emf/NpcWorker.
 
 - Stable id: `0x0036018a`
 - Symbol: `routines/VillagerWorker` (both, jobWorker, win64)
@@ -4655,7 +4655,7 @@ Has legacy sigdb sig in dev28-16g-villager-routines.json; same game function as 
 
 ### `routines.decideTask`
 
-Has legacy sigdb sig in dev28-16g-villager-routines.json.
+Has legacy sigdb sig in routines.json.
 
 - Stable id: `0x0036018b`
 - Symbol: `routines/DecideTask` (both, jobWorker, win64)
@@ -4665,7 +4665,7 @@ Has legacy sigdb sig in dev28-16g-villager-routines.json.
 
 ### `routines.setDecision`
 
-Not hooked by kiln.routines (called directly to apply custom decision); has legacy sigdb sig in dev28-16g-villager-routines.json; same game function as emf/NpcSetDecision.
+Not hooked by kiln.routines (called directly to apply custom decision); has legacy sigdb sig in routines.json; same game function as emf/NpcSetDecision.
 
 - Stable id: `0x0036018c`
 - Symbol: `routines/SetDecision` (both, jobWorker, win64)
@@ -4675,7 +4675,7 @@ Not hooked by kiln.routines (called directly to apply custom decision); has lega
 
 ### `routines.setState`
 
-Has legacy sigdb sig in dev28-16g-villager-routines.json; same game function as emf/NpcSetState.
+Has legacy sigdb sig in routines.json; same game function as emf/NpcSetState.
 
 - Stable id: `0x0036018d`
 - Symbol: `routines/SetState` (both, jobWorker, win64)
@@ -4685,7 +4685,7 @@ Has legacy sigdb sig in dev28-16g-villager-routines.json; same game function as 
 
 ### `routines.finishState`
 
-Has legacy sigdb sig in dev28-16g-villager-routines.json.
+Has legacy sigdb sig in routines.json.
 
 - Stable id: `0x0036018e`
 - Symbol: `routines/FinishState` (both, jobWorker, win64)
@@ -4695,7 +4695,7 @@ Has legacy sigdb sig in dev28-16g-villager-routines.json.
 
 ### `routines.sleepCheck`
 
-Has legacy sigdb sig in dev28-16g-villager-routines.json.
+Has legacy sigdb sig in routines.json.
 
 - Stable id: `0x0036018f`
 - Symbol: `routines/SleepCheck` (both, jobWorker, win64)
@@ -4705,7 +4705,7 @@ Has legacy sigdb sig in dev28-16g-villager-routines.json.
 
 ### `routines.processCommands`
 
-Has legacy sigdb sig in dev28-16g-villager-routines.json.
+Has legacy sigdb sig in routines.json.
 
 - Stable id: `0x00360190`
 - Symbol: `routines/ProcessCommands` (both, jobWorker, win64)
@@ -4715,7 +4715,7 @@ Has legacy sigdb sig in dev28-16g-villager-routines.json.
 
 ### `routines.baseAdoption`
 
-Optional hook for routines.keep_home; has legacy sigdb sig in dev28-16g-villager-routines.json.
+Optional hook for routines.keep_home; has legacy sigdb sig in routines.json.
 
 - Stable id: `0x00360191`
 - Symbol: `routines/BaseAdoption` (both, jobWorker, win64)
@@ -4885,7 +4885,7 @@ Game function time/GameTimeToTod.
 
 ### `time.getGameTime`
 
-Has legacy sigdb sig in server.d/dev28-06b-typed-hooks.json (invoke='tick').
+Has legacy sigdb sig in server.d/hooks.json (invoke='tick').
 
 - Stable id: `0x003601a2`
 - Symbol: `time/GetGameTime` (both, any, win64)
@@ -4895,7 +4895,7 @@ Has legacy sigdb sig in server.d/dev28-06b-typed-hooks.json (invoke='tick').
 
 ### `time.setTimeScale`
 
-2nd Win64 arg is float (xmm1). Has legacy sigdb sig in server.d/dev28-06b-typed-hooks.json (invoke='tick').
+2nd Win64 arg is float (xmm1). Has legacy sigdb sig in server.d/hooks.json (invoke='tick').
 
 - Stable id: `0x003601a3`
 - Symbol: `time/SetTimeScale` (both, serverTick, win64)
@@ -5331,7 +5331,7 @@ Game function ui/UiScopeOpen.
 
 ### `world.getComponentByHash`
 
-Named in dev32-knowledge-share.json for shared-progression mods.
+Named in server.d/world.json for shared-progression mods.
 
 - Stable id: `0x003601ce`
 - Symbol: `world/GetComponentByHash` (both, jobWorker, win64)
@@ -5341,7 +5341,7 @@ Named in dev32-knowledge-share.json for shared-progression mods.
 
 ### `world.getComponentByHashWrite`
 
-Named in dev32-knowledge-share.json for shared-progression mods (marks component change tracker).
+Named in server.d/world.json for shared-progression mods (marks component change tracker).
 
 - Stable id: `0x003601cf`
 - Symbol: `world/GetComponentByHashWrite` (both, jobWorker, win64)
@@ -6485,7 +6485,7 @@ Dedicated-server session thread receive step (server.d/net.json scope anchor; no
 
 ### `camera.renderFovSelected`
 
-Client renderer camera selection and visual frame commit (client.d/dev28-03-camera.json, client.d/sites-camera-client.json)
+Client renderer camera selection and visual frame commit (client.d/camera.json, client.d/sites-camera-client.json)
 
 - Stable id: `0x0036021f`
 - Symbol: `camera/RenderFovSelected` (client, render, win64)
@@ -6499,7 +6499,7 @@ Client renderer camera selection and visual frame commit (client.d/dev28-03-came
 
 ### `camera.visualFrameReady`
 
-Client renderer camera selection and visual frame commit (client.d/dev28-03-camera.json, client.d/sites-camera-client.json)
+Client renderer camera selection and visual frame commit (client.d/camera.json, client.d/sites-camera-client.json)
 
 - Stable id: `0x00360220`
 - Symbol: `camera/VisualFrameReady` (client, render, win64)
@@ -6681,7 +6681,7 @@ ResolveSpawnEntityRequest glider spawn visual resolution (server.d/visuals.json,
 
 ### `items.getItemVolume`
 
-Computes the Volume impact value (OptS32) of an item (migrated from server.d/dev28-06b-typed-hooks.json sigs).
+Computes the Volume impact value (OptS32) of an item (migrated from server.d/hooks.json sigs).
 
 - Stable id: `0x0036022d`
 - Symbol: `items/GetItemVolume` (both, any, win64)
@@ -6691,7 +6691,7 @@ Computes the Volume impact value (OptS32) of an item (migrated from server.d/dev
 
 ### `weather.sampleAt`
 
-Samples weather state (WeatherSample, four floats) at a world transform and timestamp (migrated from server.d/dev28-06b-typed-hooks.json sigs).
+Samples weather state (WeatherSample, four floats) at a world transform and timestamp (migrated from server.d/hooks.json sigs).
 
 - Stable id: `0x0036022e`
 - Symbol: `weather/SampleAt` (both, serverTick, win64)

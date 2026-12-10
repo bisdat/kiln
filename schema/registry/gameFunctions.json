@@ -4207,7 +4207,7 @@
         }
       ],
       "returns": "opaquePtr",
-      "notes": "Also declared in sigdb dev28-06b-typed-hooks.json sigs."
+      "notes": "Also declared in sigdb server.d/hooks.json sigs."
     },
     {
       "id": "items.attrChanged",
@@ -4234,7 +4234,7 @@
         }
       ],
       "returns": "void",
-      "notes": "Also declared in sigdb dev28-06b-typed-hooks.json sigs."
+      "notes": "Also declared in sigdb server.d/hooks.json sigs."
     },
     {
       "id": "items.attrChangedU32",
@@ -7450,7 +7450,7 @@
       "modes": [
         "call"
       ],
-      "doc": "Rotates a float3 vector by a unit quaternion and writes the result to resultOut (also listed in dev28-06b-typed-hooks.json with invoke=any).",
+      "doc": "Rotates a float3 vector by a unit quaternion and writes the result to resultOut (also listed in server.d/hooks.json with invoke=any).",
       "params": [
         {
           "name": "resultOut",
@@ -10574,7 +10574,7 @@
         }
       ],
       "returns": "void",
-      "notes": "Dedicated server only (removed on client via client.d/dev28-15a-net-admission.json). Queues session command 3 (kick machine, ban=0)."
+      "notes": "Dedicated server only (absent from the client's standalone client.d/net.json). Queues session command 3 (kick machine, ban=0)."
     },
     {
       "id": "net.machineLogin",
@@ -10815,7 +10815,7 @@
           "notes": "Switch dispatch for server player messages. Protected via protect_code_ranges(site+12, 1) for 5-byte E9 jump; priority -100. Note: C++ receive_player_peer reads r13 or r15 (via net/after_sync.gs_register), which sites-repl.json omits. May rewrite payload in place, update [rbp-0x60], or set rip = repl/ServerPlayerFree on DROP."
         }
       ],
-      "notes": "Duplicate sigdb symbol repl/ServerReceiveFn in dev31-15-replication-sidecars.json matches the exact same function prologue and should be folded into net/ServerReceive. Entry-hooked via RawHook in labbot.cpp (lab servers only) and hosts 4 mid-function MidHook2 taps from net.cpp and repl/messages.cpp. Note: repl/ServerReceiveFn in dev31-15-replication-sidecars.json is an identical duplicate symbol of net/ServerReceive."
+      "notes": "Duplicate sigdb symbol repl/ServerReceiveFn in server.d/repl.json matches the exact same function prologue and should be folded into net/ServerReceive. Entry-hooked via RawHook in labbot.cpp (lab servers only) and hosts 4 mid-function MidHook2 taps from net.cpp and repl/messages.cpp. Note: repl/ServerReceiveFn in server.d/repl.json is an identical duplicate symbol of net/ServerReceive."
     },
     {
       "id": "net.clientReceive",
@@ -10927,7 +10927,7 @@
           "notes": "Switch dispatch for client player messages. Protected via protect_code_ranges(site+12, 1) for 5-byte E9 jump; priority -100. Reads [rbp-0x18]/[rbp-0x10]; may rewrite payload in place, update [rbp-0x10], or set rip = repl/ClientPlayerFree on DROP."
         }
       ],
-      "notes": "Duplicate sigdb symbol repl/ClientReceiveFn in client.d/dev31-15-replication-sidecars.json matches the exact same function prologue and should be folded into net/ClientReceive. Client main thread. Entry-hooked via RawHook in net.cpp and hosts 3 mid-function MidHook2 taps from net.cpp and repl/messages.cpp. Note: repl/ClientReceiveFn in client.d/dev31-15-replication-sidecars.json is an identical duplicate symbol of net/ClientReceive."
+      "notes": "Duplicate sigdb symbol repl/ClientReceiveFn in client.d/repl.json matches the exact same function prologue and should be folded into net/ClientReceive. Client main thread. Entry-hooked via RawHook in net.cpp and hosts 3 mid-function MidHook2 taps from net.cpp and repl/messages.cpp. Note: repl/ClientReceiveFn in client.d/repl.json is an identical duplicate symbol of net/ClientReceive."
     },
     {
       "id": "net.clientGameplayReady",
@@ -11988,7 +11988,7 @@
       ],
       "returns": "u64",
       "capability": "abilities.natives",
-      "doc": "Has legacy sigdb sig in server.d/dev28-06b-typed-hooks.json (ret bool/u64 in rax). Service hooks it to capture vanilla natives and calls it directly to register Kiln native thunks (guarded by t_kiln_registering).",
+      "doc": "Has legacy sigdb sig in server.d/hooks.json (ret bool/u64 in rax). Service hooks it to capture vanilla natives and calls it directly to register Kiln native thunks (guarded by t_kiln_registering).",
       "stackArgs": 1
     },
     {
@@ -13844,7 +13844,7 @@
       ],
       "returns": "void",
       "capability": "players.xp_gained",
-      "doc": "Named in dev32-knowledge-share.json for shared-progression mods (ECS program update function)."
+      "doc": "Named in server.d/progression.json for shared-progression mods (ECS program update function)."
     },
     {
       "id": "quests.blockStore",
@@ -14345,7 +14345,7 @@
       ],
       "returns": "void",
       "capability": "routines.decisions",
-      "doc": "Has legacy sigdb sig in dev28-16g-villager-routines.json; same game function as emf/NpcWorker."
+      "doc": "Has legacy sigdb sig in routines.json; same game function as emf/NpcWorker."
     },
     {
       "id": "routines.decideTask",
@@ -14376,7 +14376,7 @@
       ],
       "returns": "void",
       "capability": "routines.decisions",
-      "doc": "Has legacy sigdb sig in dev28-16g-villager-routines.json."
+      "doc": "Has legacy sigdb sig in routines.json."
     },
     {
       "id": "routines.setDecision",
@@ -14407,7 +14407,7 @@
       ],
       "returns": "void",
       "capability": "routines.decisions",
-      "doc": "Not hooked by kiln.routines (called directly to apply custom decision); has legacy sigdb sig in dev28-16g-villager-routines.json; same game function as emf/NpcSetDecision."
+      "doc": "Not hooked by kiln.routines (called directly to apply custom decision); has legacy sigdb sig in routines.json; same game function as emf/NpcSetDecision."
     },
     {
       "id": "routines.setState",
@@ -14438,7 +14438,7 @@
       ],
       "returns": "void",
       "capability": "routines.decisions",
-      "doc": "Has legacy sigdb sig in dev28-16g-villager-routines.json; same game function as emf/NpcSetState."
+      "doc": "Has legacy sigdb sig in routines.json; same game function as emf/NpcSetState."
     },
     {
       "id": "routines.finishState",
@@ -14468,7 +14468,7 @@
       ],
       "returns": "bool",
       "capability": "routines.decisions",
-      "doc": "Has legacy sigdb sig in dev28-16g-villager-routines.json."
+      "doc": "Has legacy sigdb sig in routines.json."
     },
     {
       "id": "routines.sleepCheck",
@@ -14495,7 +14495,7 @@
       ],
       "returns": "bool",
       "capability": "routines.decisions",
-      "doc": "Has legacy sigdb sig in dev28-16g-villager-routines.json."
+      "doc": "Has legacy sigdb sig in routines.json."
     },
     {
       "id": "routines.processCommands",
@@ -14518,7 +14518,7 @@
         }
       ],
       "returns": "void",
-      "doc": "Has legacy sigdb sig in dev28-16g-villager-routines.json."
+      "doc": "Has legacy sigdb sig in routines.json."
     },
     {
       "id": "routines.baseAdoption",
@@ -14542,7 +14542,7 @@
       ],
       "returns": "void",
       "capability": "routines.keep_home",
-      "doc": "Optional hook for routines.keep_home; has legacy sigdb sig in dev28-16g-villager-routines.json."
+      "doc": "Optional hook for routines.keep_home; has legacy sigdb sig in routines.json."
     },
     {
       "id": "settings.sendServerInfo",
@@ -15061,7 +15061,7 @@
         }
       ],
       "returns": "s64",
-      "doc": "Has legacy sigdb sig in server.d/dev28-06b-typed-hooks.json (invoke='tick')."
+      "doc": "Has legacy sigdb sig in server.d/hooks.json (invoke='tick')."
     },
     {
       "id": "time.setTimeScale",
@@ -15097,7 +15097,7 @@
       ],
       "returns": "void",
       "capability": "time.scale",
-      "doc": "2nd Win64 arg is float (xmm1). Has legacy sigdb sig in server.d/dev28-06b-typed-hooks.json (invoke='tick')."
+      "doc": "2nd Win64 arg is float (xmm1). Has legacy sigdb sig in server.d/hooks.json (invoke='tick')."
     },
     {
       "id": "time.weatherUpdate",
@@ -16791,7 +16791,7 @@
         }
       ],
       "returns": "opaquePtr",
-      "doc": "Named in dev32-knowledge-share.json for shared-progression mods."
+      "doc": "Named in server.d/world.json for shared-progression mods."
     },
     {
       "id": "world.getComponentByHashWrite",
@@ -16827,7 +16827,7 @@
         }
       ],
       "returns": "opaquePtr",
-      "doc": "Named in dev32-knowledge-share.json for shared-progression mods (marks component change tracker)."
+      "doc": "Named in server.d/world.json for shared-progression mods (marks component change tracker)."
     },
     {
       "id": "core.addLogListener",
@@ -16962,7 +16962,7 @@
           "notes": "At ActionHints+0x1ec: emits extra native buttons at the end of a chest window's action row."
         }
       ],
-      "notes": "ui/ActionRow (dev31-ui-native.json) and ui/ActionHints (ui-game-hud.json) resolve to the exact same RVA (0xd00410). Entry is hooked via MidHook2 (not RawHook) in ui_native_gamehud.cpp."
+      "notes": "ui/ActionRow (client.d/ui.json) and ui/ActionHints (ui-game-hud.json) resolve to the exact same RVA (0xd00410). Entry is hooked via MidHook2 (not RawHook) in ui_native_gamehud.cpp."
     },
     {
       "id": "ui.actionHint",
@@ -20842,7 +20842,7 @@
       "callingConvention": "win64",
       "stability": "internal",
       "modes": [],
-      "doc": "Client renderer camera selection and visual frame commit (client.d/dev28-03-camera.json, client.d/sites-camera-client.json)",
+      "doc": "Client renderer camera selection and visual frame commit (client.d/camera.json, client.d/sites-camera-client.json)",
       "params": [],
       "returns": "void",
       "taps": [
@@ -20883,7 +20883,7 @@
       "callingConvention": "win64",
       "stability": "internal",
       "modes": [],
-      "doc": "Client renderer camera selection and visual frame commit (client.d/dev28-03-camera.json, client.d/sites-camera-client.json)",
+      "doc": "Client renderer camera selection and visual frame commit (client.d/camera.json, client.d/sites-camera-client.json)",
       "params": [],
       "returns": "void",
       "taps": [
@@ -21391,7 +21391,7 @@
         "override"
       ],
       "capability": "items.volume",
-      "doc": "Computes the Volume impact value (OptS32) of an item (migrated from server.d/dev28-06b-typed-hooks.json sigs).",
+      "doc": "Computes the Volume impact value (OptS32) of an item (migrated from server.d/hooks.json sigs).",
       "params": [
         {
           "name": "resultOut",
@@ -21424,7 +21424,7 @@
         "override"
       ],
       "capability": "weather.sample",
-      "doc": "Samples weather state (WeatherSample, four floats) at a world transform and timestamp (migrated from server.d/dev28-06b-typed-hooks.json sigs).",
+      "doc": "Samples weather state (WeatherSample, four floats) at a world transform and timestamp (migrated from server.d/hooks.json sigs).",
       "params": [
         {
           "name": "resultOut",
