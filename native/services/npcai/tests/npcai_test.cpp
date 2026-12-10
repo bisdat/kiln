@@ -23,6 +23,14 @@ bool call_hostile_val(uint8_t a, uint8_t b) { return gf::combat::isEnemyFaction:
 bool call_friend_val(uint8_t a, uint8_t b) { return gf::combat::isFriendFaction::invoke_for_test(a, b).value; }
 void tick() { on_pre(nullptr, nullptr); }
 void died(uint32_t e) { gf::spawn::destroyEntity::invoke_for_test(reinterpret_cast<void*>(uintptr_t{0x1000}), e, 0, 0); }
+// What the game's DestroyEntity sees of the destroyed creature's row while it runs (the destroy may recycle the
+// creature's components before it returns): -1 not looked, 1 the row still answered, 0 it was already gone.
+const Snapshot* destroy_probe = nullptr;
+int destroy_saw_row = -1;
+uint8_t game_destroy(void*, uint32_t, uint8_t, uint8_t) {
+    if (destroy_probe) destroy_saw_row = find_row(destroy_probe, &factions[1]) != nullptr;
+    return 1;
+}
 }
 
 int main() {
@@ -47,7 +55,7 @@ int main() {
     gf_host.symbols["npcai/FactionFriendOpt"] = 0x2004000;
     gf_host.symbols["combat/pvp.IsFriendFaction"] = 0x2005000;
     gf_host.rebuild();
-    auto fake_destroy = gf::spawn::destroyEntity::set_fake([](void*, uint32_t, uint8_t, uint8_t) -> uint8_t { return 1; });
+    auto fake_destroy = gf::spawn::destroyEntity::set_fake(&game_destroy);
     auto fake_h = gf::npcai::factionHostile::set_fake(&game_ptr);
     auto fake_hv = gf::combat::isEnemyFaction::set_fake(&game_val);
     auto fake_f = gf::npcai::factionFriend::set_fake(&game_friend);
@@ -107,7 +115,12 @@ int main() {
     assert(pair_set(1, 1, 2, 1, std::numeric_limits<float>::quiet_NaN()) == KILN_ERR_INVALID_ARGUMENT);
     assert(pair_set(1, 1, 2, 1, -1) == KILN_ERR_INVALID_ARGUMENT);
     // Same id and exact same component address, with no observable exists=false gap.
+    // The row is invalid at the destroy's entry, before the game's DestroyEntity runs (the entry hook's contract).
+    destroy_probe = old.get();
+    destroy_saw_row = -1;
     died(1);
+    destroy_probe = nullptr;
+    assert(destroy_saw_row == 0);
     assert(!find_row(old.get(), &factions[1]));
     assert(call_hostile(&factions[1], &factions[2]));
     assert(entity_lifetime(1) != lifetime);

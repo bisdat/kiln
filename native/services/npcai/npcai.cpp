@@ -117,9 +117,12 @@ std::shared_ptr<Life> life_of(KilnEntity e) {
     return life;
 }
 
-// Destroy observer: invalidate before memory can be recycled by a subsequent create in the same step.
-// A refused destroy conservatively drops overrides too; it can never transfer them to another entity.
-void on_destroy_entity(const gf::spawn::destroyEntity::Event& ev) {
+// Entry observer (a before subscriber that changes nothing): the destroyed creature's relations are invalid before the
+// game's DestroyEntity runs, so before memory can be recycled, including a destroy followed by a create in the same
+// step and a job thread asking about the component's address while the destroy runs. An observe subscriber would run
+// only after the destroy returned. A refused destroy conservatively drops overrides too; it can never transfer them to
+// another entity.
+void on_destroy_entity(gf::spawn::destroyEntity::BeforeEvent& ev) {
     const auto storage = g_storage.load(std::memory_order_acquire);
     if (!storage || reinterpret_cast<uintptr_t>(ev.storage) != storage) return;
     if (auto lives = g_life_index.load(std::memory_order_acquire)) {
@@ -418,7 +421,7 @@ bool entity_support() {
     g_storage.store(g_api->server_world() + static_cast<uintptr_t>(g_storage_offset), std::memory_order_release);
     if (g_destroy_h) return true;
     if (g_destroy_refused_at == g_destroy_at) return false;  // refused on this target already: no second subscribe
-    auto sub = gf::spawn::destroyEntity::observe(g_owner, &on_destroy_entity, 0, 0, "npcai.destroyEntity");
+    auto sub = gf::spawn::destroyEntity::before(g_owner, &on_destroy_entity, 0, 0, "npcai.destroyEntity");
     if (!sub) {
         g_destroy_refused_at = g_destroy_at;
         NA_W("the entity lifetime observer did not install (%d): per-creature relations are refused", sub.status());
@@ -734,7 +737,9 @@ KilnResult KILN_CALL query(KilnEntity a, KilnEntity b, uint32_t* hostile, uint32
     const uint8_t* fa = faction_of(a);
     const uint8_t* fb = faction_of(b);
     if (!fa || !fb) return KILN_ERR_NOT_FOUND;
-    // as the hooks answer (they may not be in before the next Pre): Kiln's relation, else the game's own code
+    // as the hooks answer (they may not be in before the next Pre): Kiln's relation, else the game's own code past Kiln's
+    // subscribers (priority 0) and every link outside them, as the old link's continuation: another mod's hook on the
+    // faction functions sees the game's calls, not this diagnostic query
     const uint8_t r = relation_ptr(fa, fb, false);
     uint8_t opt[2] = {0, 0};
     if (hostile) {
@@ -742,7 +747,7 @@ KilnResult KILN_CALL query(KilnEntity a, KilnEntity b, uint32_t* hostile, uint32
             *hostile = static_cast<uint32_t>(hostile_of(r));
         } else {
             BypassGuard bypass;
-            const auto res = gf::npcai::factionHostile::call(g_owner, const_cast<uint8_t*>(fa), const_cast<uint8_t*>(fb));
+            const auto res = gf::npcai::factionHostile::call_downstream(g_owner, 0, const_cast<uint8_t*>(fa), const_cast<uint8_t*>(fb));
             *hostile = (res && res.value) ? 1u : 0u;
         }
     }
@@ -751,7 +756,7 @@ KilnResult KILN_CALL query(KilnEntity a, KilnEntity b, uint32_t* hostile, uint32
             *friendly = static_cast<uint32_t>(friend_of(r));
         } else {
             BypassGuard bypass;
-            const auto res = gf::npcai::factionFriendOpt::call(g_owner, const_cast<uint8_t*>(fa), const_cast<uint8_t*>(fb), opt);
+            const auto res = gf::npcai::factionFriendOpt::call_downstream(g_owner, 0, const_cast<uint8_t*>(fa), const_cast<uint8_t*>(fb), opt);
             *friendly = (res && res.value) ? 1u : 0u;
         }
     }
@@ -766,7 +771,7 @@ KilnResult KILN_CALL query_factions(uint8_t a, uint8_t b, uint32_t* hostile, uin
             *hostile = static_cast<uint32_t>(hostile_of(r));
         } else {
             BypassGuard bypass;
-            const auto res = gf::combat::isEnemyFaction::call(g_owner, a, b);
+            const auto res = gf::combat::isEnemyFaction::call_downstream(g_owner, 0, a, b);
             *hostile = (res && res.value) ? 1u : 0u;
         }
     }
@@ -775,7 +780,7 @@ KilnResult KILN_CALL query_factions(uint8_t a, uint8_t b, uint32_t* hostile, uin
             *friendly = static_cast<uint32_t>(friend_of(r));
         } else {
             BypassGuard bypass;
-            const auto res = gf::combat::isFriendFaction::call(g_owner, a, b);
+            const auto res = gf::combat::isFriendFaction::call_downstream(g_owner, 0, a, b);
             *friendly = (res && res.value) ? 1u : 0u;
         }
     }
