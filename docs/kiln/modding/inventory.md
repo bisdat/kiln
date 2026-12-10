@@ -458,6 +458,56 @@ offline (single player) quit from its pause menu runs its leave save and its shu
 entity went; since 0.2.0-dev.32.18 that shutdown save no longer counts as a state, so the data comes back at the next join
 (before, it was set aside at every quit).
 
+### An item's own id (`ItemUid`, since 0.2.0-dev.32.35)
+A mod that keeps its own data about single items (upgrades, a name, XP, who it is bound to, a loadout) can key it by the
+item's id instead of storing it on the item: `item.GetUid()` gives the item an id the first time it is asked, and the same id
+from then on, wherever the item goes.
+
+```csharp
+public sealed class Upgrades { public Dictionary<ItemUid, int> Levels { get; set; } = []; }
+
+void Upgrade(ItemInstanceRef sword)                              // on the server, tick thread
+{
+    if (!Capabilities.Is("saves.instance_data") || !Capabilities.Is("kiln.saves")) return;
+    var id = sword.GetUid();                                     // drawn now if the sword has none
+    var data = WorldData.Get<Upgrades>("upgrades");              // an ItemUid is its text in JSON, also as a key
+    data.Levels[id] = data.Levels.GetValueOrDefault(id) + 1;
+}
+
+[Subscribe]
+private void OnIdLost(ItemUidLostEvent e)
+{
+    if (e.Reason != InstanceLossReason.Ambiguous && Capabilities.Is("kiln.saves"))
+        WorldData.Get<Upgrades>("upgrades").Levels.Remove(e.Uid);   // gone for good (Ambiguous: set aside, may come back)
+}
+```
+- **The calls** (server side, tick thread): `item.GetUid()` (draws one when the item has none), `item.TryGetUid(out id)`
+  (reads it, draws nothing), `InstanceData.FindUid(id)` (the item that carries the id now, or null: its item went, waits,
+  was set aside or is not matched yet after a load). An id is a random 128-bit value (a version 4 GUID) Kiln draws on the
+  server, never made from a slot, an entity id or the item's fields.
+- **How it follows the item.** The id is a value of Kiln's own on the item's instance record, so everything above holds for
+  it: moves Kiln sees (a chest to a player and back), saves, restarts, `kill -9`, a leave and a rejoin, and after a load it
+  goes back only to the item that certainly is it. Three events say what happens to it, as InstanceData's do:
+  `ItemUidRestoredEvent` (on its item again: `Exact`, `Moved`, or `Claimed`), `ItemUidParkedEvent` (waiting: its chest's
+  area is unloaded, its player left, no item of its holder fits yet; `FindUid` says null meanwhile) and `ItemUidLostEvent`
+  (`Destroyed`, `Unmatched`, `Capped` and `Discarded`: gone for good, never on another item; `Ambiguous`: set aside and
+  kept). InstanceData's own events, `Parked` and `All` never name Kiln's ids.
+- **Never shared.** Records are never copied: a crafted, copied, duplicated or replaced item (`Items.Replace`) is a new item
+  with no id until asked, and then another one; two identical items have two ids. Should a load (an edited or damaged save),
+  a claim or Build's undo ever put an id a live item carries on a second item, it stays on the first: the second copy is set
+  aside (`Ambiguous`), stays in its record, or the undo's item data is refused.
+- **Set aside, then claimed.** A claim of a set-aside record (`InstanceData.Claim`, `/instances claim`) takes the record's
+  id along when the item has no id of its own and no other item carries it (`ItemUidRestoredEvent`, `Claimed`); otherwise the
+  id stays in the record. `/instances` shows every id (`id=<guid>`), so an admin can find the record of a mod's id.
+- **On players' games:** nothing new is sent, and a game client in another's world has no ids (the calls throw
+  `KilnUnavailableException`). A mod that needs the id in the player's game sends a value of its own keyed by the item
+  (`InstanceKeyOptions.Sync`, above), for example the id's text. Players without Kiln notice nothing.
+- **Limits, the same as for item data:** a plain stack (wood, arrows) has no item entity, so no id (`GetUid` on a none ref
+  throws `ArgumentException`); two identical items swapped where no Kiln watched trade their ids (the one case nobody can
+  detect, above); an id does not travel to another world (`Persist.Carried` is not available): the item is a new item there;
+  an uncertain match after a load is set aside, never guessed. Where `InstanceData` keeps a value (the table in "Which API"
+  above), an id is kept too.
+
 ### What is proven where
 **Items in chests and other world holders are proven on a test server; items in a player's inventory wait for the
 guided client pass.** On a lab server with a copy of a real world and no player (dev.26, `mods/tests/instances-test`):
