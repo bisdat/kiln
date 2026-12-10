@@ -132,6 +132,11 @@ sword.Get(_kills).Count++;                          //   InventorySlot.Ref, give
   `NearbyRadius`); declare the same key on the mod's client side (`"side": "both"`) and read it there with
   `InstanceData.Synced(item, key)` or `InstanceDataSyncedEvent` (capability `saves.instance_data.sync`). A value never
   goes to a player the key does not name; a player without Kiln dev.27 gets nothing.
+- dev.32.35+ **an item's own id:** `item.GetUid()` (an `ItemUid`: a random id Kiln draws on the server the first time
+  it is asked, then kept with the item as a value is), `item.TryGetUid(out id)` (draws nothing), `InstanceData.FindUid(id)`
+  (the item now; null while it waits or is set aside). Events `ItemUidRestoredEvent`, `ItemUidParkedEvent`,
+  `ItemUidLostEvent`. Key your own data by it (`Dictionary<ItemUid, T>` in `WorldData` writes it as text). Never on two
+  items: a copy or a replaced item gets another id; server side only (a joined client gets `KilnUnavailableException`).
 - Chests proven on a test server; backpack, action bar and worn items wait for the guided client pass. Page:
   `docs/kiln/modding/inventory.md` "Data on one item"; sample `mods/samples/ItemData`.
 
