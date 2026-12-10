@@ -147,7 +147,7 @@ Kiln lets exactly one move him on a step:
 |---|---|---|---|
 | Civilian (no order, or a calm Watch) | runs | off (from his first step) | `Civilian`: no hit lands, no one targets him |
 | Fighting | skipped altogether | on, with the `Combat` feature, his order applied | `Fighting` (targetable or not) |
-| Downed | skipped (he lies where he fell, playing `SM_Main/Die_FullBody` then looping `SM_Die_Idle_Fullbody/Death_Loop` on the merged villager graph) | off (active path walker stopped) | `Downed` |
+| Downed | skipped (he lies where he fell, playing `SM_Main/Die_FullBody` then looping `SM_Die_Idle_Fullbody/Death_Loop` when kiln.playeranim serves the merged villager graph; without it he stays on his feet) | off (active path walker stopped) | `Downed` |
 
 - **The enemy brain gate (kiln.creatures).** A villager's enemy brain is off unless an order turned it on, from his first
   enemy01 update: kiln.creatures puts a Before stage on the game's `enemy01` program in the server world (kiln.world's
