@@ -3567,6 +3567,142 @@ void test_ebr_unwind_observe_only_and_empty() {
     for (KilnOwner o : {1u, 2u}) api->revoke_owner(o);
 }
 
+// ---- Test 24d: AfterOnly / BeforeAfterOnly plans: a throwing original still runs every AFTER, flagged UNWINDING -----
+// Both fast paths have their own guard (AfterGuard / BaAfterGuard); the General-plan unwind tests (11, 16d) carry an
+// OBSERVE, so they never reach these paths.
+void test_unwind_after_only_and_before_after_only() {
+    static const FuncDesc kUaFuncs[] = {
+        {"ua.after", "Ua After", "ua/After", "", 0x00990220u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u, KILN_SIG_U64,
+         8u, false, nullptr, 0u},
+        {"ua.both", "Ua Both", "ua/Both", "", 0x00990221u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u, KILN_SIG_U64,
+         8u, false, nullptr, 0u},
+        {"ua.other", "Ua Other", "ua/Other", "", 0x00990222u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+    };
+    MockHost host;
+    host.symbols["ua/After"] = host.image_base + 0x132000;
+    host.symbols["ua/Both"] = host.image_base + 0x132100;
+    host.symbols["ua/Other"] = host.image_base + 0x132200;
+    GameFunctionsCore core(host.make_env(true), kUaFuncs, 3);
+    const KilnGateFunctionsApi* api = core.table();
+    if (!api) return;
+
+    struct UaEx {
+        int code = 0;
+    };
+    struct Probe {
+        int destroyed = 0;
+        int destroyed_while_unwinding = 0;
+    };
+    std::vector<std::string> log;
+    struct Tag {
+        std::vector<std::string>* log;
+        const char* tag;
+        const KilnGateFunctionsApi* api;
+        KilnHandle* victim;  // unsubscribed (a plan retired) by this AFTER, once
+    };
+    auto log_cb = [](KilnGameFuncCall* c, void* u) {
+        auto* t = static_cast<Tag*>(u);
+        std::string e = t->tag;
+        if (c->flags & KILN_GF_CALL_UNWINDING) e += "u";
+        t->log->push_back(e);
+        if (t->victim && *t->victim) {
+            (void)t->api->unsubscribe(*t->victim);
+            *t->victim = 0;
+        }
+    };
+    std::vector<std::unique_ptr<Tag>> tags;
+    auto sub = [&](uint32_t func_id, uint32_t phase, int32_t prio, const char* tag, KilnHandle* victim = nullptr) {
+        tags.push_back(std::make_unique<Tag>(Tag{&log, tag, api, victim}));
+        KilnGameFuncSubDesc d{};
+        d.size = sizeof(d);
+        d.func_id = func_id;
+        d.phase = phase;
+        d.priority = prio;
+        KilnHandle h = 0;
+        check(api->subscribe(1, &d, log_cb, tags.back().get(), &h) == KILN_OK, std::string("ua: sub ") + tag);
+    };
+    struct Orig {
+        std::vector<std::string>* log;
+        bool do_throw = false;
+    } orig{&log};
+    auto fake = [](KilnCallFrame* f, void* u) -> KilnResult {
+        auto* o = static_cast<Orig*>(u);
+        o->log->push_back(o->do_throw ? "ORIG_THROW" : "ORIG");
+        if (o->do_throw) throw UaEx{24};
+        f->rax = 1;
+        return KILN_OK;
+    };
+    auto destroy = [](void* u) {
+        auto* p = static_cast<Probe*>(u);
+        ++p->destroyed;
+        if (std::uncaught_exceptions() > 0) ++p->destroyed_while_unwinding;
+    };
+
+    auto run = [&](uint32_t func_id, bool with_before, const char* what) {
+        log.clear();
+        tags.clear();
+        Probe probe;
+        KilnGameFuncSubDesc vd{};
+        vd.size = sizeof(vd);
+        vd.func_id = 0x00990222u;
+        vd.phase = KILN_GF_PHASE_BEFORE;
+        vd.destroy_user = destroy;
+        KilnHandle victim = 0;
+        check(api->subscribe(2, &vd, [](KilnGameFuncCall*, void*) {}, &probe, &victim) == KILN_OK,
+              std::string("ua: victim sub for ") + what);
+        if (with_before) {
+            sub(func_id, KILN_GF_PHASE_BEFORE, 110, "B110");
+            sub(func_id, KILN_GF_PHASE_BEFORE, 10, "B10");
+        }
+        // AFTER runs priority ASC, then seq DESC (LIFO): A10 -> A50b -> A50a.
+        sub(func_id, KILN_GF_PHASE_AFTER, 50, "A50a");
+        sub(func_id, KILN_GF_PHASE_AFTER, 10, "A10", &victim);
+        sub(func_id, KILN_GF_PHASE_AFTER, 50, "A50b");
+        KilnHandle fh = 0;
+        check(api->set_fake(func_id, fake, &orig, &fh) == KILN_OK, std::string("ua: set_fake for ") + what);
+
+        orig.do_throw = true;
+        KilnCallFrame f{};
+        int caught = 0;
+        try {
+            (void)api->invoke_hook_for_test(func_id, &f, 0);
+        } catch (const UaEx& ex) {
+            caught = ex.code;
+        }
+        std::vector<std::string> want_unwind;
+        if (with_before) want_unwind = {"B110", "B10"};
+        for (const char* e : {"ORIG_THROW", "A10u", "A50bu", "A50au"}) want_unwind.push_back(e);
+        check(caught == 24, std::string("ua: ") + what + ": the original's exception reaches the caller");
+        check(log == want_unwind,
+              std::string("ua: ") + what + ": a throwing original runs every AFTER once, LIFO, flagged UNWINDING");
+        check(probe.destroyed_while_unwinding == 0,
+              std::string("ua: ") + what + ": a plan an AFTER retires during the unwind is not reclaimed inside it");
+
+        log.clear();
+        orig.do_throw = false;
+        check(api->invoke_hook_for_test(func_id, &f, 0) == KILN_OK, std::string("ua: ") + what + ": plain call");
+        std::vector<std::string> want_plain;
+        if (with_before) want_plain = {"B110", "B10"};
+        for (const char* e : {"ORIG", "A10", "A50b", "A50a"}) want_plain.push_back(e);
+        check(log == want_plain, std::string("ua: ") + what + ": UNWINDING does not leak into the next call");
+        KilnGameFuncSubDesc dd{};
+        dd.size = sizeof(dd);
+        dd.func_id = 0x00990222u;
+        dd.phase = KILN_GF_PHASE_BEFORE;
+        KilnHandle hd = 0;
+        if (api->subscribe(3, &dd, [](KilnGameFuncCall*, void*) {}, nullptr, &hd) == KILN_OK) api->unsubscribe(hd);
+        check(victim == 0 && probe.destroyed == 1,
+              std::string("ua: ") + what + ": the retired plan is reclaimed once the unwind is over");
+        api->clear_fake(fh);
+        for (KilnOwner o : {1u, 2u, 3u}) api->revoke_owner(o);
+    };
+    run(0x00990220u, false, "AfterOnly");
+    run(0x00990221u, true, "BeforeAfterOnly");
+}
+
 // ---- Test 25: address(), tap_address(), prepare_call(), note_call_fault() -------------------------------------------
 void test_address_prepare_call_and_note_fault() {
     static const TapDesc kPrepTaps[] = {
@@ -4284,6 +4420,7 @@ int main() {
     test_flat_lut_and_sparse_ids();
     test_ebr_unwind_safety_and_reached_by_cancel_fix();
     test_ebr_unwind_observe_only_and_empty();
+    test_unwind_after_only_and_before_after_only();
     test_address_prepare_call_and_note_fault();
     test_tap_typed_isolated_and_before_only_fast_path();
     test_asymmetric_ebr_mt_hammer();
