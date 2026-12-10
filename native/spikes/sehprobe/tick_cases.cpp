@@ -41,6 +41,7 @@ namespace hooks::chain {
 // of this probe: no handlers run, so a step has no hook times and no slow hook to name in tick-stats.
 void timing_snapshot(timing::Snapshot& out) { out.clear(); }
 std::vector<timing::SlowHook> slow_handlers(const timing::Snapshot&, float) { return {}; }
+timing::WindowHooks window_handlers(timing::Snapshot&) { return {}; }  // the per-minute hook totals (174a73f4)
 }  // namespace hooks::chain
 namespace window_clock {
 // kiln.window_clock (package 07) is not part of this probe: no window service, so nothing to begin or end
