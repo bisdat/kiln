@@ -251,14 +251,14 @@
           "kiln.flame"
         ],
         "literals": [
-          "native/services/rules/creative.cpp:89 return-address check: E8 rel32 call to InventoryRemoveItems"
+          "native/services/rules/creative.cpp:91 return-address check: E8 rel32 call to InventoryRemoveItems"
         ]
       },
       "hooks": [
         {
           "symbol": "items/InventoryRemoveItems",
           "mode": "steer",
-          "at": "native/services/rules/creative.cpp:365"
+          "at": "native/services/rules/creative.cpp:377"
         }
       ],
       "writes": [
@@ -270,17 +270,17 @@
             "rules/CostConsumed"
           ],
           "literals": [
-            "native/services/rules/creative.cpp:223 InventoryRemoveItems result {u8 error; pad; u32; u32 missing} = 12 bytes"
+            "native/services/rules/creative.cpp:235 InventoryRemoveItems result {u8 error; pad; u32; u32 missing} = 12 bytes"
           ],
-          "at": "native/services/rules/creative.cpp:239"
+          "at": "native/services/rules/creative.cpp:251"
         }
       ],
       "api": [
         "PlayerRules.KeepConsumables"
       ],
       "evidence": [
-        "native/services/rules/creative.cpp:223-255",
-        "native/services/rules/creative.cpp:352-374"
+        "native/services/rules/creative.cpp:235-267",
+        "native/services/rules/creative.cpp:364-386"
       ],
       "note": "Installed at the first world; not while Creative Mode (kiln.flame) runs."
     },
@@ -349,8 +349,8 @@
       "class": 1,
       "confidence": "checked",
       "evidence": [
-        "native/services/rules/creative.cpp:14-20",
-        "native/services/rules/creative.cpp:210-219"
+        "native/services/rules/creative.cpp:16-22",
+        "native/services/rules/creative.cpp:222-231"
       ],
       "note": "No code reads this feature at cb12eff7: the old rules/client.CraftableAmount hook was removed (creative.cpp:18); free crafting's craft buttons go through stations.craft_ui (kiln-items' dry run). The row only says sigdb resolved; nothing is hooked or written."
     },
@@ -1213,14 +1213,14 @@
           "kiln.flame"
         ],
         "literals": [
-          "native/services/rules/creative.cpp:115 FogOfWar map size floats at +0/+4 (read for the whole-map sweep)"
+          "native/services/rules/creative.cpp:117 FogOfWar map size floats at +0/+4 (read for the whole-map sweep)"
         ]
       },
       "hooks": [
         {
           "symbol": "rules/client.FogDiscover",
           "mode": "steer",
-          "at": "native/services/rules/creative.cpp:387"
+          "at": "native/services/rules/creative.cpp:399"
         }
       ],
       "writes": [
@@ -1229,7 +1229,7 @@
           "via": [
             "rules/client.FogDiscover"
           ],
-          "at": "native/services/rules/creative.cpp:171"
+          "at": "native/services/rules/creative.cpp:183"
         }
       ],
       "api": [
@@ -1237,8 +1237,8 @@
         "Creative map reveal (Kiln.Rules CreativeMap)"
       ],
       "evidence": [
-        "native/services/rules/creative.cpp:113-176",
-        "native/services/rules/creative.cpp:385-390"
+        "native/services/rules/creative.cpp:115-178",
+        "native/services/rules/creative.cpp:397-402"
       ]
     },
     "rules.mine_any": {

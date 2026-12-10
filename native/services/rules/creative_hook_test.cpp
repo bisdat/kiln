@@ -18,7 +18,7 @@ namespace {
 kiln_rules_test::GfHost g_gf;
 kiln::gate::functions::ScopedFake g_fake_alt, g_fake_remove, g_fake_fog;
 int failures = 0, payments = 0, removals = 0, fog_calls = 0;
-float last_fog_range = 0.0f;
+float last_fog_range = 0.0f, max_fog_range = 0.0f;
 void check(bool ok, const char* message) {
     std::printf("%s %s\n", ok ? "PASS" : "FAIL", message);
     failures += !ok;
@@ -31,12 +31,14 @@ void* remove_items(void* out_raw, void*, uint32_t, uint32_t, uint64_t, uint32_t)
 KilnResult fog_fault(void*, const void*, float range) {
     ++fog_calls;
     last_fog_range = range;
+    max_fog_range = std::max(max_fog_range, range);
     if (range > 120) return KILN_GF_ERR_FAULTED;
     return KILN_OK;
 }
 void fog_record(void*, const void*, float range) {
     ++fog_calls;
     last_fog_range = range;
+    max_fog_range = std::max(max_fog_range, range);
 }
 
 // kiln.flame and a game API with no symbols, for the Creative Mode check
@@ -205,10 +207,32 @@ int main() {
 
     c::g_map_mode = KILN_RULES_MAP_RADIUS;
     c::g_map_radius = 200;
-    last_fog_range = 0.0f;
+    last_fog_range = max_fog_range = 0.0f;
     const auto map_before = c::S.map.load();
+    const auto fog_before_radius = fog_calls;
     call_fog_hook(nullptr, nullptr, 120);
-    check(last_fog_range == 400.0f && c::S.map.load() == map_before + 1, "radius mode widens the fog discovery range");
+    check(max_fog_range == 400.0f && c::S.map.load() == map_before + 1, "radius mode widens the fog discovery range");
+    check(fog_calls == fog_before_radius + 2 && last_fog_range == 120.0f,
+          "the wider discover is its own call; the game's call then runs with its own range");
+    {
+        // Review gf-d finding 4 (restored without an override): a wider discover that faults is counted, and the
+        // game's call with the game's range still runs, as the old link's fallback re-ran it.
+        g_fake_fog = gf::rules::fogDiscover::set_fake(&fog_fault);
+        const auto faults_radius = c::S.faults.load();
+        const auto calls_radius = fog_calls;
+        last_fog_range = max_fog_range = 0.0f;
+        call_fog_hook(nullptr, nullptr, 120);
+        check(c::S.faults == faults_radius + 1 && fog_calls == calls_radius + 2 && max_fog_range == 400.0f &&
+                  last_fog_range == 120.0f,
+              "a widened discovery fault falls back to the game's original range");
+        g_fake_fog = gf::rules::fogDiscover::set_fake(&fog_record);
+        // At or under the game's range nothing is added: one call, the game's.
+        c::g_map_radius = 50;
+        const auto calls_small = fog_calls;
+        call_fog_hook(nullptr, nullptr, 120);
+        check(fog_calls == calls_small + 1 && last_fog_range == 120.0f, "a radius inside the game's adds no discover");
+        c::g_map_radius = 200;
+    }
     c::g_sweep_fow = c::g_done_fow = tx;
     c::reset_map();
     check(c::g_map_mode == KILN_RULES_MAP_DEFAULT && !c::g_sweep_fow && !c::g_done_fow,

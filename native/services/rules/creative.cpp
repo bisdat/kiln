@@ -6,6 +6,8 @@
 //  - map reveal (client): the fog of war's per-frame discover call (FogDiscover, its only caller the fog_of_war
 //    system) is called with a wider range (MAP_RADIUS), or, once per FogOfWar object (MAP_WHOLE), with a grid of
 //    circles over the map, a few per frame, so no frame marks every fog tile dirty. The game saves what is uncovered.
+//    The wider discover is a guarded call of its own (hk_fog_before), and the game's call goes on with its own range,
+//    so a wider discover that faults falls back to the game's (as the old link did), with no override taken.
 //  - free crafting (server world): the recipe function pays through the inventory payment (rules.cpp hooks it for the
 //    storage upgrade and asks pay_free for every other call) or, for recipes with flag 0x40, through a second payer
 //    with the same arguments (its only caller is the recipe function; hooked here). Answering 0 is the payment's "paid":
@@ -162,18 +164,28 @@ void sweep_step(void* fow) {
     }
 }
 
+// MAP_RADIUS: the wider discover runs as its own guarded call below this subscription (call_downstream: kiln.map's
+// discover subscribers at kDiscoverPriority scale and paint as they did for the old link's widened call, then the
+// game's discover), and the game's own call goes on unchanged after it. fog_range only ever widens, so the two discs
+// uncover what the wider one alone did (the game's is inside it). If the wider one faults, it is counted and the game's
+// call with its own range is the fallback (the old link re-ran it so; review gf-d finding 4). rules.fogDiscover keeps
+// no override: a widened ev.range would hand a fault in the game's discover to the game instead. The cost: one more
+// discover a frame (the game's small disc) while the radius is on, and kiln.map's after-part runs for both calls (its
+// queued reveals go at up to two a frame then).
+constexpr int32_t kFogPriority = 0;  // this service's fogDiscover subscriptions; call_downstream runs those below it
+
 void hk_fog_before(gf::rules::fogDiscover::BeforeEvent& ev) {
     if (idle() || t_in_sweep) return;
     const uint32_t mode = g_map_mode.load(std::memory_order_relaxed);
     const float r = creative_math::fog_range(mode, g_map_radius.load(std::memory_order_relaxed), ev.range);
-    if (r != ev.range) {
-        S.map.fetch_add(1, std::memory_order_relaxed);
-        ev.range = r;
-    }
+    if (r == ev.range) return;
+    S.map.fetch_add(1, std::memory_order_relaxed);
+    if (!gf::rules::fogDiscover::call_downstream(g_owner, kFogPriority, ev.fow, ev.xz, r).ok())
+        S.faults.fetch_add(1, std::memory_order_relaxed);  // the game's own discover (its range) still runs next
 }
 
 void hk_fog_after(gf::rules::fogDiscover::AfterEvent& ev) {
-    if (idle() || t_in_sweep) return;
+    if (idle() || t_in_sweep || ev.unwinding()) return;  // unwinding: no more discovers inside the game's fault
     if (g_map_mode.load(std::memory_order_relaxed) == KILN_RULES_MAP_WHOLE && ev.fow) sweep_step(ev.fow);
 }
 
@@ -384,9 +396,10 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
 
     if (client) {
         if (feat("rules.map_reveal") && gf::rules::fogDiscover::is_resolved()) {
-            g_subs.fog_after = gf::rules::fogDiscover::after(owner, &hk_fog_after, 0, 0, "rules/client.FogDiscover");
+            g_subs.fog_after = gf::rules::fogDiscover::after(owner, &hk_fog_after, kFogPriority, 0, "rules/client.FogDiscover");
             if (g_subs.fog_after)
-                g_subs.fog_before = gf::rules::fogDiscover::before(owner, &hk_fog_before, 0, 0, "rules/client.FogDiscover");
+                g_subs.fog_before =
+                    gf::rules::fogDiscover::before(owner, &hk_fog_before, kFogPriority, 0, "rules/client.FogDiscover");
             if (g_subs.fog_before && g_subs.fog_after) {
                 hooks |= KILN_RULES_HOOK_MAP;
             } else {
