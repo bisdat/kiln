@@ -90,6 +90,20 @@ conf test_doors "$here/../src/api_doors.cpp"
 # the v39/v40 move-order cases: api_orders.cpp and orders_model.cpp through fill_orders() over fakes of kiln.creatures,
 # kiln.creature_control, kiln.spawn, kiln.world, kiln.types and kiln.build (the hit rules are stubs)
 conf test_move_orders "$here/../src/api_orders.cpp" "$here/../src/orders_model.cpp"
+# the v24 window and v26 picture cases: api_windows.cpp and v26_model.cpp through fill_windows() over a fake kiln.ui and PNG
+# files under a temporary folder (the wheel, the markers and the portrait worker are stubs)
+conf test_api_windows "$here/../src/api_windows.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+# the v21 world setting cases: api_game.cpp through fill_game() over a fake kiln.settings and kiln.saves, the kept values in a
+# temporary folder
+conf test_api_world_settings "$here/../src/api_game.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+# the v27 mod message cases: api_net.cpp and EMF's own net/ service through fill_net() over a fake kiln.client, kiln.chat and
+# kiln.hooks (loopback; the client link's test build, as net_test)
+conf test_api_net -DKEMF_NET_CLIENT_TEST "$here/../src/api_net.cpp" "$here/../src/api_net_client.cpp" "$here/../src/net/net_service.cpp"     "$here/../src/net/net_link.cpp" "$here/../src/net/net_line.cpp" "$here/../src/net/net_peers.cpp" "$out/conformance_util_text.o"
+# the v14 pattern, hook and game_build cases: api_hooks.cpp and api_core.cpp (game_build) through fill_hooks() / fill_core() over a
+# PE file under a temporary folder and a fake kiln.hooks. The Win32 calls they make about the exe and safetyhook are host
+# stand-ins (conformance/host_pe, found before tests/host), so this binary has its own include order and is not made by conf()
+g++ "${conf_flags[@]}" -D__fastcall= -I"$here/conformance/host_pe" "${conf_inc[@]}" -I"$here/../../../third_party"     "$here/conformance/test_api_patterns.cpp" "$here/../src/api_hooks.cpp" "$here/../src/api_core.cpp" "$out/conformance_util_text.o"     "$out/conformance_doctest_main.o" -Wl,--gc-sections -o "$out/conformance_test_api_patterns"
+"$out/conformance_test_api_patterns"
 # on_chat's waiting lines through the production commands.cpp: the overflow warning is logged once per burst.
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread \
     -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
