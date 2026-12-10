@@ -21,6 +21,10 @@ public sealed class FilledContainers : IJsonOnSerializing
     /// <summary>A roll in progress. Completed stacks are recorded with the inventory in each world save, so a restart gives only the remaining stacks.</summary>
     [JsonInclude] public Dictionary<string, FillProgress> Pending { get; set; } = new();
 
+    // "template/x/y/z" -> the step counter's time: containers Kiln gave their block's default window title (ContainerBlock.WindowTitle),
+    // or found already named. Never titled again, so a name a player or a mod clears later stays cleared (ContainerRuntime.StepTitles).
+    [JsonInclude] internal Dictionary<string, long> Titled { get; set; } = new();
+
     // The shutdown WorldSavingEvent is announced before mods unload; its actual snapshot comes later, after service ticks stop. Drain again
     // when WorldData serializes this bundle, so a last native inventory completion cannot land between that early announcement and the snapshot.
     internal Action? BeforeSnapshot;
@@ -51,15 +55,17 @@ internal static class ContainerRuntime
         public readonly FilledContainers.FillProgress Progress = progress;
         public Task<ItemsResult>? Transaction;
     }
-    private sealed class TitleWork(TitlePlan plan, EntityId entity, Task<bool> task)
+    private sealed class TitleWork(TitlePlan plan, EntityId entity, string spot, Task<bool> task)
     {
         public readonly TitlePlan Plan = plan;
         public readonly EntityId Entity = entity;
+        public readonly string Spot = spot;
         public readonly Task<bool> Task = task;
     }
 
     private const string Key = "containers-filled";
-    private const int EveryStep = 20, TitleEveryStep = 10, MaxPerSearch = 4096, MaxSearch = 1 << 20, MaxActive = 256, MaxTries = 12;
+    // TitleEveryStep: one title search a second at 60 steps a second (each one walks every entity of the world, StepTitles)
+    private const int EveryStep = 20, TitleEveryStep = 60, MaxPerSearch = 4096, MaxSearch = 1 << 20, MaxActive = 256, MaxTries = 12;
 
     private static readonly object Gate = new();
     private static readonly Dictionary<Guid, Plan> Plans = new();
@@ -80,6 +86,7 @@ internal static class ContainerRuntime
     private static ModContext? _data;
     private static string? _world;
     private static bool _wasRunning;
+    private static int _titleNext = -1;
     private static FilledContainers? _book;
     private static bool _peekWarned;
 
@@ -97,6 +104,7 @@ internal static class ContainerRuntime
     internal static Func<EntityId, bool>? TestReadyForTitle;
     internal static Func<EntityId, string?>? TestReadTitle;
     internal static Func<EntityId, string, Task<bool>>? TestSetTitle;
+    internal static Func<EntityId, WorldPosition?>? TestTitlePosition;
 
     private static bool ServerSide => Client.IsDedicatedServer || Client.IsHosting;
 
@@ -139,6 +147,7 @@ internal static class ContainerRuntime
     /// <summary>Clears in-memory title tracking state (used on world close/switch and by unit tests).</summary>
     internal static void ClearTitleSession()
     {
+        _titleNext = -1;
         TitleActive.Clear();
         TitleTries.Clear();
         Titled.Clear();
@@ -172,7 +181,7 @@ internal static class ContainerRuntime
             ClearTitleSession();
             _world = world;
         }
-        StepTitles(search: step % TitleEveryStep == 6);
+        StepTitles(search: step % TitleEveryStep == 6, step);
         bool anyLoot;
         lock (Gate) anyLoot = Plans.Count > 0 || Active.Count > 0;
         if (!anyLoot) return;
@@ -217,8 +226,25 @@ internal static class ContainerRuntime
 
     // Drains completed rename requests and (on search ticks) finds unnamed placed containers to apply their default open-window title.
     // Tick thread only: never awaits on a service tick; never overwrites an existing player or mod name.
-    internal static void StepTitles(bool search)
+    // Each container is titled (or found named) once: its spot goes into the world's data (FilledContainers.Titled), so a name a
+    // player or a mod later clears stays cleared after a reload or when the container streams back in. No world data: no titles.
+    // A search walks the world's whole entity list (Spawn.Find), so each search looks at one title plan, in turn: however many
+    // container blocks there are, titles cost one walk per TitleEveryStep steps.
+    internal static void StepTitles(bool search, ulong step = 0)
     {
+        if (TitleActive.Count == 0 && !search) return;
+        TitlePlan[] plans = [];
+        if (search)
+        {
+            lock (Gate) plans = [.. TitlePlans.Values];
+            if (plans.Length == 0)
+            {
+                Titled.Clear();
+                TitleTries.Clear();
+                if (TitleActive.Count == 0) return;
+            }
+        }
+        if (!Book(out var book)) return;
         foreach (var (entity, work) in TitleActive.ToArray())
         {
             if (!work.Task.IsCompleted) continue;
@@ -237,6 +263,7 @@ internal static class ContainerRuntime
             if (ok)
             {
                 TitleTries.Remove((work.Plan.Template, entity));
+                book.Titled[work.Spot] = (long)step;
                 bool stillRegistered;
                 lock (Gate) stillRegistered = TitlePlans.ContainsKey(work.Plan.Template);
                 if (stillRegistered) MarkTitled(work.Plan.Template, entity);
@@ -247,15 +274,7 @@ internal static class ContainerRuntime
                 RetryTitle(entity, work.Plan, why ?? "rename failed");
             }
         }
-        if (!search) return;
-        TitlePlan[] plans;
-        lock (Gate) plans = [.. TitlePlans.Values];
-        if (plans.Length == 0)
-        {
-            Titled.Clear();
-            TitleTries.Clear();
-            return;
-        }
+        if (!search || plans.Length == 0) return;
         // Drop tracking for unloaded/reloaded templates that no longer have a title plan.
         if (Titled.Count > plans.Length)
         {
@@ -265,58 +284,68 @@ internal static class ContainerRuntime
         }
         var hasTestHooks = TestFindTitles != null && TestReadyForTitle != null && TestReadTitle != null && TestSetTitle != null;
         if (!hasTestHooks && (!Items.ContainerNamesAvailable || !Items.ContainerRenameAvailable)) return;
+        if (TitleActive.Count >= MaxActive) return;
         var findFn = TestFindTitles ?? ((template, max) => Spawn.Find(template, null, 0, max));
-        foreach (var plan in plans)
+        var positionFn = TestTitlePosition ?? (e => World.Position(e));
+        _titleNext = (_titleNext + 1) % plans.Length;
+        var plan = plans[_titleNext];
+        IReadOnlyList<EntityId> found;
+        bool truncated;
+        try { (found, truncated) = FindTitles(plan.Template, findFn); }
+        catch (Exception e) when (e is NotSupportedException or InvalidOperationException) { return; }
+        if (!truncated)
+        {
+            // Prune destroyed entities so session memory stays bounded and recycled EntityIds (if any) are handled freshly.
+            HashSet<EntityId>? live = null;
+            if (Titled.TryGetValue(plan.Template, out var seen) && seen.Count > 0)
+            {
+                live = found.ToHashSet();
+                seen.IntersectWith(live);
+            }
+            if (TitleTries.Count > 0)
+            {
+                live ??= found.ToHashSet();
+                foreach (var k in TitleTries.Keys.Where(k => k.Template == plan.Template && !live.Contains(k.Entity)).ToList())
+                    TitleTries.Remove(k);
+            }
+        }
+        foreach (var entity in found)
         {
             if (TitleActive.Count >= MaxActive) break;
-            IReadOnlyList<EntityId> found;
-            bool truncated;
-            try { (found, truncated) = FindTitles(plan.Template, findFn); }
-            catch (Exception e) when (e is NotSupportedException or InvalidOperationException) { continue; }
-            if (!truncated)
+            if (IsTitled(plan.Template, entity) || TitleActive.ContainsKey(entity)) continue;
+            if (TitleTries.GetValueOrDefault((plan.Template, entity)) >= MaxTries) continue;
+            try
             {
-                // Prune destroyed entities so session memory stays bounded and recycled EntityIds (if any) are handled freshly.
-                HashSet<EntityId>? live = null;
-                if (Titled.TryGetValue(plan.Template, out var seen) && seen.Count > 0)
+                if (positionFn(entity) is not { } at) continue;
+                var spot = Spot(plan.Template, at);
+                if (book.Titled.ContainsKey(spot))
                 {
-                    live = found.ToHashSet();
-                    seen.IntersectWith(live);
+                    // titled (or found named) before, in this session or an earlier one: whatever its name is now is the players' or a mod's
+                    TitleTries.Remove((plan.Template, entity));
+                    MarkTitled(plan.Template, entity);
+                    continue;
                 }
-                if (TitleTries.Count > 0)
+                var ready = TestReadyForTitle != null ? TestReadyForTitle(entity) : Items.Read(entity) is { AvailableSlots: > 0 };
+                if (!ready)
                 {
-                    live ??= found.ToHashSet();
-                    foreach (var k in TitleTries.Keys.Where(k => k.Template == plan.Template && !live.Contains(k.Entity)).ToList())
-                        TitleTries.Remove(k);
+                    RetryTitle(entity, plan, "its inventory is not there yet");
+                    continue;
                 }
+                var existing = TestReadTitle != null ? TestReadTitle(entity) : Items.ContainerName(entity);
+                if (existing != null)
+                {
+                    // Existing player rename, saved name, or mod Items.SetContainerName: record handled and never overwrite.
+                    book.Titled[spot] = (long)step;
+                    TitleTries.Remove((plan.Template, entity));
+                    MarkTitled(plan.Template, entity);
+                    continue;
+                }
+                var task = TestSetTitle != null ? TestSetTitle(entity, plan.Title) : Items.SetContainerName(entity, plan.Title);
+                TitleActive[entity] = new TitleWork(plan, entity, spot, task);
             }
-            foreach (var entity in found)
+            catch (Exception e) when (e is NotSupportedException or InvalidOperationException or ArgumentException or KeyNotFoundException)
             {
-                if (TitleActive.Count >= MaxActive) break;
-                if (IsTitled(plan.Template, entity) || TitleActive.ContainsKey(entity)) continue;
-                if (TitleTries.GetValueOrDefault((plan.Template, entity)) >= MaxTries) continue;
-                try
-                {
-                    var ready = TestReadyForTitle != null ? TestReadyForTitle(entity) : Items.Read(entity) is { AvailableSlots: > 0 };
-                    if (!ready)
-                    {
-                        RetryTitle(entity, plan, "its inventory is not there yet");
-                        continue;
-                    }
-                    var existing = TestReadTitle != null ? TestReadTitle(entity) : Items.ContainerName(entity);
-                    if (existing != null)
-                    {
-                        // Existing player rename, saved name, or mod Items.SetContainerName: record handled and never overwrite.
-                        TitleTries.Remove((plan.Template, entity));
-                        MarkTitled(plan.Template, entity);
-                        continue;
-                    }
-                    var task = TestSetTitle != null ? TestSetTitle(entity, plan.Title) : Items.SetContainerName(entity, plan.Title);
-                    TitleActive[entity] = new TitleWork(plan, entity, task);
-                }
-                catch (Exception e) when (e is NotSupportedException or InvalidOperationException or ArgumentException or KeyNotFoundException)
-                {
-                    RetryTitle(entity, plan, e.Message);
-                }
+                RetryTitle(entity, plan, e.Message);
             }
         }
     }

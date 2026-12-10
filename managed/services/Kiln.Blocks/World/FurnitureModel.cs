@@ -182,8 +182,9 @@ public sealed record ContainerBlock : PropBlock
 
     /// <summary>The default title shown at the top of the chest's screen when opened (in place of the game's generic "Storage Chest").
     /// Null: defaults from <see cref="PropBlock.Name"/> (trimmed to fit the game's Rename limit of 48 characters and 64 UTF-8 bytes if longer).
-    /// Empty string (<c>""</c>): leave unnamed so the game shows "Storage Chest". Applied on the server to unnamed placed containers only;
-    /// a player's Rename or a mod's <see cref="Items.SetContainerName"/> is never overwritten.</summary>
+    /// Empty string (<c>""</c>): leave unnamed so the game shows "Storage Chest". Applied on the server once for each placed container (by its
+    /// template and spot, kept in the world's data) and only to one without a name: a player's Rename or a mod's <see cref="Items.SetContainerName"/>
+    /// is never overwritten, and a name cleared later stays cleared.</summary>
     public string? WindowTitle { get; init; }
 
     /// <summary>What it holds when it is placed: a <see cref="LootTableBlock"/> of this mod by name (<c>"other-mod:name"</c> for another's), or one written here. Kiln rolls it on the server

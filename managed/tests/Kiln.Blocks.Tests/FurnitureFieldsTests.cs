@@ -40,6 +40,7 @@ public sealed class FurnitureFieldsTests : IDisposable
         ContainerRuntime.TestReadyForTitle = null;
         ContainerRuntime.TestReadTitle = null;
         ContainerRuntime.TestSetTitle = null;
+        ContainerRuntime.TestTitlePosition = null;
         ContainerRuntime.ClearTitleSession();
     }
 
@@ -953,11 +954,15 @@ public sealed class FurnitureFieldsTests : IDisposable
         var worldEntities = new List<EntityId> { eUnnamed, ePlayerRenamed, eDelayed };
         var ready = new HashSet<EntityId> { eUnnamed, ePlayerRenamed };
         var names = new Dictionary<EntityId, string?> { [ePlayerRenamed] = "Herbs" };
+        var at = new Dictionary<EntityId, WorldPosition> { [eUnnamed] = new(1, 0, 0), [ePlayerRenamed] = new(2, 0, 0), [eDelayed] = new(3, 0, 0), [eFreshAfterReset] = new(4, 0, 0) };
         var setCalls = new List<(EntityId Entity, string Name)>();
         var pending = new Dictionary<EntityId, TaskCompletionSource<bool>>();
+        var book = new FilledContainers();
 
         ContainerRuntime.ClearTitleSession();
+        ContainerRuntime.TestBook = book;
         ContainerRuntime.TestFindTitles = (t, _) => t == template ? worldEntities.ToArray() : [];
+        ContainerRuntime.TestTitlePosition = e => at.TryGetValue(e, out var p) ? p : null;
         ContainerRuntime.TestReadyForTitle = e => ready.Contains(e);
         ContainerRuntime.TestReadTitle = e => names.GetValueOrDefault(e);
         ContainerRuntime.TestSetTitle = (e, name) =>
@@ -977,15 +982,17 @@ public sealed class FurnitureFieldsTests : IDisposable
             Assert.Single(setCalls);
             Assert.Equal((eUnnamed, "Icebox"), setCalls[0]);
             Assert.Equal("Herbs", names[ePlayerRenamed]);
+            Assert.Contains(ContainerRuntime.Spot(template, at[ePlayerRenamed]), book.Titled.Keys);
 
             // While eUnnamed is still in flight, another search does not submit a duplicate request.
             ContainerRuntime.StepTitles(search: true);
             Assert.Single(setCalls);
 
-            // Complete eUnnamed's rename; drain tick marks it handled.
+            // Complete eUnnamed's rename; drain tick marks it handled, in the world's data too.
             names[eUnnamed] = "Icebox";
             pending[eUnnamed].SetResult(true);
             ContainerRuntime.StepTitles(search: false);
+            Assert.Contains(ContainerRuntime.Spot(template, at[eUnnamed]), book.Titled.Keys);
 
             // Even if a mod clears eUnnamed's name during this session, ContainerRuntime does not fight it.
             names[eUnnamed] = null;
@@ -1001,9 +1008,17 @@ public sealed class FurnitureFieldsTests : IDisposable
             pending[eDelayed].SetResult(true);
             ContainerRuntime.StepTitles(search: false);
 
-            // Destroy eUnnamed (removed from worldEntities) -> non-truncated sweep prunes it; placing a new entity with same id gets titled.
+            // eUnnamed streams out (or is taken away) and back on the same spot with its name cleared: not titled again.
             worldEntities.Remove(eUnnamed);
             ContainerRuntime.StepTitles(search: true);
+            worldEntities.Add(eUnnamed);
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Equal(2, setCalls.Count);
+
+            // A new container that reuses eUnnamed's id on another spot is titled.
+            worldEntities.Remove(eUnnamed);
+            ContainerRuntime.StepTitles(search: true);
+            at[eUnnamed] = new WorldPosition(9, 0, 0);
             worldEntities.Add(eUnnamed);
             ContainerRuntime.StepTitles(search: true);
             Assert.Equal(3, setCalls.Count);
@@ -1012,19 +1027,23 @@ public sealed class FurnitureFieldsTests : IDisposable
             pending[eUnnamed].SetResult(true);
             ContainerRuntime.StepTitles(search: false);
 
-            // World close/reopen clears session state: player-renamed ePlayerRenamed ("Herbs") is STILL never overwritten,
-            // while newly discovered unnamed eFreshAfterReset receives "Icebox".
+            // A player clears eDelayed's name, then the world is saved and loaded again: session state is gone, the world's data
+            // is not. eDelayed stays unnamed, "Herbs" stays, and only the newly discovered unnamed eFreshAfterReset is titled.
+            names[eDelayed] = null;
+            ContainerRuntime.TestBook = JsonSerializer.Deserialize<FilledContainers>(JsonSerializer.Serialize(book, new JsonSerializerOptions { IncludeFields = true }), new JsonSerializerOptions { IncludeFields = true })!;
             ContainerRuntime.ClearTitleSession();
             worldEntities.Add(eFreshAfterReset);
             ready.Add(eFreshAfterReset);
             ContainerRuntime.StepTitles(search: true);
             Assert.Equal(4, setCalls.Count);
             Assert.Equal((eFreshAfterReset, "Icebox"), setCalls[3]);
+            Assert.Null(names[eDelayed]);
             Assert.Equal("Herbs", names[ePlayerRenamed]);
 
             // Forget stops titling new containers of the mod.
             ContainerRuntime.Forget(mod.Id);
             var eAfterForget = new EntityId(105);
+            at[eAfterForget] = new WorldPosition(5, 0, 0);
             worldEntities.Add(eAfterForget);
             ready.Add(eAfterForget);
             ContainerRuntime.StepTitles(search: true);
@@ -1034,6 +1053,67 @@ public sealed class FurnitureFieldsTests : IDisposable
         {
             ContainerRuntime.Forget(mod.Id);
             ContainerRuntime.ClearTitleSession();
+            ContainerRuntime.TestBook = null;
+        }
+    }
+
+    [Fact]
+    public void Container_runtime_without_world_data_gives_no_titles()
+    {
+        var mod = Mod("title-nobook-" + Guid.NewGuid().ToString("N"));
+        var template = Guid.NewGuid();
+        var setCalls = 0;
+        ContainerRuntime.ClearTitleSession();
+        ContainerRuntime.TestBook = null;
+        ContainerRuntime.TestFindTitles = (_, _) => [new EntityId(201)];
+        ContainerRuntime.TestTitlePosition = _ => new WorldPosition(1, 2, 3);
+        ContainerRuntime.TestReadyForTitle = _ => true;
+        ContainerRuntime.TestReadTitle = _ => null;
+        ContainerRuntime.TestSetTitle = (_, _) => { setCalls++; return Task.FromResult(true); };
+        try
+        {
+            ContainerRuntime.RegisterTitle(mod, template, "container box", "Box");
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Equal(0, setCalls);
+        }
+        finally
+        {
+            ContainerRuntime.Forget(mod.Id);
+            ContainerRuntime.ClearTitleSession();
+        }
+    }
+
+    [Fact]
+    public void Container_runtime_searches_one_title_plan_per_search()
+    {
+        var mod = Mod("title-turns-" + Guid.NewGuid().ToString("N"));
+        Guid[] templates = [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()];
+        var searched = new List<Guid>();
+        ContainerRuntime.ClearTitleSession();
+        ContainerRuntime.TestBook = new FilledContainers();
+        ContainerRuntime.TestFindTitles = (t, _) => { searched.Add(t); return []; };
+        ContainerRuntime.TestTitlePosition = _ => null;
+        ContainerRuntime.TestReadyForTitle = _ => true;
+        ContainerRuntime.TestReadTitle = _ => null;
+        ContainerRuntime.TestSetTitle = (_, _) => Task.FromResult(true);
+        try
+        {
+            for (var i = 0; i < templates.Length; i++) ContainerRuntime.RegisterTitle(mod, templates[i], $"container c{i}", $"C{i}");
+            // a search walks every entity of the world: one plan per search, every plan in turn
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Single(searched);
+            ContainerRuntime.StepTitles(search: false);
+            Assert.Single(searched);
+            ContainerRuntime.StepTitles(search: true);
+            ContainerRuntime.StepTitles(search: true);
+            Assert.Equal(3, searched.Count);
+            Assert.Equal(templates.OrderBy(g => g), searched.OrderBy(g => g));
+        }
+        finally
+        {
+            ContainerRuntime.Forget(mod.Id);
+            ContainerRuntime.ClearTitleSession();
+            ContainerRuntime.TestBook = null;
         }
     }
 }
