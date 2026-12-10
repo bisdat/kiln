@@ -327,6 +327,102 @@ public sealed unsafe class PaidChangesTests : IDisposable
         Assert.Empty(_table.Submitted);
     }
 
+    /// <summary>The world loads again in this process (a hosted game's reload), from a save made while the cost waited.</summary>
+    private DataMatch Reload(uint revision)
+    {
+        var match = _h.Restart(revision, FakeInstanceWorld.Load(_h.World.SaveGame()));
+        PaidChanges.Flush();
+        return match;
+    }
+
+    [Fact]
+    public void A_world_loaded_again_in_this_process_never_rolls_forward_on_a_receipt_its_save_does_not_have()
+    {
+        var id = Guid.NewGuid();
+        var sword = World();
+        _h.Tag(sword, 1);
+        var task = Apply(Stack(Stock), id, sword, Paid(7));
+        _h.Save(1);  // the cost waits at the game's snapshot: in that world file it never ran
+        _table.Settle(id, ItemCostsNative.Committed, taken: 2);
+        ItemCosts.Runtime.Pump();
+        Assert.Equal(PaidChangeState.Applied, task.Result.State);  // in the world that ran on
+        Assert.Equal(7, _h.Count(sword));
+
+        Assert.Equal(DataMatch.Exact, Reload(1));
+        var r = PaidChanges.Find(id)!;
+        Assert.False(r.Ok);
+        Assert.NotEqual(PaidChangeState.Recovered, r.State);
+        Assert.Equal(1, _h.Count(SwordNow));  // the world that came back has neither the debit nor the change
+        Assert.False(HasIntent(Store.Instances.LiveOf(SwordNow)!.Values));
+    }
+
+    [Fact]
+    public void A_cost_that_settles_after_the_world_loaded_again_never_changes_the_loaded_item()
+    {
+        var id = Guid.NewGuid();
+        var sword = World();
+        _h.Tag(sword, 1);
+        var task = Apply(Stack(Stock), id, sword, Paid(7));
+        _h.Save(1);  // the generation has the intent and the cost waiting
+
+        Reload(1);
+        Assert.NotEqual(PaidChangeState.Recovered, PaidChanges.Find(id)!.State);
+        _table.Settle(id, ItemCostsNative.Committed, taken: 2);  // the receipt of the world that was, read after the load
+        ItemCosts.Runtime.Pump();
+        var r = task.Result;
+        Assert.Equal(PaidChangeState.PaidNotApplied, r.State);
+        Assert.True(r.Cost!.Committed);
+        Assert.Contains("loaded again", r.Reason);
+        Assert.Equal(1, _h.Count(SwordNow));
+        Assert.NotEqual(PaidChangeState.Applied, PaidChanges.Find(id)!.State);  // the load's decision stays
+    }
+
+    [Fact]
+    public void A_copy_of_an_intent_whose_change_was_decided_is_never_decided_again_at_a_load()
+    {
+        var id = Guid.NewGuid();
+        var sword = World();
+        _h.Tag(sword, 1);
+        Apply(Stack(Stock), id, sword, Paid(7));
+        var journal = Store.Instances.CaptureJournal(sword)!;  // Build history keeps the removed item's values, the intent too
+        _h.World.Destroy(sword);
+        _table.Settle(id, ItemCostsNative.Committed, taken: 2);
+        ItemCosts.Runtime.Pump();
+        Assert.Equal(PaidChangeState.PaidNotApplied, PaidChanges.Find(id)!.State);  // the mod may refund it now
+        var back = _h.World.Give(_h.World.HolderAt(ChestTemplate, A), 3, Sword);
+        Assert.Null(Store.Instances.RestoreJournal(journal, back));  // the item is rebuilt with its values of then
+        Assert.Equal(1, _h.Count(back));
+        _h.Save(1);
+
+        Restart(1);
+        Assert.Equal(PaidChangeState.PaidNotApplied, PaidChanges.Find(id)!.State);
+        Assert.Equal(1, _h.Count(SwordNow));  // never applied after it was reported paid but not applied
+        Assert.Empty(PaidChanges.Recovered());
+        Assert.Empty(_events.OfType<PaidChangeRecoveredEvent>());
+        Assert.False(HasIntent(Store.Instances.LiveOf(SwordNow)!.Values));
+    }
+
+    [Fact]
+    public void An_intent_that_does_not_read_is_uncertain_at_the_load_and_never_stops_it()
+    {
+        var id = Guid.NewGuid();
+        var sword = World();
+        Apply(Stack(Stock), id, sword, Paid(7));
+        PaidChanges.CrashBeforeApply = true;
+        _table.Settle(id, ItemCostsNative.Committed, taken: 2);
+        ItemCosts.Runtime.Pump();
+        // a value a later Kiln wrote, or one damaged by hand: the intent's changes are not where this Kiln reads them
+        InstanceStore.PutJson(Store.Instances.LiveOf(sword)!.Values, InstanceStore.PaidOwner, id.ToString("N"), "{\"state\":\"pending\",\"changes\":[{\"key\":1}]}");
+        _h.Save(1);
+
+        Assert.Equal(DataMatch.Exact, Restart(1));
+        var r = PaidChanges.Find(id)!;
+        Assert.Equal(PaidChangeState.Uncertain, r.State);
+        Assert.Null(_h.Count(SwordNow));
+        Assert.Equal(PaidChangeState.Uncertain, Assert.Single(_events.OfType<PaidChangeRecoveredEvent>()).Result.State);
+        Assert.False(HasIntent(Store.Instances.LiveOf(SwordNow)?.Values ?? new InstanceValues()));
+    }
+
     [Fact]
     public void A_refused_cost_changes_nothing_and_leaves_no_intent()
     {

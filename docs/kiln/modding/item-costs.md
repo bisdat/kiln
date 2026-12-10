@@ -119,7 +119,7 @@ private async Task Engrave(CommandContext c)
 | `Refused` | nothing taken, nothing changed: `Refusal` is `Cost` (the receipt's `Refusal` says why), `RequestConflict` (the id is another paid change's, or a plain cost's), or `NotKept` (the item is in no holder a save keeps: refused before anything is paid) |
 | `Uncertain` | whether the cost was taken is not known; nothing changed. Kiln never refunds it: decide in your mod what the player is owed |
 | `Recovered` | taken before a restart, proven by the save that came back, and the changes made after the load (on the item's record: they are on the item when it is back) |
-| `PaidNotApplied` | taken, but the item's data was gone first (the item was destroyed, or its record lost or set aside): `Cost` is the receipt, refund it with `ItemCosts.Refund` if you want |
+| `PaidNotApplied` | taken, but the item's data was gone first (the item was destroyed, or its record lost or set aside): `Cost` is the receipt, refund it with `ItemCosts.Refund` if you want (after a restart, to the holder of now: `Refund(receipt, requestId, holder)`) |
 | `Pending` | (`Find` only) the cost has not settled yet |
 
 - **One request id, one paid change.** The same call again (same cost, same amount, same changes) gets the same task or result,
@@ -138,6 +138,8 @@ What a load decides about a paid change that was still running when the world wa
 | the cost committed | a chest or another world holder | as saved (the world file's own generation) | `Recovered`: the changes are made after the load |
 | the cost committed | a player's inventory | any | `Uncertain`: the character file that comes back may be older than the world and not carry the debit; nothing changed, no refund |
 | the cost committed | any | older than the world file | `Uncertain`: whether the debit is in the world that came back is not known |
+| the cost committed after the save, in this process | any | a world loaded again without a restart (a hosted game's reload) | `Uncertain`: the debit was in the world that ran on, not in the save that came back; a change still running then settles `PaidNotApplied` and never touches the loaded item |
+| an intent this Kiln cannot read | any | any | `Uncertain`, logged; the load goes on |
 | the cost waiting, at the game's snapshot | any | as saved | `Refused` (`WorldEnded`): it never ran in that world |
 | the cost waiting, one step before the snapshot (no snapshot staging) | any | any | `Uncertain` |
 | the cost refused or uncertain | any | any | `Refused` or `Uncertain` |

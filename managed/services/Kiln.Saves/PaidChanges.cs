@@ -355,7 +355,11 @@ public static class PaidChanges
         if (CrashBeforeApply && receipt is { Committed: true, Uncertain: false }) return;
         Ops.Remove(op.Id);
         var store = SavesRuntime.Store.Instances;
-        var at = store.ValuesOfRecord(op.RecordId);
+        // the world's data was closed or loaded again since the intent went on (Detached): the records of now are another
+        // world's (a reload's record ids are the save's), whose state has not this cost; and its load decided the intent
+        var current = op.World == _world;
+        if (!current) op.LostWhy ??= "the world's data was closed or loaded again before the cost settled";
+        var at = current ? store.ValuesOfRecord(op.RecordId) : null;
         var key = Key(op.Id);
         PaidChangeResult r;
         var made = Make(op);
@@ -397,7 +401,7 @@ public static class PaidChanges
                     Reason = $"the cost was refused ({receipt.Refusal}): {receipt.Reason}",
                 };
         }
-        if (remember) Remember(op.Id, r, op.Fingerprint, op.World, restored: false);
+        if (remember && current) Remember(op.Id, r, op.Fingerprint, op.World, restored: false);
         if (!_staging) Flush();
         if (!op.Retired) op.Tcs.TrySetResult(r);
     }
@@ -551,16 +555,49 @@ public static class PaidChanges
         var n = 0;
         foreach (var (key, slot) in intents.ToList())
         {
-            if (!Guid.TryParseExact(key, "N", out var id) || slot.Json is null || JsonNode.Parse(slot.Json) is not JsonObject intent)
+            if (!Guid.TryParseExact(key, "N", out var id) || slot.Json is null)
             {
                 InstanceStore.PutJson(values, InstanceStore.PaidOwner, key, null);
                 continue;
             }
-            if (intent["state"]?.GetValue<string>() == "recovered") continue;  // decided at an earlier load; its item not back yet
-            var changes = (intent["changes"] as JsonArray ?? []).OfType<JsonObject>()
-                .Select(c => (Mod: c["mod"]!.GetValue<string>(), Key: c["key"]!.GetValue<string>(), Json: c["json"]?.GetValue<string>())).ToList();
-            var made = new PaidChangeResult(id, PaidChangeState.Pending, ItemInstanceRef.None, new ItemId(intent["item"]?.GetValue<uint>() ?? 0),
-                intent["mod"]?.GetValue<string>() ?? "", changes.Select(c => $"{c.Mod}:{c.Key}").ToList());
+            JsonObject intent;
+            List<(string Mod, string Key, string? Json)> changes;
+            PaidChangeResult made;
+            string fp;
+            try
+            {
+                intent = JsonNode.Parse(slot.Json) as JsonObject ?? throw new JsonException("the intent is no JSON object");
+                if (intent["state"]?.GetValue<string>() == "recovered") continue;  // decided at an earlier load; its item not back yet
+                changes = (intent["changes"] as JsonArray ?? []).OfType<JsonObject>()
+                    .Select(c => (Mod: c["mod"]!.GetValue<string>(), Key: c["key"]!.GetValue<string>(), Json: c["json"]?.GetValue<string>())).ToList();
+                made = new PaidChangeResult(id, PaidChangeState.Pending, ItemInstanceRef.None, new ItemId(intent["item"]?.GetValue<uint>() ?? 0),
+                    intent["mod"]?.GetValue<string>() ?? "", changes.Select(c => $"{c.Mod}:{c.Key}").ToList());
+                fp = intent["fp"]?.GetValue<string>() ?? "";
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException or NullReferenceException)
+            {
+                // a value this Kiln cannot read (a later Kiln's, or damaged): nothing is made of it, and the load goes on
+                InstanceStore.PutJson(values, InstanceStore.PaidOwner, key, null);
+                if (Results.TryGetValue(id, out var known) && known.Result.State != PaidChangeState.Pending) continue;  // decided before
+                var u = new PaidChangeResult(id, PaidChangeState.Uncertain, ItemInstanceRef.None, ItemId.None, "", [])
+                {
+                    Cost = ItemCosts.Durable.Lookup(id)?.Receipt,
+                    Reason = $"its intent on the item's record does not read ({e.Message}): whether the cost was taken is not known; nothing changed",
+                };
+                SavesRuntime.Log(LogLevel.Warn, $"Kiln.Saves: paid change {id}: {u.Reason}");
+                Remember(id, u, "", _world, restored: true);
+                RecoveredIds.Add(id);
+                Waiting.Add(new PaidChangeRecoveredEvent(u));
+                n++;
+                continue;
+            }
+            if (Results.TryGetValue(id, out var decided) && decided.Result.State != PaidChangeState.Pending)
+            {
+                // a copy of an intent whose change was decided and said so before this save (a removed item's values that
+                // Build history carried back, a second record with the same intent): it is never decided again
+                InstanceStore.PutJson(values, InstanceStore.PaidOwner, key, null);
+                continue;
+            }
             var saved = ItemCosts.Durable.Lookup(id);
             PaidChangeResult r;
             var roll = false;
@@ -568,13 +605,17 @@ public static class PaidChanges
                 r = made with { State = PaidChangeState.Uncertain, Reason = "the world's save has no receipt of its cost: whether it was taken is not known; nothing changed" };
             else if (saved.Receipt is { Committed: true, Uncertain: false })
             {
-                roll = !saved.Player && saved.Exact;
+                // only a receipt this load brought back speaks for its save: one this process holds itself (the world loaded
+                // again in this process) is of the world that ran on after the save, not of the one that came back
+                roll = saved.Restored && !saved.Player && saved.Exact;
                 r = roll
                     ? made with { State = PaidChangeState.Recovered, Cost = saved.Receipt }
                     : made with
                     {
                         State = PaidChangeState.Uncertain, Cost = saved.Receipt,
-                        Reason = saved.Player
+                        Reason = !saved.Restored
+                            ? "the world was loaded again in this process: the cost was taken in the world that ran before the load, which its save does not show; nothing changed"
+                            : saved.Player
                             ? "the cost was paid from a player's inventory before the restart: the character that comes back may not carry the debit; nothing changed"
                             : "the world's data is older than its world file: whether the debit is in the world that came back is not known; nothing changed",
                     };
@@ -594,7 +635,7 @@ public static class PaidChanges
                 slot.Json = intent.ToJsonString();
             }
             else InstanceStore.PutJson(values, InstanceStore.PaidOwner, key, null);
-            Remember(id, r, intent["fp"]?.GetValue<string>() ?? "", _world, restored: true);
+            Remember(id, r, fp, _world, restored: true);
             RecoveredIds.Add(id);
             Waiting.Add(new PaidChangeRecoveredEvent(r));
             n++;
